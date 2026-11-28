@@ -10,7 +10,7 @@ use or_core::{
     ProjectFileMediaImportError, ProjectFileMediaRelinkError, ProjectFileSession,
     ProjectFileSessionError, QueryEnvelope, QueryResult, RationalRate, RationalTime,
     RecoveryApplyOutcome, RecoveryConflictReason, RecoveryInspection, ReverbSettings,
-    SequenceCanvas, SequenceId, TextAlignment, TextBackground, TextColor, TextFormatting,
+    SequenceCanvas, SequenceId, ShaderId, TextAlignment, TextBackground, TextColor, TextFormatting,
     TextVerticalAnchor, TextWeight, TimelineClipState, TrackId, TrackKind, TrackState,
     TranscriptionRequest, TranscriptionResponse, TransitionEasing, TransitionKind,
     TransitionReference, VisualSettings, VoiceEnhanceSettings, apply_project_recovery,
@@ -5626,6 +5626,10 @@ const TIMELINE_ACTIONS: &[&str] = &[
     "sequences",
     "add-sequence",
     "remove-sequence",
+    "shaders",
+    "add-shader",
+    "set-shader",
+    "remove-shader",
     "insert-compound",
     "remove-track",
     "move-track",
@@ -8049,6 +8053,101 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                 attached,
                 "timeline.sequences.remove",
                 json!({ "sequence_id": sequence_id }),
+                json,
+            )?;
+            Ok(render_timeline_command(&result, attached, json, None))
+        }
+        "shaders" => {
+            let options = Options::parse(action_args, &["--project", "--attach"], &[], json)?;
+            let (path, attached) = media_project_path(&options, json)?;
+            let result = timeline_query(&path, attached, "project.shaders", json!({}), json)?;
+            let shaders = result.project_shaders.clone().unwrap_or_default();
+            if json {
+                return serde_json::to_string_pretty(&json!({ "shaders": shaders }))
+                    .map_err(|error| CliError::operation_message(json, error.to_string()));
+            }
+            if shaders.is_empty() {
+                return Ok("no shaders".to_owned());
+            }
+            let mut lines = String::new();
+            for shader in &shaders {
+                lines.push_str(&format!(
+                    "{}  {}  {} byte(s)\n",
+                    shader.id,
+                    shader.name,
+                    shader.source.len()
+                ));
+            }
+            Ok(lines)
+        }
+        "add-shader" => {
+            let options = Options::parse(
+                action_args,
+                &["--project", "--attach", "--name", "--source", "--id"],
+                &[],
+                json,
+            )?;
+            let (path, attached) = media_project_path(&options, json)?;
+            let name = required_name(&options, "--name", json)?;
+            let source = read_shader_source(&required_name(&options, "--source", json)?, json)?;
+            let shader_id = match options.value("--id") {
+                Some(value) => parse_shader_id(
+                    value
+                        .to_str()
+                        .ok_or_else(|| CliError::usage(json, "--id must be valid UTF-8"))?,
+                    json,
+                )?,
+                None => ShaderId::generate(),
+            };
+            let result = timeline_mutation(
+                &path,
+                attached,
+                "shader.add",
+                json!({ "shader_id": shader_id, "name": name, "source": source }),
+                json,
+            )?;
+            Ok(render_timeline_command(
+                &result,
+                attached,
+                json,
+                Some(("shader_id", shader_id.to_string())),
+            ))
+        }
+        "set-shader" => {
+            let options = Options::parse(
+                action_args,
+                &["--project", "--attach", "--id", "--name", "--source"],
+                &[],
+                json,
+            )?;
+            let (path, attached) = media_project_path(&options, json)?;
+            let shader_id = parse_shader_id(&required_name(&options, "--id", json)?, json)?;
+            let name = required_name(&options, "--name", json)?;
+            let source = read_shader_source(&required_name(&options, "--source", json)?, json)?;
+            let result = timeline_mutation(
+                &path,
+                attached,
+                "shader.update",
+                json!({ "shader_id": shader_id, "name": name, "source": source }),
+                json,
+            )?;
+            Ok(render_timeline_command(
+                &result,
+                attached,
+                json,
+                Some(("shader_id", shader_id.to_string())),
+            ))
+        }
+        "remove-shader" => {
+            let options =
+                Options::parse(action_args, &["--project", "--attach", "--id"], &[], json)?;
+            let (path, attached) = media_project_path(&options, json)?;
+            let shader_id = parse_shader_id(&required_name(&options, "--id", json)?, json)?;
+            let result = timeline_mutation(
+                &path,
+                attached,
+                "shader.remove",
+                json!({ "shader_id": shader_id }),
                 json,
             )?;
             Ok(render_timeline_command(&result, attached, json, None))
@@ -10930,6 +11029,24 @@ fn parse_clip_id(value: &str, json: bool) -> Result<ClipId, CliError> {
     value
         .parse()
         .map_err(|_| CliError::usage(json, "clip ID must be a canonical lowercase UUIDv4"))
+}
+
+fn parse_shader_id(value: &str, json: bool) -> Result<ShaderId, CliError> {
+    value
+        .parse()
+        .map_err(|_| CliError::usage(json, "shader ID must be a canonical lowercase UUIDv4"))
+}
+
+/// Reads a shader's source from a file.
+///
+/// A file rather than a shell argument: a shader is many lines and a person pasting one
+/// into a command line is a person whose shell will eat the angle brackets. A source
+/// that is not UTF-8 is refused with the same code the checker uses, because the reason
+/// is the same — the renderer cannot compile bytes it cannot read as text.
+fn read_shader_source(path: &str, json: bool) -> Result<String, CliError> {
+    let bytes = std::fs::read(path)
+        .map_err(|_| CliError::usage(json, format!("cannot read shader source {path}")))?;
+    String::from_utf8(bytes).map_err(|_| CliError::usage(json, format!("{path} is not UTF-8")))
 }
 
 fn parse_marker_id(value: &str, json: bool) -> Result<MarkerId, CliError> {

@@ -55,6 +55,20 @@ pub const MAX_TIMELINE_TEXT_BYTES: usize = 65_536;
 pub const MAX_TIMELINE_CAPTION_BYTES: usize = 4_096;
 pub const MAX_CLIP_EFFECTS: usize = 16;
 
+/// How many parameters a shader an effect names may carry.
+///
+/// Sixteen floats is a `vec4<f32>[4]` in the shader's own uniform block, which is
+/// what a look needs: a matrix, three vectors, or sixteen independent dials. A
+/// larger block would be a data channel, not an effect.
+pub const MAX_SHADER_PARAMETERS: usize = 16;
+
+/// The largest magnitude a shader parameter may carry, in thousandths.
+///
+/// Coarse on purpose: a shader parameter is a look dial, not a data channel, and a
+/// bound that a `f32` cannot lose precision inside keeps "the number a person typed"
+/// and "the number the device sees" the same number.
+pub const MAX_SHADER_PARAMETER_MILLI: i32 = 1_000_000;
+
 /// The longest motion-blur streak, in milli-pixels of the composition.
 ///
 /// Sixty-four pixels is a fast subject at a slow shutter and already costs the
@@ -2965,6 +2979,57 @@ impl LutReference {
     }
 }
 
+/// A shader applied to a layer, named in the project's own library.
+///
+/// The reference names rather than embeds, for the same reason a lookup table does:
+/// a project travels with what it needs, and the same shader used on six layers is
+/// one thing to edit rather than six. `or_core` cannot judge the source — it may not
+/// depend on a graphics stack — so a name that resolves to nothing draws the layer
+/// unshaded rather than refusing the frame, which is the difference between one
+/// missing look and a project that will not open.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShaderReference {
+    /// The shader's name in the project library.
+    pub name: String,
+    /// How much of the shader's answer to mix in, in basis points: 0 is none,
+    /// 10 000 is the shader's own picture. Half intensity is what makes an
+    /// opinionated look usable on one shot without editing the source.
+    pub amount_basis_points: u16,
+    /// Values the shader reads from its parameter block, in order, each in
+    /// **thousandths** of the number the shader will see.
+    ///
+    /// Integer thousandths rather than a float, for the reason every other value in
+    /// this project is an integer: two projects that were edited the same way must
+    /// encode the same bytes, and `0.1 + 0.2` is not `0.3` in a format that stores
+    /// what the machine happened to round to. A shader needing finer than a
+    /// thousandth is a shader whose dial is a different kind of dial.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parameters: Vec<i32>,
+}
+
+impl ShaderReference {
+    pub const FULL: u16 = 10_000;
+
+    pub fn is_valid(&self) -> bool {
+        !self.name.trim().is_empty()
+            && self.amount_basis_points <= Self::FULL
+            && self.parameters.len() <= MAX_SHADER_PARAMETERS
+            // The renderer turns each of these into a float by dividing by a
+            // thousand, so a value outside this range would reach the device as a
+            // number nobody could have typed.
+            && self
+                .parameters
+                .iter()
+                .all(|value| value.unsigned_abs() <= MAX_SHADER_PARAMETER_MILLI.unsigned_abs())
+    }
+
+    /// Whether the reference asks for no change at all.
+    pub fn is_inert(&self) -> bool {
+        self.amount_basis_points == 0
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VisualSettings {
@@ -3007,6 +3072,11 @@ pub struct VisualSettings {
     /// megabytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lut: Option<LutReference>,
+    /// A shader drawn over this layer, and how much of it to mix in. Omitted when
+    /// the layer is unshaded, so a project that never used one composites exactly
+    /// as it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shader: Option<ShaderReference>,
     /// Keyframes that override the transform and opacity above for the frames
     /// they cover. Omitted from the file when unused, so a project written
     /// before animation existed opens unchanged.
@@ -3154,6 +3224,7 @@ impl VisualSettings {
             // when the compositor reaches frame 400 and cannot draw it.
             && self.corner_pin.is_none_or(|pin| pin.is_valid())
             && self.wheels.is_none_or(|wheels| wheels.validate().is_ok())
+            && self.shader.as_ref().is_none_or(|shader| shader.is_valid())
     }
 }
 
@@ -3170,6 +3241,7 @@ impl Default for VisualSettings {
             curves: None,
             wheels: None,
             lut: None,
+            shader: None,
             animation: ClipAnimation::default(),
             effects: Vec::new(),
             bypassed: 0,

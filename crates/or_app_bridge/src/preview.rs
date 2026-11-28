@@ -2331,6 +2331,13 @@ mod desktop {
                                     PreviewError::new("VISUAL_PROCESS_FAILED", error.to_string())
                                 })?
                             };
+                            let pixels = draw_clip_shader(
+                                renderer()?,
+                                frame_width,
+                                frame_height,
+                                pixels,
+                                clip.shader.as_ref(),
+                            )?;
                             processed_bytes = processed_bytes
                                 .checked_add(pixels.len())
                                 .filter(|bytes| *bytes <= MAX_VISUAL_PROCESS_BYTES)
@@ -2501,6 +2508,7 @@ mod desktop {
                 };
                 let processed = if clip.effects.is_empty()
                     && transitions.is_empty()
+                    && clip.shader.is_none()
                     && !grade.changes_the_picture()
                 {
                     (pixels, Some(rasterized.id), ink)
@@ -2518,6 +2526,13 @@ mod desktop {
                     .map_err(|error| {
                         PreviewError::new("VISUAL_PROCESS_FAILED", error.to_string())
                     })?;
+                    let processed = draw_clip_shader(
+                        renderer()?,
+                        width,
+                        height,
+                        processed,
+                        clip.shader.as_ref(),
+                    )?;
                     processed_bytes = processed_bytes
                         .checked_add(processed.len())
                         .filter(|bytes| *bytes <= MAX_VISUAL_PROCESS_BYTES)
@@ -3178,7 +3193,7 @@ mod desktop {
     /// frame sitting unchanged under a curve that maps 40 to 67.
     fn rgba_frame_needs_processing(clip: &VideoClip, transitions: &[VisualTransition]) -> bool {
         !clip.effects.is_empty()
-            // A track grade is a per-layer decision too. Eighth time this shortcut
+            // A track grade is a per-layer decision too. Ninth time this shortcut
             // has had to be asked about a new decision: a clip with no effects of
             // its own but a graded track must still go through the processor.
             || live_track_effects(clip) != 0
@@ -3192,6 +3207,7 @@ mod desktop {
                 .wheels
                 .as_ref()
                 .is_some_and(|wheels| !wheels.is_neutral())
+            || clip.shader.is_some()
     }
 
     /// How many of a clip's track effects are switched on.
@@ -3433,6 +3449,7 @@ mod desktop {
 
         fn video_clip(blend: BlendMode) -> VideoClip {
             VideoClip {
+                shader: None,
                 playback_rate: RationalRate::ONE,
                 reversed: false,
                 frozen: false,
@@ -3683,6 +3700,7 @@ mod desktop {
                 frame_rate: Some(RationalRate::new(24, 1).unwrap()),
                 content_end: Some(RationalTime::new(10, 1).unwrap()),
                 video_clips: vec![VideoClip {
+                    shader: None,
                     playback_rate: RationalRate::ONE,
                     reversed: false,
                     frozen: false,
@@ -3759,6 +3777,7 @@ mod desktop {
             assert!(direct_video_clip_at(&program, middle, (1920, 1080)).is_some());
 
             program.video_clips.push(VideoClip {
+                shader: None,
                 playback_rate: RationalRate::ONE,
                 reversed: false,
                 frozen: false,
@@ -3791,6 +3810,7 @@ mod desktop {
             assert!(direct_video_clip_at(&program, middle, (1920, 1080)).is_none());
             program.video_clips.pop();
             program.text_clips.push(TextClip {
+                shader: None,
                 text: "title".to_owned(),
                 formatting: TextFormatting::default(),
                 timeline_start: RationalTime::new(4, 1).unwrap(),
@@ -3912,6 +3932,14 @@ mod desktop {
         wheels: Option<or_core::ColourWheels>,
         /// A lookup table applied to this layer, and how much of it.
         lut: Option<(std::sync::Arc<or_core::Lut>, u16)>,
+        /// A shader drawn over this layer: its source, the values it reads, and how
+        /// much of its answer to mix in.
+        ///
+        /// The SOURCE travels rather than a name, because a name would have to be
+        /// resolved again per frame and a project edited between two frames would draw
+        /// two different looks in one shot. Resolved once while the programme is built,
+        /// like the nested programme beside it.
+        shader: Option<(std::sync::Arc<String>, Vec<f32>, u16)>,
         animation: ClipAnimation,
         effects: Vec<EffectReference>,
         /// Bit `n` set means `effects[n]` is switched off. Kept beside the stack
@@ -4026,6 +4054,9 @@ mod desktop {
         pub(super) curves: Option<or_core::ToneCurves>,
         pub(super) wheels: Option<or_core::ColourWheels>,
         pub(super) lut: Option<(std::sync::Arc<or_core::Lut>, u16)>,
+        /// A shader drawn over this layer: its source, the values it reads, and how
+        /// much of its answer to mix in. Carried exactly as a video layer carries one.
+        pub(super) shader: Option<(std::sync::Arc<String>, Vec<f32>, u16)>,
         pub(super) animation: ClipAnimation,
         pub(super) effects: Vec<EffectReference>,
         pub(super) bypassed: u32,
@@ -4670,8 +4701,11 @@ mod desktop {
         host: &LiveProjectHost,
         key: ProgramKey,
     ) -> Result<PreviewProgram, PreviewError> {
-        let tables = load_lut_tables(host.project_path().as_deref());
-        load_program_with_query(key, tables, |request| query(host, request))
+        let libraries = VisualLibraries {
+            luts: load_lut_tables(host.project_path().as_deref()),
+            shaders: HashMap::new(),
+        };
+        load_program_with_query(key, libraries, |request| query(host, request))
     }
 
     fn load_program_from_session(
@@ -4683,8 +4717,11 @@ mod desktop {
             project_instance_id: session.project_instance_id(),
             revision: session.project_revision(),
         };
-        let tables = load_lut_tables(project_path);
-        load_program_with_query(key, tables, |request| {
+        let libraries = VisualLibraries {
+            luts: load_lut_tables(project_path),
+            shaders: HashMap::new(),
+        };
+        load_program_with_query(key, libraries, |request| {
             session
                 .execute_query(request)
                 .map_err(|error| PreviewError::new("PREVIEW_QUERY_FAILED", error.to_string()))
@@ -4696,6 +4733,69 @@ mod desktop {
     /// A table that no longer parses is skipped: the clip that names it renders
     /// ungraded rather than the whole program failing to load, which is the
     /// difference between one missing grade and a project that will not open.
+    /// The project-level libraries a layer may name: lookup tables and shaders.
+    ///
+    /// Both are read once per programme for the same reason: a name resolved per frame
+    /// would draw a look that changed because a file did, and the preview and the export
+    /// could then disagree about a frame they both drew from one revision.
+    struct VisualLibraries {
+        luts: HashMap<String, std::sync::Arc<or_core::Lut>>,
+        shaders: HashMap<String, std::sync::Arc<String>>,
+    }
+
+    impl VisualLibraries {
+        /// The shader a reference names, with the values it reads in the units the
+        /// device wants.
+        ///
+        /// A name that resolves to nothing is `None`, which draws the layer unshaded
+        /// rather than failing the frame — a shader removed from a project must cost
+        /// one look, not the whole render.
+        fn shader(
+            &self,
+            reference: Option<&or_core::ShaderReference>,
+        ) -> Option<(std::sync::Arc<String>, Vec<f32>, u16)> {
+            let reference = reference?;
+            if reference.is_inert() {
+                return None;
+            }
+            let source = self.shaders.get(&reference.name)?;
+            // Thousandths in the file, the number the shader wrote about in memory.
+            let parameters = reference
+                .parameters
+                .iter()
+                .map(|value| *value as f32 / 1_000.0)
+                .collect();
+            Some((
+                std::sync::Arc::clone(source),
+                parameters,
+                reference.amount_basis_points,
+            ))
+        }
+    }
+
+    /// The shader sources a project holds, keyed by name, from one query answer.
+    ///
+    /// A name is the key because that is what a layer stores. A duplicated name keeps
+    /// the first answer, which the document refuses to write in the first place.
+    fn fill_shader_sources(
+        libraries: &mut VisualLibraries,
+        result: &QueryResult,
+    ) -> Result<(), PreviewError> {
+        let Some(shaders) = result.project_shaders.as_ref() else {
+            return Err(PreviewError::new(
+                "PREVIEW_QUERY_FAILED",
+                "the shaders the project holds were missing",
+            ));
+        };
+        for shader in shaders {
+            libraries
+                .shaders
+                .entry(shader.name.clone())
+                .or_insert_with(|| std::sync::Arc::new(shader.source.clone()));
+        }
+        Ok(())
+    }
+
     fn load_lut_tables(
         project_path: Option<&std::path::Path>,
     ) -> HashMap<String, std::sync::Arc<or_core::Lut>> {
@@ -4714,7 +4814,7 @@ mod desktop {
 
     fn load_program_with_query(
         key: ProgramKey,
-        lut_tables: HashMap<String, std::sync::Arc<or_core::Lut>>,
+        libraries: VisualLibraries,
         mut query_request: impl FnMut(QueryEnvelope) -> Result<QueryResult, PreviewError>,
     ) -> Result<PreviewProgram, PreviewError> {
         let mut media_sources = HashMap::new();
@@ -4775,9 +4875,19 @@ mod desktop {
             offset = next;
         }
 
+        // The shaders a project holds, read with the media: a layer names one by name,
+        // so both libraries are complete before any clip is laid out.
+        let shaders = query_request(QueryEnvelope::project_shaders(
+            key.project_id,
+            key.project_instance_id,
+        ))?;
+        ensure_key(&shaders, key)?;
+        let mut libraries = libraries;
+        fill_shader_sources(&mut libraries, &shaders)?;
+
         build_program(
             key,
-            lut_tables,
+            libraries,
             media_sources,
             media_dimensions,
             media_with_audio,
@@ -4802,7 +4912,7 @@ mod desktop {
         media_dimensions: &HashMap<MediaId, (u32, u32)>,
         media_with_audio: &HashSet<MediaId>,
         media_packed_rgb: &HashSet<MediaId>,
-        lut_tables: &HashMap<String, std::sync::Arc<or_core::Lut>>,
+        libraries: &VisualLibraries,
         query_request: &mut dyn FnMut(QueryEnvelope) -> Result<QueryResult, PreviewError>,
     ) -> Result<Box<PreviewProgram>, PreviewError> {
         if depth >= or_core::MAX_COMPOUND_DEPTH {
@@ -4845,7 +4955,7 @@ mod desktop {
             media_dimensions,
             media_with_audio,
             media_packed_rgb,
-            lut_tables,
+            libraries,
             query_request,
         )?;
         Ok(Box::new(PreviewProgram {
@@ -4894,7 +5004,7 @@ mod desktop {
         media_dimensions: &HashMap<MediaId, (u32, u32)>,
         media_with_audio: &HashSet<MediaId>,
         media_packed_rgb: &HashSet<MediaId>,
-        lut_tables: &HashMap<String, std::sync::Arc<or_core::Lut>>,
+        libraries: &VisualLibraries,
         mut query_request: impl FnMut(QueryEnvelope) -> Result<QueryResult, PreviewError>,
     ) -> Result<TrackLayout, PreviewError> {
         let mut track_clips = Vec::with_capacity(tracks.len());
@@ -4910,7 +5020,7 @@ mod desktop {
             media_dimensions,
             media_with_audio,
             media_packed_rgb,
-            lut_tables,
+            libraries,
             &mut query_request,
         )
     }
@@ -4931,7 +5041,7 @@ mod desktop {
         media_dimensions: &HashMap<MediaId, (u32, u32)>,
         media_with_audio: &HashSet<MediaId>,
         media_packed_rgb: &HashSet<MediaId>,
-        lut_tables: &HashMap<String, std::sync::Arc<or_core::Lut>>,
+        libraries: &VisualLibraries,
         query_request: &mut dyn FnMut(QueryEnvelope) -> Result<QueryResult, PreviewError>,
     ) -> Result<TrackLayout, PreviewError> {
         let mut content_end = None;
@@ -4967,7 +5077,7 @@ mod desktop {
                     media_dimensions,
                     media_with_audio,
                     media_packed_rgb,
-                    lut_tables,
+                    libraries,
                     query_request,
                 )?;
                 nested.insert(clip.clip_id, program);
@@ -5061,7 +5171,7 @@ mod desktop {
                     media_dimensions,
                     media_with_audio,
                     media_packed_rgb,
-                    lut_tables,
+                    libraries,
                     track.state.effects(),
                     track.state.bypassed(),
                 )?;
@@ -5083,7 +5193,7 @@ mod desktop {
     /// is the same, so both go through `lay_out_tracks`.
     fn build_program(
         key: ProgramKey,
-        lut_tables: HashMap<String, std::sync::Arc<or_core::Lut>>,
+        libraries: VisualLibraries,
         media_sources: HashMap<MediaId, MediaSourceRef>,
         media_dimensions: HashMap<MediaId, (u32, u32)>,
         media_with_audio: HashSet<MediaId>,
@@ -5106,7 +5216,7 @@ mod desktop {
             &media_dimensions,
             &media_with_audio,
             &media_packed_rgb,
-            &lut_tables,
+            &libraries,
             &mut query_request,
         )?;
         let result = query_request(QueryEnvelope::timeline_sequence_settings(
@@ -5130,6 +5240,31 @@ mod desktop {
             master: settings.master.clone(),
             buses: settings.buses.clone(),
         })
+    }
+
+    /// Draws a layer's shader over its picture and mixes the answer back in.
+    ///
+    /// `None` when the layer is unshaded, which is the common case and costs one
+    /// branch. A shader that will not compile is reported through
+    /// `VISUAL_PROCESS_FAILED` with the checker's own words rather than silently
+    /// drawing the layer unshaded — a person editing a shader must see why their edit
+    /// did not land.
+    fn draw_clip_shader(
+        renderer: &RenderDevice,
+        width: u32,
+        height: u32,
+        pixels: Vec<u8>,
+        shader: Option<&(std::sync::Arc<String>, Vec<f32>, u16)>,
+    ) -> Result<Vec<u8>, PreviewError> {
+        let Some((source, parameters, amount)) = shader else {
+            return Ok(pixels);
+        };
+        let shaded = renderer
+            .render_user_shader(width, height, &pixels, source.as_str(), parameters)
+            .map_err(|error| PreviewError::new("VISUAL_PROCESS_FAILED", error.to_string()))?;
+        let mut mixed = pixels;
+        or_render::mix_premultiplied_into(&mut mixed, &shaded, *amount);
+        Ok(mixed)
     }
 
     /// Resolves a clip's LUT reference against the project's own tables.
@@ -5199,7 +5334,7 @@ mod desktop {
         media_dimensions: &HashMap<MediaId, (u32, u32)>,
         media_with_audio: &HashSet<MediaId>,
         media_packed_rgb: &HashSet<MediaId>,
-        lut_tables: &HashMap<String, std::sync::Arc<or_core::Lut>>,
+        libraries: &VisualLibraries,
         track_effects: &[EffectReference],
         track_bypassed: u32,
     ) -> Result<(), PreviewError> {
@@ -5282,7 +5417,8 @@ mod desktop {
                     corner_pin: settings.corner_pin,
                     curves: settings.curves,
                     wheels: settings.wheels,
-                    lut: resolve_lut(lut_tables, settings.lut.as_ref()),
+                    lut: resolve_lut(&libraries.luts, settings.lut.as_ref()),
+                    shader: libraries.shader(settings.shader.as_ref()),
                     animation: settings.animation,
                     effects: settings.effects,
                     bypassed: settings.bypassed,
@@ -5345,7 +5481,8 @@ mod desktop {
                     corner_pin: settings.corner_pin,
                     curves: settings.curves,
                     wheels: settings.wheels,
-                    lut: resolve_lut(lut_tables, settings.lut.as_ref()),
+                    lut: resolve_lut(&libraries.luts, settings.lut.as_ref()),
+                    shader: libraries.shader(settings.shader.as_ref()),
                     animation: settings.animation,
                     effects: settings.effects,
                     bypassed: settings.bypassed,
@@ -5450,7 +5587,8 @@ mod desktop {
                         corner_pin: settings.corner_pin,
                         curves: settings.curves,
                         wheels: settings.wheels,
-                        lut: resolve_lut(lut_tables, settings.lut.as_ref()),
+                        lut: resolve_lut(&libraries.luts, settings.lut.as_ref()),
+                        shader: libraries.shader(settings.shader.as_ref()),
                         animation: settings.animation,
                         effects: settings.effects,
                         bypassed: settings.bypassed,
@@ -5706,6 +5844,142 @@ mod desktop {
                 "the compound clip's own duration is its window"
             );
         }
+
+        /// A title that names a shader is laid out WITH that shader's source.
+        ///
+        /// The whole path is walked: the shader is added through the command a person's
+        /// edit uses, the layer names it, and the programme must come back holding the
+        /// source and the dials in the units the device wants. A lane that only tested
+        /// `VisualLibraries::shader` would prove the lookup and say nothing about
+        /// whether the programme ever calls it.
+        #[test]
+        fn a_layer_that_names_a_shader_is_laid_out_with_it() {
+            use or_core::{RationalTime, ShaderId, TextFormatting, TrackKind};
+
+            const SOURCE: &str =
+                "@fragment\nfn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }\n";
+
+            let document = or_core::ProjectDocument::new("Shaded");
+            let mut session = or_core::ProjectSession::open(document);
+            let track_id = or_core::TrackId::generate();
+            let clip_id = or_core::ClipId::generate();
+            let shader_id = ShaderId::generate();
+            let project_id = session.project_id();
+            let instance = session.project_instance_id();
+
+            session
+                .execute_command(or_core::CommandEnvelope::add_shader(
+                    project_id,
+                    instance,
+                    session.project_revision(),
+                    shader_id,
+                    "Warm fade".to_owned(),
+                    SOURCE.to_owned(),
+                ))
+                .expect("a shader");
+            session
+                .execute_command(or_core::CommandEnvelope::add_timeline_track(
+                    project_id,
+                    instance,
+                    session.project_revision(),
+                    track_id,
+                    TrackKind::Text,
+                ))
+                .expect("a text track");
+
+            let mut settings = or_core::VisualSettings::default();
+            settings.shader = Some(or_core::ShaderReference {
+                name: "Warm fade".to_owned(),
+                amount_basis_points: 5_000,
+                // Thousandths in the file, the number the shader reads in memory.
+                parameters: vec![250, -1_500],
+            });
+            session
+                .execute_command(or_core::CommandEnvelope::insert_timeline_clip_content(
+                    project_id,
+                    instance,
+                    session.project_revision(),
+                    clip_id,
+                    track_id,
+                    RationalTime::ZERO,
+                    RationalTime::new(2, 1).expect("two seconds"),
+                    or_core::ClipContent::Text {
+                        text: "Title".to_owned(),
+                        formatting: TextFormatting::default(),
+                    },
+                    or_core::ClipSettings::Visual(settings),
+                ))
+                .expect("a title naming a shader");
+
+            let program = load_program_from_session(&session, None).expect("the programme loads");
+            assert_eq!(program.text_clips.len(), 1, "the title is laid out");
+            let laid = &program.text_clips[0];
+            let (source, parameters, amount) = laid
+                .shader
+                .as_ref()
+                .expect("the laid-out title carries its shader");
+            assert_eq!(source.as_str(), SOURCE);
+            assert_eq!(*amount, 5_000);
+            assert_eq!(
+                parameters,
+                &vec![0.25_f32, -1.5],
+                "the dials are converted from thousandths exactly once"
+            );
+        }
+
+        /// A layer naming a shader the project does not hold draws unshaded.
+        ///
+        /// The reference is resolved against the library, so a name that is absent never
+        /// reaches the renderer. What matters is that the programme still LOADS: one
+        /// missing look must not cost a project that will not open.
+        #[test]
+        fn a_layer_naming_a_shader_the_project_lacks_still_loads() {
+            use or_core::{RationalTime, TextFormatting, TrackKind};
+
+            let document = or_core::ProjectDocument::new("Missing");
+            let mut session = or_core::ProjectSession::open(document);
+            let track_id = or_core::TrackId::generate();
+            let clip_id = or_core::ClipId::generate();
+            let project_id = session.project_id();
+            let instance = session.project_instance_id();
+            session
+                .execute_command(or_core::CommandEnvelope::add_timeline_track(
+                    project_id,
+                    instance,
+                    session.project_revision(),
+                    track_id,
+                    TrackKind::Text,
+                ))
+                .expect("a text track");
+            let mut settings = or_core::VisualSettings::default();
+            settings.shader = Some(or_core::ShaderReference {
+                name: "Nowhere".to_owned(),
+                amount_basis_points: 10_000,
+                parameters: Vec::new(),
+            });
+            session
+                .execute_command(or_core::CommandEnvelope::insert_timeline_clip_content(
+                    project_id,
+                    instance,
+                    session.project_revision(),
+                    clip_id,
+                    track_id,
+                    RationalTime::ZERO,
+                    RationalTime::new(2, 1).expect("two seconds"),
+                    or_core::ClipContent::Text {
+                        text: "Title".to_owned(),
+                        formatting: TextFormatting::default(),
+                    },
+                    or_core::ClipSettings::Visual(settings),
+                ))
+                .expect("a title naming a shader nothing holds");
+            let program = load_program_from_session(&session, None).expect("the programme loads");
+            assert_eq!(program.text_clips.len(), 1);
+            assert!(
+                program.text_clips[0].shader.is_none(),
+                "a name that resolves to nothing draws the layer unshaded"
+            );
+        }
     }
 
     #[cfg(test)]
@@ -5770,7 +6044,10 @@ mod desktop {
             let mut content_end = None;
             let mut sources = HashMap::new();
             let dimensions: HashMap<MediaId, (u32, u32)> = HashMap::new();
-            let tables: HashMap<String, std::sync::Arc<or_core::Lut>> = HashMap::new();
+            let libraries = VisualLibraries {
+                luts: HashMap::new(),
+                shaders: HashMap::new(),
+            };
             let no_set = HashSet::new();
 
             add_clip(
@@ -5799,7 +6076,7 @@ mod desktop {
                 &dimensions,
                 &no_set,
                 &no_set,
-                &tables,
+                &libraries,
                 &[],
                 0,
             )
@@ -10349,6 +10626,7 @@ mod desktop {
         #[test]
         fn a_bypassed_entry_is_not_a_live_effect() {
             let clip = |effects: Vec<EffectReference>, bypassed: u32| VideoClip {
+                shader: None,
                 source: MediaSourceRef::local_file("file:///tmp/or-bypass.wav").unwrap(),
                 source_dimensions: None,
                 packed_rgb: false,
@@ -12126,6 +12404,7 @@ mod desktop {
                 frame_rate: Some(rate),
                 content_end: Some(duration),
                 video_clips: vec![VideoClip {
+                    shader: None,
                     source,
                     source_dimensions: Some(dimensions),
                     packed_rgb: false,
@@ -12710,6 +12989,7 @@ mod desktop {
                 content_end: Some(duration),
                 video_clips: Vec::new(),
                 text_clips: vec![TextClip {
+                    shader: None,
                     text: "Animated".to_owned(),
                     formatting: TextFormatting {
                         size_milli_points: 72_000,
@@ -13135,6 +13415,7 @@ mod desktop {
                 frame_rate: Some(rate),
                 content_end: Some(duration),
                 video_clips: vec![VideoClip {
+                    shader: None,
                     source: MediaSourceRef::from_file_path(&source).expect("source path"),
                     source_dimensions: Some((source_width, source_height)),
                     // The bench fixture is an ordinary YUV camera file, so the
@@ -13181,6 +13462,7 @@ mod desktop {
                 }],
                 text_clips: if with_text {
                     vec![TextClip {
+                        shader: None,
                         text: "Export benchmark".to_owned(),
                         formatting: TextFormatting::DEFAULT,
                         timeline_start: RationalTime::ZERO,
@@ -14055,6 +14337,7 @@ mod desktop {
                 content_end: Some(duration),
                 video_clips: Vec::new(),
                 text_clips: vec![TextClip {
+                    shader: None,
                     text: "A".to_owned(),
                     formatting: TextFormatting::DEFAULT,
                     timeline_start: RationalTime::ZERO,
@@ -14721,6 +15004,7 @@ mod desktop {
                 content_end: Some(duration),
                 video_clips: Vec::new(),
                 text_clips: vec![TextClip {
+                    shader: None,
                     text: "A".to_owned(),
                     formatting: TextFormatting::DEFAULT,
                     timeline_start: RationalTime::ZERO,
@@ -15089,6 +15373,7 @@ mod desktop {
                 canvas: Some(or_core::SequenceCanvas::new(WIDTH, HEIGHT).expect("canvas")),
                 shutter: or_core::ShutterInterval::CLOSED,
                 video_clips: vec![VideoClip {
+                    shader: None,
                     // Never opened: a compound clip has no source, and this lane
                     // would fail loudly if the renderer ever tried to decode one.
                     source: MediaSourceRef::from_file_path("/fixture/nested-never-decoded.png")
@@ -15192,6 +15477,7 @@ mod desktop {
         /// no assertion has to argue about antialiasing noise.
         fn moving_text(duration: RationalTime) -> TextClip {
             TextClip {
+                shader: None,
                 text: "I".to_owned(),
                 formatting: TextFormatting {
                     size_milli_points: 30_000,
@@ -15687,6 +15973,7 @@ mod text_scissor_tests {
 
     fn clip(transform: Transform) -> TextClip {
         TextClip {
+            shader: None,
             text: "Title".into(),
             formatting: TextFormatting::DEFAULT,
             timeline_start: RationalTime::new(0, 1).expect("valid"),

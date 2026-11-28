@@ -8090,3 +8090,124 @@ fn effects_render_shader_writes_a_picture_of_the_requested_size() {
         "{failure}"
     );
 }
+
+/// A shader can be added, listed, edited and removed from the command line.
+///
+/// The library is the project's, not the file's: a shader added here is what a layer
+/// names, so the verbs have to reach the same registry the renderer reads.
+#[test]
+fn timeline_shaders_are_added_listed_edited_and_removed() {
+    let directory = TestDirectory::new();
+    let path = directory.project_path();
+    create_project(&path, "Shaders");
+    let source = directory.path().join("fade.wgsl");
+    fs::write(
+        &source,
+        "@fragment\nfn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }\n",
+    )
+    .unwrap();
+
+    let mut add_args = path_args(
+        &["timeline", "add-shader"],
+        "--project",
+        &path,
+        &[
+            "--name",
+            "Warm fade",
+            "--source",
+            source.to_str().expect("a UTF-8 path"),
+        ],
+    );
+    add_args.push("--json".into());
+    let (added, _) = json_success(add_args);
+    assert_eq!(added["command"]["command_id"], "shader.add");
+    let shader_id = added["shader_id"]
+        .as_str()
+        .expect("the answer names the shader")
+        .to_owned();
+
+    let mut list_args = path_args(&["timeline", "shaders"], "--project", &path, &[]);
+    list_args.push("--json".into());
+    let (listed, _) = json_success(list_args);
+    let rows = listed["shaders"].as_array().expect("a list of shaders");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["name"], "Warm fade");
+    assert_eq!(
+        rows[0]["source"],
+        "@fragment\nfn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }\n"
+    );
+
+    let edited = directory.path().join("cool.wgsl");
+    fs::write(
+        &edited,
+        "@fragment\nfn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(0.0); }\n",
+    )
+    .unwrap();
+    let mut set_args = path_args(
+        &["timeline", "set-shader"],
+        "--project",
+        &path,
+        &[
+            "--id",
+            &shader_id,
+            "--name",
+            "Cool fade",
+            "--source",
+            edited.to_str().expect("a UTF-8 path"),
+        ],
+    );
+    set_args.push("--json".into());
+    let (updated, _) = json_success(set_args);
+    assert_eq!(updated["command"]["command_id"], "shader.update");
+
+    let mut remove_args = path_args(
+        &["timeline", "remove-shader"],
+        "--project",
+        &path,
+        &["--id", &shader_id],
+    );
+    remove_args.push("--json".into());
+    let (removed, _) = json_success(remove_args);
+    assert_eq!(removed["command"]["command_id"], "shader.remove");
+
+    let mut after_args = path_args(&["timeline", "shaders"], "--project", &path, &[]);
+    after_args.push("--json".into());
+    let (after, _) = json_success(after_args);
+    assert!(after["shaders"].as_array().expect("a list").is_empty());
+}
+
+/// A shader source that is not UTF-8 is refused rather than stored as bytes.
+#[test]
+fn timeline_add_shader_refuses_a_source_it_cannot_read() {
+    let directory = TestDirectory::new();
+    let path = directory.project_path();
+    create_project(&path, "Shaders");
+    let source = directory.path().join("broken.wgsl");
+    fs::write(&source, [0xff_u8, 0xfe, 0xfd]).unwrap();
+    let mut args = path_args(
+        &["timeline", "add-shader"],
+        "--project",
+        &path,
+        &[
+            "--name",
+            "Broken",
+            "--source",
+            source.to_str().expect("a UTF-8 path"),
+        ],
+    );
+    args.push("--json".into());
+    let output = cli(args);
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let failure: Value = serde_json::from_slice(&output.stdout).expect("a JSON error");
+    assert!(
+        failure["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("not UTF-8")),
+        "{failure}"
+    );
+}

@@ -4161,6 +4161,8 @@ fn operation_error_code(code: OperationErrorCode) -> &'static str {
         OperationErrorCode::TimelineSequenceNotFound => "TIMELINE_SEQUENCE_NOT_FOUND",
         OperationErrorCode::TimelineSequenceTooDeep => "TIMELINE_SEQUENCE_TOO_DEEP",
         OperationErrorCode::TimelineSequenceInUse => "TIMELINE_SEQUENCE_IN_USE",
+        OperationErrorCode::ShaderNotFound => "SHADER_NOT_FOUND",
+        OperationErrorCode::ShaderInUse => "SHADER_IN_USE",
     }
 }
 
@@ -4673,6 +4675,7 @@ pub(super) mod tests {
             timeline_sequence_settings: None,
             project_sequences: None,
             sequence_timeline: None,
+            project_shaders: None,
         };
         let clip_id = ClipId::generate();
         let text_clip_id = ClipId::generate();
@@ -4810,6 +4813,7 @@ pub(super) mod tests {
             timeline_sequence_settings: None,
             project_sequences: None,
             sequence_timeline: None,
+            project_shaders: None,
         };
         let marker_id = MarkerId::generate();
         let marker_page = TimelineMarkerPage {
@@ -4867,6 +4871,7 @@ pub(super) mod tests {
             timeline_sequence_settings: None,
             project_sequences: None,
             sequence_timeline: None,
+            project_shaders: None,
         };
         let snap = TimelineSnapResult {
             raw_target_time: RationalTime::new(5, 2).unwrap(),

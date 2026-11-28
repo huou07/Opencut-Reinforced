@@ -27,7 +27,7 @@ pub struct QueryDescriptor {
     pub schema_version: u64,
 }
 
-pub(super) const COMMANDS: [CommandDescriptor; 36] = [
+pub(super) const COMMANDS: [CommandDescriptor; 39] = [
     CommandDescriptor {
         id: PROJECT_RENAME_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
@@ -233,6 +233,24 @@ pub(super) const COMMANDS: [CommandDescriptor; 36] = [
         allowed_in_transaction: false,
     },
     CommandDescriptor {
+        id: SHADER_ADD_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: SHADER_UPDATE_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: SHADER_REMOVE_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
         id: TIMELINE_SEQUENCES_REMOVE_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
         mutates_project: true,
@@ -246,7 +264,7 @@ pub(super) const COMMANDS: [CommandDescriptor; 36] = [
     },
 ];
 
-pub(super) const QUERIES: [QueryDescriptor; 10] = [
+pub(super) const QUERIES: [QueryDescriptor; 11] = [
     QueryDescriptor {
         id: PROJECT_SUMMARY_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
@@ -285,6 +303,10 @@ pub(super) const QUERIES: [QueryDescriptor; 10] = [
     },
     QueryDescriptor {
         id: PROJECT_SEQUENCE_TIMELINE_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+    },
+    QueryDescriptor {
+        id: PROJECT_SHADERS_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
     },
 ];
@@ -1034,6 +1056,73 @@ impl CommandEnvelope {
         }
     }
 
+    /// Adds a shader to the project's library.
+    ///
+    /// A CREATION verb rather than a whole-set one, for the same reason a sequence is:
+    /// one shader is added or edited at a time by a person in an editor, and posting
+    /// the whole library would make two editors overwrite each other's work.
+    pub fn add_shader(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        shader_id: crate::ShaderId,
+        name: String,
+        source: String,
+    ) -> Self {
+        Self {
+            command_id: SHADER_ADD_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({
+                "shader_id": shader_id,
+                "name": name,
+                "source": source,
+            }),
+        }
+    }
+
+    /// Replaces a held shader's name and source.
+    pub fn update_shader(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        shader_id: crate::ShaderId,
+        name: String,
+        source: String,
+    ) -> Self {
+        Self {
+            command_id: SHADER_UPDATE_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({
+                "shader_id": shader_id,
+                "name": name,
+                "source": source,
+            }),
+        }
+    }
+
+    /// Removes a shader, refusing while any layer still names it.
+    pub fn remove_shader(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        shader_id: crate::ShaderId,
+    ) -> Self {
+        Self {
+            command_id: SHADER_REMOVE_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({ "shader_id": shader_id }),
+        }
+    }
+
     /// Removes a sequence, refusing while any compound clip still names it.
     pub fn remove_timeline_sequence(
         project_id: ProjectId,
@@ -1314,6 +1403,16 @@ impl QueryEnvelope {
         }
     }
 
+    pub fn project_shaders(project_id: ProjectId, project_instance_id: ProjectInstanceId) -> Self {
+        Self {
+            query_id: PROJECT_SHADERS_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            arguments: serde_json::json!({}),
+        }
+    }
+
     pub fn timeline_sequence_settings(
         project_id: ProjectId,
         project_instance_id: ProjectInstanceId,
@@ -1497,6 +1596,37 @@ pub enum TimelineTrimEdge {
     End,
 }
 
+/// One held shader, in the shape a change set can carry.
+///
+/// A change set is BOTH a description for a client and the thing undo replays, so it
+/// holds the source as well as the name: a shader IS its source, and a row carrying
+/// only a name would leave undo unable to restore one that was edited.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShaderRow {
+    pub id: crate::ShaderId,
+    pub name: String,
+    pub source: String,
+}
+
+impl ShaderRow {
+    pub(crate) fn of(shader: &crate::HeldShader) -> Self {
+        Self {
+            id: shader.id(),
+            name: shader.name().to_owned(),
+            source: shader.source().to_owned(),
+        }
+    }
+
+    /// The domain shader this row describes, or `None` when the row is not one.
+    ///
+    /// Runs the same constructor a load does, so a row from a newer build cannot
+    /// restore a shader this build would refuse to open.
+    pub(crate) fn into_domain(self) -> Option<crate::HeldShader> {
+        crate::HeldShader::new(self.id, self.name, self.source)
+    }
+}
+
 /// One held sequence, in the shape a change set can carry.
 ///
 /// A change set is BOTH a description for a client and the thing undo replays, so it
@@ -1560,6 +1690,15 @@ pub enum ProjectChange {
     TimelineSequenceCanvasChanged {
         before: Option<SequenceCanvas>,
         after: Option<SequenceCanvas>,
+    },
+    /// The held-shader registry changed: which shaders exist, their names and sources.
+    ///
+    /// The rows carry the SOURCE as well, unlike a sequence row, because a shader IS its
+    /// source: a row that described only a name would be a description no undo could
+    /// replay.
+    ShadersChanged {
+        before: Vec<ShaderRow>,
+        after: Vec<ShaderRow>,
     },
     /// The held-sequence registry changed: which sequences exist, and their names.
     ///
@@ -1840,6 +1979,16 @@ impl ChangeSet {
         Self::try_single(ProjectChange::TimelineSequenceCanvasChanged { before, after })
     }
 
+    pub(super) fn shaders_changed(
+        before: Vec<ShaderRow>,
+        after: Vec<ShaderRow>,
+    ) -> Result<Self, OperationError> {
+        if before == after {
+            return Ok(Self::default());
+        }
+        Self::try_single(ProjectChange::ShadersChanged { before, after })
+    }
+
     pub(super) fn timeline_sequences_changed(
         before: Vec<SequenceRow>,
         after: Vec<SequenceRow>,
@@ -1932,6 +2081,32 @@ impl ChangeSet {
                 Ok((
                     StagedHistoryChange::SetSequenceCanvas(target),
                     Self::timeline_sequence_canvas_changed(current, target)?,
+                ))
+            }
+            ProjectChange::ShadersChanged { before, after } => {
+                let (expected, from_rows, to_rows) = if reverse {
+                    (after.clone(), after.clone(), before.clone())
+                } else {
+                    (before.clone(), before.clone(), after.clone())
+                };
+                let current = project
+                    .shaders()
+                    .iter()
+                    .map(ShaderRow::of)
+                    .collect::<Vec<_>>();
+                if current != expected {
+                    return Err(OperationError::new(OperationErrorCode::HistoryConflict));
+                }
+                let mut target = Vec::with_capacity(to_rows.len());
+                for row in to_rows.clone() {
+                    let shader = row
+                        .into_domain()
+                        .ok_or_else(|| OperationError::new(OperationErrorCode::HistoryConflict))?;
+                    target.push(shader);
+                }
+                Ok((
+                    StagedHistoryChange::SetShaders(target),
+                    Self::shaders_changed(from_rows, to_rows)?,
                 ))
             }
             ProjectChange::TimelineSequencesChanged { before, after } => {
@@ -2402,6 +2577,7 @@ pub(super) enum StagedHistoryChange {
     SetMaster(crate::MasterBus),
     SetBuses(Vec<crate::AudioBus>),
     SetSequences(Vec<crate::HeldSequence>),
+    SetShaders(Vec<crate::HeldShader>),
     InsertMedia {
         item: MediaItem,
         index: usize,
@@ -2550,6 +2726,22 @@ pub struct QueryResult {
     pub project_sequences: Option<Vec<SequenceSummary>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sequence_timeline: Option<Box<SequenceTimelineView>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_shaders: Option<Vec<ShaderSummary>>,
+}
+
+/// One shader a project holds, with its source.
+///
+/// The source travels in the answer rather than being fetched per name, because the
+/// renderer resolves a layer's shader while it builds a frame: a second round trip per
+/// layer per frame would be a query in the middle of a render for a document that is
+/// bounded at `MAX_HELD_SHADERS` entries of at most `MAX_SHADER_SOURCE_BYTES` each.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShaderSummary {
+    pub id: crate::ShaderId,
+    pub name: String,
+    pub source: String,
 }
 
 /// One track of a held sequence, with its clips.
@@ -2785,6 +2977,10 @@ pub enum OperationErrorCode {
     TimelineSequenceTooDeep,
     /// A sequence is still named by a compound clip, so it cannot be removed.
     TimelineSequenceInUse,
+    /// No shader of that id is held by the project.
+    ShaderNotFound,
+    /// A layer still names the shader, so it cannot be removed.
+    ShaderInUse,
 }
 
 /// A safe structured operation error with a stable code and optional context.
@@ -2874,6 +3070,8 @@ impl fmt::Display for OperationError {
             OperationErrorCode::TimelineSequenceInUse => {
                 "a compound clip still draws this sequence"
             }
+            OperationErrorCode::ShaderNotFound => "the shader this edit names is not held",
+            OperationErrorCode::ShaderInUse => "a layer still draws this shader",
             OperationErrorCode::TimelineMediaIncompatible => {
                 "media has no stream compatible with the timeline track"
             }

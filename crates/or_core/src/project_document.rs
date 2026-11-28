@@ -7,9 +7,9 @@ use crate::{
     MAX_TIMELINE_MARKERS, MAX_TIMELINE_TRACKS, MarkerId, Mask, MasterBus, MediaId, MediaItem,
     MediaMetadata, MediaSourceRef, MediaStreamMetadata, Opacity, OtherStreamMetadata,
     PitchShiftSettings, ProjectId, ProjectRevision, ProjectTimeline, RationalRate, RationalTime,
-    ReverbSettings, SequenceCanvas, SequenceId, ShaderId, ShutterInterval, TextFormatting,
-    TimeRange, TimelineClip, TimelineMarker, TimelineTrack, ToneCurves, TrackId, TrackKind,
-    TrackState, Transform, TransitionReference, VideoStreamMetadata, VisualSettings,
+    ReverbSettings, SequenceCanvas, SequenceId, ShaderId, ShaderReference, ShutterInterval,
+    TextFormatting, TimeRange, TimelineClip, TimelineMarker, TimelineTrack, ToneCurves, TrackId,
+    TrackKind, TrackState, Transform, TransitionReference, VideoStreamMetadata, VisualSettings,
     VoiceEnhanceSettings,
 };
 use serde::{Deserialize, Deserializer, Serialize};
@@ -22,7 +22,7 @@ use std::{
 };
 
 const PROJECT_FORMAT_MARKER: &str = "opencut-reinforced-project";
-pub const CURRENT_PROJECT_SCHEMA_VERSION: u32 = 16;
+pub const CURRENT_PROJECT_SCHEMA_VERSION: u32 = 17;
 
 /// Canonical persistent state for a project.
 ///
@@ -689,6 +689,22 @@ impl ProjectDocument {
         Ok(document)
     }
 
+    /// Version 17's payload means what version 16's means, and names its own
+    /// failures: the layer-level shader is a version 17 field, so a shader that
+    /// cannot be held is a version 17 problem.
+    fn from_v17(project: ProjectStateV11) -> Result<Self, ProjectCodecError> {
+        Self::from_v16(ProjectStateV10 {
+            id: project.id,
+            revision: project.revision,
+            name: project.name,
+            media: project.media,
+            timeline: project.timeline,
+            sequences: project.sequences,
+            shaders: project.shaders,
+        })
+        .map_err(|_| ProjectCodecError::InvalidV17Data)
+    }
+
     fn from_v15(project: ProjectStateV9) -> Result<Self, ProjectCodecError> {
         let media = decode_media_library_v7(project.media, ProjectCodecError::InvalidV15Data)?;
         let timeline = project
@@ -1270,6 +1286,36 @@ struct ProjectFileV16 {
     project: ProjectStateV10,
 }
 
+/// Version 17 payload: the same shape as version 16.
+///
+/// The only thing that moved is a field inside a clip's visual settings — a layer may
+/// now name a shader. That is a field a version 16 build does not have, and
+/// `DurableVisualSettings` carries `deny_unknown_fields`, so without a new version
+/// number a version 16 build would call every project holding a shader DAMAGED rather
+/// than newer. The payload type is declared separately for that reason alone; the
+/// document's own shape is version 16's.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectStateV11 {
+    id: ProjectId,
+    revision: ProjectRevision,
+    name: String,
+    media: Vec<MediaItemV7>,
+    timeline: ProjectTimelineV7,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sequences: Vec<HeldSequenceV1>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    shaders: Vec<HeldShaderV1>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectFileV17 {
+    format: String,
+    schema_version: u32,
+    project: ProjectStateV11,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProjectStateV8 {
@@ -1405,6 +1451,8 @@ struct DurableVisualSettings {
     wheels: Option<ColourWheels>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lut: Option<LutReference>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shader: Option<ShaderReference>,
     #[serde(default, skip_serializing_if = "ClipAnimation::is_empty")]
     animation: ClipAnimation,
     #[serde(deserialize_with = "deserialize_effect_references")]
@@ -1485,6 +1533,7 @@ impl DurableVisualSettings {
             curves: self.curves,
             wheels: self.wheels,
             lut: self.lut,
+            shader: self.shader,
             animation: self.animation,
             effects: self.effects,
             bypassed: self.bypassed,
@@ -1509,6 +1558,7 @@ impl From<&VisualSettings> for DurableVisualSettings {
             curves: settings.curves.clone(),
             wheels: settings.wheels,
             lut: settings.lut.clone(),
+            shader: settings.shader.clone(),
             animation: settings.animation.clone(),
             effects: settings.effects.clone(),
             bypassed: settings.bypassed,
@@ -2551,13 +2601,14 @@ impl From<&ProjectDocument> for ProjectFileV8 {
     }
 }
 
-impl From<&ProjectDocument> for ProjectFileV16 {
-    /// The current writer. Everything a version 15 file carried, plus the shaders.
+impl From<&ProjectDocument> for ProjectFileV17 {
+    /// The current writer. Everything a version 16 file carried, plus a layer's
+    /// shader reference, which lives inside the clip settings.
     fn from(document: &ProjectDocument) -> Self {
         Self {
             format: PROJECT_FORMAT_MARKER.to_owned(),
             schema_version: CURRENT_PROJECT_SCHEMA_VERSION,
-            project: ProjectStateV10 {
+            project: ProjectStateV11 {
                 id: document.id,
                 revision: document.revision,
                 name: document.name.clone(),
@@ -2750,6 +2801,9 @@ pub enum ProjectCodecError {
     InvalidV15Data,
     /// The payload of a schema version 16 file, which is version 15 plus shaders.
     InvalidV16Data,
+    /// Version 17 data is invalid: a layer names a shader it cannot hold, or a
+    /// parameter is outside the range a device can be handed.
+    InvalidV17Data,
     /// Version 15 or later data that names something this build does not know.
     ///
     /// A project naming a value the engine has no variant for — an effect, a track
@@ -2844,6 +2898,9 @@ impl fmt::Display for ProjectCodecError {
             Self::InvalidV15Data => {
                 formatter.write_str("project schema version 15 data is invalid")
             }
+            Self::InvalidV17Data => {
+                formatter.write_str("project schema version 17 data is invalid")
+            }
             Self::InvalidV16Data => {
                 formatter.write_str("project schema version 16 data is invalid")
             }
@@ -2869,27 +2926,27 @@ pub fn encode_project(document: &ProjectDocument) -> Result<String, ProjectCodec
     // given check arrived in. A caller told "version 14 data is invalid" while writing
     // a version 16 file would be looking for a bug in a format nobody wrote — a
     // mismatch the cycle lane caught.
-    validate_media_library(&document.media, ProjectCodecError::InvalidV16Data)?;
+    validate_media_library(&document.media, ProjectCodecError::InvalidV17Data)?;
     document
         .timeline
         .validate(&document.media)
-        .map_err(|_| ProjectCodecError::InvalidV16Data)?;
+        .map_err(|_| ProjectCodecError::InvalidV17Data)?;
     document
         .validate_sequences()
-        .map_err(|_| ProjectCodecError::InvalidV16Data)?;
+        .map_err(|_| ProjectCodecError::InvalidV17Data)?;
     // A project may not hold two shaders under one id, and may not hold more of them
     // than the bound. Both are checked where they are WRITTEN, not only where they are
     // read: a file this build produced must be a file this build would accept.
     if document.shaders.len() > crate::MAX_HELD_SHADERS {
-        return Err(ProjectCodecError::InvalidV16Data);
+        return Err(ProjectCodecError::InvalidV17Data);
     }
     let mut shader_ids = std::collections::HashSet::with_capacity(document.shaders.len());
     for shader in &document.shaders {
         if !shader_ids.insert(shader.id) {
-            return Err(ProjectCodecError::InvalidV16Data);
+            return Err(ProjectCodecError::InvalidV17Data);
         }
     }
-    let mut encoded = serde_json::to_string_pretty(&ProjectFileV16::from(document))
+    let mut encoded = serde_json::to_string_pretty(&ProjectFileV17::from(document))
         .map_err(|_| ProjectCodecError::SerializationFailure)?;
     encoded.push('\n');
     Ok(encoded)
@@ -3054,6 +3111,15 @@ pub fn decode_project(encoded: &str) -> Result<ProjectDocument, ProjectCodecErro
             }
             ProjectDocument::from_v16(file.project)
         }
+        17 => {
+            let file: ProjectFileV17 = serde_json::from_str(encoded).map_err(|error| {
+                ProjectCodecError::unknown_name(error, ProjectCodecError::InvalidV17Data)
+            })?;
+            if file.format != PROJECT_FORMAT_MARKER || file.schema_version != 17 {
+                return Err(ProjectCodecError::InvalidV17Data);
+            }
+            ProjectDocument::from_v17(file.project)
+        }
         _ => Err(ProjectCodecError::UnsupportedSchemaVersion(schema_version)),
     }
 }
@@ -3127,7 +3193,7 @@ mod tests {
         assert_ne!(damaged, encoded, "the fixture must actually be patched");
         assert_eq!(
             decode_project(&damaged),
-            Err(ProjectCodecError::InvalidV16Data),
+            Err(ProjectCodecError::InvalidV17Data),
             "a damaged current-version file must not be reported against an older version"
         );
     }
@@ -3291,7 +3357,7 @@ mod tests {
         };
         let encoded = encode_project(&document).expect("a project holding a shader");
         assert!(
-            encoded.contains(r#""schema_version": 16"#),
+            encoded.contains(r#""schema_version": 17"#),
             "the writer must declare the version that carries shaders"
         );
         assert!(encoded.contains(r#""shaders""#), "{encoded}");
@@ -3344,7 +3410,7 @@ mod tests {
         };
         assert_eq!(
             encode_project(&document).expect_err("the encoder catches nothing here"),
-            ProjectCodecError::InvalidV16Data
+            ProjectCodecError::InvalidV17Data
         );
     }
 
@@ -3743,7 +3809,7 @@ mod tests {
         assert_ne!(patched, encoded, "the fixture must actually be patched");
         assert_eq!(
             decode_project(&patched),
-            Err(ProjectCodecError::InvalidV16Data)
+            Err(ProjectCodecError::InvalidV17Data)
         );
     }
 
@@ -4096,7 +4162,7 @@ mod tests {
             json!(true);
         assert_eq!(
             decode_project(&invalid.to_string()),
-            Err(ProjectCodecError::InvalidV16Data)
+            Err(ProjectCodecError::InvalidV17Data)
         );
 
         let mut invalid = value;
@@ -4104,7 +4170,7 @@ mod tests {
             json!("x".repeat(MAX_TIMELINE_TEXT_BYTES + 1));
         assert_eq!(
             decode_project(&invalid.to_string()),
-            Err(ProjectCodecError::InvalidV16Data)
+            Err(ProjectCodecError::InvalidV17Data)
         );
     }
 
@@ -4460,7 +4526,7 @@ mod tests {
         for case in cases {
             assert_eq!(
                 decode_project(&case.to_string()),
-                Err(ProjectCodecError::InvalidV16Data)
+                Err(ProjectCodecError::InvalidV17Data)
             );
         }
 
@@ -4471,7 +4537,7 @@ mod tests {
         ]);
         assert_eq!(
             decode_project(&out_of_order.to_string()),
-            Err(ProjectCodecError::InvalidV16Data)
+            Err(ProjectCodecError::InvalidV17Data)
         );
 
         let too_many = (0..=crate::MAX_TIMELINE_MARKERS)
@@ -4487,7 +4553,7 @@ mod tests {
         too_many_value["project"]["timeline"]["markers"] = json!(too_many);
         assert_eq!(
             decode_project(&too_many_value.to_string()),
-            Err(ProjectCodecError::InvalidV16Data)
+            Err(ProjectCodecError::InvalidV17Data)
         );
     }
 
@@ -4966,7 +5032,7 @@ mod tests {
         assert_ne!(patched, encoded, "the fixture must be patched");
         assert_eq!(
             decode_project(&patched).expect_err("a dangling reference must be refused"),
-            ProjectCodecError::InvalidV16Data
+            ProjectCodecError::InvalidV17Data
         );
     }
 
@@ -5022,7 +5088,7 @@ mod tests {
         };
         assert_eq!(
             encode_project(&document).expect_err("a cycle must be refused where it is made"),
-            ProjectCodecError::InvalidV16Data
+            ProjectCodecError::InvalidV17Data
         );
         // And the guard is the READER's too, because it is the same walk: patching a
         // valid file so the outer clip names the sequence that contains it produces a
@@ -5035,7 +5101,7 @@ mod tests {
         assert_ne!(patched, valid, "the fixture must be patched");
         assert_eq!(
             decode_project(&patched).expect_err("a cycle in a file must be refused"),
-            ProjectCodecError::InvalidV16Data
+            ProjectCodecError::InvalidV17Data
         );
     }
 

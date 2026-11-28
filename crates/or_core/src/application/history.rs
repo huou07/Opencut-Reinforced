@@ -110,6 +110,10 @@ impl ProjectSession {
                 self.project
                     .set_sequences_for_command(sequences, after_revision);
             }
+            StagedHistoryChange::SetShaders(shaders) => {
+                self.project
+                    .set_shaders_for_command(shaders, after_revision);
+            }
             StagedHistoryChange::InsertMedia { item, index } => {
                 self.project
                     .insert_media_for_command(item, index, after_revision);

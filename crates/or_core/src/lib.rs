@@ -46,12 +46,12 @@ pub use application::{
     MAX_MEDIA_PAGE_SIZE, MAX_TIMELINE_CLIP_PAGE_SIZE, MAX_TIMELINE_MARKER_PAGE_SIZE, MediaListPage,
     MotionMaterializeRequest, MotionMaterializeResponse, OperationError, OperationErrorCode,
     ProjectChange, ProjectSession, ProjectSummary, QueryDescriptor, QueryEnvelope, QueryResult,
-    SequenceSummary, SequenceTimelineView, SequenceTrackView, TimelineClipPage, TimelineClipPageV2,
-    TimelineClipState, TimelineEditMode, TimelineMarkerPage, TimelineMarkerState,
-    TimelineSequenceSettings, TimelineSnapMovingAnchor, TimelineSnapOperation, TimelineSnapResult,
-    TimelineSnapTargetKind, TimelineTrackSummary, TimelineTrackSummaryV2, TimelineTrimEdge,
-    TransactionEnvelope, TransactionResult, TranscriptionFailure, TranscriptionJobView,
-    TranscriptionProposalView, TranscriptionRequest, TranscriptionResponse,
+    SequenceSummary, SequenceTimelineView, SequenceTrackView, ShaderSummary, TimelineClipPage,
+    TimelineClipPageV2, TimelineClipState, TimelineEditMode, TimelineMarkerPage,
+    TimelineMarkerState, TimelineSequenceSettings, TimelineSnapMovingAnchor, TimelineSnapOperation,
+    TimelineSnapResult, TimelineSnapTargetKind, TimelineTrackSummary, TimelineTrackSummaryV2,
+    TimelineTrimEdge, TransactionEnvelope, TransactionResult, TranscriptionFailure,
+    TranscriptionJobView, TranscriptionProposalView, TranscriptionRequest, TranscriptionResponse,
     TranscriptionSegmentView, command_catalog, query_catalog,
 };
 pub use asset_catalog::{
@@ -201,10 +201,10 @@ pub use timeline::{
     MIN_TEXT_LETTER_SPACING_MILLI_POINTS, MIN_TEXT_LINE_HEIGHT_PERMILLE,
     MIN_TEXT_SIZE_MILLI_POINTS, MarkerId, Mask, MaskShape, MasterBus, Opacity, PitchShiftSettings,
     ProjectTimeline, ReverbSettings, SequenceCanvas, SequenceId, SequenceTimingError, ShaderId,
-    ShutterInterval, TextAlignment, TextBackground, TextColor, TextFormatting, TextVerticalAnchor,
-    TextWeight, TimelineClip, TimelineIdParseError, TimelineMarker, TimelineTrack, TrackId,
-    TrackKind, TrackState, Transform, TransitionArrival, TransitionEasing, TransitionKind,
-    TransitionReference, VisualSettings, VoiceEnhanceSettings,
+    ShaderReference, ShutterInterval, TextAlignment, TextBackground, TextColor, TextFormatting,
+    TextVerticalAnchor, TextWeight, TimelineClip, TimelineIdParseError, TimelineMarker,
+    TimelineTrack, TrackId, TrackKind, TrackState, Transform, TransitionArrival, TransitionEasing,
+    TransitionKind, TransitionReference, VisualSettings, VoiceEnhanceSettings,
 };
 pub use tone_curve::{
     CurvePoint, MAX_CURVE_POINTS, MIN_CURVE_POINTS, ToneCurve, ToneCurveError, ToneCurves,

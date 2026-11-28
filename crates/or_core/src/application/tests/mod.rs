@@ -42,6 +42,7 @@ mod project;
 mod queries;
 mod recut;
 mod sequences;
+mod shader;
 mod support;
 mod tracks;
 mod trim;

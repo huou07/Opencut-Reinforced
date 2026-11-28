@@ -248,7 +248,7 @@ fn a_group_of_one_is_refused_when_the_file_is_read() {
     let patched = encoded.replace(&marker, &format!(r#""id": "{CLIP_A}","link":"{orphan}""#));
     let error = decode_project(&patched).unwrap_err();
     assert!(
-        matches!(error, ProjectCodecError::InvalidV16Data),
+        matches!(error, ProjectCodecError::InvalidV17Data),
         "a group of one has nothing to move with and must not decode: {error:?}"
     );
 }

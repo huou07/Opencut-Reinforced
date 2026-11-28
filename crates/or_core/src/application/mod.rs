@@ -50,9 +50,13 @@ const TIMELINE_MASTER_SET_ID: &str = "timeline.master.set";
 const TIMELINE_BUSES_SET_ID: &str = "timeline.buses.set";
 const TIMELINE_SEQUENCES_CREATE_ID: &str = "timeline.sequences.create";
 const TIMELINE_SEQUENCES_REMOVE_ID: &str = "timeline.sequences.remove";
+const SHADER_ADD_ID: &str = "shader.add";
+const SHADER_UPDATE_ID: &str = "shader.update";
+const SHADER_REMOVE_ID: &str = "shader.remove";
 const TIMELINE_SEQUENCE_SETTINGS_ID: &str = "timeline.sequence.settings";
 const PROJECT_SEQUENCES_ID: &str = "project.sequences";
 const PROJECT_SEQUENCE_TIMELINE_ID: &str = "project.sequence.timeline";
+const PROJECT_SHADERS_ID: &str = "project.shaders";
 const OPERATION_SCHEMA_VERSION: u64 = 1;
 pub const MAX_MEDIA_PAGE_SIZE: usize = 100;
 pub const MAX_TIMELINE_CLIP_PAGE_SIZE: usize = 100;
@@ -645,6 +649,9 @@ impl ProjectSession {
             TIMELINE_SEQUENCES_REMOVE_ID => {
                 self.apply_timeline_sequences_remove(envelope.arguments)?
             }
+            SHADER_ADD_ID => self.apply_shader_add(envelope.arguments)?,
+            SHADER_UPDATE_ID => self.apply_shader_update(envelope.arguments)?,
+            SHADER_REMOVE_ID => self.apply_shader_remove(envelope.arguments)?,
             _ => return Err(OperationError::new(OperationErrorCode::UnknownCommand)),
         };
 
@@ -742,6 +749,7 @@ impl ProjectSession {
             timeline_sequence_settings: None,
             project_sequences: None,
             sequence_timeline: None,
+            project_shaders: None,
         };
 
         if result.query_id == PROJECT_SUMMARY_ID {
@@ -804,6 +812,21 @@ impl ProjectSession {
                             .sum(),
                         sequence_frame_rate: sequence.timeline().sequence_frame_rate(),
                         sequence_canvas: sequence.timeline().sequence_canvas(),
+                    })
+                    .collect(),
+            );
+        } else if result.query_id == PROJECT_SHADERS_ID {
+            if !is_empty_object(&envelope.arguments) {
+                return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+            }
+            result.project_shaders = Some(
+                self.project
+                    .shaders()
+                    .iter()
+                    .map(|shader| ShaderSummary {
+                        id: shader.id(),
+                        name: shader.name().to_owned(),
+                        source: shader.source().to_owned(),
                     })
                     .collect(),
             );

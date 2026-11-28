@@ -2259,6 +2259,93 @@ impl ProjectSession {
         Ok(change_set)
     }
 
+    /// Adds a shader to the project's library.
+    pub(super) fn apply_shader_add(
+        &mut self,
+        arguments: Value,
+    ) -> Result<ChangeSet, OperationError> {
+        let arguments: ShaderArguments = serde_json::from_value(arguments)
+            .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+        let shader = crate::HeldShader::new(arguments.shader_id, arguments.name, arguments.source)
+            .ok_or_else(|| OperationError::new(OperationErrorCode::InvalidArguments))?;
+        if self.project.shader(shader.id()).is_some()
+            || self.project.shaders().len() >= crate::MAX_HELD_SHADERS
+        {
+            return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+        }
+        self.apply_shader_registry_change(move |shaders| shaders.push(shader))
+    }
+
+    /// Replaces a held shader's name and source.
+    pub(super) fn apply_shader_update(
+        &mut self,
+        arguments: Value,
+    ) -> Result<ChangeSet, OperationError> {
+        let arguments: ShaderArguments = serde_json::from_value(arguments)
+            .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+        let shader = crate::HeldShader::new(arguments.shader_id, arguments.name, arguments.source)
+            .ok_or_else(|| OperationError::new(OperationErrorCode::InvalidArguments))?;
+        if self.project.shader(shader.id()).is_none() {
+            return Err(OperationError::new(OperationErrorCode::ShaderNotFound));
+        }
+        self.apply_shader_registry_change(move |shaders| {
+            if let Some(slot) = shaders.iter_mut().find(|held| held.id() == shader.id()) {
+                *slot = shader;
+            }
+        })
+    }
+
+    /// Removes a shader, refusing while any layer still names it.
+    pub(super) fn apply_shader_remove(
+        &mut self,
+        arguments: Value,
+    ) -> Result<ChangeSet, OperationError> {
+        let arguments: ShaderIdArguments = serde_json::from_value(arguments)
+            .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+        let Some(shader) = self.project.shader(arguments.shader_id) else {
+            return Err(OperationError::new(OperationErrorCode::ShaderNotFound));
+        };
+        // Refused while a layer still names it, exactly like a sequence a compound clip
+        // draws: a removal that left a dangling reference would be a project that can
+        // no longer draw the layer it holds.
+        let named = self.project.timeline().tracks().iter().any(|track| {
+            track
+                .clips()
+                .iter()
+                .any(|clip| names_shader(clip, shader.name()))
+        });
+        if named {
+            return Err(OperationError::new(OperationErrorCode::ShaderInUse));
+        }
+        let id = shader.id();
+        self.apply_shader_registry_change(move |shaders| shaders.retain(|held| held.id() != id))
+    }
+
+    /// Runs a change to the held-shader registry as one undoable edit.
+    fn apply_shader_registry_change(
+        &mut self,
+        mutate: impl FnOnce(&mut Vec<crate::HeldShader>),
+    ) -> Result<ChangeSet, OperationError> {
+        let before = self.project.shaders().to_vec();
+        let mut after = before.clone();
+        mutate(&mut after);
+        if before == after {
+            return Ok(ChangeSet::default());
+        }
+        let before_rows = before.iter().map(ShaderRow::of).collect::<Vec<_>>();
+        let after_rows = after.iter().map(ShaderRow::of).collect::<Vec<_>>();
+        let after_revision = self
+            .project_revision()
+            .checked_next()
+            .map_err(|_| OperationError::new(OperationErrorCode::RevisionOverflow))?;
+        let change_set = ChangeSet::shaders_changed(before_rows, after_rows)?;
+        let history_entry = change_set.clone();
+        self.project.set_shaders_for_command(after, after_revision);
+        self.history.undo.push(history_entry);
+        self.history.redo.clear();
+        Ok(change_set)
+    }
+
     pub(super) fn apply_timeline_buses_set(
         &mut self,
         arguments: Value,
@@ -2710,6 +2797,35 @@ struct TimelineSequencesCreateArguments {
     name: String,
     frame_rate: RationalRate,
     canvas: SequenceCanvas,
+}
+
+/// Whether a clip names a shader, which is what a removal has to look through.
+///
+/// The NAME is compared rather than an id, because that is what a layer stores: a
+/// reference is resolved against the project's library by name, so a layer draws
+/// whichever shader last carried that name.
+fn names_shader(clip: &crate::TimelineClip, name: &str) -> bool {
+    match clip.settings() {
+        crate::ClipSettings::Visual(settings) => settings
+            .shader
+            .as_ref()
+            .is_some_and(|shader| shader.name == name),
+        crate::ClipSettings::Audio(_) => false,
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShaderArguments {
+    shader_id: crate::ShaderId,
+    name: String,
+    source: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShaderIdArguments {
+    shader_id: crate::ShaderId,
 }
 
 #[derive(Deserialize)]

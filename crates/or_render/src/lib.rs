@@ -3828,6 +3828,39 @@ fn block_on_ready<F: std::future::Future>(future: F) -> F::Output {
 ///
 /// The parameters arrive as `f32` and a uniform buffer takes bytes; a reinterpretation
 /// is what the shader's `vec4<f32>` block expects, so no conversion happens between.
+/// Draws `source` over `pixels` and mixes the result back by `amount_basis_points`.
+///
+/// A shader is a look, and a look at full strength is often the wrong look — the same
+/// argument that made a lookup table take an intensity. The mix happens here rather
+/// than in the shader so the person who wrote the shader writes only the picture they
+/// meant; mixing is the renderer's job and every shader gets it the same way.
+///
+/// The mix is a lerp over PREMULTIPLIED channels, which is what the picture is in: a
+/// straight-alpha lerp would pull the colour of a transparent pixel into a visible one
+/// and leave a dark fringe wherever the layer has soft edges.
+pub fn mix_premultiplied_into(pixels: &mut [u8], shaded: &[u8], amount_basis_points: u16) {
+    let amount = amount_basis_points.min(10_000);
+    if amount == 0 || pixels.len() != shaded.len() {
+        return;
+    }
+    if amount == 10_000 {
+        pixels.copy_from_slice(shaded);
+        return;
+    }
+    // Integer weights, so the two ends are exact: at 10 000 the picture IS the
+    // shaded one and at 0 it is untouched, rather than one code value away from it.
+    let weight = u32::from(amount);
+    let remainder = 10_000 - weight;
+    for (kept, drawn) in pixels.chunks_exact_mut(4).zip(shaded.chunks_exact(4)) {
+        for channel in 0..4 {
+            let mixed =
+                (u32::from(kept[channel]) * remainder + u32::from(drawn[channel]) * weight + 5_000)
+                    / 10_000;
+            kept[channel] = mixed as u8;
+        }
+    }
+}
+
 fn bytemuck_slice(values: &[f32]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(std::mem::size_of_val(values));
     for value in values {

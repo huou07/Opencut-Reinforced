@@ -241,6 +241,24 @@ fn catalogs_are_exact_unique_and_deterministic() {
                 allowed_in_transaction: false,
             },
             CommandDescriptor {
+                id: "shader.add",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
+                id: "shader.update",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
+                id: "shader.remove",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
                 id: "timeline.sequences.remove",
                 schema_version: 1,
                 mutates_project: true,
@@ -297,6 +315,10 @@ fn catalogs_are_exact_unique_and_deterministic() {
                 id: "project.sequence.timeline",
                 schema_version: 1,
             },
+            QueryDescriptor {
+                id: "project.shaders",
+                schema_version: 1,
+            },
         ]
     );
     assert_eq!(command_catalog(), command_catalog());
@@ -305,7 +327,7 @@ fn catalogs_are_exact_unique_and_deterministic() {
     // this project, each time needing the same edit and each time telling nobody
     // anything the equality above had not already said. What actually needs guarding
     // is that the list above and the catalog agree, which the comparison does.
-    assert_eq!(QUERIES.len(), 10);
+    assert_eq!(QUERIES.len(), 11);
 }
 
 #[test]
