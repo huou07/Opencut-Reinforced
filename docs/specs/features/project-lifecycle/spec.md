@@ -265,6 +265,19 @@ silently destroy it.
   job centre and the export panel are two surfaces for one refusal and MUST NOT
   disagree.
 
+- **R15** A clip's CONTENT MUST be written through a frozen mirror of its own, not
+  through the live `ClipContent` type. The live type is a closed enum whose reader
+  denies unknown fields, so reusing it would make every added clip kind a format
+  change that an older build reports as a damaged file — the same defect an effect
+  row had before it became a keyed map (R3ao). The mirror MUST be written out rather
+  than derived, MUST duplicate the format predicates rather than import the live
+  type's notion of "the default" (otherwise moving what the domain calls default
+  silently moves what the file omits), and MUST be held to the live type by two
+  lanes: one comparing the encoded value of every variant with every field set to a
+  non-default, and one proving that a clip kind this build lacks reads as a NEWER
+  WRITER's file rather than as damage. This is the prerequisite for any clip kind
+  added later, a compound/nested sequence above all.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -273,6 +286,7 @@ silently destroy it.
 | R2 | `crates/or_core/src/project_storage.rs::a_busy_destination_is_retried_but_a_permanent_failure_is_not`, `::the_replace_retry_window_outlasts_another_process_and_still_ends` (asserts the measured 267 ms of backoff, that it outlasts a burst, and that it still ends below 400 ms), `::an_exhausted_sharing_violation_names_the_real_cause` (the busy variant's message names the cause and does not say "denied"; the permanent variant keeps the OS detail) | unit |
 | AC2, AC9 | `crates/or_core/tests/project_storage.rs::failed_replacement_preserves_destination_and_removes_the_temporary_sibling`, `::rejects_oversized_encoded_state_before_creating_a_temporary_file`, `::rejects_files_over_the_limit_before_decoding_them`, `::rejects_missing_files_and_does_not_create_missing_parent_directories` | integration |
 | R2a | `crates/or_core/src/project_file_session.rs::undoing_back_to_the_saved_content_is_not_unsaved_work`; `crates/or_cli/tests/semantic_cli.rs::attached_media_commands_share_history_and_wait_for_explicit_save`; `scripts/ui_scenarios/undo-to-saved.json` | unit + integration + UI |
+| R15 | `crates/or_core/src/project_document.rs::the_durable_content_mirror_still_matches_the_live_type` (one arm per variant, every field set to a NON-default, because a comparison over defaults cannot see a rename — the settings lane learned that on 2026-11-17 when `#[serde(rename = "…_v2")]` left it green), `::a_clip_kind_a_newer_writer_added_reads_as_a_newer_writer` (a real encoded project patched to say `"type": "compound"` reports `UnknownNamedValue` naming the kind). **Proven red**: renaming the mirror's `text` key to `words` reports `the durable content mirror drifted from the live type` | unit |
 | AC3 | `crates/or_core/src/project_file_session.rs::a_save_removes_the_snapshot_it_supersedes`, `::explicit_save_promotes_its_autosaved_snapshot_to_the_canonical_project`, `::explicit_save_promotes_newer_live_state_over_its_own_autosave_checkpoint`, `::a_save_leaves_a_checkpoint_it_never_wrote_alone`, `::stale_recovery_allows_open_and_save_without_sidecar_cleanup`; `scripts/ui_scenarios/autosave-checkpoint.json`, `recovery-apply.json`, `recovery-discard.json`; `crates/or_core/tests/project_recovery.rs::no_sidecar_inspects_none_and_apply_is_controlled`, `::valid_checkpoint_inspects_candidate_with_metadata_and_recovered_document`, `::dirty_timeline_commands_round_trip_through_recovery_snapshot_and_apply`; `apps/or_app/test/project_recovery_test.dart`, `apps/or_app/test/autosave_controller_test.dart` | integration + widget |
 | AC4, AC10 | `crates/or_ipc/tests/live_host.rs::dirty_host_refuses_implicit_shutdown_and_teardown_preserves_recovery_checkpoint`, `::explicit_session_discard_removes_its_checkpoint_before_shutdown`; `apps/or_app/test/widget_test.dart` | integration + widget |
 | AC5 | `crates/or_ipc/tests/live_host.rs::revision_conflicts_reach_the_direct_host_without_automatic_retry` | integration |

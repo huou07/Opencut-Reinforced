@@ -7,9 +7,9 @@ use crate::{
     MAX_TIMELINE_MARKERS, MAX_TIMELINE_TRACKS, MarkerId, Mask, MasterBus, MediaId, MediaItem,
     MediaMetadata, MediaSourceRef, MediaStreamMetadata, Opacity, OtherStreamMetadata,
     PitchShiftSettings, ProjectId, ProjectRevision, ProjectTimeline, RationalRate, RationalTime,
-    ReverbSettings, SequenceCanvas, ShutterInterval, TimeRange, TimelineClip, TimelineMarker,
-    TimelineTrack, ToneCurves, TrackId, TrackKind, TrackState, Transform, TransitionReference,
-    VideoStreamMetadata, VisualSettings, VoiceEnhanceSettings,
+    ReverbSettings, SequenceCanvas, ShutterInterval, TextFormatting, TimeRange, TimelineClip,
+    TimelineMarker, TimelineTrack, ToneCurves, TrackId, TrackKind, TrackState, Transform,
+    TransitionReference, VideoStreamMetadata, VisualSettings, VoiceEnhanceSettings,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
@@ -1181,13 +1181,116 @@ impl From<&AudioSettings> for DurableAudioSettings {
     }
 }
 
+/// The frozen on-disk shape of a clip's CONTENT.
+///
+/// Same reason as [`DurableClipSettings`]: the file format must not move when the
+/// live type does. `ClipContent` is a closed enum whose reader carries
+/// `deny_unknown_fields`, so reusing it here would make every new clip kind a
+/// format change an older build reports as a damaged file — which is exactly the
+/// defect the effect row had before its keyed map. The mirror is written out
+/// instead of derived, and the drift lane proves the two still encode alike.
+///
+/// The predicates below are duplicated rather than imported on purpose. The mirror
+/// must not borrow the live type's notion of "the default", because then moving what
+/// the domain calls default would silently move what the file omits.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum DurableClipContent {
+    Media {
+        media_id: MediaId,
+        source_range: TimeRange,
+        #[serde(
+            default = "durable_identity_rate",
+            skip_serializing_if = "durable_rate_is_identity"
+        )]
+        playback_rate: RationalRate,
+        #[serde(default, skip_serializing_if = "is_false")]
+        reversed: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        frozen: bool,
+    },
+    Text {
+        #[serde(deserialize_with = "deserialize_text_content")]
+        text: String,
+        formatting: TextFormatting,
+    },
+    Caption {
+        #[serde(deserialize_with = "deserialize_caption_content")]
+        text: String,
+        formatting: TextFormatting,
+    },
+}
+
+/// The playback rate a file written before rates existed omits.
+fn durable_identity_rate() -> RationalRate {
+    RationalRate::ONE
+}
+
+/// Whether a rate is the identity, in the file's own terms.
+fn durable_rate_is_identity(rate: &RationalRate) -> bool {
+    *rate == RationalRate::ONE
+}
+
+impl DurableClipContent {
+    /// The domain content this row means.
+    fn into_domain(self) -> ClipContent {
+        match self {
+            Self::Media {
+                media_id,
+                source_range,
+                playback_rate,
+                reversed,
+                frozen,
+            } => ClipContent::Media {
+                media_id,
+                source_range,
+                playback_rate,
+                reversed,
+                frozen,
+            },
+            Self::Text { text, formatting } => ClipContent::Text { text, formatting },
+            Self::Caption { text, formatting } => ClipContent::Caption { text, formatting },
+        }
+    }
+}
+
+impl From<&ClipContent> for DurableClipContent {
+    fn from(content: &ClipContent) -> Self {
+        match content {
+            ClipContent::Media {
+                media_id,
+                source_range,
+                playback_rate,
+                reversed,
+                frozen,
+            } => Self::Media {
+                media_id: *media_id,
+                source_range: *source_range,
+                playback_rate: *playback_rate,
+                reversed: *reversed,
+                frozen: *frozen,
+            },
+            ClipContent::Text { text, formatting } => Self::Text {
+                text: text.clone(),
+                formatting: *formatting,
+            },
+            ClipContent::Caption { text, formatting } => Self::Caption {
+                text: text.clone(),
+                formatting: *formatting,
+            },
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TimelineClipV6 {
     id: ClipId,
     timeline_start: RationalTimeV3,
     timeline_duration: RationalTimeV3,
-    content: ClipContent,
+    /// The frozen on-disk shape, not the live `ClipContent`: see
+    /// `DurableClipContent` for why those are two types.
+    content: DurableClipContent,
     /// The frozen on-disk shape, not the live `ClipSettings`: see
     /// `DurableClipSettings` for why those are two types.
     settings: DurableClipSettings,
@@ -1377,7 +1480,7 @@ impl ProjectTimelineV7 {
                             clip.timeline_duration
                                 .into_domain()
                                 .map_err(|_| crate::timeline::TimelineValidationError)?,
-                            clip.content,
+                            clip.content.into_domain(),
                             clip.settings.into_domain(),
                         )
                         .with_link_for_command(clip.link))
@@ -1444,7 +1547,7 @@ impl ProjectTimelineV6 {
                             clip.timeline_duration
                                 .into_domain()
                                 .map_err(|_| crate::timeline::TimelineValidationError)?,
-                            clip.content,
+                            clip.content.into_domain(),
                             clip.settings.into_domain(),
                         )
                         .with_link_for_command(clip.link))
@@ -2034,7 +2137,7 @@ impl From<&ProjectDocument> for ProjectFileV8 {
                                     timeline_duration: RationalTimeV3::from(
                                         clip.timeline_duration(),
                                     ),
-                                    content: clip.content().clone(),
+                                    content: DurableClipContent::from(clip.content()),
                                     settings: DurableClipSettings::from_domain(clip.settings()),
                                     link: clip.link(),
                                 })
@@ -2095,7 +2198,7 @@ impl From<&ProjectDocument> for ProjectFileV11 {
                                     timeline_duration: RationalTimeV3::from(
                                         clip.timeline_duration(),
                                     ),
-                                    content: clip.content().clone(),
+                                    content: DurableClipContent::from(clip.content()),
                                     settings: DurableClipSettings::from_domain(clip.settings()),
                                     link: clip.link(),
                                 })
@@ -2446,9 +2549,10 @@ fn validate_media_library(
 #[cfg(test)]
 mod tests {
     use super::{
-        CURRENT_PROJECT_SCHEMA_VERSION, DurableAudioSettings, DurableClipSettings,
-        DurableVisualSettings, ProjectCodecError, ProjectDocument, decode_project,
-        deserialize_v3_clips_with_limit, deserialize_v3_tracks_with_limits, encode_project,
+        CURRENT_PROJECT_SCHEMA_VERSION, DurableAudioSettings, DurableClipContent,
+        DurableClipSettings, DurableVisualSettings, ProjectCodecError, ProjectDocument,
+        decode_project, deserialize_v3_clips_with_limit, deserialize_v3_tracks_with_limits,
+        encode_project,
     };
     use crate::{
         AudioSettings, BlendMode, ChromaKey, ClipAnimation, CompressorSettings, EchoSettings,
@@ -4104,6 +4208,96 @@ mod tests {
                 crate::ClipSettings::from(durable),
                 settings,
                 "a durable row no longer converts back to the same live settings"
+            );
+        }
+    }
+
+    /// A clip kind this build does not have reads as a newer writer's file.
+    ///
+    /// This is the property the mirror exists for, and it is the one an older
+    /// build depends on the day a new clip kind ships: a compound clip written by
+    /// a later OR must make this build say "open it in a newer build" rather than
+    /// "this project is damaged". Proven by patching a real encoded document.
+    #[test]
+    fn a_clip_kind_a_newer_writer_added_reads_as_a_newer_writer() {
+        let clip = TimelineClip::from_content_for_codec(
+            ClipId::from_str("55555555-5555-4555-8555-555555555555").unwrap(),
+            RationalTime::new(0, 1).unwrap(),
+            RationalTime::new(4, 1).unwrap(),
+            ClipContent::Text {
+                text: "a clip".to_owned(),
+                formatting: TextFormatting::default(),
+            },
+            ClipSettings::Visual(VisualSettings::default()),
+        );
+        // The fields are private to this module, so the fixture is built here rather
+        // than through a public constructor that would have to exist only for a test.
+        let document = ProjectDocument {
+            timeline: ProjectTimeline::from_parts_for_codec(
+                vec![TimelineTrack::from_parts_for_codec(
+                    TrackId::from_str("33333333-3333-4333-8333-333333333333").unwrap(),
+                    TrackKind::Text,
+                    vec![clip],
+                )],
+                Vec::new(),
+            ),
+            ..fixed_project()
+        };
+        let encoded = encode_project(&document).expect("encode");
+        assert!(
+            encoded.contains("\"type\": \"text\""),
+            "the fixture must hold a text clip: {encoded}"
+        );
+        let newer = encoded.replacen("\"type\": \"text\"", "\"type\": \"compound\"", 1);
+        assert_ne!(newer, encoded, "the fixture must have been patched");
+        match decode_project(&newer) {
+            Err(ProjectCodecError::UnknownNamedValue(detail)) => assert!(
+                detail.contains("compound"),
+                "the message must name the clip kind it did not recognise: {detail}"
+            ),
+            other => panic!("a newer clip kind must read as a newer writer, got {other:?}"),
+        }
+    }
+
+    /// The clip-content mirror still encodes what the live type encodes.
+    ///
+    /// One arm per variant, each with every field it carries set to a value that is
+    /// NOT the default, because a comparison over defaults cannot see a rename: the
+    /// settings lane learned that on 2026-11-17, when `#[serde(rename = "…_v2")]`
+    /// left it green. The rate arm is the one that matters most — a non-identity
+    /// rate and both boolean flags set is the shape an older build must still read.
+    #[test]
+    fn the_durable_content_mirror_still_matches_the_live_type() {
+        let media = ClipContent::Media {
+            media_id: MediaId::from_str("11111111-1111-4111-8111-111111111111").unwrap(),
+            source_range: TimeRange::new(
+                RationalTime::new(1, 3).unwrap(),
+                RationalTime::new(9, 4).unwrap(),
+            )
+            .unwrap(),
+            playback_rate: RationalRate::new(3, 2).unwrap(),
+            reversed: true,
+            frozen: true,
+        };
+        let text = ClipContent::Text {
+            text: "a line the mirror must carry".to_owned(),
+            formatting: TextFormatting::default(),
+        };
+        let caption = ClipContent::Caption {
+            text: "a cue the mirror must carry".to_owned(),
+            formatting: TextFormatting::default(),
+        };
+        for content in [media, text, caption] {
+            let durable = DurableClipContent::from(&content);
+            assert_eq!(
+                serde_json::to_value(&durable).expect("mirror"),
+                serde_json::to_value(&content).expect("the live type serialises"),
+                "the durable content mirror drifted from the live type"
+            );
+            assert_eq!(
+                durable.into_domain(),
+                content,
+                "a durable content row no longer converts back to the same live content"
             );
         }
     }
