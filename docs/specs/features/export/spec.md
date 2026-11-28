@@ -357,6 +357,7 @@ rendering.
 | Criterion | Check | Kind |
 |---|---|---|
 | AC13 | `crates/or_core/src/application/tests/plan.rs::a_shutter_change_dirties_every_frame_because_it_changes_every_frame`, `::a_canvas_change_dirties_every_frame_because_it_resizes_every_frame`, `::a_plan_from_before_the_sequence_settings_reads_as_defaults`; `crates/or_core/src/render_snapshot.rs::tests::a_shutter_or_canvas_change_is_a_difference_a_receipt_reports`, `::a_receipt_from_before_the_sequence_settings_reads_as_defaults`; `crates/or_cli/tests/commands.rs::a_receipt_says_what_a_delivered_file_rendered_and_whether_the_project_moved_on`; `crates/or_app_bridge/src/api/project_media.rs::credit_tests::a_receipt_reports_an_exposure_change_the_clip_rows_cannot_see`; `apps/or_app/test/widget_test.dart::a receipt that only moved its exposure says so` | unit, CLI, widget |
+| AC15 | `crates/or_app_bridge/tests/export_refusal_sentences.rs` reads every ALL-CAPS export literal out of `crates/or_app_bridge/src/preview.rs` — the request's own refusals, the submit table's tuples and the running job's codes — and requires one in `exportRefusalSentence` (`apps/or_app/lib/shell/export_flow.dart`). **Proven red**: removing the `EXPORT_QUEUE_FULL`/`EXPORT_JOB_CAPACITY`/`EXPORT_RUNTIME_UNAVAILABLE` clauses gives `a person would read the engine's own words for [...]; add them to exportRefusalSentence` | Rust integration |
 | R36 | `crates/or_core/src/jobs/manager.rs::{a_failure_keeps_the_code_its_body_chose, a_failure_with_only_a_message_carries_no_code}`, `crates/or_app_bridge/src/api/project.rs::a_failed_job_names_its_refusal_in_the_view`, `apps/or_app/test/export_flow_test.dart::every refusal code the bridge returns reads as a sentence`. **Proven red**: the record dropping the chosen code reports `left: None / right: Some("EXPORT_MEDIA_DECODE_FAILED")`; a status answer that reports no code reports `left: "" / right: "EXPORT_MEDIA_DECODE_FAILED"`; and the app's table falling through for `EXPORT_MEDIA_DECODE_FAILED` fails `must read as a sentence a person can act on` | unit + widget |
 | AC14 | `apps/or_app/test/widget_test.dart::a receipt that only moved its exposure says so` (asserts the `delivery-receipt-sequence-shutter` row and its "Sequence shutter changed" text — red before the row existed, with `Found 0 widgets with key [<'delivery-receipt-sequence-shutter'>]`) | widget |
 | AC1 | `crates/or_media/tests/software_export.rs::writer_publishes_matroska_with_ffv1_and_pcm_s16le_streams`, `::writer_publishes_webm_with_vp9_and_opus_streams`, `::writer_publishes_mp4_with_the_host_h264_encoder_and_aac_streams` | integration |
@@ -418,6 +419,19 @@ rendering.
   read as "nothing changed". A dirty answer MUST be reported as frames and as a
   share of the render, because the number that decides whether a re-render is
   worth starting is how much of it.
+
+- **R37** Every code an export request can fail with MUST have a sentence in the app's
+  refusal table, and the set MUST be derived from the engine's own source rather than
+  restated: a refusal code is an ALL-CAPS literal in `crates/or_app_bridge/src/preview.rs`,
+  and a table that lists them by hand goes stale exactly once per new refusal — silently,
+  because the fallback is the engine's own words. `exportRefusalSentence` states this
+  rule in a comment today and was wrong about it: three submit failures (a full queue, a
+  full job history, a shutting-down runtime) and a cancellation were absent, because the
+  submit path returns its code out of a `("CODE", "message")` tuple and a cancelled JOB
+  reports its code on the record, so neither shape is a `failure(...)` call beside its
+  literal. The comparison MUST fail for the right reason — the count is a floor, not an
+  equality — and a code kept deliberately for a stale host MUST be named as such rather
+  than silently excepted.
 
 - **R36** A job that FAILS MUST carry the code its body chose, and a status
   answer MUST report it, because the code is what a surface can act on and the

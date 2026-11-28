@@ -429,6 +429,16 @@ String? exportRefusalSentence(String code) => switch (code) {
   'EXPORT_JOB_UNAVAILABLE' =>
     'That export could not be inspected. Start it again.',
   'EXPORT_REQUEST_FAILED' => 'The export could not be started. Try again.',
+  // The three ways a job submission is refused, and a cancellation. They were the
+  // gap in this table while the comment above claimed there was none: the submit
+  // path returns a code out of a `("CODE", "message")` tuple rather than from the
+  // request's own refusals, and a cancelled JOB reports its code on the record, so
+  // neither shape was covered by the table that was written for the first shape.
+  'EXPORT_QUEUE_FULL' => 'Another export is already queued or running on this machine. Wait for it to finish, then export again.',
+  'EXPORT_JOB_CAPACITY' => 'This window has run as many exports as it remembers. Wait for the active ones to finish, then export again.',
+  'EXPORT_RUNTIME_UNAVAILABLE' => 'The export engine is shutting down as the window closes. Reopen the project and export again.',
+  'EXPORT_CANCELLED' =>
+    'That export was cancelled before it finished, so nothing new was written.',
   'EXPORT_MEDIA_DECODE_FAILED' => 'A clip could not be decoded, so the export stopped. Relink or replace that clip, then export again.',
   'EXPORT_ENCODE_FAILED' => 'The encoder stopped while writing this delivery. Try a different profile, or export again.',
   'EXPORT_PUBLISH_FAILED' => 'The file was written but could not be moved into place. Choose another destination folder and export again.',
@@ -458,6 +468,11 @@ String exportJobLabel(ProjectExportJob job) {
     // ("add timed timeline content before exporting") and reading it is what makes
     // a refusal feel like a stack trace; a code this table does not know falls
     // through to it deliberately, so a new code is visible rather than silent.
+    //
+    // That paragraph was here while four codes were missing from the table, so it is
+    // now held rather than asserted: crates/or_app_bridge/tests/export_refusal_sentences.rs
+    // reads every export code out of the bridge's own source and fails when one has no
+    // sentence here. A comment cannot keep a promise; a lane can.
     final sentence = exportRefusalSentence(job.errorCode);
     if (sentence != null) return sentence;
     return job.message.isEmpty ? 'Export failed' : job.message;

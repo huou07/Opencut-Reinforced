@@ -171,7 +171,29 @@ answered with a sentence and no row — and a reader scanned for a clip that was
 not there. `Sequence shutter changed` is now a row of its own, keyed so a lane
 can find it.
 
-### A failed export names the refusal, not the encoder
+### The refusal table is held by a lane, not by a comment
+
+`exportRefusalSentence` carried the paragraph "Every code the export bridge can return
+has a sentence here" for several rounds while four codes were missing from it. The
+photograph of the gap:
+
+| code | how it reached the table | what a person read |
+|---|---|---|
+| `EXPORT_QUEUE_FULL` | the job submit returns `("CODE", "message")` tuples | "another export is queued or running" |
+| `EXPORT_JOB_CAPACITY` | the same tuple table | "export job history is full; wait for active work to finish" |
+| `EXPORT_RUNTIME_UNAVAILABLE` | the same tuple table | "the export runtime is shutting down" |
+| `EXPORT_CANCELLED` | the JOB record carries its own code | "export was cancelled" |
+
+The first three are in one shape and the fourth in another, which is why an audit that
+looked only at `ExportResponse::failure("CODE", ...)` calls saw a complete table.
+
+The table is now checked against the bridge's own source:
+`crates/or_app_bridge/tests/export_refusal_sentences.rs` reads every ALL-CAPS literal
+that names an export out of `crates/or_app_bridge/src/preview.rs` and requires one in
+`exportRefusalSentence`. All four have sentences now, and the comment says the promise
+is held rather than asserted.
+
+## A failed export names the refusal, not the encoder
 
 A job that stops used to leave one trace: the message the encoder wrote, carried
 through the job record and printed in the job centre. `the encoder refused the

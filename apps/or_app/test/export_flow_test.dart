@@ -323,6 +323,16 @@ void main() {
           'restarted.',
       'EXPORT_JOB_UNAVAILABLE':
           'That export could not be inspected. Start it again.',
+      'EXPORT_QUEUE_FULL':
+          'Another export is already queued or running on this machine. Wait for it '
+          'to finish, then export again.',
+      'EXPORT_JOB_CAPACITY':
+          'This window has run as many exports as it remembers. Wait for the active '
+          'ones to finish, then export again.',
+      'EXPORT_RUNTIME_UNAVAILABLE':
+          'The export engine is shutting down as the window closes. Reopen the '
+          'project and export again.',
+      'EXPORT_CANCELLED': 'That export was cancelled before it finished, so nothing new was written.',
       'EXPORT_REQUEST_FAILED': 'The export could not be started. Try again.',
       'PROJECT_INSTANCE_MISMATCH':
           'This export belongs to a different project window, so it was not '
