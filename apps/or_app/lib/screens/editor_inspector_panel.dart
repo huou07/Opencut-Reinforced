@@ -684,6 +684,14 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   /// The shader the inspector will write, empty for none, and how much of it.
   String _shaderName = '';
   double _shaderPercent = 100;
+
+  /// The shader's own parameters, carried through untouched.
+  ///
+  /// The panel has no control for them, which is exactly why it must still forward
+  /// them: this value is rebuilt from the fields the panel shows, and a rebuild that
+  /// dropped a field no control mentions would clear a shader's parameters the moment
+  /// somebody moved its strength slider.
+  List<int> _shaderParametersMilli = const [];
   bool _updateShader = false;
 
   /// The shaders this project holds, with their sources, for the chooser and the
@@ -1362,6 +1370,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     _lutName = settings.lutName;
     _shaderName = settings.shaderName;
     _shaderPercent = settings.shaderAmountBasisPoints / 100;
+    _shaderParametersMilli = settings.shaderParametersMilli;
     _updateShader = false;
     _lutPercent = settings.lutAmountBasisPoints / 100;
     _updateLut = false;
@@ -1644,6 +1653,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       updateLut: _updateLut,
       shaderName: _shaderName,
       shaderAmountBasisPoints: (_shaderPercent * 100).round(),
+      shaderParametersMilli: _shaderParametersMilli,
       updateShader: _updateShader,
       brightnessAmountMilli: brightness,
       contrastAmountMilli: contrast,
@@ -2623,6 +2633,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         // A removed or renamed shader can no longer be the one this layer names.
         if (!_shaders.any((shader) => shader.name == _shaderName)) {
           _shaderName = '';
+          _shaderParametersMilli = const [];
           _updateShader = true;
         }
       });
@@ -2662,6 +2673,9 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
               : (value) {
                   setState(() {
                     _shaderName = value ?? '';
+                    // Parameters belong to the shader being named, so choosing a
+                    // different one — or none — cannot carry the previous numbers.
+                    _shaderParametersMilli = const [];
                     _updateShader = true;
                   });
                 },

@@ -687,12 +687,6 @@ CLI without a second code path.
   split MUST stay invariant. Measured by alternating both shapes in ONE process at
   1920×1080 over a partial-alpha frame: 16.37 ms against 16.77 ms, byte-identical.
 - **R3ap** A blended layer's backdrop MUST be copied only over the region it reads.
-- **R3au** Adjacent adjustment boundaries whose effects are all pointwise MUST be drawn
-  in one device pass, and the result MUST be byte-identical to drawing each boundary in
-  turn. A boundary the shader cannot draw, or a run whose union exceeds the shader's
-  capacity, MUST stop the run rather than drop an effect; a boundary whose own effects are
-  all at their identity MUST be foldable into a run and MUST change nothing. Two LAYERS are
-  never merged, because a render pass cannot sample its own attachment.
   A render pass cannot sample its own attachment, so the accumulated picture is copied
   into a scratch target first; the blended shader runs inside the layer's scissor and
   reads the backdrop only at the fragment it covers, so a copy bounded by that scissor
@@ -703,6 +697,12 @@ CLI without a second code path.
   went from 13.05 ms to 10.71 ms, while the unscissored row did not move. This is NOT
   layer fusing — nothing merges two layers' shaders — and it does not remove the extra
   pass, which is structural.
+- **R3au** Adjacent adjustment boundaries whose effects are all pointwise MUST be drawn
+  in one device pass, and the result MUST be byte-identical to drawing each boundary in
+  turn. A boundary the shader cannot draw, or a run whose union exceeds the shader's
+  capacity, MUST stop the run rather than drop an effect; a boundary whose own effects are
+  all at their identity MUST be foldable into a run and MUST change nothing. Two LAYERS are
+  never merged, because a render pass cannot sample its own attachment.
 - **R3as** A shader a project holds MUST be drawable over a picture, through the same
   pipeline the preview uses, and the contract it is checked against MUST refuse what the
   renderer cannot bind. Concretely: the checker runs the WGSL front end and validation,
@@ -727,6 +727,9 @@ CLI without a second code path.
   converts them once. `amount_basis_points` mixes the shader's answer over the picture's
   and the mix happens PREMULTIPLIED, because a straight-alpha lerp pulls the colour of a
   transparent neighbour into a visible pixel and leaves a dark fringe on every soft edge.
+  A rebuild of a clip's visual settings that has no control for a shader's parameters
+  MUST carry them through untouched, and choosing a different shader or losing the one a
+  layer names MUST clear them, because parameters belong to the shader being named.
   A shader a layer still names MUST NOT be removable from the library. The window MUST
   let a person write, edit and remove a shader: the editor offers a starting source that
   defines `fs_main`, refuses to save without a name, and removals are only offered for a
@@ -1768,7 +1771,7 @@ CLI without a second code path.
 | R3ac | `crates/or_render/tests/layer_footprint.rs` (three lanes on the real device: a scaled layer is a rectangle with the right pixel count, each half-layout covers exactly its half edge to edge, and a positive Y moves a layer down), `apps/or_app/test/widget_test.dart::a placement puts a picture where its name says it goes`. **Proven red twice**: restoring the fullscreen triangle (`a half-scale layer must sit in the middle half, not run to an edge`, left `(10, 39, 0, 29)` right `(10, 29, 10, 29)`), and flipping `cornerTopLeft`'s Y (`Expected: <-250> Actual: <250>`) | unit, widget |
 | R3ar | `crates/or_render/src/shader.rs::tests` — seven lanes: an accepted shader reports its bindings in declaration order, a source that is not WGSL is refused with the line it failed on, a shader without `fs_main` is refused, a storage buffer is refused, two textures are refused, whitespace-only source is refused, and an oversized source is refused before it is parsed. **Proven red twice**: the texture count forced false (the two-picture lane accepted both bindings), and the size bound forced false (the oversized lane reported the parse failure instead of the bound). The verb lane is `crates/or_cli/tests/semantic_cli.rs::effects_check_shader_accepts_a_drawing_and_refuses_the_rest` | unit, cli |
 | R3aq | `crates/or_render/src/lib.rs::a_fused_un_premultiply_divides_the_average_exactly_once` — the fused band's output equals a hand-computed contrast from a single un-premultiplied average (the reference is written in the lane, not copied from the band), and every band split the pipeline uses draws the same frame. **Proven red twice**: dropping the divide changed 46 127 bytes, dividing twice changed 34 126. The A/B figure (16.37 vs 16.77 ms, `differing=0`) is the measurement, not the gate | unit, measurement |
-| R3at | `crates/or_core/src/application/tests/shader.rs::{a_created_shader_is_held_with_its_name_and_source, a_shader_refuses_a_name_or_source_it_cannot_hold, adding_editing_and_removing_a_shader_is_one_undo_step_each, a_shader_no_one_holds_cannot_be_edited_or_removed, a_shader_a_layer_still_draws_cannot_be_removed, a_duplicated_shader_id_is_refused_rather_than_overwritten}`; `crates/or_app_bridge/src/preview.rs::sequence_layout_tests::{a_layer_that_names_a_shader_is_laid_out_with_it, a_layer_naming_a_shader_the_project_lacks_still_loads}`; `crates/or_cli/tests/semantic_cli.rs::{timeline_shaders_are_added_listed_edited_and_removed, timeline_add_shader_refuses_a_source_it_cannot_read}`. **Proven red** by making `fill_shader_sources` a no-op, which left the laid-out title with no shader | unit + CLI + bridge |
+| R3at | `crates/or_core/src/application/tests/shader.rs::{a_created_shader_is_held_with_its_name_and_source, a_shader_refuses_a_name_or_source_it_cannot_hold, adding_editing_and_removing_a_shader_is_one_undo_step_each, a_shader_no_one_holds_cannot_be_edited_or_removed, a_shader_a_layer_still_draws_cannot_be_removed, a_duplicated_shader_id_is_refused_rather_than_overwritten}`; `crates/or_app_bridge/src/preview.rs::sequence_layout_tests::{a_layer_that_names_a_shader_is_laid_out_with_it, a_layer_naming_a_shader_the_project_lacks_still_loads}`; `crates/or_cli/tests/semantic_cli.rs::{timeline_shaders_are_added_listed_edited_and_removed, timeline_add_shader_refuses_a_source_it_cannot_read}`. **Proven red** by making `fill_shader_sources` a no-op, which left the laid-out title with no shader | unit + CLI + bridge , `apps/or_app/test/inspector_shader_roundtrip_test.dart` (a rebuild carries a shader's parameters through untouched; choosing another shader or losing the one a layer names clears them). **Proven red** by dropping the forward: `the panel holds parameters it never writes back` |
 | R3as | `crates/or_render/src/shader.rs::{a_shader_that_draws_one_picture_is_accepted, a_shader_without_the_entry_point_the_renderer_calls_is_refused, a_shader_that_writes_memory_is_refused, a_shader_that_binds_two_pictures_is_refused, a_persons_fragment_stage_joins_the_renderers_vertex_stage, a_checked_shader_builds_a_pipeline_the_device_accepts, a_shader_with_parameters_gets_a_slot_for_them}`; `crates/or_render/tests/user_shader_render.rs::{a_shader_draws_the_picture_it_describes, an_identity_shader_returns_the_picture_unchanged, a_parameter_reaches_the_shader, a_shader_outside_the_contract_is_refused_by_the_draw, two_shaders_on_one_device_each_draw_their_own_picture}`. **Proven red** three ways: forcing the texture count false let a two-picture shader through; keying the pipeline cache on a constant made the identity shader draw the red one; and the contract's first version tested `AddressSpace != Handle`, which refused every uniform until the accepted-shader lane caught it | unit + GPU |
 | R3ap | `crates/or_render/tests/blend_modes.rs::a_scissored_blended_layer_draws_only_inside_its_scissor` (inside the scissor the frame equals the unscissored composite byte for byte; outside it the base layer is untouched), `crates/or_render/tests/compose_stage_cost.rs` (`video_plus_scissored_blended_text`). **Proven red** by copying `width - 1` columns: `a scissored blend drew 4 pixels differently inside its scissor` | unit, gpu, measurement |
 | R3au | `crates/or_render/tests/gpu_grade_identity.rs::{two_adjacent_boundaries_draw_one_pass_and_the_same_bytes, a_boundary_the_shader_cannot_draw_splits_the_run, an_identity_boundary_inside_a_run_is_free}` (byte-for-byte against the CPU pipeline applied once per boundary, with `RenderDevice::grade_passes()` proving the pass count), `crates/or_render/tests/adjustment_cost.rs::fused_boundaries_cost` (20.01 ms one pass against 21.60 ms two at 1920×1080). **Proven red** by forcing `run < 2`: `two adjacent boundaries took two device passes instead of one`; by dropping the union: `a fused run is not the grade the two boundaries ask for` | unit, gpu, measurement |
