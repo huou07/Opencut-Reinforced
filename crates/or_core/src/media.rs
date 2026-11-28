@@ -1256,13 +1256,18 @@ mod tests {
             Some("clip.mp4")
         );
         // A percent escape that the parser WOULD resolve differently: this is the
-        // shape the whole fallback exists for.
+        // shape the whole fallback exists for, and it is asserted through the helper
+        // and the parser rather than through a decoded name — `MediaSourceRef::
+        // local_file` refuses a `file:///library/...` URI on Windows, where a path
+        // needs a drive letter, so a literal one cannot be the fixture here.
+        assert!(super::file_name_of_uri("file:///library/two%20words.mp4").is_none());
         assert_eq!(
             super::source_file_name(
-                &MediaSourceRef::local_file("file:///library/two%20words.mp4")
+                &MediaSourceRef::from_file_path(std::env::temp_dir().join("two words.mp4"))
                     .expect("a reference")
             ),
-            Some(std::ffi::OsString::from("two words.mp4"))
+            Some(std::ffi::OsString::from("two words.mp4")),
+            "a name with a space reads as the space, whatever the platform"
         );
     }
 
