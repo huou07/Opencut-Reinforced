@@ -2258,6 +2258,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
         PopupMenuItem<_ClipMenuChoice>(
           value: _ClipMenuChoice.reverse,
           enabled:
+              widget.editTarget.isRoot &&
               widget.onSetClipReversed != null &&
               !widget.busy &&
               clip.contentKind == ProjectTimelineClipContentKind.media,
@@ -2273,6 +2274,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
         PopupMenuItem<_ClipMenuChoice>(
           value: _ClipMenuChoice.freeze,
           enabled:
+              widget.editTarget.isRoot &&
               widget.onSetClipFrozen != null &&
               !widget.busy &&
               clip.contentKind == ProjectTimelineClipContentKind.media,

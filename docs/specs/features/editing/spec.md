@@ -466,6 +466,13 @@ A compound clip occupies one block on the timeline, and the timeline it draws is
   therefore names a scoped door, and those doors take the engine's own argument shape (the
   roll takes ONE clip id because the engine finds the adjacent pair; a door that asked for
   two ids would be a second definition of which boundary is meant).
+  A control that changes what a clip IS — reverse, freeze, playback rate — is gated to the
+  ROOT rather than given a scoped door, because a held sequence can only hold a text or a
+  compound clip through any door the product offers: there is no media inside a sequence to
+  reverse, so a scoped door for it would be a door nothing can walk through. A control that
+  COPIES a clip is not gated, because Duplicate must work at both levels — and it must pick
+  its door from the clip's kind rather than by elimination, which is how a compound clip came
+  to be offered to the text editor and refused by name on the button.
 
 ## Test mapping
 
@@ -517,6 +524,7 @@ A compound clip occupies one block on the timeline, and the timeline it draws is
 | R16n | same lane — the refusal is `REVISION_CONFLICT`, which the window turns into "refresh before trying again", and the lane also asserts the refused edit changed nothing | unit |
 | R16t | `apps/or_app/test/timeline_sequence_view_test.dart` (nine lanes) — the target rule from the one fact, two spellings of one scope comparing equal, and the reshaped sequence keeping each clip attached to its track; the panel's own 10 lanes in `sequence_contents_panel_test.dart` cover the hidden controls | widget |
 | R16t (spatial) | `crates/or_app_bridge/src/api/timeline.rs::sequence_edit_verb_tests::the_spatial_clip_edits_act_inside_the_shot` (slide moves the MIDDLE of three end-to-end clips, so the engine's neighbour requirement is satisfied rather than sidestepped; a set move gets its own track because a move on a packed track is refused for overlap; **proven red** by pointing the set move at an empty sequence id: `the set moved: "timeline ID must be a UUID"`) | unit |
+| R16t (duplicate) | `apps/or_app/test/duplicate_sequence_clip_test.dart` (four lanes over `duplicateRouteFor`, the pure decision that replaced a fallthrough; **proven red** by routing a compound clip to the text door: `Expected: DuplicateRoute:<DuplicateRoute.sequence>`). The first version of this file read `app_shell.dart` as text and stayed GREEN under that same sabotage — it proved the branch was written, not that it was taken | unit |
 | R16q | `crates/or_app_bridge/src/api/timeline.rs::sequence_edit_verb_tests::a_clip_from_another_sequence_cannot_be_edited_through_this_ones_scope` — a clip id from the first shot aimed at the second shot's scope must be refused as `TIMELINE_CLIP_NOT_FOUND`, and the shot the clip belongs to must be unchanged. **Proven red** by making the sequence lookup accept the first sequence it sees: `a clip of another sequence must not be editable through this one` | unit |
 
 ## Non-goals and rejected alternatives

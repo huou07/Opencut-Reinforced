@@ -7,8 +7,8 @@
 use super::project::*;
 use or_core::{
     ClipContent, ClipId, ClipSettings, CommandEnvelope, EffectReference, MarkerId, MediaId,
-    ProjectId, ProjectInstanceId, QueryEnvelope, RationalTime, TimeRange, TimelineTrimEdge,
-    TrackId, TrackKind, TrackState, VisualSettings,
+    ProjectId, ProjectInstanceId, QueryEnvelope, QueryResult, RationalTime, TimeRange,
+    TimelineTrimEdge, TrackId, TrackKind, TrackState, VisualSettings,
 };
 use std::str::FromStr;
 
@@ -2879,7 +2879,7 @@ mod sequence_edit_verb_tests {
         );
     }
 
-    /// A TRACK of a shot is removed from that shot, and its state changes there.    /// A TRACK of a shot is removed from that shot, and its state changes there.
+    /// A TRACK of a shot is removed from that shot, and its state changes there.    /// A TRACK of a shot is removed from that shot, and its state changes there.    /// A TRACK of a shot is removed from that shot, and its state changes there.
     ///
     /// The drill-in's panel draws the sequence's tracks and offers their two controls, so both
     /// must reach scoped verbs. A track id is a UUID nobody reads, which makes a mislabelled

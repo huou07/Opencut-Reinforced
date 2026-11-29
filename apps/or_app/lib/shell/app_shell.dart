@@ -31,6 +31,7 @@ import '../project/export_profile.dart';
 import '../support/host_platform.dart';
 import '../project/project_file_picker.dart';
 import '../project/recent_projects.dart';
+import '../project/duplicate_route.dart';
 import '../project/project_gateway.dart';
 import '../project/source_path.dart';
 import '../project/timeline_clip_clipboard.dart';
@@ -7078,7 +7079,31 @@ class _AppShellState extends State<AppShell> {
       _showUnavailable('The clip cannot be duplicated at that exact time.');
       return;
     }
-    if (clip.contentKind != ProjectTimelineClipContentKind.media) {
+    // The kind decides the DOOR. A compound clip is neither media nor text — it names a
+    // sequence — and the text door refuses it by name ("Only text and caption content can
+    // use the text editor"), so routing it there failed on the button for exactly the kind
+    // of clip a sequence holds. The decision lives in `duplicateRouteFor` so a lane can test
+    // which door is taken rather than only which branch is written.
+    if (duplicateRouteFor(clip.contentKind) == DuplicateRoute.sequence) {
+      final sequenceId = clip.sequenceId;
+      if (sequenceId == null) {
+        _showUnavailable('The sequence clip is missing the sequence it draws.');
+        return;
+      }
+      await _runProjectActionAtSnapshot(
+        expected,
+        (session, current) => widget.projectGateway.insertTimelineCompoundClip(
+          session,
+          current,
+          trackId: track.trackId,
+          sequenceId: sequenceId,
+          timelineStart: timelineStart,
+          timelineDuration: clip.timelineDuration,
+        ),
+      );
+      return;
+    }
+    if (duplicateRouteFor(clip.contentKind) == DuplicateRoute.text) {
       await _insertTimelineTextClip(
         expected,
         track,
