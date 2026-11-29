@@ -1418,6 +1418,13 @@ mod tests {
                 .contains("RIVE_RUNTIME_TAG=\"runtime-v0.1.830\""),
             "the pinned tag lives in the recipe itself, so a version bump is one edit"
         );
+        // The helper answers `--version` with that same tag, which is what makes the
+        // probe meaningful: a helper built for an older runtime refuses a newer file,
+        // and a person who can read the version knows which side to update.
+        assert!(
+            script.contents.contains("OR_RIVE_RUNTIME_TAG"),
+            "the tag is compiled into the helper, so `--version` can report it"
+        );
         assert!(
             script.contents.contains("-DRIVE_DESKTOP_GL"),
             "the recipe must carry the runtime's own feature macros; without them the \

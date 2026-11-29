@@ -40,7 +40,8 @@ platform_libs=()
 # error — so they are copied from the build that produced the archives.
 feature_defs=(-DWITH_RIVE_TOOLS -DWITH_RIVE_TEXT -DRIVE_CANVAS -DWITH_RIVE_LAYOUT
               -DRIVE_DESKTOP_GL -DORE_BACKEND_GL -DRIVE_ORE -DYOGA_EXPORT=
-              -D_RIVE_INTERNAL_ -DRELEASE -DNDEBUG)
+              -D_RIVE_INTERNAL_ -DRELEASE -DNDEBUG
+              "-DOR_RIVE_RUNTIME_TAG=\"$RIVE_RUNTIME_TAG\"")
 platform_defs=()
 extra_objects=()
 case "$(uname -s)" in

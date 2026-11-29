@@ -45,6 +45,10 @@ extern "C"
 
 namespace
 {
+#ifndef OR_RIVE_RUNTIME_TAG
+#define OR_RIVE_RUNTIME_TAG "unknown"
+#endif
+
 constexpr float kFixedStep = 1.0f / 120.0f;
 
 std::vector<uint8_t> read_file(const char* path)
@@ -66,6 +70,15 @@ int usage(const char* message)
 
 int main(int argc, char** argv)
 {
+    // The probe the catalog names. It answers the version of the RUNTIME the helper
+    // was built against, because that is what decides whether a .riv is readable:
+    // a helper built for an older runtime refuses a newer file, and the person
+    // needs to see which one they have rather than a parse failure.
+    if (argc == 2 && std::strcmp(argv[1], "--version") == 0)
+    {
+        std::printf("rive-render (rive-runtime %s)\n", OR_RIVE_RUNTIME_TAG);
+        return 0;
+    }
     if (argc < 7)
         return usage("not enough arguments");
 
