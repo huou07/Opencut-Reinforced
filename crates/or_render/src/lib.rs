@@ -3494,11 +3494,12 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             let CompositorLayer::Adjustment(adjustment) = layer else {
                 continue;
             };
-            // A boundary is drawable when the device can draw it EXACTLY: the
-            // pointwise shader for a per-pixel stack, or the integer box blur for a
-            // single blur. Anything else refuses the whole stack, because a path
-            // that drew some boundaries on the device and others in the host would
-            // be two implementations of one grade in one frame.
+            // A boundary is drawable when the device can draw it EXACTLY: a PLAN of
+            // ordered steps (runs of per-pixel effects around one or more
+            // neighbourhood stages), or — for a stack that is per-pixel throughout —
+            // the coefficient shader alone. Anything else refuses the whole stack,
+            // because a path that drew some boundaries on the device and others in the
+            // host would be two implementations of one grade in one frame.
             if Self::adjustment_device_plan(adjustment, adjustment.scale).is_none()
                 && (!Self::adjustment_is_pointwise(adjustment)
                     || grade_uniform(adjustment.effects, adjustment.bypassed).is_none())
