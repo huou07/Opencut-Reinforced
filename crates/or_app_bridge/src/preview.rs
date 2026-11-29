@@ -15801,6 +15801,62 @@ mod desktop {
             );
         }
 
+        /// A compound clip LONGER than the sequence it names draws what the sequence drew
+        /// last, not a hole.
+        ///
+        /// The window is the clip's duration and the content is the sequence, so the two
+        /// can disagree: a person trims a compound clip outwards, or shortens the sequence
+        /// afterwards. The picture must not depend on which. Nothing in the renderer clamps
+        /// a nested time to `content_end` — the nested programme is simply asked for a later
+        /// instant — so this lane pins the answer that follows from the layers: every inner
+        /// clip has ended, no layer is drawn, and the frame is the background this render
+        /// was asked for. If a future slice decides instead to HOLD the last frame, this
+        /// lane is what makes that a decision rather than a drift.
+        #[test]
+        fn a_compound_clip_longer_than_its_sequence_draws_the_background() {
+            let inner_duration = RationalTime::new(1, 1).expect("a second");
+            let document = or_core::ProjectDocument::new("nested overrun");
+            let key = ProgramKey {
+                project_id: document.id(),
+                project_instance_id: ProjectInstanceId::generate(),
+                revision: document.revision(),
+            };
+            // The clip is three seconds and the sequence is one.
+            let clip_duration = RationalTime::new(3, 1).expect("three seconds");
+            let mut outer =
+                compound_program(key, clip_duration, inner_program(key, inner_duration));
+            outer.content_end = Some(clip_duration);
+            let cancellation = CancellationToken::new();
+            // Two seconds in: past the sequence's end, inside the clip's window.
+            let time = RationalTime::new(2, 1).expect("two seconds");
+            let past = resources()
+                .render_integrated(
+                    &outer,
+                    time,
+                    Some((WIDTH, HEIGHT)),
+                    None,
+                    true,
+                    RenderOutput::Packed,
+                    or_render::SyntheticColor::TRANSPARENT,
+                    &cancellation,
+                )
+                .expect("a frame past the sequence's end still renders");
+            assert!(
+                ink_bounds(&past.pixels).is_none(),
+                "a compound clip past its sequence's end must draw nothing, not stale ink"
+            );
+            // And the alpha is the background that was asked for, so an export over
+            // transparency does not gain a mystery surface where the sequence ran out.
+            assert!(
+                past.pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|pixel| pixel[3] == 0),
+                "a frame past the sequence's end must be fully transparent here"
+            );
+        }
+
         /// One video clip drawing `inner`, which is what `add_clip` builds for a compound.
         fn compound_program(
             key: ProgramKey,

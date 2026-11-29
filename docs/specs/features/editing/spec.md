@@ -105,6 +105,14 @@ one validated command path with exact, comparable values.
   wrote a black rectangle. The exported frame MUST be the sequence's own frame byte for
   byte, and an exported compound clip MUST NOT be blank.
 
+- **R16i** A compound clip whose window is LONGER than the sequence it names MUST draw
+  nothing past the sequence's end — the same answer every other clip gives past its own
+  end — and MUST NOT hold a stale picture or a frozen last frame. Nothing clamps a nested
+  time to the sequence's `content_end`: the nested programme is simply asked for a later
+  instant, every inner clip has ended, and the frame is the background the render was
+  asked for. Holding the last frame instead would be a decision, and a lane pins the
+  current one so that changing it is a decision too.
+
 - **R16** A compound clip MUST name its sequence, not embed it. A sequence is held
   once, at document level, and is drawn by any number of compound clips. The reason
   is not size alone: an embedded copy would make "the same inner timeline" and "two
@@ -274,6 +282,7 @@ A compound clip occupies one block on the timeline, and the timeline it draws is
 | R9, R10, R11 | `apps/or_app/test/shortcut_sheet_test.dart`, `apps/or_app/test/widget_test.dart`, `scripts/ui_scenarios/compact-editor-journey.json` | widget + journey |
 | R12 | `crates/or_core/src/application/tests/queries.rs` (bounded page); `crates/or_app_bridge/src/api/project.rs::media_display_name_tests` (a file URI, a percent-escaped name, a raw path on either separator, a source with no name) and the clip page view test asserting `media_name`; `apps/or_app/test/widget_test.dart` "a clip whose media sits on an unloaded library page still names its file" | unit + widget |
 | R16h | `crates/or_app_bridge/src/preview.rs::shutter_integration_tests::an_export_of_a_compound_clip_draws_the_sequence_it_names` — asks for the frame through `RenderResources::render_integrated` with the export's own arguments (the output size, `fail_on_decode_error`, packed pixels, transparent background) and requires the result to be the sequence's own frame BYTE FOR BYTE, plus a non-blank ink test. The sequence is also drawn through the same door, so a difference can only come from the nesting. **Proven red** by disabling the nested branch: `an export of a compound clip must be the sequence's own frame`, followed by `EXPORT_MEDIA_DECODE_FAILED — the media source file does not exist`, which is what exporting the placeholder source looks like | unit |
+| R16i | `crates/or_app_bridge/src/preview.rs::shutter_integration_tests::a_compound_clip_longer_than_its_sequence_draws_the_background` — a compound clip of three seconds naming a one-second sequence, asked for a frame at two seconds, through `render_integrated`: no ink, and every alpha zero, so an export over transparency gains no mystery surface where the sequence ran out | unit |
 | R16a, AC10a | `crates/or_core/src/application/tests/sequences.rs` (six lanes: name/rate/canvas, a name it cannot show, one undo step each, a sequence a clip draws, a missing sequence, an audio track); `crates/or_cli/tests/semantic_cli.rs::timeline_sequences_are_created_listed_and_removed`; `apps/or_app/test/project_error_message_test.dart` (the three refusals read as sentences) | unit + CLI + widget |
 | R16c, AC10c | `apps/or_app/test/sequence_clip_paste_test.dart` (both lanes proven red by disabling the compound clipboard arm) | widget |
 | R16b, AC10b | `crates/or_app_bridge/src/preview.rs::a_compound_clip_draws_the_sequence_it_names` (byte identity, proven red by disabling the nested branch); `crates/or_cli/tests/semantic_cli.rs::a_compound_clip_can_be_placed_and_is_refused_when_it_names_nothing` | unit + CLI |
