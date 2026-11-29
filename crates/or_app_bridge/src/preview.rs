@@ -17095,7 +17095,6 @@ mod desktop {
         /// through the scoped verb, place a compound clip on the root timeline, lay the
         /// programme out, and draw a frame. The frame must carry ink, and the ink must be
         /// the SAME BYTES as the sequence drawn on its own.
-        #[test]
         /// Edit inside the shot, come back to the root, and the root's picture is new.
         ///
         /// The lane above proves an edit inside a sequence reaches the frame. This one proves
@@ -17269,6 +17268,7 @@ mod desktop {
             );
         }
 
+        #[test]
         fn a_title_written_inside_a_sequence_is_what_the_compound_clip_draws() {
             use or_core::{RationalTime, SequenceId, TrackKind};
 
