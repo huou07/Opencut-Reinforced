@@ -12794,6 +12794,7 @@ impl SseDecode for crate::api::views::ProjectTimelineClipView {
             <Option<crate::api::views::RationalTimeView>>::sse_decode(deserializer);
         let mut var_animated = <bool>::sse_decode(deserializer);
         let mut var_sequenceId = <Option<String>>::sse_decode(deserializer);
+        let mut var_sequenceName = <Option<String>>::sse_decode(deserializer);
         return crate::api::views::ProjectTimelineClipView {
             clip_id: var_clipId,
             link: var_link,
@@ -12811,6 +12812,7 @@ impl SseDecode for crate::api::views::ProjectTimelineClipView {
             source_start: var_sourceStart,
             animated: var_animated,
             sequence_id: var_sequenceId,
+            sequence_name: var_sequenceName,
         };
     }
 }
@@ -17234,6 +17236,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTimelineClipVie
             self.source_start.into_into_dart().into_dart(),
             self.animated.into_into_dart().into_dart(),
             self.sequence_id.into_into_dart().into_dart(),
+            self.sequence_name.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -20557,6 +20560,7 @@ impl SseEncode for crate::api::views::ProjectTimelineClipView {
         <Option<crate::api::views::RationalTimeView>>::sse_encode(self.source_start, serializer);
         <bool>::sse_encode(self.animated, serializer);
         <Option<String>>::sse_encode(self.sequence_id, serializer);
+        <Option<String>>::sse_encode(self.sequence_name, serializer);
     }
 }
 

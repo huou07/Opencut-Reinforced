@@ -2043,6 +2043,7 @@ class ProjectTimelineClip {
     this.animated = false,
     this.link,
     this.sequenceId,
+    this.sequenceName,
   });
 
   final String clipId;
@@ -2053,6 +2054,14 @@ class ProjectTimelineClip {
   /// Absent for every other kind: a media clip names its media, a text clip
   /// carries its text, and only a compound clip names a timeline.
   final String? sequenceId;
+
+  /// The name of the sequence a compound clip draws, for a person to read.
+  ///
+  /// `sequenceId` is an internal identifier, and the contents panel used to show it — the
+  /// defect `mediaName` exists to prevent, in the one surface that exists to say what a
+  /// clip contains. Absent when the project no longer holds the sequence, so a dangling
+  /// reference reads as "Sequence" rather than as a UUID.
+  final String? sequenceName;
   final ProjectRationalRate playbackRate;
 
   /// Whether the clip walks its source backwards.

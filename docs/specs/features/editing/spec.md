@@ -189,6 +189,14 @@ one validated command path with exact, comparable values.
   removed is skipped, because its own clips go with it, and one predicate serves both scans so
   a rule written once cannot disagree with itself.
 
+- **R16p** A surface that shows a compound clip MUST show the sequence's NAME, never its
+  id. A sequence id is an internal identifier, and the contents panel — the one surface that
+  exists to say what a clip contains — labelled it `Sequence 02426a3e-bc39-…`. This is the
+  same rule `media_name` already carries for a media clip, and it failed here for the same
+  reason: the name was available in another query and nobody threaded it through. A name the
+  project no longer holds answers nothing, so a dangling reference reads as `Sequence` rather
+  than as a UUID.
+
 - **R16** A compound clip MUST name its sequence, not embed it. A sequence is held
   once, at document level, and is drawn by any number of compound clips. The reason
   is not size alone: an embedded copy would make "the same inner timeline" and "two
@@ -370,6 +378,7 @@ A compound clip occupies one block on the timeline, and the timeline it draws is
 | R16o | `crates/or_core/src/application/tests/sequences.rs::a_sequence_a_held_sequence_draws_cannot_be_removed` — an inner sequence holds a compound clip naming an outer one, nothing on the root names either; removing the outer is refused `TimelineSequenceInUse`, and removing the inner (which nothing draws) still succeeds. **Proven red** by restoring the root-only scan: the removal returned `changed: true` | unit |
 | R16a (two levels) | `crates/or_app_bridge/src/preview.rs::shutter_integration_tests::a_sequence_inside_a_sequence_is_drawn_two_levels_deep` — an outer compound clip on the root, a middle sequence holding a compound clip, an inner sequence holding a title; built through the public commands all the way down. Requires the nested programme two levels in to hold the text clip, the frame to carry ink, and the frame to equal the inner sequence drawn alone BYTE FOR BYTE. **Proven red** by advancing the recursion depth by two: `PREVIEW_SEQUENCE_TOO_DEEP` | unit |
 | R16a (two levels of sound) | `crates/or_app_bridge/src/preview.rs::shutter_integration_tests::a_sequence_inside_a_sequence_hands_its_sound_up_twice` — an inner AUDIO clip, a middle video track at −600 mdB, a root video track at −600 mdB; the flattened clip reaches the root mix exactly once with −1200 mdB. **Proven red** by advancing the recursion depth by two, which is what a flatten that stopped one level short looks like: `PREVIEW_SEQUENCE_TOO_DEEP` | unit |
+| R16p | `crates/or_app_bridge/src/api/project.rs::a_compound_clip_carries_its_sequence_name_and_not_only_its_id` (the field carries `Shot A` and still carries the id; a sequence the project lacks answers none) plus `apps/or_app/test/sequence_clip_label_test.dart` (2 widget lanes: the panel shows `Shot A`; a dangling reference shows `Sequence`; neither shows the UUID — **proven red** by `sequence_name: None` in the builder: `left: None / right: Some("Shot A")`) | unit + widget |
 | R16a, AC10a | `crates/or_core/src/application/tests/sequences.rs` (six lanes: name/rate/canvas, a name it cannot show, one undo step each, a sequence a clip draws, a missing sequence, an audio track); `crates/or_cli/tests/semantic_cli.rs::timeline_sequences_are_created_listed_and_removed`; `apps/or_app/test/project_error_message_test.dart` (the three refusals read as sentences) | unit + CLI + widget |
 | R16c, AC10c | `apps/or_app/test/sequence_clip_paste_test.dart` (both lanes proven red by disabling the compound clipboard arm) | widget |
 | R16b, AC10b | `crates/or_app_bridge/src/preview.rs::a_compound_clip_draws_the_sequence_it_names` (byte identity, proven red by disabling the nested branch); `crates/or_cli/tests/semantic_cli.rs::a_compound_clip_can_be_placed_and_is_refused_when_it_names_nothing` | unit + CLI |

@@ -3145,6 +3145,7 @@ class RustProjectGateway implements ProjectGateway {
             ProjectTimelineClipContentKind.compound,
         },
         sequenceId: clip.sequenceId,
+        sequenceName: clip.sequenceName,
         mediaId: clip.mediaId,
         mediaName: clip.mediaName,
         text: clip.text,

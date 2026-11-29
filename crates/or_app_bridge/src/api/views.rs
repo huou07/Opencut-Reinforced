@@ -829,6 +829,14 @@ pub struct ProjectTimelineClipView {
     /// the clip is made of without a second query, and so a surface that cannot
     /// yet open a sequence can still NAME it rather than showing a blank clip.
     pub sequence_id: Option<String>,
+    /// The sequence's own name, e.g. `Shot A`, for a compound clip.
+    ///
+    /// Filled for the same reason `media_name` is: `sequence_id` is an internal identifier,
+    /// and the contents panel labelled a compound clip `Sequence 02426a3e-bc39-…` — a UUID
+    /// shown to a person in the one place that exists to tell them what a clip contains. A
+    /// name the project no longer holds answers `None`, so a dangling reference reads as
+    /// "Sequence" rather than as an identifier.
+    pub sequence_name: Option<String>,
 }
 
 /// One sequence the project holds, as the picker needs it.

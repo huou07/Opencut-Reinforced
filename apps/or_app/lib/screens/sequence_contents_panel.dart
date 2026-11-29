@@ -379,9 +379,15 @@ class SequenceContentsPanel extends StatelessWidget {
         final text = clip.text?.trim();
         return text == null || text.isEmpty ? 'Caption' : _firstLine(text);
       case ProjectTimelineClipContentKind.compound:
-        return clip.sequenceId == null
-            ? 'Sequence'
-            : 'Sequence ${clip.sequenceId}';
+        // The sequence's NAME, never its id.
+        //
+        // This label used to read `Sequence 02426a3e-bc39-41f3-96b2-38e3db6eeb3f` on the one
+        // surface that exists to say what a clip contains — the same defect `mediaName`
+        // prevents for a media clip, in the place a person is most likely to look. A
+        // reference the project no longer holds answers `null`, so a dangling name reads as
+        // "Sequence" rather than as an identifier.
+        final name = clip.sequenceName?.trim();
+        return name == null || name.isEmpty ? 'Sequence' : name;
     }
   }
 

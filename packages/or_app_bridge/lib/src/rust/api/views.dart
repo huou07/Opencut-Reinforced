@@ -2036,6 +2036,15 @@ class ProjectTimelineClipView {
   /// yet open a sequence can still NAME it rather than showing a blank clip.
   final String? sequenceId;
 
+  /// The sequence's own name, e.g. `Shot A`, for a compound clip.
+  ///
+  /// Filled for the same reason `media_name` is: `sequence_id` is an internal identifier,
+  /// and the contents panel labelled a compound clip `Sequence 02426a3e-bc39-…` — a UUID
+  /// shown to a person in the one place that exists to tell them what a clip contains. A
+  /// name the project no longer holds answers `None`, so a dangling reference reads as
+  /// "Sequence" rather than as an identifier.
+  final String? sequenceName;
+
   const ProjectTimelineClipView({
     required this.clipId,
     this.link,
@@ -2053,6 +2062,7 @@ class ProjectTimelineClipView {
     this.sourceStart,
     required this.animated,
     this.sequenceId,
+    this.sequenceName,
   });
 
   @override
@@ -2072,7 +2082,8 @@ class ProjectTimelineClipView {
       timelineDuration.hashCode ^
       sourceStart.hashCode ^
       animated.hashCode ^
-      sequenceId.hashCode;
+      sequenceId.hashCode ^
+      sequenceName.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2094,7 +2105,8 @@ class ProjectTimelineClipView {
           timelineDuration == other.timelineDuration &&
           sourceStart == other.sourceStart &&
           animated == other.animated &&
-          sequenceId == other.sequenceId;
+          sequenceId == other.sequenceId &&
+          sequenceName == other.sequenceName;
 }
 
 class ProjectTimelineMarkerPageView {

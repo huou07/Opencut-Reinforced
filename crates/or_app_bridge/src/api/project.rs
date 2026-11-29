@@ -1224,6 +1224,7 @@ impl ProjectHostHandle {
             .ok_or_else(unexpected_response_error)?;
         let media_names = self.media_names();
         let media_with_audio = self.media_with_audio();
+        let sequence_names = self.sequence_names();
         Ok(ProjectSequenceTimelineView {
             project_id: result.summary.project_id.to_string(),
             project_instance_id: result.summary.project_instance_id.to_string(),
@@ -1265,7 +1266,14 @@ impl ProjectHostHandle {
                     clips: track
                         .clips
                         .iter()
-                        .map(|clip| timeline_clip_view(clip, &media_names, &media_with_audio))
+                        .map(|clip| {
+                            timeline_clip_view(
+                                clip,
+                                &media_names,
+                                &media_with_audio,
+                                &sequence_names,
+                            )
+                        })
                         .collect(),
                 })
                 .collect(),
@@ -1301,6 +1309,7 @@ impl ProjectHostHandle {
             page,
             &self.media_names(),
             &self.media_with_audio(),
+            &self.sequence_names(),
         ))
     }
 
@@ -1386,6 +1395,25 @@ impl ProjectHostHandle {
             }
         }
         with_audio
+    }
+
+    fn sequence_names(&self) -> HashMap<or_core::SequenceId, String> {
+        let Ok(described) = self.host.describe() else {
+            return HashMap::new();
+        };
+        let request = QueryEnvelope::project_sequences(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+        );
+        let Ok(result) = self.query(request) else {
+            return HashMap::new();
+        };
+        result
+            .project_sequences
+            .unwrap_or_default()
+            .into_iter()
+            .map(|summary| (summary.id, summary.name))
+            .collect()
     }
 
     fn media_names(&self) -> HashMap<MediaId, String> {
@@ -2948,6 +2976,7 @@ fn timeline_clip_page_view(
     page: &TimelineClipPageV2,
     media_names: &HashMap<MediaId, String>,
     media_with_audio: &HashSet<MediaId>,
+    sequence_names: &HashMap<or_core::SequenceId, String>,
 ) -> ProjectTimelineClipPageView {
     ProjectTimelineClipPageView {
         project_id: result.summary.project_id.to_string(),
@@ -2957,7 +2986,7 @@ fn timeline_clip_page_view(
         items: page
             .items
             .iter()
-            .map(|clip| timeline_clip_view(clip, media_names, media_with_audio))
+            .map(|clip| timeline_clip_view(clip, media_names, media_with_audio, sequence_names))
             .collect(),
         total_count: u64::try_from(page.total_count).expect("bounded count fits in u64"),
         offset: u64::try_from(page.offset).expect("bounded offset fits in u64"),
@@ -2972,6 +3001,7 @@ fn timeline_clip_view(
     clip: &TimelineClipState,
     media_names: &HashMap<MediaId, String>,
     media_with_audio: &HashSet<MediaId>,
+    sequence_names: &HashMap<or_core::SequenceId, String>,
 ) -> ProjectTimelineClipView {
     let (content_kind, media_id, text, formatting, source_start) = match &clip.content {
         ClipContent::Media {
@@ -3036,6 +3066,10 @@ fn timeline_clip_view(
         timeline_start: rational_time_view(clip.timeline_start),
         timeline_duration: rational_time_view(clip.timeline_duration),
         source_start,
+        sequence_name: clip
+            .content
+            .sequence_id()
+            .and_then(|id| sequence_names.get(&id).cloned()),
         sequence_id: clip.content.sequence_id().map(|id| id.to_string()),
     }
 }
@@ -4935,6 +4969,7 @@ pub(super) mod tests {
             &clip_page,
             &media_names,
             &std::collections::HashSet::new(),
+            &std::collections::HashMap::new(),
         );
         assert_eq!(view.project_id, project_id.to_string());
         assert_eq!(view.project_instance_id, project_instance_id.to_string());
@@ -5972,6 +6007,41 @@ mod clip_link_view_tests {
         }
     }
 
+    /// A compound clip in the contents panel carries the sequence's NAME.
+    ///
+    /// The panel labelled a compound clip `Sequence <uuid>`, which is the same defect
+    /// `media_name` exists to prevent — an internal identifier shown to a person, here on the
+    /// one surface that exists to say what a clip contains.
+    #[test]
+    fn a_compound_clip_carries_its_sequence_name_and_not_only_its_id() {
+        let sequence_id = or_core::SequenceId::generate();
+        let clip = TimelineClipState {
+            clip_id: ClipId::generate(),
+            timeline_start: RationalTime::new(0, 1).expect("zero"),
+            timeline_duration: RationalTime::new(2, 1).expect("two seconds"),
+            content: ClipContent::Compound { sequence_id },
+            link: None,
+            settings: ClipSettings::Visual(VisualSettings::default()),
+        };
+        let sequences = HashMap::from([(sequence_id, "Shot A".to_owned())]);
+        let view = timeline_clip_view(&clip, &HashMap::new(), &HashSet::new(), &sequences);
+        assert_eq!(
+            view.sequence_name.as_deref(),
+            Some("Shot A"),
+            "the contents panel must have a name to show"
+        );
+        assert_eq!(
+            view.sequence_id.as_deref(),
+            Some(sequence_id.to_string().as_str()),
+            "the id is still carried, for a caller that needs to open it"
+        );
+
+        // A sequence the project no longer holds answers no name, so a dangling reference
+        // reads as "Sequence" rather than as an identifier.
+        let dangling = timeline_clip_view(&clip, &HashMap::new(), &HashSet::new(), &HashMap::new());
+        assert_eq!(dangling.sequence_name, None);
+    }
+
     #[test]
     fn a_clip_in_a_group_says_which_group_it_is_in() {
         let link = LinkId::generate();
@@ -5979,15 +6049,16 @@ mod clip_link_view_tests {
         let alone = media_clip(None);
         let names = HashMap::new();
         let with_audio = HashSet::new();
+        let sequences = HashMap::new();
 
         assert_eq!(
-            timeline_clip_view(&grouped, &names, &with_audio).link,
+            timeline_clip_view(&grouped, &names, &with_audio, &sequences).link,
             Some(link.to_string()),
             "the timeline draws the joins from this, and a drag reads it to know \
              what it will carry"
         );
         assert_eq!(
-            timeline_clip_view(&alone, &names, &with_audio).link,
+            timeline_clip_view(&alone, &names, &with_audio, &sequences).link,
             None,
             "a clip nobody linked must not claim a group"
         );
