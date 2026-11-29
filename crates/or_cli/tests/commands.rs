@@ -3299,6 +3299,130 @@ fn a_watched_composition_says_so_and_only_it_is_swept() {
 /// too, and the ledger's replace-by-id left the stale row and added a current one
 /// beside it — `composition_count` went 1 → 2 after a single re-record. Every model
 /// lane passed, because a model lane can call `record` with whatever id it likes.
+/// A project named by a path relative to the shell it was typed in.
+///
+/// `Path::new("episode.orproj").parent()` answers `Some("")`, not `.`, so every verb that
+/// read `project.parent()` as the folder a project's relative paths hang off got the EMPTY
+/// path — and `"" .join("motion/scene.js")` is a relative path, which resolves against the
+/// shell's folder rather than the project's. `composition status --project episode.orproj`
+/// therefore reported a render `missing` while the same command with an absolute `--project`
+/// reported it `current`, and `composition refresh` refused outright with "choose an absolute
+/// destination path for the rendered video" — a sentence about the renderer for a fault in
+/// the argument. Found by running it that way.
+///
+/// The lane walks the RELATIVE form on purpose: the absolute form worked, which is exactly
+/// why nothing had caught it.
+#[test]
+fn a_project_named_by_a_bare_file_name_still_finds_what_hangs_off_it() {
+    let project = AuditScratch::new("relative-project");
+    let root = &project.0;
+    std::fs::create_dir_all(root.join("motion")).expect("motion directory");
+    std::fs::create_dir_all(root.join("out")).expect("out directory");
+    let file = root.join("episode.orproj");
+    let created = spawn(&[
+        "project",
+        "create",
+        "--file",
+        file.to_str().unwrap(),
+        "--name",
+        "Episode",
+        "--json",
+    ]);
+    assert!(created.status.success());
+    std::fs::write(root.join("motion/scene.js"), b"draw(1);\n").expect("write the source");
+    std::fs::write(root.join("out/scene.mp4"), b"rendered").expect("write the render");
+    let wav = root.join("render.wav");
+    write_audit_wav(&wav, 1);
+    let imported = json(&[
+        "media",
+        "add",
+        "--project",
+        file.to_str().unwrap(),
+        "--source",
+        wav.to_str().unwrap(),
+        "--json",
+    ]);
+    let media = imported["media"]["media_id"]
+        .as_str()
+        .or_else(|| imported["media"]["id"].as_str())
+        .expect("the import answers the item it created")
+        .to_owned();
+    let recorded = json(&[
+        "composition",
+        "record",
+        "--project",
+        file.to_str().unwrap(),
+        "--source",
+        root.join("motion/scene.js").to_str().unwrap(),
+        "--kind",
+        "code",
+        "--media",
+        &media,
+        "--output",
+        root.join("out/scene.mp4").to_str().unwrap(),
+        "--json",
+    ]);
+    let id = recorded["id"].as_str().expect("an id").to_owned();
+
+    // The same verbs, but the project is named the way a person standing in that folder
+    // would name it.
+    let relative = |args: &[&str]| -> Value {
+        let output = Command::new(env!("CARGO_BIN_EXE_or"))
+            .args(args)
+            .current_dir(root)
+            .output()
+            .expect("run or executable");
+        assert!(
+            output.status.success(),
+            "`or {}` failed with {}: {}\\{}",
+            args.join(" "),
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).expect("valid JSON output")
+    };
+
+    let status = relative(&[
+        "composition",
+        "status",
+        "--project",
+        "episode.orproj",
+        "--id",
+        &id,
+        "--json",
+    ]);
+    assert_eq!(
+        status["state"],
+        serde_json::json!("current"),
+        "a bare file name must still resolve the source against the project's own \
+         folder: {status}"
+    );
+
+    let dependencies = relative(&[
+        "composition",
+        "dependencies",
+        "--project",
+        "episode.orproj",
+        "--id",
+        &id,
+        "--json",
+    ]);
+    let rows = dependencies["dependencies"]
+        .as_array()
+        .expect("a dependency list");
+    assert_eq!(
+        rows.len(),
+        1,
+        "the source itself is a dependency: {dependencies}"
+    );
+    assert_eq!(
+        rows[0]["missing"],
+        serde_json::json!(false),
+        "and it is there, because it was read against the project: {dependencies}"
+    );
+}
+
 #[test]
 fn a_composition_link_reports_a_stale_source_and_a_refresh_keeps_one_row() {
     let project = AuditScratch::new("composition-link");

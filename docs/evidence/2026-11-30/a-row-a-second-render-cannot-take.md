@@ -72,3 +72,32 @@ refusal — which is also what the table above says.
   who wants the previous render of the same clip back re-renders it.
 * **`composition_count` is not a staleness signal.** It counts rows, and the defect above is
   exactly why it was not a way to notice.
+
+## A third defect, found the same afternoon
+
+`composition refresh --project p.orproj` refused with **"choose an absolute destination path
+for the rendered video"** while the identical command with `--project /tmp/comp1/p.orproj`
+worked. The sentence blames the renderer; the fault was in the argument.
+
+`Path::new("p.orproj").parent()` is `Some("")`, not `None` — so every `unwrap_or_else(|| ".")`
+never fired, `root` was the EMPTY path, `link.resolved_output(&root)` was `render.webm`, and
+the materialiser correctly refused a relative destination. Six sites in
+`crates/or_cli/src/commands.rs` read `project.parent()` this way: `list`, `status`,
+`dependencies`, `watch`, `record` and `refresh`.
+
+One helper now answers it, and it absolute-ises first:
+
+```rust
+fn project_root(project: &Path) -> PathBuf {
+    let absolute = std::path::absolute(project).unwrap_or_else(|_| project.to_path_buf());
+    absolute.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."))
+}
+```
+
+Two lanes: `a_project_named_by_a_bare_file_name_still_finds_what_hangs_off_it` walks `status`
+and `dependencies` with the project named the way somebody standing in that folder would name
+it, and `project_root_tests` pins the platform behaviour itself
+(`parent() == Some("")`, `!= Some(".")`) so a reader cannot conclude the old call was merely
+untidy. Unit lane proven red by removing the absolute-ise; the verb lane stays green under it
+because it runs from the project's own folder, where `""` and `.` happen to coincide — which is
+exactly why this survived every existing lane.

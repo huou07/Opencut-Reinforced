@@ -2453,13 +2453,13 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
             let options = Options::parse(action_args, &["--project"], &["--stale"], json)?;
             let project = required_path(&options, "--project", json)?;
             let ledger = load_composition_ledger(&project, json)?;
-            let root = project.parent().unwrap_or_else(|| Path::new("."));
+            let root = project_root(&project);
             // The project is read as well as the ledger, so a render whose clip was
             // deleted answers `detached` rather than an up-to-date render nobody can
             // see. A project that cannot be read leaves every link judged by its source
             // alone, which is the honest answer: nothing was checked about the media.
             let media = composition_media_ids(&project);
-            let statuses = ledger.statuses_in_project(root, media.as_ref());
+            let statuses = ledger.statuses_in_project(&root, media.as_ref());
             let stale_only = options.flag("--stale");
             let rows: Vec<Value> = ledger
                 .links
@@ -2510,10 +2510,10 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
             let project = required_path(&options, "--project", json)?;
             let id = required_name(&options, "--id", json)?;
             let ledger = load_composition_ledger(&project, json)?;
-            let root = project.parent().unwrap_or_else(|| Path::new("."));
+            let root = project_root(&project);
             let media = composition_media_ids(&project);
             let status = ledger
-                .status_of_in_project(&id, root, media.as_ref())
+                .status_of_in_project(&id, &root, media.as_ref())
                 .ok_or_else(|| {
                     CliError::usage(json, format!("no composition link has the id {id}"))
                 })?;
@@ -2541,7 +2541,7 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
             let options = Options::parse(action_args, &["--project", "--id"], &[], json)?;
             let project = required_path(&options, "--project", json)?;
             let ledger = load_composition_ledger(&project, json)?;
-            let root = project.parent().unwrap_or_else(|| Path::new("."));
+            let root = project_root(&project);
             let id = match options.value("--id") {
                 Some(value) => value.to_string_lossy().into_owned(),
                 None => {
@@ -2554,7 +2554,7 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
             let link = ledger.link(&id).ok_or_else(|| {
                 CliError::usage(json, format!("no composition link has the id {id}"))
             })?;
-            let (changed, missing) = link.dependency_states(root);
+            let (changed, missing) = link.dependency_states(&root);
             if json {
                 return Ok(json_string(json!({
                     "id": id,
@@ -2634,10 +2634,7 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
         "watch" => {
             let options = Options::parse(action_args, &["--project"], &[], json)?;
             let project = required_path(&options, "--project", json)?;
-            let root = project
-                .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| PathBuf::from("."));
+            let root = project_root(&project);
             let ledger = load_composition_ledger(&project, json)?;
             let media = composition_media_ids(&project);
             let rows: Vec<(String, String)> = ledger
@@ -2691,7 +2688,7 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
                 .ok_or_else(|| CliError::usage(json, "--kind must be code or scene"))?;
             let media_id = required_name(&options, "--media", json)?;
             let output = required_path(&options, "--output", json)?;
-            let root = project.parent().unwrap_or_else(|| Path::new("."));
+            let root = project_root(&project);
             let bytes = std::fs::read(&source).map_err(|error| {
                 CliError::usage(json, format!("the source cannot be read: {error}"))
             })?;
@@ -2747,9 +2744,9 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
                     CompositionLink::new(
                         id.clone(),
                         kind,
-                        stored_source_path(root, &source),
+                        stored_source_path(&root, &source),
                         media_id,
-                        stored_source_path(root, &output),
+                        stored_source_path(&root, &output),
                         render,
                         digest,
                     )
@@ -2859,10 +2856,7 @@ fn run_composition_refresh(args: &[OsString], json: bool) -> Result<String, CliE
         json,
     )?;
     let project = required_path(&options, "--project", json)?;
-    let root = project
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from("."));
+    let root = project_root(&project);
     let attach = required_path(&options, "--attach", json)?;
     let ledger = load_composition_ledger(&project, json)?;
     if ledger.links.is_empty() {
@@ -3108,6 +3102,24 @@ fn composition_ledger_path(project: &Path) -> PathBuf {
         .parent()
         .unwrap_or_else(|| Path::new("."))
         .join(or_core::COMPOSITION_LEDGER_FILE)
+}
+
+/// The folder a project's relative paths are read against.
+///
+/// NOT `project.parent()`, which answers an EMPTY path for a bare file name:
+/// `Path::new("p.orproj").parent()` is `Some("")`, so joining a stored source onto it
+/// produced `render.webm` — a RELATIVE destination, which the materialiser refuses with
+/// "choose an absolute destination path". Found by running `composition refresh
+/// --project p.orproj` from the folder the project was in; the same command with an
+/// absolute `--project` worked, which is what pointed at the parent rather than at the
+/// renderer. Absolute-ed first so a relative project path is a path a person could have
+/// typed and not a special case every verb has to remember.
+fn project_root(project: &Path) -> std::path::PathBuf {
+    let absolute = std::path::absolute(project).unwrap_or_else(|_| project.to_path_buf());
+    absolute
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
 }
 
 fn load_composition_ledger(project: &Path, json: bool) -> Result<CompositionLedger, CliError> {
@@ -13711,6 +13723,54 @@ fn json_string(value: Value) -> String {
 
 fn is(value: &OsStr, expected: &str) -> bool {
     value == OsStr::new(expected)
+}
+
+#[cfg(test)]
+mod project_root_tests {
+    use super::project_root;
+    use std::path::{Path, PathBuf};
+
+    /// A bare file name has an EMPTY parent, not a missing one.
+    ///
+    /// This is the whole defect, stated as the thing the platform does:
+    /// `Path::new("episode.orproj").parent()` is `Some("")`, so `unwrap_or(".")` never fired
+    /// and every relative stored source resolved against the shell's folder. The lane the
+    /// slice shipped goes through the verbs; this one pins the platform behaviour the code
+    /// was written on, so a reader cannot conclude the old `parent()` was merely untidy.
+    #[test]
+    fn a_bare_file_name_has_an_empty_parent_and_that_is_not_a_dot() {
+        assert_eq!(Path::new("episode.orproj").parent(), Some(Path::new("")));
+        assert_ne!(Path::new("episode.orproj").parent(), Some(Path::new(".")));
+    }
+
+    /// And the helper answers an ABSOLUTE folder for a bare name.
+    #[test]
+    fn a_project_named_by_a_bare_file_name_resolves_to_an_absolute_folder() {
+        let root = project_root(Path::new("episode.orproj"));
+        assert!(
+            root.is_absolute(),
+            "a bare project name must resolve against the shell: {root:?}"
+        );
+        assert_eq!(root, std::env::current_dir().expect("a current directory"));
+    }
+
+    /// An absolute project path answers its own folder, and so does a nested one.
+    #[test]
+    fn an_absolute_project_path_answers_the_folder_that_holds_it() {
+        let absolute = std::env::current_dir()
+            .expect("a current directory")
+            .join(PathBuf::from("sub").join("episode.orproj"));
+        assert_eq!(
+            project_root(&absolute),
+            std::env::current_dir()
+                .expect("a current directory")
+                .join("sub")
+        );
+        let nested = std::env::current_dir()
+            .expect("a current directory")
+            .join(PathBuf::from("episode.orproj"));
+        assert_eq!(project_root(&nested), nested.parent().expect("a parent"));
+    }
 }
 
 #[cfg(test)]
