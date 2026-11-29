@@ -248,6 +248,25 @@ impl CompositionLink {
         render: CompositionRender,
         dependencies: &[CompositionDependency],
     ) -> String {
+        let recorded: Vec<String> = dependencies
+            .iter()
+            .map(|dependency| dependency.digest.clone())
+            .collect();
+        Self::digest_of_reads(source_bytes, render, dependencies, &recorded)
+    }
+
+    /// A digest of what a folder HOLDS, given each dependency's digest as read.
+    ///
+    /// `digests` is positionally parallel to `dependencies`; an entry is empty when
+    /// the file could not be read, which folds in as "not this file". Split from
+    /// `digest_of_inputs` so a caller that has just read the folder does not have to
+    /// read it again to ask what changed: the two answers come from one walk.
+    pub fn digest_of_reads(
+        source_bytes: &[u8],
+        render: CompositionRender,
+        dependencies: &[CompositionDependency],
+        digests: &[String],
+    ) -> String {
         const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
         const PRIME: u64 = 0x0000_0100_0000_01b3;
         let mut hash = OFFSET;
@@ -263,7 +282,7 @@ impl CompositionLink {
             hash ^= u64::from(*byte);
             hash = hash.wrapping_mul(PRIME);
         }
-        for dependency in dependencies {
+        for (index, dependency) in dependencies.iter().enumerate() {
             // Named, so a path swap cannot hash the same as the file it replaced.
             for byte in b"\x00or-dep\x00" {
                 hash ^= u64::from(*byte);
@@ -273,7 +292,10 @@ impl CompositionLink {
                 hash ^= u64::from(*byte);
                 hash = hash.wrapping_mul(PRIME);
             }
-            for byte in dependency.digest.as_bytes() {
+            let digest = digests
+                .get(index)
+                .map_or(dependency.digest.as_str(), String::as_str);
+            for byte in digest.as_bytes() {
                 hash ^= u64::from(*byte);
                 hash = hash.wrapping_mul(PRIME);
             }
@@ -351,19 +373,42 @@ impl CompositionLink {
     /// read for any other reason is reported with the missing ones: the renderer would
     /// not read it either.
     pub fn dependency_states(&self, root: &Path) -> (Vec<String>, Vec<String>) {
+        self.dependency_states_and_digests(root).0
+    }
+
+    /// The same answer, plus what each dependency held when it was read.
+    ///
+    /// The digests come back with the states because the caller that judges a
+    /// link's state folds every dependency's digest into the observed source
+    /// digest. Reading each file TWICE — once to say whether it moved and once
+    /// inside `digest_of_inputs` — would read the same bytes for one answer, and
+    /// a folder of images is the case where that shows.
+    fn dependency_states_and_digests(
+        &self,
+        root: &Path,
+    ) -> ((Vec<String>, Vec<String>), Vec<String>) {
         let base = resolve(root, &self.source);
         let base = base.parent().unwrap_or(root);
         let mut changed = Vec::new();
         let mut missing = Vec::new();
+        let mut digests = Vec::with_capacity(self.dependencies.len());
         for dependency in &self.dependencies {
             let path = base.join(&dependency.path);
             match std::fs::read(&path) {
-                Ok(bytes) if CompositionDependency::digest_of(&bytes) == dependency.digest => {}
-                Ok(_) => changed.push(dependency.path.clone()),
-                Err(_) => missing.push(dependency.path.clone()),
+                Ok(bytes) => {
+                    let digest = CompositionDependency::digest_of(&bytes);
+                    if digest != dependency.digest {
+                        changed.push(dependency.path.clone());
+                    }
+                    digests.push(digest);
+                }
+                Err(_) => {
+                    missing.push(dependency.path.clone());
+                    digests.push(String::new());
+                }
             }
         }
-        (changed, missing)
+        ((changed, missing), digests)
     }
 
     pub fn id(&self) -> &str {
@@ -687,14 +732,20 @@ impl CompositionLink {
         let path = resolve(root, &self.source);
         match std::fs::read(&path) {
             Ok(bytes) => {
-                let observed =
-                    CompositionLink::digest_of_inputs(&bytes, self.render, &self.dependencies);
+                let ((changed, missing), digests) = self.dependency_states_and_digests(root);
+                // The observed digest folds in the digests READ, not the ones
+                // recorded: the question is what the folder holds now.
+                let observed = CompositionLink::digest_of_reads(
+                    &bytes,
+                    self.render,
+                    &self.dependencies,
+                    &digests,
+                );
                 // A dependency that moved makes a row STALE even when the source bytes
                 // still agree, and one that is GONE makes it MISSING: a deleted image is
                 // a file to put back, not an edit to re-render. Checked before the
                 // digest comparison, because the digest already folds the dependencies
                 // in and would otherwise report every such case as the same flat "stale".
-                let (changed, missing) = self.dependency_states(root);
                 if !missing.is_empty() {
                     return CompositionStatus {
                         id: self.id.clone(),
@@ -1610,6 +1661,102 @@ mod tests {
             CompositionLink::digest_of_inputs(b"scene", render, &two),
             "the bytes a dependency holds are an input to the render"
         );
+    }
+
+    /// The state and the digest come from ONE walk of the folder.
+    ///
+    /// A link's observed digest folds each dependency's CURRENT bytes in, so
+    /// answering it and answering "which of these moved" used to read every file
+    /// twice. The two answers now share one read, and this lane pins the thing that
+    /// makes that safe: `digest_of_reads` with the digests just read equals
+    /// `digest_of_inputs` with the same files on disk — so a caller that folded in
+    /// what it read is asking the same question as one that re-read.
+    #[test]
+    fn a_dependency_is_read_once_for_both_its_state_and_its_digest() {
+        let guard = scratch("dep-once");
+        let root = guard.path().to_path_buf();
+        std::fs::create_dir_all(root.join("images")).expect("the folder");
+        std::fs::write(root.join("scene.js"), b"draw()").expect("the source");
+        std::fs::write(root.join("images/logo.png"), b"first").expect("the image");
+        let recorded = CompositionDependency::new(
+            "images/logo.png".to_owned(),
+            CompositionDependency::digest_of(b"first"),
+        );
+        let render = CompositionRender::DEFAULT;
+        let mut link = CompositionLink::new(
+            "one".to_owned(),
+            CompositionSourceKind::Scene,
+            "scene.js".to_owned(),
+            "media-one".to_owned(),
+            "one.mp4".to_owned(),
+            render,
+            CompositionLink::digest_of_inputs(b"draw()", render, std::slice::from_ref(&recorded)),
+        )
+        .with_dependencies(vec![recorded]);
+
+        // A current link: nothing moved, and the two ways of asking agree.
+        let ((changed, missing), digests) = link.dependency_states_and_digests(&root);
+        assert!(changed.is_empty() && missing.is_empty());
+        assert_eq!(
+            CompositionLink::digest_of_reads(b"draw()", render, link.dependencies(), &digests),
+            CompositionLink::digest_of_inputs(b"draw()", render, link.dependencies()),
+            "the digest of what was read is the digest of what is on disk"
+        );
+
+        // An edited image: one read, and it already answers both questions.
+        std::fs::write(root.join("images/logo.png"), b"second").expect("the edit");
+        let ((changed, missing), digests) = link.dependency_states_and_digests(&root);
+        assert_eq!(changed, vec!["images/logo.png".to_owned()]);
+        assert!(missing.is_empty());
+        let observed =
+            CompositionLink::digest_of_reads(b"draw()", render, link.dependencies(), &digests);
+        // The DEFECT this lane was written for: `observed_digest` is documented as
+        // what the source produces now, and it used to fold the RECORDED dependency
+        // digests in — so an edited image left it equal to the recorded digest while
+        // the row was correctly reported stale. Two answers to one question, and the
+        // machine-readable one was the wrong one.
+        assert_ne!(
+            observed,
+            link.digest(),
+            "an edited image is a different input set, so the observed digest must move"
+        );
+        assert_eq!(
+            link.status_in(&root).observed_digest,
+            observed,
+            "the status reports the digest this lane just computed"
+        );
+        // The comparison is against a list carrying the digests the walk READ,
+        // because that is the only list `digest_of_inputs` would agree with once a
+        // file has moved: it folds the digests it is handed, and handing it the
+        // RECORDED ones is asking about the render, not about the folder.
+        let as_read: Vec<CompositionDependency> = link
+            .dependencies()
+            .iter()
+            .zip(&digests)
+            .map(|(dependency, digest)| {
+                CompositionDependency::new(dependency.path.clone(), digest.clone())
+            })
+            .collect();
+        assert_eq!(
+            observed,
+            CompositionLink::digest_of_inputs(b"draw()", render, &as_read),
+            "the single walk saw exactly what a second walk would see"
+        );
+
+        // A deleted one: the digest slot is EMPTY rather than the recorded value, so a
+        // missing file cannot fold in as the file it replaced.
+        std::fs::remove_file(root.join("images/logo.png")).expect("the delete");
+        let ((changed, missing), digests) = link.dependency_states_and_digests(&root);
+        assert!(changed.is_empty());
+        assert_eq!(missing, vec!["images/logo.png".to_owned()]);
+        assert_eq!(digests, vec![String::new()]);
+
+        // And the state the ledger reports agrees with all of it.
+        link = link.with_dependencies(vec![CompositionDependency::new(
+            "images/logo.png".to_owned(),
+            CompositionDependency::digest_of(b"first"),
+        )]);
+        assert_eq!(link.status_in(&root).state, CompositionState::Missing);
     }
 
     /// An older ledger has no dependency list, and that is not a broken ledger.
