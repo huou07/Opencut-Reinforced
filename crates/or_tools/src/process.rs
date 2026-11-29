@@ -200,6 +200,9 @@ pub fn start_job_in(root: &Path, id: &str, input: Option<&Path>) -> Result<Compa
         ));
     }
 
+    let input = job_input(input)?;
+    let input = input.as_deref();
+
     let directory = root.join(id);
     fs::create_dir_all(directory.join("out"))
         .map_err(|error| format!("{}: {error}", directory.display()))?;
@@ -230,6 +233,26 @@ pub fn start_job_in(root: &Path, id: &str, input: Option<&Path>) -> Result<Compa
         });
     }
     launch(root, descriptor, &steps, Some(output), frames)
+}
+
+/// The person's file, as an ABSOLUTE path for an argument vector.
+///
+/// The job runs with the companion folder as its working directory (`launch` sets
+/// `current_dir`), so a relative path passed through unchanged is resolved there. A
+/// person who typed `--input scripts/render/x.html` from the repository root had the
+/// renderer answer `ERR_FILE_NOT_FOUND` for a file that was right where they said.
+///
+/// `std::path::absolute` rather than `canonicalize`: it does not require the file to
+/// exist — a missing file is still reported by the program the person actually ran,
+/// which is a better sentence than a path error from here — and it does not resolve
+/// symlinks, which would make the record name a different path from the one chosen.
+fn job_input(input: Option<&Path>) -> Result<Option<PathBuf>, String> {
+    match input {
+        Some(path) => std::path::absolute(path)
+            .map(Some)
+            .map_err(|error| format!("{}: {error}", path.display())),
+        None => Ok(None),
+    }
 }
 
 /// The descriptor, if this tool can be started right now. Both start paths ask
@@ -873,6 +896,43 @@ mod tests {
         assert_eq!(batch_argument("plain.mp4").unwrap(), "\"plain.mp4\"");
         let error = batch_argument("a\"b.mp4").expect_err("a quote has no batch form");
         assert!(error.contains("quote"), "{error}");
+    }
+
+    #[test]
+    fn a_job_input_is_turned_absolute_because_the_job_runs_elsewhere() {
+        // The defect this lane exists for: a job runs with the COMPANION folder as its
+        // working directory (`launch` sets `current_dir`), so a relative path passed
+        // through unchanged is resolved there. A person who typed
+        // `--input scripts/render/x.html` from the repository root had the renderer
+        // answer `ERR_FILE_NOT_FOUND` for a file that was right where they said.
+        //
+        // The test does NOT change the process's working directory: that is global, and
+        // every other lane in this binary runs in parallel beside it. It asks the same
+        // question by comparing against the directory the process is already in.
+        let here = std::env::current_dir().expect("a working directory");
+        let resolved = job_input(Some(Path::new("motion/page.html")))
+            .expect("a relative path resolves")
+            .expect("a path");
+        let expected = std::path::absolute(here.join("motion/page.html")).expect("absolute");
+        assert_eq!(
+            resolved, expected,
+            "a relative input must reach the job joined to the folder the caller was in"
+        );
+        assert!(
+            resolved.is_absolute(),
+            "an argument vector handed to a job in another folder must not hold a relative path"
+        );
+    }
+
+    #[test]
+    fn a_job_input_that_is_already_absolute_is_left_alone() {
+        // The other half: an absolute path must arrive unchanged, or the provenance
+        // record would name a different file from the one the person chose.
+        let absolute = std::path::absolute("motion").expect("absolute");
+        let resolved = job_input(Some(absolute.as_path()))
+            .expect("it resolves")
+            .expect("a path");
+        assert_eq!(resolved, absolute);
     }
 
     #[test]

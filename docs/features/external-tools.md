@@ -115,7 +115,12 @@ happened, not what was hoped: `Finished successfully`, `Failed with exit code N`
 Ns without reporting an exit code`. A finished run keeps the duration it ended
 with. `or tools start|status|stop` operate the same record, so the assistant and
 the panel never disagree; `or tools start lottie --input PATH` runs the same
-file-based job from the CLI.
+file-based job from the CLI. `PATH` may be relative to the folder you are standing
+in: it is turned absolute before it reaches the argument vector, because the job
+runs with the companion folder as its working directory. Until 2026-11-29 it was
+not, so `--input scripts/render/x.html` had the renderer answer
+`ERR_FILE_NOT_FOUND` for a file that was exactly where it was said to be — the
+button never hit it, because a file picker always answers absolutely.
 
 ## What counts as a result
 

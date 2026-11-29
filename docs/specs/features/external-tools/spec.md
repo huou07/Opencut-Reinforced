@@ -53,7 +53,11 @@ broken install should say why instead of opening a window that dies.
   ready, so a typo never spawns something else; `or tools check <id>` exits
   non-zero for an unknown id but not for a missing tool.
 - **R7** Arguments reach the process as an argument vector, never through a
-  shell; a user-supplied path is passed where it lies and OR does not copy it.
+  shell; a user-supplied path is passed where it lies and OR does not copy it. A
+  user-supplied input path MUST be turned ABSOLUTE first, because a job runs with the
+  companion folder as its working directory: `std::path::absolute` (not `canonicalize` —
+  the file need not exist, and a symlink must not be rewritten), so a path the person
+  typed relative to their own folder still names that file.
 - **R8** A background run is described by the entry: `job` (program, arguments,
   label, output extension), `input` (what the dialog asks for and which extensions
   it offers), and optionally `stitch` or `script`. Rendering a sequence writes
