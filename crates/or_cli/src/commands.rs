@@ -7751,11 +7751,20 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
             let document = or_core::load_project_file(&path)
                 .map_err(|error| CliError::storage(error, json))?;
             let Some(plan) = or_core::RenderPlan::of(&document) else {
-                return Err(CliError::usage(
-                    json,
-                    "this project has no frame rate or no content, so there is nothing to plan"
-                        .to_owned(),
-                ));
+                // Two different reasons, said apart, because the next step differs: a project
+                // with no rate needs one set before anything can be planned, and a project with
+                // a rate but nothing on the timeline needs a clip. One sentence for both
+                // ("no frame rate or no content") leaves a person who HAS set the rate reading
+                // it twice. Found by running `timeline plan` on a project whose rate was set
+                // and whose timeline held a track but no clip.
+                let reason = if document.timeline().sequence_frame_rate().is_none() {
+                    "this project has no frame rate, so there are no frames to plan: set one \
+                     with `timeline set-frame-rate`"
+                } else {
+                    "this project's timeline holds no timed content, so there are no frames to \
+                     plan: add a clip"
+                };
+                return Err(CliError::usage(json, reason.to_owned()));
             };
             let _ = attached;
             // A saved plan is what lets a LATER run answer "what must be drawn

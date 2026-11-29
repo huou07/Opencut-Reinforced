@@ -5089,6 +5089,75 @@ fn export_formats_says_which_program_answered_and_warns_when_it_is_not_the_packa
 /// The point of this lane is not that `RenderPlan` computes segments — its own
 /// lanes prove that — but that `or timeline plan` reaches it, reads the project's
 /// OWN frame rate, and answers about the frame a person asked for.
+/// A project with nothing to plan says WHICH nothing.
+///
+/// The refusal used to read "this project has no frame rate or no content", which is one
+/// sentence for two faults whose next steps differ: setting a rate is a different action from
+/// adding a clip. Found by running `timeline plan` on a project whose rate had been set and
+/// whose timeline held a track but no clip — the sentence named a frame rate that was already
+/// there.
+#[test]
+fn a_project_with_nothing_to_plan_says_which_nothing() {
+    let project = AuditScratch::new("plan-nothing");
+    let root = &project.0;
+    let file = root.join("empty.orproj");
+    let created = spawn(&[
+        "project",
+        "create",
+        "--file",
+        file.to_str().unwrap(),
+        "--name",
+        "Nothing",
+        "--json",
+    ]);
+    assert!(created.status.success());
+
+    // No frame rate: the sentence asks for one.
+    let no_rate = spawn(&[
+        "timeline",
+        "plan",
+        "--project",
+        file.to_str().unwrap(),
+        "--json",
+    ]);
+    let said = String::from_utf8_lossy(&no_rate.stdout);
+    assert!(!no_rate.status.success());
+    assert!(
+        said.contains("no frame rate") && said.contains("set-frame-rate"),
+        "a project with no rate must be told to set one: {said}"
+    );
+
+    // With a rate but no timed content, the sentence asks for a clip and must NOT mention the
+    // rate it already has.
+    let rated = spawn(&[
+        "timeline",
+        "set-frame-rate",
+        "--project",
+        file.to_str().unwrap(),
+        "--rate",
+        "30/1",
+        "--json",
+    ]);
+    assert!(rated.status.success());
+    let no_content = spawn(&[
+        "timeline",
+        "plan",
+        "--project",
+        file.to_str().unwrap(),
+        "--json",
+    ]);
+    let said = String::from_utf8_lossy(&no_content.stdout);
+    assert!(!no_content.status.success());
+    assert!(
+        said.contains("no timed content"),
+        "a project with a rate and no content must be told to add a clip: {said}"
+    );
+    assert!(
+        !said.contains("no frame rate"),
+        "and must not claim to be missing the rate it has: {said}"
+    );
+}
+
 #[test]
 fn the_plan_verb_names_the_clip_a_frame_draws_and_what_draws_nothing() {
     let directory = AuditScratch::new("plan-verb");

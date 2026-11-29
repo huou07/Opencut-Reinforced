@@ -82,3 +82,31 @@ says so with the reason instead of accepting either code.
 * **The remaining `InvalidArguments` uses in that function are unchanged**: a negative start, a
   non-positive duration and an invalid formatting block really are one thing — a bad argument —
   and splitting them would be three ways to say the same sentence.
+
+# A second refusal of the same family: the plan that named two faults as one
+
+```text
+$ or timeline plan --project p.orproj --json     # rate 30/1 already set, one empty track
+{ "message": "this project has no frame rate or no content, so there is nothing to plan" }
+```
+
+The rate was set. The sentence offered a cause that could not apply, and a person who had just
+set it would read the message twice looking for what they had missed.
+
+`RenderPlan::of` answers `None` for three different reasons — no `sequence_frame_rate`, no
+`content_end`, and a `content_end` that rounds to zero frames — and the verb reported all three
+as one sentence. Two causes, two sentences, each naming the action:
+
+| state | sentence |
+|---|---|
+| no rate | "this project has no frame rate, so there are no frames to plan: set one with `timeline set-frame-rate`" |
+| rate, no timed content | "this project's timeline holds no timed content, so there are no frames to plan: add a clip" |
+
+Lane `a_project_with_nothing_to_plan_says_which_nothing` asserts both, and asserts that the
+second does **not** mention a frame rate — the negative half is the whole point. **Proven red** by
+restoring the single sentence.
+
+The zero-frame case has no separate sentence on purpose: a rate and a content end that rounds to
+no frame is a project whose content is shorter than one frame, which the "add a clip" sentence
+already answers honestly, and inventing a third sentence for it would be a third thing to keep
+true.
