@@ -1828,6 +1828,7 @@ class _AppShellState extends State<AppShell> {
               onInsertSequenceTitle: _insertSequenceTitle,
               onAskMoveSequenceClip: _moveSequenceClip,
               onTrimSequenceClip: _trimSequenceClip,
+              onUpdateSequenceTextClip: _updateSequenceTextClip,
               onMoveSequenceClips: _moveSequenceClips,
               onSlipSequenceClip: (id, clip, delta) => _spatialSequenceEdit(
                 id,
@@ -6514,6 +6515,31 @@ class _AppShellState extends State<AppShell> {
         clipId: target.clipId,
         trackId: target.trackId,
         timelineStart: timelineStart,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Rewrites a title inside a held sequence, at the level it lives on.
+  Future<bool> _updateSequenceTextClip(
+    String sequenceId,
+    String clipId,
+    ProjectRationalTime timelineDuration,
+    ProjectTimelineTextContent content,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.updateSequenceTextClip(
+        session,
+        current,
+        sequenceId: sequenceId,
+        clipId: clipId,
+        timelineDuration: timelineDuration,
+        content: content,
       );
       return result.succeeded;
     } catch (_) {

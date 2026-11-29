@@ -1134,6 +1134,28 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required BigInt expectedRevision,
   });
 
+  /// Rewrites the WORDS of a text clip INSIDE a held sequence.
+  ///
+  /// A text clip is the commonest thing a sequence holds, so this is the control most
+  /// likely to be used a level down — and the root verb reads its clip out of the ROOT
+  /// timeline, where a sequence's clip ids do not exist.
+  ///
+  /// The clip's SETTINGS (transform, effects, fades) come from the sequence itself rather
+  /// than from the caller: the dialog edits words, and a door that accepted settings would
+  /// let a text edit silently replace a grade.
+  Future<ProjectActionResult> updateSequenceTextClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required PlatformInt64 timelineDurationNumerator,
+    required int timelineDurationDenominator,
+    required TimelineClipContentKindView contentKind,
+    required String text,
+    required ProjectTextFormattingView formatting,
+  });
+
   /// Replaces a held shader's name and source.
   Future<ProjectActionResult> updateShader({
     required String shaderId,

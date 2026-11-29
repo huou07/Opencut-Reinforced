@@ -4676,6 +4676,16 @@ abstract interface class ProjectGateway {
     required String clipId,
   });
 
+  /// Rewrites the words of a text clip inside a sequence.
+  Future<ProjectActionResult> updateSequenceTextClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+    required ProjectRationalTime timelineDuration,
+    required ProjectTimelineTextContent content,
+  });
+
   /// Moves SEVERAL clips inside a sequence by one delta.
   Future<ProjectActionResult> moveSequenceClips(
     ProjectSessionHandle session,

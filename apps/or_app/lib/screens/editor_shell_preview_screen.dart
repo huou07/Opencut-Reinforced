@@ -130,6 +130,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onInsertSequenceTitle,
     this.onAskMoveSequenceClip,
     this.onTrimSequenceClip,
+    this.onUpdateSequenceTextClip,
     this.onMoveSequenceClips,
     this.onSlipSequenceClip,
     this.onRollSequenceClip,
@@ -391,6 +392,15 @@ class EditorShellPreviewScreen extends StatefulWidget {
     String edge,
   )?
   onTrimSequenceClip;
+
+  /// Rewrites the words of a text clip inside a held sequence.
+  final Future<bool> Function(
+    String sequenceId,
+    String clipId,
+    ProjectRationalTime timelineDuration,
+    ProjectTimelineTextContent content,
+  )?
+  onUpdateSequenceTextClip;
 
   /// Moves several clips inside a held sequence by one delta.
   final Future<bool> Function(
@@ -2735,7 +2745,19 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             onSetClipFrozen: widget.onSetTimelineClipFrozen,
             onUpdatePlaybackRate: widget.onUpdateTimelineClipPlaybackRate,
             onAdjustClipVolume: widget.onAdjustClipVolume,
-            onUpdateTextClip: widget.onUpdateTimelineTextClip,
+            onUpdateTextClip:
+                _openSequence == null || widget.onUpdateSequenceTextClip == null
+                ? widget.onUpdateTimelineTextClip
+                : (expected, track, clip, duration, content) =>
+                      _editClipsInsideOpenSequence(
+                        (id) => widget.onUpdateSequenceTextClip!(
+                          id,
+                          clip.clipId,
+                          duration,
+                          content,
+                        ),
+                        'Those words could not be changed inside the sequence.',
+                      ),
             onMoveMarker: widget.onMoveTimelineMarker,
             onRenameMarker: widget.onRenameTimelineMarker,
             onDeleteMarker: widget.onDeleteTimelineMarker,
@@ -2954,7 +2976,19 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             onSetClipFrozen: widget.onSetTimelineClipFrozen,
             onUpdatePlaybackRate: widget.onUpdateTimelineClipPlaybackRate,
             onAdjustClipVolume: widget.onAdjustClipVolume,
-            onUpdateTextClip: widget.onUpdateTimelineTextClip,
+            onUpdateTextClip:
+                _openSequence == null || widget.onUpdateSequenceTextClip == null
+                ? widget.onUpdateTimelineTextClip
+                : (expected, track, clip, duration, content) =>
+                      _editClipsInsideOpenSequence(
+                        (id) => widget.onUpdateSequenceTextClip!(
+                          id,
+                          clip.clipId,
+                          duration,
+                          content,
+                        ),
+                        'Those words could not be changed inside the sequence.',
+                      ),
             onMoveMarker: widget.onMoveTimelineMarker,
             onRenameMarker: widget.onRenameTimelineMarker,
             onDeleteMarker: widget.onDeleteTimelineMarker,

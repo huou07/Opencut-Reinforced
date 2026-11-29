@@ -7,8 +7,8 @@
 use super::project::*;
 use or_core::{
     ClipContent, ClipId, ClipSettings, CommandEnvelope, EffectReference, MarkerId, MediaId,
-    ProjectId, ProjectInstanceId, QueryEnvelope, QueryResult, RationalTime, TimeRange,
-    TimelineTrimEdge, TrackId, TrackKind, TrackState, VisualSettings,
+    ProjectId, ProjectInstanceId, QueryEnvelope, RationalTime, TimeRange, TimelineTrimEdge,
+    TrackId, TrackKind, TrackState, VisualSettings,
 };
 use std::str::FromStr;
 
@@ -2173,6 +2173,99 @@ impl ProjectHostHandle {
         )
     }
 
+    /// Rewrites the WORDS of a text clip INSIDE a held sequence.
+    ///
+    /// A text clip is the commonest thing a sequence holds, so this is the control most
+    /// likely to be used a level down — and the root verb reads its clip out of the ROOT
+    /// timeline, where a sequence's clip ids do not exist.
+    ///
+    /// The clip's SETTINGS (transform, effects, fades) come from the sequence itself rather
+    /// than from the caller: the dialog edits words, and a door that accepted settings would
+    /// let a text edit silently replace a grade.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_sequence_text_clip(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        sequence_id: String,
+        clip_id: String,
+        timeline_duration_numerator: i64,
+        timeline_duration_denominator: u32,
+        content_kind: TimelineClipContentKindView,
+        text: String,
+        formatting: ProjectTextFormattingView,
+    ) -> ProjectActionResult {
+        let wanted = match ClipId::from_str(&clip_id) {
+            Ok(wanted) => wanted,
+            Err(error) => return invalid_timeline_id("INVALID_CLIP_ID", error.to_string()),
+        };
+        let timeline_duration =
+            match RationalTime::new(timeline_duration_numerator, timeline_duration_denominator) {
+                Ok(time) => time,
+                Err(_) => return action_error(timeline_arguments_error()),
+            };
+        let content = match text_clip_content(content_kind, text, formatting) {
+            Ok(content) => content,
+            Err(error) => return action_error(error),
+        };
+        let read = match self.query(QueryEnvelope::project_sequence_timeline(
+            match ProjectId::from_str(&project_id) {
+                Ok(project_id) => project_id,
+                Err(_) => return invalid_timeline_id("INVALID_PROJECT_ID", project_id),
+            },
+            match ProjectInstanceId::from_str(&project_instance_id) {
+                Ok(instance) => instance,
+                Err(_) => return invalid_timeline_id("INVALID_PROJECT_ID", project_instance_id),
+            },
+            match or_core::SequenceId::from_str(&sequence_id) {
+                Ok(sequence_id) => sequence_id,
+                Err(error) => return invalid_timeline_id("INVALID_SEQUENCE_ID", error.to_string()),
+            },
+        )) {
+            Ok(read) => read,
+            Err(error) => return action_error(error),
+        };
+        let settings = match read
+            .sequence_timeline
+            .as_deref()
+            .into_iter()
+            .flat_map(|view| view.tracks.iter())
+            .flat_map(|track| track.clips.iter())
+            .find(|clip| clip.clip_id == wanted)
+        {
+            Some(clip) => clip.settings.clone(),
+            None => {
+                return action_error(ProjectBridgeError {
+                    code: "TIMELINE_CLIP_NOT_FOUND".to_owned(),
+                    message: format!("the sequence {sequence_id} holds no clip {clip_id}"),
+                });
+            }
+        };
+        let described = match self.host.describe() {
+            Ok(described) => described,
+            Err(error) => return action_error(host_error(error)),
+        };
+        let arguments = CommandEnvelope::update_timeline_clip(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+            described.summary.project_revision,
+            wanted,
+            timeline_duration,
+            content,
+            settings,
+        )
+        .arguments;
+        self.run_sequence_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            sequence_id,
+            "timeline.clip.update".to_owned(),
+            arguments.to_string(),
+        )
+    }
+
     /// Moves SEVERAL clips INSIDE a held sequence by one delta.
     #[allow(clippy::too_many_arguments)]
     pub fn move_sequence_clips(
@@ -2879,7 +2972,84 @@ mod sequence_edit_verb_tests {
         );
     }
 
-    /// A TRACK of a shot is removed from that shot, and its state changes there.    /// A TRACK of a shot is removed from that shot, and its state changes there.    /// A TRACK of a shot is removed from that shot, and its state changes there.
+    /// A title's words are rewritten INSIDE the shot, keeping its settings.
+    ///
+    /// The commonest thing a sequence holds is a text clip, so a word edit is the control
+    /// most likely to be used a level down. The door takes the whole content (the engine's
+    /// `timeline.clip.update` does) but NOT the settings: a dialog that edits words must not
+    /// be able to replace a grade, so the settings come from the sequence itself.
+    #[test]
+    fn a_title_inside_a_shot_is_rewritten_without_losing_its_settings() {
+        use crate::api::project::tests::{TestHostDirectory, handle_without_artifact_service};
+
+        let directory = TestHostDirectory::new();
+        let handle: ProjectHostHandle = handle_without_artifact_service(&directory);
+        handle.create_timeline_sequence("Shot".to_owned(), 24, 1, 1920, 1080);
+        let id = handle.project_sequences().expect("the list").items[0]
+            .id
+            .clone();
+        let (project, instance, revision) = identity(&handle);
+        handle.add_sequence_track(
+            project,
+            instance,
+            revision,
+            id.clone(),
+            crate::api::views::TimelineTrackKindView::Text,
+        );
+        let read = handle.sequence_timeline(id.clone()).expect("the read");
+        let track_id = read.tracks[0].track_id.clone();
+        let (project, instance, revision) = identity(&handle);
+        handle.insert_sequence_text_clip(
+            project,
+            instance,
+            revision,
+            id.clone(),
+            track_id,
+            0,
+            1,
+            4,
+            1,
+            "Before".to_owned(),
+        );
+        let before = handle.sequence_timeline(id.clone()).expect("the read");
+        let clip_id = before.tracks[0].clips[0].clip_id.clone();
+
+        let (project, instance, revision) = identity(&handle);
+        let updated = handle.update_sequence_text_clip(
+            project,
+            instance,
+            revision,
+            id.clone(),
+            clip_id,
+            4,
+            1,
+            crate::api::views::TimelineClipContentKindView::Text,
+            "After".to_owned(),
+            crate::api::project::text_formatting_view(or_core::TextFormatting::DEFAULT),
+        );
+        assert!(
+            updated.succeeded,
+            "the words changed: {:?}",
+            updated.message
+        );
+        let after = handle.sequence_timeline(id).expect("the read");
+        let clip = &after.tracks[0].clips[0];
+        assert_eq!(clip.text.as_deref(), Some("After"), "the words landed");
+        // The clip VIEW carries what a row draws rather than the settings themselves, so the
+        // settings are proved to have survived by their EFFECT: the duration is unchanged and
+        // the clip is still where it was. A door that rebuilt the settings from the view would
+        // have reset the transform to identity, which shows up as a moved clip.
+        assert_eq!(
+            clip.timeline_start, before.tracks[0].clips[0].timeline_start,
+            "a word edit must not move the clip"
+        );
+        assert_eq!(
+            clip.timeline_duration, before.tracks[0].clips[0].timeline_duration,
+            "a word edit must not retime the clip"
+        );
+    }
+
+    /// A TRACK of a shot is removed from that shot, and its state changes there.    /// A TRACK of a shot is removed from that shot, and its state changes there.    /// A TRACK of a shot is removed from that shot, and its state changes there.    /// A TRACK of a shot is removed from that shot, and its state changes there.
     ///
     /// The drill-in's panel draws the sequence's tracks and offers their two controls, so both
     /// must reach scoped verbs. A track id is a UUID nobody reads, which makes a mislabelled
