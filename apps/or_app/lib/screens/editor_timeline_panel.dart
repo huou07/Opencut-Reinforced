@@ -1592,11 +1592,22 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                     child: Text('Add caption track'),
                   ),
                   const PopupMenuDivider(),
-                  const PopupMenuItem(value: 'title', child: Text('Add title')),
-                  const PopupMenuItem(
-                    value: 'caption-clip',
-                    child: Text('Add caption'),
-                  ),
+                  // A title and a caption are written into the timeline this panel is
+                  // DRAWING, and the panel's handlers address the ROOT timeline. Offering
+                  // them inside a sequence would append a clip to the project while the rows
+                  // on screen are the sequence's — the clip would vanish from view and land
+                  // somewhere the person was not looking. The contents panel has its own
+                  // "Add a title" for that level.
+                  if (widget._isRoot) ...[
+                    const PopupMenuItem(
+                      value: 'title',
+                      child: Text('Add title'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'caption-clip',
+                      child: Text('Add caption'),
+                    ),
+                  ],
                   // A sequence cannot hold a compound clip that names another sequence
                   // (nested sequences stop at MAX_COMPOUND_DEPTH and a compound may not sit
                   // on an audio track), and `record` refuses to write a marker anywhere but

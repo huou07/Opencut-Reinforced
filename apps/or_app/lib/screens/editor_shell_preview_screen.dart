@@ -2907,6 +2907,14 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     ProjectTimelineClipContentKind contentKind, {
     ProjectTimelineTrack? track,
   }) async {
+    // The menu hides these inside a sequence, but a keyboard shortcut does not go through
+    // the menu. Refusing here means the guarantee is the screen's, not the widget's.
+    if (_openSequence != null) {
+      _showTimelineEditError(
+        'A title is added to a sequence from its own panel. Close the sequence to add one to the timeline.',
+      );
+      return;
+    }
     final project = widget.project;
     final onInsert = widget.onInsertTimelineTextClip;
     if (!widget.isProjectWorkspace ||
