@@ -216,7 +216,7 @@ Classification:
 
 ## The audit that came after the audit
 
-`Revision audited: 056a587e`. Every row below was re-checked against the code, the specs and the
+`Revision audited: 056a587e`. Every row above was re-checked against the code, the specs and the
 lanes, and the check found **wrong behaviour inside features already marked done** — not gaps in a
 row. That distinction is the point of this section: a matrix row says whether a capability EXISTS,
 and a defect inside an existing capability keeps the row green while the product is wrong.
