@@ -673,3 +673,57 @@ fn a_vhs_boundary_is_cheaper_on_the_device_than_on_the_host() {
         on_host - on_device
     );
 }
+
+/// A transition on a standing frame: what it actually costs, before deciding whether a
+/// device path is worth building.
+#[test]
+#[ignore = "a measurement lane; run in --release with --ignored --nocapture"]
+fn a_transition_costs_what_it_costs() {
+    use or_core::TransitionKind;
+
+    let source = source_at(WIDTH, HEIGHT);
+    let kinds = [
+        TransitionKind::CrossDissolve,
+        TransitionKind::FadeThroughBlack,
+        TransitionKind::Wipe,
+        TransitionKind::WipeDiagonal,
+        TransitionKind::IrisCircle,
+        TransitionKind::BarnDoor,
+        TransitionKind::WipeRadial,
+        TransitionKind::PushLeft,
+    ];
+    for kind in kinds {
+        let transition = or_render::VisualTransition {
+            kind,
+            visibility_basis_points: 5_000,
+            entering: true,
+        };
+        let mut samples = Vec::new();
+        for _ in 0..WARMUP {
+            let _ = or_render::process_visual_rgba(
+                WIDTH,
+                HEIGHT,
+                &source,
+                &[],
+                std::slice::from_ref(&transition),
+            );
+        }
+        for _ in 0..RUNS {
+            let started = Instant::now();
+            let _ = or_render::process_visual_rgba(
+                WIDTH,
+                HEIGHT,
+                &source,
+                &[],
+                std::slice::from_ref(&transition),
+            );
+            samples.push(started.elapsed().as_secs_f64() * 1_000.0);
+        }
+        samples.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        println!(
+            "OR_TRANSITION {kind:?} median={:.3}ms min={:.3}ms",
+            samples[samples.len() / 2],
+            samples[0]
+        );
+    }
+}

@@ -337,3 +337,40 @@ Two fixture mistakes, both caught by the lanes rather than by reading:
 The shader receives both row factors from the host rather than deriving one, for the same
 reason the contrast curve receives its gain: a second derivation of the same number is a
 second place for it to drift.
+
+## The eighth slice: transitions measured, and one hoist that was worth 2.4 per cent
+
+Transitions were the last CPU half of row 191, so the first question was what they
+actually cost. Measured at 1920×1080 on this host, median over twenty runs:
+
+| Transition | ms |
+|---|---|
+| BarnDoor | 1.25 |
+| Wipe | 1.29 |
+| PushLeft | 2.11 |
+| IrisCircle | 2.37 |
+| WipeDiagonal | 2.92 |
+| CrossDissolve | 4.04 |
+| WipeRadial | 5.57 |
+| FadeThroughBlack | 12.66 |
+
+FadeThroughBlack is an order of magnitude above the rest for arithmetic that is one
+multiply and one add per channel, which is why it was worth looking at. Two things were
+tried and both are recorded because only one of them helped:
+
+- **Hoisting `target * (1 - progress)` out of the pixel loop** — it is one number per frame
+  and was being evaluated three times per pixel. 12.643 → 12.341 ms, a 2.4 % saving.
+  Real, small, kept.
+- **Writing the multiply-and-add as `mul_add`** — this made it 21.78 ms, 76 % SLOWER. The
+  fused operation disables the auto-vectorisation of that loop, and on this loop the
+  vector unit is worth far more than the rounding. Reverted, and the reason is written
+  into the code so nobody "fixes" it back.
+
+That is the inverse of the contrast-curve decision, and the two belong side by side: there,
+naming the fused operation was the only way two implementations could agree; here, there is
+only one implementation and nothing to agree with, so the vector unit wins. A fused rounding
+is worth a lane when the device must match the host, not when the loop is the whole cost.
+
+Transitions therefore stay on the CPU and are stated as such: they cost 1.25–12.66 ms, and
+moving one needs the picture to already be a texture, which is the same structural
+condition the rest of row 191 records.
