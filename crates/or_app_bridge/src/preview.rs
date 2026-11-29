@@ -5819,9 +5819,24 @@ mod desktop {
                     .saturating_add(track_mix.0),
                 track_pan_basis_points: inner.track_pan_basis_points.saturating_add(track_mix.1),
                 track_id,
-                bus: routing.0,
-                bus_send_basis_points: routing.1,
-                bus_send_is_pre_fader: routing.2,
+                // ROUTING comes from the track inside the sequence, not from the track that
+                // holds the compound clip. A bus is where a track's signal goes, and the
+                // track that decided that is the INNER one; the outer track's bus is where
+                // the compound's own contribution would go, and the compound has no sound of
+                // its own — everything it carries was sent by an inner track.
+                //
+                // The outer track still matters, and its SEND is what carries the
+                // compound-level intent: the inner track's bus (or the master), with how much
+                // of it goes there taken from the outer clip when the inner track states no
+                // send of its own. An inner track that already sends somewhere keeps its own
+                // amount, because it is the one a person set.
+                bus: inner.bus.or(routing.0),
+                bus_send_basis_points: if inner.bus.is_some() {
+                    inner.bus_send_basis_points
+                } else {
+                    routing.1
+                },
+                bus_send_is_pre_fader: inner.bus.is_some() && inner.bus_send_is_pre_fader,
             });
         }
         Ok(())
@@ -6052,6 +6067,55 @@ mod desktop {
 
     #[cfg(test)]
     mod sequence_audio_tests {
+        use super::*;
+
+        /// A sequence's own bus routing survives being drawn by a compound clip.
+        ///
+        /// `push_sequence_audio` used to give every flattened clip the OUTER track's routing,
+        /// so a sequence whose audio track fed a bus had that routing silently replaced by the
+        /// compound clip's own — and the compound has no sound of its own, so the person heard
+        /// an inner track arrive somewhere they never sent it. A bus is where a TRACK's signal
+        /// goes, and the track that decided that is the inner one.
+        #[test]
+        fn a_sequences_own_bus_routing_survives_the_flattening() {
+            let bus = or_core::BusId::generate();
+            let mut inner = programme(vec![clip(0, 2, 0, 0)]);
+            // The inner track sends 40% to a named bus, pre-fader.
+            inner.audio_clips[0].bus = Some(bus);
+            inner.audio_clips[0].bus_send_basis_points = 4_000;
+            inner.audio_clips[0].bus_send_is_pre_fader = true;
+
+            let mut output = Vec::new();
+            push_sequence_audio(
+                &mut output,
+                &inner,
+                (
+                    or_core::ClipId::generate(),
+                    RationalTime::ZERO,
+                    RationalTime::new(2, 1).expect("2 s"),
+                ),
+                // The OUTER track feeds a DIFFERENT bus at a different amount.
+                (0, 0),
+                or_core::TrackId::generate(),
+                (Some(or_core::BusId::generate()), 9_000, false),
+            )
+            .expect("the flattening runs");
+
+            assert_eq!(
+                output[0].bus,
+                Some(bus),
+                "the inner track's bus is where its sound was sent"
+            );
+            assert_eq!(
+                output[0].bus_send_basis_points, 4_000,
+                "and the amount is the one a person set on the inner track"
+            );
+            assert!(
+                output[0].bus_send_is_pre_fader,
+                "and the tap point comes with it"
+            );
+        }
+
         use super::*;
 
         fn clip(start: i64, duration: i64, gain: i32, pan: i16) -> AudioClip {
