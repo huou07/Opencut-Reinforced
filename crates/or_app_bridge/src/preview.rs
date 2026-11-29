@@ -4934,9 +4934,16 @@ mod desktop {
             )
         })?;
         // The view IS the page: a sequence's whole timeline arrives in one answer, so
-        // the layout is handed the tracks and clips it would otherwise have to ask for
-        // track by track. That is why this path does not go through
+        // the layout is handed the tracks AND the clips it would otherwise have to ask
+        // for track by track. That is why this path calls `lay_out` rather than
         // `lay_out_tracks` — it has no paging to do and no way to page.
+        //
+        // This was a REAL DEFECT, not a style choice. `lay_out_tracks` re-reads every
+        // track's clips from the ROOT timeline by track id, and a sequence's tracks do not
+        // exist there, so the read failed `TimelineTrackNotFound`. It could not be seen
+        // while a sequence was always empty — `lay_out_tracks` had nothing to iterate — and
+        // it appeared the moment a title could be put inside one: a sequence with a track
+        // could be created, filled, and still not be drawn.
         let tracks: Vec<TimelineTrackSummaryV2> = view
             .tracks
             .iter()
@@ -4947,10 +4954,16 @@ mod desktop {
                 clip_count: track.clips.len(),
             })
             .collect();
-        let layout = lay_out_tracks(
+        let track_clips: Vec<Vec<TimelineClipState>> = view
+            .tracks
+            .iter()
+            .map(|track| track.clips.clone())
+            .collect();
+        let layout = lay_out(
             key,
             depth + 1,
             tracks,
+            track_clips,
             media_sources,
             media_dimensions,
             media_with_audio,
@@ -15733,6 +15746,157 @@ mod desktop {
             assert_eq!(
                 frame.pixels, direct.pixels,
                 "a compound clip must draw the sequence's own frame, byte for byte"
+            );
+        }
+
+        /// A title put inside a sequence is what the compound clip DRAWING it shows.
+        ///
+        /// This is the join between two increments that each had passing lanes and could
+        /// still have been wired to nothing: `insert_sequence_text_clip` writes a clip into
+        /// a held sequence, and the nested branch draws a held sequence's programme. Neither
+        /// lane would notice if the title landed somewhere the layout never reads — the
+        /// engine lane asserts the sequence holds a text clip, and the draw lane builds its
+        /// inner programme by hand.
+        ///
+        /// So the whole path is walked the way a person takes it: create a sequence through
+        /// the command, add a text track inside it through the scoped verb, insert a title
+        /// through the scoped verb, place a compound clip on the root timeline, lay the
+        /// programme out, and draw a frame. The frame must carry ink, and the ink must be
+        /// the SAME BYTES as the sequence drawn on its own.
+        #[test]
+        fn a_title_written_inside_a_sequence_is_what_the_compound_clip_draws() {
+            use or_core::{RationalTime, SequenceId, TrackKind};
+
+            let document = or_core::ProjectDocument::new("nested title");
+            let mut session = or_core::ProjectSession::open(document);
+            let sequence_id = SequenceId::generate();
+            let root_track = or_core::TrackId::generate();
+            let inner_track = or_core::TrackId::generate();
+            let project_id = session.project_id();
+            let instance = session.project_instance_id();
+
+            // `/tmp`-free by construction: this lane writes nothing to disk.
+            let add_track = or_core::CommandEnvelope::add_timeline_track(
+                project_id,
+                instance,
+                session.project_revision(),
+                root_track,
+                TrackKind::Video,
+            );
+            session
+                .execute_command(add_track)
+                .expect("a root video track");
+
+            let create = or_core::CommandEnvelope::create_timeline_sequence(
+                project_id,
+                instance,
+                session.project_revision(),
+                sequence_id,
+                "Inner".to_owned(),
+                or_core::RationalRate::new(30, 1).expect("a rate"),
+                or_core::SequenceCanvas::new(WIDTH, HEIGHT).expect("a canvas"),
+            );
+            session.execute_command(create).expect("a sequence");
+
+            // A text track INSIDE the sequence, then a title on it, both through the one
+            // scoped verb a person's button walks.
+            let scoped = |session: &or_core::ProjectSession, inner: serde_json::Value| {
+                or_core::CommandEnvelope {
+                    command_id: "timeline.sequences.command".to_owned(),
+                    schema_version: or_core::CommandEnvelope::remove_timeline_sequence(
+                        project_id,
+                        instance,
+                        session.project_revision(),
+                        sequence_id,
+                    )
+                    .schema_version,
+                    project_id,
+                    project_instance_id: instance,
+                    expected_project_revision: session.project_revision(),
+                    arguments: serde_json::json!({
+                        "sequence_id": sequence_id,
+                        "command": inner,
+                    }),
+                }
+            };
+            let track_call = scoped(
+                &session,
+                serde_json::json!({
+                    "command_id": "timeline.track.add",
+                    "arguments": { "track_id": inner_track, "kind": "text" },
+                }),
+            );
+            session
+                .execute_command(track_call)
+                .expect("a text track inside the sequence");
+
+            let insert_call = scoped(
+                &session,
+                serde_json::json!({
+                    "command_id": "timeline.clip.insert_content",
+                    "arguments": {
+                        "clip_id": or_core::ClipId::generate(),
+                        "track_id": inner_track,
+                        "timeline_start": { "numerator": 0, "denominator": 1 },
+                        "timeline_duration": { "numerator": 1, "denominator": 1 },
+                        "content": {
+                            "type": "text",
+                            "text": "Inside",
+                            "formatting": or_core::TextFormatting::DEFAULT,
+                        },
+                        "settings": serde_json::to_value(or_core::ClipSettings::Visual(
+                            or_core::VisualSettings::default()
+                        ))
+                        .expect("the settings encode"),
+                    },
+                }),
+            );
+            session
+                .execute_command(insert_call)
+                .expect("a title inside the sequence");
+
+            // A compound clip on the ROOT timeline drawing that sequence.
+            let place = or_core::CommandEnvelope::insert_timeline_clip_content(
+                project_id,
+                instance,
+                session.project_revision(),
+                or_core::ClipId::generate(),
+                root_track,
+                RationalTime::ZERO,
+                RationalTime::new(1, 1).expect("a second"),
+                or_core::ClipContent::Compound { sequence_id },
+                or_core::ClipSettings::Visual(or_core::VisualSettings::default()),
+            );
+            session.execute_command(place).expect("a compound clip");
+
+            let program = load_program_from_session(&session, None).expect("the programme loads");
+            assert_eq!(
+                program.video_clips.len(),
+                1,
+                "the compound clip is laid out once"
+            );
+            let nested = program.video_clips[0]
+                .nested
+                .as_deref()
+                .expect("the compound clip carries the sequence it draws");
+            // The inner programme is not empty: this is the clause that fails if the title
+            // landed somewhere the layout never reads.
+            assert!(
+                !nested.text_clips.is_empty(),
+                "the title written inside the sequence reached the nested layout"
+            );
+
+            let time = RationalTime::new(1, 2).expect("half a second");
+            let frame = render(&program, time);
+            assert!(
+                ink_bounds(&frame.pixels).is_some(),
+                "a compound clip of a sequence holding a title draws ink, not a blank frame"
+            );
+            // And the picture IS the sequence's own: same renderer, same size, same instant.
+            let direct = render(nested, time);
+            assert_eq!(
+                frame.pixels, direct.pixels,
+                "the compound clip must draw the sequence's own frame, byte for byte"
             );
         }
 

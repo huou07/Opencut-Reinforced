@@ -141,6 +141,17 @@ one validated command path with exact, comparable values.
   swapped to. Backing out of the question MUST answer NOTHING, distinct from a blank
   answer, so a caller cannot mistake a cancel for a title of spaces.
 
+- **R16l** A held sequence's programme MUST be laid out from the sequence's OWN tracks and
+  clips, which arrive together in one answer, and not re-read by track id from the root
+  timeline. The two are different readers for a reason — the root pages, a sequence does not
+  — and a layout that goes through the paging reader fails `TimelineTrackNotFound` for every
+  sequence track, because those ids exist nowhere in the root. A lane MUST walk the whole
+  path a person takes (create the sequence, add a track inside it, insert content, place a
+  compound clip on the root, load the programme, draw a frame) and assert both that the
+  nested programme is not empty and that the drawn frame is the sequence's own bytes: a
+  layout lane that builds its inner programme by hand cannot see this, and neither can a
+  verb lane that never loads a programme.
+
 - **R16** A compound clip MUST name its sequence, not embed it. A sequence is held
   once, at document level, and is drawn by any number of compound clips. The reason
   is not size alone: an embedded copy would make "the same inner timeline" and "two
@@ -314,6 +325,7 @@ A compound clip occupies one block on the timeline, and the timeline it draws is
 | R16j | `crates/or_app_bridge/src/preview.rs::shutter_integration_tests::a_chain_at_the_depth_limit_is_refused_before_the_project_is_asked` — calls `resolve_sequence_program` at `or_core::MAX_COMPOUND_DEPTH` with a query closure that PANICS if invoked, and requires `PREVIEW_SEQUENCE_TOO_DEEP`, so the lane proves the refusal AND its ordering. **Proven red** by disabling the guard: `the depth guard must refuse before the project is asked` | unit |
 | R16k | `crates/or_app_bridge/src/api/timeline.rs::sequence_edit_verb_tests::a_title_inserted_inside_a_sequence_lands_in_the_sequence_and_not_the_root` (the verb lands a text clip in the sequence AND leaves the root timeline empty); `apps/or_app/test/sequence_title_insert_test.dart` (3 widget lanes: a text track offers the button and it names that track; no text track means no button, with the add-track buttons still on screen; a title appended to a filled sequence starts at the end, not at zero). **Proven red** two ways: the CLI verb pointed at an empty sequence id, and the button suppressed — both make the lanes name what is missing | unit + widget |
 | R16k (the words) | `apps/or_app/test/title_text_dialog_test.dart` (3 lanes: the typed words are the answer and are trimmed; a blank or whitespace-only field leaves Add disabled; backing out answers null, which is not the same as a blank title) | widget |
+| R16l | `crates/or_app_bridge/src/preview.rs::shutter_integration_tests::a_title_written_inside_a_sequence_is_what_the_compound_clip_draws` — creates a sequence, adds a text track and a title INSIDE it through the scoped verb, places a compound clip, loads the programme, then requires the nested programme to hold a text clip, the frame to carry ink, and the frame to equal the sequence drawn on its own BYTE FOR BYTE. **Proven red** by routing the nested layout back through `lay_out_tracks`: `the programme loads: PreviewError { code: "PREVIEW_QUERY_FAILED", message: "timeline track was not found" }` — the sentence a person would have seen | unit |
 | R16a, AC10a | `crates/or_core/src/application/tests/sequences.rs` (six lanes: name/rate/canvas, a name it cannot show, one undo step each, a sequence a clip draws, a missing sequence, an audio track); `crates/or_cli/tests/semantic_cli.rs::timeline_sequences_are_created_listed_and_removed`; `apps/or_app/test/project_error_message_test.dart` (the three refusals read as sentences) | unit + CLI + widget |
 | R16c, AC10c | `apps/or_app/test/sequence_clip_paste_test.dart` (both lanes proven red by disabling the compound clipboard arm) | widget |
 | R16b, AC10b | `crates/or_app_bridge/src/preview.rs::a_compound_clip_draws_the_sequence_it_names` (byte identity, proven red by disabling the nested branch); `crates/or_cli/tests/semantic_cli.rs::a_compound_clip_can_be_placed_and_is_refused_when_it_names_nothing` | unit + CLI |
