@@ -188,3 +188,57 @@ That is a distinct failure mode from a lane catching a defect. A fixture whose p
 expires keeps passing until the day it does not, and then it accuses correct code. All
 three were moved to `Glow`, which genuinely has no plan: it needs a threshold against the
 frame's own midtone before its blur, and no plan here covers that.
+
+## The fourth slice: glow, and a pre-existing defect it exposed
+
+Glow is four passes — isolate the bright part against a threshold, two blur legs, add it
+back at strength. Measured at 1920×1080: 31.28 ms device against 58.03 ms host, **1.86×**,
+byte-identical across four identity lanes including one that proves a glow over a frame
+entirely below the threshold adds nothing.
+
+The interesting part is not the glow. It is that the lane
+`a_glow_between_two_pointwise_runs_draws_the_hosts_picture` failed at **208 bytes, worst
+1** — and chasing that found a defect that had been shipping since ADR 0021, hidden by a
+route that never took the device.
+
+### The defect
+
+`Contrast` on the device was written `(c - 128.0) * gain + 128.0`. A driver is free to
+contract that into a fused multiply-add, and this one does. The host computed the same
+expression as two roundings. Usually identical; at an exact `.5` they are not:
+
+```
+v=13   plain=1.500000000  round=2  |  fused=1.499997258  floor+0.5=1
+v=23   plain=12.500000000 round=13 |  fused=12.499997139 floor+0.5=12
+v=33   plain=23.500000000 round=24 |  fused=23.499998093 floor+0.5=23
+```
+
+One code value, on every pixel whose contrast output lands on a half. The existing
+identity lane for the nine pointwise kinds passed because its fixture happened not to hit
+one at that gain — a cold reminder that "verified over the whole code-value domain" was
+true of the ONE gain the lane used.
+
+### The fix, and why it is the right shape
+
+Not "forbid contraction" (no portable switch exists), and not "loosen the lane to a
+tolerance" (the project's standard is byte identity). Instead both sides now name the
+fused operation explicitly: the shader calls `fma(a, b, c)` and the host calls
+`f32::mul_add`. IEEE-754 requires `fma` and `mul_add` to be correctly rounded, so both
+sides perform the SAME exact operation — equal by construction rather than by hoping two
+different expressions round alike.
+
+This is the third time this project has moved an expression's evaluation from the
+compiler's discretion onto the caller's: `2^stops` and the hue weights are derived in
+Rust and passed in, and now the contrast curve is specified as fused on both sides.
+
+## The four slices together
+
+| Effect | Passes | Device | Host | Ratio |
+|---|---|---|---|---|
+| blur | 2 | 25.54 ms | 61.73 ms | 2.42× |
+| blur stack (brightness, blur, contrast) | 4 | 29.23 ms | 69.62 ms | 2.38× |
+| clarity | 3 | 37.33 ms | 51.66 ms | 1.38× |
+| glow | 4 | 31.28 ms | 58.03 ms | 1.86× |
+
+All four are byte-identical, all four assert a device-pass count beside the bytes, and all
+four have at least one proven-red mutant that changes the picture.

@@ -382,3 +382,100 @@ fn a_clarity_between_two_pointwise_runs_draws_the_hosts_picture() {
         "a saturation-clarity-brightness boundary changed {count} bytes, worst by {worst}"
     );
 }
+
+/// A glow boundary is drawn on the device, and the composite is the host's.
+///
+/// Glow is four passes — isolate, two blur legs, combine — so it is the most a plan
+/// can cost. If the plan drew only the blur the composite would be a blurred picture
+/// with no threshold and no addition, which is a different effect.
+#[test]
+fn a_glow_boundary_draws_the_same_composite_and_the_device_draws_it() {
+    let Ok(device) = support::device() else {
+        return;
+    };
+    let base = picture(9);
+    let effects = [EffectReference::Glow {
+        radius_milli: 5_000,
+        amount_basis_points: 4_500,
+    }];
+    let layers = [layer(&base), adjustment(&effects, None)];
+
+    RenderDevice::forget_graded_adjustments();
+    let drawn = device
+        .composite_layers(RenderSize::new(WIDTH, HEIGHT).expect("size"), &layers)
+        .expect("the device composites the stack")
+        .pixels()
+        .to_vec();
+    let on_device = RenderDevice::blurred_adjustments();
+
+    let reference = process_visual_rgba_fully_graded(
+        WIDTH,
+        HEIGHT,
+        &base,
+        &effects,
+        0,
+        &[],
+        RenderScale::UNITY,
+        NO_GRADE,
+    )
+    .expect("the CPU pipeline grades the picture");
+
+    let (count, worst) = differing(&reference, &drawn);
+    assert_eq!(
+        count, 0,
+        "the composited glow boundary changed {count} bytes, worst by {worst}"
+    );
+    assert!(
+        on_device >= 1,
+        "the glow boundary was drawn on the host; a lane that only compared bytes \
+         would pass either way"
+    );
+}
+
+/// A glow with pointwise runs on either side keeps the CPU's order.
+#[test]
+fn a_glow_between_two_pointwise_runs_draws_the_hosts_picture() {
+    let Ok(device) = support::device() else {
+        return;
+    };
+    let base = picture(4);
+    let effects = [
+        EffectReference::Temperature { amount_milli: 300 },
+        EffectReference::Glow {
+            radius_milli: 4_000,
+            amount_basis_points: 3_500,
+        },
+        EffectReference::Contrast {
+            amount_milli: 1_100,
+        },
+    ];
+    let layers = [layer(&base), adjustment(&effects, None)];
+
+    RenderDevice::forget_graded_adjustments();
+    let drawn = device
+        .composite_layers(RenderSize::new(WIDTH, HEIGHT).expect("size"), &layers)
+        .expect("the device composites the stack")
+        .pixels()
+        .to_vec();
+    assert!(
+        RenderDevice::blurred_adjustments() >= 1,
+        "the boundary took the host route, so its order is untested"
+    );
+
+    let reference = process_visual_rgba_fully_graded(
+        WIDTH,
+        HEIGHT,
+        &base,
+        &effects,
+        0,
+        &[],
+        RenderScale::UNITY,
+        NO_GRADE,
+    )
+    .expect("the CPU pipeline grades the picture");
+    let (count, worst) = differing(&reference, &drawn);
+    assert_eq!(
+        count, 0,
+        "a temperature-glow-contrast boundary changed {count} bytes, worst by {worst}"
+    );
+}
