@@ -187,6 +187,46 @@ The last two are the lesson this seam keeps repeating: *it ran* and *it drew som
 different claims, and only a per-frame count of non-transparent pixels tells them apart. A
 single-frame check is a lane that can be green while the product is empty.
 
+## What the file holds is a question
+
+`ai_assitant.riv` — the runtime's own test asset — carries FOUR artboards:
+
+    {"bytes": 2929, "artboards": [{"name": "Artboard 3", …}, {"name": "base", …},
+                                  {"name": "Artboard", …}, {"name": "Artboard 2", …}]}
+
+Before this, `or tools start rive` meant "render whichever artboard the file lists
+first", and nothing said which. That is not a missing feature; it is an export of the
+wrong artboard with no way to notice.
+
+So the helper gained `--describe FILE`, printing one JSON object: the file's size, and per
+artboard its name, its bounds, its animations and its state machines. The catalog gained
+`ToolDescriptor.describe` — a command that ANSWERS what a job's input holds — and only the
+Rive entry declares one, because every other companion renders exactly one thing and would
+have nothing to say.
+
+The choice reaches the pixels, and that was checked before any UI existed: the same file,
+the same frame, two artboards —
+
+    --artboard "Artboard 3"   frame-0001.png  sha256 f4966493…
+    --artboard "base"         frame-0001.png  sha256 cb32c036…
+
+Different bytes. A dialog that only relabelled the output would have produced the same
+ones.
+
+The panel then asks: artboards when there is more than one, and for the chosen artboard
+its state machines or its animation. What it sends is a `CompanionJobChoice` — three
+optional names — which Rust turns into the flags the program already accepts. Four limits,
+each deliberate:
+
+- one artboard with at most one machine opens no dialog, so the common case is unchanged;
+- only what was chosen is sent, because an unset field means "whatever the file opens
+  with" and a dialog that always sent a value would become a second default;
+- a state machine together with an animation is refused in both layers — two ways to
+  advance one artboard would fight, and a silent choice between them is worse than a
+  sentence;
+- changing the artboard clears the machine picked for the previous one, because those
+  names belong to the artboard they were read from.
+
 ## Windows: what was and was not verified
 
 The Windows host answers a probe and has Git for Windows. It does **not** have `bash` on
