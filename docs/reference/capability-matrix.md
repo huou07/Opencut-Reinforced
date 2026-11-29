@@ -1,7 +1,7 @@
 # Capability matrix — what OR can actually do today
 
 Last reviewed: 2026-11-29
-Revision audited: `e84e8ef0`.
+Revision audited: `a1080338`.
 
 **Six rows remain PARTIAL and none remain MISSING.** Each names the piece it still
 lacks, and four of the six are the same piece seen from different rows: a neighbourhood
