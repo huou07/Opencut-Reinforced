@@ -479,3 +479,49 @@ fn a_glow_between_two_pointwise_runs_draws_the_hosts_picture() {
         "a temperature-glow-contrast boundary changed {count} bytes, worst by {worst}"
     );
 }
+
+/// A grain boundary is drawn on the device, and the composite is the host's.
+///
+/// Grain is the cheapest stage a plan can hold — one pass, no blur legs — so it is the
+/// case where moving it is most marginal and most worth measuring.
+#[test]
+fn a_grain_boundary_draws_the_same_composite_and_the_device_draws_it() {
+    let Ok(device) = support::device() else {
+        return;
+    };
+    let base = picture(6);
+    let effects = [EffectReference::Grain {
+        amount_basis_points: 6_000,
+        size_hundredths: 3,
+    }];
+    let layers = [layer(&base), adjustment(&effects, None)];
+
+    RenderDevice::forget_graded_adjustments();
+    let drawn = device
+        .composite_layers(RenderSize::new(WIDTH, HEIGHT).expect("size"), &layers)
+        .expect("the device composites the stack")
+        .pixels()
+        .to_vec();
+    assert!(
+        RenderDevice::blurred_adjustments() >= 1,
+        "the grain boundary was drawn on the host; a lane that only compared bytes would \
+         pass either way"
+    );
+
+    let reference = process_visual_rgba_fully_graded(
+        WIDTH,
+        HEIGHT,
+        &base,
+        &effects,
+        0,
+        &[],
+        RenderScale::UNITY,
+        NO_GRADE,
+    )
+    .expect("the CPU pipeline grades the picture");
+    let (count, worst) = differing(&reference, &drawn);
+    assert_eq!(
+        count, 0,
+        "the composited grain boundary changed {count} bytes, worst by {worst}"
+    );
+}

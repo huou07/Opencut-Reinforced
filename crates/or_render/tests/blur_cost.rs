@@ -477,3 +477,69 @@ fn a_glow_boundary_is_cheaper_on_the_device_than_on_the_host() {
         "the device case must take the device route"
     );
 }
+
+/// A grain boundary: device against host.
+#[test]
+#[ignore = "a measurement lane; run in --release with --ignored --nocapture"]
+fn a_grain_boundary_is_cheaper_on_the_device_than_on_the_host() {
+    use or_core::{Crop, Mask, Opacity, Transform};
+    use or_render::{
+        AdjustmentLayer, CompositorLayer, GradeControls, RenderDevice, RenderScale, RenderSize,
+        RgbaVideoLayer,
+    };
+
+    let Ok(device) = or_render::RenderDevice::shared() else {
+        println!("OR_GRAIN_BOUNDARY device=absent");
+        return;
+    };
+    let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
+    let base = source_at(WIDTH, HEIGHT);
+    let effects = [EffectReference::Grain {
+        amount_basis_points: 5_000,
+        size_hundredths: 2,
+    }];
+    let grade = GradeControls {
+        wheels: None,
+        curves: None,
+        lut: None,
+    };
+    let layer = CompositorLayer::Rgba(
+        RgbaVideoLayer::new(WIDTH, HEIGHT, &base)
+            .expect("layer")
+            .with_visual_settings(Transform::IDENTITY, Crop::NONE, Opacity::OPAQUE)
+            .expect("settings"),
+    );
+
+    let measure = |mask: Option<Mask>| -> f64 {
+        let boundary = CompositorLayer::Adjustment(AdjustmentLayer {
+            effects: &effects,
+            bypassed: 0,
+            grade,
+            opacity: Opacity::OPAQUE,
+            mask,
+            scale: RenderScale::UNITY,
+        });
+        let layers = [layer, boundary];
+        let mut samples = Vec::new();
+        for _ in 0..WARMUP {
+            let _ = device.composite_layers(size, &layers);
+        }
+        for _ in 0..RUNS {
+            let started = Instant::now();
+            let _ = device.composite_layers(size, &layers);
+            samples.push(started.elapsed().as_secs_f64() * 1_000.0);
+        }
+        samples.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        samples[samples.len() / 2]
+    };
+
+    let on_device = measure(None);
+    let on_host = measure(Some(Mask {
+        width_basis_points: 5_000,
+        ..Mask::default()
+    }));
+    println!(
+        "OR_GRAIN_BOUNDARY 1920x1080 device={on_device:.3}ms host={on_host:.3}ms delta={:.3}ms",
+        on_host - on_device
+    );
+}

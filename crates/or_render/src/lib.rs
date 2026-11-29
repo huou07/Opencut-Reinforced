@@ -351,6 +351,9 @@ pub struct RenderDevice {
     glow_bind_group_layout: wgpu::BindGroupLayout,
     glow_isolate_pipeline: wgpu::RenderPipeline,
     glow_combine_pipeline: wgpu::RenderPipeline,
+    /// Film grain: one integer hash per cell, one fused multiply-add per channel.
+    grain_bind_group_layout: wgpu::BindGroupLayout,
+    grain_pipeline: wgpu::RenderPipeline,
     /// Reusable NV12 conversion targets and readback buffers.
     ///
     /// An export renders hundreds of frames at one size. Creating two textures
@@ -1124,6 +1127,82 @@ fn fs_combine(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> 
 }
 "#;
 
+/// A deterministic film grain: one value per cell, shared by the cell's pixels.
+///
+/// The whole effect is INTEGER hashing followed by one fused multiply-add, which is why
+/// it is the easiest of the neighbourhood effects to reproduce: `cell_grain` is a pure
+/// function of `(row, column)` written with wrapping multiplications and XOR shifts, and
+/// every one of those is exact on a device. The only `f32` step is
+/// `channel + grain * strength`, and it is written as `fma` here and `mul_add` on the
+/// host so both sides perform the same rounded operation.
+///
+/// `x` is the cell's size in pixels, `y` the strength in code values, and the fragment
+/// divides the pixel coordinate by the cell to find which grain it belongs to — so a
+/// coarse grain looks like film rather than like per-pixel noise, and the pattern does
+/// not move between frames because nothing in it depends on time.
+const GRAIN_SHADER: &str = r#"
+struct FullOutput {
+    @builtin(position) position: vec4<f32>,
+}
+
+struct Grain {
+    /// `x` is the cell size in pixels, `y` the strength in code values.
+    header: vec4<f32>,
+}
+
+@group(0) @binding(0) var picture: texture_2d<f32>;
+@group(0) @binding(1) var<uniform> grain: Grain;
+
+fn decode(value: vec4<f32>) -> vec4<u32> {
+    return vec4<u32>(
+        u32(floor(value.r * 255.0 + 0.5)),
+        u32(floor(value.g * 255.0 + 0.5)),
+        u32(floor(value.b * 255.0 + 0.5)),
+        u32(floor(value.a * 255.0 + 0.5)),
+    );
+}
+
+/// The host's `cell_grain`, operation for operation.
+fn cell_grain(row: u32, column: u32) -> f32 {
+    var value = row * 0x9E3779B9u ^ column * 0x85EBCA6Bu;
+    value = value ^ (value >> 13u);
+    value = value * 0xC2B2AE35u;
+    value = value ^ (value >> 16u);
+    return (f32(value) / 4294967295.0) * 2.0 - 1.0;
+}
+
+fn clamp_round(value: f32) -> u32 {
+    return u32(clamp(floor(value + 0.5), 0.0, 255.0));
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32) -> FullOutput {
+    var corners = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -3.0),
+        vec2<f32>(-1.0, 1.0),
+        vec2<f32>(3.0, 1.0),
+    );
+    var out: FullOutput;
+    out.position = vec4<f32>(corners[index], 0.0, 1.0);
+    return out;
+}
+
+@fragment
+fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let at = vec2<i32>(i32(position.x), i32(position.y));
+    let pixel = decode(textureLoad(picture, at, 0));
+    let step = u32(grain.header.x + 0.5);
+    let strength = grain.header.y;
+    let sample = cell_grain(u32(at.y) / step, u32(at.x) / step);
+    return vec4<f32>(
+        f32(clamp_round(fma(sample, strength, f32(pixel.r)))),
+        f32(clamp_round(fma(sample, strength, f32(pixel.g)))),
+        f32(clamp_round(fma(sample, strength, f32(pixel.b)))),
+        f32(pixel.a),
+    ) / 255.0;
+}
+"#;
+
 const GRADE_SHADER: &str = r#"
 struct FullOutput {
     @builtin(position) position: vec4<f32>,
@@ -1486,6 +1565,8 @@ enum NeighbourhoodStage {
     /// A neighbourhood effect whose radius scaled to zero: it draws nothing, so the
     /// runs around it are the whole boundary.
     Nothing,
+    /// Film grain: one fragment per pixel over a cell hash, so ONE pass.
+    Grain { amount: f32, cell: u8 },
 }
 
 impl NeighbourhoodStage {
@@ -1496,6 +1577,7 @@ impl NeighbourhoodStage {
             Self::Clarity { .. } => 3,
             Self::Glow { .. } => 4,
             Self::Nothing => 0,
+            Self::Grain { .. } => 1,
         }
     }
 }
@@ -2422,6 +2504,66 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 cache: None,
             });
 
+        // Grain needs one texture and one uniform, so it declares its own layout
+        // rather than borrowing the two-texture one.
+        let grain_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("or_render.grain_bind_group_layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+        let grain_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("or_render.grain"),
+            source: wgpu::ShaderSource::Wgsl(GRAIN_SHADER.into()),
+        });
+        let grain_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("or_render.grain_pipeline_layout"),
+                bind_group_layouts: &[&grain_bind_group_layout],
+                push_constant_ranges: &[],
+            });
+        let grain_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("or_render.grain_pipeline"),
+            layout: Some(&grain_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &grain_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &grain_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &glow_targets,
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
         crate::trace::record_at("rd_nv12_layer", trace_init.take());
         Ok(Self {
             _instance: instance,
@@ -2449,6 +2591,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             glow_bind_group_layout,
             glow_isolate_pipeline,
             glow_combine_pipeline,
+            grain_bind_group_layout,
+            grain_pipeline,
             nv12_scratches: std::sync::Arc::new(Nv12ScratchPool::default()),
             rgba_readbacks: std::sync::Arc::new(RgbaReadbackPool::default()),
             nv12_mode: std::sync::atomic::AtomicU8::new(0),
@@ -3271,22 +3415,17 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         // The one effect whose arithmetic reads its neighbours. Blur, clarity and glow
         // are all two separable box passes with per-pixel work on either end; what
         // differs is how many ends there are, which is why the stage is an enum.
-        let stage_at = live.iter().position(|effect| {
+        let is_stage = |effect: &EffectReference| {
             matches!(
                 effect,
                 EffectReference::GaussianBlur { .. }
                     | EffectReference::Clarity { .. }
                     | EffectReference::Glow { .. }
+                    | EffectReference::Grain { .. }
             )
-        })?;
-        if live[stage_at + 1..].iter().any(|effect| {
-            matches!(
-                effect,
-                EffectReference::GaussianBlur { .. }
-                    | EffectReference::Clarity { .. }
-                    | EffectReference::Glow { .. }
-            )
-        }) {
+        };
+        let stage_at = live.iter().position(is_stage)?;
+        if live[stage_at + 1..].iter().any(is_stage) {
             return None;
         }
         // Every kind before and after the stage must be pointwise, or this is not a
@@ -3337,6 +3476,15 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     }
                 }
             }
+            EffectReference::Grain {
+                amount_basis_points,
+                size_hundredths,
+            } => NeighbourhoodStage::Grain {
+                // The host multiplies by 64 after the basis-point conversion, and so
+                // does the device header, so the constant lives in one place per side.
+                amount: f32::from(amount_basis_points) / 10_000.0 * 64.0,
+                cell: size_hundredths,
+            },
             _ => unreachable!("the stage position was found by this match"),
         };
         if matches!(stage, NeighbourhoodStage::Nothing) {
@@ -4240,6 +4388,20 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         // input to survive; only the plain blur can let the picture be overwritten.
         match plan.stage {
             NeighbourhoodStage::Nothing => {}
+            NeighbourhoodStage::Grain { amount, cell } => {
+                // One pass, and it reads the picture while writing elsewhere — so a
+                // grain boundary never needs to park its input.
+                let output = self.checkout_target(size)?;
+                let mut encoder =
+                    self.device
+                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("or_render.boundary_grain_encoder"),
+                        });
+                self.grain_texture(&mut encoder, size, current, &output.view, cell, amount);
+                self.queue.submit(Some(encoder.finish()));
+                owned.push(output);
+                current = &owned.last().expect("just pushed").view;
+            }
             NeighbourhoodStage::Blur(radius) => {
                 if std::ptr::eq(current as *const _, source as *const _) {
                     let input = self.checkout_target(size)?;
@@ -4418,6 +4580,70 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             self.return_target(target);
         }
         Ok(())
+    }
+
+    /// Draws film grain from one texture into another.
+    #[allow(clippy::too_many_arguments)]
+    fn grain_texture(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        size: RenderSize,
+        source: &wgpu::TextureView,
+        destination: &wgpu::TextureView,
+        cell_size: u8,
+        strength: f32,
+    ) {
+        let mut bytes = Vec::with_capacity(16);
+        for value in [f32::from(cell_size), strength, 0.0, 0.0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        let buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("or_render.grain_header"),
+                contents: &bytes,
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("or_render.grain"),
+            layout: &self.grain_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(source),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: buffer.as_entire_binding(),
+                },
+            ],
+        });
+        let attachments = [Some(wgpu::RenderPassColorAttachment {
+            view: destination,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                store: wgpu::StoreOp::Store,
+            },
+        })];
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("or_render.grain_pass"),
+            color_attachments: &attachments,
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_pipeline(&self.grain_pipeline);
+        pass.set_bind_group(0, &bind_group, &[]);
+        pass.set_viewport(
+            0.0,
+            0.0,
+            size.width() as f32,
+            size.height() as f32,
+            0.0,
+            1.0,
+        );
+        pass.draw(0..3, 0..1);
     }
 
     /// Draws one of glow's two per-pixel ends from two textures into one.
@@ -5046,6 +5272,60 @@ impl RenderDevice {
     /// pipeline the device will not build, is reported rather than drawn badly. A
     /// source that is fine on one host and too much for another fails HERE, where the
     /// caller can say which shader it was.
+    /// Draws film grain on the device and reads it back.
+    ///
+    /// Not a neighbourhood effect at all once the hash is written out: it is one
+    /// fragment per pixel, reading the cell's grain and adding it. It is here because
+    /// the same `fma` rule applies, and because a grain pass that disagrees with the
+    /// host by one code value is a picture that changes when an export switches paths.
+    pub fn render_grain_rgba(
+        &self,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+        amount_basis_points: u16,
+        size_hundredths: u8,
+    ) -> Result<Vec<u8>, RenderError> {
+        if amount_basis_points == 0 || size_hundredths == 0 {
+            return Ok(pixels.to_vec());
+        }
+        let size = RenderSize::new(width, height).map_err(|_| RenderError::InvalidSourceFrame)?;
+        let source = self.checkout_source(width, height, wgpu::TextureFormat::Rgba8Unorm, None);
+        self.queue.write_texture(
+            source.texture.as_image_copy(),
+            pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        let target = self.checkout_target(size)?;
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("or_render.grain_readback_encoder"),
+            });
+        self.grain_texture(
+            &mut encoder,
+            size,
+            &source.view,
+            &target.view,
+            size_hundredths,
+            f32::from(amount_basis_points) / 10_000.0 * 64.0,
+        );
+        self.queue.submit(Some(encoder.finish()));
+        let picture = self.readback_texture(&target.texture, size);
+        self.return_target(target);
+        self.return_source(source);
+        picture
+    }
+
     /// Draws glow on the device and reads it back.
     ///
     /// Three passes: isolate the bright part, spread it with the same two-leg box the
@@ -9126,7 +9406,12 @@ fn grain_pixels(pixels: &mut [u8], width: usize, height: usize, amount: u16, siz
                     for (column, pixel) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                         let grain = cell_grain(row / step, column / step);
                         for channel in &mut pixel[..3] {
-                            let value = f32::from(*channel) + grain * strength;
+                            // `mul_add`, so the device's `fma` is the SAME operation.
+                            // A driver left free to contract this expression while the
+                            // host computed it unfused is one code value apart wherever
+                            // the result lands on .5 — see the contrast curve in
+                            // `pointwise_pass` for the measurement.
+                            let value = grain.mul_add(strength, f32::from(*channel));
                             *channel = value.round().clamp(0.0, 255.0) as u8;
                         }
                     }

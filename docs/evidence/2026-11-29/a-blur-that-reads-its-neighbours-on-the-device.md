@@ -242,3 +242,41 @@ Rust and passed in, and now the contrast curve is specified as fused on both sid
 
 All four are byte-identical, all four assert a device-pass count beside the bytes, and all
 four have at least one proven-red mutant that changes the picture.
+
+## The fifth slice: grain, and a decision that is defensive rather than proven
+
+Grain is not really a neighbourhood effect — it is one hash per cell and one addition per
+channel — but it is the largest single win of the family: **18.35 ms device against
+56.89 ms host, 3.10×** at 1920×1080. The host version pays a hash per pixel across a
+banded walk, and the device evaluates the same hash in a fragment.
+
+Its arithmetic is almost entirely integer: `cell_grain` is wrapping multiplications and
+XOR shifts of `(row, column)`, every one of which is exact on a device. The identity lanes
+confirm it over four fixtures, including full strength on one-pixel cells where the
+addition most often lands on a half.
+
+**One mutant stayed green, and that is recorded rather than smoothed over.** Replacing the
+shader's `fma(sample, strength, pixel)` with `sample * strength + pixel` produced zero
+differing bytes on this host, for all four fixtures. The explicit fused operation is
+therefore DEFENSIVE for grain, not proven necessary — unlike the contrast curve, where the
+same class of sabotage is a real 208-byte failure. The difference is that grain's addend
+(two values in `0..255`) is small enough that a fusion error does not survive the rounding
+here, whereas the contrast curve evaluates a value that can land exactly on `.5`.
+
+That distinction matters for how the two are described: the contrast `fma` is a fix with a
+failing lane behind it, and the grain `fma` is a precaution with a passing lane behind it.
+The other grain mutant — changing one hash constant by one — is decisive: 17 493 bytes,
+worst 127.
+
+## The family now
+
+| Effect | Passes | Device | Host | Ratio | Proven-red mutant |
+|---|---|---|---|---|---|
+| blur | 2 | 25.54 ms | 61.73 ms | 2.42× | rounding → truncation (21 274 bytes) |
+| blur stack | 4 | 29.23 ms | 69.62 ms | 2.38× | runs applied out of order (16 434 bytes) |
+| clarity | 3 | 37.33 ms | 51.66 ms | 1.38× | un-premultiply dropped (13 560 bytes) |
+| glow | 4 | 31.28 ms | 58.03 ms | 1.86× | the contrast `fma` (208 bytes, and a real shipped defect) |
+| grain | 1 | 18.35 ms | 56.89 ms | 3.10× | one hash constant changed (17 538 bytes) |
+
+Every one asserts a device-pass count beside the bytes, because a lane that only compares
+pictures passes while every frame takes the host route.
