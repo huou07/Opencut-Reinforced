@@ -4387,6 +4387,7 @@ fn operation_error_code(code: OperationErrorCode) -> &'static str {
         OperationErrorCode::TimelineClipIdAlreadyExists => "TIMELINE_CLIP_ID_ALREADY_EXISTS",
         OperationErrorCode::TimelineClipNotFound => "TIMELINE_CLIP_NOT_FOUND",
         OperationErrorCode::TimelineMediaIncompatible => "TIMELINE_MEDIA_INCOMPATIBLE",
+        OperationErrorCode::TimelineClipKindIncompatible => "TIMELINE_CLIP_KIND_INCOMPATIBLE",
         OperationErrorCode::TimelineOverlap => "TIMELINE_OVERLAP",
         OperationErrorCode::TimelineNothingToDuck => "TIMELINE_NOTHING_TO_DUCK",
         OperationErrorCode::TimelineOverwriteSplitRequiresClipId => {

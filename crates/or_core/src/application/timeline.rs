@@ -4553,11 +4553,16 @@ pub(super) fn validate_clip_state(
     track_kind: TrackKind,
     clip: &TimelineClipState,
 ) -> Result<RationalTime, OperationError> {
-    if clip.timeline_start.is_negative()
-        || !clip.timeline_duration.is_positive()
-        || !clip
-            .settings
-            .is_valid_for(track_kind, clip.timeline_duration)
+    if clip.timeline_start.is_negative() || !clip.timeline_duration.is_positive() {
+        return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+    }
+    // A settings block that cannot be valid for its OWN track kind is a bad argument, not a
+    // misplaced clip: the two are different mistakes and two lanes assert this one is reported
+    // as `InvalidArguments`. What IS the pair is the content kind against the track, and that
+    // is the `_` arm below.
+    if !clip
+        .settings
+        .is_valid_for(track_kind, clip.timeline_duration)
     {
         return Err(OperationError::new(OperationErrorCode::InvalidArguments));
     }
@@ -4634,7 +4639,14 @@ pub(super) fn validate_clip_state(
                 .validate_compound_references(&by_id, 1, &mut vec![sequence.id()])
                 .map_err(|_| OperationError::new(OperationErrorCode::TimelineSequenceTooDeep))?;
         }
-        _ => return Err(OperationError::new(OperationErrorCode::InvalidArguments)),
+        // The clip is legal and the TRACK is the wrong place for it. Saying so is not
+        // pedantry: a title dropped on a video track and a malformed envelope need
+        // different next steps, and "operation arguments are invalid" names neither.
+        _ => {
+            return Err(OperationError::new(
+                OperationErrorCode::TimelineClipKindIncompatible,
+            ));
+        }
     }
     clip.timeline_start
         .checked_add(clip.timeline_duration)

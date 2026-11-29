@@ -2975,6 +2975,15 @@ pub enum OperationErrorCode {
     TimelineClipIdAlreadyExists,
     TimelineClipNotFound,
     TimelineMediaIncompatible,
+    /// A clip's kind has no track kind it may sit on.
+    ///
+    /// Four pairs are legal — media on video or audio, text on text, caption on caption,
+    /// compound on video — and before this existed the fifth answer was
+    /// `InvalidArguments`, whose whole sentence is "operation arguments are invalid". A
+    /// person who dropped a title on a video track was told their arguments were wrong
+    /// and not which argument: found by running `timeline insert-text` against a video
+    /// track.
+    TimelineClipKindIncompatible,
     TimelineOverlap,
     /// An overwrite would have to split a clip that contains the new span, which
     /// needs the caller's fragment id exactly as `timeline.clip.split` does.
@@ -3108,6 +3117,9 @@ impl fmt::Display for OperationError {
             }
             OperationErrorCode::TimelineMediaIncompatible => {
                 "media has no stream compatible with the timeline track"
+            }
+            OperationErrorCode::TimelineClipKindIncompatible => {
+                "that kind of clip cannot sit on that kind of track"
             }
             OperationErrorCode::TimelineOverlap => {
                 "timeline clip overlaps another clip on the same track"

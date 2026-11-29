@@ -40,6 +40,7 @@ void main() {
       'TIMELINE_TRACK_LOCKED': 'it is locked',
       'TIMELINE_OVERLAP': 'overlaps another clip',
       'TIMELINE_MEDIA_INCOMPATIBLE': 'no stream this track can show',
+      'TIMELINE_CLIP_KIND_INCOMPATIBLE': 'cannot sit on that track',
       'TIMELINE_CLIP_NOT_FOUND': 'no longer on the timeline',
       'TIMELINE_TRACK_NOT_FOUND': 'no longer in this project',
       'TIMELINE_TRACK_NOT_EMPTY': 'still holds clips',

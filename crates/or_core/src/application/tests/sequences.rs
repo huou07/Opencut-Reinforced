@@ -189,11 +189,48 @@ fn a_compound_clip_may_not_sit_on_an_audio_track() {
     create_sequence(&mut session, SEQUENCE_A, "Shot A").unwrap();
     add_track(&mut session, TRACK_B, "audio").unwrap();
     let error = insert_compound(&mut session, TRACK_B, SEQUENCE_A).unwrap_err();
-    assert!(
-        error.code == OperationErrorCode::InvalidArguments
-            || error.code == OperationErrorCode::TimelineMediaIncompatible,
-        "a compound clip on an audio track must be refused, got {:?}",
-        error.code
+    // `InvalidArguments`, and the reason is worth stating: a compound clip carries VISUAL
+    // settings, and an audio track cannot hold them, so the settings pair refuses before the
+    // content pair is consulted. The lane used to accept this code OR
+    // `TimelineMediaIncompatible`, which meant a complaint about the envelope could pass for a
+    // complaint about the track; it now names the ONE that is true and why.
+    assert_eq!(
+        error.code,
+        OperationErrorCode::InvalidArguments,
+        "visual settings on an audio track are refused before the content is looked at"
+    );
+}
+
+/// A clip kind with no track kind it may sit on is refused BY NAME.
+///
+/// Four pairs are legal and the fifth answer used to be `InvalidArguments`, whose whole
+/// sentence is "operation arguments are invalid" — so a title dropped on a video track was
+/// told its arguments were wrong, not which argument. Found by running `timeline insert-text`
+/// against a video track.
+#[test]
+fn a_title_on_a_video_track_is_refused_by_the_pair() {
+    let mut session = session_with_state("clip-kind", 0);
+    add_track(&mut session, TRACK_A, "video").unwrap();
+    let error = session
+        .execute_command(CommandEnvelope::insert_timeline_clip_content(
+            session.project_id(),
+            session.project_instance_id(),
+            session.project_revision(),
+            ClipId::from_str(CLIP_A).unwrap(),
+            TrackId::from_str(TRACK_A).unwrap(),
+            RationalTime::new(0, 1).unwrap(),
+            RationalTime::new(2, 1).unwrap(),
+            ClipContent::Text {
+                text: "a title".to_owned(),
+                formatting: TextFormatting::DEFAULT,
+            },
+            ClipSettings::Visual(VisualSettings::default()),
+        ))
+        .unwrap_err();
+    assert_eq!(
+        error.code,
+        OperationErrorCode::TimelineClipKindIncompatible,
+        "the refusal names the track, not the envelope"
     );
 }
 
