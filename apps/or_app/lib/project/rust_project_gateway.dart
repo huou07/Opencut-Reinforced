@@ -1843,6 +1843,24 @@ class RustProjectGateway implements ProjectGateway {
   );
 
   @override
+  Future<ProjectActionResult> moveSequenceTrack(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required int toIndex,
+  }) async => _action(
+    await _host(session).moveSequenceTrack(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      trackId: trackId,
+      toIndex: toIndex,
+    ),
+  );
+
+  @override
   Future<ProjectActionResult> removeSequenceTrack(
     ProjectSessionHandle session,
     ProjectReadModel current, {

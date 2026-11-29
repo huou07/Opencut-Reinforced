@@ -1827,6 +1827,7 @@ class _AppShellState extends State<AppShell> {
               onInsertSequenceTitle: _insertSequenceTitle,
               onAskMoveSequenceClip: _moveSequenceClip,
               onTrimSequenceClip: _trimSequenceClip,
+              onMoveSequenceTrack: _moveSequenceTrack,
               onRemoveSequenceTrack: _removeSequenceTrack,
               onSetSequenceTrackState: _setSequenceTrackState,
               onSplitSequenceClip: _splitSequenceClip,
@@ -6493,6 +6494,29 @@ class _AppShellState extends State<AppShell> {
         clipId: target.clipId,
         trackId: target.trackId,
         timelineStart: timelineStart,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Moves a track inside a held sequence.
+  Future<bool> _moveSequenceTrack(
+    String sequenceId,
+    String trackId,
+    int toIndex,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.moveSequenceTrack(
+        session,
+        current,
+        sequenceId: sequenceId,
+        trackId: trackId,
+        toIndex: toIndex,
       );
       return result.succeeded;
     } catch (_) {

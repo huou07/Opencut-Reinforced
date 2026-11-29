@@ -449,6 +449,16 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required int timelineStartDenominator,
   });
 
+  /// Moves a track INSIDE a held sequence to a new position.
+  Future<ProjectActionResult> moveSequenceTrack({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+    required int toIndex,
+  });
+
   Future<ProjectActionResult> moveTimelineClip({
     required String projectId,
     required String projectInstanceId,

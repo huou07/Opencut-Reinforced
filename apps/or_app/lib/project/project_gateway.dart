@@ -4676,6 +4676,15 @@ abstract interface class ProjectGateway {
     required String clipId,
   });
 
+  /// Moves a track INSIDE a sequence to a new position.
+  Future<ProjectActionResult> moveSequenceTrack(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required int toIndex,
+  });
+
   /// Removes a track INSIDE a sequence.
   Future<ProjectActionResult> removeSequenceTrack(
     ProjectSessionHandle session,

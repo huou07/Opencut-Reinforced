@@ -2086,6 +2086,42 @@ impl ProjectHostHandle {
         )
     }
 
+    /// Moves a track INSIDE a held sequence to a new position.
+    pub fn move_sequence_track(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        sequence_id: String,
+        track_id: String,
+        to_index: u32,
+    ) -> ProjectActionResult {
+        let track_id = match TrackId::from_str(&track_id) {
+            Ok(track_id) => track_id,
+            Err(error) => return invalid_timeline_id("INVALID_TRACK_ID", error.to_string()),
+        };
+        let described = match self.host.describe() {
+            Ok(described) => described,
+            Err(error) => return action_error(host_error(error)),
+        };
+        let arguments = CommandEnvelope::move_timeline_track(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+            described.summary.project_revision,
+            track_id,
+            to_index as usize,
+        )
+        .arguments;
+        self.run_sequence_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            sequence_id,
+            "timeline.track.move".to_owned(),
+            arguments.to_string(),
+        )
+    }
+
     /// Removes a track INSIDE a held sequence.
     ///
     /// The panel inside a drill-in draws the sequence's tracks, so its track controls must

@@ -130,6 +130,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onInsertSequenceTitle,
     this.onAskMoveSequenceClip,
     this.onTrimSequenceClip,
+    this.onMoveSequenceTrack,
     this.onRemoveSequenceTrack,
     this.onSetSequenceTrackState,
     this.onSplitSequenceClip,
@@ -386,6 +387,10 @@ class EditorShellPreviewScreen extends StatefulWidget {
     String edge,
   )?
   onTrimSequenceClip;
+
+  /// Moves a track inside a held sequence, answering whether it landed.
+  final Future<bool> Function(String sequenceId, String trackId, int toIndex)?
+  onMoveSequenceTrack;
 
   /// Removes a track inside a held sequence, answering whether it landed.
   final Future<bool> Function(String sequenceId, String trackId)?
@@ -1848,6 +1853,25 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     return null;
   }
 
+  /// Moves a track INSIDE the OPEN sequence.
+  Future<void> _moveTrackInsideOpenSequence(
+    ProjectTimelineTrack track,
+    int toIndex,
+  ) async {
+    final open = _openSequence;
+    final move = widget.onMoveSequenceTrack;
+    if (open == null || move == null) return;
+    final moved = await move(open.sequenceId, track.trackId, toIndex);
+    if (!mounted) return;
+    if (!moved) {
+      _showTimelineEditError(
+        'That track could not be moved inside the sequence.',
+      );
+      return;
+    }
+    await _reloadOpenSequence();
+  }
+
   /// Removes a track from the OPEN sequence.
   Future<void> _removeTrackInsideOpenSequence(
     ProjectTimelineTrack track,
@@ -2549,7 +2573,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             onCreateBus: widget.onCreateTimelineBus,
             onSetBusRoom: widget.onSetTimelineBusRoom,
             onSetBusState: widget.onSetTimelineBusState,
-            onMoveTrack: widget.onMoveTimelineTrack,
+            onMoveTrack: _openSequence == null
+                ? widget.onMoveTimelineTrack
+                : (expected, track, toIndex) =>
+                      _moveTrackInsideOpenSequence(track, toIndex),
             onLoadMore: widget.onLoadMoreTimelineClips,
             onLoadMoreMarkers: widget.onLoadMoreTimelineMarkers,
             onRefresh: widget.onRefreshTimeline,
@@ -2717,7 +2744,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             onCreateBus: widget.onCreateTimelineBus,
             onSetBusRoom: widget.onSetTimelineBusRoom,
             onSetBusState: widget.onSetTimelineBusState,
-            onMoveTrack: widget.onMoveTimelineTrack,
+            onMoveTrack: _openSequence == null
+                ? widget.onMoveTimelineTrack
+                : (expected, track, toIndex) =>
+                      _moveTrackInsideOpenSequence(track, toIndex),
             onLoadMore: widget.onLoadMoreTimelineClips,
             onLoadMoreMarkers: widget.onLoadMoreTimelineMarkers,
             onRefresh: widget.onRefreshTimeline,
