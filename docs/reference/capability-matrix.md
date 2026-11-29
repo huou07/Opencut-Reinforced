@@ -1,11 +1,23 @@
 # Capability matrix — what OR can actually do today
 
 Last reviewed: 2026-11-29
-Revision audited: `4e06ee2f`, refreshed after the shader round; rows 129 and 141
-reclassified BLOCKED at ADR 0023 on 2026-11-29 (a recorded decision, not a gap); rows
-128 and 81 were reclassified at `2f254f7d` and `b8a2add8`, rows 130 and 37 at
-`ed5d3825`, and the mask-placement rows were reviewed again at `9d4b8524` on
-2026-11-24, row 55 (temporal accumulation) at the shutter increment on 2026-11-26
+Revision audited: `e7fb4a18`.
+
+**Six rows remain PARTIAL and none remain MISSING.** Each names the piece it still
+lacks, and four of the six are the same piece seen from different rows: a neighbourhood
+effect (a blur, a glow, a clarity pass) cannot run on the device because it has to read
+its neighbours and the picture is a texture only while it is being composited, a LAYER
+fuse has the same cause, and an encoded stream cannot be spliced. Those are recorded
+here rather than hidden, because "PARTIAL with a named cause" is an honest state and
+"MISSING" is not.
+
+Rows 129 and 141 are BLOCKED at ADR 0023 on 2026-11-29 — a recorded decision, not a gap.
+Rows 128 and 81 were reclassified at `2f254f7d` and `b8a2add8`; row 130 at `ed5d3825`;
+row 37 at `ed5d3825` and again at `8204fd30`/`bcc5adc1`/`44bd220a` (a sequence can be
+made, placed, read and changed from the window); row 176 at `f8666414`/`e7fb4a18` (a
+delivery that is already made is not encoded again). The mask-placement rows were
+reviewed again at `9d4b8524` on 2026-11-24 and row 55 (temporal accumulation) at the
+shutter increment on 2026-11-26.
 
 Current tally: **100 EXISTING_GOOD, 6 PARTIAL, 0 MISSING, 2 BLOCKED** of 108 rows.
 
