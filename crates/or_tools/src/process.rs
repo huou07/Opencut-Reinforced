@@ -196,6 +196,11 @@ pub struct JobChoices {
 }
 
 impl JobChoices {
+    /// Whether the caller chose anything at all.
+    pub fn is_empty(&self) -> bool {
+        self.artboard.is_none() && self.state_machine.is_none() && self.animation.is_none()
+    }
+
     /// The arguments these choices add, in the helper's own spelling.
     ///
     /// A state machine and an animation together are REFUSED by the helper, so they are
@@ -238,6 +243,23 @@ pub fn start_job_with_choices_in(
     input: Option<&Path>,
     choices: &JobChoices,
 ) -> Result<CompanionRun, String> {
+    // A tool whose program has no such flag would silently ignore it — the run's command
+    // is what a person repeats, and a flag the program never reads is a promise the
+    // command line does not keep. So the choice is refused HERE, by name, before anything
+    // starts. `describe` is the declaration: a tool that cannot describe its file has
+    // nothing to choose between.
+    if !choices.is_empty() {
+        // The CATALOG, not the probe: whether a tool can choose is a fact about the
+        // program's interface, and it is knowable before the program is installed.
+        let descriptor = crate::tool(id).ok_or_else(|| format!("unknown companion tool: {id}"))?;
+        if descriptor.describe.is_none() {
+            return Err(format!(
+                "{} has nothing to choose between: it draws the file it is given, \
+                 so --artboard/--state-machine/--animation do not apply to it.",
+                descriptor.name
+            ));
+        }
+    }
     let extra = choices.arguments()?;
     start_job_core(root, id, input, &extra)
 }
@@ -1169,6 +1191,43 @@ mod tests {
         assert!(
             artboard > frames,
             "a choice refines the job; it does not replace it"
+        );
+    }
+
+    /// A tool that cannot choose refuses the choice, rather than ignoring it.
+    ///
+    /// lottie, glTF and HTML draw the file they are given. `--artboard` on one of them
+    /// would reach a program that never reads it, the command line would print a flag a
+    /// person could repeat, and the render would be the same file's default — with
+    /// nothing saying the choice was dropped.
+    #[test]
+    fn a_choice_a_tool_cannot_honour_is_refused_by_name() {
+        let scratch = or_scratch::Scratch::new("no-choice");
+        let refusal = start_job_with_choices_in(
+            scratch.path(),
+            "lottie",
+            None,
+            &JobChoices {
+                artboard: Some("Nope".to_owned()),
+                ..Default::default()
+            },
+        )
+        .expect_err("lottie cannot choose an artboard");
+        assert!(
+            refusal.contains("nothing to choose between"),
+            "the sentence says the choice does not apply: {refusal}"
+        );
+        assert!(
+            refusal.contains("Lottie"),
+            "the sentence names the tool: {refusal}"
+        );
+
+        // No choice at all is not refused here — it falls through to the tool's own
+        // readiness answer, which is the question the caller actually asked.
+        assert!(
+            start_job_with_choices_in(scratch.path(), "lottie", None, &JobChoices::default())
+                .is_err(),
+            "an uninstalled tool still refuses to start"
         );
     }
 
