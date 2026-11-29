@@ -1839,6 +1839,78 @@ impl ProjectHostHandle {
         )
     }
 
+    /// Puts a TEXT clip inside a held sequence.
+    ///
+    /// The gap this closes: the window could make a sequence, add a track to it and take
+    /// a clip out, but had no way to put one IN — so every sequence made in the window
+    /// stayed empty and a compound clip drawing it was transparent. The panel showed
+    /// "no clips" and the only door was the CLI.
+    ///
+    /// Text rather than media, deliberately: a media clip needs a `MediaId` from the
+    /// library plus a source range, and the panel that would offer those is the timeline
+    /// itself. A title is what a person can type today with nothing else on screen, and
+    /// it is enough to make a sequence stop being an empty rectangle.
+    ///
+    /// `timeline.clip.insert_content` with the engine's own settings shape — spelled
+    /// through `ClipSettings`/`VisualSettings` rather than as a JSON literal, because a
+    /// literal is a second definition of the envelope and goes stale the day a field is
+    /// added.
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_sequence_text_clip(
+        &self,
+        sequence_id: String,
+        track_id: String,
+        timeline_start_numerator: i64,
+        timeline_start_denominator: u32,
+        timeline_duration_numerator: i64,
+        timeline_duration_denominator: u32,
+        text: String,
+    ) -> ProjectActionResult {
+        let track_id = match or_core::TrackId::from_str(&track_id) {
+            Ok(track_id) => track_id,
+            Err(error) => return invalid_timeline_id("INVALID_TRACK_ID", error.to_string()),
+        };
+        // The bridge mints the clip id, exactly as `insert_timeline_clip` and
+        // `insert_timeline_compound_clip` do: a caller that had to invent one would be a
+        // second generator of an identifier the engine already owns.
+        let clip_id = or_core::ClipId::generate();
+        // Times arrive as numerator/denominator pairs, like every other timeline verb
+        // here: `insert_timeline_clip` takes the same six numbers for the same reason,
+        // and a struct would be a second spelling of a rational on the wire.
+        let start = match or_core::RationalTime::new(
+            timeline_start_numerator,
+            timeline_start_denominator,
+        ) {
+            Ok(time) => time,
+            Err(_) => return action_error(timeline_arguments_error()),
+        };
+        let duration = match or_core::RationalTime::new(
+            timeline_duration_numerator,
+            timeline_duration_denominator,
+        ) {
+            Ok(time) => time,
+            Err(_) => return action_error(timeline_arguments_error()),
+        };
+        let content = or_core::ClipContent::Text {
+            text,
+            formatting: or_core::TextFormatting::DEFAULT,
+        };
+        let settings = or_core::ClipSettings::Visual(or_core::VisualSettings::default());
+        let arguments = serde_json::json!({
+            "clip_id": clip_id,
+            "track_id": track_id,
+            "timeline_start": start,
+            "timeline_duration": duration,
+            "content": content,
+            "settings": settings,
+        });
+        self.run_sequence_command(
+            sequence_id,
+            "timeline.clip.insert_content".to_owned(),
+            arguments.to_string(),
+        )
+    }
+
     /// Takes a clip out of a held sequence.
     ///
     /// `timeline.clip.delete`, which is the timeline's own delete — the name matters,
@@ -2111,6 +2183,53 @@ mod sequence_edit_verb_tests {
         // And the ROOT timeline is untouched. Without this half the lane would pass if
         // the verb had quietly edited the wrong timeline — which is exactly the failure
         // the scoped verb's swap exists to prevent.
+        let root = handle.list_timeline_tracks().expect("the root");
+        assert!(root.items.is_empty(), "the root timeline gained a track");
+    }
+
+    /// A title put INTO a sequence lands there, and the root timeline is untouched.
+    ///
+    /// The defect this lane exists for: the window could make a sequence, add a track to
+    /// it and take a clip out, but had no way to put one in — so every sequence a person
+    /// made in the window stayed empty and the compound clip drawing it was transparent.
+    /// The panel said "no clips" and the only door was the CLI.
+    #[test]
+    fn a_title_inserted_inside_a_sequence_lands_in_the_sequence_and_not_the_root() {
+        let directory = TestHostDirectory::new();
+        let handle: ProjectHostHandle = handle_without_artifact_service(&directory);
+        handle.create_timeline_sequence("Shot".to_owned(), 24, 1, 1920, 1080);
+        let id = handle.project_sequences().expect("the list").items[0]
+            .id
+            .clone();
+        handle.add_sequence_track(id.clone(), TimelineTrackKindView::Text);
+        let with_track = handle.sequence_timeline(id.clone()).expect("the read");
+        let track_id = with_track.tracks[0].track_id.clone();
+
+        let inserted = handle.insert_sequence_text_clip(
+            id.clone(),
+            track_id,
+            0,
+            1,
+            4,
+            1,
+            "A line inside".to_owned(),
+        );
+        assert!(
+            inserted.succeeded,
+            "the title landed: {:?}",
+            inserted.message
+        );
+
+        let read = handle.sequence_timeline(id).expect("the read");
+        assert_eq!(read.tracks.len(), 1);
+        assert_eq!(read.tracks[0].clips.len(), 1, "the sequence holds the clip");
+        assert_eq!(
+            read.tracks[0].clips[0].content_kind,
+            crate::api::views::TimelineClipContentKindView::Text,
+            "a text clip is what was inserted"
+        );
+        // The other half: without it the lane would pass if the verb had edited the ROOT
+        // timeline, which is the failure the scoped verb's swap exists to prevent.
         let root = handle.list_timeline_tracks().expect("the root");
         assert!(root.items.is_empty(), "the root timeline gained a track");
     }

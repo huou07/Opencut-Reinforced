@@ -124,6 +124,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onReadSequenceTimeline,
     this.onAddSequenceTrack,
     this.onRemoveSequenceClip,
+    this.onInsertSequenceTitle,
     this.onUpdateTimelineTextClip,
     this.onMoveTimelineClip,
     this.onMoveTimelineClips,
@@ -343,6 +344,17 @@ class EditorShellPreviewScreen extends StatefulWidget {
   /// Takes a clip out of a held sequence, answering whether it landed.
   final Future<bool> Function(String sequenceId, String clipId)?
   onRemoveSequenceClip;
+
+  /// Puts a title inside a held sequence, answering whether it landed.
+  ///
+  /// Typed by the panel's own target rather than by three loose strings: the panel decides
+  /// which track and where, and a callback taking those apart would make every caller
+  /// repeat the decision.
+  final Future<bool> Function(
+    String sequenceId,
+    ProjectSequenceTitleTarget target,
+  )?
+  onInsertSequenceTitle;
   final Future<void> Function(
     ProjectReadModel,
     ProjectTimelineTrack,
@@ -1638,6 +1650,28 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     await _reloadOpenSequence();
   }
 
+  /// Puts a title inside the open sequence, through the scoped verb.
+  ///
+  /// The same door the CLI walks, and the gap this closes: adding a track and taking a
+  /// clip out both existed, but nothing could add one — so a sequence made in this window
+  /// stayed empty for ever, and the compound clip drawing it stayed transparent.
+  Future<void> _insertTitleInsideOpenSequence(
+    ProjectSequenceTitleTarget target,
+  ) async {
+    final open = _openSequence;
+    if (open == null || widget.onInsertSequenceTitle == null) return;
+    final inserted = await widget.onInsertSequenceTitle!(
+      open.sequenceId,
+      target,
+    );
+    if (!mounted) return;
+    if (!inserted) {
+      _showTimelineEditError('That title could not be added to the sequence.');
+      return;
+    }
+    await _reloadOpenSequence();
+  }
+
   /// Takes a clip out of the open sequence, through the scoped verb.
   Future<void> _removeClipInsideOpenSequence(ProjectTimelineClip clip) async {
     final open = _openSequence;
@@ -1951,6 +1985,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   onRemoveSequenceClip: _openSequence == null
                       ? null
                       : _removeClipInsideOpenSequence,
+                  onInsertSequenceTitle: _openSequence == null
+                      ? null
+                      : _insertTitleInsideOpenSequence,
                   masterGainMillidecibels: _masterGain,
                   masterCeilingMillidecibels: _masterCeiling,
                   loudnessCorrection: _loudnessCorrection,
@@ -2930,6 +2967,7 @@ class _EditorToolPanel extends StatelessWidget {
     this.onCloseSequence,
     this.onAddSequenceTrack,
     this.onRemoveSequenceClip,
+    this.onInsertSequenceTitle,
     this.onResetMeterHolds,
     this.compositions = const [],
     this.onReloadCompositions,
@@ -2962,6 +3000,7 @@ class _EditorToolPanel extends StatelessWidget {
   final VoidCallback? onCloseSequence;
   final ValueChanged<ProjectTimelineTrackKind>? onAddSequenceTrack;
   final ValueChanged<ProjectTimelineClip>? onRemoveSequenceClip;
+  final ValueChanged<ProjectSequenceTitleTarget>? onInsertSequenceTitle;
 
   /// Reads the files one render read, when a row is expanded.
   ///
@@ -3158,6 +3197,7 @@ class _EditorToolPanel extends StatelessWidget {
         onClose: onCloseSequence,
         onAddTrack: onAddSequenceTrack,
         onRemoveClip: onRemoveSequenceClip,
+        onInsertTitle: onInsertSequenceTitle,
       );
     }
     if (selectedTool == 'Text') {

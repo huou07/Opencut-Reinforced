@@ -23,6 +23,23 @@ import 'package:or_app/screens/editor_panel_header.dart';
 /// a person — a list of rows with durations has no playhead to ripple from and nothing to
 /// snap to, so offering them here would be offering a worse answer to a question the
 /// timeline already answers well.
+/// Which track of a sequence a new title should land on.
+///
+/// A record rather than a bare track id, because the panel also has to say WHY there is
+/// nowhere to put it: a sequence with no text track needs one before a title can exist,
+/// and "no track" is a state the panel must describe rather than a null it must guess at.
+class ProjectSequenceTitleTarget {
+  const ProjectSequenceTitleTarget({
+    required this.trackId,
+    required this.timelineStart,
+    required this.timelineDuration,
+  });
+
+  final String trackId;
+  final ProjectRationalTime timelineStart;
+  final ProjectRationalTime timelineDuration;
+}
+
 class SequenceContentsPanel extends StatelessWidget {
   const SequenceContentsPanel({
     super.key,
@@ -33,6 +50,7 @@ class SequenceContentsPanel extends StatelessWidget {
     this.onClose,
     this.onAddTrack,
     this.onRemoveClip,
+    this.onInsertTitle,
     this.busy = false,
   });
 
@@ -63,9 +81,18 @@ class SequenceContentsPanel extends StatelessWidget {
   /// Takes a clip out of this sequence.
   ///
   /// Not a clip-list copy of the timeline's own rules: it names a clip and the engine
-  /// removes it through `timeline.clip.remove`, so the undo entry, the validation and
+  /// removes it through `timeline.clip.delete`, so the undo entry, the validation and
   /// the capacity checks are the timeline's.
   final ValueChanged<ProjectTimelineClip>? onRemoveClip;
+
+  /// Puts a title INTO this sequence, on the track it is given.
+  ///
+  /// The gap this closes: adding a track and taking a clip out existed, but nothing
+  /// could add one — so a sequence made in this window stayed empty for ever, and the
+  /// compound clip drawing it stayed transparent. A title is what a person can type with
+  /// nothing else on screen, and it is enough to stop the sequence being an empty
+  /// rectangle. Absent rather than inert without a session.
+  final ValueChanged<ProjectSequenceTitleTarget>? onInsertTitle;
 
   final bool busy;
 
@@ -148,7 +175,45 @@ class SequenceContentsPanel extends StatelessWidget {
         horizontal: OrSpacing.x2,
         vertical: OrSpacing.x1,
       ),
-      children: [for (final track in read.tracks) _trackRow(context, track)],
+      children: [
+        if (_titleOffer(read) != null)
+          Padding(
+            padding: const EdgeInsets.only(
+              left: OrSpacing.x2,
+              right: OrSpacing.x2,
+              bottom: OrSpacing.x1,
+            ),
+            child: _titleOffer(read)!,
+          ),
+        for (final track in read.tracks) _trackRow(context, track),
+      ],
+    );
+  }
+
+  /// The "Add a title" button, or `null` when there is nowhere to put one.
+  ///
+  /// A sequence with a text track but no clip on it is NOT empty — it has a track — so
+  /// offering the button only in the empty state made the one path that matters ("add a
+  /// text track, then a title") unreachable. This is the button as its own widget so the
+  /// same offer can sit above the tracks, where it is reachable from both states.
+  Widget? _titleOffer(ProjectSequenceTimeline read) {
+    final track = _firstTextTrack(read);
+    if (onInsertTitle == null || track == null) return null;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: OutlinedButton(
+        key: const ValueKey('sequence-insert-title'),
+        onPressed: busy
+            ? null
+            : () => onInsertTitle!(
+                ProjectSequenceTitleTarget(
+                  trackId: track.trackId,
+                  timelineStart: _endOfSequence(read),
+                  timelineDuration: ProjectRationalTime(BigInt.two, 1),
+                ),
+              ),
+        child: const Text('Add a title'),
+      ),
     );
   }
 
@@ -253,6 +318,41 @@ class SequenceContentsPanel extends StatelessWidget {
           ),
       ],
     );
+  }
+
+  /// The track a new title should go on, or `null` when the sequence has none.
+  ///
+  /// The FIRST text track in document order, which is the one the timeline draws first and
+  /// therefore the one a person sees on top. Picking the last would put a title behind a
+  /// background card, which reads as "the button did nothing".
+  static ProjectSequenceTrack? _firstTextTrack(
+    ProjectSequenceTimeline sequence,
+  ) {
+    for (final track in sequence.tracks) {
+      if (track.kind == ProjectTimelineTrackKind.text) return track;
+    }
+    return null;
+  }
+
+  /// Where a new title should start: after everything already in the sequence.
+  ///
+  /// Appending rather than starting at zero, because a title dropped at zero lands on top
+  /// of whatever is there and the result is an overlap the engine refuses — a button that
+  /// disappears the moment the sequence has content. A sequence with nothing in it starts
+  /// at zero, which is what an empty timeline means.
+  static ProjectRationalTime _endOfSequence(ProjectSequenceTimeline sequence) {
+    ProjectRationalTime? end;
+    for (final track in sequence.tracks) {
+      for (final clip in track.clips) {
+        // `add` rather than `+`, and `compareTo` rather than `>`: a rational time is a
+        // VALUE with its own arithmetic, and Dart answers an undefined operator with a
+        // type error rather than a wrong number — which is the good failure, but only
+        // once somebody writes the operator.
+        final clipEnd = clip.timelineStart.add(clip.timelineDuration);
+        if (end == null || clipEnd.compareTo(end) > 0) end = clipEnd;
+      }
+    }
+    return end ?? ProjectRationalTime(BigInt.zero, 1);
   }
 
   /// What a clip is, in the words a person would use.

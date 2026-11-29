@@ -15213,6 +15213,17 @@ class _FakeProjectGateway implements ProjectGateway {
   }) async => const ProjectActionResult(succeeded: true);
 
   @override
+  Future<ProjectActionResult> insertSequenceTextClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime timelineDuration,
+    required String text,
+  }) async => const ProjectActionResult(succeeded: true);
+
+  @override
   Future<ProjectActionResult> removeSequenceClip(
     ProjectSessionHandle session,
     ProjectReadModel current, {

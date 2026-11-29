@@ -300,6 +300,32 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String path,
   });
 
+  /// Puts a TEXT clip inside a held sequence.
+  ///
+  /// The gap this closes: the window could make a sequence, add a track to it and take
+  /// a clip out, but had no way to put one IN — so every sequence made in the window
+  /// stayed empty and a compound clip drawing it was transparent. The panel showed
+  /// "no clips" and the only door was the CLI.
+  ///
+  /// Text rather than media, deliberately: a media clip needs a `MediaId` from the
+  /// library plus a source range, and the panel that would offer those is the timeline
+  /// itself. A title is what a person can type today with nothing else on screen, and
+  /// it is enough to make a sequence stop being an empty rectangle.
+  ///
+  /// `timeline.clip.insert_content` with the engine's own settings shape — spelled
+  /// through `ClipSettings`/`VisualSettings` rather than as a JSON literal, because a
+  /// literal is a second definition of the envelope and goes stale the day a field is
+  /// added.
+  Future<ProjectActionResult> insertSequenceTextClip({
+    required String sequenceId,
+    required String trackId,
+    required PlatformInt64 timelineStartNumerator,
+    required int timelineStartDenominator,
+    required PlatformInt64 timelineDurationNumerator,
+    required int timelineDurationDenominator,
+    required String text,
+  });
+
   Future<ProjectActionResult> insertTimelineClip({
     required String projectId,
     required String projectInstanceId,

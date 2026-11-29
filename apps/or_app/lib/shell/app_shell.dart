@@ -34,6 +34,7 @@ import '../project/recent_projects.dart';
 import '../project/project_gateway.dart';
 import '../project/source_path.dart';
 import '../project/timeline_clip_clipboard.dart';
+import '../screens/sequence_contents_panel.dart';
 import '../production/audio_tool_flows.dart';
 import '../production/media_import_flow.dart';
 import '../production/media_artifact_mailbox.dart';
@@ -1822,6 +1823,7 @@ class _AppShellState extends State<AppShell> {
               onReadSequenceTimeline: _readProjectSequenceTimeline,
               onAddSequenceTrack: _addSequenceTrack,
               onRemoveSequenceClip: _removeSequenceClip,
+              onInsertSequenceTitle: _insertSequenceTitle,
               onUpdateTimelineTextClip: _updateTimelineTextClip,
               onUpdateTimelineClipVisualSettings:
                   _updateTimelineClipVisualSettings,
@@ -6411,6 +6413,34 @@ class _AppShellState extends State<AppShell> {
   }
 
   /// Takes a clip out of a held sequence, answering whether it landed.
+  /// Puts a title INSIDE a sequence, through the scoped verb.
+  ///
+  /// The gap this closes: the window could make a sequence, add a track and take a clip
+  /// out, but had no way to put one in — so every sequence made here stayed empty and the
+  /// compound clip drawing it was transparent.
+  Future<bool> _insertSequenceTitle(
+    String sequenceId,
+    ProjectSequenceTitleTarget target,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.insertSequenceTextClip(
+        session,
+        current,
+        sequenceId: sequenceId,
+        trackId: target.trackId,
+        timelineStart: target.timelineStart,
+        timelineDuration: target.timelineDuration,
+        text: 'Title',
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<bool> _removeSequenceClip(String sequenceId, String clipId) async {
     final session = _activeSession;
     final current = _activeProject;

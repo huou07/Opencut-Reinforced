@@ -4637,6 +4637,23 @@ abstract interface class ProjectGateway {
   });
 
   /// Takes a clip out of a held sequence.
+  /// Puts a title INSIDE a held sequence.
+  ///
+  /// Its own method rather than a loose `runSequenceCommand` call from the window: the
+  /// panel has to build the engine's clip-settings envelope for `timeline.clip.insert_content`,
+  /// and an envelope spelled by hand in Dart is a second definition of a shape the core
+  /// owns — it goes stale the day a field is added, and it fails at the ENGINE with an
+  /// arguments error rather than at the caller.
+  Future<ProjectActionResult> insertSequenceTextClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime timelineDuration,
+    required String text,
+  });
+
   Future<ProjectActionResult> removeSequenceClip(
     ProjectSessionHandle session,
     ProjectReadModel current, {
