@@ -36,10 +36,21 @@ thousand. A sequence is bounded by what fits in one document, so the read answer
 track and every clip at once. A paged drill-in would need its own paging UI for a
 timeline a person can see in one screen.
 
-**A read, not a second editor.** The panel offers no edit. Editing inside a sequence is
-`timeline.sequences.command`, and that verb exists precisely so the inside of a sequence
-is edited by the TIMELINE's rules — ripple, snapping, undo grouping, the lot. A list in a
-side panel with a delete button would be a second editor enforcing none of them.
+**Not a second editor — and not a read-only one either.** The first draft of this panel
+was a pure read, and that left `run_sequence_command` with no caller: a door nothing walks
+through is the vacuous surface this project keeps paying for. The empty state made it
+concrete — "this sequence is empty" is a fact a person wants to act on, and the panel gave
+them nothing to act WITH.
+
+So the panel offers exactly the two edits that carry no spatial rule: adding a track, and
+taking a clip out. Both dispatch through `timeline.sequences.command`, so validation,
+capacity bounds and the undo entry are the timeline's own; a stack edited here undoes the
+same way it does there.
+
+What it still refuses is the spatial half — no move, no trim, no ripple. Those answer
+"where", and where is a question only a timeline lane can put to a person: a list of rows
+with durations has no playhead to ripple from and nothing to snap to. Offering them here
+would be a worse answer to a question the timeline already answers well.
 
 **Empty is not unknown.** "This sequence is empty" and "that sequence could not be read"
 are different answers. The first is a fact about the project; the second is a fact about
@@ -71,6 +82,21 @@ a real constructor instead of a literal.
 Substituting `shader.add` for `timeline.track.add` inside the door made the lane fail with
 the engine's own sentence: `that command cannot be run inside a sequence`. The allow-list
 is enforced where it is declared, not in a copy.
+
+## The verb the panel guessed was wrong
+
+`remove_sequence_clip` was first written against `timeline.clip.remove`, which does not
+exist — the timeline's own verb is `timeline.clip.delete`. The failure was not a wrong
+result but a misleading one: the scoped verb refused with "that command cannot be run
+inside a sequence", which reads as a policy refusal for a verb that simply is not there.
+
+The lane caught it because it asserts the CLIP IS GONE afterwards rather than asserting
+the call returned success. A lane that trusted the action's own answer would have passed.
+
+That is also the reason `add_sequence_track` exists as a bridge verb rather than the panel
+posting a `timeline.track.add` argument object: a track's id is the engine's to mint. The
+window never shows it, and two windows racing would each believe they had picked a fresh
+one.
 
 ## What this does NOT claim
 

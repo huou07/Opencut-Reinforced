@@ -121,6 +121,8 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onListProjectSequences,
     this.onCreateProjectSequence,
     this.onReadSequenceTimeline,
+    this.onAddSequenceTrack,
+    this.onRemoveSequenceClip,
     this.onUpdateTimelineTextClip,
     this.onMoveTimelineClip,
     this.onMoveTimelineClips,
@@ -332,6 +334,17 @@ class EditorShellPreviewScreen extends StatefulWidget {
   /// that opened its own session would be a second place that knows how a read is run.
   final Future<ProjectSequenceTimeline?> Function(String sequenceId)?
   onReadSequenceTimeline;
+
+  /// Adds a track inside a held sequence, answering whether it landed.
+  final Future<bool> Function(
+    String sequenceId,
+    ProjectTimelineTrackKind kind,
+  )?
+  onAddSequenceTrack;
+
+  /// Takes a clip out of a held sequence, answering whether it landed.
+  final Future<bool> Function(String sequenceId, String clipId)?
+  onRemoveSequenceClip;
   final Future<void> Function(
     ProjectReadModel,
     ProjectTimelineTrack,
@@ -1540,6 +1553,42 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     );
   }
 
+  /// Adds a track INSIDE the open sequence, through the scoped verb.
+  ///
+  /// The same door the CLI walks: `timeline.sequences.command` carrying one ordinary
+  /// timeline verb, so the sequence's timeline is edited by the timeline's own rules
+  /// rather than by a second set written for the panel.
+  Future<void> _addTrackInsideOpenSequence(
+    ProjectTimelineTrackKind kind,
+  ) async {
+    final open = _openSequence;
+    if (open == null || widget.onAddSequenceTrack == null) return;
+    final added = await widget.onAddSequenceTrack!(open.sequenceId, kind);
+    if (!mounted) return;
+    if (!added) {
+      _showTimelineEditError(
+        'That track could not be added to the sequence.',
+      );
+      return;
+    }
+    await _reloadOpenSequence();
+  }
+
+  /// Takes a clip out of the open sequence, through the scoped verb.
+  Future<void> _removeClipInsideOpenSequence(ProjectTimelineClip clip) async {
+    final open = _openSequence;
+    if (open == null || widget.onRemoveSequenceClip == null) return;
+    final removed = await widget.onRemoveSequenceClip!(open.sequenceId, clip.clipId);
+    if (!mounted) return;
+    if (!removed) {
+      _showTimelineEditError(
+        'That clip could not be taken out of the sequence.',
+      );
+      return;
+    }
+    await _reloadOpenSequence();
+  }
+
   void _closeSequenceContents() {
     setState(() {
       _openSequence = null;
@@ -1807,6 +1856,12 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   onCloseSequence: _openSequence == null
                       ? null
                       : _closeSequenceContents,
+                  onAddSequenceTrack: _openSequence == null
+                      ? null
+                      : _addTrackInsideOpenSequence,
+                  onRemoveSequenceClip: _openSequence == null
+                      ? null
+                      : _removeClipInsideOpenSequence,
                   masterGainMillidecibels: _masterGain,
                   masterCeilingMillidecibels: _masterCeiling,
                   loudnessCorrection: _loudnessCorrection,
@@ -2244,6 +2299,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 error: _openSequenceError,
                 onRefresh: _reloadOpenSequence,
                 onClose: _closeSequenceContents,
+                onAddTrack: _addTrackInsideOpenSequence,
+                onRemoveClip: _removeClipInsideOpenSequence,
               ),
             );
           }
@@ -2781,6 +2838,8 @@ class _EditorToolPanel extends StatelessWidget {
     this.sequenceError,
     this.onReloadSequence,
     this.onCloseSequence,
+    this.onAddSequenceTrack,
+    this.onRemoveSequenceClip,
     this.onResetMeterHolds,
     this.compositions = const [],
     this.onReloadCompositions,
@@ -2810,6 +2869,8 @@ class _EditorToolPanel extends StatelessWidget {
   final String? sequenceError;
   final VoidCallback? onReloadSequence;
   final VoidCallback? onCloseSequence;
+  final ValueChanged<ProjectTimelineTrackKind>? onAddSequenceTrack;
+  final ValueChanged<ProjectTimelineClip>? onRemoveSequenceClip;
 
   /// Reads the files one render read, when a row is expanded.
   ///
@@ -2997,6 +3058,8 @@ class _EditorToolPanel extends StatelessWidget {
         error: sequenceError,
         onRefresh: onReloadSequence,
         onClose: onCloseSequence,
+        onAddTrack: onAddSequenceTrack,
+        onRemoveClip: onRemoveSequenceClip,
       );
     }
     if (selectedTool == 'Text') {

@@ -1820,6 +1820,8 @@ class _AppShellState extends State<AppShell> {
               onListProjectSequences: _listProjectSequences,
               onCreateProjectSequence: _createProjectSequence,
               onReadSequenceTimeline: _readProjectSequenceTimeline,
+              onAddSequenceTrack: _addSequenceTrack,
+              onRemoveSequenceClip: _removeSequenceClip,
               onUpdateTimelineTextClip: _updateTimelineTextClip,
               onUpdateTimelineClipVisualSettings:
                   _updateTimelineClipVisualSettings,
@@ -6384,6 +6386,45 @@ class _AppShellState extends State<AppShell> {
       return await widget.projectGateway.sequenceTimeline(session, sequenceId);
     } catch (_) {
       return null;
+    }
+  }
+
+  /// Adds a track inside a held sequence, answering whether it landed.
+  Future<bool> _addSequenceTrack(
+    String sequenceId,
+    ProjectTimelineTrackKind kind,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.addSequenceTrack(
+        session,
+        current,
+        sequenceId: sequenceId,
+        kind: kind,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Takes a clip out of a held sequence, answering whether it landed.
+  Future<bool> _removeSequenceClip(String sequenceId, String clipId) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.removeSequenceClip(
+        session,
+        current,
+        sequenceId: sequenceId,
+        clipId: clipId,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
     }
   }
 

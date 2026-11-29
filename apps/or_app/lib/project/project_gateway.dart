@@ -4593,6 +4593,22 @@ abstract interface class ProjectGateway {
     String sequenceId,
   );
 
+  /// Adds a track inside a held sequence.
+  Future<ProjectActionResult> addSequenceTrack(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required ProjectTimelineTrackKind kind,
+  });
+
+  /// Takes a clip out of a held sequence.
+  Future<ProjectActionResult> removeSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+  });
+
   /// Runs one ordinary timeline command inside a held sequence.
   ///
   /// The command is named and its arguments are JSON, rather than one method per inner

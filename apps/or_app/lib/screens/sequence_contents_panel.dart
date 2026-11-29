@@ -13,10 +13,16 @@ import 'package:or_app/screens/editor_panel_header.dart';
 /// guess and a wrong one is invisible until the frame is drawn. The engine has always
 /// held the answer; this is the answer where the person is looking.
 ///
-/// It is a READ, not an editor. Editing the inside of a sequence is
-/// `timeline.sequences.command`, which the timeline itself must drive — a list in a side
-/// panel that offered "delete this clip" would be a second editor with none of the rules
-/// (ripple, snapping, undo grouping) the timeline exists to enforce.
+/// It is not a SECOND editor. The two edits it offers — adding a track and taking a clip
+/// out — are dispatched through `timeline.sequences.command`, so the validation, the
+/// capacity bounds and the undo entry are the timeline's own and a stack edited here
+/// undoes the same way it does there.
+///
+/// What it deliberately does NOT offer is the spatial half: no move, no trim, no ripple.
+/// Those are answers to "where", and where is a question only a timeline lane can put to
+/// a person — a list of rows with durations has no playhead to ripple from and nothing to
+/// snap to, so offering them here would be offering a worse answer to a question the
+/// timeline already answers well.
 class SequenceContentsPanel extends StatelessWidget {
   const SequenceContentsPanel({
     super.key,
@@ -25,6 +31,9 @@ class SequenceContentsPanel extends StatelessWidget {
     this.error,
     this.onRefresh,
     this.onClose,
+    this.onAddTrack,
+    this.onRemoveClip,
+    this.busy = false,
   });
 
   /// The sequence's own timeline, whole.
@@ -43,6 +52,22 @@ class SequenceContentsPanel extends StatelessWidget {
 
   /// Leaves the sequence and returns to the root timeline.
   final VoidCallback? onClose;
+
+  /// Adds a track inside this sequence.
+  ///
+  /// The empty state needs ONE thing and had nothing: a sequence with no tracks draws
+  /// transparent, and a panel that only said so left the person with a fact and no way
+  /// past it. Absent rather than inert without a session.
+  final ValueChanged<ProjectTimelineTrackKind>? onAddTrack;
+
+  /// Takes a clip out of this sequence.
+  ///
+  /// Not a clip-list copy of the timeline's own rules: it names a clip and the engine
+  /// removes it through `timeline.clip.remove`, so the undo entry, the validation and
+  /// the capacity checks are the timeline's.
+  final ValueChanged<ProjectTimelineClip>? onRemoveClip;
+
+  final bool busy;
 
   Widget _body(BuildContext context) {
     final read = sequence;
@@ -69,13 +94,41 @@ class SequenceContentsPanel extends StatelessWidget {
     if (read.tracks.isEmpty) {
       // An empty sequence is a fact worth stating rather than a blank panel: a person
       // who placed a compound clip of nothing should learn that here, not from a frame
-      // that draws transparent.
+      // that draws transparent. The way PAST the fact is offered beside it, because a
+      // panel that states a problem and stops is a panel that wasted the trip.
       return Padding(
         padding: const EdgeInsets.all(OrSpacing.x4),
-        child: Text(
-          'This sequence is empty. A clip that draws it will be transparent.',
+        child: Column(
           key: const ValueKey('sequence-contents-empty'),
-          style: TextStyle(color: OrColors.text, fontSize: OrType.metadataCompactSize),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'This sequence is empty. A clip that draws it will be transparent.',
+              style: TextStyle(
+                color: OrColors.text,
+                fontSize: OrType.metadataCompactSize,
+              ),
+            ),
+            if (onAddTrack != null) ...[
+              const SizedBox(height: OrSpacing.x3),
+              Wrap(
+                spacing: OrSpacing.x2,
+                runSpacing: OrSpacing.x2,
+                children: [
+                  for (final kind in const [
+                    ProjectTimelineTrackKind.video,
+                    ProjectTimelineTrackKind.audio,
+                    ProjectTimelineTrackKind.text,
+                  ])
+                    OutlinedButton(
+                      key: ValueKey('sequence-add-${kind.name}-track'),
+                      onPressed: busy ? null : () => onAddTrack!(kind),
+                      child: Text('Add a ${_kindLabel(kind).toLowerCase()} track'),
+                    ),
+                ],
+              ),
+            ],
+          ],
         ),
       );
     }
@@ -154,8 +207,21 @@ class SequenceContentsPanel extends StatelessWidget {
                 ),
                 Text(
                   _durationLabel(clip.timelineDuration),
-                  style: TextStyle(color: OrColors.textMuted, fontSize: OrType.metadataCompactSize),
+                  style: TextStyle(
+                    color: OrColors.textMuted,
+                    fontSize: OrType.metadataCompactSize,
+                  ),
                 ),
+                if (onRemoveClip != null)
+                  IconButton(
+                    key: ValueKey('sequence-remove-${track.trackId}-${clip.clipId}'),
+                    tooltip: 'Take this clip out of the sequence',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                    onPressed: busy ? null : () => onRemoveClip!(clip),
+                    icon: const Icon(Icons.remove_circle_outline, size: 14),
+                  ),
               ],
             ),
           ),

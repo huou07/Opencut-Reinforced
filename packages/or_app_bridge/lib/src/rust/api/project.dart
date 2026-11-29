@@ -50,6 +50,17 @@ Future<ExportCapabilityView> exportCapabilities() =>
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ProjectHostHandle>>
 abstract class ProjectHostHandle implements RustOpaqueInterface {
+  /// Adds a track INSIDE a held sequence.
+  ///
+  /// Its own verb rather than a caller-supplied `timeline.track.add` argument object,
+  /// because the track's ID is the ENGINE's to mint: a window that made one would need
+  /// a UUID generator for a number it never shows anybody, and two windows racing would
+  /// each believe they had picked a fresh one.
+  Future<ProjectActionResult> addSequenceTrack({
+    required String sequenceId,
+    required TimelineTrackKindView kind,
+  });
+
   /// Adds a shader to the project's library.
   ///
   /// Its own verb rather than a field on a clip's settings: a shader is the project's,
@@ -592,6 +603,12 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String projectInstanceId,
     required BigInt expectedRevision,
     required String mediaId,
+  });
+
+  /// Takes a clip out of a held sequence.
+  Future<ProjectActionResult> removeSequenceClip({
+    required String sequenceId,
+    required String clipId,
   });
 
   /// Removes a shader from the project's library.

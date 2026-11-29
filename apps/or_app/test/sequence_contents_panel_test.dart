@@ -179,4 +179,56 @@ void main() {
     // make them the same shape on screen.
     expect(find.text('Sequence sequence-2'), findsOneWidget);
   });
+
+  testWidgets('an empty sequence offers the way past it', (tester) async {
+    final asked = <ProjectTimelineTrackKind>[];
+    await _pump(
+      tester,
+      SequenceContentsPanel(
+        sequence: _read(name: 'Shot', tracks: const []),
+        onAddTrack: asked.add,
+      ),
+    );
+    // A panel that states "this sequence is empty" and stops leaves the person with a
+    // fact and no way past it. The buttons are the way past it.
+    expect(find.byKey(const ValueKey('sequence-add-video-track')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('sequence-add-audio-track')));
+    await tester.pumpAndSettle();
+    expect(asked, [ProjectTimelineTrackKind.audio]);
+  });
+
+  testWidgets('a clip can be taken out of the sequence', (tester) async {
+    final removed = <String>[];
+    await _pump(
+      tester,
+      SequenceContentsPanel(
+        sequence: _read(
+          name: 'Shot',
+          tracks: [
+            _track(
+              kind: ProjectTimelineTrackKind.video,
+              clips: [_clip(clipId: 'clip-9', mediaName: 'b-roll.mov')],
+            ),
+          ],
+        ),
+        onRemoveClip: (clip) => removed.add(clip.clipId),
+      ),
+    );
+    expect(find.text('b-roll.mov'), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey('sequence-remove-track-1-clip-9')),
+    );
+    await tester.pumpAndSettle();
+    expect(removed, ['clip-9']);
+  });
+
+  testWidgets('with no session the edits are absent, not inert', (tester) async {
+    await _pump(
+      tester,
+      SequenceContentsPanel(sequence: _read(name: 'Shot', tracks: const [])),
+    );
+    // A button that cannot act teaches people not to trust the ones beside it.
+    expect(find.byKey(const ValueKey('sequence-add-video-track')), findsNothing);
+    expect(find.byType(OutlinedButton), findsNothing);
+  });
 }

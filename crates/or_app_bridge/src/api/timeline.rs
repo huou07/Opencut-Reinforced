@@ -1798,6 +1798,59 @@ impl ProjectHostHandle {
         self.dispatch_command(envelope)
     }
 
+    /// Adds a track INSIDE a held sequence.
+    ///
+    /// Its own verb rather than a caller-supplied `timeline.track.add` argument object,
+    /// because the track's ID is the ENGINE's to mint: a window that made one would need
+    /// a UUID generator for a number it never shows anybody, and two windows racing would
+    /// each believe they had picked a fresh one.
+    pub fn add_sequence_track(
+        &self,
+        sequence_id: String,
+        kind: crate::api::views::TimelineTrackKindView,
+    ) -> ProjectActionResult {
+        // The wire name is serde's own: `TrackKind` is `#[serde(rename_all = "lowercase")]`,
+        // so a hand-written table here would be a second spelling of four words that
+        // already have one.
+        let kind = match kind {
+            crate::api::views::TimelineTrackKindView::Video => or_core::TrackKind::Video,
+            crate::api::views::TimelineTrackKindView::Audio => or_core::TrackKind::Audio,
+            crate::api::views::TimelineTrackKindView::Text => or_core::TrackKind::Text,
+            crate::api::views::TimelineTrackKindView::Caption => or_core::TrackKind::Caption,
+        };
+        let kind_name = serde_json::to_value(kind)
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .unwrap_or_else(|| "video".to_owned());
+        self.run_sequence_command(
+            sequence_id,
+            "timeline.track.add".to_owned(),
+            serde_json::json!({
+                "track_id": or_core::TrackId::generate(),
+                "kind": kind_name,
+            })
+            .to_string(),
+        )
+    }
+
+    /// Takes a clip out of a held sequence.
+    ///
+    /// `timeline.clip.delete`, which is the timeline's own delete — the name matters,
+    /// because there is no `remove` verb and a window that guessed one would get the
+    /// scoped verb's refusal ("that command cannot be run inside a sequence") for a
+    /// verb that merely does not exist.
+    pub fn remove_sequence_clip(
+        &self,
+        sequence_id: String,
+        clip_id: String,
+    ) -> ProjectActionResult {
+        self.run_sequence_command(
+            sequence_id,
+            "timeline.clip.delete".to_owned(),
+            serde_json::json!({ "clip_id": clip_id }).to_string(),
+        )
+    }
+
     /// Runs one ordinary timeline command INSIDE a held sequence.
     ///
     /// The scoped verb exists so the inside of a sequence is edited by the timeline's
@@ -1992,7 +2045,11 @@ mod sequence_timeline_read_tests {
             })
             .to_string(),
         );
-        assert!(added.succeeded, "the inner track was added: {:?}", added.message);
+        assert!(
+            added.succeeded,
+            "the inner track was added: {:?}",
+            added.message
+        );
         let read = handle.sequence_timeline(id.clone()).expect("the read");
         assert_eq!(read.tracks.len(), 1);
         assert!(matches!(
@@ -2013,5 +2070,93 @@ mod sequence_timeline_read_tests {
             missing.code.contains("SEQUENCE") || missing.message.contains("sequence"),
             "the refusal names what is missing: {missing:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod sequence_edit_verb_tests {
+    use super::ProjectHostHandle;
+    use crate::api::project::tests::{TestHostDirectory, handle_without_artifact_service};
+    use crate::api::views::TimelineTrackKindView;
+
+    /// Adding a track inside a sequence goes through the SCOPED verb, so the sequence's
+    /// timeline is edited by the timeline's own rules.
+    ///
+    /// The defect this lane exists for: `run_sequence_command` had no caller for a whole
+    /// increment — a door nothing walked through. The panel now walks it, and this lane
+    /// proves the door reaches the engine rather than that a button was drawn.
+    #[test]
+    fn a_track_added_inside_a_sequence_lands_in_the_sequence_and_not_the_root() {
+        let directory = TestHostDirectory::new();
+        let handle: ProjectHostHandle = handle_without_artifact_service(&directory);
+        handle.create_timeline_sequence("Shot".to_owned(), 24, 1, 1920, 1080);
+        let id = handle.project_sequences().expect("the list").items[0]
+            .id
+            .clone();
+
+        let added = handle.add_sequence_track(id.clone(), TimelineTrackKindView::Video);
+        assert!(
+            added.succeeded,
+            "the inner track was added: {:?}",
+            added.message
+        );
+
+        let read = handle.sequence_timeline(id).expect("the read");
+        assert_eq!(read.tracks.len(), 1, "the sequence holds the track");
+        // And the ROOT timeline is untouched. Without this half the lane would pass if
+        // the verb had quietly edited the wrong timeline — which is exactly the failure
+        // the scoped verb's swap exists to prevent.
+        let root = handle.list_timeline_tracks().expect("the root");
+        assert!(root.items.is_empty(), "the root timeline gained a track");
+    }
+
+    /// A clip taken out of a sequence is gone from the sequence and nowhere else.
+    #[test]
+    fn a_clip_removed_from_a_sequence_leaves_only_that_clip() {
+        let directory = TestHostDirectory::new();
+        let handle: ProjectHostHandle = handle_without_artifact_service(&directory);
+        handle.create_timeline_sequence("Shot".to_owned(), 24, 1, 1920, 1080);
+        let id = handle.project_sequences().expect("the list").items[0]
+            .id
+            .clone();
+        handle.add_sequence_track(id.clone(), TimelineTrackKindView::Text);
+        let with_track = handle.sequence_timeline(id.clone()).expect("the read");
+        let track_id = with_track.tracks[0].track_id.clone();
+
+        let inserted = handle.run_sequence_command(
+            id.clone(),
+            "timeline.clip.insert_content".to_owned(),
+            serde_json::json!({
+                "clip_id": or_core::ClipId::generate(),
+                "track_id": track_id,
+                "timeline_start": { "numerator": 0, "denominator": 1 },
+                "timeline_duration": { "numerator": 4, "denominator": 1 },
+                "content": {
+                    "type": "text",
+                    "text": "A line",
+                    "formatting": or_core::TextFormatting::DEFAULT,
+                },
+                "settings": { "kind": "visual", "value": or_core::VisualSettings::default() },
+            })
+            .to_string(),
+        );
+        assert!(
+            inserted.succeeded,
+            "the title landed: {:?}",
+            inserted.message
+        );
+        let with_clip = handle.sequence_timeline(id.clone()).expect("the read");
+        let clip_id = with_clip.tracks[0].clips[0].clip_id.clone();
+        assert!(!clip_id.is_empty());
+
+        let removed = handle.remove_sequence_clip(id.clone(), clip_id.clone());
+        assert!(
+            removed.succeeded,
+            "the clip was removed: {:?}",
+            removed.message
+        );
+        let after = handle.sequence_timeline(id).expect("the read");
+        assert_eq!(after.tracks.len(), 1, "the track stayed");
+        assert!(after.tracks[0].clips.is_empty(), "the clip is gone");
     }
 }
