@@ -124,11 +124,18 @@ a product improvement with recorded evidence, not a library addition:
     suite at the same commit, and the bounded Linux preflight all pass.
 18. **The local acceptance gate states its own environment (owner request,
     2026-11-05).** `bash scripts/acceptance.sh` now passes every lane it can
-    select on this host (`PROJECT_ACCEPTANCE=PASS with 7 UNVERIFIED lane(s)` as of 2026-11-29; it was 8 that morning, and the performance-budget lane moved from UNVERIFIED to PASS when its motion-scene row was given a budget measured on the host that runs it):
+    select on this host (`PROJECT_ACCEPTANCE=PASS with 8 UNVERIFIED lane(s)` as of 2026-11-29):
     the Linux-only preflight is UNVERIFIED off Linux instead of a traceback, the
     two media lanes that synthesise fixtures with `-f lavfi` are UNVERIFIED with
     that reason when the packaged build omits the device, and `command.create`
-    carries a measured Darwin baseline beside the Debian ceiling. The media crate
+    carries a measured Darwin baseline beside the Debian ceiling. One lane MOVES:
+    the performance budget reports `UNVERIFIED — the prebuilt release
+    motion_scene_profile binary is N min older than the newest source` whenever
+    that binary has not been rebuilt since the last Rust edit, which is the gate
+    refusing to measure a tree that no longer exists. Its own `settle` line names
+    the rebuild, and after it the row measures (78.4 ms against a 157 ms Linux
+    budget on 2026-11-29). So the count is 8 with a stale binary and 7 with a fresh
+    one, and neither number is a claim about the other lanes. The media crate
     tests and the export writer run against the pinned FFmpeg 8 through the
     `$HOME/.local/ffmpeg8` shims recorded in
     [local-macos.md](../operations/local-macos.md).
