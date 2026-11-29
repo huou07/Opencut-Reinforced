@@ -436,3 +436,46 @@ fn a_sequence_cannot_be_told_to_set_an_output_stage() {
         "the refusal must say it is not a sequence edit, not that the arguments were wrong"
     );
 }
+
+/// A sequence's own shutter survives an edit inside it and is written to the file.
+///
+/// The renderer integrates the window a NESTED programme states, so this value is honoured —
+/// which is exactly why it must be settable there. The verb was missing from
+/// `SEQUENCE_EDIT_COMMANDS` while the renderer already read the value, so a shot could be
+/// authored at a 180-degree shutter on the root and never inside a sequence.
+#[test]
+fn a_sequence_can_state_its_own_shutter() {
+    let mut session = session_with_state("sequence-shutter", 0);
+    create_sequence(&mut session, SEQUENCE_A, "Shot").expect("the sequence is created");
+    let open = ShutterInterval::new(5_000).expect("a 180-degree shutter");
+    run_in_sequence(
+        &mut session,
+        SEQUENCE_A,
+        json!({
+            "command_id": "timeline.sequence.set_shutter",
+            "arguments": { "fraction_basis_points": open.fraction_basis_points() },
+        }),
+    )
+    .expect("a sequence may state its shutter");
+    let held = session
+        .project()
+        .sequence(SequenceId::from_str(SEQUENCE_A).expect("an id"))
+        .expect("the sequence is held");
+    assert_eq!(
+        held.timeline().shutter(),
+        open,
+        "the sequence's own window is what the nested programme will integrate"
+    );
+    // And it survives the file, which is the half a person would otherwise lose on reopen.
+    let encoded = encode_project(session.project()).expect("the project encodes");
+    let decoded = decode_project(&encoded).expect("the project decodes");
+    assert_eq!(
+        decoded
+            .sequence(SequenceId::from_str(SEQUENCE_A).expect("an id"))
+            .expect("the sequence survives")
+            .timeline()
+            .shutter(),
+        open,
+        "a shutter nobody can save is a shutter nobody can use"
+    );
+}

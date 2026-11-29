@@ -4994,7 +4994,13 @@ mod desktop {
             frame_rate: view.sequence_frame_rate,
             content_end: layout.content_end,
             canvas: view.sequence_canvas,
-            shutter: or_core::ShutterInterval::default(),
+            // The SEQUENCE's shutter, not the closed default.
+            //
+            // `render_with_background` integrates `program.shutter` for whatever programme it
+            // is given, so a nested programme's shutter really is read: taking the default here
+            // drew a shot authored at 180° with no motion blur at all, and the shot looked fine
+            // on its own and wrong inside a sequence.
+            shutter: view.shutter,
             video_clips: layout.video_clips,
             text_clips: layout.text_clips,
             audio_clips: layout.audio_clips,

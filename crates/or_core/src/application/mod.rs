@@ -849,6 +849,7 @@ impl ProjectSession {
                 name: sequence.name().to_owned(),
                 sequence_frame_rate: sequence.timeline().sequence_frame_rate(),
                 sequence_canvas: sequence.timeline().sequence_canvas(),
+                shutter: sequence.timeline().shutter(),
                 tracks: sequence
                     .timeline()
                     .tracks()

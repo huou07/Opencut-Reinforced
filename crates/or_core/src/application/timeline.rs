@@ -15,7 +15,7 @@ use super::*;
 /// of its own). The list is deliberately the timeline's own verbs rather than a new
 /// set, so a verb added for the root is one line away from working inside a sequence
 /// and its rules are never duplicated.
-const SEQUENCE_EDIT_COMMANDS: [&str; 24] = [
+const SEQUENCE_EDIT_COMMANDS: [&str; 25] = [
     TIMELINE_TRACK_ADD_ID,
     TIMELINE_TRACK_REMOVE_ID,
     TIMELINE_TRACK_SET_STATE_ID,
@@ -40,6 +40,11 @@ const SEQUENCE_EDIT_COMMANDS: [&str; 24] = [
     TIMELINE_MARKER_RENAME_ID,
     TIMELINE_MARKER_DELETE_ID,
     TIMELINE_SEQUENCE_SETTINGS_ID,
+    // A sequence's shutter is read by the renderer: `render_with_background` integrates the
+    // window the nested programme states, so a shot authored at 180 degrees really is drawn
+    // with motion blur. Leaving the verb out made that value settable only on the ROOT, which
+    // is the empty half of a feature the renderer already honours.
+    TIMELINE_SEQUENCE_SET_SHUTTER_ID,
 ];
 
 /// Whether any clip on `track` is a compound clip naming `sequence_id`.

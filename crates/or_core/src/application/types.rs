@@ -2774,6 +2774,14 @@ pub struct SequenceTimelineView {
     pub name: String,
     pub sequence_frame_rate: Option<RationalRate>,
     pub sequence_canvas: Option<SequenceCanvas>,
+    /// How long each of the sequence's frames integrates for.
+    ///
+    /// Carried because a nested programme's shutter IS read — `render_with_background`
+    /// integrates the window the programme states — so a sequence authored with a 180° shutter
+    /// was drawn with none. The root answers its shutter through `timeline.sequence.settings`;
+    /// a sequence arrives in ONE answer and has no second query, so the value travels here.
+    #[serde(default)]
+    pub shutter: crate::ShutterInterval,
     pub tracks: Vec<SequenceTrackView>,
 }
 
