@@ -160,6 +160,19 @@ beside it. Neither adds a renderer or a runtime to the core.
   proves the round trip in the real app — import, `From Lottie`, the origin
   dialog with the animation and the command, insert into the timeline, and the
   origin still there afterwards.
+- **HTML** — catalog id `html`, MIT (`puppeteer`). `scripts/html-render` loads a
+  page in a browser and captures `frame-0000.png` …, which FFmpeg stitches into one
+  clip, and `scripts/html-render/or-title.html` is the fixture: a title card that
+  animates in CSS *and* through `window.frame(index)`, so a capture that ignores the
+  frame index produces ninety identical images and is visibly wrong. A page may define
+  `window.frame(index)` to drive its own animation; a page that defines nothing is
+  captured as a still, which is what a static page is rather than an error. The page
+  is loaded from its own folder so a relative stylesheet, script or image resolves the
+  way it does when a person opens the file, and a page that reports a script error is
+  reported non-clean with its frames kept, because a page that fails to parse still
+  loads and would otherwise be a silent success. This is the HTML/CSS/JS adapter the
+  code-to-video row names — and it is still a sidecar, because a browser is a
+  JavaScript runtime *and* a second renderer.
 - **glTF** — catalog id `gltf`, MIT (`three.js`). `scripts/gltf-render` renders
   a `.gltf` or `.glb` to a PNG sequence in a browser, `or tools run ffmpeg`
   turns the frames into a clip, and `scripts/make_gltf_fixture.sh` records both

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>OR title card</title>
+    <style>
+      /* A fixture that only exercises the STILL path would prove the browser opens
+         a file and nothing else. This one animates in CSS and in JS at once, so a
+         capture that ignores `window.frame` produces 90 identical frames and is
+         visibly wrong. */
+      html, body { margin: 0; height: 100%; background: #101014; overflow: hidden; }
+      .stage {
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font: 700 96px/1 "Inter", system-ui, sans-serif;
+        color: #f5f5f7;
+        letter-spacing: -2px;
+      }
+      .dot {
+        width: 28px; height: 28px; margin-right: 28px;
+        border-radius: 50%;
+        background: #ff4f2e;
+        animation: pulse 2s ease-in-out infinite;
+      }
+      @keyframes pulse {
+        0%, 100% { transform: scale(1); opacity: 1; }
+        50% { transform: scale(0.55); opacity: 0.55; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="stage"><span class="dot"></span><span id="label">Opencut</span></div>
+    <script>
+      // Driven by the renderer: the label rises and fades over the run, so a frame
+      // index that never reaches the page leaves every frame at index 0.
+      const label = document.getElementById('label');
+      window.frame = (index) => {
+        const progress = Math.min(index / 45, 1);
+        label.style.transform = `translateY(${(1 - progress) * 24}px)`;
+        label.style.opacity = String(0.25 + progress * 0.75);
+        return true;
+      };
+    </script>
+  </body>
+</html>

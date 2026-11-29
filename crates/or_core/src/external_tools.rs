@@ -201,6 +201,12 @@ pub const LOTTIE_RENDER_SCRIPT: &str = include_str!("../../../scripts/lottie-ren
 /// it is given, which is why its job names a folder and stitches.
 pub const GLTF_RENDER_SCRIPT: &str = include_str!("../../../scripts/gltf-render/render.js");
 
+/// The HTML renderer, embedded for the same reason: the app and the fixture scripts
+/// run one implementation. It is the HTML/CSS/JS adapter the code-to-video row names —
+/// a sidecar, because a browser is a JavaScript runtime AND a second renderer, and
+/// this project refuses both inside the product.
+pub const HTML_RENDER_SCRIPT: &str = include_str!("../../../scripts/html-render/render.js");
+
 /// A job a person can start from the panel and stop again.
 ///
 /// The catalog states the program and every fixed argument; the caller appends
@@ -622,6 +628,96 @@ pub const TOOLS: &[ToolDescriptor] = &[
             OutputKind::Video,
             OutputKind::ImageSequence,
         ],
+        project_scoped: true,
+        removable: true,
+        platforms: ALL,
+        remove_hint: "Delete the renderer folder; it is installed per project and OR stores nothing else.",
+        update_hint: "Run npm update inside the renderer folder.",
+    },
+    ToolDescriptor {
+        id: "html",
+        name: "HTML renderer",
+        category: ToolCategory::Animation,
+        summary: "Draw an HTML page — its CSS, its canvas and its own JavaScript — with a browser and save it as a video or an image sequence.",
+        benefit: "A title card, a lower third or a whole animated scene written as a web page becomes a clip, and the page stays the source: OR runs no JavaScript and carries no browser, and the file that produced the render is recorded beside it.",
+        license: "MIT (puppeteer)",
+        license_note: Some(
+            "Runs the page in a browser OR starts; OR bundles neither Chromium nor a JavaScript runtime of its own.",
+        ),
+        homepage: "https://pptr.dev",
+        install_page: "https://pptr.dev/guides/getting-started",
+        install_commands: &[
+            InstallCommand {
+                platform: Platform::MacOs,
+                command: "npm install puppeteer@13.7.0",
+                note: "Per project, not per machine; Downloads a Chromium build the renderer drives.",
+            },
+            InstallCommand {
+                platform: Platform::Windows,
+                command: "npm install puppeteer@13.7.0",
+                note: "Per project, not per machine; downloads a Chromium build the renderer drives.",
+            },
+            InstallCommand {
+                platform: Platform::Linux,
+                command: "npm install puppeteer@13.7.0",
+                note: "Per project, not per machine; downloads a Chromium build the renderer drives.",
+            },
+        ],
+        size_hint: "about 300 MB with the browser download",
+        runtime: "Node.js and a Chromium browser",
+        gui_program: None,
+        probe: CommandSpec::new("npx", &["--no-install", "puppeteer", "--version"]),
+        // Puppeteer has no command line of its own, so there is nothing OR may launch
+        // directly: every render goes through the script the project owns.
+        run: None,
+        package: Some("puppeteer"),
+        // Frames rather than a file, stitched by FFmpeg, for the reason the glTF job
+        // documents: the renderer really does write `frame-0000.png` …, which is what
+        // an image sequence output claims, and the stitch gives the panel one file to
+        // name. 90 frames at 30 fps is three seconds, the same length every companion
+        // job takes.
+        job: Some(ToolJob {
+            program: "node",
+            args: &["{script}", "{input}", "{frames}", "90", "1280", "720"],
+            label: "Render an HTML page to a WebM clip",
+            extension: "webm",
+            seconds_hint: 40,
+            input: Some(JobInput {
+                label: "HTML page",
+                extensions: &["html", "htm"],
+            }),
+            script: Some(ToolScript {
+                file: "render.js",
+                contents: HTML_RENDER_SCRIPT,
+            }),
+            output: JobOutput::Folder,
+            // VP9 for the same reason the glTF stitch chose it: the whitelisted FFmpeg
+            // build carries libvpx-vp9, the image2 demuxer and the webm muxer on every
+            // host, while x264 is the platforms' hardware encoders.
+            stitch: Some(CommandSpec::new(
+                "ffmpeg",
+                &[
+                    "-y",
+                    "-hide_banner",
+                    "-framerate",
+                    "30",
+                    "-i",
+                    "{frames}/frame-%04d.png",
+                    "-c:v",
+                    "libvpx-vp9",
+                    "-crf",
+                    "32",
+                    "-b:v",
+                    "0",
+                    "-row-mt",
+                    "1",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "{output}",
+                ],
+            )),
+        }),
+        outputs: &[OutputKind::Video, OutputKind::ImageSequence],
         project_scoped: true,
         removable: true,
         platforms: ALL,
@@ -1154,6 +1250,61 @@ mod tests {
     }
 
     #[test]
+    /// The HTML adapter is a SIDECAR, and the lane says so in the catalog's own terms.
+    ///
+    /// It is the adapter the code-to-video row names, and the reason it is a companion
+    /// rather than a renderer is the same one the Lottie and glTF entries carry: a
+    /// browser is a JavaScript runtime and a second renderer beside wgpu, and both are
+    /// outside what this project's review allows inside the product.
+    #[test]
+    fn the_html_adapter_is_a_sidecar_that_writes_frames_and_stitches_them() {
+        let descriptor = tool("html").expect("the catalog names the html renderer");
+        assert_eq!(descriptor.name, "HTML renderer");
+        assert_eq!(descriptor.category, ToolCategory::Animation);
+        assert!(
+            descriptor.project_scoped,
+            "a browser is installed per project, never per machine"
+        );
+        assert_eq!(
+            descriptor.package,
+            Some("puppeteer"),
+            "the folder install is a fact on disk, probed through its own manifest"
+        );
+        // `run` is None on purpose: puppeteer has no command line of its own, so every
+        // render goes through the script the project owns. A `run` here would give the
+        // panel a command that draws nothing.
+        assert!(
+            descriptor.run.is_none(),
+            "there is nothing to launch directly, only a job to start"
+        );
+        let job = descriptor.job.expect("the html renderer has a job");
+        assert_eq!(job.program, "node");
+        assert_eq!(job.extension, "webm");
+        assert_eq!(
+            job.input.expect("a job takes one file").extensions,
+            &["html", "htm"],
+            "the dialog offers the two extensions a browser opens"
+        );
+        assert!(
+            job.script.is_some(),
+            "the job runs the project's own script rather than whatever `node` finds"
+        );
+        assert_eq!(
+            job.output,
+            JobOutput::Folder,
+            "the renderer writes frame-NNNN.png, which is what it claims"
+        );
+        assert!(
+            job.stitch.is_some(),
+            "frames are stitched into the one file the panel names"
+        );
+        // A flat render is deliberately NOT structured: the PAGE is the source, kept
+        // beside the output, and the clip is ordinary media.
+        assert!(descriptor.outputs.contains(&OutputKind::Video));
+        assert!(!OutputKind::Video.is_structured());
+        assert!(!descriptor.outputs.contains(&OutputKind::ProjectManifest));
+    }
+
     fn structured_outputs_are_editable_and_video_is_not() {
         assert!(OutputKind::Svg.is_structured());
         assert!(OutputKind::Gltf.is_structured());

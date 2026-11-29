@@ -146,7 +146,20 @@ broken install should say why instead of opening a window that dies.
   output.
 - **AC10** A foreign JSON document is not accepted as a provenance record.
 
+- **R14** An adapter for a rendering ENGINE MUST be a companion tool, never a
+  renderer inside the product, and MUST follow the shape the Lottie and glTF entries
+  already have: a catalog entry that states the licence and the runtime, a probe that
+  answers "is it installed here", a job whose program is a launcher the entry names, a
+  script the project owns, an output that is frames rather than a file, and a stitch
+  the build's own whitelisted FFmpeg can run on every host. A page, a model or an
+  animation is therefore read by a BROWSER OR's process starts, never evaluated by OR:
+  a browser is both a JavaScript runtime and a second renderer beside wgpu, and this
+  project refuses both. The job's input extensions MUST be the ones the engine itself
+  opens, and an output that is a flat render MUST NOT claim to be structured — the
+  source file is what stays editable and it is recorded beside the output.
+
 ## Test mapping
+| R14 | `crates/or_core/src/external_tools.rs::tests::the_html_adapter_is_a_sidecar_that_writes_frames_and_stitches_them` — the HTML adapter as the catalog states it: project-scoped, probed through `puppeteer`'s own manifest, `run` None because there is nothing to launch directly, a `node` job whose input extensions are `html`/`htm`, a script the project owns, a FOLDER output and a stitch, and an output set that names Video while `OutputKind::Video::is_structured()` stays false. **Proven red** by giving the entry a `run` (`node`): the lane fails on `there is nothing to launch directly, only a job to start` | unit |
 
 | Criterion | Check | Kind |
 |---|---|---|
