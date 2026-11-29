@@ -339,11 +339,14 @@ exported — with no executable payload and no model call.
   declaration MUST NOT start anything by itself. `CompositionLink.auto_refresh` is a
   flag in the ledger — absent reads as false, and false MUST write no key, because a
   render that rewrites a file without being asked is a change nobody agreed to. What the
-  flag changes is what a surface that is ALREADY looking at the folder does: the panel's
-  poll and `or composition refresh --auto` both go through
-  `CompositionLedger::auto_refresh_candidates`, and that function MUST exclude three
-  things — a link nobody asked to watch, one whose source is missing, and one whose clip
-  left the project. The last two need a person rather than another attempt, and a sweep
+  flag changes is what a surface that is ALREADY looking at the folder does, and exactly
+  one such surface RENDERS on it: `or composition refresh --auto`, through
+  `CompositionLedger::auto_refresh_candidates`. The window's poll MUST re-read the LIST
+  and MUST NOT start a render: a watched row that went stale is drawn as stale and its
+  own render control starts the render, because a timer that could begin an encode would
+  be a writer nobody is watching. `auto_refresh_candidates` MUST exclude three things —
+  a link nobody asked to watch, one whose source is missing, and one whose clip left the
+  project. The last two need a person rather than another attempt, and a sweep
   that retried them would fail on every pass for as long as the cause lasted. Candidates
   MUST be ordered by id so two runs over one folder ask in the same order. Re-recording
   a watched link MUST NOT clear the flag: the flag is the person's decision, and

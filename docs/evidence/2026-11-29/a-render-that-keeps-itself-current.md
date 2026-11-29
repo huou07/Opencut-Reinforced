@@ -21,9 +21,11 @@ So the flag is a **declaration, not a daemon**:
   for every row nobody watches.
 - Nothing is started. No thread, no watcher, no subprocess. What the flag changes is
   what a surface that is *already looking at the folder* does.
-- Those surfaces are exactly two, and they share one function:
-  `CompositionLedger::auto_refresh_candidates`, used by the panel's poll and by
-  `or composition refresh --auto`.
+- Exactly ONE surface renders on it: `or composition refresh --auto`, through
+  `CompositionLedger::auto_refresh_candidates`. The window's poll re-reads the LIST, so
+  a watched row that went stale is drawn as stale and its own render control is what
+  starts a render there — a two-second timer that could begin an encode would be a
+  writer nobody is watching, which is the thing this flag exists NOT to be.
 
 ## The exclusions are the design
 
