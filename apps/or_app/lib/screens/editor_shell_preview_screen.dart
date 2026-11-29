@@ -19,6 +19,8 @@ import 'editor_inspector_panel.dart';
 import 'editor_panel_header.dart';
 import 'editor_timeline_dialogs.dart';
 import 'editor_guided_bar.dart';
+import 'timeline_edit_target.dart';
+import 'timeline_sequence_view.dart';
 import 'editor_timeline_panel.dart';
 import 'composition_panel.dart';
 import 'sequence_contents_panel.dart';
@@ -1615,6 +1617,46 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   /// is still the project's, and replacing it would mean every panel had to know which
   /// level it was pointing at. What changes is what the side panel says, which is what a
   /// person wants when they ask "is this clip what I think it is".
+  /// The timeline the panel is showing, derived from the ONE fact that decides it.
+  ///
+  /// A getter rather than a field on purpose: a stored target can fall out of step with
+  /// `_openSequence` (close the drill-in, forget to reset it) and an edit aimed at a sequence
+  /// the panel is no longer drawing is exactly the mistake this design exists to make
+  /// impossible. Reading it from `_openSequence` means there is one source for it.
+  TimelineEditTarget get _timelineEditTarget {
+    final open = _openSequence;
+    return open == null
+        ? TimelineEditTarget.root
+        : TimelineEditTarget.sequence(open.sequenceId);
+  }
+
+  /// The rows, clips and markers the panel draws: the sequence's own while it is open,
+  /// otherwise the project's.
+  ///
+  /// Both come from the engine unchanged; an open sequence is only RESHAPED into the model
+  /// the panel already draws, so there is one drawing path rather than two.
+  ({
+    ProjectTimelineTracks? tracks,
+    Map<String, ProjectTimelineClipPage> pages,
+    ProjectTimelineMarkerPage? markers,
+  })
+  get _timelineData {
+    final open = _openSequence;
+    if (open == null) {
+      return (
+        tracks: widget.timelineTracks,
+        pages: widget.timelineClipPages,
+        markers: widget.timelineMarkerPage,
+      );
+    }
+    final view = SequenceTimelineView.of(open);
+    return (
+      tracks: view.tracks,
+      pages: view.clipPages,
+      markers: view.markerPage,
+    );
+  }
+
   ProjectSequenceTimeline? _openSequence;
   bool _openSequenceLoading = false;
   String? _openSequenceError;
@@ -1707,6 +1749,21 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   }
 
   /// Takes a clip out of the open sequence, through the scoped verb.
+  /// Which track holds a clip, in the timeline the panel is drawing.
+  ///
+  /// The panel's trim callback names a clip but not its track, because the root trim verb
+  /// does not need one. A sequence's trim goes through `ProjectSequenceClipTarget`, which
+  /// does — so the track is looked up in the same data the panel was given, rather than
+  /// remembered from a selection that could be stale.
+  String? _trackOfClip(String clipId) {
+    for (final page in _timelineData.pages.values) {
+      for (final clip in page.items) {
+        if (clip.clipId == clipId) return page.trackId;
+      }
+    }
+    return null;
+  }
+
   Future<void> _removeClipInsideOpenSequence(ProjectTimelineClip clip) async {
     final open = _openSequence;
     if (open == null || widget.onRemoveSequenceClip == null) return;
@@ -2302,9 +2359,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             onCopyClip: widget.onCopyClip,
             onPasteClip: widget.onPasteClip,
             project: widget.project,
-            tracks: widget.timelineTracks,
-            clipPages: widget.timelineClipPages,
-            markerPage: widget.timelineMarkerPage,
+            editTarget: _timelineEditTarget,
+            tracks: _timelineData.tracks,
+            clipPages: _timelineData.pages,
+            markerPage: _timelineData.markers,
             loadingMoreTracks: widget.timelineLoadingMoreTracks,
             loadingMoreMarkers: widget.timelineLoadingMoreMarkers,
             loading: widget.timelineLoading,
@@ -2324,12 +2382,39 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             onLoadMore: widget.onLoadMoreTimelineClips,
             onLoadMoreMarkers: widget.onLoadMoreTimelineMarkers,
             onRefresh: widget.onRefreshTimeline,
-            onMoveClip: widget.onMoveTimelineClip,
+            onMoveClip: _openSequence == null
+                ? widget.onMoveTimelineClip
+                : (expected, clip, trackId, start) =>
+                      _moveClipInsideOpenSequence(
+                        ProjectSequenceClipTarget(
+                          clipId: clip.clipId,
+                          trackId: trackId,
+                          timelineStart: clip.timelineStart,
+                          timelineDuration: clip.timelineDuration,
+                        ),
+                      ),
             onMoveClips: widget.onMoveTimelineClips,
             onDuplicateClip: widget.onDuplicateTimelineClip,
             onResolveSnap: widget.onResolveTimelineSnap,
-            onDeleteClip: widget.onDeleteTimelineClip,
-            onTrimClip: widget.onTrimTimelineClip,
+            // While a drill-in is open the panel is drawing the SEQUENCE's clips, so a
+            // deletion must be the sequence's. The target above already made the panel show
+            // sequence data; leaving the callback pointing at the root verbs would delete a
+            // root clip that happens to share the id — the accident the scope exists for.
+            onDeleteClip: _openSequence == null
+                ? widget.onDeleteTimelineClip
+                : (expected, clip) => _removeClipInsideOpenSequence(clip),
+            onTrimClip: _openSequence == null
+                ? widget.onTrimTimelineClip
+                : (expected, clip, edge, time, ripple) =>
+                      _trimClipInsideOpenSequence(
+                        ProjectSequenceClipTarget(
+                          clipId: clip.clipId,
+                          trackId: _trackOfClip(clip.clipId) ?? '',
+                          timelineStart: clip.timelineStart,
+                          timelineDuration: clip.timelineDuration,
+                        ),
+                        edge.name,
+                      ),
             onSplitClip: widget.onSplitTimelineClip,
             bladeMode: _bladeMode,
             onToggleBladeMode: () => setBladeMode(!_bladeMode),
@@ -2430,9 +2515,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             onCopyClip: widget.onCopyClip,
             onPasteClip: widget.onPasteClip,
             project: widget.project,
-            tracks: widget.timelineTracks,
-            clipPages: widget.timelineClipPages,
-            markerPage: widget.timelineMarkerPage,
+            editTarget: _timelineEditTarget,
+            tracks: _timelineData.tracks,
+            clipPages: _timelineData.pages,
+            markerPage: _timelineData.markers,
             loadingMoreTracks: widget.timelineLoadingMoreTracks,
             loadingMoreMarkers: widget.timelineLoadingMoreMarkers,
             loading: widget.timelineLoading,
@@ -2452,12 +2538,39 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             onLoadMore: widget.onLoadMoreTimelineClips,
             onLoadMoreMarkers: widget.onLoadMoreTimelineMarkers,
             onRefresh: widget.onRefreshTimeline,
-            onMoveClip: widget.onMoveTimelineClip,
+            onMoveClip: _openSequence == null
+                ? widget.onMoveTimelineClip
+                : (expected, clip, trackId, start) =>
+                      _moveClipInsideOpenSequence(
+                        ProjectSequenceClipTarget(
+                          clipId: clip.clipId,
+                          trackId: trackId,
+                          timelineStart: clip.timelineStart,
+                          timelineDuration: clip.timelineDuration,
+                        ),
+                      ),
             onMoveClips: widget.onMoveTimelineClips,
             onDuplicateClip: widget.onDuplicateTimelineClip,
             onResolveSnap: widget.onResolveTimelineSnap,
-            onDeleteClip: widget.onDeleteTimelineClip,
-            onTrimClip: widget.onTrimTimelineClip,
+            // While a drill-in is open the panel is drawing the SEQUENCE's clips, so a
+            // deletion must be the sequence's. The target above already made the panel show
+            // sequence data; leaving the callback pointing at the root verbs would delete a
+            // root clip that happens to share the id — the accident the scope exists for.
+            onDeleteClip: _openSequence == null
+                ? widget.onDeleteTimelineClip
+                : (expected, clip) => _removeClipInsideOpenSequence(clip),
+            onTrimClip: _openSequence == null
+                ? widget.onTrimTimelineClip
+                : (expected, clip, edge, time, ripple) =>
+                      _trimClipInsideOpenSequence(
+                        ProjectSequenceClipTarget(
+                          clipId: clip.clipId,
+                          trackId: _trackOfClip(clip.clipId) ?? '',
+                          timelineStart: clip.timelineStart,
+                          timelineDuration: clip.timelineDuration,
+                        ),
+                        edge.name,
+                      ),
             onSplitClip: widget.onSplitTimelineClip,
             onSlipClip: widget.onSlipTimelineClip,
             onRollClip: widget.onRollTimelineClip,
