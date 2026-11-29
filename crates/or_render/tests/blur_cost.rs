@@ -773,6 +773,12 @@ fn a_transition_costs_what_it_costs() {
         TransitionKind::BarnDoor,
         TransitionKind::WipeRadial,
         TransitionKind::PushLeft,
+        // The three kinds the lane did not cover, so the row's sentence about
+        // "transitions" is a measurement of ALL of them rather than of the ones that
+        // happened to be listed. Added after reading the enum and finding eleven.
+        TransitionKind::Glitch,
+        TransitionKind::WhipPan,
+        TransitionKind::LightLeak,
     ];
     for kind in kinds {
         let transition = or_render::VisualTransition {
