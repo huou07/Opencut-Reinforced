@@ -8942,15 +8942,9 @@ pub fn process_visual_rgba_fully_graded(
                 //
                 // `target * (1 - progress)` is one number per FRAME, not per pixel;
                 // it used to be evaluated inside the pixel loop, three times per
-                // pixel. Measured at 1920x1080 on the Debian host: 12.66 -> 3.94 ms
-                // for a fade-to-black. The multiply-and-add stays an ordinary
-                // expression on purpose: `mul_add` was measured at 21.78 ms here,
-                // because it disables the auto-vectorisation of this loop. A fused
-                // rounding is worth a lane when the device must match the host, and
-                // it is not worth it when it costs this loop its vector unit.
-                // `target * (1 - progress)` is one number per FRAME, not per pixel;
-                // it used to be evaluated inside the pixel loop. Measured at
-                // 1920x1080 on the Debian host: 12.643 -> 12.341 ms (2.4 %).
+                // pixel. Measured at 1920x1080 on the Debian host: 12.643 -> 12.341 ms
+                // (2.4 %), because the loop was already auto-vectorised and the hoist
+                // only removed three scalar multiplies per pixel.
                 //
                 // The multiply-and-add stays an ordinary expression on purpose.
                 // `mul_add` was measured at 21.78 ms here — it disables the
