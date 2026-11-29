@@ -6067,7 +6067,6 @@ mod desktop {
 
     #[cfg(test)]
     mod sequence_audio_tests {
-        use super::*;
 
         /// A sequence's own bus routing survives being drawn by a compound clip.
         ///
