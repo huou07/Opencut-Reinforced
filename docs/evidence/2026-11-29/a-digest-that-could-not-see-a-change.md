@@ -74,10 +74,18 @@ after.project)` so the comparison could only be about the edit.
 | rewriting a clip's words moves its own digest | `rewriting_a_clip_s_words_moves_the_snapshot` |
 | pointing a compound clip elsewhere moves it | `pointing_a_compound_clip_at_another_sequence_moves_the_snapshot` |
 | editing a held sequence moves the whole digest while the root clip does not | `editing_a_held_sequence_moves_the_snapshot` |
+| such an edit makes a DELIVERY stale | `an_edit_inside_a_sequence_makes_a_delivery_stale` |
 
 Each reads ONE document before and after an edit, asserts the project id is unchanged, and
 asserts the CLIP's digest moved — not only the project-level one. **All three were red against
 the old digest** once the fixture was corrected, and green after.
+
+The last one is the consequence the first three exist for, and it is not a repeat of them:
+`an_edit_inside_a_sequence_makes_a_delivery_stale` asks `delivery_reuse` the question an
+export asks, with a real record beside a real file, and it walks the edit through the same
+scoped verb a person's button walks. **Proven red** by removing the sequence walk from the
+snapshot: `an edit inside a sequence must stop the delivery being reused, but it was
+published again`.
 
 ## What this does NOT claim
 

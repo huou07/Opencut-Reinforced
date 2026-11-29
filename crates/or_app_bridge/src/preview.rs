@@ -12964,6 +12964,249 @@ mod desktop {
         }
     }
 
+    /// A delivery that stopped being current because of an edit INSIDE a sequence.
+    ///
+    /// The digest fix (R16m) is what makes this possible: `RenderSnapshot` walks every held
+    /// sequence now, so retyping a title inside a shot moves the snapshot and the delivery
+    /// record stops matching. Without the fix, `delivery_reuse` answered "already made" and
+    /// the person got the previous export back — every pixel of it, while the timeline showed
+    /// their new words.
+    ///
+    /// This lane does not encode: it asks `delivery_reuse` the same question the export asks,
+    /// with a record built from the pre-edit snapshot, and then again with the post-edit one.
+    #[test]
+    fn an_edit_inside_a_sequence_makes_a_delivery_stale() {
+        use or_core::{ExportProfile, ExportQuality};
+
+        let directory = or_scratch::Scratch::new("nested-delivery-stale");
+        let destination = directory.join("episode.mp4");
+        std::fs::write(&destination, b"a delivery nobody would call new").expect("a file");
+
+        let sequence_id = or_core::SequenceId::generate();
+        let mut session = session_drawing_a_sequence(sequence_id, "Chapter one");
+        let before = or_core::RenderSnapshot::of(&session.project());
+        // The record beside the file describes the OLD picture.
+        let record = or_core::DeliveryRecord {
+            schema_version: 1,
+            snapshot_digest: before.digest.clone(),
+            profile: ExportProfile::Mp4H264Aac.wire_name(),
+            quality: ExportQuality::Quality.wire_name(),
+            encoder: None,
+            width: 320,
+            height: 180,
+            frame_rate_numerator: 30,
+            frame_rate_denominator: 1,
+            content_digest: or_core::file_digest(&destination).expect("the file digests"),
+            bytes: 31,
+        };
+        publish_delivery_record(&or_core::delivery_sidecar_path(&destination), &record)
+            .expect("the record lands beside the file");
+
+        let target = |snapshot: &or_core::RenderSnapshot| {
+            delivery_reuse(
+                Some(snapshot),
+                ExportProfile::Mp4H264Aac,
+                ExportQuality::Quality,
+                (320, 180),
+                RationalRate::new(30, 1).expect("rate"),
+                None,
+                &destination,
+            )
+        };
+        assert!(
+            target(&before).is_whole(),
+            "an unchanged project reuses its own delivery: {:?}",
+            target(&before).reason()
+        );
+
+        // Retype the title INSIDE the sequence, through the scoped verb a person's button
+        // walks. The ROOT timeline does not change at all.
+        let inner_track = session
+            .project()
+            .sequence(sequence_id)
+            .expect("the sequence")
+            .timeline()
+            .tracks()[0]
+            .id();
+        let project_id = session.project_id();
+        let instance = session.project_instance_id();
+        let rewrite = or_core::CommandEnvelope {
+            command_id: "timeline.sequences.command".to_owned(),
+            schema_version: or_core::CommandEnvelope::remove_timeline_sequence(
+                project_id,
+                instance,
+                session.project_revision(),
+                sequence_id,
+            )
+            .schema_version,
+            project_id,
+            project_instance_id: instance,
+            expected_project_revision: session.project_revision(),
+            arguments: serde_json::json!({
+                "sequence_id": sequence_id,
+                "command": {
+                    "command_id": "timeline.clip.delete",
+                    "arguments": {
+                        "clip_id": session
+                            .project()
+                            .sequence(sequence_id)
+                            .expect("the sequence")
+                            .timeline()
+                            .tracks()[0]
+                            .clips()[0]
+                            .id(),
+                    },
+                },
+            }),
+        };
+        session
+            .execute_command(rewrite)
+            .expect("the old title is taken out");
+        let replacement = or_core::CommandEnvelope {
+            command_id: "timeline.sequences.command".to_owned(),
+            schema_version: or_core::CommandEnvelope::remove_timeline_sequence(
+                project_id,
+                instance,
+                session.project_revision(),
+                sequence_id,
+            )
+            .schema_version,
+            project_id,
+            project_instance_id: instance,
+            expected_project_revision: session.project_revision(),
+            arguments: serde_json::json!({
+                "sequence_id": sequence_id,
+                "command": insert_text_arguments(inner_track, "Chapter two"),
+            }),
+        };
+        session
+            .execute_command(replacement)
+            .expect("the new title lands");
+
+        let after = or_core::RenderSnapshot::of(&session.project());
+        assert_eq!(
+            before.project, after.project,
+            "one project, edited — not two"
+        );
+        assert_eq!(
+            before.clips.first().map(|clip| clip.digest.clone()),
+            after.clips.first().map(|clip| clip.digest.clone()),
+            "the ROOT compound clip itself did not change"
+        );
+        assert!(
+            !target(&after).is_whole(),
+            "an edit inside a sequence must stop the delivery being reused, but it was \
+             published again"
+        );
+    }
+
+    /// A project whose single compound clip draws a sequence holding one text clip.
+    ///
+    /// Built through the PUBLIC commands, because `HeldSequence::new` and
+    /// `set_sequences_for_command` are `pub(crate)` to `or_core` and a bridge lane cannot
+    /// reach them. That is the better path anyway: it is the one a person takes.
+    fn session_drawing_a_sequence(
+        sequence_id: or_core::SequenceId,
+        text: &str,
+    ) -> or_core::ProjectSession {
+        use or_core::{RationalTime, TrackKind};
+        let mut session =
+            or_core::ProjectSession::open(or_core::ProjectDocument::new("nested delivery"));
+        let project_id = session.project_id();
+        let instance = session.project_instance_id();
+        let root_track = or_core::TrackId::generate();
+        let inner_track = or_core::TrackId::generate();
+
+        session
+            .execute_command(or_core::CommandEnvelope::add_timeline_track(
+                project_id,
+                instance,
+                session.project_revision(),
+                root_track,
+                TrackKind::Video,
+            ))
+            .expect("a root video track");
+        session
+            .execute_command(or_core::CommandEnvelope::create_timeline_sequence(
+                project_id,
+                instance,
+                session.project_revision(),
+                sequence_id,
+                "Inner".to_owned(),
+                or_core::RationalRate::new(30, 1).expect("a rate"),
+                or_core::SequenceCanvas::new(320, 180).expect("a canvas"),
+            ))
+            .expect("a sequence");
+
+        let scoped = |session: &or_core::ProjectSession, inner: serde_json::Value| {
+            or_core::CommandEnvelope {
+                command_id: "timeline.sequences.command".to_owned(),
+                schema_version: or_core::CommandEnvelope::remove_timeline_sequence(
+                    project_id,
+                    instance,
+                    session.project_revision(),
+                    sequence_id,
+                )
+                .schema_version,
+                project_id,
+                project_instance_id: instance,
+                expected_project_revision: session.project_revision(),
+                arguments: serde_json::json!({
+                    "sequence_id": sequence_id,
+                    "command": inner,
+                }),
+            }
+        };
+        session
+            .execute_command(scoped(
+                &session,
+                serde_json::json!({
+                    "command_id": "timeline.track.add",
+                    "arguments": { "track_id": inner_track, "kind": "text" },
+                }),
+            ))
+            .expect("a text track inside the sequence");
+        session
+            .execute_command(scoped(&session, insert_text_arguments(inner_track, text)))
+            .expect("a title inside the sequence");
+        session
+            .execute_command(or_core::CommandEnvelope::insert_timeline_clip_content(
+                project_id,
+                instance,
+                session.project_revision(),
+                or_core::ClipId::generate(),
+                root_track,
+                RationalTime::ZERO,
+                RationalTime::new(1, 1).expect("a second"),
+                or_core::ClipContent::Compound { sequence_id },
+                or_core::ClipSettings::Visual(or_core::VisualSettings::default()),
+            ))
+            .expect("a compound clip on the root");
+        session
+    }
+
+    /// The inner `timeline.clip.insert_content` call a title needs.
+    fn insert_text_arguments(track_id: or_core::TrackId, text: &str) -> serde_json::Value {
+        serde_json::json!({
+            "command_id": "timeline.clip.insert_content",
+            "arguments": {
+                "clip_id": or_core::ClipId::generate(),
+                "track_id": track_id,
+                "timeline_start": { "numerator": 0, "denominator": 1 },
+                "timeline_duration": { "numerator": 1, "denominator": 1 },
+                "content": {
+                    "type": "text",
+                    "text": text,
+                    "formatting": or_core::TextFormatting::DEFAULT,
+                },
+                "settings": serde_json::to_value(or_core::ClipSettings::Visual(
+                    or_core::VisualSettings::default()
+                ))
+                .expect("the settings encode"),
+            },
+        })
+    }
+
     mod export_cancellation_invariant_tests {
         // The lint cannot see through this one: taking it out fails 37 lanes, because
         // the names it resolves reach this module through two globs. Silenced with the
