@@ -130,6 +130,8 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onInsertSequenceTitle,
     this.onAskMoveSequenceClip,
     this.onTrimSequenceClip,
+    this.onRemoveSequenceTrack,
+    this.onSetSequenceTrackState,
     this.onSplitSequenceClip,
     this.onRippleDeleteSequenceClip,
     this.onAskTitleText,
@@ -384,6 +386,18 @@ class EditorShellPreviewScreen extends StatefulWidget {
     String edge,
   )?
   onTrimSequenceClip;
+
+  /// Removes a track inside a held sequence, answering whether it landed.
+  final Future<bool> Function(String sequenceId, String trackId)?
+  onRemoveSequenceTrack;
+
+  /// Changes a track's state inside a held sequence, answering whether it landed.
+  final Future<bool> Function(
+    String sequenceId,
+    String trackId,
+    ProjectTimelineTrackState state,
+  )?
+  onSetSequenceTrackState;
 
   /// Splits a clip inside a held sequence at a time, answering whether it landed.
   final Future<bool> Function(
@@ -1834,6 +1848,43 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     return null;
   }
 
+  /// Removes a track from the OPEN sequence.
+  Future<void> _removeTrackInsideOpenSequence(
+    ProjectTimelineTrack track,
+  ) async {
+    final open = _openSequence;
+    final remove = widget.onRemoveSequenceTrack;
+    if (open == null || remove == null) return;
+    final removed = await remove(open.sequenceId, track.trackId);
+    if (!mounted) return;
+    if (!removed) {
+      _showTimelineEditError(
+        'That track could not be removed from the sequence.',
+      );
+      return;
+    }
+    await _reloadOpenSequence();
+  }
+
+  /// Changes a track's state INSIDE the OPEN sequence.
+  Future<void> _setTrackStateInsideOpenSequence(
+    ProjectTimelineTrack track,
+    ProjectTimelineTrackState state,
+  ) async {
+    final open = _openSequence;
+    final set = widget.onSetSequenceTrackState;
+    if (open == null || set == null) return;
+    final changed = await set(open.sequenceId, track.trackId, state);
+    if (!mounted) return;
+    if (!changed) {
+      _showTimelineEditError(
+        'That track could not be changed inside the sequence.',
+      );
+      return;
+    }
+    await _reloadOpenSequence();
+  }
+
   /// Splits a clip inside the open sequence at the playhead.
   ///
   /// The time is the preview's own playhead, which is why this is a handler rather than a
@@ -2488,8 +2539,13 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             onAddAudioTrack: widget.onAddAudioTrack,
             onAddTextTrack: widget.onAddTextTrack,
             onAddCaptionTrack: widget.onAddCaptionTrack,
-            onRemoveTrack: widget.onRemoveTimelineTrack,
-            onSetTrackState: widget.onSetTimelineTrackState,
+            onRemoveTrack: _openSequence == null
+                ? widget.onRemoveTimelineTrack
+                : (expected, track) => _removeTrackInsideOpenSequence(track),
+            onSetTrackState: _openSequence == null
+                ? widget.onSetTimelineTrackState
+                : (expected, track, state) =>
+                      _setTrackStateInsideOpenSequence(track, state),
             onCreateBus: widget.onCreateTimelineBus,
             onSetBusRoom: widget.onSetTimelineBusRoom,
             onSetBusState: widget.onSetTimelineBusState,
@@ -2651,8 +2707,13 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             onAddAudioTrack: widget.onAddAudioTrack,
             onAddTextTrack: widget.onAddTextTrack,
             onAddCaptionTrack: widget.onAddCaptionTrack,
-            onRemoveTrack: widget.onRemoveTimelineTrack,
-            onSetTrackState: widget.onSetTimelineTrackState,
+            onRemoveTrack: _openSequence == null
+                ? widget.onRemoveTimelineTrack
+                : (expected, track) => _removeTrackInsideOpenSequence(track),
+            onSetTrackState: _openSequence == null
+                ? widget.onSetTimelineTrackState
+                : (expected, track, state) =>
+                      _setTrackStateInsideOpenSequence(track, state),
             onCreateBus: widget.onCreateTimelineBus,
             onSetBusRoom: widget.onSetTimelineBusRoom,
             onSetBusState: widget.onSetTimelineBusState,

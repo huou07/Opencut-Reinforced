@@ -4676,6 +4676,23 @@ abstract interface class ProjectGateway {
     required String clipId,
   });
 
+  /// Removes a track INSIDE a sequence.
+  Future<ProjectActionResult> removeSequenceTrack(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+  });
+
+  /// Changes a track's state INSIDE a sequence.
+  Future<ProjectActionResult> setSequenceTrackState(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required ProjectTimelineTrackState state,
+  });
+
   /// Splits a clip INSIDE a sequence at a time the person chose.
   Future<ProjectActionResult> splitSequenceClip(
     ProjectSessionHandle session,

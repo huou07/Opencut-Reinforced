@@ -1843,6 +1843,65 @@ class RustProjectGateway implements ProjectGateway {
   );
 
   @override
+  Future<ProjectActionResult> removeSequenceTrack(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+  }) async => _action(
+    await _host(session).removeSequenceTrack(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      trackId: trackId,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> setSequenceTrackState(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required ProjectTimelineTrackState state,
+  }) async => _action(
+    await _host(session).setSequenceTrackState(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      trackId: trackId,
+      state: rust.ProjectTimelineTrackStateView(
+        locked: state.locked,
+        visible: state.visible,
+        muted: state.muted,
+        solo: state.solo,
+        gainMillidecibels: state.gainMillidecibels,
+        panBasisPoints: state.panBasisPoints,
+        effects: state.effects
+            .map(
+              (entry) => rust.EffectPresetEntryView(
+                id: entry.id,
+                amountMilli: entry.amountMilli,
+                radiusMilli: entry.radiusMilli,
+                levels: entry.levels,
+                bypassed: entry.bypassed,
+              ),
+            )
+            .toList(growable: false),
+        updateEffects: state.updateEffects,
+        bus: state.bus,
+        updateBus: state.updateBus,
+        sendBasisPoints: state.sendBasisPoints,
+        updateSend: state.updateSend,
+        sendIsPreFader: state.sendIsPreFader,
+        updateSendPreFader: state.updateSendPreFader,
+      ),
+    ),
+  );
+
+  @override
   Future<ProjectActionResult> splitSequenceClip(
     ProjectSessionHandle session,
     ProjectReadModel current, {

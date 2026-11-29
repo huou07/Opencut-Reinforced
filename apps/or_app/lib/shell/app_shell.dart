@@ -1827,6 +1827,8 @@ class _AppShellState extends State<AppShell> {
               onInsertSequenceTitle: _insertSequenceTitle,
               onAskMoveSequenceClip: _moveSequenceClip,
               onTrimSequenceClip: _trimSequenceClip,
+              onRemoveSequenceTrack: _removeSequenceTrack,
+              onSetSequenceTrackState: _setSequenceTrackState,
               onSplitSequenceClip: _splitSequenceClip,
               onRippleDeleteSequenceClip: _rippleDeleteSequenceClip,
               onAskTitleText: _askForTitleText,
@@ -6491,6 +6493,47 @@ class _AppShellState extends State<AppShell> {
         clipId: target.clipId,
         trackId: target.trackId,
         timelineStart: timelineStart,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Removes a track from a held sequence.
+  Future<bool> _removeSequenceTrack(String sequenceId, String trackId) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.removeSequenceTrack(
+        session,
+        current,
+        sequenceId: sequenceId,
+        trackId: trackId,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Changes a track's state inside a held sequence.
+  Future<bool> _setSequenceTrackState(
+    String sequenceId,
+    String trackId,
+    ProjectTimelineTrackState state,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.setSequenceTrackState(
+        session,
+        current,
+        sequenceId: sequenceId,
+        trackId: trackId,
+        state: state,
       );
       return result.succeeded;
     } catch (_) {

@@ -684,6 +684,19 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String clipId,
   });
 
+  /// Removes a track INSIDE a held sequence.
+  ///
+  /// The panel inside a drill-in draws the sequence's tracks, so its track controls must
+  /// reach the sequence: pointing them at the root verbs would remove a ROOT track that
+  /// happens to share the id, and a track id is a UUID a person never reads.
+  Future<ProjectActionResult> removeSequenceTrack({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+  });
+
   /// Removes a shader from the project's library.
   Future<ProjectActionResult> removeShader({required String shaderId});
 
@@ -811,6 +824,21 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
   Future<bool> setCompositionAutoRefresh({
     required String id,
     required bool watching,
+  });
+
+  /// Changes a track's state INSIDE a held sequence.
+  ///
+  /// The merge a partial view needs — "a fader write must not erase a grade" — is done by
+  /// the SEQUENCE's own `timeline.track.set_state`, not at this door: the track lives
+  /// inside the sequence, so its current state is only readable from that timeline, and a
+  /// merge done here would have to read the ROOT to find it.
+  Future<ProjectActionResult> setSequenceTrackState({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+    required ProjectTimelineTrackStateView state,
   });
 
   /// Silences a group, or auditions it, keeping everything else it holds.

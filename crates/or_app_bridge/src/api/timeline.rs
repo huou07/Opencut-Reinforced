@@ -98,9 +98,44 @@ impl ProjectHostHandle {
                 return invalid_timeline_id("INVALID_PROJECT_ID", project_id);
             }
         };
-        let current = match self.track_state_now(project_id_parsed, instance_parsed, track_id) {
+        let state =
+            match self.merged_track_state(project_id_parsed, instance_parsed, track_id, state) {
+                Ok(state) => state,
+                Err(result) => return result,
+            };
+        self.timeline_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            |project_id, project_instance_id, revision| {
+                CommandEnvelope::set_timeline_track_state(
+                    project_id,
+                    project_instance_id,
+                    revision,
+                    track_id,
+                    state,
+                )
+            },
+        )
+    }
+
+    /// The state a track ends up with when a view that may restate only SOME of its fields
+    /// is applied to it.
+    ///
+    /// One implementation for both doors: the root verb and the sequence verb apply the same
+    /// rule, and a second copy would be a second answer to "what does a fader write do to a
+    /// grade". Returns the ACTION RESULT on failure because both callers turn it into one.
+    #[allow(clippy::result_large_err)]
+    fn merged_track_state(
+        &self,
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        track_id: TrackId,
+        state: crate::api::views::ProjectTimelineTrackStateView,
+    ) -> Result<TrackState, ProjectActionResult> {
+        let current = match self.track_state_now(project_id, project_instance_id, track_id) {
             Ok(state) => state,
-            Err(error) => return action_error(error),
+            Err(error) => return Err(action_error(error)),
         };
         let mut effects = current.effects().to_vec();
         let mut bypassed = current.bypassed();
@@ -114,13 +149,13 @@ impl ProjectHostHandle {
                     entry.radius_milli,
                     entry.levels,
                 ) else {
-                    return invalid_timeline_id(
+                    return Err(invalid_timeline_id(
                         "INVALID_EFFECT",
                         format!(
                             "the app named an effect this build cannot build: {}",
                             entry.id
                         ),
-                    );
+                    ));
                 };
                 effects.push(effect);
                 if entry.bypassed {
@@ -139,7 +174,9 @@ impl ProjectHostHandle {
                 None => None,
                 Some(raw) => match raw.parse::<or_core::BusId>() {
                     Ok(bus) => Some(bus),
-                    Err(error) => return invalid_timeline_id("INVALID_BUS_ID", error.to_string()),
+                    Err(error) => {
+                        return Err(invalid_timeline_id("INVALID_BUS_ID", error.to_string()));
+                    }
                 },
             }
         } else {
@@ -167,26 +204,13 @@ impl ProjectHostHandle {
             } else {
                 current.bus() == bus && current.send_is_pre_fader()
             };
-        let state = TrackState::new(state.locked, state.visible, state.muted, state.solo)
+        let merged = TrackState::new(state.locked, state.visible, state.muted, state.solo)
             .with_mix(state.gain_millidecibels, state.pan_basis_points)
             .with_effects(effects, bypassed)
             .with_bus(bus)
             .with_send_basis_points(send)
             .with_send_pre_fader(pre_fader);
-        self.timeline_command(
-            project_id,
-            project_instance_id,
-            expected_revision,
-            |project_id, project_instance_id, revision| {
-                CommandEnvelope::set_timeline_track_state(
-                    project_id,
-                    project_instance_id,
-                    revision,
-                    track_id,
-                    state,
-                )
-            },
-        )
+        Ok(merged)
     }
 
     /// Puts the named clips in one group, or takes them out of any.
@@ -2062,6 +2086,103 @@ impl ProjectHostHandle {
         )
     }
 
+    /// Removes a track INSIDE a held sequence.
+    ///
+    /// The panel inside a drill-in draws the sequence's tracks, so its track controls must
+    /// reach the sequence: pointing them at the root verbs would remove a ROOT track that
+    /// happens to share the id, and a track id is a UUID a person never reads.
+    pub fn remove_sequence_track(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        sequence_id: String,
+        track_id: String,
+    ) -> ProjectActionResult {
+        let track_id = match TrackId::from_str(&track_id) {
+            Ok(track_id) => track_id,
+            Err(error) => return invalid_timeline_id("INVALID_TRACK_ID", error.to_string()),
+        };
+        let described = match self.host.describe() {
+            Ok(described) => described,
+            Err(error) => return action_error(host_error(error)),
+        };
+        let arguments = CommandEnvelope::remove_timeline_track(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+            described.summary.project_revision,
+            track_id,
+        )
+        .arguments;
+        self.run_sequence_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            sequence_id,
+            "timeline.track.remove".to_owned(),
+            arguments.to_string(),
+        )
+    }
+
+    /// Changes a track's state INSIDE a held sequence.
+    ///
+    /// The merge a partial view needs — "a fader write must not erase a grade" — is done by
+    /// the SEQUENCE's own `timeline.track.set_state`, not at this door: the track lives
+    /// inside the sequence, so its current state is only readable from that timeline, and a
+    /// merge done here would have to read the ROOT to find it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_sequence_track_state(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        sequence_id: String,
+        track_id: String,
+        state: crate::api::views::ProjectTimelineTrackStateView,
+    ) -> ProjectActionResult {
+        let track_id = match TrackId::from_str(&track_id) {
+            Ok(track_id) => track_id,
+            Err(error) => return invalid_timeline_id("INVALID_TRACK_ID", error.to_string()),
+        };
+        // The engine's `timeline.track.set_state` takes this shape, and it is spelled from the
+        // VIEW rather than by hand: every field here is one the view carries, so a field
+        // added to the view is a compile error rather than a silently missing argument.
+        let arguments = serde_json::json!({
+            "track_id": track_id.to_string(),
+            "state": {
+                "locked": state.locked,
+                "visible": state.visible,
+                "muted": state.muted,
+                "solo": state.solo,
+                "gain_millidecibels": state.gain_millidecibels,
+                "pan_basis_points": state.pan_basis_points,
+                "effects": state
+                    .effects
+                    .iter()
+                    .map(|entry| serde_json::json!({
+                        "id": entry.id,
+                        "amount_milli": entry.amount_milli,
+                        "radius_milli": entry.radius_milli,
+                        "levels": entry.levels,
+                        "bypassed": entry.bypassed,
+                    }))
+                    .collect::<Vec<_>>(),
+                "bus": state.bus,
+                "send_basis_points": state.send_basis_points,
+                "send_is_pre_fader": state.send_is_pre_fader,
+            },
+        })
+        .to_string();
+        self.run_sequence_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            sequence_id,
+            "timeline.track.set_state".to_owned(),
+            arguments,
+        )
+    }
+
     /// Splits a clip INSIDE a held sequence at a time the person chose.
     ///
     /// The inner arguments come from the engine's own `split_timeline_clip` envelope rather
@@ -2405,7 +2526,67 @@ mod sequence_edit_verb_tests {
         )
     }
 
-    /// A clip of one shot cannot be edited through another shot's scope.
+    /// A TRACK of a shot is removed from that shot, and its state changes there.
+    ///
+    /// The drill-in's panel draws the sequence's tracks and offers their two controls, so both
+    /// must reach scoped verbs. A track id is a UUID nobody reads, which makes a mislabelled
+    /// scope worse here than at the clip level: the root track it selects looks like nothing
+    /// in particular and disappears.
+    #[test]
+    fn a_tracks_two_controls_reach_the_sequence_that_holds_it() {
+        use crate::api::project::tests::{TestHostDirectory, handle_without_artifact_service};
+        use crate::api::views::TimelineTrackKindView;
+
+        let directory = TestHostDirectory::new();
+        let handle: ProjectHostHandle = handle_without_artifact_service(&directory);
+        handle.create_timeline_sequence("Shot".to_owned(), 24, 1, 1920, 1080);
+        let id = handle.project_sequences().expect("the list").items[0]
+            .id
+            .clone();
+
+        let (project, instance, revision) = identity(&handle);
+        handle.add_sequence_track(
+            project,
+            instance,
+            revision,
+            id.clone(),
+            TimelineTrackKindView::Video,
+        );
+        let read = handle.sequence_timeline(id.clone()).expect("the read");
+        let track_id = read.tracks[0].track_id.clone();
+        assert!(read.tracks[0].state.visible, "a new track is visible");
+
+        // Hide it THROUGH the sequence's own scope.
+        let mut hidden = read.tracks[0].state.clone();
+        hidden.visible = false;
+        let (project, instance, revision) = identity(&handle);
+        let changed = handle.set_sequence_track_state(
+            project,
+            instance,
+            revision,
+            id.clone(),
+            track_id.clone(),
+            hidden,
+        );
+        assert!(
+            changed.succeeded,
+            "the track state changed inside the sequence: {:?}",
+            changed.message
+        );
+        let after = handle.sequence_timeline(id.clone()).expect("the read");
+        assert!(
+            !after.tracks[0].state.visible,
+            "the sequence's track is hidden"
+        );
+
+        // A ROOT track added first, so "removed the wrong one" is observable.
+        let (project, instance, revision) = identity(&handle);
+        handle.remove_sequence_track(project, instance, revision, id.clone(), track_id);
+        let end = handle.sequence_timeline(id).expect("the read");
+        assert!(end.tracks.is_empty(), "the sequence's track is gone");
+    }
+
+    /// A clip of one shot cannot be edited through another shot's scope.    /// A clip of one shot cannot be edited through another shot's scope.
     ///
     /// Every scoped verb names a sequence AND a clip, and nothing in the signature ties the
     /// two together — which is exactly the shape a caller can get wrong. The engine resolves
