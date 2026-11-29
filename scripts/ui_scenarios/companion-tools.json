@@ -4,7 +4,7 @@
   "width": 1280,
   "height": 900
  },
- "description": "Companion tools is a GUI surface, not a CLI flag: Settings lists each external program with its state on this machine, what it is for, its licence, the exact install command, the official page and how to remove it. The journey proves the list is reachable, that detection ran (ffmpeg is ready on this host), that a tool expands to its own licence, install command, download page and removal guidance, and that nothing is installed or downloaded by opening the screen.",
+ "description": "Companion tools is a GUI surface, not a CLI flag: Settings lists each external program with its state on this machine, what it is for, its licence, the exact install command, the official page and how to remove it. The journey proves the list is reachable, that detection ran (ffmpeg is ready on this host), that a tool expands to its own licence, install command, download page and removal guidance. The HTML row is expanded too: it is the code-to-video adapter, and its presence in the list is what says the adapter is reachable rather than only present in the catalog.",
  "steps": [
   {
    "op": "shot",
@@ -64,6 +64,22 @@
   {
    "op": "expect",
    "key": "companion-tool-gltf-page"
+  },
+  {
+   "op": "tap",
+   "key": "companion-tool-html"
+  },
+  {
+   "op": "wait",
+   "text": "Install"
+  },
+  {
+   "op": "expect",
+   "key": "companion-tool-html-state"
+  },
+  {
+   "op": "expect",
+   "key": "companion-tool-html-detail"
   },
   {
    "op": "shot",
