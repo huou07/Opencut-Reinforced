@@ -424,6 +424,31 @@ A compound clip occupies one block on the timeline, and the timeline it draws is
 - The two edits are absent rather than inert with no session, the same rule every other control in this window follows.
 - A compound clip offers this from its own menu, and only a compound clip does: a media clip's contents are its file and a title's are its words, both already on the block.
 
+- **R16m** Exactly ONE place MUST decide which timeline a timeline command addresses, and
+  that decision MUST be a VALUE rather than a spelling of the call. The value names either
+  the project's own timeline or a sequence the project holds; it is not carried on every
+  command, because a scope is a property of a timeline command and a `media.add` cannot
+  happen inside a shot. The one place is `ProjectSession::dispatch_timeline_command`; the
+  JSON verb `timeline.sequences.command` parses its arguments and then hands over to it, so
+  a surface that reaches the scope by a different spelling cannot reach different rules. A
+  second mapping table between the window and the engine MUST NOT exist: the panel holds one
+  target, the shell derives it from the one fact that decides it (whether a sequence is
+  open), and the engine's scope type is the only one that names a command.
+- **R16n** A scoped edit MUST be refused when the caller's revision is stale, with the same
+  refusal a root edit gets. A scoped verb that reads the revision from the session at call
+  time cannot refuse, and the consequence is not a degraded edit but a lost one: two windows
+  on one project edit the same sequence, both succeed, and the loser silently overwrites the
+  winner. `expected_revision` is therefore a parameter of every scoped verb, exactly as it is
+  of every root verb, and the window passes the read model it is showing.
+- **R16p** The timeline panel MUST know which timeline it is drawing, as ONE value, and MUST
+  NOT offer a control whose only outcome is a refusal at that level. A held sequence has no
+  markers (a marker can only be recorded on the project's own timeline) and cannot hold a
+  compound clip that names another sequence beyond the depth limit, so those two controls are
+  ABSENT inside a sequence rather than disabled. The value is derived from the one fact that
+  decides it, never stored, so it cannot fall out of step with what is on screen; and it MUST
+  compare by value, because a guard that asks "is this still the timeline I started editing"
+  answers *no* for every edit if two spellings of one scope are not equal.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -470,6 +495,9 @@ A compound clip occupies one block on the timeline, and the timeline it draws is
 | R16f | `crates/or_app_bridge/src/api/timeline.rs::sequence_verb_tests` (three lanes: a made sequence is one the project lists with the canvas it was made with, a name/rate/canvas the engine cannot show is refused and nothing is stored, a sequence nothing draws is removed — the canvas lane proven red by making the verb use a fixed 1920x1080); `apps/or_app/test/sequence_name_dialog_test.dart` (three widget lanes: a padded name is trimmed, Create is disabled until there is a name, Cancel answers nothing) | unit + widget |
 | R16e | `crates/or_core/src/application/tests/sequences.rs` (five lanes: a sequence filled from inside itself and the root left empty, one undo step per inner edit, a registry verb refused before it runs, a missing sequence, a self-containing sequence refused from inside and nothing landed — all proven red by disabling the verb allow-list, the root restore, and the per-sequence walk in turn); `crates/or_cli/tests/semantic_cli.rs::a_sequence_can_be_filled_without_leaving_the_sequence` | unit + CLI |
 | R16, AC10 | `crates/or_core/src/project_document.rs::a_compound_clip_keeps_its_sequence_across_a_save_and_a_load` (a compound clip resolves to the same inner clip id after a round trip, and an empty registry writes no key), `::a_compound_clip_naming_a_missing_sequence_is_refused`, `::a_sequence_that_contains_itself_cannot_be_written` (the encoder refuses it, and a hand-patched file is refused by the reader through the same walk) | unit |
+| R16m | `crates/or_app_bridge/src/api/timeline.rs::sequence_edit_verb_tests::a_scoped_edit_from_a_stale_window_is_refused_rather_than_applied` and `crates/or_core/src/application/tests/sequences.rs` (the five scoped lanes) — the first proves the scope's revision rule, and the core lanes prove the same body serves both doors. **Proven red** by restoring the defect (reading the revision from the session): `a stale window must not be allowed to write`. Routing `TimelineScope::Sequence` into the root table fails 10 lanes | unit |
+| R16n | same lane — the refusal is `REVISION_CONFLICT`, which the window turns into "refresh before trying again", and the lane also asserts the refused edit changed nothing | unit |
+| R16p | `apps/or_app/test/timeline_sequence_view_test.dart` (nine lanes) — the target rule from the one fact, two spellings of one scope comparing equal, and the reshaped sequence keeping each clip attached to its track; the panel's own 10 lanes in `sequence_contents_panel_test.dart` cover the hidden controls | widget |
 
 ## Non-goals and rejected alternatives
 
