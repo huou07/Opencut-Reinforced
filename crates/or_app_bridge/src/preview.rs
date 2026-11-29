@@ -15736,6 +15736,114 @@ mod desktop {
             );
         }
 
+        /// The EXPORT asks for its frames with `render_integrated`, and a compound clip
+        /// must draw there too.
+        ///
+        /// The two lanes above prove different halves and neither proves this one: the
+        /// LAYOUT lane builds a programme from a real project but never draws it, and the
+        /// DRAW lane builds its programme by hand and never asks how the export asks. A
+        /// nested branch that lived only in `render_with_size` — the preview's own door —
+        /// would leave both green and export a black rectangle. That is not a hypothetical
+        /// shape: `render_with_size` and `render_integrated` are two doors onto one
+        /// implementation, and the export uses the second.
+        #[test]
+        fn an_export_of_a_compound_clip_draws_the_sequence_it_names() {
+            let duration = RationalTime::new(1, 1).expect("a second");
+            let document = or_core::ProjectDocument::new("nested export");
+            let key = ProgramKey {
+                project_id: document.id(),
+                project_instance_id: ProjectInstanceId::generate(),
+                revision: document.revision(),
+            };
+            // `PreviewProgram` is not `Clone`, and it does not need to be: `inner_program`
+            // is a pure builder, so asking it twice for the same key and duration gives
+            // two programmes that describe the same sequence. That is what the comparison
+            // below relies on, and it is stated here rather than left for a reader to
+            // wonder about.
+            let outer = compound_program(key, duration, inner_program(key, duration));
+            let time = RationalTime::new(1, 2).expect("half a second");
+            let cancellation = CancellationToken::new();
+            // Exactly what `export_program` calls: `render_integrated`, the export size,
+            // `fail_on_decode_error` on, packed pixels, transparent background.
+            let exported = resources()
+                .render_integrated(
+                    &outer,
+                    time,
+                    Some((WIDTH, HEIGHT)),
+                    None,
+                    true,
+                    RenderOutput::Packed,
+                    or_render::SyntheticColor::TRANSPARENT,
+                    &cancellation,
+                )
+                .expect("the export frame renders");
+            // The sequence drawn on its own, through the SAME door, so a difference can
+            // only come from the compound clip's nesting rather than from the door.
+            let direct = resources()
+                .render_integrated(
+                    &inner_program(key, duration),
+                    time,
+                    Some((WIDTH, HEIGHT)),
+                    None,
+                    true,
+                    RenderOutput::Packed,
+                    or_render::SyntheticColor::TRANSPARENT,
+                    &cancellation,
+                )
+                .expect("the inner frame renders");
+            assert_eq!(
+                exported.pixels, direct.pixels,
+                "an export of a compound clip must be the sequence's own frame"
+            );
+            assert!(
+                ink_bounds(&exported.pixels).is_some(),
+                "an exported compound clip drew a blank frame"
+            );
+        }
+
+        /// One video clip drawing `inner`, which is what `add_clip` builds for a compound.
+        fn compound_program(
+            key: ProgramKey,
+            duration: RationalTime,
+            inner: PreviewProgram,
+        ) -> PreviewProgram {
+            let mut outer = inner_program(key, duration);
+            outer.video_clips = vec![VideoClip {
+                shader: None,
+                source: MediaSourceRef::from_file_path("/fixture/nested-never-decoded.png")
+                    .expect("a source"),
+                source_dimensions: None,
+                packed_rgb: true,
+                timeline_start: RationalTime::ZERO,
+                source_start: RationalTime::ZERO,
+                duration,
+                playback_rate: RationalRate::ONE,
+                reversed: false,
+                frozen: false,
+                transform: Transform::IDENTITY,
+                crop: Crop::NONE,
+                opacity: Opacity::OPAQUE,
+                blend: BlendMode::Normal,
+                mask: None,
+                chroma_key: None,
+                corner_pin: None,
+                curves: None,
+                wheels: None,
+                lut: None,
+                animation: ClipAnimation::default(),
+                effects: Vec::new(),
+                bypassed: 0,
+                transition_in: None,
+                transition_out: None,
+                adjustment: false,
+                nested: Some(Box::new(inner)),
+                track_effects: Vec::new(),
+                track_bypassed: 0,
+            }];
+            outer.text_clips = Vec::new();
+            outer
+        }
+
         /// The inner programme the lane above draws through a compound clip.
         fn inner_program(key: ProgramKey, duration: RationalTime) -> PreviewProgram {
             PreviewProgram {

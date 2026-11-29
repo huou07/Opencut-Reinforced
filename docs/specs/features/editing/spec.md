@@ -96,6 +96,15 @@ one validated command path with exact, comparable values.
   may have saved since. A nested sequence's sound is NOT mixed, and a compound clip
   therefore reports that it carries none: a mixer row that moves for a reason the
   mixer does not share is worse than one that cannot move.
+- **R16h** The EXPORT path MUST draw a compound clip exactly as the preview does. Both
+  doorways onto a frame (`RenderResources::render_with_size` for the window and
+  `render_integrated` for the export) reach one implementation, so a compound clip's
+  picture is the nested programme rendered by the same renderer at the same size — and a
+  lane MUST assert it through `render_integrated`, because a nested branch added to only
+  one door would leave a layout lane and a hand-built draw lane green while the export
+  wrote a black rectangle. The exported frame MUST be the sequence's own frame byte for
+  byte, and an exported compound clip MUST NOT be blank.
+
 - **R16** A compound clip MUST name its sequence, not embed it. A sequence is held
   once, at document level, and is drawn by any number of compound clips. The reason
   is not size alone: an embedded copy would make "the same inner timeline" and "two
@@ -264,6 +273,7 @@ A compound clip occupies one block on the timeline, and the timeline it draws is
 | AC9 | `crates/or_core/src/application/tests/history.rs` | unit |
 | R9, R10, R11 | `apps/or_app/test/shortcut_sheet_test.dart`, `apps/or_app/test/widget_test.dart`, `scripts/ui_scenarios/compact-editor-journey.json` | widget + journey |
 | R12 | `crates/or_core/src/application/tests/queries.rs` (bounded page); `crates/or_app_bridge/src/api/project.rs::media_display_name_tests` (a file URI, a percent-escaped name, a raw path on either separator, a source with no name) and the clip page view test asserting `media_name`; `apps/or_app/test/widget_test.dart` "a clip whose media sits on an unloaded library page still names its file" | unit + widget |
+| R16h | `crates/or_app_bridge/src/preview.rs::shutter_integration_tests::an_export_of_a_compound_clip_draws_the_sequence_it_names` — asks for the frame through `RenderResources::render_integrated` with the export's own arguments (the output size, `fail_on_decode_error`, packed pixels, transparent background) and requires the result to be the sequence's own frame BYTE FOR BYTE, plus a non-blank ink test. The sequence is also drawn through the same door, so a difference can only come from the nesting. **Proven red** by disabling the nested branch: `an export of a compound clip must be the sequence's own frame`, followed by `EXPORT_MEDIA_DECODE_FAILED — the media source file does not exist`, which is what exporting the placeholder source looks like | unit |
 | R16a, AC10a | `crates/or_core/src/application/tests/sequences.rs` (six lanes: name/rate/canvas, a name it cannot show, one undo step each, a sequence a clip draws, a missing sequence, an audio track); `crates/or_cli/tests/semantic_cli.rs::timeline_sequences_are_created_listed_and_removed`; `apps/or_app/test/project_error_message_test.dart` (the three refusals read as sentences) | unit + CLI + widget |
 | R16c, AC10c | `apps/or_app/test/sequence_clip_paste_test.dart` (both lanes proven red by disabling the compound clipboard arm) | widget |
 | R16b, AC10b | `crates/or_app_bridge/src/preview.rs::a_compound_clip_draws_the_sequence_it_names` (byte identity, proven red by disabling the nested branch); `crates/or_cli/tests/semantic_cli.rs::a_compound_clip_can_be_placed_and_is_refused_when_it_names_nothing` | unit + CLI |
