@@ -1127,7 +1127,9 @@ mod visual_write_tests {
     #[test]
     fn a_shader_reference_is_written_only_when_asked_and_only_if_held() {
         let mut visual = graded();
-        let mut view = view_of(&visual);
+        // The view is READ here, never changed: a `mut` binding would suggest the
+        // assertion below could be about something this lane wrote.
+        let view = view_of(&visual);
         assert_eq!(view.shader_name, "", "an unshaded layer names nothing");
         assert!(!view.update_shader, "and an update does not write one");
 

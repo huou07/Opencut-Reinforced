@@ -633,7 +633,6 @@ impl Drop for PngSequenceExportWriter {
 mod sequence_destination_tests {
     use super::check_sequence_destination;
     use std::fs;
-    use std::path::PathBuf;
 
     /// A private scratch folder that removes itself, so two lanes cannot see each
     /// other's probes and neither leaves one behind.
@@ -711,7 +710,6 @@ mod sequence_refresh_tests {
         PngSequenceExportWriter, check_sequence_refresh_destination, sequence_refreshes_in_place,
     };
     use std::fs;
-    use std::path::PathBuf;
 
     /// A private scratch folder that removes itself, with the guard returned.
     ///

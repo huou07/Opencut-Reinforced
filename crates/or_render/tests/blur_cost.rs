@@ -567,8 +567,7 @@ fn a_glow_boundary_is_cheaper_on_the_device_than_on_the_host() {
 fn a_grain_boundary_is_cheaper_on_the_device_than_on_the_host() {
     use or_core::{Crop, Mask, Opacity, Transform};
     use or_render::{
-        AdjustmentLayer, CompositorLayer, GradeControls, RenderDevice, RenderScale, RenderSize,
-        RgbaVideoLayer,
+        AdjustmentLayer, CompositorLayer, GradeControls, RenderScale, RenderSize, RgbaVideoLayer,
     };
 
     let Ok(device) = or_render::RenderDevice::shared() else {

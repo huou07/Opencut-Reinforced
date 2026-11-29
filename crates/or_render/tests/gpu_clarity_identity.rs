@@ -15,7 +15,7 @@
 mod support;
 
 use or_core::EffectReference;
-use or_render::{RenderDevice, process_visual_rgba};
+use or_render::process_visual_rgba;
 
 const WIDTH: u32 = 83;
 const HEIGHT: u32 = 57;

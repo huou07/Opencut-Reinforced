@@ -267,7 +267,6 @@ fn a_drawable_grade_stays_on_the_device_and_a_masked_one_does_not() {
     };
     let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
     let base = frame(40);
-    let top = frame(90);
     static EFFECTS: [EffectReference; 3] = [
         EffectReference::Exposure { stops_milli: 300 },
         EffectReference::Contrast {

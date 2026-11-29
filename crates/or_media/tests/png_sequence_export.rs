@@ -11,7 +11,6 @@
 //!   halfway looks finished to anyone who has not counted them.
 
 use or_media::PngSequenceExportWriter;
-use std::path::PathBuf;
 
 /// A destination inside a folder of its own.
 ///
