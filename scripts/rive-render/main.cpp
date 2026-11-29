@@ -116,6 +116,92 @@ int usage(const char* message)
 }
 } // namespace
 
+/// Prints what a .riv holds as one JSON object: artboards, and per artboard its
+/// animations and state machines.
+///
+/// JSON by hand rather than a library: the shape is three arrays of strings and one
+/// string per name needs escaping, which is the only thing this has to get right.
+void print_json_string(const std::string& text)
+{
+    std::printf("\"");
+    for (char character : text)
+    {
+        switch (character)
+        {
+            case '"': std::printf("\\\""); break;
+            case '\\': std::printf("\\\\"); break;
+            case '\n': std::printf("\\n"); break;
+            case '\r': std::printf("\\r"); break;
+            case '\t': std::printf("\\t"); break;
+            default:
+                if (static_cast<unsigned char>(character) < 0x20)
+                    std::printf("\\u%04x", character);
+                else
+                    std::printf("%c", character);
+        }
+    }
+    std::printf("\"");
+}
+
+int describe(const char* source)
+{
+    std::string surface_why;
+    std::unique_ptr<orrive::Surface> surface = orrive::Surface::make(surface_why);
+    if (!surface)
+    {
+        std::fprintf(stderr, "%s\n", surface_why.c_str());
+        return 3;
+    }
+    const std::vector<uint8_t> bytes = read_file(source);
+    if (bytes.empty())
+    {
+        std::fprintf(stderr, "the file is empty or cannot be read: %s\n", source);
+        return 4;
+    }
+    rive::ImportResult imported = rive::ImportResult::malformed;
+    rive::rcp<rive::File> file = rive::File::import(
+        rive::Span<const uint8_t>(bytes.data(), bytes.size()), surface->context(), &imported);
+    if (!file || imported != rive::ImportResult::success)
+    {
+        std::fprintf(stderr, "this is not a readable .riv file (import result %d)\n",
+                     (int)imported);
+        return 4;
+    }
+
+    std::printf("{\"bytes\": %zu, \"artboards\": [", bytes.size());
+    const size_t count = file->artboardCount();
+    for (size_t index = 0; index < count; ++index)
+    {
+        const std::string name = file->artboardNameAt(index);
+        std::unique_ptr<rive::ArtboardInstance> artboard =
+            name.empty() ? file->artboardAt(index) : file->artboardNamed(name);
+        std::printf("%s{\"name\": ", index == 0 ? "" : ", ");
+        print_json_string(name);
+        // The bounds are what a person needs to know whether the file will be cropped
+        // at the size they asked for, so they are part of the answer rather than
+        // something they discover in the render.
+        std::printf(", \"width\": %.3f, \"height\": %.3f", artboard->bounds().width(),
+                    artboard->bounds().height());
+        std::printf(", \"animations\": [");
+        for (size_t at = 0; at < artboard->animationCount(); ++at)
+        {
+            if (at > 0)
+                std::printf(", ");
+            print_json_string(artboard->animationNameAt(at));
+        }
+        std::printf("], \"state_machines\": [");
+        for (size_t at = 0; at < artboard->stateMachineCount(); ++at)
+        {
+            if (at > 0)
+                std::printf(", ");
+            print_json_string(artboard->stateMachineNameAt(at));
+        }
+        std::printf("]}");
+    }
+    std::printf("]}\n");
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
     // The probe the catalog names. It answers the version of the RUNTIME the helper
@@ -132,6 +218,14 @@ int main(int argc, char** argv)
                     OR_RIVE_RUNTIME_TAG);
         return 0;
     }
+    // `--describe` answers what the file HOLDS, so a person (or a panel) can choose an
+    // artboard, a state machine or an animation before anything is rendered. Rendering
+    // without it means guessing which of several artboards the file opens by default,
+    // and a file with a state machine draws something different from the animation of
+    // the same name.
+    if (argc == 3 && std::strcmp(argv[1], "--describe") == 0)
+        return describe(argv[2]);
+
     if (argc < 7)
         return usage("not enough arguments");
 

@@ -214,6 +214,16 @@ pub fn start_companion_job(id: String) -> Result<CompanionRunView, String> {
     process::start(&id, &[]).map(run_view)
 }
 
+/// What the file a job would render actually holds, when the tool can be asked.
+///
+/// A `.riv` may carry several artboards and, on each, both an animation and a state
+/// machine, so "render it" is a choice the person has not made yet. A panel that started
+/// the job anyway would render one of several answers and never say which. A format that
+/// holds exactly one thing answers `None`, which is not an error.
+pub fn describe_companion_input(id: String, input_path: String) -> Result<Option<String>, String> {
+    process::describe_input(&id, std::path::Path::new(&input_path))
+}
+
 /// Starts a job that needs one file, with the file the person picked.
 ///
 /// The file is passed through untouched: OR never copies or moves a source the

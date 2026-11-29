@@ -524,6 +524,29 @@ mod tests {
         }
     }
 
+    /// Only a format that can hold more than one thing to draw describes itself.
+    ///
+    /// A `describe` command is the catalog saying "this program can be asked what the
+    /// file holds". A renderer whose input is one picture — an HTML page, a glTF scene,
+    /// a Lottie document — has nothing to answer, so it must NOT declare one: a panel
+    /// that asked would get a JSON document of what, exactly?
+    #[test]
+    fn a_describe_command_is_declared_only_where_the_format_needs_it() {
+        let rive = crate::tool("rive").expect("the rive entry exists");
+        let describe = rive.describe.expect("rive describes its input");
+        assert_eq!(describe.program, "rive-render");
+        assert_eq!(describe.args, vec!["--describe", "{input}"]);
+        for id in ["lottie", "gltf", "html"] {
+            assert!(
+                crate::tool(id)
+                    .expect("the entry exists")
+                    .describe
+                    .is_none(),
+                "{id} renders one thing, so it has nothing to describe"
+            );
+        }
+    }
+
     /// The catalog's setup command must be runnable by the button that runs it.
     ///
     /// `or tools setup rive` executes the string in the entry. A shell one-liner with a

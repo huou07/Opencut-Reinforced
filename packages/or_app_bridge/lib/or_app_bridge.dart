@@ -58,6 +58,7 @@ export 'src/rust/api/external_tools.dart'
         ExternalToolView,
         checkExternalTool,
         companionRuns,
+        describeCompanionInput,
         launchExternalTool,
         listExternalTools,
         readyExternalTools,

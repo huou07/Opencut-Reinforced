@@ -51,6 +51,20 @@ Future<List<CompanionRunView>> companionRuns() =>
 Future<CompanionRunView> startCompanionJob({required String id}) =>
     RustLib.instance.api.crateApiExternalToolsStartCompanionJob(id: id);
 
+/// What the file a job would render actually holds, when the tool can be asked.
+///
+/// A `.riv` may carry several artboards and, on each, both an animation and a state
+/// machine, so "render it" is a choice the person has not made yet. A panel that started
+/// the job anyway would render one of several answers and never say which. A format that
+/// holds exactly one thing answers `None`, which is not an error.
+Future<String?> describeCompanionInput({
+  required String id,
+  required String inputPath,
+}) => RustLib.instance.api.crateApiExternalToolsDescribeCompanionInput(
+  id: id,
+  inputPath: inputPath,
+);
+
 /// Starts a job that needs one file, with the file the person picked.
 ///
 /// The file is passed through untouched: OR never copies or moves a source the

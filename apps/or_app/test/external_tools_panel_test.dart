@@ -53,6 +53,7 @@ Widget _host({
   CompanionJobWithInputStarter? runStarterWithInput,
   CompanionRunStopper? runStopper,
   CompanionInputPicker? pickJobInput,
+  CompanionInputDescriber? inputDescriber,
 }) {
   return MaterialApp(
     home: Scaffold(
@@ -87,6 +88,7 @@ Widget _host({
                 output: null,
               ),
           pickJobInput: pickJobInput,
+          inputDescriber: inputDescriber,
           runStopper:
               runStopper ??
               (id) async => const CompanionRunState(
@@ -174,6 +176,114 @@ void main() {
     expect(started, <String>[
       'rive:/tmp/logo.riv',
     ], reason: 'the file the person picked is the file the job is given');
+  });
+
+  /// A file that holds more than one thing to draw is a CHOICE, and the panel says what
+  /// the file holds before the job runs.
+  ///
+  /// A `.riv` can carry several artboards and, on each, both an animation and a state
+  /// machine. Starting the job without saying so renders one of several answers on the
+  /// person's behalf; the answer appears in the row, and it stays after the run so it
+  /// outlives the button.
+  testWidgets('a file that holds several things says what it holds', (
+    tester,
+  ) async {
+    final rive = _tool(
+      id: 'rive',
+      state: 'ready',
+      jobLabel: 'Render a Rive file to a WebM clip',
+      jobInputLabel: 'Rive file',
+      jobInputExtensions: const <String>['riv'],
+    );
+    String? askedFor;
+    await tester.pumpWidget(
+      _host(
+        tools: <CompanionTool>[rive],
+        pickJobInput: (_) async => '/media/logo.riv',
+        inputDescriber: (id, path) async {
+          askedFor = '$id:$path';
+          return '{"artboards": [{"name": "Artboard 1"}]}';
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('companion-tool-rive')));
+    await tester.pumpAndSettle();
+    final start = find.byKey(const ValueKey('companion-tool-rive-job-start'));
+    await tester.ensureVisible(start);
+    await tester.pump();
+    await tester.tap(start);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(
+      askedFor,
+      'rive:/media/logo.riv',
+      reason: 'the tool is asked about the file the person actually picked',
+    );
+    final shown = find.byKey(const ValueKey('companion-tool-rive-described'));
+    expect(shown, findsOneWidget);
+    expect(
+      (tester.widget<Text>(shown)).data,
+      contains('Artboard 1'),
+      reason:
+          'the row must show what the file holds, not merely that it was asked',
+    );
+  });
+
+  /// A tool that cannot answer is not a tool that cannot render.
+  ///
+  /// The description is an extra fact, not a precondition: a helper that fails to
+  /// describe its input still runs, and the row says why there is nothing to show
+  /// instead of refusing to start.
+  testWidgets('a tool that cannot describe its file still runs', (
+    tester,
+  ) async {
+    final rive = _tool(
+      id: 'rive',
+      state: 'ready',
+      jobLabel: 'Render a Rive file to a WebM clip',
+      jobInputLabel: 'Rive file',
+      jobInputExtensions: const <String>['riv'],
+    );
+    var started = 0;
+    await tester.pumpWidget(
+      _host(
+        tools: <CompanionTool>[rive],
+        pickJobInput: (_) async => '/media/logo.riv',
+        inputDescriber: (id, path) async => throw StateError('cannot read'),
+        runStarterWithInput: (id, path) async {
+          started += 1;
+          return const CompanionRunState(
+            running: true,
+            pid: 46,
+            elapsedSeconds: 0,
+            exitCode: null,
+            lastLine: '',
+            detail: 'Running for 0s as process 46.',
+            output: null,
+          );
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('companion-tool-rive')));
+    await tester.pumpAndSettle();
+    final start = find.byKey(const ValueKey('companion-tool-rive-job-start'));
+    await tester.ensureVisible(start);
+    await tester.pump();
+    await tester.tap(start);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(started, 1, reason: 'a failed description must not stop the job');
+    final shown = find.byKey(const ValueKey('companion-tool-rive-described'));
+    expect(shown, findsOneWidget);
+    expect(
+      (tester.widget<Text>(shown)).data,
+      contains('could not be read'),
+      reason: 'the person is told why there is nothing to show',
+    );
   });
 
   testWidgets('a cancelled file dialog starts nothing and says nothing', (

@@ -255,6 +255,66 @@ fn job_input(input: Option<&Path>) -> Result<Option<PathBuf>, String> {
     }
 }
 
+/// What the file a job would render actually holds.
+///
+/// A format that can carry several artboards, and on each both an animation and a state
+/// machine, cannot be rendered "as the default" without choosing one of several answers
+/// on the person's behalf. Where the catalog names a `describe` command, this asks it;
+/// a tool without one answers `None`, which is the honest answer for a format that holds
+/// exactly one thing.
+///
+/// The output is passed through as the JSON the program printed, so a panel does not
+/// need a second definition of "what a Rive file is" — and a program that answers with
+/// something else is reported rather than half-parsed here.
+pub fn describe_input(id: &str, input: &Path) -> Result<Option<String>, String> {
+    let descriptor = tool(id).ok_or_else(|| format!("unknown companion tool: {id}"))?;
+    let Some(command) = descriptor.describe else {
+        return Ok(None);
+    };
+    let status = probe(descriptor);
+    if status.state != ToolState::Ready {
+        return Err(format!(
+            "{} is not ready: {}",
+            descriptor.name, status.detail
+        ));
+    }
+    let input =
+        std::path::absolute(input).map_err(|error| format!("{}: {error}", input.display()))?;
+    let directory = companion_directory(id);
+    let runner = crate::SystemCommandRunner::new();
+    let mut args: Vec<&str> = Vec::with_capacity(command.args.len());
+    let placeholder = input.display().to_string();
+    for argument in command.args {
+        args.push(if *argument == "{input}" {
+            placeholder.as_str()
+        } else {
+            argument
+        });
+    }
+    // The trait has to be in scope for ; the runner itself is the product's one
+    // implementation, so nothing here invents a second way to start a program.
+    use or_core::CommandRunner as _;
+    let output = runner.run_in(command.program, &args, Some(&directory))?;
+    if !output.success {
+        let text = if output.stderr.trim().is_empty() {
+            output.stdout
+        } else {
+            output.stderr
+        };
+        return Err(text.trim().to_owned());
+    }
+    let text = output.stdout.trim().to_owned();
+    // A program that answers with nothing has not described the file; saying "empty" is
+    // better than handing a panel a blank document to render as though it were a shape.
+    if text.is_empty() {
+        return Err(format!(
+            "{} described the file with nothing",
+            descriptor.name
+        ));
+    }
+    Ok(Some(text))
+}
+
 /// The descriptor, if this tool can be started right now. Both start paths ask
 /// the same question, so neither can drift from the other's answer.
 fn startable(root: &Path, id: &str) -> Result<&'static ToolDescriptor, String> {

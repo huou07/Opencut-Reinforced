@@ -191,12 +191,31 @@ typedef CompanionJobWithInputStarter = Future<CompanionRunState> Function(
 /// Asks the person for the one file a job needs.
 typedef CompanionInputPicker = Future<String?> Function(CompanionTool tool);
 
+/// Asks the tool what the chosen file holds, when the tool can say.
+///
+/// Injected like every other call so a lane can answer without a real helper, and
+/// nullable so a panel with no channel still reports a job rather than failing to start
+/// one.
+typedef CompanionInputDescriber = Future<String?> Function(
+  String id,
+  String inputPath,
+);
+
 /// Stops whatever that tool is running.
 typedef CompanionRunStopper = Future<CompanionRunState> Function(String id);
 
 Future<Map<String, CompanionRunState>> loadCompanionRuns() async {
   final runs = await rust.companionRuns();
   return {for (final run in runs) run.id: CompanionRunState.fromBridge(run)};
+}
+
+/// Asks the tool what the file it is about to render holds, when it can answer.
+///
+/// A format that carries several things to draw makes "start" ambiguous, and the answer
+/// is shown before the job runs rather than after. `null` means the tool cannot describe
+/// its input, which is not a failure.
+Future<String?> describeCompanionInput(String id, String inputPath) async {
+  return rust.describeCompanionInput(id: id, inputPath: inputPath);
 }
 
 Future<CompanionRunState> startCompanionJob(String id) async {
@@ -232,6 +251,7 @@ class ExternalToolsPanel extends StatefulWidget {
     this.runLoader = loadCompanionRuns,
     this.runStarter = startCompanionJob,
     this.runStarterWithInput = startCompanionJobWithInput,
+    this.inputDescriber = describeCompanionInput,
     this.runStopper = stopCompanionJob,
     this.pickJobInput,
   });
@@ -243,6 +263,9 @@ class ExternalToolsPanel extends StatefulWidget {
   final CompanionRunLoader runLoader;
   final CompanionRunStarter runStarter;
   final CompanionJobWithInputStarter runStarterWithInput;
+
+  /// Asks the tool what the picked file holds; null when this window cannot ask.
+  final CompanionInputDescriber? inputDescriber;
   final CompanionRunStopper runStopper;
 
   /// The file dialog for a job that cannot run without one. Null when the
@@ -263,6 +286,9 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
   String? _error;
   Map<String, CompanionRunState> _runs = <String, CompanionRunState>{};
   final Set<String> _runBusy = <String>{};
+
+  /// What the last file chosen for a tool held, by tool id.
+  final Map<String, String> _described = <String, String>{};
   Timer? _poll;
 
   @override
@@ -325,6 +351,26 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
       inputPath = await pick(tool);
       // A cancelled dialog is not an error: nothing was asked to happen.
       if (inputPath == null || inputPath.isEmpty || !mounted) return;
+      // What the file HOLDS, before the render rather than after it. A format that
+      // carries several artboards, or both an animation and a state machine, cannot be
+      // rendered "as the default" without choosing one on the person's behalf — so the
+      // answer is shown and the run still starts, which is the honest order: the panel
+      // does not decide which artboard a file means.
+      final describe = widget.inputDescriber;
+      if (describe != null) {
+        try {
+          final described = await describe(tool.id, inputPath);
+          if (described != null && described.isNotEmpty && mounted) {
+            setState(() => _described[tool.id] = described);
+          }
+        } catch (error) {
+          // A tool that cannot answer is not a tool that cannot render; the job still
+          // runs, and the panel says why it has nothing to show.
+          if (mounted) {
+            setState(() => _described[tool.id] = 'could not be read: $error');
+          }
+        }
+      }
     }
     setState(() => _runBusy.add(tool.id));
     try {
@@ -582,6 +628,7 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
                   run: _runs[tool.id],
                   runBusy: _runBusy.contains(tool.id),
                   onStartJob: () => _startJob(tool),
+                  described: _described[tool.id],
                   onStopJob: () => _stopJob(tool),
                 ),
                 if (tool != tools.last)
@@ -663,6 +710,7 @@ class _ToolRow extends StatelessWidget {
     required this.runBusy,
     required this.onStartJob,
     required this.onStopJob,
+    required this.described,
   });
 
   final CompanionTool tool;
@@ -681,6 +729,9 @@ class _ToolRow extends StatelessWidget {
   final VoidCallback onCopyRemove;
   final CompanionRunState? run;
   final bool runBusy;
+
+  /// What the last file chosen for this tool held, when the tool could say.
+  final String? described;
   final VoidCallback onStartJob;
   final VoidCallback onStopJob;
 
@@ -1006,6 +1057,21 @@ class _ToolRow extends StatelessWidget {
                 ],
               ],
             ),
+            // What the last chosen file held. Shown whether or not the run has started,
+            // because it is what tells a person whether the job would draw the artboard
+            // they meant — and it stays after the run so the answer outlives the button.
+            if (described != null) ...[
+              const SizedBox(height: OrSpacing.x2),
+              Text(
+                described!,
+                key: ValueKey('companion-tool-${tool.id}-described'),
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 11,
+                  height: 1.4,
+                ),
+              ),
+            ],
             if (run != null) ...[
               const SizedBox(height: OrSpacing.x2),
               Text(

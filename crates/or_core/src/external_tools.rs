@@ -339,6 +339,14 @@ pub struct ToolDescriptor {
     pub gui_program: Option<&'static str>,
     /// The probe command: running it must print a version on success.
     pub probe: CommandSpec,
+    /// A command that describes the file a job would render, when the tool can answer.
+    ///
+    /// Some formats hold more than one thing to draw: a `.riv` may carry several
+    /// artboards and, on each, both an animation and a state machine. A job that
+    /// renders "the default" therefore renders one of several answers without saying
+    /// which. Where the program can be asked, the catalog names the question, and the
+    /// setup step becomes a choice rather than a guess.
+    pub describe: Option<CommandSpec>,
     /// The tool's own command line, so a run never borrows the probe's flags.
     ///
     /// `probe` answers "is this installed"; `run` is what a person would type
@@ -421,6 +429,7 @@ pub const TOOLS: &[ToolDescriptor] = &[
         size_hint: "about 80 MB with codecs",
         runtime: "Native executable; no runtime to install",
         gui_program: None,
+        describe: None,
         probe: CommandSpec::new("ffmpeg", &["-version"]),
         run: Some(CommandSpec::new("ffmpeg", &[])),
         package: None,
@@ -517,6 +526,7 @@ pub const TOOLS: &[ToolDescriptor] = &[
         size_hint: "about 90 MB",
         runtime: "Native executable; npm is bundled",
         gui_program: None,
+        describe: None,
         probe: CommandSpec::new("node", &["--version"]),
         run: Some(CommandSpec::new("node", &[])),
         package: None,
@@ -560,6 +570,7 @@ pub const TOOLS: &[ToolDescriptor] = &[
         size_hint: "about 300 MB with the browser download",
         runtime: "Node.js and a Chromium browser",
         gui_program: None,
+        describe: None,
         probe: CommandSpec::new("npx", &["--no-install", "puppeteer-lottie", "--version"]),
         run: Some(CommandSpec::new("node", &[])),
         package: Some("puppeteer-lottie"),
@@ -628,6 +639,7 @@ pub const TOOLS: &[ToolDescriptor] = &[
         size_hint: "about 300 MB with the browser download",
         runtime: "Node.js and a Chromium browser",
         gui_program: None,
+        describe: None,
         probe: CommandSpec::new("npx", &["--no-install", "three", "--version"]),
         // `three` has no command line of its own; a glTF render goes through a
         // script the project owns, so there is nothing OR may launch directly.
@@ -724,6 +736,7 @@ pub const TOOLS: &[ToolDescriptor] = &[
         size_hint: "about 300 MB with the browser download",
         runtime: "Node.js and a Chromium browser",
         gui_program: None,
+        describe: None,
         probe: CommandSpec::new("npx", &["--no-install", "puppeteer", "--version"]),
         // Puppeteer has no command line of its own, so there is nothing OR may launch
         // directly: every render goes through the script the project owns.
@@ -823,6 +836,7 @@ pub const TOOLS: &[ToolDescriptor] = &[
         gui_program: None,
         // The helper is what OR probes, because it is what OR launches. A checkout of
         // the runtime is a build input, not something a probe should find.
+        describe: Some(CommandSpec::new("rive-render", &["--describe", "{input}"])),
         probe: CommandSpec::new("rive-render", &["--version"]),
         // The helper takes a file and writes frames; there is no interactive mode,
         // so there is nothing OR may launch directly.
