@@ -35,6 +35,7 @@ import '../project/project_gateway.dart';
 import '../project/source_path.dart';
 import '../project/timeline_clip_clipboard.dart';
 import '../screens/sequence_contents_panel.dart';
+import '../screens/title_text_dialog.dart';
 import '../production/audio_tool_flows.dart';
 import '../production/media_import_flow.dart';
 import '../production/media_artifact_mailbox.dart';
@@ -1824,6 +1825,7 @@ class _AppShellState extends State<AppShell> {
               onAddSequenceTrack: _addSequenceTrack,
               onRemoveSequenceClip: _removeSequenceClip,
               onInsertSequenceTitle: _insertSequenceTitle,
+              onAskTitleText: _askForTitleText,
               onUpdateTimelineTextClip: _updateTimelineTextClip,
               onUpdateTimelineClipVisualSettings:
                   _updateTimelineClipVisualSettings,
@@ -6413,6 +6415,16 @@ class _AppShellState extends State<AppShell> {
   }
 
   /// Takes a clip out of a held sequence, answering whether it landed.
+  /// Asks for the words a title will carry.
+  ///
+  /// Answers null when the person backed out, so the caller does not insert an empty
+  /// title. The dialog refuses a blank one itself; this is the second half, because a
+  /// cancelled dialog and a blank one must not be the same answer.
+  Future<String?> _askForTitleText() => showDialog<String>(
+    context: context,
+    builder: (_) => const TitleTextDialog(),
+  );
+
   /// Puts a title INSIDE a sequence, through the scoped verb.
   ///
   /// The gap this closes: the window could make a sequence, add a track and take a clip
@@ -6421,6 +6433,7 @@ class _AppShellState extends State<AppShell> {
   Future<bool> _insertSequenceTitle(
     String sequenceId,
     ProjectSequenceTitleTarget target,
+    String text,
   ) async {
     final session = _activeSession;
     final current = _activeProject;
@@ -6433,7 +6446,7 @@ class _AppShellState extends State<AppShell> {
         trackId: target.trackId,
         timelineStart: target.timelineStart,
         timelineDuration: target.timelineDuration,
-        text: 'Title',
+        text: text,
       );
       return result.succeeded;
     } catch (_) {

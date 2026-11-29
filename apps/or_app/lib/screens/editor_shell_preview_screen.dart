@@ -125,6 +125,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onAddSequenceTrack,
     this.onRemoveSequenceClip,
     this.onInsertSequenceTitle,
+    this.onAskTitleText,
     this.onUpdateTimelineTextClip,
     this.onMoveTimelineClip,
     this.onMoveTimelineClips,
@@ -353,8 +354,13 @@ class EditorShellPreviewScreen extends StatefulWidget {
   final Future<bool> Function(
     String sequenceId,
     ProjectSequenceTitleTarget target,
+    String text,
   )?
   onInsertSequenceTitle;
+
+  /// Asks for the words a title will carry, answering null when backed out.
+  final Future<String?> Function()? onAskTitleText;
+
   final Future<void> Function(
     ProjectReadModel,
     ProjectTimelineTrack,
@@ -1655,15 +1661,20 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   /// The same door the CLI walks, and the gap this closes: adding a track and taking a
   /// clip out both existed, but nothing could add one — so a sequence made in this window
   /// stayed empty for ever, and the compound clip drawing it stayed transparent.
-  Future<void> _insertTitleInsideOpenSequence(
-    ProjectSequenceTitleTarget target,
-  ) async {
+  /// Asks for the words, then puts the title inside the open sequence.
+  ///
+  /// Two steps deliberately: the panel knows WHICH track and WHERE, and only the person
+  /// knows WHAT. A button that inserted a clip called "Title" would be a title nobody
+  /// asked for, and the text field that would fix it lives in the timeline this panel has
+  /// not swapped to.
+  Future<void> _askForSequenceTitle(ProjectSequenceTitleTarget target) async {
+    final ask = widget.onAskTitleText;
+    final insert = widget.onInsertSequenceTitle;
     final open = _openSequence;
-    if (open == null || widget.onInsertSequenceTitle == null) return;
-    final inserted = await widget.onInsertSequenceTitle!(
-      open.sequenceId,
-      target,
-    );
+    if (ask == null || insert == null || open == null) return;
+    final text = await ask();
+    if (!mounted || text == null) return;
+    final inserted = await insert(open.sequenceId, target, text);
     if (!mounted) return;
     if (!inserted) {
       _showTimelineEditError('That title could not be added to the sequence.');
@@ -1985,9 +1996,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   onRemoveSequenceClip: _openSequence == null
                       ? null
                       : _removeClipInsideOpenSequence,
-                  onInsertSequenceTitle: _openSequence == null
+                  onAskSequenceTitle:
+                      widget.onAskTitleText == null || _openSequence == null
                       ? null
-                      : _insertTitleInsideOpenSequence,
+                      : _askForSequenceTitle,
                   masterGainMillidecibels: _masterGain,
                   masterCeilingMillidecibels: _masterCeiling,
                   loudnessCorrection: _loudnessCorrection,
@@ -2967,7 +2979,7 @@ class _EditorToolPanel extends StatelessWidget {
     this.onCloseSequence,
     this.onAddSequenceTrack,
     this.onRemoveSequenceClip,
-    this.onInsertSequenceTitle,
+    this.onAskSequenceTitle,
     this.onResetMeterHolds,
     this.compositions = const [],
     this.onReloadCompositions,
@@ -3000,7 +3012,12 @@ class _EditorToolPanel extends StatelessWidget {
   final VoidCallback? onCloseSequence;
   final ValueChanged<ProjectTimelineTrackKind>? onAddSequenceTrack;
   final ValueChanged<ProjectTimelineClip>? onRemoveSequenceClip;
-  final ValueChanged<ProjectSequenceTitleTarget>? onInsertSequenceTitle;
+
+  /// Asks the screen to put a title on a track of the open sequence.
+  ///
+  /// The screen owns the dialog and the insert, because the words are what only the
+  /// person knows and the panel is drawn inside a sheet it cannot reach past.
+  final Future<void> Function(ProjectSequenceTitleTarget)? onAskSequenceTitle;
 
   /// Reads the files one render read, when a row is expanded.
   ///
@@ -3197,7 +3214,7 @@ class _EditorToolPanel extends StatelessWidget {
         onClose: onCloseSequence,
         onAddTrack: onAddSequenceTrack,
         onRemoveClip: onRemoveSequenceClip,
-        onInsertTitle: onInsertSequenceTitle,
+        onAskTitle: onAskSequenceTitle,
       );
     }
     if (selectedTool == 'Text') {

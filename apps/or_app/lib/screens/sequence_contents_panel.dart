@@ -50,7 +50,7 @@ class SequenceContentsPanel extends StatelessWidget {
     this.onClose,
     this.onAddTrack,
     this.onRemoveClip,
-    this.onInsertTitle,
+    this.onAskTitle,
     this.busy = false,
   });
 
@@ -85,14 +85,18 @@ class SequenceContentsPanel extends StatelessWidget {
   /// the capacity checks are the timeline's.
   final ValueChanged<ProjectTimelineClip>? onRemoveClip;
 
-  /// Puts a title INTO this sequence, on the track it is given.
+  /// Asks for a title for this sequence, on the track it is given.
   ///
   /// The gap this closes: adding a track and taking a clip out existed, but nothing
   /// could add one — so a sequence made in this window stayed empty for ever, and the
   /// compound clip drawing it stayed transparent. A title is what a person can type with
   /// nothing else on screen, and it is enough to stop the sequence being an empty
-  /// rectangle. Absent rather than inert without a session.
-  final ValueChanged<ProjectSequenceTitleTarget>? onInsertTitle;
+  /// rectangle.
+  ///
+  /// Async and answering the TEXT rather than a target: the words are the one thing this
+  /// panel cannot know, so the screen asks for them and builds the target itself once it
+  /// has them. Absent rather than inert without a session.
+  final Future<void> Function(ProjectSequenceTitleTarget target)? onAskTitle;
 
   final bool busy;
 
@@ -198,14 +202,18 @@ class SequenceContentsPanel extends StatelessWidget {
   /// same offer can sit above the tracks, where it is reachable from both states.
   Widget? _titleOffer(ProjectSequenceTimeline read) {
     final track = _firstTextTrack(read);
-    if (onInsertTitle == null || track == null) return null;
+    final ask = onAskTitle;
+    if (ask == null || track == null) return null;
     return Align(
       alignment: Alignment.centerLeft,
       child: OutlinedButton(
         key: const ValueKey('sequence-insert-title'),
+        // The button hands the target over and does not await anything: the screen asks
+        // for the words and inserts, and a panel that awaited would have to know what a
+        // successful insert does to its own state.
         onPressed: busy
             ? null
-            : () => onInsertTitle!(
+            : () => ask(
                 ProjectSequenceTitleTarget(
                   trackId: track.trackId,
                   timelineStart: _endOfSequence(read),

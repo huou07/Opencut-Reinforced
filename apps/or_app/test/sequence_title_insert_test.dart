@@ -31,7 +31,7 @@ ProjectSequenceTimeline sequenceWith({required bool textTrack}) {
 
 Widget host({
   required ProjectSequenceTimeline sequence,
-  ValueChanged<ProjectSequenceTitleTarget>? onInsertTitle,
+  Future<void> Function(ProjectSequenceTitleTarget)? onAskTitle,
 }) {
   return MaterialApp(
     home: Scaffold(
@@ -40,7 +40,7 @@ Widget host({
         onRefresh: () {},
         onClose: () {},
         onAddTrack: (_) {},
-        onInsertTitle: onInsertTitle,
+        onAskTitle: onAskTitle,
       ),
     ),
   );
@@ -52,7 +52,7 @@ void main() {
     await tester.pumpWidget(
       host(
         sequence: sequenceWith(textTrack: true),
-        onInsertTitle: (target) => asked = target,
+        onAskTitle: (target) async => asked = target,
       ),
     );
 
@@ -76,7 +76,7 @@ void main() {
     // Absent rather than disabled: a disabled button whose reason has to be guessed is
     // worse than a button that is not there beside the three that make a track.
     await tester.pumpWidget(
-      host(sequence: sequenceWith(textTrack: false), onInsertTitle: (_) {}),
+      host(sequence: sequenceWith(textTrack: false), onAskTitle: (_) async {}),
     );
 
     expect(
@@ -122,7 +122,7 @@ void main() {
         ],
       );
       await tester.pumpWidget(
-        host(sequence: sequence, onInsertTitle: (target) => asked = target),
+        host(sequence: sequence, onAskTitle: (target) async => asked = target),
       );
 
       await tester.tap(find.byKey(const ValueKey('sequence-insert-title')));
