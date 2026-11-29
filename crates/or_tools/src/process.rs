@@ -180,8 +180,83 @@ pub fn start_job(id: &str, input: Option<&Path>) -> Result<CompanionRun, String>
     start_job_in(&companion_root(), id, input)
 }
 
+/// What a job should be told beyond the file it renders.
+///
+/// A format that holds several things to draw needs the person to say which. These are
+/// the choices the CATALOG's program accepts: the helper named them, and this struct is
+/// how a caller passes them through without the app building a command line.
+#[derive(Clone, Debug, Default)]
+pub struct JobChoices {
+    /// Which artboard to draw, when the file holds more than one.
+    pub artboard: Option<String>,
+    /// Which state machine to run, when the artboard has one.
+    pub state_machine: Option<String>,
+    /// Which animation to play, when playing one is what was asked for.
+    pub animation: Option<String>,
+}
+
+impl JobChoices {
+    /// The arguments these choices add, in the helper's own spelling.
+    ///
+    /// A state machine and an animation together are REFUSED by the helper, so they are
+    /// refused here too: two ways to advance one artboard would fight, and a silent
+    /// choice between them is worse than a sentence.
+    pub fn arguments(&self) -> Result<Vec<String>, String> {
+        if self.state_machine.is_some() && self.animation.is_some() {
+            return Err(
+                "a render can drive a state machine or play an animation, not both.".to_owned(),
+            );
+        }
+        let mut arguments = Vec::new();
+        for (flag, value) in [
+            ("--artboard", &self.artboard),
+            ("--state-machine", &self.state_machine),
+            ("--animation", &self.animation),
+        ] {
+            if let Some(value) = value {
+                let trimmed = value.trim();
+                if trimmed.is_empty() {
+                    return Err(format!("{flag} needs a name."));
+                }
+                arguments.push(flag.to_owned());
+                arguments.push(trimmed.to_owned());
+            }
+        }
+        Ok(arguments)
+    }
+}
+
 /// The same job, in a stated folder.
 pub fn start_job_in(root: &Path, id: &str, input: Option<&Path>) -> Result<CompanionRun, String> {
+    start_job_with_choices_in(root, id, input, &JobChoices::default())
+}
+
+/// A job with the choices a file's contents made necessary.
+pub fn start_job_with_choices_in(
+    root: &Path,
+    id: &str,
+    input: Option<&Path>,
+    choices: &JobChoices,
+) -> Result<CompanionRun, String> {
+    let extra = choices.arguments()?;
+    start_job_core(root, id, input, &extra)
+}
+
+/// A job started with the default choices, in the default folder.
+pub fn start_job_with_choices(
+    id: &str,
+    input: Option<&Path>,
+    choices: &JobChoices,
+) -> Result<CompanionRun, String> {
+    start_job_with_choices_in(&companion_root(), id, input, choices)
+}
+
+fn start_job_core(
+    root: &Path,
+    id: &str,
+    input: Option<&Path>,
+    extra: &[String],
+) -> Result<CompanionRun, String> {
     let descriptor = startable(root, id)?;
     let job = descriptor.job.ok_or_else(|| {
         format!(
@@ -216,15 +291,20 @@ pub fn start_job_in(root: &Path, id: &str, input: Option<&Path>) -> Result<Compa
         JobOutput::Folder => Some(frames_path(root, id, started_at_ms)),
         JobOutput::File => None,
     };
+    let mut argv = job_arguments(
+        &job,
+        staged.as_deref(),
+        input,
+        Some(&output),
+        frames.as_deref(),
+    )?;
+    // The choices go AFTER the catalog's own arguments: they refine what the job draws,
+    // and a program that reads its positional arguments in order must see the file and
+    // the frames folder first.
+    argv.extend(extra.iter().cloned());
     let mut steps = vec![JobStep {
         program: job.program.to_owned(),
-        argv: job_arguments(
-            &job,
-            staged.as_deref(),
-            input,
-            Some(&output),
-            frames.as_deref(),
-        )?,
+        argv,
     }];
     if let Some(stitch) = job.stitch {
         steps.push(JobStep {

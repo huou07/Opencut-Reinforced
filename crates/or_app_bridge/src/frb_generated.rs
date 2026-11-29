@@ -35,7 +35,7 @@
 
 use crate::api::project::*;
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, ReadBytesExt, WriteBytesExt};
-use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
+use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
 use flutter_rust_bridge::{Handler, IntoIntoDart};
 
 // Section: boilerplate
@@ -46,7 +46,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 701381171;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 2015963884;
 
 // Section: executor
 
@@ -9617,6 +9617,49 @@ fn wire__crate__api__external_tools__start_companion_job_impl(
         },
     )
 }
+fn wire__crate__api__external_tools__start_companion_job_with_choices_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "start_companion_job_with_choices",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_id = <String>::sse_decode(&mut deserializer);
+            let api_input_path = <String>::sse_decode(&mut deserializer);
+            let api_artboard = <Option<String>>::sse_decode(&mut deserializer);
+            let api_state_machine = <Option<String>>::sse_decode(&mut deserializer);
+            let api_animation = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::external_tools::start_companion_job_with_choices(
+                        api_id,
+                        api_input_path,
+                        api_artboard,
+                        api_state_machine,
+                        api_animation,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__external_tools__start_companion_job_with_input_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -15172,49 +15215,55 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        188 => wire__crate__api__external_tools__start_companion_job_with_input_impl(
+        188 => wire__crate__api__external_tools__start_companion_job_with_choices_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        189 => wire__crate__api__external_tools__stop_companion_job_impl(
+        189 => wire__crate__api__external_tools__start_companion_job_with_input_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        190 => wire__crate__api__effect_library__toggle_effect_favourite_impl(
+        190 => wire__crate__api__external_tools__stop_companion_job_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        191 => wire__crate__api__effect_library__transition_preset_root_impl(
+        191 => wire__crate__api__effect_library__toggle_effect_favourite_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        192 => wire__crate__api__effect_library__transition_reference_for_impl(
+        192 => wire__crate__api__effect_library__transition_preset_root_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        193 => {
+        193 => wire__crate__api__effect_library__transition_reference_for_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        194 => {
             wire__crate__api__user_asset__user_asset_bytes_impl(port, ptr, rust_vec_len, data_len)
         }
-        194 => {
+        195 => {
             wire__crate__api__user_asset__user_asset_credits_impl(port, ptr, rust_vec_len, data_len)
         }
-        195 => {
+        196 => {
             wire__crate__api__user_asset__user_asset_entry_impl(port, ptr, rust_vec_len, data_len)
         }
-        196 => {
+        197 => {
             wire__crate__api__user_asset__user_asset_library_impl(port, ptr, rust_vec_len, data_len)
         }
-        197 => wire__crate__api__user_asset__user_asset_library_root_impl(
+        198 => wire__crate__api__user_asset__user_asset_library_root_impl(
             port,
             ptr,
             rust_vec_len,
@@ -21522,7 +21571,7 @@ mod io {
     use flutter_rust_bridge::for_generated::byteorder::{
         NativeEndian, ReadBytesExt, WriteBytesExt,
     };
-    use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
+    use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
     use flutter_rust_bridge::{Handler, IntoIntoDart};
 
     // Section: boilerplate

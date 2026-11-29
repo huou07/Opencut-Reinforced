@@ -524,6 +524,45 @@ mod tests {
         }
     }
 
+    /// The choices a caller makes travel as the program's own flags.
+    #[test]
+    fn a_choice_becomes_the_flag_the_program_names() {
+        let choices = process::JobChoices {
+            artboard: Some("Artboard 3".to_owned()),
+            state_machine: Some("State Machine 1".to_owned()),
+            animation: None,
+        };
+        assert_eq!(
+            choices.arguments().expect("two choices are allowed"),
+            vec![
+                "--artboard",
+                "Artboard 3",
+                "--state-machine",
+                "State Machine 1"
+            ]
+        );
+        // Two ways to advance one artboard would fight; refusing is the only honest
+        // answer, and a blank name is a caller's mistake rather than a choice.
+        let both = process::JobChoices {
+            state_machine: Some("a".to_owned()),
+            animation: Some("b".to_owned()),
+            ..Default::default()
+        };
+        assert!(both.arguments().is_err());
+        let blank = process::JobChoices {
+            artboard: Some("   ".to_owned()),
+            ..Default::default()
+        };
+        assert!(blank.arguments().is_err());
+        // No choice is a valid request: the program then draws what the file opens with.
+        assert!(
+            process::JobChoices::default()
+                .arguments()
+                .unwrap()
+                .is_empty()
+        );
+    }
+
     /// Only a format that can hold more than one thing to draw describes itself.
     ///
     /// A `describe` command is the catalog saying "this program can be asked what the

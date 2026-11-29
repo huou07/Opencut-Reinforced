@@ -64,6 +64,7 @@ export 'src/rust/api/external_tools.dart'
         readyExternalTools,
         startCompanionJob,
         startCompanionJobWithInput,
+        startCompanionJobWithChoices,
         stopCompanionJob;
 export 'src/rust/api/performance.dart'
     show

@@ -77,6 +77,25 @@ Future<CompanionRunView> startCompanionJobWithInput({
   inputPath: inputPath,
 );
 
+/// Starts a job with the file the person picked AND what they chose about it.
+///
+/// A `.riv` holding four artboards needs to be told which one; the choices travel as the
+/// names the program accepts, so a panel never builds a command line and a new choice is
+/// a field here rather than a string a screen concatenates.
+Future<CompanionRunView> startCompanionJobWithChoices({
+  required String id,
+  required String inputPath,
+  String? artboard,
+  String? stateMachine,
+  String? animation,
+}) => RustLib.instance.api.crateApiExternalToolsStartCompanionJobWithChoices(
+  id: id,
+  inputPath: inputPath,
+  artboard: artboard,
+  stateMachine: stateMachine,
+  animation: animation,
+);
+
 /// Stops whatever that tool is running here.
 Future<CompanionRunView> stopCompanionJob({required String id}) =>
     RustLib.instance.api.crateApiExternalToolsStopCompanionJob(id: id);

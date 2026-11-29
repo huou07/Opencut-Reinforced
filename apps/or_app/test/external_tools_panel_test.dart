@@ -54,6 +54,7 @@ Widget _host({
   CompanionRunStopper? runStopper,
   CompanionInputPicker? pickJobInput,
   CompanionInputDescriber? inputDescriber,
+  CompanionJobWithChoiceStarter? runStarterWithChoice,
 }) {
   return MaterialApp(
     home: Scaffold(
@@ -89,6 +90,7 @@ Widget _host({
               ),
           pickJobInput: pickJobInput,
           inputDescriber: inputDescriber,
+          runStarterWithChoice: runStarterWithChoice,
           runStopper:
               runStopper ??
               (id) async => const CompanionRunState(
@@ -284,6 +286,116 @@ void main() {
       contains('could not be read'),
       reason: 'the person is told why there is nothing to show',
     );
+  });
+
+  /// A file with four artboards is a question with four answers, and the panel asks it.
+  ///
+  /// Rendering the first artboard and saying nothing is how a person exports the wrong
+  /// one and only finds out in the output. The answer travels to the starter as a
+  /// CHOICE, not as extra words on a command line.
+  testWidgets('a file with several artboards is a choice, not a default', (
+    tester,
+  ) async {
+    final rive = _tool(
+      id: 'rive',
+      state: 'ready',
+      jobLabel: 'Render a Rive file to a WebM clip',
+      jobInputLabel: 'Rive file',
+      jobInputExtensions: const <String>['riv'],
+    );
+    CompanionJobChoice? chosen;
+    await tester.pumpWidget(
+      _host(
+        tools: <CompanionTool>[rive],
+        pickJobInput: (_) async => '/media/logo.riv',
+        inputDescriber: (id, path) async =>
+            '{"artboards": ['
+            '{"name": "Artboard 3", "animations": ["Timeline 1"], '
+            '"state_machines": ["State Machine 1"]},'
+            '{"name": "base", "animations": ["Timeline 1"], '
+            '"state_machines": ["State Machine 1"]}]}',
+        runStarterWithChoice: (id, path, choice) async {
+          chosen = choice;
+          return const CompanionRunState(
+            running: true,
+            pid: 47,
+            elapsedSeconds: 0,
+            exitCode: null,
+            lastLine: '',
+            detail: 'Running for 0s as process 47.',
+            output: null,
+          );
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('companion-tool-rive')));
+    await tester.pumpAndSettle();
+    final start = find.byKey(const ValueKey('companion-tool-rive-job-start'));
+    await tester.ensureVisible(start);
+    await tester.pump();
+    await tester.tap(start);
+    await tester.pumpAndSettle();
+
+    // The dialog appears because the file offers a choice.
+    expect(find.byKey(const ValueKey('job-choice-dialog')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('job-choice-artboard')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('base').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('job-choice-start')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(
+      chosen?.artboard,
+      'base',
+      reason:
+          'the artboard the person picked is the one the job is told to draw',
+    );
+  });
+
+  /// Backing out of the choice starts nothing, and is not an error.
+  testWidgets('backing out of the choice starts nothing', (tester) async {
+    final rive = _tool(
+      id: 'rive',
+      state: 'ready',
+      jobLabel: 'Render a Rive file to a WebM clip',
+      jobInputLabel: 'Rive file',
+      jobInputExtensions: const <String>['riv'],
+    );
+    var started = 0;
+    await tester.pumpWidget(
+      _host(
+        tools: <CompanionTool>[rive],
+        pickJobInput: (_) async => '/media/logo.riv',
+        inputDescriber: (id, path) async =>
+            '{"artboards": [{"name": "a"}, {"name": "b"}]}',
+        runStarterWithChoice: (id, path, choice) async {
+          started += 1;
+          return const CompanionRunState(
+            running: true,
+            pid: 48,
+            elapsedSeconds: 0,
+            exitCode: null,
+            lastLine: '',
+            detail: 'Running for 0s as process 48.',
+            output: null,
+          );
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('companion-tool-rive')));
+    await tester.pumpAndSettle();
+    final start = find.byKey(const ValueKey('companion-tool-rive-job-start'));
+    await tester.ensureVisible(start);
+    await tester.pump();
+    await tester.tap(start);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('job-choice-cancel')));
+    await tester.pumpAndSettle();
+    expect(started, 0, reason: 'a cancelled choice is not a start');
   });
 
   testWidgets('a cancelled file dialog starts nothing and says nothing', (

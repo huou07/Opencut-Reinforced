@@ -235,6 +235,28 @@ pub fn start_companion_job_with_input(
     process::start_job(&id, Some(std::path::Path::new(&input_path))).map(run_view)
 }
 
+/// Starts a job with the file the person picked AND what they chose about it.
+///
+/// A `.riv` holding four artboards needs to be told which one; the choices travel as the
+/// names the program accepts, so a panel never builds a command line and a new choice is
+/// a field here rather than a string a screen concatenates.
+#[allow(clippy::too_many_arguments)]
+pub fn start_companion_job_with_choices(
+    id: String,
+    input_path: String,
+    artboard: Option<String>,
+    state_machine: Option<String>,
+    animation: Option<String>,
+) -> Result<CompanionRunView, String> {
+    let choices = process::JobChoices {
+        artboard,
+        state_machine,
+        animation,
+    };
+    process::start_job_with_choices(&id, Some(std::path::Path::new(&input_path)), &choices)
+        .map(run_view)
+}
+
 /// Stops whatever that tool is running here.
 pub fn stop_companion_job(id: String) -> Result<CompanionRunView, String> {
     process::stop(&id).map(run_view)

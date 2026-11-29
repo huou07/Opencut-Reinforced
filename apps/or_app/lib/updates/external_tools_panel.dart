@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -191,6 +192,29 @@ typedef CompanionJobWithInputStarter = Future<CompanionRunState> Function(
 /// Asks the person for the one file a job needs.
 typedef CompanionInputPicker = Future<String?> Function(CompanionTool tool);
 
+/// What a person chose about a file that holds more than one thing to draw.
+///
+/// A `.riv` can carry four artboards and, on each, both an animation and a state machine.
+/// The panel asks; this says what the answer was. Empty fields mean "whatever the file
+/// opens with", which is what the catalog's own arguments already do.
+class CompanionJobChoice {
+  const CompanionJobChoice({this.artboard, this.stateMachine, this.animation});
+
+  final String? artboard;
+  final String? stateMachine;
+  final String? animation;
+
+  bool get isDefault =>
+      artboard == null && stateMachine == null && animation == null;
+}
+
+/// Expected to become `CompanionJobWithChoiceStarter`.
+typedef CompanionJobWithChoiceStarter = Future<CompanionRunState> Function(
+  String id,
+  String inputPath,
+  CompanionJobChoice choice,
+);
+
 /// Asks the tool what the chosen file holds, when the tool can say.
 ///
 /// Injected like every other call so a lane can answer without a real helper, and
@@ -216,6 +240,23 @@ Future<Map<String, CompanionRunState>> loadCompanionRuns() async {
 /// its input, which is not a failure.
 Future<String?> describeCompanionInput(String id, String inputPath) async {
   return rust.describeCompanionInput(id: id, inputPath: inputPath);
+}
+
+/// Starts a job with the file the person picked and what they chose about it.
+Future<CompanionRunState> startCompanionJobWithChoices(
+  String id,
+  String inputPath,
+  CompanionJobChoice choice,
+) async {
+  return CompanionRunState.fromBridge(
+    await rust.startCompanionJobWithChoices(
+      id: id,
+      inputPath: inputPath,
+      artboard: choice.artboard,
+      stateMachine: choice.stateMachine,
+      animation: choice.animation,
+    ),
+  );
 }
 
 Future<CompanionRunState> startCompanionJob(String id) async {
@@ -251,6 +292,7 @@ class ExternalToolsPanel extends StatefulWidget {
     this.runLoader = loadCompanionRuns,
     this.runStarter = startCompanionJob,
     this.runStarterWithInput = startCompanionJobWithInput,
+    this.runStarterWithChoice = startCompanionJobWithChoices,
     this.inputDescriber = describeCompanionInput,
     this.runStopper = stopCompanionJob,
     this.pickJobInput,
@@ -263,6 +305,9 @@ class ExternalToolsPanel extends StatefulWidget {
   final CompanionRunLoader runLoader;
   final CompanionRunStarter runStarter;
   final CompanionJobWithInputStarter runStarterWithInput;
+
+  /// Starts a job that needs a file AND a choice about it.
+  final CompanionJobWithChoiceStarter? runStarterWithChoice;
 
   /// Asks the tool what the picked file holds; null when this window cannot ask.
   final CompanionInputDescriber? inputDescriber;
@@ -333,11 +378,62 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
     }
   }
 
+  /// What a described file offers, read as the helper prints it.
+  ///
+  /// The shape is the program's own JSON, so this reads the two arrays it needs and
+  /// treats anything else as "nothing to choose". Parsing it here rather than in Rust
+  /// keeps the choice in the layer that asks the person: a program that grows a field
+  /// must not require a change to the engine.
+  static List<String> _names(dynamic value) {
+    if (value is! List) return const <String>[];
+    return [
+      for (final entry in value)
+        if (entry is String && entry.isNotEmpty) entry,
+    ];
+  }
+
+  /// Asks which artboard, and which way to advance it, when the file offers a choice.
+  ///
+  /// A file with ONE artboard and nothing else to pick is started without a dialog, so
+  /// the common case does not grow a step. `null` means the person backed out.
+  Future<CompanionJobChoice?> _askChoice(
+    CompanionTool tool,
+    String described,
+    String inputPath,
+  ) async {
+    dynamic parsed;
+    try {
+      parsed = jsonDecode(described);
+    } on FormatException {
+      return const CompanionJobChoice();
+    }
+    final artboards = parsed is Map ? parsed['artboards'] : null;
+    if (artboards is! List || artboards.isEmpty) {
+      return const CompanionJobChoice();
+    }
+    // One artboard is not a choice; a file with several is.
+    final first = artboards.first;
+    if (artboards.length == 1 && first is Map) {
+      final names = _names(first['state_machines']);
+      if (names.length <= 1) return const CompanionJobChoice();
+    }
+    if (!mounted) return null;
+    return showDialog<CompanionJobChoice>(
+      context: context,
+      builder: (context) => _JobChoiceDialog(
+        tool: tool,
+        artboards: artboards,
+        inputPath: inputPath,
+      ),
+    );
+  }
+
   Future<void> _startJob(CompanionTool tool) async {
     if (_runBusy.contains(tool.id)) return;
     // A renderer needs the animation it should render: the dialog is part of
     // starting the job, so the button is the whole flow and no path is typed.
     String? inputPath;
+    CompanionJobChoice? chosen;
     if (tool.jobNeedsInput) {
       final pick = widget.pickJobInput;
       if (pick == null) {
@@ -353,15 +449,16 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
       if (inputPath == null || inputPath.isEmpty || !mounted) return;
       // What the file HOLDS, before the render rather than after it. A format that
       // carries several artboards, or both an animation and a state machine, cannot be
-      // rendered "as the default" without choosing one on the person's behalf — so the
-      // answer is shown and the run still starts, which is the honest order: the panel
-      // does not decide which artboard a file means.
+      // rendered "as the default" without choosing one on the person's behalf.
       final describe = widget.inputDescriber;
       if (describe != null) {
         try {
           final described = await describe(tool.id, inputPath);
           if (described != null && described.isNotEmpty && mounted) {
             setState(() => _described[tool.id] = described);
+            final choice = await _askChoice(tool, described, inputPath);
+            if (choice == null) return;
+            chosen = choice;
           }
         } catch (error) {
           // A tool that cannot answer is not a tool that cannot render; the job still
@@ -374,8 +471,11 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
     }
     setState(() => _runBusy.add(tool.id));
     try {
+      final starter = widget.runStarterWithChoice;
       final run = inputPath == null
           ? await widget.runStarter(tool.id)
+          : starter != null && chosen != null
+          ? await starter(tool.id, inputPath, chosen)
           : await widget.runStarterWithInput(tool.id, inputPath);
       if (!mounted) return;
       setState(() => _runs = {..._runs, tool.id: run});
@@ -685,6 +785,137 @@ class _Failure extends StatelessWidget {
         ),
         const SizedBox(height: OrSpacing.x2),
         OutlinedButton(onPressed: onRetry, child: const Text('Try again')),
+      ],
+    );
+  }
+}
+
+/// Asks which artboard to draw and which way to advance it.
+///
+/// Deliberately two dropdowns and a Start: a file with four artboards is a question with
+/// four answers, and the alternative — rendering the first one and saying nothing — is
+/// how a person ends up exporting the wrong artboard and reading their own name in the
+/// footer.
+class _JobChoiceDialog extends StatefulWidget {
+  const _JobChoiceDialog({
+    required this.tool,
+    required this.artboards,
+    required this.inputPath,
+  });
+
+  final CompanionTool tool;
+  final List<dynamic> artboards;
+  final String inputPath;
+
+  @override
+  State<_JobChoiceDialog> createState() => _JobChoiceDialogState();
+}
+
+class _JobChoiceDialogState extends State<_JobChoiceDialog> {
+  String? _artboard;
+  String? _stateMachine;
+  String? _animation;
+
+  Map<String, dynamic> get _chosen {
+    final name = _artboard;
+    for (final entry in widget.artboards) {
+      if (entry is Map && entry['name'] == name)
+        return entry.cast<String, dynamic>();
+    }
+    final first = widget.artboards.first;
+    return first is Map ? first.cast<String, dynamic>() : <String, dynamic>{};
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final names = <String>[
+      for (final entry in widget.artboards)
+        if (entry is Map && entry['name'] is String) entry['name'] as String,
+    ];
+    final chosen = _chosen;
+    final machines = _ExternalToolsPanelState._names(chosen['state_machines']);
+    final animations = _ExternalToolsPanelState._names(chosen['animations']);
+    return AlertDialog(
+      key: const ValueKey('job-choice-dialog'),
+      title: Text('What should ${widget.tool.name} draw?'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (names.length > 1) ...[
+            const Text('Artboard'),
+            DropdownButton<String>(
+              key: const ValueKey('job-choice-artboard'),
+              value: _artboard ?? names.first,
+              isExpanded: true,
+              items: [
+                for (final name in names)
+                  DropdownMenuItem(value: name, child: Text(name)),
+              ],
+              onChanged: (value) => setState(() {
+                _artboard = value;
+                // The machines and animations belong to the artboard, so a new artboard
+                // starts from ITS own defaults rather than from the old one's.
+                _stateMachine = null;
+                _animation = null;
+              }),
+            ),
+          ],
+          if (machines.length > 1) ...[
+            const SizedBox(height: OrSpacing.x2),
+            const Text('State machine'),
+            DropdownButton<String>(
+              key: const ValueKey('job-choice-state-machine'),
+              value: _stateMachine ?? machines.first,
+              isExpanded: true,
+              items: [
+                for (final name in machines)
+                  DropdownMenuItem(value: name, child: Text(name)),
+              ],
+              onChanged: (value) => setState(() => _stateMachine = value),
+            ),
+          ],
+          // A file that draws the same thing either way is not a question. The dialog
+          // only offers what the file actually has.
+          if (animations.isNotEmpty && machines.isEmpty) ...[
+            const SizedBox(height: OrSpacing.x2),
+            const Text('Animation'),
+            DropdownButton<String>(
+              key: const ValueKey('job-choice-animation'),
+              value: _animation ?? animations.first,
+              isExpanded: true,
+              items: [
+                for (final name in animations)
+                  DropdownMenuItem(value: name, child: Text(name)),
+              ],
+              onChanged: (value) => setState(() => _animation = value),
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('job-choice-cancel'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('job-choice-start'),
+          onPressed: () => Navigator.of(context).pop(
+            CompanionJobChoice(
+              // Only send what was actually chosen: an unset field means "whatever the
+              // file opens with", which is what the program already does.
+              artboard: names.length > 1 ? (_artboard ?? names.first) : null,
+              stateMachine: machines.length > 1
+                  ? (_stateMachine ?? machines.first)
+                  : null,
+              animation: animations.isNotEmpty && machines.isEmpty
+                  ? (_animation ?? animations.first)
+                  : null,
+            ),
+          ),
+          child: const Text('Render'),
+        ),
       ],
     );
   }
