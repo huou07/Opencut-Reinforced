@@ -227,6 +227,31 @@ each deliberate:
 - changing the artboard clears the machine picked for the previous one, because those
   names belong to the artboard they were read from.
 
+## A helper that cannot answer is not ready
+
+An installed `rive-render` from an earlier build answered its version and replied "not
+enough arguments" to `--describe`, while `or tools check rive` said `ready`. The panel had
+already been told the tool was fine, so the failure surfaced on the first question the new
+build asks — several clicks later, where it reads as a broken feature rather than a stale
+install.
+
+Nothing was wrong with the probe's POLICY; it asked the only question the catalog stated.
+The catalog now states more: `--version` ends with the options the helper accepts, and
+`ToolDescriptor.requires_capabilities` names what this build needs.
+
+Verified against a real old helper rather than only a fake — a shell script printing the
+bare version line:
+
+    rive: failed 0.1.830 — Rive renderer 0.1.830 is older than this build of OR: it does
+    not answer describe, artboard, state-machine. Run the setup command again to rebuild it.
+
+    (rebuilt) rive: ready 0.1.830 — Rive renderer is installed in OR's companion folder…
+
+**A two-step the fix itself exposed:** `or tools setup` embeds the recipe and its sources
+with `include_str!`, so rebuilding the HELPER without rebuilding `or` reinstalls the OLD
+sources. The first rebuild after the change still printed the bare version, which looked
+like the change had not taken.
+
 ## Windows: what was and was not verified
 
 The Windows host answers a probe and has Git for Windows. It does **not** have `bash` on
