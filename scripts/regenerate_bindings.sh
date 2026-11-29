@@ -45,6 +45,12 @@ if anchor not in text:
 open(path, "w").write(text.replace(anchor, block, 1))
 PY
   echo "Restored the clippy exemption in crates/or_app_bridge/src/frb_generated.rs"
+  # The exemption is inserted as TEXT, so the file no longer matches what `cargo fmt`
+  # produces — and the acceptance gate runs `cargo fmt --check`. Formatting here keeps a
+  # binding regeneration from failing a gate about something else entirely; it happened
+  # once and cost a full twelve-minute acceptance run to find.
+  cargo fmt -p or_app_bridge
+  echo "Formatted the generated bindings"
 }
 
 if [[ "${1:-}" == "--check" ]]; then
