@@ -45,10 +45,15 @@ feature_defs=(-DWITH_RIVE_TOOLS -DWITH_RIVE_TEXT -DRIVE_CANVAS -DWITH_RIVE_LAYOU
               "-DOR_RIVE_RUNTIME_TAG=\"$RIVE_RUNTIME_TAG\""
               "-DOR_RIVE_RUNTIME_VERSION=\"${RIVE_RUNTIME_TAG#runtime-v}\"")
 platform_defs=()
-extra_objects=()
 case "$(uname -s)" in
   Darwin)
-    platform_libs=(-framework OpenGL -framework CoreFoundation)
+    # Metal is not an OpenGL framework: the surface links Metal and Foundation, while
+    # the runtime's harfbuzz needs CoreText/CoreGraphics for shaping. OpenGL stays
+    # because the archive's GL backend is compiled in and referenced even when nothing
+    # calls it.
+    platform_libs=(-framework OpenGL -framework Metal -framework Foundation
+                   -framework CoreFoundation -framework CoreText -framework CoreGraphics
+                   -framework ApplicationServices -framework QuartzCore)
     platform_defs=(-DRIVE_APPLE)
     ;;
   Linux)
@@ -65,8 +70,19 @@ case "$(uname -s)" in
     ;;
 esac
 
+sources=("$here/main.cpp" "$here/surface.cpp")
+case "$(uname -s)" in
+  Darwin)
+    # Objective-C++ is required by the Metal surface; there is no C++ equivalent.
+    sources+=("$here/surface_metal.mm")
+    ;;
+  *)
+    sources+=("$here/surface_gl.cpp")
+    ;;
+esac
+
 "$cxx" -std=c++17 -O2 "${lto[@]}" "${feature_defs[@]}" "${platform_defs[@]}" \
-  "$here/main.cpp" \
+  "${sources[@]}" \
   -I"$RIVE_RUNTIME_SRC/include" \
   -I"$RIVE_RUNTIME_SRC/renderer/include" \
   -I"$RIVE_RUNTIME_SRC/renderer/glad" \
@@ -81,7 +97,6 @@ esac
   "$RIVE_RUNTIME_OUT/liblibwebp.a" \
   "$RIVE_RUNTIME_OUT/liblibjpeg.a" \
   "$RIVE_RUNTIME_OUT/libzlib.a" \
-  "${extra_objects[@]}" \
   "${platform_libs[@]}" \
   -o "$OR_RIVE_OUT/rive-render"
 

@@ -19,6 +19,7 @@
 #include <cstring>
 
 #if defined(__APPLE__)
+#include <dlfcn.h>
 #include <OpenGL/OpenGL.h>
 #include <OpenGL/gl3.h>
 #elif defined(_WIN32)
@@ -146,6 +147,18 @@ public:
 #endif
     }
 
+#if defined(__APPLE__)
+    /// One GL entry point, looked up in the framework that exports it.
+    static void* open_gl_symbol(const char* name)
+    {
+        static const void* handle = dlopen(
+            "/System/Library/Frameworks/OpenGL.framework/OpenGL", RTLD_LAZY | RTLD_LOCAL);
+        if (!handle)
+            return nullptr;
+        return dlsym(const_cast<void*>(handle), name);
+    }
+#endif
+
     void shutdown()
     {
 #if defined(__APPLE__)
@@ -189,7 +202,12 @@ public:
     static void* (*loader())(const char*)
     {
 #if defined(__APPLE__)
-        return nullptr; // macOS exposes GL through the linked framework
+        // A NULL loader is not "use the framework": glad dereferences it and the
+        // process dies before a single frame. macOS exposes GL through the OpenGL
+        // framework's own symbols, so the loader is `dlsym` against it — the same
+        // lookup Core OpenGL is documented to support for every entry point it
+        // exports, and the reason a CGL context alone is not enough.
+        return &open_gl_symbol;
 #elif defined(_WIN32)
         return reinterpret_cast<void* (*)(const char*)>(
             wglGetProcAddress);

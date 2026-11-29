@@ -230,6 +230,22 @@ pub const RIVE_BUILD_SOURCES: &[ToolScript] = &[
         contents: include_str!("../../../scripts/rive-render/main.cpp"),
     },
     ToolScript {
+        file: "surface.hpp",
+        contents: include_str!("../../../scripts/rive-render/surface.hpp"),
+    },
+    ToolScript {
+        file: "surface.cpp",
+        contents: include_str!("../../../scripts/rive-render/surface.cpp"),
+    },
+    ToolScript {
+        file: "surface_gl.cpp",
+        contents: include_str!("../../../scripts/rive-render/surface_gl.cpp"),
+    },
+    ToolScript {
+        file: "surface_metal.mm",
+        contents: include_str!("../../../scripts/rive-render/surface_metal.mm"),
+    },
+    ToolScript {
         file: "egl_context.hpp",
         contents: include_str!("../../../scripts/rive-render/egl_context.hpp"),
     },

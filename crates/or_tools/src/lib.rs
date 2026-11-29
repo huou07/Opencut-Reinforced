@@ -454,7 +454,18 @@ mod tests {
         let recipe = job.script.expect("rive ships a recipe");
         assert_eq!(recipe.file, "build_rive_companion.sh");
         let names: Vec<&str> = job.sources.iter().map(|file| file.file).collect();
-        assert_eq!(names, vec!["main.cpp", "egl_context.hpp", "png_writer.hpp"]);
+        assert_eq!(
+            names,
+            vec![
+                "main.cpp",
+                "surface.hpp",
+                "surface.cpp",
+                "surface_gl.cpp",
+                "surface_metal.mm",
+                "egl_context.hpp",
+                "png_writer.hpp"
+            ]
+        );
         // The recipe names the TRANSLATION UNIT; the two headers are reachable because
         // `main.cpp` includes them, which is the pair of facts that has to agree. Assert
         // both, because a renamed header that nothing includes is a file staged for
@@ -472,12 +483,21 @@ mod tests {
             recipe.contents.contains("main.cpp"),
             "the recipe compiles main.cpp by name"
         );
-        for header in ["egl_context.hpp", "png_writer.hpp"] {
+        // `main.cpp` includes the surface interface and the PNG writer; the two backends
+        // are selected by `surface.cpp`, which includes neither by name.
+        for header in ["surface.hpp", "png_writer.hpp"] {
             assert!(
                 main.contents.contains(&format!("#include \"{header}\"")),
                 "main.cpp includes {header}, which is why it has to be staged"
             );
         }
+        // A platform whose backend was not staged fails at LINK time on a symbol nothing
+        // defines, which is the same class of failure as `extra_objects` was: both
+        // surfaces ship because both platforms are supported.
+        assert!(
+            names.contains(&"surface_metal.mm") && names.contains(&"surface_gl.cpp"),
+            "both backends travel: a build that picked one would fail to link on the other"
+        );
         // And it must not write the helper into a subfolder: the folder OR puts on PATH
         // is the one the recipe is staged into.
         assert!(

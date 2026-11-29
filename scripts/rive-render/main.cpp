@@ -31,8 +31,8 @@ extern "C"
 #include "rive/renderer/gl/render_context_gl_impl.hpp"
 #include "rive/renderer/gl/render_target_gl.hpp"
 
-#include "egl_context.hpp"
 #include "png_writer.hpp"
+#include "surface.hpp"
 
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -176,14 +176,16 @@ int main(int argc, char** argv)
         return 7;
     }
 
-    orrive::HeadlessGL gl;
-    if (!gl.open())
-        return 3;
-    if (!gladLoadCustomLoader(reinterpret_cast<GLADloadfunc>(orrive::HeadlessGL::loader())))
+    // One surface, whichever backend this platform has. The reason a surface cannot
+    // come up is printed: "no render context" would hide that macOS's GL stops at 4.1.
+    std::string surface_why;
+    std::unique_ptr<orrive::Surface> surface = orrive::Surface::make(surface_why);
+    if (!surface)
     {
-        std::fprintf(stderr, "no GL entry points\n");
+        std::fprintf(stderr, "%s\n", surface_why.c_str());
         return 3;
     }
+    std::fprintf(stderr, "drawing through %s\n", surface->backend());
 
     const std::vector<uint8_t> bytes = read_file(source.c_str());
     if (bytes.empty())
@@ -192,17 +194,9 @@ int main(int argc, char** argv)
         return 4;
     }
 
-    std::unique_ptr<rive::gpu::RenderContext> context =
-        rive::gpu::RenderContextGLImpl::MakeContext();
-    if (!context)
-    {
-        std::fprintf(stderr, "no render context\n");
-        return 5;
-    }
-
     rive::ImportResult imported = rive::ImportResult::malformed;
     rive::rcp<rive::File> file = rive::File::import(
-        rive::Span<const uint8_t>(bytes.data(), bytes.size()), context.get(), &imported);
+        rive::Span<const uint8_t>(bytes.data(), bytes.size()), surface->context(), &imported);
     if (!file || imported != rive::ImportResult::success)
     {
         std::fprintf(stderr, "this is not a readable .riv file (import result %d)\n",
@@ -248,26 +242,8 @@ int main(int argc, char** argv)
             std::printf("drawing a still artboard\n");
     }
 
-    GLuint texture = 0;
-    glGenTextures(1, &texture);
-    glBindTexture(GL_TEXTURE_2D, texture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE,
-                 nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    GLuint read_buffer = 0;
-    glGenFramebuffers(1, &read_buffer);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, read_buffer);
-    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture,
-                           0);
-
-    rive::gpu::TextureRenderTargetGL target(static_cast<uint32_t>(width),
-                                           static_cast<uint32_t>(height));
-    target.setTargetTexture(texture);
-
-    std::vector<uint8_t> pixels(static_cast<size_t>(width) * height * 4u);
+    std::vector<uint8_t> pixels;
     float elapsed = 0.0f;
-    const float frame_seconds = 1.0f / static_cast<float>(fps);
     for (int index = 0; index < frame_count; ++index)
     {
         // Advance to this frame's instant. The machine is stepped at the fixed rate
@@ -285,13 +261,18 @@ int main(int argc, char** argv)
             elapsed += kFixedStep;
         }
 
+        if (!surface->beginFrame(static_cast<uint32_t>(width), static_cast<uint32_t>(height)))
+        {
+            std::fprintf(stderr, "cannot prepare a %dx%d frame\n", width, height);
+            return 7;
+        }
         rive::gpu::RenderContext::FrameDescriptor descriptor{};
         descriptor.renderTargetWidth = static_cast<uint32_t>(width);
         descriptor.renderTargetHeight = static_cast<uint32_t>(height);
         descriptor.loadAction = rive::gpu::LoadAction::clear;
         descriptor.clearColor = 0x00000000;
-        context->beginFrame(descriptor);
-        rive::RiveRenderer renderer(context.get());
+        surface->context()->beginFrame(descriptor);
+        rive::RiveRenderer renderer(surface->context());
         renderer.save();
         renderer.align(rive::Fit::contain,
                        rive::Alignment::center,
@@ -303,23 +284,21 @@ int main(int argc, char** argv)
             artboard->draw(&renderer);
         renderer.restore();
         rive::gpu::RenderContext::FlushResources flush{};
-        flush.renderTarget = &target;
-        context->flush(flush);
+        flush.renderTarget = surface->target();
+        // Metal records into the buffer it is given; GL ignores it. Either way the
+        // surface owns the decision, not this file.
+        flush.externalCommandBuffer = surface->commandBuffer();
+        surface->context()->flush(flush);
 
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, read_buffer);
-        glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-        // GL's rows arrive bottom up; every other companion writes top down, and the
-        // stitch inherits the PNG's order rather than ffmpeg's.
-        std::vector<uint8_t> flipped(pixels.size());
-        for (int row = 0; row < height; ++row)
-            std::memcpy(flipped.data() + static_cast<size_t>(row) * width * 4u,
-                        pixels.data() + static_cast<size_t>(height - 1 - row) * width * 4u,
-                        static_cast<size_t>(width) * 4u);
-
+        if (!surface->endFrame(pixels))
+        {
+            std::fprintf(stderr, "cannot read back frame %d\n", index);
+            return 7;
+        }
         char name[32];
         std::snprintf(name, sizeof(name), "frame-%04d.png", index);
         const std::string path = frames + "/" + name;
-        if (!orrive::png::write(path, flipped.data(), static_cast<uint32_t>(width),
+        if (!orrive::png::write(path, pixels.data(), static_cast<uint32_t>(width),
                                 static_cast<uint32_t>(height)))
         {
             std::fprintf(stderr, "cannot write %s\n", path.c_str());
@@ -329,8 +308,5 @@ int main(int argc, char** argv)
 
     std::printf("wrote %d frame(s) at %dx%d into %s\n", frame_count, width, height,
                 frames.c_str());
-    glDeleteFramebuffers(1, &read_buffer);
-    glDeleteTextures(1, &texture);
-    (void)frame_seconds;
     return 0;
 }
