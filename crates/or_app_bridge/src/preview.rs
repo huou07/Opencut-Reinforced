@@ -5396,7 +5396,6 @@ mod desktop {
         // lengths before and after. That is the only rule that cannot disagree with them:
         // anything else is a second copy of the pushes' own conditions.
         let pushed_before = (video_clips.len(), text_clips.len(), audio_clips.len());
-        let compound_span = (clip.clip_id, clip.timeline_start, clip.timeline_duration);
         if !render_track {
             // The picture is off but the track can still be heard: a video track
             // with its sound unmuted still reaches the mix. Only the soundtrack
