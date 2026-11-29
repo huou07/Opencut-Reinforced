@@ -281,3 +281,104 @@ fn a_boundary_with_two_blurs_takes_the_host_route() {
         "the host route drew a different picture from the CPU pipeline it delegates to"
     );
 }
+
+/// A clarity boundary is drawn on the device, and the composite is the host's.
+///
+/// Clarity reads the picture BESIDE its own blurred average, so it is the one
+/// neighbourhood effect whose device form needs three textures rather than two. If
+/// the plan drew it as a plain blur the composite would be a blurred picture with no
+/// local contrast — which is a different effect, and visibly so.
+#[test]
+fn a_clarity_boundary_draws_the_same_composite_and_the_device_draws_it() {
+    let Ok(device) = support::device() else {
+        return;
+    };
+    let base = picture(5);
+    let effects = [EffectReference::Clarity {
+        amount_basis_points: 6_000,
+        radius_milli: 5_000,
+    }];
+    let layers = [layer(&base), adjustment(&effects, None)];
+
+    RenderDevice::forget_graded_adjustments();
+    let drawn = device
+        .composite_layers(RenderSize::new(WIDTH, HEIGHT).expect("size"), &layers)
+        .expect("the device composites the stack")
+        .pixels()
+        .to_vec();
+    let on_device = RenderDevice::blurred_adjustments();
+
+    let reference = process_visual_rgba_fully_graded(
+        WIDTH,
+        HEIGHT,
+        &base,
+        &effects,
+        0,
+        &[],
+        RenderScale::UNITY,
+        NO_GRADE,
+    )
+    .expect("the CPU pipeline grades the picture");
+
+    let (count, worst) = differing(&reference, &drawn);
+    assert_eq!(
+        count, 0,
+        "the composited clarity boundary changed {count} bytes, worst by {worst}"
+    );
+    assert!(
+        on_device >= 1,
+        "the clarity boundary was drawn on the host; a lane that only compared bytes \
+         would pass either way"
+    );
+}
+
+/// A clarity with pointwise runs on either side keeps the CPU's order.
+///
+/// Without this, a plan could apply the contrast before the run that feeds it and
+/// still be byte-identical for a clarity alone.
+#[test]
+fn a_clarity_between_two_pointwise_runs_draws_the_hosts_picture() {
+    let Ok(device) = support::device() else {
+        return;
+    };
+    let base = picture(2);
+    let effects = [
+        EffectReference::Saturation {
+            amount_milli: 1_400,
+        },
+        EffectReference::Clarity {
+            amount_basis_points: 4_000,
+            radius_milli: 4_000,
+        },
+        EffectReference::Brightness { amount_milli: -80 },
+    ];
+    let layers = [layer(&base), adjustment(&effects, None)];
+
+    RenderDevice::forget_graded_adjustments();
+    let drawn = device
+        .composite_layers(RenderSize::new(WIDTH, HEIGHT).expect("size"), &layers)
+        .expect("the device composites the stack")
+        .pixels()
+        .to_vec();
+    assert!(
+        RenderDevice::blurred_adjustments() >= 1,
+        "the boundary took the host route, so its order is untested"
+    );
+
+    let reference = process_visual_rgba_fully_graded(
+        WIDTH,
+        HEIGHT,
+        &base,
+        &effects,
+        0,
+        &[],
+        RenderScale::UNITY,
+        NO_GRADE,
+    )
+    .expect("the CPU pipeline grades the picture");
+    let (count, worst) = differing(&reference, &drawn);
+    assert_eq!(
+        count, 0,
+        "a saturation-clarity-brightness boundary changed {count} bytes, worst by {worst}"
+    );
+}

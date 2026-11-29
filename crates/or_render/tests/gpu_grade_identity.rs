@@ -216,13 +216,16 @@ fn a_stack_the_shader_cannot_draw_falls_back_to_the_cpu() {
     };
     let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
     let source = ramp();
-    // A blur reads neighbouring pixels, so it has no coefficient form. The
-    // compositor must grade the whole stack on the host rather than drawing the
-    // exposure on the device and quietly leaving the blur out.
+    // A GLOW reads a threshold of the frame's own midtone before its blur, so it has
+    // neither a coefficient form nor a boundary plan. The compositor must grade the
+    // whole stack on the host rather than drawing the exposure on the device and
+    // quietly leaving the glow out. A blur is deliberately not used here any more: it
+    // IS drawable, so it would pass this lane for the wrong reason.
     let stack: [EffectReference; 2] = [
         EffectReference::Exposure { stops_milli: 300 },
-        EffectReference::GaussianBlur {
+        EffectReference::Glow {
             radius_milli: 2_000,
+            amount_basis_points: 4_000,
         },
     ];
     let want = expected(&source, &stack, 0);
@@ -319,16 +322,20 @@ fn an_export_of_an_undrawable_grade_still_takes_the_host_route() {
     };
     let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
     let source = ramp();
+    // A GLOW, not a blur: a blur boundary is now a plan the device draws, so it would
+    // pass this lane for the wrong reason. A glow needs a threshold against the
+    // frame's own midtone before its blur, which no plan here covers.
     let stack: [EffectReference; 2] = [
         EffectReference::Exposure { stops_milli: 300 },
-        EffectReference::GaussianBlur {
+        EffectReference::Glow {
             radius_milli: 2_000,
+            amount_basis_points: 4_000,
         },
     ];
     let layers = [layer(&source), adjustment(&stack, 0)];
-    // A blur cannot be drawn by the coefficient shader, so the export reads the
-    // picture back, grades it on the host and converts afterwards. It must still
-    // produce the reference planes exactly.
+    // A glow cannot be drawn by the coefficient shader or by a boundary plan, so the
+    // export reads the picture back, grades it on the host and converts afterwards. It
+    // must still produce the reference planes exactly.
     let planes = renderer
         .composite_layers_nv12(size, &layers)
         .expect("the host route still exports");
@@ -434,21 +441,24 @@ fn a_boundary_the_shader_cannot_draw_splits_the_run() {
     let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
     let source = ramp();
     let first: [EffectReference; 1] = [EffectReference::Exposure { stops_milli: 250 }];
-    let blur: [EffectReference; 1] = [EffectReference::GaussianBlur {
+    // A glow, for the same reason the fallback lane uses one: a blur boundary is now
+    // its own plan, so it would not split a run at all.
+    let glow: [EffectReference; 1] = [EffectReference::Glow {
         radius_milli: 2_000,
+        amount_basis_points: 4_000,
     }];
     let last: [EffectReference; 1] = [EffectReference::Saturation {
         amount_milli: 1_300,
     }];
 
     let one = expected(&source, &first, 0);
-    let two = expected(&one, &blur, 0);
+    let two = expected(&one, &glow, 0);
     let three = expected(&two, &last, 0);
 
     let layers = [
         layer(&source),
         adjustment(&first, 0),
-        adjustment(&blur, 0),
+        adjustment(&glow, 0),
         adjustment(&last, 0),
     ];
     let drawn = renderer

@@ -134,3 +134,57 @@ Two shapes are deliberately NOT plans:
 
 `BoundaryPlan::passes()` exists so a lane can assert the count: it is the same reason
 `blurred_adjustments()` exists, one level up.
+
+## The third slice: clarity, and the honest margin
+
+Clarity is a blur plus a per-pixel LUMINANCE difference against that blur. The blur half
+was already proved; the question was whether the `f32` half could be byte-identical, and
+the answer is yes, for three structural reasons:
+
+1. The average arrives still PREMULTIPLIED. The blur's vertical leg is told to keep it
+   that way (`flags & 2`), and the contrast fragment's first act is the same integer
+   un-premultiply the host's `clarity_band` performs. A separate un-premultiply pass over
+   the frame would be the traversal this project removed from the host months ago.
+2. The rounding is `floor(x + 0.5)` followed by a `0..=255` clamp. In that range, "half
+   up" and Rust's "half away from zero" coincide — they differ only in `(-0.5, 0)`, which
+   clamps to zero either way.
+3. Every constant is passed in. The strength is a uniform, never recomputed.
+
+The one thing that is NOT structural is the luminance sum `0.2126r + 0.7152g + 0.0722b`:
+a backend may contract it into fused multiply-adds, which changes the last bit. It is
+measured rather than assumed, over an 83×57 frame with flat regions and real partial
+alpha, at three strengths and three radii — and the identity lanes run on all three hosts
+for that reason.
+
+Measured at 1920×1080: 37.33 ms on the device against 51.66 ms on the host, **1.38×**.
+
+### The margin worth recording
+
+Three mutants, and the third is thin:
+
+| Sabotage | Differing bytes | Worst |
+|---|---|---|
+| the un-premultiply of the average dropped | 13 485 / 13 437 / 13 560 | 60 |
+| one luminance weight moved by 0.0001 | 15 / 25 / 3 | 1 |
+| the rounding changed to WGSL's `round` | **2** | 1 |
+
+Two bytes is a real failure and the lane catches it, but it is not a commanding margin:
+half-to-even and half-away only differ at an exact `.5`, which `floor(x + 0.5)` reaches
+rarely and a random fixture reaches almost never. It is recorded as thin rather than
+presented as strong. The first row is the mutant that actually defends the design.
+
+A fourth mutant was the decisive one for the compositor: drawing clarity as a plain blur —
+dropping the contrast pass entirely — changed 7 809 bytes, worst 228. That is the mutant
+that proves the third texture is the effect, not a decoration.
+
+## A stale fixture this slice exposed
+
+Three lanes in `gpu_grade_identity` used a `GaussianBlur` as their example of an effect
+"the device cannot draw". Once a blur became a boundary plan, the premise was false — and
+the lanes did not go red, they went *wrong*: `an_export_of_an_undrawable_grade_still_takes_the_host_route`
+failed on its byte comparison, because the effect it called undrawable was now drawn.
+
+That is a distinct failure mode from a lane catching a defect. A fixture whose premise
+expires keeps passing until the day it does not, and then it accuses correct code. All
+three were moved to `Glow`, which genuinely has no plan: it needs a threshold against the
+frame's own midtone before its blur, and no plan here covers that.

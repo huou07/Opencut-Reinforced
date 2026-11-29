@@ -344,6 +344,9 @@ pub struct RenderDevice {
     /// The two-leg box blur, drawn on the device for an adjustment boundary.
     blur_bind_group_layout: wgpu::BindGroupLayout,
     blur_pipeline: wgpu::RenderPipeline,
+    /// The local-contrast half of clarity: two pictures in, one out.
+    clarity_bind_group_layout: wgpu::BindGroupLayout,
+    clarity_pipeline: wgpu::RenderPipeline,
     /// Reusable NV12 conversion targets and readback buffers.
     ///
     /// An export renders hundreds of frames at one size. Creating two textures
@@ -816,7 +819,10 @@ struct FullOutput {
 }
 
 struct Blur {
-    /// `xy` is the surface size, `z` the radius in pixels, `w` the leg (0 or 1).
+    /// `xy` is the surface size, `z` the radius in pixels, and `w` carries the leg in
+    /// its low bit and "keep it premultiplied" in the next: the clarity pass reads the
+    /// average while it is still premultiplied, because ITS band is where the division
+    /// belongs.
     header: vec4<f32>,
 }
 
@@ -872,7 +878,9 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let width = i32(blur.header.x + 0.5);
     let height = i32(blur.header.y + 0.5);
     let radius = i32(blur.header.z + 0.5);
-    let leg = u32(blur.header.w + 0.5);
+    let flags = u32(blur.header.w + 0.5);
+    let leg = flags & 1u;
+    let keep = (flags & 2u) != 0u;
     let x = i32(position.x);
     let y = i32(position.y);
     if (x >= width || y >= height) {
@@ -908,9 +916,10 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
         round_average(sum.b, count),
         round_average(sum.a, count),
     );
-    if (!horizontal) {
+    if (!horizontal && !keep) {
         // The vertical leg is the last one, so the divided-out colour is written
-        // here rather than in a third pass over the frame.
+        // here rather than in a third pass over the frame — unless the caller's next
+        // pass is the local-contrast band, which divides per pixel itself.
         average = vec4<u32>(
             un_premultiply_one(average.r, average.a),
             un_premultiply_one(average.g, average.a),
@@ -919,6 +928,100 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
         );
     }
     return vec4<f32>(average) / 255.0;
+}
+"#;
+
+/// The local-contrast half of clarity, drawn over two textures.
+///
+/// Clarity is a blur of the picture and then a per-pixel difference against it: the
+/// difference is a LUMINANCE difference, so an edge keeps its hue, and it is added
+/// back at the effect's strength. The blur half is `BLUR_SHADER`; this is the half
+/// that reads both pictures.
+///
+/// Two things make it reproducible rather than merely close. The average arrives
+/// still PREMULTIPLIED — the blur's vertical leg was told to keep it that way — and
+/// the division back out happens here with the same integer expression the host uses,
+/// because it is the same division. And every value the fragment rounds is then
+/// clamped to `0..=255`, where Rust's `round` (half away from zero) and this file's
+/// `floor(x + 0.5)` (half up) agree: they only disagree in `(-0.5, 0)`, which clamps to
+/// zero either way.
+///
+/// The one remaining assumption is that the luminance sum is not contracted into
+/// fused multiply-adds by a backend that chooses to. Measured byte-identical over
+/// every code value on this host; the lanes run on all three hosts for that reason.
+const CLARITY_SHADER: &str = r#"
+struct FullOutput {
+    @builtin(position) position: vec4<f32>,
+}
+
+struct Contrast {
+    /// `x` is the strength as a multiplier, `yzw` unused.
+    header: vec4<f32>,
+}
+
+@group(0) @binding(0) var picture: texture_2d<f32>;
+@group(0) @binding(1) var average: texture_2d<f32>;
+@group(0) @binding(2) var<uniform> contrast: Contrast;
+
+fn decode(value: vec4<f32>) -> vec4<u32> {
+    return vec4<u32>(
+        u32(floor(value.r * 255.0 + 0.5)),
+        u32(floor(value.g * 255.0 + 0.5)),
+        u32(floor(value.b * 255.0 + 0.5)),
+        u32(floor(value.a * 255.0 + 0.5)),
+    );
+}
+
+/// `(channel * 255 + alpha / 2) / alpha`, clamped, the host's inverse of premultiply.
+fn un_premultiply_one(channel: u32, alpha: u32) -> u32 {
+    if (alpha == 0u) {
+        return 0u;
+    }
+    if (alpha == 255u) {
+        return channel;
+    }
+    return min((channel * 255u + alpha / 2u) / alpha, 255u);
+}
+
+/// The host's luminance, in the host's order of operations.
+fn luma(r: f32, g: f32, b: f32) -> f32 {
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32) -> FullOutput {
+    var corners = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -3.0),
+        vec2<f32>(-1.0, 1.0),
+        vec2<f32>(3.0, 1.0),
+    );
+    var out: FullOutput;
+    out.position = vec4<f32>(corners[index], 0.0, 1.0);
+    return out;
+}
+
+@fragment
+fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let at = vec2<i32>(i32(position.x), i32(position.y));
+    let pixel = decode(textureLoad(picture, at, 0));
+    let blurred = decode(textureLoad(average, at, 0));
+    // Divide the average back out here, per pixel, exactly where the host's
+    // local-contrast band does it.
+    let average_colour = vec3<f32>(
+        f32(un_premultiply_one(blurred.r, blurred.a)),
+        f32(un_premultiply_one(blurred.g, blurred.a)),
+        f32(un_premultiply_one(blurred.b, blurred.a)),
+    );
+    let pixel_colour = vec3<f32>(f32(pixel.r), f32(pixel.g), f32(pixel.b));
+    let difference = luma(pixel_colour.r, pixel_colour.g, pixel_colour.b)
+        - luma(average_colour.r, average_colour.g, average_colour.b);
+    if (abs(difference) < 1.1920929e-7) {
+        return vec4<f32>(pixel_colour, f32(pixel.a)) / 255.0;
+    }
+    let shift = contrast.header.x * difference;
+    let shifted = pixel_colour + vec3<f32>(shift);
+    let rounded = clamp(floor(shifted + vec3<f32>(0.5)), vec3<f32>(0.0), vec3<f32>(255.0));
+    return vec4<f32>(rounded, f32(pixel.a)) / 255.0;
 }
 "#;
 
@@ -1258,6 +1361,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 struct BoundaryPlan {
     before: Option<Vec<EffectReference>>,
     radius: u32,
+    /// The clarity strength and radius, when the boundary's blur is really a clarity:
+    /// the contrast pass reads both the picture and the average.
+    clarity: Option<(f32, u32)>,
     after: Option<Vec<EffectReference>>,
 }
 
@@ -1265,6 +1371,9 @@ impl BoundaryPlan {
     /// How many device passes this plan costs, so a lane can assert the count.
     const fn passes(&self) -> usize {
         let mut passes = if self.radius == 0 { 0 } else { 2 };
+        if self.clarity.is_some() {
+            passes += 1;
+        }
         if self.before.is_some() {
             passes += 1;
         }
@@ -2048,6 +2157,78 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             cache: None,
         });
 
+        let clarity_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("or_render.clarity_bind_group_layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+        let clarity_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("or_render.clarity"),
+            source: wgpu::ShaderSource::Wgsl(CLARITY_SHADER.into()),
+        });
+        let clarity_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("or_render.clarity_pipeline_layout"),
+                bind_group_layouts: &[&clarity_bind_group_layout],
+                push_constant_ranges: &[],
+            });
+        let clarity_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("or_render.clarity_pipeline"),
+            layout: Some(&clarity_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &clarity_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &clarity_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
         crate::trace::record_at("rd_nv12_layer", trace_init.take());
         Ok(Self {
             _instance: instance,
@@ -2070,6 +2251,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             grade_pipeline,
             blur_bind_group_layout,
             blur_pipeline,
+            clarity_bind_group_layout,
+            clarity_pipeline,
             nv12_scratches: std::sync::Arc::new(Nv12ScratchPool::default()),
             rgba_readbacks: std::sync::Arc::new(RgbaReadbackPool::default()),
             nv12_mode: std::sync::atomic::AtomicU8::new(0),
@@ -2887,53 +3070,73 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             .map(|(_, effect)| *effect)
             .filter(|effect| effect.changes_the_picture())
             .collect();
-        let blur_index = live
-            .iter()
-            .position(|effect| matches!(effect, EffectReference::GaussianBlur { .. }))?;
-        if live[blur_index + 1..]
-            .iter()
-            .any(|effect| matches!(effect, EffectReference::GaussianBlur { .. }))
-        {
+        // The one effect whose arithmetic reads its neighbours. A blur and a clarity
+        // are both two separable box passes; clarity adds the local-contrast read of
+        // the picture beside the average, which is a THIRD pass over the same pair of
+        // textures rather than a different machine.
+        let stage = live.iter().position(|effect| {
+            matches!(
+                effect,
+                EffectReference::GaussianBlur { .. } | EffectReference::Clarity { .. }
+            )
+        })?;
+        if live[stage + 1..].iter().any(|effect| {
+            matches!(
+                effect,
+                EffectReference::GaussianBlur { .. } | EffectReference::Clarity { .. }
+            )
+        }) {
             return None;
         }
-        // Every kind before and after the blur must be pointwise, or this is not a
+        // Every kind before and after the stage must be pointwise, or this is not a
         // sequence the device can draw.
-        for effect in &live[..blur_index] {
+        for effect in &live[..stage] {
             pointwise_rows(effect)?;
         }
-        for effect in &live[blur_index + 1..] {
+        for effect in &live[stage + 1..] {
             pointwise_rows(effect)?;
         }
-        let EffectReference::GaussianBlur { radius_milli } = live[blur_index] else {
-            return None;
+        let (radius_milli, clarity) = match live[stage] {
+            EffectReference::GaussianBlur { radius_milli } => (radius_milli, None),
+            EffectReference::Clarity {
+                amount_basis_points,
+                radius_milli,
+            } => (
+                radius_milli,
+                Some((f32::from(amount_basis_points) / 10_000.0, 0)),
+            ),
+            _ => unreachable!("the stage position was found by this match"),
         };
         let radius = u32::try_from(scale.scale_milli(radius_milli).div_ceil(1_000)).ok()?;
+        let clarity = clarity.map(|(amount, _)| (amount, radius));
         if radius == 0 {
             // A neutral radius means the effect draws nothing, so the boundary is
             // exactly the runs around it — which the caller must apply as one run,
             // not as two.
-            let mut combined = live[..blur_index].to_vec();
-            combined.extend_from_slice(&live[blur_index + 1..]);
+            let mut combined = live[..stage].to_vec();
+            combined.extend_from_slice(&live[stage + 1..]);
             if combined.is_empty() {
                 return None;
             }
             return Some(BoundaryPlan {
                 before: Some(combined),
                 radius: 0,
+                clarity: None,
                 after: None,
             });
         }
         Some(BoundaryPlan {
-            before: if blur_index == 0 {
+            before: if stage == 0 {
                 None
             } else {
-                Some(live[..blur_index].to_vec())
+                Some(live[..stage].to_vec())
             },
             radius,
-            after: if blur_index + 1 == live.len() {
+            clarity,
+            after: if stage + 1 == live.len() {
                 None
             } else {
-                Some(live[blur_index + 1..].to_vec())
+                Some(live[stage + 1..].to_vec())
             },
         })
     }
@@ -3672,15 +3875,17 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         destination: &wgpu::TextureView,
         radius: u32,
         horizontal: bool,
+        keep_premultiplied: bool,
     ) -> bool {
         if radius == 0 {
             return false;
         }
+        let flags = if horizontal { 0.0 } else { 1.0 } + if keep_premultiplied { 2.0 } else { 0.0 };
         let uniform = [
             size.width() as f32,
             size.height() as f32,
             radius as f32,
-            if horizontal { 0.0 } else { 1.0 },
+            flags,
         ];
         let mut bytes = Vec::with_capacity(16);
         for value in uniform {
@@ -3842,6 +4047,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 &horizontal.view,
                 plan.radius,
                 true,
+                false,
             );
             self.blur_texture(
                 &mut encoder,
@@ -3850,11 +4056,31 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 &vertical.view,
                 plan.radius,
                 false,
+                plan.clarity.is_some(),
             );
-            self.queue.submit(Some(encoder.finish()));
-            self.return_target(horizontal);
-            owned.push(vertical);
-            current = &owned.last().expect("just pushed").view;
+            if let Some((amount, _)) = plan.clarity {
+                // Clarity reads the picture BESIDE the average, so the contrast pass
+                // is a third target: the blur's input must survive the blur.
+                let output = self.checkout_target(size)?;
+                self.clarity_texture(
+                    &mut encoder,
+                    size,
+                    current,
+                    &vertical.view,
+                    &output.view,
+                    amount,
+                );
+                self.queue.submit(Some(encoder.finish()));
+                self.return_target(horizontal);
+                self.return_target(vertical);
+                owned.push(output);
+                current = &owned.last().expect("just pushed").view;
+            } else {
+                self.queue.submit(Some(encoder.finish()));
+                self.return_target(horizontal);
+                owned.push(vertical);
+                current = &owned.last().expect("just pushed").view;
+            }
         }
 
         if let Some(after) = &plan.after {
@@ -3889,6 +4115,78 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         Ok(())
     }
 
+    /// Draws the local-contrast half of clarity from two textures into one.
+    ///
+    /// The average arrives premultiplied and stays that way in the texture: the
+    /// division back out is the fragment's first act, which is exactly where the
+    /// host's `clarity_band` does it. Doing it in a pass of its own would be the
+    /// extra traversal this project removed from the host path months ago.
+    fn clarity_texture(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        size: RenderSize,
+        picture: &wgpu::TextureView,
+        average: &wgpu::TextureView,
+        destination: &wgpu::TextureView,
+        amount: f32,
+    ) {
+        let mut bytes = Vec::with_capacity(16);
+        for value in [amount, 0.0, 0.0, 0.0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        let buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("or_render.clarity_header"),
+                contents: &bytes,
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("or_render.clarity"),
+            layout: &self.clarity_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(picture),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(average),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: buffer.as_entire_binding(),
+                },
+            ],
+        });
+        let attachments = [Some(wgpu::RenderPassColorAttachment {
+            view: destination,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                store: wgpu::StoreOp::Store,
+            },
+        })];
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("or_render.clarity_pass"),
+            color_attachments: &attachments,
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_pipeline(&self.clarity_pipeline);
+        pass.set_bind_group(0, &bind_group, &[]);
+        pass.set_viewport(
+            0.0,
+            0.0,
+            size.width() as f32,
+            size.height() as f32,
+            0.0,
+            1.0,
+        );
+        pass.draw(0..3, 0..1);
+    }
+
     /// Draws a two-leg box blur from one texture into another and waits for it.
     ///
     /// Kept beside `grade_target` for the same reason: the segmented compositor
@@ -3910,13 +4208,22 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("or_render.blur_encoder"),
             });
-        self.blur_texture(&mut encoder, size, source, &scratch.view, radius, true);
+        self.blur_texture(
+            &mut encoder,
+            size,
+            source,
+            &scratch.view,
+            radius,
+            true,
+            false,
+        );
         self.blur_texture(
             &mut encoder,
             size,
             &scratch.view,
             destination,
             radius,
+            false,
             false,
         );
         self.queue.submit(Some(encoder.finish()));
@@ -4357,6 +4664,82 @@ impl RenderDevice {
     /// pipeline the device will not build, is reported rather than drawn badly. A
     /// source that is fine on one host and too much for another fails HERE, where the
     /// caller can say which shader it was.
+    /// Draws clarity on the device and reads it back.
+    ///
+    /// Public for the same reason the blur's readback entry is: the identity a lane
+    /// has to prove is against `process_visual_rgba`, which takes and returns pixels.
+    pub fn render_clarity_rgba(
+        &self,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+        radius: u32,
+        amount_basis_points: u16,
+    ) -> Result<Vec<u8>, RenderError> {
+        if radius == 0 || amount_basis_points == 0 {
+            return Ok(pixels.to_vec());
+        }
+        let size = RenderSize::new(width, height).map_err(|_| RenderError::InvalidSourceFrame)?;
+        let source = self.checkout_source(width, height, wgpu::TextureFormat::Rgba8Unorm, None);
+        self.queue.write_texture(
+            source.texture.as_image_copy(),
+            pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        let horizontal = self.checkout_target(size)?;
+        let vertical = self.checkout_target(size)?;
+        let output = self.checkout_target(size)?;
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("or_render.clarity_readback_encoder"),
+            });
+        // The blur keeps the average premultiplied: the division is the contrast
+        // fragment's first act, which is where the host does it.
+        self.blur_texture(
+            &mut encoder,
+            size,
+            &source.view,
+            &horizontal.view,
+            radius,
+            true,
+            false,
+        );
+        self.blur_texture(
+            &mut encoder,
+            size,
+            &horizontal.view,
+            &vertical.view,
+            radius,
+            false,
+            true,
+        );
+        self.clarity_texture(
+            &mut encoder,
+            size,
+            &source.view,
+            &vertical.view,
+            &output.view,
+            f32::from(amount_basis_points) / 10_000.0,
+        );
+        self.queue.submit(Some(encoder.finish()));
+        let picture = self.readback_texture(&output.texture, size);
+        self.return_target(output);
+        self.return_target(vertical);
+        self.return_target(horizontal);
+        self.return_source(source);
+        picture
+    }
+
     /// Blurs one picture on the device and reads it back.
     ///
     /// Public for the same reason `render_user_shader` is: the identity a lane has
@@ -4403,6 +4786,7 @@ impl RenderDevice {
             &scratch.view,
             radius,
             true,
+            false,
         );
         self.blur_texture(
             &mut encoder,
@@ -4410,6 +4794,7 @@ impl RenderDevice {
             &scratch.view,
             &destination.view,
             radius,
+            false,
             false,
         );
         self.queue.submit(Some(encoder.finish()));
