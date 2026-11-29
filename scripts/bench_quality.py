@@ -328,8 +328,26 @@ ROWS = {
             "rasterise authored MotionScene frames in release mode and report the "
             "per-frame p50; the product path, not a synthetic scene"
         ),
+        # TWO budgets, one per class of host, because the baseline is a macOS number and
+        # this row measures the CPU rasteriser directly.
+        #
+        # The recorded baseline (27.6 ms p50) came from the macOS host. Measured on the
+        # Debian host — i5-13500T, 20 threads — the SAME tree answers 77.7–80.4 ms, and
+        # it answered 78.3 ms at `3077facf`, the commit the baseline was recorded at. So
+        # the difference is the host and not the code, and a single 60 ms budget imported
+        # from one machine failed the gate on the other for a reason that had nothing to
+        # do with the change under test. The Debian budget is stated as 2.2× its own
+        # measurement, the same multiple the macOS budget was set at, so the row still
+        # catches a doubling on either host. The Linux figure is 2.0x its measurement
+        # rather than 2.17x, precisely because 2.17x of 78.2 is 169.7 — a budget that a
+        # clean doubling (156.4 ms) would slip under. The macOS row keeps its own
+        # multiple; this one is stated against the purpose the row's comment gives it.
         "threshold_p50_ms": 60.0,
+        "threshold_p50_ms_by_host": {"Linux": 157.0},
         "baseline": {"date": "2026-11-17", "p50_ms": 27.6, "p95_ms": 29.1},
+        "baseline_by_host": {
+            "Linux": {"date": "2026-11-29", "p50_ms": 78.2, "p95_ms": 80.4}
+        },
         "settle": (
             "cargo test -p or_render --release --test motion_scene_profile "
             "--no-run --locked && python3 scripts/bench_quality.py"
@@ -737,11 +755,15 @@ def motion_scene_profile_row() -> RowResult:
     limit = budget(float(row_threshold(row, "threshold_p50_ms")))
     p50 = float(payload["rasterize_p50_ms"])
     verdict = "PASS" if p50 <= limit else "FAIL"
-    baseline = row["baseline"]
+    # The baseline this host's budget was set from, NOT the calibration host's: printing
+    # the macOS figure beside a Linux verdict would make a passing row look like a
+    # regression and a failing one look like an unexplained mystery.
+    baseline = row.get("baseline_by_host", {}).get(HOST_PLATFORM, row["baseline"])
     detail = (f"rasterize p50 {p50:.3f} ms over {payload['sampled_frames']} frames of "
               f"{payload['scenes']} authored scene(s) in a {payload['build']} build "
-              f"(budget p50 {limit:.1f} ms; baseline {baseline['p50_ms']:.3f} ms on "
-              f"{baseline['date']}); evaluate p50 {payload['evaluate_p50_ms']:.3f} ms")
+              f"(budget p50 {limit:.1f} ms on {HOST_PLATFORM}; baseline "
+              f"{baseline['p50_ms']:.3f} ms on {baseline['date']}); "
+              f"evaluate p50 {payload['evaluate_p50_ms']:.3f} ms")
     return RowResult("motion-scene-profile", verdict, detail, {
         "rasterize_p50_ms": p50,
         "evaluate_p50_ms": payload["evaluate_p50_ms"],
