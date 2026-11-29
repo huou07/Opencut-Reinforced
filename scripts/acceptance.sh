@@ -129,6 +129,25 @@ fi
 # the exact command that would settle it, never a fabricated threshold. Scope,
 # baselines and limits are in `scripts/bench_quality.py` and `docs/reference/quality.md`.
 printf '\n== Performance budget (local, Debian OptiPlex-class host) ==\n'
+# A bench row is only measurable when its prebuilt release binary is FRESH, and a gate
+# that runs after any source edit is otherwise guaranteed to answer UNVERIFIED — which
+# reads as "cannot measure on this host" when the truth is "nobody rebuilt this yet".
+# Building the lanes' binaries is not a measurement, so the gate does it and then asks.
+# `--no-run` compiles and stops; `|| true` is deliberate, because a host that cannot
+# build one is a real UNVERIFIED that `bench_quality.py` reports with its own reason
+# rather than a `set -e` exit that would look like a budget breach.
+for lane in "or_core:command_latency" "or_render:render_frame_time" \
+            "or_render:motion_raster_time" "or_media:software_export" \
+            "or_render:queue_priority"; do
+  timeout --signal=TERM --kill-after=30 "${CHECK_TIMEOUT}s" \
+    cargo test -p "${lane%%:*}" --test "${lane##*:}" --no-run --locked --offline \
+    >/dev/null 2>&1 || true
+done
+# The motion-scene profile is a RELEASE lane: a debug build of it would be measured
+# against a release budget and fail for the wrong reason.
+timeout --signal=TERM --kill-after=30 "${CHECK_TIMEOUT}s" \
+  cargo test -p or_render --release --test motion_scene_profile --no-run --locked --offline \
+  >/dev/null 2>&1 || true
 bench_rc=0
 timeout --signal=TERM --kill-after=30 "${CHECK_TIMEOUT}s" \
   python3 scripts/bench_quality.py || bench_rc=$?
