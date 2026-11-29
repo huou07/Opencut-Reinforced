@@ -3265,6 +3265,19 @@ pub enum ExportProfile {
 }
 
 impl ExportProfile {
+    /// How this profile is spelled on the wire.
+    ///
+    /// Derived from serde rather than written out: the enum is
+    /// `#[serde(rename_all = "snake_case")]`, so a hand-written table beside it would be a
+    /// second spelling of five words that already have one — and a record naming a
+    /// profile this build does not spell is a record no later export can compare against.
+    pub fn wire_name(self) -> String {
+        match serde_json::to_value(self) {
+            Ok(serde_json::Value::String(name)) => name,
+            _ => String::new(),
+        }
+    }
+
     /// Whether this profile writes a picture.
     ///
     /// Asked instead of matching on the variants at each call site: a caller
@@ -3337,4 +3350,15 @@ pub enum ExportQuality {
     Quality,
     /// Spend the least time: fastest encode, smaller file, visible artefacts.
     Speed,
+}
+
+impl ExportQuality {
+    /// How this quality is spelled on the wire, derived from serde for the same reason
+    /// [`ExportProfile::wire_name`] is.
+    pub fn wire_name(self) -> String {
+        match serde_json::to_value(self) {
+            Ok(serde_json::Value::String(name)) => name,
+            _ => String::new(),
+        }
+    }
 }

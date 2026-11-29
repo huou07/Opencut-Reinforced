@@ -595,3 +595,384 @@ mod tests {
         );
     }
 }
+
+/// What a previous encoded delivery was, so a re-export can say whether it would
+/// produce the same file.
+///
+/// The reason this exists apart from the snapshot: a snapshot answers "would these
+/// two renders draw the same PICTURES", and an encoded delivery is one inter-frame
+/// stream — so the answer "same pictures" is not yet "same file". What makes the
+/// two the same is everything a frame does not carry: the profile, the quality, the
+/// encoder the machine chose, the size, the frame rate, and the bytes that were
+/// actually published.
+///
+/// A file digest over the WHOLE delivery, because the reuse it enables is whole-file
+/// too: an MP4 cannot take half of another MP4, so the only honest question is
+/// whether ALL of it matches. The alternative — re-muxing the unchanged frames —
+/// would need frame-accurate keyframe boundaries from a stream this build did not
+/// write, and would produce a different file from the one a straight render makes.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeliveryRecord {
+    pub schema_version: u32,
+    /// The settings digest the delivery was rendered from, so a caller can compare
+    /// pictures before it compares encodings.
+    pub snapshot_digest: String,
+    pub profile: String,
+    pub quality: String,
+    /// The encoder that actually wrote the file, or `None` when the profile does not
+    /// name one. Recorded because the same profile can pick a hardware path on one
+    /// machine and a software path on another, and the two files differ.
+    pub encoder: Option<String>,
+    pub width: u32,
+    pub height: u32,
+    pub frame_rate_numerator: u32,
+    pub frame_rate_denominator: u32,
+    /// The digest of the published bytes.
+    pub content_digest: String,
+    pub bytes: u64,
+}
+
+/// Where a delivery records what it was.
+///
+/// Beside the output, named after it: `episode.mp4.delivery.json`. A separate file
+/// from the snapshot because the two answer different questions and are read at
+/// different times — the snapshot describes the PICTURE and outlives one encoder,
+/// while this describes the BYTES of one delivery.
+pub fn delivery_sidecar_path(destination: &Path) -> PathBuf {
+    let mut name = destination
+        .file_name()
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "export".to_owned());
+    name.push_str(".delivery.json");
+    destination.with_file_name(name)
+}
+
+/// The digest of a file's bytes, in the same shape the plan and snapshot use.
+///
+/// Read in bounded chunks rather than through `std::fs::read`: a delivery can be
+/// gigabytes, and deciding whether to reuse it must not cost the memory of
+/// re-rendering it.
+pub fn file_digest(path: &Path) -> Result<String, String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)
+        .map_err(|error| format!("{} could not be read: {error}", path.display()))?;
+    let mut hasher = Sha256::new();
+    hasher.update(b"opencut-reinforced-delivery");
+    let mut chunk = vec![0_u8; 64 * 1024];
+    loop {
+        let read = file
+            .read(&mut chunk)
+            .map_err(|error| format!("{} could not be read: {error}", path.display()))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&chunk[..read]);
+    }
+    let mut hex = String::with_capacity(64);
+    for byte in hasher.finalize() {
+        use std::fmt::Write;
+        let _ = write!(hex, "{byte:02x}");
+    }
+    Ok(hex)
+}
+
+#[cfg(test)]
+mod delivery_record_tests {
+    use super::{DeliveryRecord, delivery_sidecar_path, file_digest};
+    use std::path::Path;
+
+    /// The digest is over the bytes, so two files that differ anywhere differ here.
+    #[test]
+    fn a_files_digest_changes_when_one_byte_does() {
+        let directory = or_scratch::Scratch::new("delivery-digest");
+        let one = directory.join("one.mp4");
+        let two = directory.join("two.mp4");
+        std::fs::write(&one, b"a delivery").expect("write");
+        std::fs::write(&two, b"a deliverx").expect("write");
+        let first = file_digest(&one).expect("digest");
+        assert_eq!(first, file_digest(&one).expect("digest again"));
+        assert_ne!(
+            first,
+            file_digest(&two).expect("digest"),
+            "one byte changed and the digest did not"
+        );
+        assert_eq!(first.len(), 64, "a digest is a full sha-256 in hex");
+    }
+
+    /// A file that is not there is an error, not an empty digest: a reuse decision made
+    /// on "no bytes to compare" would copy a delivery nothing vouches for.
+    #[test]
+    fn a_file_that_is_not_there_cannot_be_digested() {
+        let directory = or_scratch::Scratch::new("delivery-missing");
+        let missing = directory.join("never-written.mp4");
+        let error = file_digest(&missing).expect_err("a missing file has no digest");
+        assert!(error.contains("could not be read"), "{error}");
+    }
+
+    /// The record sits beside its delivery, named after it, so two exports in one
+    /// folder cannot overwrite each other's answer.
+    #[test]
+    fn a_record_sits_beside_the_delivery_it_describes() {
+        let path = Path::new("/projects/take/episode.mp4");
+        let beside = delivery_sidecar_path(path);
+        assert_eq!(beside.parent(), path.parent());
+        assert_eq!(
+            beside.file_name().and_then(|name| name.to_str()),
+            Some("episode.mp4.delivery.json")
+        );
+    }
+
+    /// A record round-trips through JSON, and an unknown key is refused rather than
+    /// dropped: a newer writer's field silently ignored would let this build claim a
+    /// delivery matched when it did not read everything that decided the bytes.
+    #[test]
+    fn a_record_round_trips_and_refuses_a_field_it_does_not_know() {
+        let record = DeliveryRecord {
+            schema_version: 1,
+            snapshot_digest: "abc".to_owned(),
+            profile: "mp4_h264_aac".to_owned(),
+            quality: "high".to_owned(),
+            encoder: Some("h264_vaapi".to_owned()),
+            width: 1920,
+            height: 1080,
+            frame_rate_numerator: 30,
+            frame_rate_denominator: 1,
+            content_digest: "def".to_owned(),
+            bytes: 4096,
+        };
+        let encoded = serde_json::to_string(&record).expect("encode");
+        let read: DeliveryRecord = serde_json::from_str(&encoded).expect("decode");
+        assert_eq!(read, record);
+
+        let mut value: serde_json::Value = serde_json::from_str(&encoded).expect("value");
+        value["chapters"] = serde_json::json!(12);
+        let refused = serde_json::from_value::<DeliveryRecord>(value)
+            .expect_err("a field this build does not know is a field it cannot vouch for");
+        assert!(refused.to_string().contains("chapters"), "{refused}");
+    }
+}
+
+/// Why a previous delivery cannot be reused, in the words a person reads.
+///
+/// A refusal carries a sentence because it is REPORTED: every branch of this is a
+/// thing that changed, and "could not reuse" with no reason is the answer that makes
+/// a person re-render and hope.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DeliveryReuse {
+    /// The delivery is the file this render would produce, so it can be published
+    /// again without encoding anything.
+    Whole,
+    /// The delivery cannot stand in. The sentence says which part moved.
+    Refused(String),
+}
+
+impl DeliveryReuse {
+    pub fn refused(reason: impl Into<String>) -> Self {
+        Self::Refused(reason.into())
+    }
+
+    /// Whether the delivery can be published as it stands.
+    pub const fn is_whole(&self) -> bool {
+        matches!(self, Self::Whole)
+    }
+
+    pub fn reason(&self) -> Option<&str> {
+        match self {
+            Self::Whole => None,
+            Self::Refused(reason) => Some(reason.as_str()),
+        }
+    }
+}
+
+/// What this render would produce, as far as a previous delivery can be compared to it.
+///
+/// Everything an encoded file depends on besides the pictures, gathered in one value so
+/// the comparison is a function of two structs rather than of seven parameters a caller
+/// could pass in the wrong order.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DeliveryTarget {
+    pub snapshot_digest: String,
+    pub profile: String,
+    pub quality: String,
+    pub encoder: Option<String>,
+    pub width: u32,
+    pub height: u32,
+    pub frame_rate_numerator: u32,
+    pub frame_rate_denominator: u32,
+}
+
+impl DeliveryTarget {
+    /// Decides whether `record` describes the file this render would write.
+    ///
+    /// Whole-file or nothing, and that is not a simplification: an encoded delivery is
+    /// ONE inter-frame stream, so "copy the unchanged frames" would mean re-muxing
+    /// packets across a boundary this build did not choose, and the result would differ
+    /// from what a straight render produces. The honest question for a stream is whether
+    /// all of it matches.
+    ///
+    /// The ORDER of the refusals matters for the sentence a person reads: the pictures
+    /// are named first, because "the project changed" is the reason somebody expects,
+    /// and an encoder difference is the surprising one.
+    pub fn accepts(&self, record: &DeliveryRecord) -> DeliveryReuse {
+        if record.snapshot_digest != self.snapshot_digest {
+            return DeliveryReuse::refused(
+                "the project changed since this delivery, so its pictures are not the pictures \
+                 this render would make",
+            );
+        }
+        if record.profile != self.profile {
+            return DeliveryReuse::refused(format!(
+                "this delivery is {} and this render is {}, so one file cannot stand for the other",
+                record.profile, self.profile
+            ));
+        }
+        if record.quality != self.quality {
+            return DeliveryReuse::refused(format!(
+                "this delivery was written at {} quality and this render is {}, so the bytes \
+                 would differ even with the same pictures",
+                record.quality, self.quality
+            ));
+        }
+        if record.width != self.width || record.height != self.height {
+            return DeliveryReuse::refused(format!(
+                "this delivery is {}x{} and this render is {}x{}",
+                record.width, record.height, self.width, self.height
+            ));
+        }
+        if record.frame_rate_numerator != self.frame_rate_numerator
+            || record.frame_rate_denominator != self.frame_rate_denominator
+        {
+            return DeliveryReuse::refused(format!(
+                "this delivery runs at {}/{} and this render at {}/{}",
+                record.frame_rate_numerator,
+                record.frame_rate_denominator,
+                self.frame_rate_numerator,
+                self.frame_rate_denominator
+            ));
+        }
+        if record.encoder != self.encoder {
+            return DeliveryReuse::refused(match (&record.encoder, &self.encoder) {
+                (Some(written), Some(chosen)) => format!(
+                    "this delivery was encoded by {written} and this render would settle on \
+                     {chosen}, which writes a different file"
+                ),
+                (Some(written), None) => format!(
+                    "this delivery was encoded by {written} and this profile does not name one, \
+                     so the files are not comparable"
+                ),
+                (None, Some(chosen)) => format!(
+                    "this delivery does not record its encoder and this render would settle on \
+                     {chosen}, so the files are not comparable"
+                ),
+                (None, None) => "the encoder could not be compared".to_owned(),
+            });
+        }
+        DeliveryReuse::Whole
+    }
+}
+
+#[cfg(test)]
+mod delivery_target_tests {
+    use super::{DeliveryRecord, DeliveryReuse, DeliveryTarget};
+
+    fn target() -> DeliveryTarget {
+        DeliveryTarget {
+            snapshot_digest: "pictures".to_owned(),
+            profile: "mp4_h264_aac".to_owned(),
+            quality: "high".to_owned(),
+            encoder: Some("h264_vaapi".to_owned()),
+            width: 1920,
+            height: 1080,
+            frame_rate_numerator: 30,
+            frame_rate_denominator: 1,
+        }
+    }
+
+    fn record() -> DeliveryRecord {
+        DeliveryRecord {
+            schema_version: 1,
+            snapshot_digest: "pictures".to_owned(),
+            profile: "mp4_h264_aac".to_owned(),
+            quality: "high".to_owned(),
+            encoder: Some("h264_vaapi".to_owned()),
+            width: 1920,
+            height: 1080,
+            frame_rate_numerator: 30,
+            frame_rate_denominator: 1,
+            content_digest: "bytes".to_owned(),
+            bytes: 4096,
+        }
+    }
+
+    /// Everything equal is the ONLY way a delivery stands in for a render.
+    #[test]
+    fn a_delivery_that_matches_every_part_is_published_as_it_stands() {
+        assert_eq!(target().accepts(&record()), DeliveryReuse::Whole);
+    }
+
+    /// Each part of the answer names ITSELF when it moves, because the reason is what a
+    /// person reads before deciding to re-render.
+    #[test]
+    fn every_difference_names_the_part_that_moved() {
+        let cases: [(&str, fn(&mut DeliveryRecord)); 6] = [
+            ("the project changed", |record| {
+                record.snapshot_digest = "other pictures".to_owned();
+            }),
+            ("this delivery is webm_vp9_opus", |record| {
+                record.profile = "webm_vp9_opus".to_owned();
+            }),
+            ("written at draft quality", |record| {
+                record.quality = "draft".to_owned();
+            }),
+            ("1280x720", |record| {
+                record.width = 1280;
+                record.height = 720;
+            }),
+            ("runs at 24/1", |record| {
+                record.frame_rate_numerator = 24;
+            }),
+            ("encoded by h264_nvenc", |record| {
+                record.encoder = Some("h264_nvenc".to_owned());
+            }),
+        ];
+        for (expected, mutate) in cases {
+            let mut changed = record();
+            mutate(&mut changed);
+            let answer = target().accepts(&changed);
+            assert!(!answer.is_whole(), "a changed delivery was accepted");
+            let reason = answer.reason().expect("a refusal has a reason");
+            assert!(
+                reason.contains(expected),
+                "the refusal should say {expected:?}, and said {reason:?}"
+            );
+        }
+    }
+
+    /// The pictures are named before the encoding, because "the project changed" is the
+    /// reason somebody expects and an encoder difference is the surprising one.
+    #[test]
+    fn the_pictures_are_named_before_the_encoding() {
+        let mut changed = record();
+        changed.snapshot_digest = "other pictures".to_owned();
+        changed.encoder = Some("h264_nvenc".to_owned());
+        let reason = target().accepts(&changed);
+        let reason = reason.reason().expect("a refusal");
+        assert!(
+            reason.contains("the project changed"),
+            "the expected reason came first: {reason}"
+        );
+        assert!(!reason.contains("nvenc"), "one reason is enough: {reason}");
+    }
+
+    /// An encoder the record does not name cannot be compared, and saying so is
+    /// different from saying the encoders differ.
+    #[test]
+    fn an_encoder_that_was_never_recorded_cannot_be_vouched_for() {
+        let mut changed = record();
+        changed.encoder = None;
+        let answer = target().accepts(&changed);
+        let reason = answer.reason().expect("a refusal");
+        assert!(reason.contains("does not record its encoder"), "{reason}");
+    }
+}

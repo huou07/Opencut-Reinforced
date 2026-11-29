@@ -2011,7 +2011,6 @@ mod sequence_verb_tests {
 mod sequence_timeline_read_tests {
     use super::ProjectHostHandle;
     use crate::api::project::tests::{TestHostDirectory, handle_without_artifact_service};
-    use or_core::CommandEnvelope;
 
     /// The inside of a sequence is READABLE, with the tracks a person put there.
     ///

@@ -175,8 +175,9 @@ pub use render_plan::{
 };
 
 pub use render_snapshot::{
-    ClipSnapshot, RENDER_SNAPSHOT_SCHEMA_VERSION, RenderSnapshot, SnapshotDifference,
-    SnapshotSequence, snapshot_sidecar_path,
+    ClipSnapshot, DeliveryRecord, DeliveryReuse, DeliveryTarget, RENDER_SNAPSHOT_SCHEMA_VERSION,
+    RenderSnapshot, SnapshotDifference, SnapshotSequence, delivery_sidecar_path, file_digest,
+    snapshot_sidecar_path,
 };
 pub use subtitle_io::{
     CaptionExportError, CaptionFileFormat, CaptionImportError, CaptionImportPlan, ImportedCaption,

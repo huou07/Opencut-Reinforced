@@ -6570,6 +6570,24 @@ mod desktop {
             .map_err(|error| format!("the render snapshot could not be written: {error}"))
     }
 
+    fn publish_delivery_record(
+        path: &std::path::Path,
+        record: &or_core::DeliveryRecord,
+    ) -> Result<(), String> {
+        let encoded = serde_json::to_vec_pretty(record)
+            .map_err(|error| format!("the delivery record could not be encoded: {error}"))?;
+        or_core::atomic_replace_bytes(path, &encoded)
+            .map_err(|error| format!("the delivery record could not be written: {error}"))
+    }
+
+    /// How many exports found their delivery already made, for a lane to read.
+    static REUSED_DELIVERIES: std::sync::atomic::AtomicUsize =
+        std::sync::atomic::AtomicUsize::new(0);
+
+    /// How many exports recorded what their bytes were this process, for a lane to read.
+    static RECORDED_DELIVERIES: std::sync::atomic::AtomicUsize =
+        std::sync::atomic::AtomicUsize::new(0);
+
     /// How many exports recorded a snapshot this process, for a lane to read.
     ///
     /// A counter rather than a log line: the question "did the sidecar get written"
@@ -6727,6 +6745,10 @@ mod desktop {
                 unreachable!("the stem and the sequence take their own paths")
             }
         };
+        // A second handle, because the writer takes the path and the delivery record is
+        // written after the bytes are published — where the destination has to be named
+        // again.
+        let delivered_path = destination.clone();
         let mut writer = or_media::FfmpegExportWriter::create_with_options(
             destination,
             or_media::ExportWriterOptions {
@@ -6741,6 +6763,46 @@ mod desktop {
             },
         )
         .map_err(|error| ExportFailure::engine(error.to_string()))?;
+        // A delivery that is already exactly this render is not encoded again. The check
+        // sits HERE, after the writer has settled on an encoder, because that decision is
+        // what tells two files apart: the same profile picks a hardware path on one machine
+        // and a software path on another, and the record has to name the one this render
+        // would actually use. Asking earlier would mean a second copy of the selection.
+        //
+        // The writer has opened a staging directory it will remove on drop, and nothing has
+        // been encoded, so stopping here publishes exactly the file that was already there.
+        let reuse = delivery_reuse(
+            snapshot.as_ref(),
+            profile,
+            quality,
+            output_size,
+            frame_rate,
+            Some(writer.video_encoder_name()),
+            &delivered_path,
+        );
+        if reuse.is_whole() {
+            job.report_detail(
+                "This delivery is already this render byte for byte, so nothing was encoded \
+                 again."
+                    .to_owned(),
+            );
+            job.report_progress(frame_count, frame_count);
+            REUSED_DELIVERIES.fetch_add(1, Ordering::SeqCst);
+            // Committed on the same rule the encode path follows: the bytes are published
+            // and correct, so a job that stops here is a delivered export and not a
+            // cancelled one.
+            job.mark_committed();
+            return Ok(());
+        }
+        if let Some(reason) = reuse.reason() {
+            job.report_detail(format!(
+                "Encoding {} frames at {}x{} into {}. {reason}",
+                frame_count,
+                output_size.0,
+                output_size.1,
+                delivered_path.display()
+            ));
+        }
         if let Some(plan) = writer.encoding_plan() {
             // The receipt names the encoder this job actually opened, not the
             // one the dialog previewed, so a fallback is visible after the fact.
@@ -6986,6 +7048,10 @@ mod desktop {
         if job.is_cancelled() || cancellation.is_cancelled() {
             return Err(ExportFailure::cancelled());
         }
+        // Read off the writer BEFORE `finish` consumes it: the record has to name the
+        // encoder this delivery actually opened, not the one the dialog offered, and the
+        // only moment that fact is still reachable is here.
+        let encoder_name = writer.video_encoder_name().to_owned();
         let trace_finish_writer = or_render::trace::start();
         writer
             .finish()
@@ -7011,6 +7077,41 @@ mod desktop {
             && publish_render_snapshot(&snapshot_path, snapshot).is_ok()
         {
             RECORDED_SNAPSHOTS.fetch_add(1, Ordering::SeqCst);
+        }
+        // And the record of WHAT these bytes are, so a later export can answer whether
+        // it would produce the same file. Like the snapshot, it is written after the
+        // bytes are published: a record that could not be written must not turn a
+        // delivered export into a failure, and must not claim to have written one.
+        if let Some(snapshot) = snapshot.as_ref() {
+            let record = or_core::DeliveryRecord {
+                schema_version: 1,
+                snapshot_digest: snapshot.digest.clone(),
+                profile: profile.wire_name(),
+                quality: quality.wire_name(),
+                encoder: Some(encoder_name),
+                width: output_size.0,
+                height: output_size.1,
+                frame_rate_numerator: frame_rate.numerator(),
+                frame_rate_denominator: frame_rate.denominator(),
+                content_digest: match or_core::file_digest(&delivered_path) {
+                    Ok(digest) => digest,
+                    // A file that cannot be read back is a delivery this build cannot
+                    // vouch for, so no record is written rather than an empty digest.
+                    Err(_) => String::new(),
+                },
+                bytes: std::fs::metadata(&delivered_path)
+                    .map(|metadata| metadata.len())
+                    .unwrap_or(0),
+            };
+            if !record.content_digest.is_empty()
+                && publish_delivery_record(
+                    &or_core::delivery_sidecar_path(&delivered_path),
+                    &record,
+                )
+                .is_ok()
+            {
+                RECORDED_DELIVERIES.fetch_add(1, Ordering::SeqCst);
+            }
         }
         Ok(())
     }
@@ -7625,6 +7726,74 @@ mod desktop {
     // Nine of these are the programme, the destination and the clock; the last
     // two are the reuse decision, which is why the count grew past clippy's line.
     #[allow(clippy::too_many_arguments)]
+    /// Decides whether an encoded delivery can be published again as it stands.
+    ///
+    /// Whole-file or nothing. An encoded delivery is one inter-frame stream, so a "reuse
+    /// the unchanged frames" answer would mean re-muxing packets across a boundary this
+    /// build did not choose, and the result would differ from what a straight render
+    /// makes. So the only honest question is whether ALL of the previous file is the file
+    /// this render would write — and when it is, encoding is pure cost.
+    ///
+    /// Read BEFORE the writer opens, so an answer of "yes" costs no encoder at all and an
+    /// answer of "no" is reported once in the job detail rather than after the work.
+    pub(super) fn delivery_reuse(
+        snapshot: Option<&or_core::RenderSnapshot>,
+        profile: ExportProfile,
+        quality: ExportQuality,
+        output_size: (u32, u32),
+        frame_rate: RationalRate,
+        current_encoder: Option<&str>,
+        destination: &std::path::Path,
+    ) -> or_core::DeliveryReuse {
+        let Some(snapshot) = snapshot else {
+            return or_core::DeliveryReuse::refused(
+                "this render has no snapshot, so there is nothing to compare a delivery against.",
+            );
+        };
+        if !destination.is_file() {
+            return or_core::DeliveryReuse::refused(format!(
+                "{} is not a file this export could stand on.",
+                destination.display()
+            ));
+        }
+        let path = or_core::delivery_sidecar_path(destination);
+        let Some(record) = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<or_core::DeliveryRecord>(&bytes).ok())
+        else {
+            return or_core::DeliveryReuse::refused(format!(
+                "{} holds no delivery record beside it, so there is nothing to say these bytes \
+                 are the bytes this render would write; every frame is rendered.",
+                destination.display()
+            ));
+        };
+        let target = or_core::DeliveryTarget {
+            snapshot_digest: snapshot.digest.clone(),
+            profile: profile.wire_name(),
+            quality: quality.wire_name(),
+            encoder: current_encoder.map(str::to_owned),
+            width: output_size.0,
+            height: output_size.1,
+            frame_rate_numerator: frame_rate.numerator(),
+            frame_rate_denominator: frame_rate.denominator(),
+        };
+        let decision = target.accepts(&record);
+        if !decision.is_whole() {
+            return decision;
+        }
+        // The record says the delivery SHOULD match; the bytes have to agree. A record
+        // beside a file somebody edited is a record that describes a file that is gone.
+        match or_core::file_digest(destination) {
+            Ok(digest) if digest == record.content_digest => or_core::DeliveryReuse::Whole,
+            Ok(_) => or_core::DeliveryReuse::refused(format!(
+                "{} has changed since its record was written, so its bytes are not the bytes \
+                 this render would write.",
+                destination.display()
+            )),
+            Err(error) => or_core::DeliveryReuse::refused(error),
+        }
+    }
+
     fn export_png_sequence(
         program: &PreviewProgram,
         destination: std::path::PathBuf,
@@ -12623,6 +12792,119 @@ mod desktop {
     }
 
     #[cfg(test)]
+    mod delivery_reuse_export_tests {
+        use super::*;
+        use or_core::{ExportProfile, ExportQuality};
+        use std::sync::Arc;
+
+        /// Exports an encoded delivery TWICE and requires the second to publish the first
+        /// file rather than encode anything.
+        ///
+        /// The lane is ignored because it opens the codec-enabled FFmpeg profile: without
+        /// that profile there is no delivery to reuse, and the decision under test is the
+        /// one a real export makes, not a stand-in for it.
+        #[test]
+        #[ignore = "encodes with the codec-enabled FFmpeg profile; run with the lane's helper"]
+        fn a_second_export_of_an_unchanged_project_encodes_nothing() {
+            let directory = or_scratch::Scratch::new("delivery-reuse-export");
+            let destination = directory.join("episode.mp4");
+            let rate = RationalRate::new(30, 1).expect("rate");
+            let document = or_core::ProjectDocument::new("reuse export");
+            let snapshot = or_core::RenderSnapshot::of(&document);
+            let program = Arc::new(PreviewProgram {
+                canvas: None,
+                shutter: or_core::ShutterInterval::CLOSED,
+                key: ProgramKey {
+                    project_id: document.id(),
+                    project_instance_id: ProjectInstanceId::generate(),
+                    revision: document.revision(),
+                },
+                frame_rate: Some(rate),
+                content_end: Some(RationalTime::new(1, 3).expect("duration")),
+                video_clips: Vec::new(),
+                text_clips: Vec::new(),
+                audio_clips: Vec::new(),
+                audio_tracks: Vec::new(),
+                master: or_core::MasterBus::UNITY,
+                buses: Vec::new(),
+            });
+
+            let render_once = |snapshot: Option<or_core::RenderSnapshot>| {
+                let render_resources = Arc::new(RenderResources {
+                    budgets: RuntimeBudgets::new(
+                        BudgetLimits::new(4, 256 * 1024 * 1024).expect("render budget"),
+                        BudgetLimits::new(AUDIO_DECODE_QUEUE_CAPACITY, 32 * 1024 * 1024)
+                            .expect("audio budget"),
+                        BudgetLimits::new(16, 256 * 1024 * 1024).expect("decode budget"),
+                    ),
+                    text_rasterizer: Mutex::new(TextRasterizer::new()),
+                    video_sessions: Mutex::new(VecDeque::new()),
+                });
+                let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
+                let cancellation = CancellationToken::new();
+                let outcome: Arc<Mutex<Option<Result<(), ExportFailure>>>> =
+                    Arc::new(Mutex::new(None));
+                let slot = Arc::clone(&outcome);
+                let target = destination.clone();
+                let program = Arc::clone(&program);
+                jobs.submit(JobKind::Export, move |job| {
+                    let result = export_program(
+                        program,
+                        target,
+                        ExportProfile::Mp4H264Aac,
+                        ExportQuality::Quality,
+                        or_core::ExportPerformance::default(),
+                        (320, 180),
+                        10,
+                        rate,
+                        render_resources,
+                        job,
+                        &cancellation,
+                        snapshot,
+                        false,
+                        None,
+                        None,
+                    );
+                    *lock(&slot) = Some(result);
+                    Ok(())
+                })
+                .expect("export job submits");
+                let deadline = Instant::now() + Duration::from_secs(120);
+                while lock(&outcome).is_none() {
+                    assert!(Instant::now() < deadline, "the export did not finish");
+                    thread::sleep(Duration::from_millis(10));
+                }
+                let result = lock(&outcome).take().expect("the export ran");
+                jobs.shutdown();
+                result.expect("the export succeeded");
+            };
+
+            render_once(Some(snapshot.clone()));
+            let bytes = std::fs::metadata(&destination).expect("the delivery").len();
+            assert!(bytes > 0, "the first export wrote nothing");
+            let record_path = or_core::delivery_sidecar_path(&destination);
+            assert!(
+                record_path.is_file(),
+                "the delivery left no record of itself"
+            );
+
+            let before = REUSED_DELIVERIES.load(Ordering::SeqCst);
+            render_once(Some(snapshot));
+            let after = REUSED_DELIVERIES.load(Ordering::SeqCst);
+            assert_eq!(
+                after,
+                before + 1,
+                "the second export of an unchanged project encoded again instead of publishing \
+                 the delivery it already had"
+            );
+            assert_eq!(
+                std::fs::metadata(&destination).expect("the delivery").len(),
+                bytes,
+                "the delivery changed although nothing about it had"
+            );
+        }
+    }
+
     mod export_cancellation_invariant_tests {
         use super::*;
 
@@ -16560,4 +16842,167 @@ mod echo_seek_tests {
     }
 
     use super::desktop::settings_need_priming;
+}
+
+#[cfg(test)]
+mod delivery_reuse_tests {
+    use super::desktop::delivery_reuse;
+    use super::*;
+    use or_core::{ExportProfile, ExportQuality, RationalRate};
+
+    fn scratch(name: &str) -> or_scratch::Scratch {
+        or_scratch::Scratch::new(name)
+    }
+
+    fn write_record(path: &std::path::Path, record: &or_core::DeliveryRecord) {
+        let encoded = serde_json::to_vec_pretty(record).expect("encode");
+        std::fs::write(or_core::delivery_sidecar_path(path), encoded).expect("write record");
+    }
+
+    fn record_for(path: &std::path::Path) -> or_core::DeliveryRecord {
+        or_core::DeliveryRecord {
+            schema_version: 1,
+            snapshot_digest: "pictures".to_owned(),
+            profile: ExportProfile::Mp4H264Aac.wire_name(),
+            quality: ExportQuality::Quality.wire_name(),
+            encoder: Some("h264_vaapi".to_owned()),
+            width: 640,
+            height: 360,
+            frame_rate_numerator: 30,
+            frame_rate_denominator: 1,
+            content_digest: or_core::file_digest(path).expect("digest"),
+            bytes: std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+        }
+    }
+
+    fn snapshot_with(digest: &str) -> or_core::RenderSnapshot {
+        let mut snapshot = or_core::RenderSnapshot::of(&or_core::ProjectDocument::new("reuse"));
+        snapshot.digest = digest.to_owned();
+        snapshot
+    }
+
+    /// A delivery whose record and bytes both agree is the ONLY way reuse happens.
+    #[test]
+    fn a_delivery_that_matches_is_reused_and_the_reason_is_none() {
+        let directory = scratch("reuse-match");
+        let destination = directory.join("episode.mp4");
+        std::fs::write(&destination, b"the delivery").expect("write");
+        write_record(&destination, &record_for(&destination));
+        let decision = delivery_reuse(
+            Some(&snapshot_with("pictures")),
+            ExportProfile::Mp4H264Aac,
+            ExportQuality::Quality,
+            (640, 360),
+            RationalRate::new(30, 1).expect("rate"),
+            Some("h264_vaapi"),
+            &destination,
+        );
+        assert!(decision.is_whole(), "{decision:?}");
+        assert!(decision.reason().is_none());
+    }
+
+    /// A record beside a file somebody edited describes a file that is gone, so the
+    /// bytes are checked as well as the record. Without this half a hand-edited
+    /// delivery would be republished as if it were this render.
+    #[test]
+    fn a_delivery_whose_bytes_changed_under_its_record_is_not_reused() {
+        let directory = scratch("reuse-edited");
+        let destination = directory.join("episode.mp4");
+        std::fs::write(&destination, b"the delivery").expect("write");
+        write_record(&destination, &record_for(&destination));
+        std::fs::write(&destination, b"a different delivery").expect("rewrite");
+        let decision = delivery_reuse(
+            Some(&snapshot_with("pictures")),
+            ExportProfile::Mp4H264Aac,
+            ExportQuality::Quality,
+            (640, 360),
+            RationalRate::new(30, 1).expect("rate"),
+            Some("h264_vaapi"),
+            &destination,
+        );
+        assert!(!decision.is_whole(), "an edited file was reused");
+        assert!(
+            decision
+                .reason()
+                .unwrap_or_default()
+                .contains("has changed"),
+            "{decision:?}"
+        );
+    }
+
+    /// No record means no claim: a file that happens to sit at the destination is not
+    /// evidence that it is this render.
+    #[test]
+    fn a_file_with_no_record_beside_it_is_never_reused() {
+        let directory = scratch("reuse-no-record");
+        let destination = directory.join("episode.mp4");
+        std::fs::write(&destination, b"somebody else's file").expect("write");
+        let decision = delivery_reuse(
+            Some(&snapshot_with("pictures")),
+            ExportProfile::Mp4H264Aac,
+            ExportQuality::Quality,
+            (640, 360),
+            RationalRate::new(30, 1).expect("rate"),
+            Some("h264_vaapi"),
+            &destination,
+        );
+        assert!(!decision.is_whole());
+        assert!(
+            decision
+                .reason()
+                .unwrap_or_default()
+                .contains("no delivery record"),
+            "{decision:?}"
+        );
+    }
+
+    /// The encoder is part of the answer, because a hardware path and a software path
+    /// write different files from the same pictures.
+    #[test]
+    fn a_delivery_encoded_by_another_path_is_not_reused() {
+        let directory = scratch("reuse-encoder");
+        let destination = directory.join("episode.mp4");
+        std::fs::write(&destination, b"the delivery").expect("write");
+        write_record(&destination, &record_for(&destination));
+        let decision = delivery_reuse(
+            Some(&snapshot_with("pictures")),
+            ExportProfile::Mp4H264Aac,
+            ExportQuality::Quality,
+            (640, 360),
+            RationalRate::new(30, 1).expect("rate"),
+            Some("h264_nvenc"),
+            &destination,
+        );
+        assert!(!decision.is_whole());
+        assert!(
+            decision.reason().unwrap_or_default().contains("h264_nvenc"),
+            "{decision:?}"
+        );
+    }
+
+    /// A render with no snapshot has nothing to compare against, and says so rather
+    /// than defaulting to "cannot reuse" with no reason.
+    #[test]
+    fn a_render_with_no_snapshot_refuses_with_a_reason() {
+        let directory = scratch("reuse-no-snapshot");
+        let destination = directory.join("episode.mp4");
+        std::fs::write(&destination, b"the delivery").expect("write");
+        let decision = delivery_reuse(
+            None,
+            ExportProfile::Mp4H264Aac,
+            ExportQuality::Quality,
+            (640, 360),
+            RationalRate::new(30, 1).expect("rate"),
+            Some("h264_vaapi"),
+            &destination,
+        );
+        assert!(!decision.is_whole());
+        assert!(
+            decision
+                .reason()
+                .unwrap_or_default()
+                .contains("no snapshot"),
+            "{decision:?}"
+        );
+    }
 }
