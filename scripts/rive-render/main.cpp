@@ -214,8 +214,13 @@ int main(int argc, char** argv)
         // begins with a digit and `runtime-v0.1.830` does not: a tag with the vendor's
         // prefix on the front would read as a tool that printed no version at all, and
         // the panel would call a working helper "needs attention".
-        std::printf("rive-render %s (rive-runtime %s)\n", OR_RIVE_RUNTIME_VERSION,
-                    OR_RIVE_RUNTIME_TAG);
+        // The OPTIONS come after the version, in the same answer, so a probe can tell a
+        // helper that can serve this build from one that answers `--version` and nothing
+        // else. Without that, an install from an older OR reads as ready and then fails
+        // at the first question the panel asks.
+        std::printf("rive-render %s (rive-runtime %s) options: describe artboard state-machine "
+                    "animation\n",
+                    OR_RIVE_RUNTIME_VERSION, OR_RIVE_RUNTIME_TAG);
         return 0;
     }
     // `--describe` answers what the file HOLDS, so a person (or a panel) can choose an

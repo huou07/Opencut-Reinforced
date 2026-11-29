@@ -339,6 +339,16 @@ pub struct ToolDescriptor {
     pub gui_program: Option<&'static str>,
     /// The probe command: running it must print a version on success.
     pub probe: CommandSpec,
+    /// The words a helper's version answer must carry for this build to use it.
+    ///
+    /// A compiled companion is installed once and outlives the OR that built it. A probe
+    /// that only asks `--version` therefore calls an OLD helper "ready" — it answers the
+    /// version — and the panel then fails at the first question the new build asks
+    /// (`--describe` was exactly that: an installed helper answered `--version` and
+    /// replied "not enough arguments" to everything else).
+    ///
+    /// Empty for a package-managed tool, whose version is read from its manifest.
+    pub requires_capabilities: &'static [&'static str],
     /// A command that describes the file a job would render, when the tool can answer.
     ///
     /// Some formats hold more than one thing to draw: a `.riv` may carry several
@@ -429,6 +439,7 @@ pub const TOOLS: &[ToolDescriptor] = &[
         size_hint: "about 80 MB with codecs",
         runtime: "Native executable; no runtime to install",
         gui_program: None,
+        requires_capabilities: &[],
         describe: None,
         probe: CommandSpec::new("ffmpeg", &["-version"]),
         run: Some(CommandSpec::new("ffmpeg", &[])),
@@ -526,6 +537,7 @@ pub const TOOLS: &[ToolDescriptor] = &[
         size_hint: "about 90 MB",
         runtime: "Native executable; npm is bundled",
         gui_program: None,
+        requires_capabilities: &[],
         describe: None,
         probe: CommandSpec::new("node", &["--version"]),
         run: Some(CommandSpec::new("node", &[])),
@@ -570,6 +582,7 @@ pub const TOOLS: &[ToolDescriptor] = &[
         size_hint: "about 300 MB with the browser download",
         runtime: "Node.js and a Chromium browser",
         gui_program: None,
+        requires_capabilities: &[],
         describe: None,
         probe: CommandSpec::new("npx", &["--no-install", "puppeteer-lottie", "--version"]),
         run: Some(CommandSpec::new("node", &[])),
@@ -639,6 +652,7 @@ pub const TOOLS: &[ToolDescriptor] = &[
         size_hint: "about 300 MB with the browser download",
         runtime: "Node.js and a Chromium browser",
         gui_program: None,
+        requires_capabilities: &[],
         describe: None,
         probe: CommandSpec::new("npx", &["--no-install", "three", "--version"]),
         // `three` has no command line of its own; a glTF render goes through a
@@ -736,6 +750,7 @@ pub const TOOLS: &[ToolDescriptor] = &[
         size_hint: "about 300 MB with the browser download",
         runtime: "Node.js and a Chromium browser",
         gui_program: None,
+        requires_capabilities: &[],
         describe: None,
         probe: CommandSpec::new("npx", &["--no-install", "puppeteer", "--version"]),
         // Puppeteer has no command line of its own, so there is nothing OR may launch
@@ -836,6 +851,7 @@ pub const TOOLS: &[ToolDescriptor] = &[
         gui_program: None,
         // The helper is what OR probes, because it is what OR launches. A checkout of
         // the runtime is a build input, not something a probe should find.
+        requires_capabilities: &["describe", "artboard", "state-machine"],
         describe: Some(CommandSpec::new("rive-render", &["--describe", "{input}"])),
         probe: CommandSpec::new("rive-render", &["--version"]),
         // The helper takes a file and writes frames; there is no interactive mode,
@@ -1123,6 +1139,33 @@ pub fn probe_tool_in(
                 &output.stdout
             };
             let version = output.success.then(|| parse_version(text)).flatten();
+            // A helper that answers the version but not the options this build asks for
+            // is an OLD helper, and calling it ready sends the failure to the panel — to
+            // the first question, several clicks later, where it reads as a broken
+            // feature rather than a stale install.
+            if let Some(found) = version.as_deref() {
+                let missing: Vec<&str> = descriptor
+                    .requires_capabilities
+                    .iter()
+                    .copied()
+                    .filter(|capability| !text.contains(capability))
+                    .collect();
+                if !missing.is_empty() {
+                    return ToolStatus {
+                        id: descriptor.id.to_owned(),
+                        state: ToolState::Failed,
+                        executable: Some(command.program.to_owned()),
+                        version: Some(found.to_owned()),
+                        detail: format!(
+                            "{} {} is older than this build of OR: it does not answer {}. \
+                             Run the setup command again to rebuild it.",
+                            descriptor.name,
+                            found,
+                            missing.join(", ")
+                        ),
+                    };
+                }
+            }
             if let Some(found) = version.as_deref() {
                 return ToolStatus {
                     id: descriptor.id.to_owned(),
@@ -1240,6 +1283,67 @@ mod tests {
             stdout: stdout.to_owned(),
             stderr: String::new(),
         })
+    }
+
+    /// A helper from an older OR is NOT ready, even though it answers `--version`.
+    ///
+    /// The defect this pins was found by running the shipped verbs: an installed
+    /// `rive-render` answered `rive-render 0.1.830 (…)` and replied "not enough
+    /// arguments" to `--describe`, while the panel had already been told the tool was
+    /// ready — so the failure showed up several clicks later, reading as a broken
+    /// feature rather than a stale install.
+    #[test]
+    fn a_helper_that_does_not_answer_what_this_build_asks_is_not_ready() {
+        let rive = tool("rive").expect("the rive entry exists");
+        assert!(
+            !rive.requires_capabilities.is_empty(),
+            "the rive helper is installed once and outlives the OR that built it"
+        );
+
+        // An OLD helper: a version, and none of the options.
+        // The folder must EXIST: a project-scoped tool is "not set up" before its own
+        // folder does, and that answer would hide the question this lane asks.
+        let folder = or_scratch::Scratch::new("rive-probe");
+        let stale = FakeRunner::new(vec![(
+            "rive-render",
+            Ok(CommandOutput {
+                success: true,
+                stdout: "rive-render 0.1.830 (rive-runtime runtime-v0.1.830)\n".to_owned(),
+                stderr: String::new(),
+            }),
+        )]);
+        let status = probe_tool_in(rive, Platform::Linux, &stale, Some(folder.path()));
+        assert_eq!(
+            status.state,
+            ToolState::Failed,
+            "an old helper must not read as ready: {}",
+            status.detail
+        );
+        assert!(
+            status.detail.contains("older than this build"),
+            "the sentence says what is wrong: {}",
+            status.detail
+        );
+        assert!(
+            status.detail.contains("describe"),
+            "the sentence names the missing answer: {}",
+            status.detail
+        );
+
+        // A CURRENT helper states them, and is ready.
+        let current = FakeRunner::new(vec![(
+            "rive-render",
+            Ok(CommandOutput {
+                success: true,
+                stdout: "rive-render 0.1.830 (rive-runtime runtime-v0.1.830) \
+                         options: describe artboard state-machine animation\n"
+                    .to_owned(),
+                stderr: String::new(),
+            }),
+        )]);
+        let status = probe_tool_in(rive, Platform::Linux, &current, Some(folder.path()));
+        assert_eq!(status.state, ToolState::Ready, "{}", status.detail);
+        assert_eq!(status.version.as_deref(), Some("0.1.830"));
     }
 
     #[test]

@@ -183,6 +183,13 @@ broken install should say why instead of opening a window that dies.
     that chains two commands with `;` makes the second one's program the leftover word,
     so the setup reports success having done nothing;
   - the recipe MUST carry the FEATURE MACROS the runtime's own build used;
+  - a compiled helper MUST declare, in its version answer, the options it accepts, and the
+    catalog MUST name them: a helper is installed once and outlives the OR that built it, so
+    a probe that only asks `--version` calls an old helper "ready" and the failure lands on
+    the first question the new build asks. `--version` therefore ends with
+    `options: <words>` and `ToolDescriptor.requires_capabilities` lists the words this build
+    needs; a helper missing one is `failed` with a sentence naming it and telling the person
+    to rebuild, never `ready`;
   - a backend the platform cannot provide MUST be replaced by one it can, and the
     replacement MUST be named by the failure that made it necessary. macOS limits Core
     OpenGL to 4.1 while the GL backend needs 4.2, so Apple draws through Metal; a message
