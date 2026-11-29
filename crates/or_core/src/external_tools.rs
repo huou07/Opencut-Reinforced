@@ -805,8 +805,12 @@ pub const TOOLS: &[ToolDescriptor] = &[
             },
             InstallCommand {
                 platform: Platform::Windows,
-                command: "RIVE_RUNTIME_SRC=%USERPROFILE%\\rive-runtime bash build_rive_companion.sh",
-                note: "Needs the C++ Clang Compiler for Windows component and Git for Windows' bash, which the runtime's own build requires.",
+                // Windows has no `bash` on PATH even when Git for Windows is installed:
+                // it ships bash in its own folder, which is where the runtime's build
+                // expects it too. Naming the program by its full path is what makes this
+                // command work on a machine where `bash` alone answers "not recognized".
+                command: "\"%ProgramFiles%\\Git\\bin\\bash.exe\" -lc \"RIVE_RUNTIME_SRC=${RIVE_RUNTIME_SRC:-$USERPROFILE/rive-runtime} bash build_rive_companion.sh\"",
+                note: "Needs Git for Windows (its bash is named by full path because Windows keeps it off PATH) and the C++ Clang Compiler for Windows component the runtime's own build requires.",
             },
             InstallCommand {
                 platform: Platform::Linux,

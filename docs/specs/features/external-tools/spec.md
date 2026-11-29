@@ -182,7 +182,15 @@ broken install should say why instead of opening a window that dies.
   - the catalog's setup command MUST be ONE program with arguments. A shell one-liner
     that chains two commands with `;` makes the second one's program the leftover word,
     so the setup reports success having done nothing;
-  - the recipe MUST carry the FEATURE MACROS the runtime's own build used. A macro that
+  - the recipe MUST carry the FEATURE MACROS the runtime's own build used;
+  - a backend the platform cannot provide MUST be replaced by one it can, and the
+    replacement MUST be named by the failure that made it necessary. macOS limits Core
+    OpenGL to 4.1 while the GL backend needs 4.2, so Apple draws through Metal; a message
+    that said "no render context" would send a reader to the wrong place;
+  - a frame that drew NOTHING MUST be distinguishable from a frame that is legitimately
+    transparent, which means a per-frame check of non-transparent pixels rather than a
+    check of the last file only. Two platform backends of one runtime do not have to
+    agree byte for byte, but they do have to agree on whether they drew the artboard. A macro that
     changes a class layout and is defined on one side only is an ODR violation whose
     symptom is an allocation failure inside the engine, not a link error — so a recipe
     that omits them fails in the least diagnosable way available.

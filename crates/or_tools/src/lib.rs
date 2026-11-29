@@ -534,6 +534,21 @@ mod tests {
     #[test]
     fn a_setup_command_is_one_program_with_arguments() {
         let descriptor = crate::tool("rive").expect("the rive entry exists");
+        // Windows has no `bash` on PATH even with Git for Windows installed, so its
+        // command must name the interpreter by path. Asserted separately because the
+        // quoting is different and neither platform may borrow the other's form.
+        let windows = descriptor
+            .install_command(Platform::Windows)
+            .expect("rive states a Windows setup command")
+            .command;
+        assert!(
+            windows.contains("Git\\bin\\bash.exe"),
+            "{windows} must name Git's bash: Windows keeps it off PATH"
+        );
+        assert!(
+            windows.contains("build_rive_companion.sh"),
+            "{windows} must run the staged recipe"
+        );
         for platform in [Platform::Linux, Platform::MacOs] {
             let command = descriptor
                 .install_command(platform)

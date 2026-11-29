@@ -145,6 +145,56 @@ doing a thing correctly is a coincidence, not a rule.** It becomes a rule where 
 program that needs it can enforce it, and it stays true only where a lane reads the
 structure rather than a happy path.
 
+## Two platforms, two backends, the same picture
+
+macOS caps Core OpenGL at 4.1 and Rive's GL backend requires 4.2, so the Linux path
+could never draw on a Mac. The runtime's macOS build carries a Metal backend, which is
+what the platform has instead, and it needs no window — a texture and a command queue are
+enough, so it works over ssh exactly as the GL path does.
+
+The helper is split along one line. `main.cpp` loads the file, chooses an artboard,
+advances a state machine and writes PNGs; it knows nothing about the GPU. `Surface` is the
+only thing that does, with one implementation per platform.
+
+Both machines rendered the SAME file:
+
+| Host | Backend | Frame 0 | Frames 1+ | Distinct colours |
+|---|---|---|---|---|
+| Debian 13, Intel UHD 770 | `opengl` (EGL surfaceless, GL 4.6) | 0 opaque | 9 216 opaque pixels | 80 |
+| macOS, Apple silicon | `metal` (MTLTexture + blit) | 0 opaque | 9 216 opaque pixels | 46 |
+
+The opaque area agrees exactly, which is the part that has to — it is the artboard's own
+geometry. The colour count differs because the two backends resolve the same gradients
+with different dithering; this page does not claim the pictures are byte-identical across
+backends, and nothing in the product needs them to be.
+
+### Four defects, three of them mine
+
+1. **`extra_objects` under `set -u`.** bash 5 treats `"${empty[@]}"` as empty; bash 3.2 —
+   which is `/bin/bash` on macOS — treats it as unbound and aborts. The array was never
+   used; it is gone.
+2. **glad given a NULL loader on macOS.** That is not "use the framework": glad
+   dereferences it and the process dies before the first frame. The loader is now `dlsym`
+   against the OpenGL framework, which is the documented lookup for a CGL context.
+3. **Metal's `flush` records into the command buffer it is HANDED.** I passed none, so
+   every draw went to nil and the helper wrote four perfectly transparent PNGs and
+   reported success. An empty frame and a blank frame are the same bytes.
+4. **Reallocating the GL texture every frame** destroyed the storage the render target was
+   attached to: frame 1 drew, frames 2 onward were empty. My first check looked at the
+   LAST frame and saw a pass.
+
+The last two are the lesson this seam keeps repeating: *it ran* and *it drew something* are
+different claims, and only a per-frame count of non-transparent pixels tells them apart. A
+single-frame check is a lane that can be green while the product is empty.
+
+## Windows: what was and was not verified
+
+The Windows host answers a probe and has Git for Windows. It does **not** have `bash` on
+PATH — Git keeps it in its own folder — so the catalog's Windows command names the
+interpreter by full path, and a lane pins that. The C++ toolchain the runtime needs was
+not found on that host during this session, so **no Windows helper was built and no
+Windows render was made.** That is readiness with a named gap, not a claim.
+
 ## Lanes
 
 | Claim | Lane | Proven red by |
