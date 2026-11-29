@@ -2126,7 +2126,7 @@ fn the_audit_names_the_clip_that_would_render_differently() {
     assert_eq!(after["baseline"]["clips"], 1);
     let differences = after["baseline"]["differences"].as_array().unwrap();
     assert_eq!(differences[0]["clip_id"], clip_id.as_str());
-    assert_eq!(differences[0]["kind"], "settings");
+    assert_eq!(differences[0]["kind"], "changed");
 }
 
 /// A chorus is written, kept across a partial write, and cleared by name.
@@ -4549,7 +4549,7 @@ fn a_receipt_says_what_a_delivered_file_rendered_and_whether_the_project_moved_o
     // Named, not counted: "the output looks different" is not actionable, while
     // "clip e9d5… at track 0 clip 0" is.
     assert_eq!(differences[0]["clip_id"], clip_id.as_str());
-    assert_eq!(differences[0]["kind"], "settings");
+    assert_eq!(differences[0]["kind"], "changed");
     assert!(
         after["comparison"]["sequence"]
             .as_array()

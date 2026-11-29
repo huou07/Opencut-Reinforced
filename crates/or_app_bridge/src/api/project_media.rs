@@ -869,7 +869,7 @@ mod credit_tests {
         assert!(view.belongs_to_this_project);
         assert!(view.compared);
         assert_eq!(view.differences.len(), 1, "one clip moved");
-        assert_eq!(view.differences[0].kind, "settings");
+        assert_eq!(view.differences[0].kind, "changed");
         assert_eq!(view.differences[0].clip_id, "clip-a");
         assert_ne!(view.digest, view.current_digest);
     }

@@ -157,6 +157,17 @@ one validated command path with exact, comparable values.
   preview alone would keep the preview lane green while every export wrote a
   black rectangle.
 
+- **R16m** A render snapshot MUST cover what a frame actually SHOWS, which is a clip's
+  content as well as its settings, and MUST cover every held sequence a compound clip draws.
+  A digest over settings alone answered "unchanged" for two edits that change every pixel —
+  rewriting a title, and pointing a compound clip at another sequence — because both leave
+  `ClipSettings` identical. Everything downstream of that digest believed it: render-plan
+  reuse and the delivery record both decide "already made" from it, so a renamed title could
+  return the previous export byte for byte. A lane comparing two documents built by two CALLS
+  does not test this, because a snapshot folds the project id in and two calls mint two ids;
+  the comparison MUST be one document read before and after an edit, and MUST assert that
+  the clip's own digest moved rather than only the project-level digest.
+
 - **R16** A compound clip MUST name its sequence, not embed it. A sequence is held
   once, at document level, and is drawn by any number of compound clips. The reason
   is not size alone: an embedded copy would make "the same inner timeline" and "two
@@ -331,6 +342,7 @@ A compound clip occupies one block on the timeline, and the timeline it draws is
 | R16k | `crates/or_app_bridge/src/api/timeline.rs::sequence_edit_verb_tests::a_title_inserted_inside_a_sequence_lands_in_the_sequence_and_not_the_root` (the verb lands a text clip in the sequence AND leaves the root timeline empty); `apps/or_app/test/sequence_title_insert_test.dart` (3 widget lanes: a text track offers the button and it names that track; no text track means no button, with the add-track buttons still on screen; a title appended to a filled sequence starts at the end, not at zero). **Proven red** two ways: the CLI verb pointed at an empty sequence id, and the button suppressed — both make the lanes name what is missing | unit + widget |
 | R16k (the words) | `apps/or_app/test/title_text_dialog_test.dart` (3 lanes: the typed words are the answer and are trimmed; a blank or whitespace-only field leaves Add disabled; backing out answers null, which is not the same as a blank title) | widget |
 | R16l | `crates/or_app_bridge/src/preview.rs::shutter_integration_tests::a_title_written_inside_a_sequence_is_what_the_compound_clip_draws` — creates a sequence, adds a text track and a title INSIDE it through the scoped verb, places a compound clip, loads the programme, then requires the nested programme to hold a text clip, the frame to carry ink, and the frame to equal the sequence drawn on its own BYTE FOR BYTE. **Proven red** by routing the nested layout back through `lay_out_tracks`: `the programme loads: PreviewError { code: "PREVIEW_QUERY_FAILED", message: "timeline track was not found" }` — the sentence a person would have seen. The same lane then renders through `render_integrated` with the export's arguments and requires ink plus byte equality, so the EXPORT door is covered by the same fixture | unit |
+| R16m | `crates/or_core/src/render_snapshot.rs::tests::{rewriting_a_clip_s_words_moves_the_snapshot, pointing_a_compound_clip_at_another_sequence_moves_the_snapshot, editing_a_held_sequence_moves_the_snapshot}` — each reads ONE document before and after an edit, asserts the project id is unchanged, and asserts the CLIP's own digest moved. **Proven red** three times by reverting the fix: the first version of these lanes passed against the defective digest because the two fixtures minted two project ids, so the projection was rewritten to compare one document with itself | unit |
 | R16a, AC10a | `crates/or_core/src/application/tests/sequences.rs` (six lanes: name/rate/canvas, a name it cannot show, one undo step each, a sequence a clip draws, a missing sequence, an audio track); `crates/or_cli/tests/semantic_cli.rs::timeline_sequences_are_created_listed_and_removed`; `apps/or_app/test/project_error_message_test.dart` (the three refusals read as sentences) | unit + CLI + widget |
 | R16c, AC10c | `apps/or_app/test/sequence_clip_paste_test.dart` (both lanes proven red by disabling the compound clipboard arm) | widget |
 | R16b, AC10b | `crates/or_app_bridge/src/preview.rs::a_compound_clip_draws_the_sequence_it_names` (byte identity, proven red by disabling the nested branch); `crates/or_cli/tests/semantic_cli.rs::a_compound_clip_can_be_placed_and_is_refused_when_it_names_nothing` | unit + CLI |

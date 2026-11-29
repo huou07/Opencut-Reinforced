@@ -158,8 +158,13 @@ pub struct SnapshotDifference {
     pub track: usize,
     pub clip: usize,
     pub clip_id: String,
-    /// What changed, in the words a person needs: "settings" when the same clip
-    /// is in both snapshots with different effective values, or "added"/"removed".
+    /// What changed, in the words a person needs: "changed" when the same clip is in both
+    /// snapshots with a different digest, or "added"/"removed".
+    ///
+    /// It used to say "settings", which was accurate while the digest covered only
+    /// `ClipSettings` and wrong the moment it also covered `content`: rewriting a title
+    /// changes what a frame says and changes none of the settings. A label naming one of two
+    /// causes is worse than a label naming the fact.
     pub kind: &'static str,
 }
 
@@ -185,6 +190,28 @@ impl RenderSnapshot {
                     clip_id: clip.id().to_string(),
                     digest: clip_settings_digest(clip, defaults),
                 });
+            }
+        }
+        // A held sequence is drawn by a compound clip on the root timeline, and its own
+        // clips are where the picture actually comes from. Walking only the root answered
+        // "unchanged" for the one edit a nested project is most likely to receive — rewriting
+        // a title inside a sequence — because the compound clip that draws it kept its id and
+        // its settings exactly.
+        //
+        // The ids are namespaced by the holding sequence so a sequence's clips cannot collide
+        // with a root clip's, and the sequence's own identity is folded in so two sequences
+        // holding byte-identical timelines are still two different pictures when they are
+        // drawn at different places on the root.
+        for sequence in document.sequences() {
+            for (track_index, track) in sequence.timeline().tracks().iter().enumerate() {
+                for (clip_index, clip) in track.clips().iter().enumerate() {
+                    clips.push(ClipSnapshot {
+                        track: track_index,
+                        clip: clip_index,
+                        clip_id: format!("{}/{}", sequence.id(), clip.id()),
+                        digest: clip_settings_digest(clip, defaults),
+                    });
+                }
             }
         }
         let timeline = document.timeline();
@@ -240,7 +267,7 @@ impl RenderSnapshot {
                     track: new.track,
                     clip: new.clip,
                     clip_id: old.clip_id.clone(),
-                    kind: "settings",
+                    kind: "changed",
                 }),
                 None => differences.push(SnapshotDifference {
                     track: old.track,
@@ -281,7 +308,24 @@ pub fn clip_settings_digest(clip: &TimelineClip, defaults: &RenderDefaults) -> S
     let text = serde_json::to_string(&effective).unwrap_or_default();
     let mut hasher = Sha256::new();
     hasher.update(text.as_bytes());
+    // The clip's CONTENT is hashed too, and it is the half that was missing.
+    //
+    // `settings` says how a picture is drawn — opacity, crop, effects, the grade. `content`
+    // says WHAT is drawn: which media, which words, which sequence. Two projects that differ
+    // only in content therefore kept the same digest, and every consumer of it believed the
+    // frame was unchanged: render-plan reuse and the delivery record both answer "already
+    // made" from this value, so rewriting a title or pointing a compound clip at another
+    // sequence could return the previous export byte for byte.
+    let content = serde_json::to_string(clip.content()).unwrap_or_default();
+    hasher.update(client_content_separator());
+    hasher.update(content.as_bytes());
     hex(&hasher.finalize())
+}
+
+/// A byte that cannot appear in the serialised settings, so appending content cannot make
+/// two different pairs hash the same.
+const fn client_content_separator() -> &'static [u8] {
+    b"\x00content\x00"
 }
 
 /// A digest over the whole clip list and the sequence it was exposed with.
@@ -350,6 +394,7 @@ mod tests {
     use crate::MediaId;
     use crate::time::RationalTime;
     use crate::timeline::{ClipContent, ClipId, TimelineTrack, TrackId, TrackKind, VisualSettings};
+    use std::str::FromStr;
 
     fn media_clip(opacity: u16, start: RationalTime, duration: RationalTime) -> TimelineClip {
         let settings = match ClipSettings::Visual(VisualSettings::default()) {
@@ -374,6 +419,231 @@ mod tests {
             },
             settings,
         )
+    }
+
+    /// Editing what a clip CONTAINS moves the snapshot.
+    ///
+    /// The digest was built from `ClipSettings` alone, so it answered "the same picture"
+    /// for two projects that differ only in what a clip says. A text clip whose words were
+    /// rewritten kept its settings exactly, and so did a compound clip pointed at another
+    /// sequence — the second of which changes the whole frame. Everything downstream of the
+    /// snapshot believed it: render-plan reuse and the delivery record both answer "already
+    /// made" from this digest, so an edit to a title could return the previous export.
+    #[test]
+    fn rewriting_a_clip_s_words_moves_the_snapshot() {
+        // ONE document, edited — not two documents built by two calls. Two calls mint two
+        // PROJECT ids, and `overall_digest` folds the project id in, so comparing two fresh
+        // documents proves only that two projects differ. The first version of this lane did
+        // exactly that and passed while the digest was still blind to content: the probe
+        // showed `same_clip_digest=true` with two different digests.
+        let mut document = document_with_text("Chapter one");
+        let before = RenderSnapshot::of(&document);
+        document.set_timeline_for_test(crate::ProjectTimeline::from_parts_for_codec(
+            vec![text_track("Chapter two")],
+            Vec::new(),
+        ));
+        let after = RenderSnapshot::of(&document);
+        assert_eq!(
+            before.project, after.project,
+            "the comparison must be about one project, not two"
+        );
+        assert_ne!(
+            before.clips[0].digest, after.clips[0].digest,
+            "the clip's own digest must move when its words do"
+        );
+        assert_ne!(
+            before.digest, after.digest,
+            "a text clip's words are part of what a frame looks like"
+        );
+    }
+
+    /// Pointing a compound clip at ANOTHER sequence moves the snapshot.
+    ///
+    /// The same defect from the other side: a compound clip's settings say nothing about
+    /// which sequence it draws, so swapping the sequence left the digest identical while
+    /// every frame of the clip became a different picture.
+    #[test]
+    fn pointing_a_compound_clip_at_another_sequence_moves_the_snapshot() {
+        let mut document = document_with_compound(crate::SequenceId::generate());
+        let before = RenderSnapshot::of(&document);
+        document.set_timeline_for_test(crate::ProjectTimeline::from_parts_for_codec(
+            vec![compound_track(crate::SequenceId::generate())],
+            Vec::new(),
+        ));
+        let after = RenderSnapshot::of(&document);
+        assert_eq!(before.project, after.project);
+        assert_ne!(
+            before.clips[0].digest, after.clips[0].digest,
+            "the sequence a compound clip names is part of what it draws"
+        );
+    }
+
+    /// Editing a clip INSIDE a held sequence moves the snapshot.
+    ///
+    /// A sequence is drawn by a compound clip on the root timeline, and its own clips are
+    /// where the picture actually comes from. A snapshot that walked only the root answered
+    /// "unchanged" for the one edit a nested project is most likely to receive.
+    #[test]
+    fn editing_a_held_sequence_moves_the_snapshot() {
+        // The root timeline is IDENTICAL in both readings — same compound clip, same id,
+        // same settings. The only edit is inside the sequence, which is where the picture
+        // actually comes from.
+        let sequence_id = crate::SequenceId::generate();
+        let mut document = document_with_held_sequence(sequence_id, "Chapter one");
+        let before = RenderSnapshot::of(&document);
+        document.set_sequences_for_command(
+            vec![held_sequence(sequence_id, "Chapter two")],
+            document.revision(),
+        );
+        let after = RenderSnapshot::of(&document);
+        assert_eq!(before.project, after.project);
+        assert_eq!(
+            before.clips[0].digest, after.clips[0].digest,
+            "the root compound clip itself did not change"
+        );
+        assert_ne!(
+            before.digest, after.digest,
+            "a sequence's own clips are part of what its compound clip draws"
+        );
+    }
+
+    /// The SAME clip id in both documents, deliberately.
+    ///
+    /// `overall_digest` folds each clip's id in, so two fixtures that minted their own ids
+    /// would differ before anything about their content was compared — a lane that passes
+    /// whatever the digest hashes. Holding the id fixed is what makes the comparison one
+    /// about content.
+    fn fixed_clip_id() -> ClipId {
+        ClipId::from_str("77777777-7777-4777-8777-777777777777").expect("a clip id")
+    }
+
+    fn fixed_track_id() -> TrackId {
+        TrackId::from_str("88888888-8888-4888-8888-888888888888").expect("a track id")
+    }
+
+    /// One video track holding a text clip whose words are `text`.
+    fn text_track(text: &str) -> TimelineTrack {
+        let clip = TimelineClip::from_content_for_command(
+            fixed_clip_id(),
+            RationalTime::new(0, 1).expect("zero"),
+            RationalTime::new(1, 1).expect("a second"),
+            ClipContent::Text {
+                text: text.to_owned(),
+                formatting: crate::TextFormatting::default(),
+            },
+            ClipSettings::Visual(VisualSettings::default()),
+        );
+        TimelineTrack::from_parts_for_codec(fixed_track_id(), TrackKind::Video, vec![clip])
+    }
+
+    /// One video track holding a compound clip that names `sequence_id`.
+    fn compound_track(sequence_id: crate::SequenceId) -> TimelineTrack {
+        let clip = TimelineClip::from_content_for_command(
+            fixed_clip_id(),
+            RationalTime::new(0, 1).expect("zero"),
+            RationalTime::new(1, 1).expect("a second"),
+            ClipContent::Compound { sequence_id },
+            ClipSettings::Visual(VisualSettings::default()),
+        );
+        TimelineTrack::from_parts_for_codec(fixed_track_id(), TrackKind::Video, vec![clip])
+    }
+
+    /// A held sequence whose single text clip says `text`.
+    fn held_sequence(sequence_id: crate::SequenceId, text: &str) -> crate::HeldSequence {
+        let clip = TimelineClip::from_content_for_command(
+            clipped_inner_id(),
+            RationalTime::new(0, 1).expect("zero"),
+            RationalTime::new(1, 1).expect("a second"),
+            ClipContent::Text {
+                text: text.to_owned(),
+                formatting: crate::TextFormatting::default(),
+            },
+            ClipSettings::Visual(VisualSettings::default()),
+        );
+        let track = TimelineTrack::from_parts_for_codec(
+            TrackId::from_str("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa").expect("a track id"),
+            TrackKind::Text,
+            vec![clip],
+        );
+        crate::HeldSequence::new(
+            sequence_id,
+            "Inner".to_owned(),
+            crate::ProjectTimeline::from_parts_for_codec(vec![track], Vec::new()),
+        )
+    }
+
+    fn document_with_text(text: &str) -> crate::ProjectDocument {
+        wrapped_in_a_track(crate::ProjectDocument::new("text"), text_track(text))
+    }
+
+    fn document_with_compound(sequence_id: crate::SequenceId) -> crate::ProjectDocument {
+        wrapped_in_a_track(
+            crate::ProjectDocument::new("compound"),
+            compound_track(sequence_id),
+        )
+    }
+
+    fn wrapped_in_a_track(
+        mut document: crate::ProjectDocument,
+        track: TimelineTrack,
+    ) -> crate::ProjectDocument {
+        document.set_timeline_for_test(crate::ProjectTimeline::from_parts_for_codec(
+            vec![track],
+            Vec::new(),
+        ));
+        document
+    }
+
+    /// A project with one compound clip drawing a held sequence whose single clip says
+    /// `text`.
+    fn clipped_inner_id() -> ClipId {
+        ClipId::from_str("99999999-9999-4999-8999-999999999999").expect("a clip id")
+    }
+
+    fn document_with_held_sequence(
+        sequence_id: crate::SequenceId,
+        text: &str,
+    ) -> crate::ProjectDocument {
+        let inner_clip = TimelineClip::from_content_for_command(
+            clipped_inner_id(),
+            RationalTime::new(0, 1).expect("zero"),
+            RationalTime::new(1, 1).expect("a second"),
+            ClipContent::Text {
+                text: text.to_owned(),
+                formatting: crate::TextFormatting::default(),
+            },
+            ClipSettings::Visual(VisualSettings::default()),
+        );
+        let inner_track = TimelineTrack::from_parts_for_codec(
+            TrackId::from_str("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa").expect("a track id"),
+            TrackKind::Text,
+            vec![inner_clip],
+        );
+        let sequence = crate::HeldSequence::new(
+            sequence_id,
+            "Inner".to_owned(),
+            crate::ProjectTimeline::from_parts_for_codec(vec![inner_track], Vec::new()),
+        );
+        let outer_clip = TimelineClip::from_content_for_command(
+            fixed_clip_id(),
+            RationalTime::new(0, 1).expect("zero"),
+            RationalTime::new(1, 1).expect("a second"),
+            ClipContent::Compound { sequence_id },
+            ClipSettings::Visual(VisualSettings::default()),
+        );
+        let outer_track = TimelineTrack::from_parts_for_codec(
+            fixed_track_id(),
+            TrackKind::Video,
+            vec![outer_clip],
+        );
+        let mut document = crate::ProjectDocument::new("nested");
+        document.set_timeline_for_test(crate::ProjectTimeline::from_parts_for_codec(
+            vec![outer_track],
+            Vec::new(),
+        ));
+        let revision = document.revision();
+        document.set_sequences_for_command(vec![sequence], revision);
+        document
     }
 
     /// A document with one video track holding one clip that states nothing.
@@ -505,7 +775,7 @@ mod tests {
         );
         let differences = as_shipped.differences(&with_moved_default);
         assert_eq!(differences.len(), 1);
-        assert_eq!(differences[0].kind, "settings");
+        assert_eq!(differences[0].kind, "changed");
     }
 
     /// A field the file always writes is not affected by a moved default.

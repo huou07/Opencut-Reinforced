@@ -13257,7 +13257,7 @@ void main() {
         differences: [
           DeliveryDifference(
             clipId: 'clip-moved',
-            kind: 'settings',
+            kind: 'changed',
             track: 0,
             clip: 2,
           ),

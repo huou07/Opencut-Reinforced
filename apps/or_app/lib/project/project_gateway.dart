@@ -22,13 +22,19 @@ class DeliveryDifference {
 
   final String clipId;
 
-  /// `settings`, `added` or `removed` — the receipt's own words.
+  /// `changed`, `added` or `removed` — the receipt's own words.
   final String kind;
   final int track;
   final int clip;
 
+  /// What happened to the clip, in a sentence.
+  ///
+  /// `changed` rather than `settings`, because the engine's digest covers what a clip SAYS
+  /// as well as how it is drawn: rewriting a title changes no setting and every pixel. The
+  /// old label named one of two causes, and the sentence a person read claimed the settings
+  /// had moved when the words had.
   String get sentence => switch (kind) {
-    'settings' => 'its settings changed',
+    'changed' => 'it changed since the delivery',
     'added' => 'it was not in the delivered file',
     'removed' => 'it is no longer in this project',
     _ => 'it changed',
