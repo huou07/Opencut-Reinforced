@@ -335,7 +335,7 @@ fn run_tools(args: &[OsString]) -> Result<String, String> {
         }
         Some("start") => {
             let id = words.get(1).ok_or_else(|| {
-                "tools start needs a tool id\n\nUsage: or tools start <id> [--input PATH] [-- args...]"
+                "tools start needs a tool id\n\nUsage: or tools start <id> [--input PATH] [--artboard NAME] [--state-machine NAME] [--animation NAME] [-- args...]"
                     .to_owned()
             })?;
             let id = id.to_string_lossy().to_string();
@@ -357,10 +357,30 @@ fn run_tools(args: &[OsString]) -> Result<String, String> {
                 input = Some(path);
                 rest.drain(index..=index + 1);
             }
-            let run = match (input, rest.is_empty()) {
-                (Some(path), true) => {
-                    or_tools::process::start_job(&id, Some(std::path::Path::new(&path)))?
+            // What to draw, when the file holds more than one thing. These are NOT a
+            // second command line: they refine the file the job renders, and the panel
+            // already offers them. A verb that could not express what the button can
+            // would make the terminal a lesser surface.
+            let mut choices = or_tools::process::JobChoices::default();
+            for (flag, slot) in [
+                ("--artboard", &mut choices.artboard),
+                ("--state-machine", &mut choices.state_machine),
+                ("--animation", &mut choices.animation),
+            ] {
+                if let Some(index) = rest.iter().position(|word| word == flag) {
+                    let value = rest.get(index + 1).cloned().ok_or_else(|| {
+                        format!("{flag} needs the name it should draw")
+                    })?;
+                    *slot = Some(value);
+                    rest.drain(index..=index + 1);
                 }
+            }
+            let run = match (input, rest.is_empty()) {
+                (Some(path), true) => or_tools::process::start_job_with_choices(
+                    &id,
+                    Some(std::path::Path::new(&path)),
+                    &choices,
+                )?,
                 (Some(_), false) => {
                     return Err(
                         "tools start takes either --input FILE or a command line after --, not both."
@@ -491,7 +511,7 @@ fn is(value: &OsStr, expected: &str) -> bool {
 
 fn usage() -> &'static str {
     "Usage:\n  or <version|health|capabilities> [--json]
-  or tools [list|check <id>|launch <id>|run <id> [-- args...]] [--json]\n  or tools start <id> [--input PATH] [-- args...] | status [<id>] | stop <id> [--json]\n  or tools provenance <read|write> ... [--json]\n  or <commands|queries> [--json]\n  or project create --file PATH --name NAME [--json]\n  or project audit --file PROJECT [--baseline SNAPSHOT.json] [--json]
+  or tools [list|check <id>|launch <id>|run <id> [-- args...]] [--json]\n  or tools start <id> [--input PATH] [--artboard NAME] [--state-machine NAME] [--animation NAME] [-- args...] | status [<id>] | stop <id> [--json]\n  or tools provenance <read|write> ... [--json]\n  or <commands|queries> [--json]\n  or project create --file PATH --name NAME [--json]\n  or project audit --file PROJECT [--baseline SNAPSHOT.json] [--json]
   or project receipt --sidecar OUTPUT.snapshot.json [--project PROJECT.orproj] [--json]
   or project summary --file PATH|--attach DESCRIPTOR [--json]\n  or project rename --file PATH|--attach DESCRIPTOR --name NAME [--json]\n  or project save --attach DESCRIPTOR [--json]\n  or history <undo|redo> --attach DESCRIPTOR [--json]\n  or recovery <status|apply|discard> --file PATH [--json]\n  or media probe --file PATH [--json]\n  or media list --project PATH|--attach DESCRIPTOR [--query TEXT] [--offset N] [--limit N] [--json]\n  or media get --project PATH|--attach DESCRIPTOR --id MEDIA_ID [--json]\n  or media add --project PATH|--attach DESCRIPTOR --source PATH [--asset ASSET_ID] [--json]\n  or media relink --project PATH|--attach DESCRIPTOR --id MEDIA_ID --source PATH [--asset ASSET_ID] [--json]\n  or media relink --project PATH --all-from DIR [--json]\n  or media missing --project PATH [--search DIR] [--json]\n  or media remove --project PATH|--attach DESCRIPTOR --id MEDIA_ID [--json]\n  or media clean-audio --source PATH --out PATH [--noise-floor-db N] [--reduction N] [--json]\n  or motion <validate|inspect> --file PATH [--json]\n  or motion evaluate --file PATH --at NUM/DEN [--json]\n  or motion layout --file PATH --at NUM/DEN [--json]
   or motion audit --file PATH [--samples N] [--json]

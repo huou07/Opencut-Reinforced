@@ -291,20 +291,16 @@ fn start_job_core(
         JobOutput::Folder => Some(frames_path(root, id, started_at_ms)),
         JobOutput::File => None,
     };
-    let mut argv = job_arguments(
-        &job,
-        staged.as_deref(),
-        input,
-        Some(&output),
-        frames.as_deref(),
-    )?;
-    // The choices go AFTER the catalog's own arguments: they refine what the job draws,
-    // and a program that reads its positional arguments in order must see the file and
-    // the frames folder first.
-    argv.extend(extra.iter().cloned());
     let mut steps = vec![JobStep {
         program: job.program.to_owned(),
-        argv,
+        argv: job_argv(
+            &job,
+            staged.as_deref(),
+            input,
+            Some(&output),
+            frames.as_deref(),
+            extra,
+        )?,
     }];
     if let Some(stitch) = job.stitch {
         steps.push(JobStep {
@@ -470,6 +466,25 @@ fn stage_script(
 /// which is how ffmpeg, every encoder and most CLIs read it. Leaving it out ran
 /// the command and wrote nothing: `ffmpeg … -pix_fmt yuv420p` answered "At least
 /// one output file must be specified" and exited 1.
+/// The whole first step: the catalog's arguments, then what the caller chose.
+///
+/// One function so the append cannot be forgotten by a caller and can be read by a lane:
+/// the choices refine what the job draws, so they go AFTER the catalog's own arguments —
+/// a program that reads its positionals in order must see the file and the frames folder
+/// first.
+fn job_argv(
+    job: &ToolJob,
+    script: Option<&Path>,
+    input: Option<&Path>,
+    output: Option<&Path>,
+    frames: Option<&Path>,
+    extra: &[String],
+) -> Result<Vec<String>, String> {
+    let mut argv = job_arguments(job, script, input, output, frames)?;
+    argv.extend(extra.iter().cloned());
+    Ok(argv)
+}
+
 fn job_arguments(
     job: &ToolJob,
     script: Option<&Path>,
@@ -1108,6 +1123,52 @@ mod tests {
         assert!(
             spaced_body.contains("'/home/some one/.or/companions/rive':\"$PATH\""),
             "a path with a space is quoted:\n{spaced_body}"
+        );
+    }
+
+    /// The choices reach the COMMAND that runs, not only the struct that held them.
+    ///
+    /// The panel and the CLI both pass them; this is the seam where they either arrive
+    /// as the program's own flags or are silently dropped. A run whose `command` omits
+    /// `--artboard` renders the file's first artboard while the caller believes it chose
+    /// one, and nothing in the output says so.
+    #[test]
+    fn a_choice_is_in_the_command_a_person_could_repeat() {
+        let job = crate::tool("rive")
+            .and_then(|tool| tool.job)
+            .expect("the rive job");
+        let input = std::path::Path::new("/tmp/in.riv");
+        let frames = std::path::Path::new("/tmp/frames");
+        let output = std::path::Path::new("/tmp/out.webm");
+        let argv = super::job_argv(
+            &job,
+            None,
+            Some(input),
+            Some(output),
+            Some(frames),
+            &JobChoices {
+                artboard: Some("base".to_owned()),
+                ..Default::default()
+            }
+            .arguments()
+            .expect("one choice is allowed"),
+        )
+        .expect("the argv");
+        let joined = argv.join(" ");
+        assert!(
+            joined.contains("--artboard base"),
+            "the run's own command must name the artboard: {joined}"
+        );
+        // AFTER the positional arguments: a program that reads its positions in order
+        // must see the file and the frames folder first.
+        let artboard = argv.iter().position(|part| part == "--artboard").unwrap();
+        let frames = argv
+            .iter()
+            .position(|part| part == "/tmp/frames")
+            .expect("the frames folder is a positional argument");
+        assert!(
+            artboard > frames,
+            "a choice refines the job; it does not replace it"
         );
     }
 
