@@ -13383,7 +13383,7 @@ mod desktop {
         /// Built through the PUBLIC commands, because `HeldSequence::new` and
         /// `set_sequences_for_command` are `pub(crate)` to `or_core` and a bridge lane cannot
         /// reach them. That is the better path anyway: it is the one a person takes.
-        fn session_drawing_a_sequence(
+        pub(super) fn session_drawing_a_sequence(
             sequence_id: or_core::SequenceId,
             text: &str,
         ) -> or_core::ProjectSession {
@@ -13483,6 +13483,130 @@ mod desktop {
                     .expect("the settings encode"),
                 },
             })
+        }
+    }
+
+    /// The nested title reaches the ENCODED FILE, not only the frame in memory.
+    ///
+    /// The preview and the export are two doors onto one renderer, and R16l's defect was
+    /// a sequence laid out by the wrong reader — a bug that a lane asserting the DRAW
+    /// would have caught only if the draw went through the same door an export uses.
+    /// This one exports a real file twice: once with the title as written, once with it
+    /// retyped. Everything outside the sequence is byte-identical between the two, so a
+    /// decoded frame that differs can only differ because of what is INSIDE it.
+    ///
+    /// Ignored because it encodes with the codec-enabled FFmpeg profile; run it with the
+    /// lane's own helper.
+    #[cfg(test)]
+    mod nested_export_tests {
+        use super::*;
+
+        #[test]
+        #[ignore = "encodes with the codec-enabled FFmpeg profile; run with the lane's helper"]
+        fn a_title_inside_a_sequence_reaches_the_encoded_file() {
+            let sequence = or_core::SequenceId::generate();
+            let first =
+                super::delivery_reuse_export_tests::session_drawing_a_sequence(sequence, "IN");
+            let second =
+                super::delivery_reuse_export_tests::session_drawing_a_sequence(sequence, "OUT");
+            let directory = or_scratch::Scratch::new("nested-export");
+            let with_in = directory.join("in.webm");
+            let with_out = directory.join("out.webm");
+            // Bytes 0x00 and 0xFF are not reachable as text, so the two titles produce
+            // plainly different ink rather than two similar greys.
+            export_session(&first, &with_in);
+            export_session(&second, &with_out);
+
+            let a = frame_zero(&with_in);
+            let b = frame_zero(&with_out);
+            assert_eq!(
+                a.len(),
+                b.len(),
+                "both exports describe the same frame size"
+            );
+            let differing = a.iter().zip(b.iter()).filter(|(x, y)| x != y).count();
+            assert!(
+                differing > 0,
+                "a title inside a sequence must reach the encoded file; both exports \
+                 decoded to the same {} bytes",
+                a.len()
+            );
+        }
+
+        /// Exports one session to one destination through the shipping export door.
+        fn export_session(session: &or_core::ProjectSession, destination: &std::path::Path) {
+            use std::sync::Arc;
+            let program =
+                Arc::new(load_program_from_session(session, None).expect("the programme loads"));
+            let resources = Arc::new(RenderResources {
+                budgets: RuntimeBudgets::new(
+                    BudgetLimits::new(4, 256 * 1024 * 1024).expect("render budget"),
+                    BudgetLimits::new(8, 32 * 1024 * 1024).expect("audio budget"),
+                    BudgetLimits::new(16, 256 * 1024 * 1024).expect("decode budget"),
+                ),
+                text_rasterizer: Mutex::new(TextRasterizer::new()),
+                video_sessions: Mutex::new(VecDeque::new()),
+            });
+            let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
+            let cancellation = CancellationToken::new();
+            let outcome: Arc<Mutex<Option<Result<(), ExportFailure>>>> = Arc::new(Mutex::new(None));
+            let slot = Arc::clone(&outcome);
+            let target = destination.to_path_buf();
+            jobs.submit(JobKind::Export, move |job| {
+                let result = export_program(
+                    program,
+                    target,
+                    ExportProfile::WebmVp9Opus,
+                    ExportQuality::Speed,
+                    or_core::ExportPerformance::default(),
+                    (320, 180),
+                    10,
+                    RationalRate::new(30, 1).expect("rate"),
+                    resources,
+                    job,
+                    &cancellation,
+                    None,
+                    false,
+                    None,
+                    None,
+                );
+                *lock(&slot) = Some(result);
+                Ok(())
+            })
+            .expect("export job submits");
+            let deadline = Instant::now() + Duration::from_secs(120);
+            while lock(&outcome).is_none() {
+                assert!(Instant::now() < deadline, "the export did not finish");
+                thread::sleep(Duration::from_millis(10));
+            }
+            let result = lock(&outcome).take().expect("the export ran");
+            jobs.shutdown();
+            result.expect("the export succeeded");
+            assert!(destination.is_file(), "the export published a file");
+        }
+
+        /// The first frame of an encoded file, decoded back to RGBA.
+        fn frame_zero(path: &std::path::Path) -> Vec<u8> {
+            use std::io::Read as _;
+            let mut child = std::process::Command::new(or_core::ffmpeg_executable())
+                .args(["-v", "error", "-i"])
+                .arg(path)
+                .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("the decoder starts");
+            let mut pixels = Vec::new();
+            child
+                .stdout
+                .take()
+                .expect("a pipe")
+                .read_to_end(&mut pixels)
+                .expect("the frame reads");
+            let _ = child.wait();
+            assert!(!pixels.is_empty(), "the decoder produced a frame");
+            pixels
         }
     }
 

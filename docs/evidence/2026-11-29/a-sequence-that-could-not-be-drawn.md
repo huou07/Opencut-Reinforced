@@ -82,6 +82,42 @@ requires ink and byte equality there too. That is not redundancy: `render_with_s
 delegates to `render_integrated`, so a nested branch written for the preview alone would
 keep the preview half of this lane green while every export wrote a black rectangle.
 
+## The end-to-end proof, through the real verbs
+
+Before the lane existed the whole path was walked by hand on a scratch project, because
+the thing that failed was a seam between doors rather than a frame in memory:
+
+    $ or timeline add-sequence --name Inner                     → sequence_id
+    $ or timeline in-sequence --id … --do timeline.track.add    → a text track inside it
+    $ or timeline in-sequence --id … --do timeline.clip.insert_content
+                                                                → a title inside it
+    $ or timeline insert-compound --track … --sequence …        → a compound clip on the root
+    $ or timeline set-frame-rate --rate 30/1
+    $ or timeline set-canvas --width 1280 --height 720
+    $ or session serve --file p.orproj --descriptor session.json
+    $ or export start --attach session.json --destination out.webm --profile webm
+
+`ffprobe` on the result: `codec_name=vp9 width=1280 height=720 nb_read_frames=120`, and
+frame 60 decoded to 3 686 400 bytes with 204 distinct colours — ink where a blank frame
+would have been transparent.
+
+Deleting the compound clip from a COPY of the project makes the export refuse with
+`EXPORT_EMPTY_TIMELINE` — the strongest form of the claim available: with the sequence
+removed there is no timed content at all, so the 120 frames could only have come from the
+compound clip drawing its sequence.
+
+Two things this walk exposed that no lane had:
+
+1. **`timeline.clip.insert_content` inside a sequence requires the COMPLETE settings
+   envelope** — `ClipSettings::Visual(VisualSettings::default())` serialises to fields a
+   hand-written JSON does not guess (an `audio` block with fades, `transition_in`/`out` as
+   explicit nulls, `transform.x_milli_canvas` rather than a position pair). A hand-spelled
+   envelope answers `INVALID_ARGUMENTS` with no hint which key is missing. The lane now
+   builds it with `serde_json::to_value`, which is what the CLI does.
+2. **`timeline.tracks` answers under `timeline_tracks_v2`, not `tracks`**, and a clip id
+   lives on `change_set.changes[0].clip_id` — small things, but a person scripting an
+   export hits them before the first frame.
+
 ## What this does NOT claim
 
 - **Not that every nested read is paged.** A sequence is bounded by one document and arrives
