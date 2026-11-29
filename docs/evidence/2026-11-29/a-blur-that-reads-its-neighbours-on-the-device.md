@@ -102,3 +102,35 @@ short-circuited, and both cases composite the same layer underneath.
 - **No GPU path for a blur that is not an adjustment boundary.** A clip's own effect stack
   still runs through `process_visual_rgba` on the host, because a decoded frame arrives as
   host pixels and the upload is the cost that made this lose in the first place.
+
+## The second slice: the runs around the blur, in order
+
+A boundary whose whole effect is one blur is the narrow shape. A real grade is a lift,
+a blur and a contrast, and the device could draw that too — because each pass
+reproduces its host counterpart: a per-pixel run cannot see a neighbour, and the blur's
+arithmetic is integer.
+
+What that slice is really about is ORDER. The CPU applies a stack in order, so a blur
+computed from the ungraded picture is a different effect from an ungraded blur that is
+then graded. The first draft of `draw_boundary_plan` did exactly that — it blurred
+`source` and then applied the before-run — and the lane caught it:
+
+```
+a brightness-blur-contrast boundary changed 1349 bytes, worst by 26
+```
+
+After fixing the order the boundary is 29.23 ms on the device against 69.62 ms on the
+host at 1920×1080, **2.38x**, still byte-identical. Proven red again by swapping the two
+runs in the code: 16 434 differing bytes.
+
+Two shapes are deliberately NOT plans:
+
+- **two blurs in one boundary** — it would need a third texture in the rotation, and no
+  identity argument in this file covers it. The lane asserts the count is zero, so the
+  refusal is tested rather than assumed.
+- **a neutral blur radius between two runs** — the runs are folded into ONE pass,
+  because drawing an empty blur between them would cost two targets for nothing. That is
+  what `BoundaryPlan { before: Some(folded), radius: 0, after: None }` means.
+
+`BoundaryPlan::passes()` exists so a lane can assert the count: it is the same reason
+`blurred_adjustments()` exists, one level up.

@@ -174,3 +174,110 @@ fn a_masked_blur_boundary_takes_the_host_route_and_is_still_correct() {
         "a masked blur that changed nothing would make this lane vacuous"
     );
 }
+
+/// A blur with a pointwise run on EITHER side is still drawn on the device, and the
+/// composite is the host's.
+///
+/// The CPU applies a stack in order, so a boundary whose effects are brightness, a
+/// blur, then contrast is three passes in a known sequence. Each one reproduces its
+/// host counterpart — a per-pixel pass cannot see a neighbour, and the blur's
+/// arithmetic is integer — so the sequence is legitimate rather than an
+/// approximation. This lane is what makes that claim testable: without it the plan
+/// code could draw the runs in the wrong ORDER and still be byte-identical for a
+/// blur alone.
+#[test]
+fn a_blur_between_two_pointwise_runs_draws_the_hosts_picture() {
+    let Ok(device) = support::device() else {
+        return;
+    };
+    let base = picture(7);
+    let effects = [
+        EffectReference::Brightness { amount_milli: 120 },
+        EffectReference::GaussianBlur {
+            radius_milli: 4_000,
+        },
+        EffectReference::Contrast {
+            amount_milli: 1_150,
+        },
+    ];
+    let layers = [layer(&base), adjustment(&effects, None)];
+
+    RenderDevice::forget_graded_adjustments();
+    let drawn = device
+        .composite_layers(RenderSize::new(WIDTH, HEIGHT).expect("size"), &layers)
+        .expect("the device composites the stack")
+        .pixels()
+        .to_vec();
+    let on_device = RenderDevice::blurred_adjustments();
+
+    let reference = process_visual_rgba_fully_graded(
+        WIDTH,
+        HEIGHT,
+        &base,
+        &effects,
+        0,
+        &[],
+        RenderScale::UNITY,
+        NO_GRADE,
+    )
+    .expect("the CPU pipeline grades the picture");
+
+    let (count, worst) = differing(&reference, &drawn);
+    assert_eq!(
+        count, 0,
+        "a brightness-blur-contrast boundary changed {count} bytes, worst by {worst}"
+    );
+    assert!(
+        on_device >= 1,
+        "the boundary was drawn on the host; ordering is only tested when the device draws it"
+    );
+}
+
+/// A boundary with TWO blurs is not a shape the device draws, and it still produces
+/// the host's picture.
+#[test]
+fn a_boundary_with_two_blurs_takes_the_host_route() {
+    let Ok(device) = support::device() else {
+        return;
+    };
+    let base = picture(11);
+    let effects = [
+        EffectReference::GaussianBlur {
+            radius_milli: 2_000,
+        },
+        EffectReference::GaussianBlur {
+            radius_milli: 3_000,
+        },
+    ];
+    let layers = [layer(&base), adjustment(&effects, None)];
+
+    RenderDevice::forget_graded_adjustments();
+    let drawn = device
+        .composite_layers(RenderSize::new(WIDTH, HEIGHT).expect("size"), &layers)
+        .expect("the device composites the stack")
+        .pixels()
+        .to_vec();
+    assert_eq!(
+        RenderDevice::blurred_adjustments(),
+        0,
+        "two blurs in one boundary are not a plan this build can draw, and pretending \
+         otherwise would need a third texture in the rotation"
+    );
+
+    let reference = process_visual_rgba_fully_graded(
+        WIDTH,
+        HEIGHT,
+        &base,
+        &effects,
+        0,
+        &[],
+        RenderScale::UNITY,
+        NO_GRADE,
+    )
+    .expect("the CPU pipeline grades the picture");
+    assert_eq!(
+        differing(&reference, &drawn).0,
+        0,
+        "the host route drew a different picture from the CPU pipeline it delegates to"
+    );
+}

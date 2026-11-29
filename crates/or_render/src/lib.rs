@@ -1251,6 +1251,30 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 }
 "#;
 
+/// How the device draws one adjustment boundary: pointwise runs around a blur.
+///
+/// `before` and `after` are the effect runs on either side of the blur, in the
+/// order the CPU applies them. `None` for a side means nothing to draw there.
+struct BoundaryPlan {
+    before: Option<Vec<EffectReference>>,
+    radius: u32,
+    after: Option<Vec<EffectReference>>,
+}
+
+impl BoundaryPlan {
+    /// How many device passes this plan costs, so a lane can assert the count.
+    const fn passes(&self) -> usize {
+        let mut passes = if self.radius == 0 { 0 } else { 2 };
+        if self.before.is_some() {
+            passes += 1;
+        }
+        if self.after.is_some() {
+            passes += 1;
+        }
+        passes
+    }
+}
+
 impl RenderDevice {
     /// Returns the backends compiled into this crate for the current target.
     pub const fn compiled_backends() -> wgpu::Backends {
@@ -2605,8 +2629,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             // single blur. Anything else refuses the whole stack, because a path
             // that drew some boundaries on the device and others in the host would
             // be two implementations of one grade in one frame.
-            let blur = Self::adjustment_is_blur(adjustment, adjustment.scale);
-            if blur.is_none()
+            if Self::adjustment_device_plan(adjustment, adjustment.scale).is_none()
                 && (!Self::adjustment_is_pointwise(adjustment)
                     || grade_uniform(adjustment.effects, adjustment.bypassed).is_none())
             {
@@ -2636,8 +2659,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 let CompositorLayer::Adjustment(boundary) = layers[index] else {
                     unreachable!("index starts on a boundary")
                 };
-                let blur = Self::adjustment_is_blur(&boundary, boundary.scale);
-                let (run, effects, bypassed) = if blur.is_some() {
+                let plan = Self::adjustment_device_plan(&boundary, boundary.scale);
+                let (run, effects, bypassed) = if plan.is_some() {
                     (1, boundary.effects.to_vec(), boundary.bypassed)
                 } else {
                     fused_run(layers, index)
@@ -2658,14 +2681,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 // picture ping-pongs between two pooled targets and nothing is
                 // allocated per boundary.
                 let graded = self.checkout_target(size)?;
-                match blur {
-                    Some(radius) => {
-                        // Two legs through the composed target's own scratch: the first
-                        // reads `composed` and writes `graded`, the second reads `graded`
-                        // and writes `composed`, and the pair swaps roles at the end.
-                        if !self.blur_target(size, &composed.view, &graded.view, radius)? {
-                            return Err(RenderError::InvalidVideoSettings);
-                        }
+                match plan {
+                    Some(plan) => {
+                        self.draw_boundary_plan(size, &plan, &composed.view, &graded.view)?;
                         BLURRED_ADJUSTMENTS.set(BLURRED_ADJUSTMENTS.get() + 1);
                     }
                     None => {
@@ -2819,6 +2837,31 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     /// claimed. An identity stack (blur radius 0, neutral everything) is not worth
     /// drawing at all.
     fn adjustment_is_blur(adjustment: &AdjustmentLayer<'_>, scale: RenderScale) -> Option<u32> {
+        let plan = Self::adjustment_device_plan(adjustment, scale)?;
+        if plan.before.is_none() && plan.after.is_none() {
+            return Some(plan.radius);
+        }
+        // A plan with pointwise runs around the blur is still drawable, but not by
+        // THIS predicate: it answers the narrow question `fused_run` asks.
+        None
+    }
+
+    /// How the device would draw a boundary, when it can draw it exactly.
+    ///
+    /// The CPU applies a stack in ORDER, so a boundary whose effects are a run of
+    /// pointwise kinds, then a gaussian blur, then another run of pointwise kinds is
+    /// three passes in a known sequence: a pointwise run cannot see a neighbour and
+    /// the blur's arithmetic is integer, so each pass reproduces its host
+    /// counterpart byte for byte. That is the whole claim, and it is why the split
+    /// is legitimate rather than an approximation.
+    ///
+    /// One blur and no others: two blurs in a row would need a third texture in the
+    /// rotation for no argument this file can currently make, and a second blur with
+    /// pointwise effects between them is not a shape worth a special case.
+    fn adjustment_device_plan(
+        adjustment: &AdjustmentLayer<'_>,
+        scale: RenderScale,
+    ) -> Option<BoundaryPlan> {
         let grade_is_neutral = adjustment
             .grade
             .wheels
@@ -2834,7 +2877,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         {
             return None;
         }
-        let mut live = adjustment
+        let live: Vec<EffectReference> = adjustment
             .effects
             .iter()
             .enumerate()
@@ -2842,18 +2885,57 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 *index >= u32::BITS as usize || adjustment.bypassed & (1 << index) == 0
             })
             .map(|(_, effect)| *effect)
-            .filter(|effect| effect.changes_the_picture());
-        let effect = live.next()?;
-        if live.next().is_some() {
+            .filter(|effect| effect.changes_the_picture())
+            .collect();
+        let blur_index = live
+            .iter()
+            .position(|effect| matches!(effect, EffectReference::GaussianBlur { .. }))?;
+        if live[blur_index + 1..]
+            .iter()
+            .any(|effect| matches!(effect, EffectReference::GaussianBlur { .. }))
+        {
             return None;
         }
-        let EffectReference::GaussianBlur { radius_milli } = effect else {
+        // Every kind before and after the blur must be pointwise, or this is not a
+        // sequence the device can draw.
+        for effect in &live[..blur_index] {
+            pointwise_rows(effect)?;
+        }
+        for effect in &live[blur_index + 1..] {
+            pointwise_rows(effect)?;
+        }
+        let EffectReference::GaussianBlur { radius_milli } = live[blur_index] else {
             return None;
         };
-        // The radius is authored against the composition, so it is scaled into this
-        // surface's pixels by exactly the expression the CPU arm uses.
         let radius = u32::try_from(scale.scale_milli(radius_milli).div_ceil(1_000)).ok()?;
-        if radius == 0 { None } else { Some(radius) }
+        if radius == 0 {
+            // A neutral radius means the effect draws nothing, so the boundary is
+            // exactly the runs around it — which the caller must apply as one run,
+            // not as two.
+            let mut combined = live[..blur_index].to_vec();
+            combined.extend_from_slice(&live[blur_index + 1..]);
+            if combined.is_empty() {
+                return None;
+            }
+            return Some(BoundaryPlan {
+                before: Some(combined),
+                radius: 0,
+                after: None,
+            });
+        }
+        Some(BoundaryPlan {
+            before: if blur_index == 0 {
+                None
+            } else {
+                Some(live[..blur_index].to_vec())
+            },
+            radius,
+            after: if blur_index + 1 == live.len() {
+                None
+            } else {
+                Some(live[blur_index + 1..].to_vec())
+            },
+        })
     }
 
     /// One pass of `composite_segmented`: the segment's layers over the picture
@@ -3654,6 +3736,157 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         );
         pass.draw(0..3, 0..1);
         true
+    }
+
+    /// Draws one boundary's plan: pointwise runs around a blur, in CPU order.
+    ///
+    /// The sequence is the host's: `before` run, blur, `after` run. A plan with no
+    /// blur (a neutral radius) is one folded run, which is why the runs are joined
+    /// when the radius is zero — two adjacent per-pixel passes are one per-pixel
+    /// pass and drawing them separately would cost a target for nothing.
+    ///
+    /// Every intermediate is a pooled target, so a boundary allocates no picture of
+    /// its own however many passes it takes.
+    fn draw_boundary_plan(
+        &self,
+        size: RenderSize,
+        plan: &BoundaryPlan,
+        source: &wgpu::TextureView,
+        destination: &wgpu::TextureView,
+    ) -> Result<(), RenderError> {
+        // The passes run in the CPU's order — before-run, blur, after-run — because a
+        // stack is applied in order and a blur computed from the ungraded picture
+        // would be a different effect entirely. That ORDER is what the compositor
+        // lane's brightness-blur-contrast case exists to catch: a first draft blurred
+        // `source` before applying the before-run and was wrong by 1349 bytes.
+        //
+        // Every intermediate picture lives in a pooled target the caller owns, so a
+        // boundary allocates nothing per frame however many passes it takes.
+        let mut owned: Vec<TargetTexture> = Vec::new();
+        // What the next pass reads, and whether the destination has been written.
+        let mut current: &wgpu::TextureView = source;
+        let mut published = false;
+
+        if let Some(before) = &plan.before {
+            // A before-run is the LAST pass exactly when nothing follows it: no blur
+            // and no after-run. `adjustment_device_plan` folds the two runs together
+            // when the radius is neutral, so `after` is `None` in that case.
+            let last = plan.radius == 0 && plan.after.is_none();
+            if last {
+                if !self.grade_target(size, current, destination, before, 0) {
+                    return Err(RenderError::InvalidVideoSettings);
+                }
+                published = true;
+            } else {
+                // The run cannot read `source` and write it, so the picture moves into
+                // a pooled target and the run upgrades INTO a second one. Two targets
+                // is the most a boundary ever needs beyond the blur's pair.
+                let input = self.checkout_target(size)?;
+                let mut encoder =
+                    self.device
+                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("or_render.boundary_park"),
+                        });
+                self.blit_into(
+                    &mut encoder,
+                    current,
+                    &input.view,
+                    SyntheticColor::TRANSPARENT,
+                    size,
+                );
+                self.queue.submit(Some(encoder.finish()));
+                let output = self.checkout_target(size)?;
+                if !self.grade_target(size, &input.view, &output.view, before, 0) {
+                    self.return_target(input);
+                    self.return_target(output);
+                    return Err(RenderError::InvalidVideoSettings);
+                }
+                self.return_target(input);
+                owned.push(output);
+                current = &owned.last().expect("just pushed").view;
+            }
+        }
+
+        if plan.radius != 0 {
+            // A blur reads a picture that must not be written while it is read, so the
+            // input is parked unless it is already a pooled target nothing else names.
+            if std::ptr::eq(current as *const _, source as *const _) {
+                let input = self.checkout_target(size)?;
+                let mut encoder =
+                    self.device
+                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("or_render.boundary_park"),
+                        });
+                self.blit_into(
+                    &mut encoder,
+                    source,
+                    &input.view,
+                    SyntheticColor::TRANSPARENT,
+                    size,
+                );
+                self.queue.submit(Some(encoder.finish()));
+                owned.push(input);
+                current = &owned.last().expect("just pushed").view;
+            }
+            let horizontal = self.checkout_target(size)?;
+            let vertical = self.checkout_target(size)?;
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("or_render.boundary_blur_encoder"),
+                });
+            self.blur_texture(
+                &mut encoder,
+                size,
+                current,
+                &horizontal.view,
+                plan.radius,
+                true,
+            );
+            self.blur_texture(
+                &mut encoder,
+                size,
+                &horizontal.view,
+                &vertical.view,
+                plan.radius,
+                false,
+            );
+            self.queue.submit(Some(encoder.finish()));
+            self.return_target(horizontal);
+            owned.push(vertical);
+            current = &owned.last().expect("just pushed").view;
+        }
+
+        if let Some(after) = &plan.after {
+            if !self.grade_target(size, current, destination, after, 0) {
+                return Err(RenderError::InvalidVideoSettings);
+            }
+            published = true;
+        }
+
+        if !published {
+            // A blur with nothing after it: copy the picture the plan produced into
+            // the destination. This is the shape of the common case — one adjustment
+            // layer holding one blur on top of a stack.
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("or_render.boundary_publish"),
+                });
+            self.blit_into(
+                &mut encoder,
+                current,
+                destination,
+                SyntheticColor::TRANSPARENT,
+                size,
+            );
+            self.queue.submit(Some(encoder.finish()));
+        }
+
+        for target in owned {
+            self.return_target(target);
+        }
+        Ok(())
     }
 
     /// Draws a two-leg box blur from one texture into another and waits for it.
