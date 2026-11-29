@@ -124,7 +124,7 @@ a product improvement with recorded evidence, not a library addition:
     suite at the same commit, and the bounded Linux preflight all pass.
 18. **The local acceptance gate states its own environment (owner request,
     2026-11-05).** `bash scripts/acceptance.sh` now passes every lane it can
-    select on this host (`PROJECT_ACCEPTANCE=PASS with 10 UNVERIFIED lane(s)`):
+    select on this host (`PROJECT_ACCEPTANCE=PASS with 7 UNVERIFIED lane(s)` as of 2026-11-29; it was 8 that morning, and the performance-budget lane moved from UNVERIFIED to PASS when its motion-scene row was given a budget measured on the host that runs it):
     the Linux-only preflight is UNVERIFIED off Linux instead of a traceback, the
     two media lanes that synthesise fixtures with `-f lavfi` are UNVERIFIED with
     that reason when the packaged build omits the device, and `command.create`
