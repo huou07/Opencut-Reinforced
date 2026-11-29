@@ -15223,13 +15223,24 @@ class _FakeProjectGateway implements ProjectGateway {
     required String text,
   }) async => const ProjectActionResult(succeeded: true);
 
+  /// How many times a SEQUENCE-scoped deletion was asked for, and for which sequence.
+  ///
+  /// A counter beside `deleteTimelineClipCalls` rather than instead of it: the point of the
+  /// drill-in lane is that exactly one of the two moves, and which one is the whole claim.
+  int removeSequenceClipCalls = 0;
+  String? lastRemovedSequenceId;
+
   @override
   Future<ProjectActionResult> removeSequenceClip(
     ProjectSessionHandle session,
     ProjectReadModel current, {
     required String sequenceId,
     required String clipId,
-  }) async => const ProjectActionResult(succeeded: true);
+  }) async {
+    removeSequenceClipCalls++;
+    lastRemovedSequenceId = sequenceId;
+    return const ProjectActionResult(succeeded: true);
+  }
 
   @override
   Future<ProjectActionResult> moveSequenceClip(

@@ -1623,12 +1623,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   /// `_openSequence` (close the drill-in, forget to reset it) and an edit aimed at a sequence
   /// the panel is no longer drawing is exactly the mistake this design exists to make
   /// impossible. Reading it from `_openSequence` means there is one source for it.
-  TimelineEditTarget get _timelineEditTarget {
-    final open = _openSequence;
-    return open == null
-        ? TimelineEditTarget.root
-        : TimelineEditTarget.sequence(open.sequenceId);
-  }
+  TimelineEditTarget get _timelineEditTarget => editTargetFor(_openSequence);
 
   /// The rows, clips and markers the panel draws: the sequence's own while it is open,
   /// otherwise the project's.

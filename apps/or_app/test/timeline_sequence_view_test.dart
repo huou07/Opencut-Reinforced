@@ -100,6 +100,45 @@ void main() {
     });
   });
 
+  group('the target implied by what the screen is showing', () {
+    test('no open sequence means the root timeline', () {
+      // The ONE rule the drill-in rests on: the scope is derived from the fact that decides
+      // it, so there is no stored target that can fall out of step with the screen.
+      expect(editTargetFor(null).isRoot, isTrue);
+      expect(editTargetFor(null).sequenceId, isNull);
+    });
+
+    test('an open sequence means that sequence, named', () {
+      final target = editTargetFor(
+        ProjectSequenceTimeline(
+          projectId: 'project-1',
+          projectInstanceId: 'instance-1',
+          projectRevision: 0,
+          sequenceId: 'sequence-a',
+          name: 'Shot',
+          tracks: const [],
+        ),
+      );
+      expect(target.isRoot, isFalse);
+      expect(target.sequenceId, 'sequence-a');
+    });
+
+    test('two different open sequences give two different targets', () {
+      // What a bool could not express, and why a scope is a value: an edit aimed at one
+      // shot must not be accepted by a panel showing another.
+      ProjectSequenceTimeline open(String id) => ProjectSequenceTimeline(
+        projectId: 'project-1',
+        projectInstanceId: 'instance-1',
+        projectRevision: 0,
+        sequenceId: id,
+        name: id,
+        tracks: const [],
+      );
+      expect(editTargetFor(open('a')), isNot(editTargetFor(open('b'))));
+      expect(editTargetFor(open('a')), editTargetFor(open('a')));
+    });
+  });
+
   group('a timeline edit target', () {
     test('root names no sequence and a sequence names its own', () {
       expect(TimelineEditTarget.root.isRoot, isTrue);

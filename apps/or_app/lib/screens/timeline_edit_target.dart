@@ -1,3 +1,5 @@
+import '../project/project_gateway.dart';
+
 /// Which timeline a panel is showing, and therefore which timeline its edits address.
 ///
 /// It is ONE value per panel rather than a parameter on every callback, because a panel
@@ -32,6 +34,16 @@ final class TimelineEditTargetRoot extends TimelineEditTarget {
 
   @override
   String? get sequenceId => null;
+
+  // Dart gives a class identity equality unless it says otherwise, and the whole point of a
+  // scope is that two spellings of the same scope ARE the same scope. A lane caught this:
+  // `editTargetFor(open('a')) == editTargetFor(open('a'))` was false, so a guard written as
+  // "is this still the timeline I started editing" would never have matched.
+  @override
+  bool operator ==(Object other) => other is TimelineEditTargetRoot;
+
+  @override
+  int get hashCode => 0;
 }
 
 final class TimelineEditTargetSequence extends TimelineEditTarget {
@@ -39,4 +51,20 @@ final class TimelineEditTargetSequence extends TimelineEditTarget {
 
   @override
   final String sequenceId;
+
+  @override
+  bool operator ==(Object other) =>
+      other is TimelineEditTargetSequence && other.sequenceId == sequenceId;
+
+  @override
+  int get hashCode => sequenceId.hashCode;
 }
+
+/// The target implied by what the screen is showing.
+///
+/// A free function rather than a getter on the screen so the rule can be stated once and
+/// proven without building a screen: the screen has one fact (`_openSequence`), and this is
+/// the only thing that reads it to decide a scope.
+TimelineEditTarget editTargetFor(ProjectSequenceTimeline? open) => open == null
+    ? TimelineEditTarget.root
+    : TimelineEditTargetSequence(open.sequenceId);
