@@ -444,10 +444,15 @@ A compound clip occupies one block on the timeline, and the timeline it draws is
   NOT offer a control whose only outcome is a refusal at that level. A held sequence has no
   markers (a marker can only be recorded on the project's own timeline) and cannot hold a
   compound clip that names another sequence beyond the depth limit, so those two controls are
-  ABSENT inside a sequence rather than disabled. The value is derived from the one fact that
-  decides it, never stored, so it cannot fall out of step with what is on screen; and it MUST
-  compare by value, because a guard that asks "is this still the timeline I started editing"
-  answers *no* for every edit if two spellings of one scope are not equal.
+  ABSENT inside a sequence rather than disabled, OR they MUST reach a scoped verb that can
+  honour them at that level. Which of the two depends on whether the verb exists: a marker has
+  none (recording one demands the project's own timeline) and a compound clip has none beyond
+  the depth limit, so both are absent; a title, a split and a ripple-delete DO have scoped
+  doors, so they reach them. What is never allowed is a control that would run against the
+  ROOT timeline while the panel is drawing a sequence. The value is derived from the one fact
+  that decides it, never stored, so it cannot fall out of step with what is on screen; and it
+  MUST compare by value, because a guard that asks "is this still the timeline I started
+  editing" answers *no* for every edit if two spellings of one scope are not equal.
 
 ## Test mapping
 
