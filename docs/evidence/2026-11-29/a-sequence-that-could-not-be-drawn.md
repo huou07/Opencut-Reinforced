@@ -77,6 +77,11 @@ each rules out a different way of being wrong:
 **Proven red** by routing the layout back through `lay_out_tracks`: the lane fails with the
 `TimelineTrackNotFound` sentence above — the same sentence a person would have seen.
 
+The lane ALSO renders through `render_integrated` with the export's own arguments, and
+requires ink and byte equality there too. That is not redundancy: `render_with_size`
+delegates to `render_integrated`, so a nested branch written for the preview alone would
+keep the preview half of this lane green while every export wrote a black rectangle.
+
 ## What this does NOT claim
 
 - **Not that every nested read is paged.** A sequence is bounded by one document and arrives

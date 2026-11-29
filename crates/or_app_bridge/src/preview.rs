@@ -15898,6 +15898,45 @@ mod desktop {
                 frame.pixels, direct.pixels,
                 "the compound clip must draw the sequence's own frame, byte for byte"
             );
+
+            // The EXPORT asks through a different door (`render_integrated` with the
+            // export's own arguments), and a nested programme built by the LAYOUT has to
+            // draw there too. `render_with_size` delegates to `render_integrated`, so a
+            // branch written only for the preview would keep the lane above green while
+            // every export wrote a black rectangle.
+            let cancellation = CancellationToken::new();
+            let exported = resources()
+                .render_integrated(
+                    &program,
+                    time,
+                    Some((WIDTH, HEIGHT)),
+                    None,
+                    true,
+                    RenderOutput::Packed,
+                    or_render::SyntheticColor::TRANSPARENT,
+                    &cancellation,
+                )
+                .expect("the export frame renders");
+            assert!(
+                ink_bounds(&exported.pixels).is_some(),
+                "an export of a compound clip of a sequence holding a title draws ink"
+            );
+            let direct_export = resources()
+                .render_integrated(
+                    nested,
+                    time,
+                    Some((WIDTH, HEIGHT)),
+                    None,
+                    true,
+                    RenderOutput::Packed,
+                    or_render::SyntheticColor::TRANSPARENT,
+                    &cancellation,
+                )
+                .expect("the sequence exports on its own");
+            assert_eq!(
+                exported.pixels, direct_export.pixels,
+                "the export must draw the sequence's own frame, byte for byte"
+            );
         }
 
         /// The EXPORT asks for its frames with `render_integrated`, and a compound clip
