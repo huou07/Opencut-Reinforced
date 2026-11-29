@@ -2559,10 +2559,30 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             error: widget.timelineLoadError,
             busy: widget.busy,
             onImportMedia: widget.busy ? null : widget.onImportMedia,
-            onAddVideoTrack: widget.onAddVideoTrack,
-            onAddAudioTrack: widget.onAddAudioTrack,
-            onAddTextTrack: widget.onAddTextTrack,
-            onAddCaptionTrack: widget.onAddCaptionTrack,
+            // A track is added to the timeline the panel is DRAWING. Inside a sequence that
+            // is the sequence, so the four controls reach the scoped verb instead of the
+            // root one — and `add_sequence_track` mints the id in the engine, so nothing here
+            // has to know how a track is named.
+            onAddVideoTrack: _openSequence == null
+                ? widget.onAddVideoTrack
+                : () => _addTrackInsideOpenSequence(
+                    ProjectTimelineTrackKind.video,
+                  ),
+            onAddAudioTrack: _openSequence == null
+                ? widget.onAddAudioTrack
+                : () => _addTrackInsideOpenSequence(
+                    ProjectTimelineTrackKind.audio,
+                  ),
+            onAddTextTrack: _openSequence == null
+                ? widget.onAddTextTrack
+                : () => _addTrackInsideOpenSequence(
+                    ProjectTimelineTrackKind.text,
+                  ),
+            onAddCaptionTrack: _openSequence == null
+                ? widget.onAddCaptionTrack
+                : () => _addTrackInsideOpenSequence(
+                    ProjectTimelineTrackKind.caption,
+                  ),
             onRemoveTrack: _openSequence == null
                 ? widget.onRemoveTimelineTrack
                 : (expected, track) => _removeTrackInsideOpenSequence(track),
@@ -2730,10 +2750,30 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             error: widget.timelineLoadError,
             busy: widget.busy,
             onImportMedia: widget.busy ? null : widget.onImportMedia,
-            onAddVideoTrack: widget.onAddVideoTrack,
-            onAddAudioTrack: widget.onAddAudioTrack,
-            onAddTextTrack: widget.onAddTextTrack,
-            onAddCaptionTrack: widget.onAddCaptionTrack,
+            // A track is added to the timeline the panel is DRAWING. Inside a sequence that
+            // is the sequence, so the four controls reach the scoped verb instead of the
+            // root one — and `add_sequence_track` mints the id in the engine, so nothing here
+            // has to know how a track is named.
+            onAddVideoTrack: _openSequence == null
+                ? widget.onAddVideoTrack
+                : () => _addTrackInsideOpenSequence(
+                    ProjectTimelineTrackKind.video,
+                  ),
+            onAddAudioTrack: _openSequence == null
+                ? widget.onAddAudioTrack
+                : () => _addTrackInsideOpenSequence(
+                    ProjectTimelineTrackKind.audio,
+                  ),
+            onAddTextTrack: _openSequence == null
+                ? widget.onAddTextTrack
+                : () => _addTrackInsideOpenSequence(
+                    ProjectTimelineTrackKind.text,
+                  ),
+            onAddCaptionTrack: _openSequence == null
+                ? widget.onAddCaptionTrack
+                : () => _addTrackInsideOpenSequence(
+                    ProjectTimelineTrackKind.caption,
+                  ),
             onRemoveTrack: _openSequence == null
                 ? widget.onRemoveTimelineTrack
                 : (expected, track) => _removeTrackInsideOpenSequence(track),
