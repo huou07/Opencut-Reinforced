@@ -374,3 +374,73 @@ is worth a lane when the device must match the host, not when the loop is the wh
 Transitions therefore stay on the CPU and are stated as such: they cost 1.25–12.66 ms, and
 moving one needs the picture to already be a texture, which is the same structural
 condition the rest of row 191 records.
+
+## Ninth slice — a plan is a list, not a stage with two runs around it
+
+The plan that drew a blur, a clarity, a glow, a sharpen or a VHS look was a
+`BoundaryPlan { before, stage, after }`: exactly ONE neighbourhood effect, with the
+pointwise runs on either side. That shape could not express the thing a person
+actually grades with — a sharpen and then a clarity — so a boundary holding two
+neighbourhood effects took the host route, and the matrix said so.
+
+`BoundaryPlan` is now an ordered `Vec<PlanStep>` where a step is either a run of
+per-pixel effects (one pass) or one `NeighbourhoodStage` (two to four passes). The
+argument needs nothing new: each stage was already proven byte-identical to its host
+counterpart, and a composition of exact functions is exact. What the rewrite had to
+get right is the SAME two things the single-stage version did, in a longer shape:
+
+- **Order.** The steps run in the host's order, because a stage computed from the
+  ungraded picture is a different effect. Proven red by reversing the list at the
+  end of `adjustment_device_plan`: six lanes failed, including all four single-stage
+  ordering lanes and the new four-step one.
+- **No empty pass.** A stage whose radius scaled to zero contributes NO step, so the
+  runs on either side become one run — the same rule the single-stage plan had, now
+  expressed as "do not push a step". Adjacent pointwise runs fold into one step.
+  Proven red by dropping the trailing run: five lanes failed.
+
+Two lanes carry the new claim, one of each shape:
+
+| Lane | What it asserts |
+|---|---|
+| `a_boundary_with_two_blurs_is_drawn_on_the_device` | Two stages. Bytes are the host's AND `blurred_adjustments() >= 1`. This lane used to assert the opposite — that two blurs take the host route — and its premise expired when the plan became a list. A fixture whose premise expires keeps passing until the day it does not; this one failed the moment the capability landed, which is the good case. |
+| `a_three_step_plan_draws_the_hosts_picture` | Four passes with runs folded around both stages: `Brightness`, `Sharpen`, `Clarity`, `Contrast`. A plan that ran the stages in the wrong order would still pass every single-stage lane, so this is the lane that tests composition rather than each stage. |
+
+Measured at 1920×1080 over a standing layer, median of nine runs:
+
+```
+OR_TWO_NEIGHBOURHOODS device=38.434ms host=109.615ms device_passes=23 delta=71.181ms
+```
+
+**2.85×**, byte-identical. The device case costs two stages' passes over one picture;
+the host case pays two full traversals of a banded frame plus the premultiply pairs
+each stage wraps itself in.
+
+### Bounds, stated rather than discovered
+
+`MAX_PLAN_PASSES = 12`, `MAX_PLAN_STEPS = 8` and `MAX_GRADE_EFFECTS = 16` per run.
+The pass bound is the one that matters, because passes are what the frame pays: two
+four-pass stages with a run on each side is ten and is drawn, while four stages is
+sixteen and is not. The step bound follows from memory rather than time — each step
+but the last needs a pooled full-size target, so eight steps is eight 1080p pictures
+at once (66 MB), the same order as the compositor's in-flight ceiling. A deeper
+stack is not refused an EFFECT, only the device route, and it takes the host path
+for the whole boundary rather than one pass of it on the device.
+
+A unit lane pins the shape rather than the speed: `a_plan_counts_the_passes_its_steps_cost`
+asserts that a run, a sharpen, an empty run and a clarity is four steps and **nine**
+passes, that a `Nothing` stage costs zero, and that a blur costs two. The device
+counters in the compositor lanes answer "did the device draw it"; this answers "was
+the plan the right shape", and a plan that folded the two runs around a stage into
+one step would still produce the host's bytes while drawing the stage in the wrong
+place.
+
+### What this does NOT claim
+
+- No transition runs on the device. A transition blends two pictures and both would
+  have to already be textures; measured at 1.25–12.66 ms per frame on the CPU
+  (R3ac), which is not the spine of a frame.
+- A clip's own effect stack is still host-side, because a decoded frame arrives as
+  host pixels — the whole argument here starts from a picture that is already a
+  texture.
+- Two LAYERS are still never merged. That is structural: a render pass cannot sample
+  its own attachment.

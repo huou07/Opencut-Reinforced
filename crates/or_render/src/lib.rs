@@ -1739,10 +1739,22 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 /// `before` and `after` are the effect runs on either side of the blur, in the
 /// order the CPU applies them. `None` for a side means nothing to draw there.
 struct BoundaryPlan {
-    before: Option<Vec<EffectReference>>,
-    /// The one neighbourhood effect this boundary holds, and what it needs.
-    stage: NeighbourhoodStage,
-    after: Option<Vec<EffectReference>>,
+    /// The boundary's passes, in the order the host applies them.
+    steps: Vec<PlanStep>,
+}
+
+/// One pass of a boundary plan.
+///
+/// A boundary is a LIST rather than a before-run, one stage and an after-run,
+/// because a stack may hold two neighbourhood effects — a sharpen followed by a
+/// clarity, say — and the host applies them in order. Each step is individually
+/// byte-identical to the host's own pass, so a list of them is byte-identical
+/// without any new argument: composition of exact functions is exact.
+enum PlanStep {
+    /// A run of per-pixel effects, drawn in ONE pass.
+    Pointwise(Vec<EffectReference>),
+    /// One neighbourhood effect and the passes it costs.
+    Stage(NeighbourhoodStage),
 }
 
 /// Which of sharpen's three per-pixel steps a pass draws.
@@ -1788,7 +1800,7 @@ enum NeighbourhoodStage {
 
 impl NeighbourhoodStage {
     /// How many device passes the stage itself costs.
-    const fn passes(&self) -> usize {
+    pub(crate) const fn passes(&self) -> usize {
         match self {
             Self::Blur(_) => 2,
             Self::Clarity { .. } => 3,
@@ -1803,15 +1815,18 @@ impl NeighbourhoodStage {
 
 impl BoundaryPlan {
     /// How many device passes this plan costs, so a lane can assert the count.
-    const fn passes(&self) -> usize {
-        let mut passes = self.stage.passes();
-        if self.before.is_some() {
-            passes += 1;
-        }
-        if self.after.is_some() {
-            passes += 1;
-        }
-        passes
+    ///
+    /// The lanes read the count back through `RenderDevice::blurred_adjustments`
+    /// rather than through this method, so it is the plan's own record of its cost
+    /// and `pub(crate)` keeps it honest for the unit tests beside it.
+    pub(crate) fn passes(&self) -> usize {
+        self.steps
+            .iter()
+            .map(|step| match step {
+                PlanStep::Pointwise(_) => 1,
+                PlanStep::Stage(stage) => stage.passes(),
+            })
+            .sum()
     }
 }
 
@@ -3679,30 +3694,6 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 })
     }
 
-    /// Whether an adjustment layer is exactly ONE box blur and nothing else.
-    ///
-    /// Answers `Some(radius)` when the layer's whole effect is a single live
-    /// gaussian blur over an otherwise neutral grade, because that is the shape a
-    /// device pass can draw byte-identically. Everything else — a stack, a mask, a
-    /// partial opacity, a wheel, a table — is `None` and takes the CPU path.
-    ///
-    /// Deliberately one effect rather than a stack: the point of this slice is that
-    /// the blur's INTEGER arithmetic reproduces exactly, and a stack would need the
-    /// pointwise pass folded around two more targets before anything could be
-    /// claimed. An identity stack (blur radius 0, neutral everything) is not worth
-    /// drawing at all.
-    fn adjustment_is_blur(adjustment: &AdjustmentLayer<'_>, scale: RenderScale) -> Option<u32> {
-        let plan = Self::adjustment_device_plan(adjustment, scale)?;
-        match plan.stage {
-            NeighbourhoodStage::Blur(radius) if plan.before.is_none() && plan.after.is_none() => {
-                Some(radius)
-            }
-            // Anything else is drawable but not by the narrow question `fused_run`
-            // asks, which is whether a boundary can join a neighbour's run.
-            _ => None,
-        }
-    }
-
     /// How the device would draw a boundary, when it can draw it exactly.
     ///
     /// The CPU applies a stack in ORDER, so a boundary whose effects are a run of
@@ -3744,36 +3735,88 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             .map(|(_, effect)| *effect)
             .filter(|effect| effect.changes_the_picture())
             .collect();
-        // The one effect whose arithmetic reads its neighbours. Blur, clarity and glow
-        // are all two separable box passes with per-pixel work on either end; what
-        // differs is how many ends there are, which is why the stage is an enum.
-        let is_stage = |effect: &EffectReference| {
-            matches!(
-                effect,
-                EffectReference::GaussianBlur { .. }
-                    | EffectReference::Clarity { .. }
-                    | EffectReference::Glow { .. }
-                    | EffectReference::Grain { .. }
-                    | EffectReference::Sharpen { .. }
-                    | EffectReference::Vhs { .. }
-            )
-        };
-        let stage_at = live.iter().position(is_stage)?;
-        if live[stage_at + 1..].iter().any(is_stage) {
+        if live.is_empty() {
             return None;
-        }
-        // Every kind before and after the stage must be pointwise, or this is not a
-        // sequence the device can draw.
-        for effect in &live[..stage_at] {
-            pointwise_rows(effect)?;
-        }
-        for effect in &live[stage_at + 1..] {
-            pointwise_rows(effect)?;
         }
         let radius_of = |radius_milli: u32| -> Option<u32> {
             u32::try_from(scale.scale_milli(radius_milli).div_ceil(1_000)).ok()
         };
-        let stage = match live[stage_at] {
+        // Walk the stack in order and cut it into runs of per-pixel effects and
+        // single neighbourhood effects. A run cannot see a neighbour, so a run is
+        // ONE pass however many effects it holds; a stage reads neighbours, so it
+        // is its own passes and everything after it starts a new run.
+        let mut steps: Vec<PlanStep> = Vec::new();
+        let mut run: Vec<EffectReference> = Vec::new();
+        for effect in live {
+            let Some(stage) = Self::neighbourhood_stage(&effect, &radius_of) else {
+                // Not a neighbourhood effect: it must be per-pixel, or this
+                // boundary is not one the device can draw.
+                pointwise_rows(&effect)?;
+                run.push(effect);
+                continue;
+            };
+            if !run.is_empty() {
+                if run.len() > MAX_GRADE_EFFECTS {
+                    return None;
+                }
+                steps.push(PlanStep::Pointwise(std::mem::take(&mut run)));
+            }
+            if steps.len() >= MAX_PLAN_STEPS {
+                return None;
+            }
+            // A neutral radius draws nothing, so it becomes no step at all. That is
+            // also what keeps the runs on either side in order: the host would run
+            // them as one sequence, and two adjacent pointwise runs are one run.
+            if !matches!(stage, NeighbourhoodStage::Nothing) {
+                steps.push(PlanStep::Stage(stage));
+            }
+        }
+        if !run.is_empty() {
+            // Trailing per-pixel effects join the previous run when it is the last
+            // step, because two per-pixel runs in a row are one run.
+            match steps.last_mut() {
+                Some(PlanStep::Pointwise(previous)) => {
+                    if previous.len() + run.len() > MAX_GRADE_EFFECTS {
+                        return None;
+                    }
+                    previous.extend(run);
+                }
+                _ => {
+                    if run.len() > MAX_GRADE_EFFECTS {
+                        return None;
+                    }
+                    steps.push(PlanStep::Pointwise(run));
+                }
+            }
+        }
+        // A single pointwise run is the grade shader's own job, so this is not a
+        // plan: `composite_segmented_graded` fuses those with `fused_run` instead.
+        if steps.len() == 1 && matches!(steps[0], PlanStep::Pointwise(_)) {
+            return None;
+        }
+        if steps.is_empty() {
+            return None;
+        }
+        let plan = BoundaryPlan { steps };
+        // The bound is on PASSES, not on steps, because that is what the frame pays:
+        // two four-pass stages and a run on each side is ten passes and is fine,
+        // while a stack of four stages is sixteen and is not. A plan over the bound
+        // takes the host route as a WHOLE, so no effect is ever silently dropped.
+        if plan.passes() > MAX_PLAN_PASSES {
+            return None;
+        }
+        Some(plan)
+    }
+
+    /// The neighbourhood stage one effect draws, or `None` when it is per-pixel.
+    ///
+    /// A separate function so the plan walk and the stage's own guard cannot
+    /// disagree about which kinds read their neighbours.
+    fn neighbourhood_stage(
+        effect: &EffectReference,
+        radius_of: &impl Fn(u32) -> Option<u32>,
+    ) -> Option<NeighbourhoodStage> {
+        Some(match *effect {
             EffectReference::GaussianBlur { radius_milli } => {
                 let radius = radius_of(radius_milli)?;
                 if radius == 0 {
@@ -3817,11 +3860,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 // The plan is an `Option`, not a `Result`: a shift that cannot be a
                 // pixel offset leaves the boundary to the host, which reports the refusal
                 // properly. A `?` here does not compile for exactly that reason.
-                let Ok(chroma) =
-                    usize::try_from(scale.scale_milli(chroma_shift_milli).div_ceil(1_000))
-                else {
-                    return None;
-                };
+                let chroma = usize::try_from(radius_of(chroma_shift_milli)?).ok()?;
                 if chroma == 0 && scanline_basis_points == 0 {
                     NeighbourhoodStage::Nothing
                 } else {
@@ -3854,34 +3893,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 amount: f32::from(amount_basis_points) / 10_000.0 * 64.0,
                 cell: size_hundredths,
             },
-            _ => unreachable!("the stage position was found by this match"),
-        };
-        if matches!(stage, NeighbourhoodStage::Nothing) {
-            // A neutral radius means the effect draws nothing, so the boundary is
-            // exactly the runs around it — which must be applied as ONE run.
-            let mut combined = live[..stage_at].to_vec();
-            combined.extend_from_slice(&live[stage_at + 1..]);
-            if combined.is_empty() {
-                return None;
-            }
-            return Some(BoundaryPlan {
-                before: Some(combined),
-                stage,
-                after: None,
-            });
-        }
-        Some(BoundaryPlan {
-            before: if stage_at == 0 {
-                None
-            } else {
-                Some(live[..stage_at].to_vec())
-            },
-            stage,
-            after: if stage_at + 1 == live.len() {
-                None
-            } else {
-                Some(live[stage_at + 1..].to_vec())
-            },
+            _ => return None,
         })
     }
 
@@ -4710,340 +4722,309 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         source: &wgpu::TextureView,
         destination: &wgpu::TextureView,
     ) -> Result<(), RenderError> {
-        // The passes run in the CPU's order — before-run, the neighbourhood stage,
-        // after-run — because a stack is applied in order and a blur computed from the
-        // ungraded picture is a different effect entirely. That ORDER is what the
-        // compositor lanes' brightness-blur-contrast and saturation-clarity-brightness
-        // cases exist to catch.
+        // The steps run in the order the host applies them, because a stack is
+        // applied in order and a blur computed from the ungraded picture is a
+        // different effect entirely. That ORDER is what the compositor lanes'
+        // brightness-blur-contrast, saturation-clarity-brightness and
+        // two-neighbourhood cases exist to catch.
         //
-        // Every intermediate picture lives in a pooled target the caller owns, so a
-        // boundary allocates nothing per frame however many passes it takes.
-        let mut owned: Vec<TargetTexture> = Vec::new();
-        // What the next pass reads, and whether the destination has been written.
-        let mut current: &wgpu::TextureView = source;
-        let mut published = false;
-
-        // A before-run cannot read `source` and write it, so the picture is parked in
-        // a pooled target and the run upgrades INTO a second one.
-        if let Some(before) = &plan.before {
-            let last = matches!(plan.stage, NeighbourhoodStage::Nothing) && plan.after.is_none();
-            if last {
-                if !self.grade_target(size, current, destination, before, 0) {
-                    return Err(RenderError::InvalidVideoSettings);
-                }
-                published = true;
-            } else {
-                let input = self.checkout_target(size)?;
-                let mut encoder =
-                    self.device
-                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                            label: Some("or_render.boundary_park"),
-                        });
-                self.blit_into(
-                    &mut encoder,
-                    current,
-                    &input.view,
-                    SyntheticColor::TRANSPARENT,
-                    size,
-                );
-                self.queue.submit(Some(encoder.finish()));
-                let output = self.checkout_target(size)?;
-                if !self.grade_target(size, &input.view, &output.view, before, 0) {
-                    self.return_target(input);
-                    self.return_target(output);
-                    return Err(RenderError::InvalidVideoSettings);
-                }
-                self.return_target(input);
-                owned.push(output);
-                current = &owned.last().expect("just pushed").view;
-            }
+        // Every intermediate picture is checked out BEFORE the first pass, so no
+        // pass holds a borrow of the list it is writing into, and every pooled
+        // target is returned however the plan ends.
+        let count = plan.steps.len();
+        let mut owned: Vec<TargetTexture> = Vec::with_capacity(count.saturating_sub(1));
+        for _ in 0..count.saturating_sub(1) {
+            owned.push(self.checkout_target(size)?);
         }
-
-        // The stage, in whatever shape it takes. A stage that reads the picture beside
-        // its own blurred average (clarity) or thresholds before it (glow) needs the
-        // input to survive; only the plain blur can let the picture be overwritten.
-        match plan.stage {
-            NeighbourhoodStage::Nothing => {}
-            NeighbourhoodStage::Vhs { chroma, scanlines } => {
-                // One pass, and it reads the picture while writing elsewhere.
-                let output = self.checkout_target(size)?;
-                let mut encoder =
-                    self.device
-                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                            label: Some("or_render.boundary_vhs_encoder"),
-                        });
-                self.vhs_texture(&mut encoder, size, current, &output.view, chroma, scanlines);
-                self.queue.submit(Some(encoder.finish()));
-                owned.push(output);
-                current = &owned.last().expect("just pushed").view;
-            }
-            NeighbourhoodStage::Sharpen { radius, amount } => {
-                // Four device passes, in the host's order: premultiply, two blur legs,
-                // mask, un-premultiply. A first draft read the picture back to reuse
-                // `premultiply_banded`, which is exactly the round trip ADR 0021 says
-                // loses — so the premultiply has its own fragment instead.
-                let premultiplied = self.checkout_target(size)?;
-                let horizontal = self.checkout_target(size)?;
-                let vertical = self.checkout_target(size)?;
-                let masked = self.checkout_target(size)?;
-                let output = self.checkout_target(size)?;
-                let mut encoder =
-                    self.device
-                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                            label: Some("or_render.boundary_sharpen_encoder"),
-                        });
-                self.sharpen_texture(
-                    &mut encoder,
-                    size,
-                    current,
-                    current,
-                    &premultiplied.view,
-                    0.0,
-                    SharpenStep::Premultiply,
-                );
-                self.blur_texture(
-                    &mut encoder,
-                    size,
-                    &premultiplied.view,
-                    &horizontal.view,
-                    radius,
-                    true,
-                    false,
-                    true,
-                );
-                self.blur_texture(
-                    &mut encoder,
-                    size,
-                    &horizontal.view,
-                    &vertical.view,
-                    radius,
-                    false,
-                    true,
-                    true,
-                );
-                self.sharpen_texture(
-                    &mut encoder,
-                    size,
-                    &premultiplied.view,
-                    &vertical.view,
-                    &masked.view,
-                    amount,
-                    SharpenStep::Mask,
-                );
-                self.sharpen_texture(
-                    &mut encoder,
-                    size,
-                    &masked.view,
-                    &masked.view,
-                    &output.view,
-                    0.0,
-                    SharpenStep::Unpremultiply,
-                );
-                self.queue.submit(Some(encoder.finish()));
-                for target in [premultiplied, horizontal, vertical, masked] {
-                    self.return_target(target);
+        let outcome = (|| -> Result<(), RenderError> {
+            for (index, step) in plan.steps.iter().enumerate() {
+                let input = if index == 0 {
+                    source
+                } else {
+                    &owned[index - 1].view
+                };
+                let is_last = index + 1 == count;
+                let output = if is_last {
+                    destination
+                } else {
+                    &owned[index].view
+                };
+                match step {
+                    PlanStep::Pointwise(effects) => {
+                        if !self.grade_target(size, input, output, effects, 0) {
+                            return Err(RenderError::InvalidVideoSettings);
+                        }
+                    }
+                    PlanStep::Stage(stage) => {
+                        self.draw_boundary_stage(size, stage, input, output)?;
+                    }
                 }
-                owned.push(output);
-                current = &owned.last().expect("just pushed").view;
             }
-            NeighbourhoodStage::Grain { amount, cell } => {
-                // One pass, and it reads the picture while writing elsewhere — so a
-                // grain boundary never needs to park its input.
-                let output = self.checkout_target(size)?;
-                let mut encoder =
-                    self.device
-                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                            label: Some("or_render.boundary_grain_encoder"),
-                        });
-                self.grain_texture(&mut encoder, size, current, &output.view, cell, amount);
-                self.queue.submit(Some(encoder.finish()));
-                owned.push(output);
-                current = &owned.last().expect("just pushed").view;
-            }
-            NeighbourhoodStage::Blur(radius) => {
-                if std::ptr::eq(current as *const _, source as *const _) {
-                    let input = self.checkout_target(size)?;
+            Ok(())
+        })();
+        for target in owned {
+            self.return_target(target);
+        }
+        outcome
+    }
+
+    /// Draws one neighbourhood stage from `source` into `destination`.
+    ///
+    /// The caller guarantees `source` and `destination` are different textures, so
+    /// every arm may read and write in one encoder without a parking copy for the
+    /// stage itself.
+    fn draw_boundary_stage(
+        &self,
+        size: RenderSize,
+        stage: &NeighbourhoodStage,
+        source: &wgpu::TextureView,
+        destination: &wgpu::TextureView,
+    ) -> Result<(), RenderError> {
+        let mut scratch: Vec<TargetTexture> = Vec::new();
+        let outcome = (|| -> Result<(), RenderError> {
+            match *stage {
+                NeighbourhoodStage::Nothing => {
                     let mut encoder =
                         self.device
                             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                                label: Some("or_render.boundary_park"),
+                                label: Some("or_render.boundary_publish"),
                             });
                     self.blit_into(
                         &mut encoder,
                         source,
-                        &input.view,
+                        destination,
                         SyntheticColor::TRANSPARENT,
                         size,
                     );
                     self.queue.submit(Some(encoder.finish()));
-                    owned.push(input);
-                    current = &owned.last().expect("just pushed").view;
                 }
-                let horizontal = self.checkout_target(size)?;
-                let vertical = self.checkout_target(size)?;
-                let mut encoder =
-                    self.device
-                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                            label: Some("or_render.boundary_blur_encoder"),
-                        });
-                self.blur_texture(
-                    &mut encoder,
-                    size,
-                    current,
-                    &horizontal.view,
-                    radius,
-                    true,
-                    false,
-                    false,
-                );
-                self.blur_texture(
-                    &mut encoder,
-                    size,
-                    &horizontal.view,
-                    &vertical.view,
-                    radius,
-                    false,
-                    false,
-                    false,
-                );
-                self.queue.submit(Some(encoder.finish()));
-                self.return_target(horizontal);
-                owned.push(vertical);
-                current = &owned.last().expect("just pushed").view;
-            }
-            NeighbourhoodStage::Clarity { radius, amount } => {
-                let horizontal = self.checkout_target(size)?;
-                let vertical = self.checkout_target(size)?;
-                let output = self.checkout_target(size)?;
-                let mut encoder =
-                    self.device
-                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                            label: Some("or_render.boundary_clarity_encoder"),
-                        });
-                // The average stays premultiplied: the division is the contrast
-                // fragment's first act, which is where the host does it.
-                self.blur_texture(
-                    &mut encoder,
-                    size,
-                    current,
-                    &horizontal.view,
-                    radius,
-                    true,
-                    false,
-                    false,
-                );
-                self.blur_texture(
-                    &mut encoder,
-                    size,
-                    &horizontal.view,
-                    &vertical.view,
-                    radius,
-                    false,
-                    true,
-                    false,
-                );
-                self.clarity_texture(
-                    &mut encoder,
-                    size,
-                    current,
-                    &vertical.view,
-                    &output.view,
-                    amount,
-                );
-                self.queue.submit(Some(encoder.finish()));
-                self.return_target(horizontal);
-                self.return_target(vertical);
-                owned.push(output);
-                current = &owned.last().expect("just pushed").view;
-            }
-            NeighbourhoodStage::Glow { radius, amount } => {
-                let isolated = self.checkout_target(size)?;
-                let horizontal = self.checkout_target(size)?;
-                let vertical = self.checkout_target(size)?;
-                let output = self.checkout_target(size)?;
-                let mut encoder =
-                    self.device
-                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                            label: Some("or_render.boundary_glow_encoder"),
-                        });
-                let threshold = f32::from(or_core::GLOW_THRESHOLD_BASIS_POINTS) / 10_000.0;
-                self.glow_texture(
-                    &mut encoder,
-                    size,
-                    current,
-                    current,
-                    &isolated.view,
-                    threshold,
-                    true,
-                );
-                self.blur_texture(
-                    &mut encoder,
-                    size,
-                    &isolated.view,
-                    &horizontal.view,
-                    radius,
-                    true,
-                    false,
-                    false,
-                );
-                self.blur_texture(
-                    &mut encoder,
-                    size,
-                    &horizontal.view,
-                    &vertical.view,
-                    radius,
-                    false,
-                    false,
-                    false,
-                );
-                self.glow_texture(
-                    &mut encoder,
-                    size,
-                    current,
-                    &vertical.view,
-                    &output.view,
-                    amount,
-                    false,
-                );
-                self.queue.submit(Some(encoder.finish()));
-                for target in [isolated, horizontal, vertical] {
-                    self.return_target(target);
+                NeighbourhoodStage::Vhs { chroma, scanlines } => {
+                    let mut encoder =
+                        self.device
+                            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                label: Some("or_render.boundary_vhs_encoder"),
+                            });
+                    self.vhs_texture(&mut encoder, size, source, destination, chroma, scanlines);
+                    self.queue.submit(Some(encoder.finish()));
                 }
-                owned.push(output);
-                current = &owned.last().expect("just pushed").view;
+                NeighbourhoodStage::Grain { amount, cell } => {
+                    let mut encoder =
+                        self.device
+                            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                label: Some("or_render.boundary_grain_encoder"),
+                            });
+                    self.grain_texture(&mut encoder, size, source, destination, cell, amount);
+                    self.queue.submit(Some(encoder.finish()));
+                }
+                NeighbourhoodStage::Blur(radius) => {
+                    let horizontal = self.checkout_target(size)?;
+                    scratch.push(horizontal);
+                    let horizontal_view = &scratch.last().expect("just pushed").view;
+                    let mut encoder =
+                        self.device
+                            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                label: Some("or_render.boundary_blur_encoder"),
+                            });
+                    self.blur_texture(
+                        &mut encoder,
+                        size,
+                        source,
+                        horizontal_view,
+                        radius,
+                        true,
+                        false,
+                        false,
+                    );
+                    self.blur_texture(
+                        &mut encoder,
+                        size,
+                        horizontal_view,
+                        destination,
+                        radius,
+                        false,
+                        false,
+                        false,
+                    );
+                    self.queue.submit(Some(encoder.finish()));
+                }
+                NeighbourhoodStage::Clarity { radius, amount } => {
+                    let horizontal = self.checkout_target(size)?;
+                    let vertical = self.checkout_target(size)?;
+                    scratch.push(horizontal);
+                    scratch.push(vertical);
+                    let horizontal_view = &scratch[0].view;
+                    let vertical_view = &scratch[1].view;
+                    let mut encoder =
+                        self.device
+                            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                label: Some("or_render.boundary_clarity_encoder"),
+                            });
+                    // The average stays premultiplied: the division is the contrast
+                    // fragment's first act, which is where the host does it.
+                    self.blur_texture(
+                        &mut encoder,
+                        size,
+                        source,
+                        horizontal_view,
+                        radius,
+                        true,
+                        false,
+                        false,
+                    );
+                    self.blur_texture(
+                        &mut encoder,
+                        size,
+                        horizontal_view,
+                        vertical_view,
+                        radius,
+                        false,
+                        true,
+                        false,
+                    );
+                    self.clarity_texture(
+                        &mut encoder,
+                        size,
+                        source,
+                        vertical_view,
+                        destination,
+                        amount,
+                    );
+                    self.queue.submit(Some(encoder.finish()));
+                }
+                NeighbourhoodStage::Glow { radius, amount } => {
+                    let isolated = self.checkout_target(size)?;
+                    let horizontal = self.checkout_target(size)?;
+                    let vertical = self.checkout_target(size)?;
+                    scratch.push(isolated);
+                    scratch.push(horizontal);
+                    scratch.push(vertical);
+                    let isolated_view = &scratch[0].view;
+                    let horizontal_view = &scratch[1].view;
+                    let vertical_view = &scratch[2].view;
+                    let mut encoder =
+                        self.device
+                            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                label: Some("or_render.boundary_glow_encoder"),
+                            });
+                    let threshold = f32::from(or_core::GLOW_THRESHOLD_BASIS_POINTS) / 10_000.0;
+                    self.glow_texture(
+                        &mut encoder,
+                        size,
+                        source,
+                        source,
+                        isolated_view,
+                        threshold,
+                        true,
+                    );
+                    self.blur_texture(
+                        &mut encoder,
+                        size,
+                        isolated_view,
+                        horizontal_view,
+                        radius,
+                        true,
+                        false,
+                        false,
+                    );
+                    self.blur_texture(
+                        &mut encoder,
+                        size,
+                        horizontal_view,
+                        vertical_view,
+                        radius,
+                        false,
+                        false,
+                        false,
+                    );
+                    self.glow_texture(
+                        &mut encoder,
+                        size,
+                        source,
+                        vertical_view,
+                        destination,
+                        amount,
+                        false,
+                    );
+                    self.queue.submit(Some(encoder.finish()));
+                }
+                NeighbourhoodStage::Sharpen { radius, amount } => {
+                    // Four device passes, in the host's order: premultiply, two blur
+                    // legs, mask, un-premultiply. A first draft read the picture back
+                    // to reuse `premultiply_banded`, which is exactly the round trip
+                    // ADR 0021 says loses — so the premultiply has its own fragment.
+                    let premultiplied = self.checkout_target(size)?;
+                    let horizontal = self.checkout_target(size)?;
+                    let vertical = self.checkout_target(size)?;
+                    let masked = self.checkout_target(size)?;
+                    scratch.push(premultiplied);
+                    scratch.push(horizontal);
+                    scratch.push(vertical);
+                    scratch.push(masked);
+                    let premultiplied_view = &scratch[0].view;
+                    let horizontal_view = &scratch[1].view;
+                    let vertical_view = &scratch[2].view;
+                    let masked_view = &scratch[3].view;
+                    let mut encoder =
+                        self.device
+                            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                label: Some("or_render.boundary_sharpen_encoder"),
+                            });
+                    self.sharpen_texture(
+                        &mut encoder,
+                        size,
+                        source,
+                        source,
+                        premultiplied_view,
+                        0.0,
+                        SharpenStep::Premultiply,
+                    );
+                    self.blur_texture(
+                        &mut encoder,
+                        size,
+                        premultiplied_view,
+                        horizontal_view,
+                        radius,
+                        true,
+                        false,
+                        true,
+                    );
+                    self.blur_texture(
+                        &mut encoder,
+                        size,
+                        horizontal_view,
+                        vertical_view,
+                        radius,
+                        false,
+                        true,
+                        true,
+                    );
+                    self.sharpen_texture(
+                        &mut encoder,
+                        size,
+                        premultiplied_view,
+                        vertical_view,
+                        masked_view,
+                        amount,
+                        SharpenStep::Mask,
+                    );
+                    self.sharpen_texture(
+                        &mut encoder,
+                        size,
+                        masked_view,
+                        masked_view,
+                        destination,
+                        0.0,
+                        SharpenStep::Unpremultiply,
+                    );
+                    self.queue.submit(Some(encoder.finish()));
+                }
             }
-        }
-
-        if let Some(after) = &plan.after {
-            if !self.grade_target(size, current, destination, after, 0) {
-                return Err(RenderError::InvalidVideoSettings);
-            }
-            published = true;
-        }
-
-        if !published {
-            // A stage with nothing after it: copy the picture into the destination.
-            // This is the common case — one adjustment layer holding one neighbourhood
-            // effect on top of a stack.
-            let mut encoder = self
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("or_render.boundary_publish"),
-                });
-            self.blit_into(
-                &mut encoder,
-                current,
-                destination,
-                SyntheticColor::TRANSPARENT,
-                size,
-            );
-            self.queue.submit(Some(encoder.finish()));
-        }
-
-        for target in owned {
+            Ok(())
+        })();
+        for target in scratch {
             self.return_target(target);
         }
-        Ok(())
+        outcome
     }
 
     /// Draws the unsharp mask from the picture and its blur into an output.
@@ -5397,52 +5378,6 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             1.0,
         );
         pass.draw(0..3, 0..1);
-    }
-
-    /// Draws a two-leg box blur from one texture into another and waits for it.
-    ///
-    /// Kept beside `grade_target` for the same reason: the segmented compositor
-    /// builds one encoder per segment, while a lane that just wants the picture
-    /// needs a call that submits and returns.
-    fn blur_target(
-        &self,
-        size: RenderSize,
-        source: &wgpu::TextureView,
-        destination: &wgpu::TextureView,
-        radius: u32,
-    ) -> Result<bool, RenderError> {
-        if radius == 0 {
-            return Ok(false);
-        }
-        let scratch = self.checkout_target(size)?;
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("or_render.blur_encoder"),
-            });
-        self.blur_texture(
-            &mut encoder,
-            size,
-            source,
-            &scratch.view,
-            radius,
-            true,
-            false,
-            false,
-        );
-        self.blur_texture(
-            &mut encoder,
-            size,
-            &scratch.view,
-            destination,
-            radius,
-            false,
-            false,
-            false,
-        );
-        self.queue.submit(Some(encoder.finish()));
-        self.return_target(scratch);
-        Ok(true)
     }
 
     /// Runs a pointwise grade from one texture to another and waits for it.
@@ -8311,6 +8246,22 @@ const POINTWISE_TILE_PIXELS: usize = 256;
 /// a clip stack and its track stack are two separate calls, and this bound leaves
 /// room for both to grow without the shader's array silently truncating.
 const MAX_GRADE_EFFECTS: usize = 16;
+
+/// How many steps one adjustment boundary may cost before the host takes it.
+///
+/// Each step but the last needs its own pooled target, so the bound is also the
+/// number of full-size pictures a boundary can hold at once: eight at 1080p is
+/// 66 MB, which is the same order as the compositor's in-flight ceiling and is
+/// what a stack of two neighbourhood effects and their runs actually needs (six).
+/// A deeper stack is not refused an EFFECT, only the device route.
+const MAX_PLAN_STEPS: usize = 8;
+
+/// How many device PASSES one adjustment boundary may cost before the host takes it.
+///
+/// Twelve covers the shape a real grade takes — a run, two four-pass stages and a
+/// run, which is ten — and refuses a stack of four neighbourhood effects, whose
+/// sixteen passes over one picture would cost more than the host route it replaces.
+const MAX_PLAN_PASSES: usize = 12;
 
 /// How many compiled user shaders one device keeps.
 ///
@@ -11657,6 +11608,46 @@ impl Error for RenderError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The plan's own arithmetic, in the two shapes the compositor lanes prove.
+    ///
+    /// The lanes read a pass COUNT off the device, which answers "did the device
+    /// draw it" but not "was the shape right". These two pin the shape: two stages
+    /// with a run on each side is three steps and nine passes, and a stage whose
+    /// radius scaled to zero costs nothing at all.
+    #[test]
+    fn a_plan_counts_the_passes_its_steps_cost() {
+        let pointwise = PlanStep::Pointwise(vec![
+            EffectReference::Brightness { amount_milli: 100 },
+            EffectReference::Contrast {
+                amount_milli: 1_100,
+            },
+        ]);
+        let sharpen = PlanStep::Stage(NeighbourhoodStage::Sharpen {
+            radius: 3,
+            amount: 0.6,
+        });
+        let clarity = PlanStep::Stage(NeighbourhoodStage::Clarity {
+            radius: 8,
+            amount: 0.5,
+        });
+        let two_stages = BoundaryPlan {
+            steps: vec![pointwise, sharpen, PlanStep::Pointwise(Vec::new()), clarity],
+        };
+        assert_eq!(two_stages.steps.len(), 4);
+        // One run, four sharpen passes, one empty run, three clarity passes.
+        assert_eq!(two_stages.passes(), 9);
+        assert_eq!(NeighbourhoodStage::Nothing.passes(), 0);
+        assert_eq!(NeighbourhoodStage::Blur(4).passes(), 2);
+        assert_eq!(
+            NeighbourhoodStage::Grain {
+                amount: 1.0,
+                cell: 2
+            }
+            .passes(),
+            1
+        );
+    }
+
     use or_core::{Crop, Opacity, ProjectDocument, RationalTime, TimeRange, Transform};
     use std::{
         future::Future,

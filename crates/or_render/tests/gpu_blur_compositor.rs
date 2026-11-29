@@ -240,10 +240,15 @@ fn a_blur_between_two_pointwise_runs_draws_the_hosts_picture() {
     );
 }
 
-/// A boundary with TWO blurs is not a shape the device draws, and it still produces
-/// the host's picture.
+/// A boundary with TWO blurs is drawn on the device, in the host's order.
+///
+/// This used to be the counter-example: one blur was a plan and two were not,
+/// because a plan was a before-run, one stage and an after-run. The plan is now a
+/// LIST of steps, so two neighbourhood effects are two stages and each one is
+/// itself byte-identical — a composition of exact passes is exact, which is what
+/// this lane checks rather than assumes.
 #[test]
-fn a_boundary_with_two_blurs_takes_the_host_route() {
+fn a_boundary_with_two_blurs_is_drawn_on_the_device() {
     let Ok(device) = support::device() else {
         return;
     };
@@ -264,11 +269,10 @@ fn a_boundary_with_two_blurs_takes_the_host_route() {
         .expect("the device composites the stack")
         .pixels()
         .to_vec();
-    assert_eq!(
-        RenderDevice::blurred_adjustments(),
-        0,
-        "two blurs in one boundary are not a plan this build can draw, and pretending \
-         otherwise would need a third texture in the rotation"
+    assert!(
+        RenderDevice::blurred_adjustments() >= 1,
+        "the two-blur boundary was drawn on the host; ordering is only tested when \
+         the device draws it"
     );
 
     let reference = process_visual_rgba_fully_graded(
@@ -282,10 +286,69 @@ fn a_boundary_with_two_blurs_takes_the_host_route() {
         NO_GRADE,
     )
     .expect("the CPU pipeline grades the picture");
+    let (count, worst) = differing(&reference, &drawn);
     assert_eq!(
-        differing(&reference, &drawn).0,
+        count, 0,
+        "a boundary with two blurs changed {count} bytes, worst by {worst}"
+    );
+}
+
+/// Three steps and two neighbourhood effects: a lift, a sharpen, a clarity, a contrast.
+///
+/// The hardest shape the plan draws, and the one that separates "each stage is
+/// exact" from "the composition is exact": the two pointwise runs are folded into
+/// the steps on either side of their stage, so the plan is four passes in the
+/// host's own order — and a plan that ran the stages in the wrong order would
+/// still pass every single-stage lane.
+#[test]
+fn a_three_step_plan_draws_the_hosts_picture() {
+    let Ok(device) = support::device() else {
+        return;
+    };
+    let base = picture(23);
+    let effects = [
+        EffectReference::Brightness { amount_milli: 80 },
+        EffectReference::Sharpen {
+            amount_milli: 700,
+            radius_milli: 2_000,
+        },
+        EffectReference::Clarity {
+            amount_basis_points: 4_000,
+            radius_milli: 3_000,
+        },
+        EffectReference::Contrast {
+            amount_milli: 1_100,
+        },
+    ];
+    let layers = [layer(&base), adjustment(&effects, None)];
+
+    RenderDevice::forget_graded_adjustments();
+    let drawn = device
+        .composite_layers(RenderSize::new(WIDTH, HEIGHT).expect("size"), &layers)
+        .expect("the device composites the stack")
+        .pixels()
+        .to_vec();
+    assert!(
+        RenderDevice::blurred_adjustments() >= 1,
+        "the four-effect boundary was drawn on the host; ordering is only tested when \
+         the device draws it"
+    );
+
+    let reference = process_visual_rgba_fully_graded(
+        WIDTH,
+        HEIGHT,
+        &base,
+        &effects,
         0,
-        "the host route drew a different picture from the CPU pipeline it delegates to"
+        &[],
+        RenderScale::UNITY,
+        NO_GRADE,
+    )
+    .expect("the CPU pipeline grades the picture");
+    let (count, worst) = differing(&reference, &drawn);
+    assert_eq!(
+        count, 0,
+        "a lift-sharpen-clarity-contrast boundary changed {count} bytes, worst by {worst}"
     );
 }
 
