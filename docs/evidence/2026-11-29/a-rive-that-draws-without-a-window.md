@@ -72,6 +72,50 @@ frames. Frame 0 being transparent is the asset's own first frame, not a failure.
 
 `rive-render --version` answers `rive-render (rive-runtime runtime-v0.1.830)`.
 
+## End to end, through the product
+
+The helper alone is not the claim. `or tools check rive` and `or tools start rive` were
+run on this host against a companion folder holding only the built helper:
+
+```
+$ or tools check rive
+rive: ready 0.1.830 — Rive renderer is installed in OR's companion folder: /tmp/orcomp/rive.
+
+$ or tools start rive --input additive_blendmode_test.riv
+rive Running for 0s as process 2904108.
+rive-render … /tmp/orcomp/rive/out/rive-1795954788606 90 30 1280 720
+# then ffmpeg … -c:v libvpx-vp9 … rive-1795954788606.webm
+writes: /tmp/orcomp/rive/out/rive-1795954788606.webm
+```
+
+Ninety frames at 1280x720, stitched, `OR_EXIT=0`, and the delivered file checked rather
+than assumed: `ffprobe` reads `codec_name=vp9 width=1280 height=720`, `-count_frames`
+reads **90** frames, and a frame extracted from the middle of the delivered video decodes
+to 2 764 800 bytes carrying **843 distinct colours**. A clip, not an empty container.
+
+## Two defects that only the end-to-end run could find
+
+Neither is visible to a unit lane, because both are about the seam between the product
+and a program that is not a node script:
+
+1. **The companion folder was not on `PATH`.** The job wrapper `cd`s into it — which is
+   what every npm companion needs — and stopped there. A compiled program named the way a
+   person types it (`rive-render`) is invisible as a bare word unless that folder is on
+   the path, so the run would have failed with "command not found" in a log read after
+   the render was already reported failed. Fixed in `script_body`, and the probe got the
+   same treatment so `or tools check` and `or tools start` answer about the same
+   environment. Lane **proven red** by disabling the prepend.
+2. **The helper assumed its frames folder existed.** `frame-0000.png` → `cannot write …`.
+   The HTML and glTF scripts both create their own output folder
+   (`fs.mkdirSync(outDir, { recursive: true })`); the compiled helper did not, and there
+   is no reason a caller should have to know that. `make_directory` now does it — `mkdir
+   -p` semantics, no dependency — and the failure moved from "the first render of any
+   job" to a startup refusal that names the folder.
+
+The second is the more interesting one: two companions doing it correctly is not a rule,
+it is a coincidence until something breaks it. What made it a rule was writing it where
+the program that writes frames can enforce it.
+
 ## Lanes
 
 | Claim | Lane | Proven red by |

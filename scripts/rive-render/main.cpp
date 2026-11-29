@@ -34,6 +34,12 @@ extern "C"
 #include "egl_context.hpp"
 #include "png_writer.hpp"
 
+#include <sys/stat.h>
+#include <sys/types.h>
+#if defined(_WIN32)
+#include <direct.h>
+#endif
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -43,10 +49,52 @@ extern "C"
 #include <string>
 #include <vector>
 
+namespace orrive
+{
+/// Creates `path` and every parent it needs, like `mkdir -p`.
+inline bool make_directory(const std::string& path)
+{
+    if (path.empty())
+        return false;
+    std::string walked;
+    walked.reserve(path.size());
+    for (size_t i = 0; i <= path.size(); ++i)
+    {
+        const bool at_end = i == path.size();
+        if (!at_end && path[i] != '/' && path[i] != '\\')
+        {
+            walked.push_back(path[i]);
+            continue;
+        }
+        if (!walked.empty() && walked != ".")
+        {
+#if defined(_WIN32)
+            _mkdir(walked.c_str());
+#else
+            mkdir(walked.c_str(), 0777);
+#endif
+        }
+        if (!at_end)
+            walked.push_back(path[i]);
+    }
+    struct stat info
+    {
+    };
+#if defined(_WIN32)
+    return _stat(path.c_str(), &info) == 0;
+#else
+    return stat(path.c_str(), &info) == 0 && S_ISDIR(info.st_mode);
+#endif
+}
+} // namespace orrive
+
 namespace
 {
 #ifndef OR_RIVE_RUNTIME_TAG
 #define OR_RIVE_RUNTIME_TAG "unknown"
+#endif
+#ifndef OR_RIVE_RUNTIME_VERSION
+#define OR_RIVE_RUNTIME_VERSION "unknown"
 #endif
 
 constexpr float kFixedStep = 1.0f / 120.0f;
@@ -76,7 +124,12 @@ int main(int argc, char** argv)
     // needs to see which one they have rather than a parse failure.
     if (argc == 2 && std::strcmp(argv[1], "--version") == 0)
     {
-        std::printf("rive-render (rive-runtime %s)\n", OR_RIVE_RUNTIME_TAG);
+        // The bare version comes FIRST, because OR's probe takes the first token that
+        // begins with a digit and `runtime-v0.1.830` does not: a tag with the vendor's
+        // prefix on the front would read as a tool that printed no version at all, and
+        // the panel would call a working helper "needs attention".
+        std::printf("rive-render %s (rive-runtime %s)\n", OR_RIVE_RUNTIME_VERSION,
+                    OR_RIVE_RUNTIME_TAG);
         return 0;
     }
     if (argc < 7)
@@ -109,6 +162,18 @@ int main(int argc, char** argv)
             animation_name = argv[i + 1];
         else
             return usage(("unknown option " + flag).c_str());
+    }
+
+    // The folder the frames go into. Every other companion creates its own — the HTML
+    // and glTF scripts both call `mkdirSync(outDir, { recursive: true })` — and this
+    // one did not, so the first end-to-end run compiled, rendered a frame and then
+    // failed to write it. Creating it here rather than in the caller keeps the promise
+    // the catalog makes: a folder job writes `frame-NNNN.png` into `{frames}`, and the
+    // program that writes them is the one that knows whether the folder is there.
+    if (!orrive::make_directory(frames))
+    {
+        std::fprintf(stderr, "cannot create the frames folder: %s\n", frames.c_str());
+        return 7;
     }
 
     orrive::HeadlessGL gl;

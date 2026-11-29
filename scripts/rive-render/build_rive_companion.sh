@@ -41,7 +41,8 @@ platform_libs=()
 feature_defs=(-DWITH_RIVE_TOOLS -DWITH_RIVE_TEXT -DRIVE_CANVAS -DWITH_RIVE_LAYOUT
               -DRIVE_DESKTOP_GL -DORE_BACKEND_GL -DRIVE_ORE -DYOGA_EXPORT=
               -D_RIVE_INTERNAL_ -DRELEASE -DNDEBUG
-              "-DOR_RIVE_RUNTIME_TAG=\"$RIVE_RUNTIME_TAG\"")
+              "-DOR_RIVE_RUNTIME_TAG=\"$RIVE_RUNTIME_TAG\""
+              "-DOR_RIVE_RUNTIME_VERSION=\"${RIVE_RUNTIME_TAG#runtime-v}\"")
 platform_defs=()
 extra_objects=()
 case "$(uname -s)" in

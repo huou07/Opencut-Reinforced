@@ -81,6 +81,18 @@ impl CommandRunner for SystemCommandRunner {
         command.args(args);
         if let Some(directory) = directory {
             command.current_dir(directory);
+            // The job wrapper prepends this folder to PATH (see `script_body`), and a
+            // probe must answer about the environment the job will actually run in. A
+            // COMPILED companion lives here — `rive-render` in
+            // `~/.or/companions/rive` — so without this the probe says "not installed"
+            // for a helper that is there, which reads as a broken install and offers
+            // to install something already present.
+            let mut path = directory.as_os_str().to_os_string();
+            if let Some(existing) = std::env::var_os("PATH") {
+                path.push(if cfg!(windows) { ";" } else { ":" });
+                path.push(existing);
+            }
+            command.env("PATH", path);
         }
         let mut child = command
             .stdin(Stdio::null())
