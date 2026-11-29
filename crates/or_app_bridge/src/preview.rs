@@ -16026,6 +16026,187 @@ mod desktop {
             );
         }
 
+        /// A sequence INSIDE a sequence is drawn two levels deep.
+        ///
+        /// `MAX_COMPOUND_DEPTH` is 3 and a chain at the limit is refused — but nothing had
+        /// ever RENDERED a programme that reaches depth 2, so the recursion's success path
+        /// was unproven. A compound clip whose sequence itself holds a compound clip is the
+        /// shape the depth limit exists for, and it is the shape a person builds when a shot
+        /// is made of shots.
+        ///
+        /// Built through the public commands all the way down: outer compound on the root,
+        /// middle sequence holding a compound, inner sequence holding a title.
+        #[test]
+        fn a_sequence_inside_a_sequence_is_drawn_two_levels_deep() {
+            use or_core::{RationalTime, SequenceId, TrackKind};
+
+            let mut session = or_core::ProjectSession::open(or_core::ProjectDocument::new("deep"));
+            let project_id = session.project_id();
+            let instance = session.project_instance_id();
+            let root_track = or_core::TrackId::generate();
+            let middle = SequenceId::generate();
+            let inner = SequenceId::generate();
+
+            session
+                .execute_command(or_core::CommandEnvelope::add_timeline_track(
+                    project_id,
+                    instance,
+                    session.project_revision(),
+                    root_track,
+                    TrackKind::Video,
+                ))
+                .expect("a root video track");
+            for (id, name) in [(middle, "Middle"), (inner, "Inner")] {
+                session
+                    .execute_command(or_core::CommandEnvelope::create_timeline_sequence(
+                        project_id,
+                        instance,
+                        session.project_revision(),
+                        id,
+                        name.to_owned(),
+                        or_core::RationalRate::new(30, 1).expect("a rate"),
+                        or_core::SequenceCanvas::new(WIDTH, HEIGHT).expect("a canvas"),
+                    ))
+                    .expect("a sequence");
+            }
+
+            let scoped = |session: &or_core::ProjectSession,
+                          sequence: SequenceId,
+                          inner_call: serde_json::Value| {
+                or_core::CommandEnvelope {
+                    command_id: "timeline.sequences.command".to_owned(),
+                    schema_version: or_core::CommandEnvelope::remove_timeline_sequence(
+                        project_id,
+                        instance,
+                        session.project_revision(),
+                        sequence,
+                    )
+                    .schema_version,
+                    project_id,
+                    project_instance_id: instance,
+                    expected_project_revision: session.project_revision(),
+                    arguments: serde_json::json!({
+                        "sequence_id": sequence,
+                        "command": inner_call,
+                    }),
+                }
+            };
+
+            // The INNER sequence holds a title.
+            let inner_track = or_core::TrackId::generate();
+            session
+                .execute_command(scoped(
+                    &session,
+                    inner,
+                    serde_json::json!({
+                        "command_id": "timeline.track.add",
+                        "arguments": { "track_id": inner_track, "kind": "text" },
+                    }),
+                ))
+                .expect("a text track inside the inner sequence");
+            session
+                .execute_command(scoped(
+                    &session,
+                    inner,
+                    serde_json::json!({
+                        "command_id": "timeline.clip.insert_content",
+                        "arguments": {
+                            "clip_id": or_core::ClipId::generate(),
+                            "track_id": inner_track,
+                            "timeline_start": { "numerator": 0, "denominator": 1 },
+                            "timeline_duration": { "numerator": 1, "denominator": 1 },
+                            "content": {
+                                "type": "text",
+                                "text": "Deep",
+                                "formatting": or_core::TextFormatting::DEFAULT,
+                            },
+                            "settings": serde_json::to_value(or_core::ClipSettings::Visual(
+                                or_core::VisualSettings::default()
+                            ))
+                            .expect("the settings encode"),
+                        },
+                    }),
+                ))
+                .expect("a title inside the inner sequence");
+
+            // The MIDDLE sequence holds a compound clip naming the INNER one.
+            let middle_track = or_core::TrackId::generate();
+            session
+                .execute_command(scoped(
+                    &session,
+                    middle,
+                    serde_json::json!({
+                        "command_id": "timeline.track.add",
+                        "arguments": { "track_id": middle_track, "kind": "video" },
+                    }),
+                ))
+                .expect("a video track inside the middle sequence");
+            session
+                .execute_command(scoped(
+                    &session,
+                    middle,
+                    serde_json::json!({
+                        "command_id": "timeline.clip.insert_content",
+                        "arguments": {
+                            "clip_id": or_core::ClipId::generate(),
+                            "track_id": middle_track,
+                            "timeline_start": { "numerator": 0, "denominator": 1 },
+                            "timeline_duration": { "numerator": 1, "denominator": 1 },
+                            "content": { "type": "compound", "sequence": inner },
+                            "settings": serde_json::to_value(or_core::ClipSettings::Visual(
+                                or_core::VisualSettings::default()
+                            ))
+                            .expect("the settings encode"),
+                        },
+                    }),
+                ))
+                .expect("a compound clip inside the middle sequence");
+
+            // And the root draws the MIDDLE one.
+            session
+                .execute_command(or_core::CommandEnvelope::insert_timeline_clip_content(
+                    project_id,
+                    instance,
+                    session.project_revision(),
+                    or_core::ClipId::generate(),
+                    root_track,
+                    RationalTime::ZERO,
+                    RationalTime::new(1, 1).expect("a second"),
+                    or_core::ClipContent::Compound {
+                        sequence_id: middle,
+                    },
+                    or_core::ClipSettings::Visual(or_core::VisualSettings::default()),
+                ))
+                .expect("a compound clip on the root");
+
+            let program = load_program_from_session(&session, None).expect("the programme loads");
+            let outer = program.video_clips[0]
+                .nested
+                .as_deref()
+                .expect("the root compound carries the middle sequence");
+            let deeper = outer.video_clips[0]
+                .nested
+                .as_deref()
+                .expect("the middle compound carries the inner sequence");
+            assert!(
+                !deeper.text_clips.is_empty(),
+                "the title two levels down reached the layout"
+            );
+
+            let time = RationalTime::new(1, 2).expect("half a second");
+            let frame = render(&program, time);
+            assert!(
+                ink_bounds(&frame.pixels).is_some(),
+                "a sequence two levels deep still draws ink"
+            );
+            // And it is the inner sequence's own picture, byte for byte.
+            let direct = render(deeper, time);
+            assert_eq!(
+                frame.pixels, direct.pixels,
+                "two levels of nesting must not change a pixel the inner sequence drew"
+            );
+        }
+
         /// A sequence with no canvas is drawn at the size of what it HOLDS.
         ///
         /// The defect this lane exists for: `nested_canvas_size` fell back to
