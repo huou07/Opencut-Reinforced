@@ -753,6 +753,23 @@ fn script_body(
             _ => format!("export {name}={}\n", quote(value)),
         };
         body.push_str(&assignment);
+        // A COMPILED companion lives in this folder, and changing into it does not
+        // make it findable: `./rive-render` works, a bare `rive-render` does not. The
+        // catalog names programs the way a person would type them, so the folder the
+        // program was installed into has to be on the path — for the run, and only
+        // for the run.
+        if *name == COMPANION_DIR_ENV {
+            let prepend = match platform {
+                Platform::Windows => {
+                    format!("set PATH={value};%PATH%\r\n", value = directory.display())
+                }
+                _ => format!(
+                    "PATH={}:\"$PATH\"\nexport PATH\n",
+                    quote(&directory.display().to_string())
+                ),
+            };
+            body.push_str(&prepend);
+        }
     }
     // The steps are one command line joined by `&&`, so a failed renderer stops
     // before the stitch runs, and the exit code that survives is the first
@@ -896,6 +913,62 @@ mod tests {
         assert_eq!(batch_argument("plain.mp4").unwrap(), "\"plain.mp4\"");
         let error = batch_argument("a\"b.mp4").expect_err("a quote has no batch form");
         assert!(error.contains("quote"), "{error}");
+    }
+
+    /// A compiled companion must be findable from the folder it lives in.
+    ///
+    /// Every npm-installed companion is launched through `node`, which resolves its
+    /// packages from the companion folder and needs nothing on `PATH`. A COMPILED one
+    /// is the opposite: the catalog names it the way a person would type it
+    /// (`rive-render`), and a shell only finds that if the folder holding it is on the
+    /// path. The wrapper changed into the folder and stopped there, so the first
+    /// compiled companion would have failed with "command not found" in a log nobody
+    /// reads until after the render.
+    #[test]
+    fn the_wrapper_puts_the_companion_folder_on_the_path_it_runs_in() {
+        let directory = std::path::Path::new("/home/someone/.or/companions/rive");
+        let env = vec![(COMPANION_DIR_ENV, directory.display().to_string())];
+        let body = script_body(
+            directory,
+            &[JobStep {
+                program: "rive-render".to_owned(),
+                argv: vec!["a.riv".to_owned()],
+            }],
+            std::path::Path::new("/tmp/run.log"),
+            Platform::Linux,
+            &env,
+            None,
+        )
+        .expect("a wrapper for one step");
+        assert!(
+            body.contains("PATH=/home/someone/.or/companions/rive:\"$PATH\""),
+            "the companion folder is prepended to PATH:\n{body}"
+        );
+        assert!(
+            body.contains("export PATH"),
+            "an assignment the child cannot see is not an environment:\n{body}"
+        );
+
+        // A folder with a space is the case that decides whether ordering matters:
+        // prepending a path the shell splits puts half a directory on the path and
+        // turns the other half into a command.
+        let spaced = std::path::Path::new("/home/some one/.or/companions/rive");
+        let spaced_body = script_body(
+            spaced,
+            &[JobStep {
+                program: "rive-render".to_owned(),
+                argv: Vec::new(),
+            }],
+            std::path::Path::new("/tmp/run.log"),
+            Platform::Linux,
+            &[(COMPANION_DIR_ENV, spaced.display().to_string())],
+            None,
+        )
+        .expect("a wrapper for a folder with a space");
+        assert!(
+            spaced_body.contains("'/home/some one/.or/companions/rive':\"$PATH\""),
+            "a path with a space is quoted:\n{spaced_body}"
+        );
     }
 
     #[test]
