@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>OR module title card</title>
+    <style>
+      /* A fixture for the ONE thing the HTML adapter is asked about here: a page whose
+         drawing code is an ES MODULE rather than a classic script. `p5.js`, `D3`,
+         `Three.js` and `PixiJS` all load that way, so a capture path that could not reach
+         a module would mean those libraries needed an adapter of their own. It does reach
+         one, and this fixture is what says so. A canvas is used rather than DOM because
+         that is what those libraries draw into. */
+      html, body { margin: 0; height: 100%; background: #101014; overflow: hidden; }
+      canvas { display: block; }
+    </style>
+  </head>
+  <body>
+    <canvas id="stage" width="320" height="180"></canvas>
+    <script type="module">
+      // The renderer calls `window.frame(index)` before each capture, exactly as it does
+      // for a classic script. A module runs in its own scope, so the function is put on
+      // `window` explicitly rather than left as a bare declaration.
+      const stage = document.getElementById('stage');
+      const paint = stage.getContext('2d');
+      window.frame = (index) => {
+        paint.fillStyle = '#101014';
+        paint.fillRect(0, 0, stage.width, stage.height);
+        paint.fillStyle = `rgb(${(index * 8) % 256}, 64, 200)`;
+        paint.fillRect((index * 3) % 300, 40, 20, 100);
+        return true;
+      };
+      window.__orModuleRan = true;
+    </script>
+  </body>
+</html>

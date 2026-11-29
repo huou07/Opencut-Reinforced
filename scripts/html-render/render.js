@@ -67,6 +67,14 @@ const pageUrl = `file://${pagePath.split(path.sep).join('/')}`;
 //
 // The contract is deliberately the same one the glTF renderer uses, so a person who
 // has written one knows the other.
+//
+// A page whose drawing code is an ES MODULE works through the same door: the module runs,
+// its `window.frame` is found, and every capture sees the index. That matters because
+// p5.js, D3, Three.js and PixiJS all load as modules — a capture path that could not reach
+// one would make each of them need an adapter of its own. Three.js and PixiJS draw into a
+// canvas rather than the DOM, which a screenshot captures the same way.
+// `scripts/html-render/or-module-title.html` is the fixture, and it is a CANVAS because
+// that is what those libraries draw into.
 const driver = `
 window.__orFrame = (index) => {
   if (typeof window.frame === 'function') { window.frame(index); return true; }

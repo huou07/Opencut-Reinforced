@@ -1613,6 +1613,40 @@ mod tests {
         );
     }
 
+    /// The HTML adapter reaches an ES module, which is how every JS drawing library loads.
+    ///
+    /// The row's sentence is "no Motion Canvas/Three/D3/… ADAPTER". The fixture that answers
+    /// it is a page whose drawing code is `type="module"` and draws into a CANVAS, because
+    /// that is the shape p5.js, D3, Three.js and PixiJS all have. A capture path that could
+    /// only reach a classic script would mean each of those needs an adapter of its own.
+    ///
+    /// The lane asserts the SHAPE of the fixture rather than running Chromium: a lib test
+    /// cannot start a browser, and a lane that skipped when one was absent would be a green
+    /// lane on the machines that never run it. What it can prove is that the shipped fixture
+    /// is a module that draws to a canvas and defines `window.frame` — the three properties
+    /// the capture path has to reach — and that the script documents the same contract.
+    #[test]
+    fn the_html_fixture_is_a_module_that_draws_to_a_canvas() {
+        let fixture = include_str!("../../../scripts/html-render/or-module-title.html");
+        assert!(
+            fixture.contains("type=\"module\""),
+            "a classic script would not exercise the module path"
+        );
+        assert!(
+            fixture.contains("<canvas"),
+            "the libraries this answers for draw into a canvas, not the DOM"
+        );
+        assert!(
+            fixture.contains("window.frame"),
+            "a module runs in its own scope, so the driver must be put on window explicitly"
+        );
+        assert!(
+            HTML_RENDER_SCRIPT.contains("ES MODULE"),
+            "the shipped script must say which shape it reaches, so the next reader does not \
+             assume a classic script is required"
+        );
+    }
+
     #[test]
     fn the_html_adapter_is_a_sidecar_that_writes_frames_and_stitches_them() {
         let descriptor = tool("html").expect("the catalog names the html renderer");
