@@ -180,6 +180,16 @@ one validated command path with exact, comparable values.
   surviving every later stage. The canvas control lets a person clear one, so this is a state
   the product can reach. The caller's frame is still a ceiling, and a sequence of titles — with
   no video clip to measure — still falls back to the blank size.
+  A compound clip MUST likewise state the size of the sequence it draws: it is a video clip
+  as far as measuring is concerned, and a compound clip that stated nothing left a sequence
+  holding only compounds unmeasurable — so nesting two levels deep fell back to the blank size
+  and downscaled a 1080p picture for no reason.
+  A DRAWN clip MUST NOT take a decode shortcut, whatever size it states:
+  `direct_video_clip_at` and `clip_covers_output` hand a decoded source straight to the encoder,
+  and a compound clip has no source to decode. That exclusion used to happen by ACCIDENT — a
+  compound clip stated no dimensions, so the size test rejected it — and restoring the
+  dimensions turned the accident into `EXPORT_MEDIA_DECODE_FAILED: the media source file does
+  not exist`. A predicate that is right for the wrong reason fails the day the reason goes away.
 
 - **R16o** Removing a sequence MUST be refused while ANY sequence draws it, not only while
   the root timeline does. A compound clip on a held sequence's own track names its target just
@@ -374,6 +384,7 @@ A compound clip occupies one block on the timeline, and the timeline it draws is
 | R16m (the canvas) | `crates/or_core/src/render_snapshot.rs::tests::resizing_a_held_sequence_moves_the_snapshot` — one document, the same clips, only the sequence's canvas resized; the root clip's digest is unchanged and the whole digest moves. **Proven red** before the fix: both digests were `90c1924e…` | unit |
 | R16m (the consequence) | `crates/or_app_bridge/src/preview.rs::an_edit_inside_a_sequence_makes_a_delivery_stale` — a real file and a real delivery record, then a title rewritten through the scoped verb; the record matches before the edit and does not after, while the ROOT clip's digest is unchanged. **Proven red** by removing the sequence walk: `an edit inside a sequence must stop the delivery being reused` | unit |
 | R16m | `crates/or_core/src/render_snapshot.rs::tests::{rewriting_a_clip_s_words_moves_the_snapshot, pointing_a_compound_clip_at_another_sequence_moves_the_snapshot, editing_a_held_sequence_moves_the_snapshot}` — each reads ONE document before and after an edit, asserts the project id is unchanged, and asserts the CLIP's own digest moved. **Proven red** three times by reverting the fix: the first version of these lanes passed against the defective digest because the two fixtures minted two project ids, so the projection was rewritten to compare one document with itself | unit |
+| R16n (a compound is measurable) | `crates/or_app_bridge/src/preview.rs::shutter_integration_tests::a_sequence_inside_a_sequence_is_drawn_two_levels_deep` asserts, on the programme `add_clip` built, that the laid-out compound clip's `source_dimensions` equals the size of the sequence it draws. **Proven red** by restoring `source_dimensions: None`: `left: None` against `right: Some((320, 180))` | unit |
 | R16n | `crates/or_app_bridge/src/preview.rs::shutter_integration_tests::a_sequence_with_no_canvas_is_drawn_at_the_size_of_its_biggest_clip` — a canvas-less sequence holds one 1280×720 clip and is sized 1280×720; an export bound still shrinks it; a sequence of titles with no video clip falls back to the blank size. **Proven red** by restoring the `MAX_BLANK_*` fallback: `left: (640, 360)` against `right: (1280, 720)` | unit |
 | R16o | `crates/or_core/src/application/tests/sequences.rs::a_sequence_a_held_sequence_draws_cannot_be_removed` — an inner sequence holds a compound clip naming an outer one, nothing on the root names either; removing the outer is refused `TimelineSequenceInUse`, and removing the inner (which nothing draws) still succeeds. **Proven red** by restoring the root-only scan: the removal returned `changed: true` | unit |
 | R16a (two levels) | `crates/or_app_bridge/src/preview.rs::shutter_integration_tests::a_sequence_inside_a_sequence_is_drawn_two_levels_deep` — an outer compound clip on the root, a middle sequence holding a compound clip, an inner sequence holding a title; built through the public commands all the way down. Requires the nested programme two levels in to hold the text clip, the frame to carry ink, and the frame to equal the inner sequence drawn alone BYTE FOR BYTE. **Proven red** by advancing the recursion depth by two: `PREVIEW_SEQUENCE_TOO_DEEP` | unit |

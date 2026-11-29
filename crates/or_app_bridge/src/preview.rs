@@ -3088,6 +3088,21 @@ mod desktop {
         output_size: (u32, u32),
     ) -> Option<&VideoClip> {
         let clip = covers_canvas_clip_at(program, time)?;
+        // A DRAWN clip is never a direct decode, whatever size it states.
+        //
+        // This shortcut hands a decoded source straight to the encoder. A compound clip has
+        // no source to decode — its picture comes from the compositor — so taking it here
+        // asked the decoder for a file that does not exist and failed with
+        // `EXPORT_MEDIA_DECODE_FAILED: the media source file does not exist`.
+        //
+        // It was safe by accident while a compound clip stated no dimensions: the size test
+        // below excluded it. Once a compound clip states the size of the sequence it draws —
+        // which it must, so a sequence of compounds is measurable — the size test stopped
+        // excluding it, and the accident became a defect. A predicate that is right for the
+        // wrong reason fails the day the reason goes away.
+        if clip.nested.is_some() {
+            return None;
+        }
         if clip.source_dimensions != Some(output_size) {
             return None;
         }
@@ -3249,7 +3264,10 @@ mod desktop {
     }
 
     fn clip_covers_output(clip: &VideoClip) -> bool {
-        clip.transform == Transform::IDENTITY
+        // The same rule as `direct_video_clip_at`, for the NV12 fallback: a compound clip
+        // has no source to hand a decoder, so it can never take a decode shortcut.
+        clip.nested.is_none()
+            && clip.transform == Transform::IDENTITY
             && clip.crop == Crop::NONE
             && clip.opacity == Opacity::OPAQUE
             // A stack whose every entry is bypassed draws exactly what no stack
@@ -5589,7 +5607,16 @@ mod desktop {
                         source: MediaSourceRef::from_file_path("/nested/sequence").map_err(
                             |error| PreviewError::new("PREVIEW_QUERY_FAILED", error.to_string()),
                         )?,
-                        source_dimensions: None,
+                        // A compound clip's dimensions are the size its sequence is
+                        // drawn at, which is a fact the sequence states. Leaving them
+                        // `None` made the clip invisible to every reader that asks
+                        // "how big is this layer" — including `natural_nested_size`,
+                        // which exists so a sequence with no canvas is drawn at the
+                        // size of its content. A sequence whose only clip is itself a
+                        // COMPOUND then had nothing measurable and fell back to the
+                        // blank 640×360, so nesting two levels deep downscaled the
+                        // picture for no reason.
+                        source_dimensions: Some(nested_canvas_size(&nested, None)),
                         packed_rgb: false,
                         timeline_start: compound_span.1,
                         source_start: RationalTime::ZERO,
@@ -16439,6 +16466,18 @@ mod desktop {
                 .nested
                 .as_deref()
                 .expect("the root compound carries the middle sequence");
+            // The MIDDLE programme's single clip is a compound, and it must state the size
+            // of what it draws. `natural_nested_size` answers "how big is this sequence"
+            // from the biggest video clip it holds, so a compound clip that states no
+            // dimensions leaves a sequence holding only compounds unmeasurable — and it
+            // falls back to the blank 640×360, downscaling a 1080p picture two levels deep
+            // for no reason. This is asserted on the programme `add_clip` built, not on a
+            // fixture: a hand-built clip would carry whatever the lane put there.
+            assert_eq!(
+                outer.video_clips[0].source_dimensions,
+                Some((WIDTH, HEIGHT)),
+                "a laid-out compound clip states the size of the sequence it draws"
+            );
             let deeper = outer.video_clips[0]
                 .nested
                 .as_deref()
