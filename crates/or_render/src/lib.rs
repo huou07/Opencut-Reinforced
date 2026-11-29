@@ -6745,6 +6745,12 @@ impl PendingRgbaPixels {
             )
             .map_err(|_| RenderError::AllocationFailed)?;
         {
+            // One row at a time, always. A single `extend_from_slice` over the whole mapped
+            // range when the row is already tight was tried and MEASURED on 2026-11-30: the
+            // repack is not where the round trip goes. Splitting the floor
+            // (`OR_FLOOR whole=13.4ms before_wait=2.0ms wait_and_repack=11.3ms`) showed the
+            // 11 ms is the submission being waited for, not this loop — so the branch bought
+            // nothing and was removed rather than kept for its shape.
             let mapped = lease.buffer.slice(..).get_mapped_range();
             for row in mapped.chunks_exact(padded_row_bytes) {
                 pixels.extend_from_slice(&row[..row_bytes]);

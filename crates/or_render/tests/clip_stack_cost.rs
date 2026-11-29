@@ -17,6 +17,13 @@
 //! effects on a decoded frame can pay for the trip. The lane stays as a NUMBER rather
 //! than an argument, because the next person to propose moving a clip stack should have
 //! to beat a measurement.
+//!
+//! WHERE the floor goes was asked too (`the_round_trip_floor_is_split_into_its_two_halves`,
+//! 2026-11-30): `whole=13.4ms before_wait=2.0ms wait_and_repack=11.3ms`. So the transfer
+//! and the submit are 2 ms and the WAIT is 11, which means the only lever left on a
+//! decoded frame is not moving bytes faster but having fewer frames to move — and that is
+//! an argument about what the pipeline feeds the device, not about the readback code. A
+//! single-copy repack for tight rows was written, measured as buying nothing, and removed.
 
 mod support;
 
@@ -121,5 +128,58 @@ fn a_clip_stack_on_the_device_is_measured_against_the_host() {
         "OR_CLIP_STACK 1920x1080 host={on_host:.3}ms device={on_device:.3}ms \
          roundtrip_floor={floor:.3}ms delta={:.3}ms",
         on_host - on_device
+    );
+}
+
+/// Where the round-trip floor actually goes.
+///
+/// The floor is the whole argument for keeping a clip's stack on the host, so it is worth
+/// knowing whether it is the GPU transfer or the repack that costs. `nv12_upload_cost`
+/// already shows the upload is small, which leaves the readback; this splits the readback
+/// into the wait for the submission and the repack that follows it.
+#[test]
+#[ignore = "a measurement lane; run in --release with --ignored --nocapture"]
+fn the_round_trip_floor_is_split_into_its_two_halves() {
+    let Ok((device, _paint)) = support::device() else {
+        println!("OR_FLOOR device=absent");
+        return;
+    };
+    let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
+    let source = picture(WIDTH, HEIGHT);
+    let layer = RgbaVideoLayer::new(WIDTH, HEIGHT, &source)
+        .expect("layer")
+        .with_visual_settings(Transform::IDENTITY, Crop::NONE, Opacity::OPAQUE)
+        .expect("settings");
+
+    // The queued form: `begin` submits and hands back a pending readback whose `resolve`
+    // waits. Timing them separately says which half a change would have to move.
+    for _ in 0..WARMUP {
+        let _ = device.composite_layers(size, &[or_render::CompositorLayer::Rgba(layer)]);
+    }
+    let mut whole = Vec::with_capacity(RUNS);
+    let mut waits = Vec::with_capacity(RUNS);
+    let mut repacks = Vec::with_capacity(RUNS);
+    for _ in 0..RUNS {
+        let started = Instant::now();
+        let pending = device
+            .composite_layers_pending(
+                size,
+                &[or_render::CompositorLayer::Rgba(layer)],
+                or_render::SyntheticColor::TRANSPARENT,
+            )
+            .expect("pending");
+        let after_submit = started.elapsed().as_secs_f64() * 1_000.0;
+        let bytes = pending.resolve().expect("resolved");
+        let total = started.elapsed().as_secs_f64() * 1_000.0;
+        assert_eq!(bytes.len(), (WIDTH * HEIGHT * 4) as usize);
+        waits.push(total - after_submit);
+        repacks.push(after_submit);
+        whole.push(total);
+    }
+    println!(
+        "OR_FLOOR 1920x1080 whole={:.3}ms before_wait={:.3}ms wait_and_repack={:.3}ms",
+        median(whole),
+        median(repacks),
+        median(waits)
     );
 }
