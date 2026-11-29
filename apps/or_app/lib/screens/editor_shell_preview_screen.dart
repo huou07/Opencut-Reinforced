@@ -1773,6 +1773,67 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     return null;
   }
 
+  /// Adds a title to the OPEN sequence, at the playhead, on its first text track.
+  ///
+  /// This is the panel's "Add title" inside a drill-in: the same act the contents panel
+  /// offers, reached from the timeline a person is already looking at. A text track is
+  /// created when the sequence has none, because a sequence that can only hold a title after
+  /// someone visits another panel is a sequence with a hidden prerequisite.
+  Future<bool> _addTitleInsideOpenSequence() async {
+    final open = _openSequence;
+    final insert = widget.onInsertSequenceTitle;
+    final ask = widget.onAskTitleText;
+    final addTrack = widget.onAddSequenceTrack;
+    if (open == null || insert == null || ask == null) return false;
+
+    var track = _firstSequenceTrackOfKind(ProjectTimelineTrackKind.text);
+    if (track == null) {
+      if (addTrack == null) return false;
+      final added = await addTrack(
+        open.sequenceId,
+        ProjectTimelineTrackKind.text,
+      );
+      if (!mounted) return false;
+      if (!added) {
+        _showTimelineEditError(
+          'A text track could not be added to the sequence.',
+        );
+        return false;
+      }
+      await _reloadOpenSequence();
+      if (!mounted) return false;
+      track = _firstSequenceTrackOfKind(ProjectTimelineTrackKind.text);
+      if (track == null) return false;
+    }
+
+    final start =
+        _previewState.value?.position ?? ProjectRationalTime(BigInt.zero, 1);
+    final target = ProjectSequenceTitleTarget(
+      trackId: track,
+      timelineStart: start,
+      timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+    );
+    final text = await ask();
+    if (!mounted || text == null) return false;
+    final inserted = await insert(open.sequenceId, target, text);
+    if (!mounted) return false;
+    if (!inserted) {
+      _showTimelineEditError('That title could not be added to the sequence.');
+      return false;
+    }
+    await _reloadOpenSequence();
+    return true;
+  }
+
+  /// The id of the first track of a kind in the OPEN sequence, if it has one.
+  String? _firstSequenceTrackOfKind(ProjectTimelineTrackKind kind) {
+    for (final track
+        in _openSequence?.tracks ?? const <ProjectSequenceTrack>[]) {
+      if (track.kind == kind) return track.trackId;
+    }
+    return null;
+  }
+
   /// Splits a clip inside the open sequence at the playhead.
   ///
   /// The time is the preview's own playhead, which is why this is a handler rather than a
@@ -2494,8 +2555,11 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 : null,
             onImportCaptions: widget.onImportCaptions,
             onExportCaptions: widget.onExportCaptions,
-            onAddTitle: () =>
-                _showAddTimelineTextClip(ProjectTimelineClipContentKind.text),
+            onAddTitle: _openSequence == null
+                ? () => _showAddTimelineTextClip(
+                    ProjectTimelineClipContentKind.text,
+                  )
+                : () => unawaited(_addTitleInsideOpenSequence()),
             onAddCaption: () => _showAddTimelineTextClip(
               ProjectTimelineClipContentKind.caption,
             ),
@@ -2652,8 +2716,11 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 : null,
             onImportCaptions: widget.onImportCaptions,
             onExportCaptions: widget.onExportCaptions,
-            onAddTitle: () =>
-                _showAddTimelineTextClip(ProjectTimelineClipContentKind.text),
+            onAddTitle: _openSequence == null
+                ? () => _showAddTimelineTextClip(
+                    ProjectTimelineClipContentKind.text,
+                  )
+                : () => unawaited(_addTitleInsideOpenSequence()),
             onAddCaption: () => _showAddTimelineTextClip(
               ProjectTimelineClipContentKind.caption,
             ),
