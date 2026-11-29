@@ -77,7 +77,10 @@ class SequenceContentsPanel extends StatelessWidget {
         child: Text(
           error!,
           key: const ValueKey('sequence-contents-error'),
-          style: TextStyle(color: OrColors.danger, fontSize: OrType.metadataCompactSize),
+          style: TextStyle(
+            color: OrColors.danger,
+            fontSize: OrType.metadataCompactSize,
+          ),
         ),
       );
     }
@@ -85,9 +88,14 @@ class SequenceContentsPanel extends StatelessWidget {
       return Padding(
         padding: const EdgeInsets.all(OrSpacing.x4),
         child: Text(
-          loading ? 'Reading the sequence…' : 'Open a sequence clip to see what it holds.',
+          loading
+              ? 'Reading the sequence…'
+              : 'Open a sequence clip to see what it holds.',
           key: const ValueKey('sequence-contents-placeholder'),
-          style: TextStyle(color: OrColors.text, fontSize: OrType.metadataCompactSize),
+          style: TextStyle(
+            color: OrColors.text,
+            fontSize: OrType.metadataCompactSize,
+          ),
         ),
       );
     }
@@ -123,7 +131,9 @@ class SequenceContentsPanel extends StatelessWidget {
                     OutlinedButton(
                       key: ValueKey('sequence-add-${kind.name}-track'),
                       onPressed: busy ? null : () => onAddTrack!(kind),
-                      child: Text('Add a ${_kindLabel(kind).toLowerCase()} track'),
+                      child: Text(
+                        'Add a ${_kindLabel(kind).toLowerCase()} track',
+                      ),
                     ),
                 ],
               ),
@@ -138,9 +148,7 @@ class SequenceContentsPanel extends StatelessWidget {
         horizontal: OrSpacing.x2,
         vertical: OrSpacing.x1,
       ),
-      children: [
-        for (final track in read.tracks) _trackRow(context, track),
-      ],
+      children: [for (final track in read.tracks) _trackRow(context, track)],
     );
   }
 
@@ -173,16 +181,26 @@ class SequenceContentsPanel extends StatelessWidget {
               if (track.state.locked)
                 Icon(Icons.lock_outline, size: 14, color: OrColors.textMuted),
               if (track.state.muted)
-                Icon(Icons.volume_off_outlined, size: 14, color: OrColors.textMuted),
+                Icon(
+                  Icons.volume_off_outlined,
+                  size: 14,
+                  color: OrColors.textMuted,
+                ),
             ],
           ),
         ),
         if (track.clips.isEmpty)
           Padding(
-            padding: const EdgeInsets.only(left: OrSpacing.x4, bottom: OrSpacing.x1),
+            padding: const EdgeInsets.only(
+              left: OrSpacing.x4,
+              bottom: OrSpacing.x1,
+            ),
             child: Text(
               'no clips',
-              style: TextStyle(color: OrColors.textMuted, fontSize: OrType.metadataCompactSize),
+              style: TextStyle(
+                color: OrColors.textMuted,
+                fontSize: OrType.metadataCompactSize,
+              ),
             ),
           ),
         for (final clip in track.clips)
@@ -201,7 +219,10 @@ class SequenceContentsPanel extends StatelessWidget {
                 Expanded(
                   child: Text(
                     _clipLabel(clip),
-                    style: TextStyle(color: OrColors.text, fontSize: OrType.metadataCompactSize),
+                    style: TextStyle(
+                      color: OrColors.text,
+                      fontSize: OrType.metadataCompactSize,
+                    ),
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
@@ -214,11 +235,16 @@ class SequenceContentsPanel extends StatelessWidget {
                 ),
                 if (onRemoveClip != null)
                   IconButton(
-                    key: ValueKey('sequence-remove-${track.trackId}-${clip.clipId}'),
+                    key: ValueKey(
+                      'sequence-remove-${track.trackId}-${clip.clipId}',
+                    ),
                     tooltip: 'Take this clip out of the sequence',
                     visualDensity: VisualDensity.compact,
                     padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                    constraints: const BoxConstraints(
+                      minWidth: 24,
+                      minHeight: 24,
+                    ),
                     onPressed: busy ? null : () => onRemoveClip!(clip),
                     icon: const Icon(Icons.remove_circle_outline, size: 14),
                   ),
@@ -306,7 +332,10 @@ class SequenceContentsPanel extends StatelessWidget {
             child: Text(
               '${read.tracks.length} track(s) · ${read.clipCount} clip(s)',
               key: const ValueKey('sequence-contents-counts'),
-              style: TextStyle(color: OrColors.textMuted, fontSize: OrType.metadataCompactSize),
+              style: TextStyle(
+                color: OrColors.textMuted,
+                fontSize: OrType.metadataCompactSize,
+              ),
             ),
           ),
         Expanded(child: _body(context)),

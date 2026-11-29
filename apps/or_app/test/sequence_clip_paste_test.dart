@@ -20,15 +20,16 @@ void main() {
     // recreated the sequence as a blank caption.
     expect(clipboard!.contentKind, ProjectTimelineClipContentKind.compound);
     expect(clipboard.sequenceId, 'sequence-1');
-    expect(clipboard.text, isNull, reason: 'a sequence clip has no text to copy');
+    expect(
+      clipboard.text,
+      isNull,
+      reason: 'a sequence clip has no text to copy',
+    );
   });
 
   test('a sequence clip with no sequence cannot be copied', () {
     // A clip that cannot say what it draws cannot be recreated: copying nothing is
     // honest, and it is what stops a paste inventing one.
-    expect(
-      TimelineClipClipboard.fromClip(_compound(sequenceId: null)),
-      isNull,
-    );
+    expect(TimelineClipClipboard.fromClip(_compound(sequenceId: null)), isNull);
   });
 }

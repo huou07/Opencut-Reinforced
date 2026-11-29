@@ -52,7 +52,8 @@ void main() {
       'TIMELINE_SEQUENCE_NOT_FOUND': 'no longer in this project',
       'TIMELINE_SEQUENCE_IN_USE': 'still draws that sequence',
       'TIMELINE_SEQUENCE_TOO_DEEP': 'cannot reach itself',
-      'TIMELINE_SEQUENCE_COMMAND_NOT_ALLOWED': 'cannot be made inside a sequence',
+      'TIMELINE_SEQUENCE_COMMAND_NOT_ALLOWED':
+          'cannot be made inside a sequence',
       'SHADER_NOT_FOUND': 'no longer in this project',
       'SHADER_IN_USE': 'still draws that shader',
       'TIMELINE_LINKED_RIPPLE_UNSUPPORTED': 'linked to another clip',

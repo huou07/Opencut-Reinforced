@@ -337,10 +337,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
   onReadSequenceTimeline;
 
   /// Adds a track inside a held sequence, answering whether it landed.
-  final Future<bool> Function(
-    String sequenceId,
-    ProjectTimelineTrackKind kind,
-  )?
+  final Future<bool> Function(String sequenceId, ProjectTimelineTrackKind kind)?
   onAddSequenceTrack;
 
   /// Takes a clip out of a held sequence, answering whether it landed.
@@ -1600,8 +1597,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     setState(() {
       _openSequenceLoading = false;
       if (opened == null) {
-        _openSequenceError =
-            'That sequence could not be read. It may have been removed in another window.';
+        _openSequenceError = 'That sequence could not be read. It may have been removed in another window.';
       } else {
         _openSequence = opened;
         _openSequenceError = null;
@@ -1636,9 +1632,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     final added = await widget.onAddSequenceTrack!(open.sequenceId, kind);
     if (!mounted) return;
     if (!added) {
-      _showTimelineEditError(
-        'That track could not be added to the sequence.',
-      );
+      _showTimelineEditError('That track could not be added to the sequence.');
       return;
     }
     await _reloadOpenSequence();
@@ -1648,7 +1642,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   Future<void> _removeClipInsideOpenSequence(ProjectTimelineClip clip) async {
     final open = _openSequence;
     if (open == null || widget.onRemoveSequenceClip == null) return;
-    final removed = await widget.onRemoveSequenceClip!(open.sequenceId, clip.clipId);
+    final removed = await widget.onRemoveSequenceClip!(
+      open.sequenceId,
+      clip.clipId,
+    );
     if (!mounted) return;
     if (!removed) {
       _showTimelineEditError(
@@ -2220,7 +2217,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             onShowSequenceContents: widget.onReadSequenceTimeline == null
                 ? null
                 : _showSequenceContents,
-            onInsertSequenceClip: widget.onInsertTimelineCompoundClip != null &&
+            onInsertSequenceClip:
+                widget.onInsertTimelineCompoundClip != null &&
                     widget.onListProjectSequences != null
                 ? _showAddTimelineSequenceClip
                 : null,
@@ -2629,9 +2627,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
           for (final sequence in sequences)
             SimpleDialogOption(
               onPressed: () => Navigator.of(dialogContext).pop(sequence),
-              child: Text(
-                '${sequence.name} · ${sequence.clips} clip(s)',
-              ),
+              child: Text('${sequence.name} · ${sequence.clips} clip(s)'),
             ),
         ],
       ),
@@ -2651,8 +2647,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   ///
   /// Null when the person backed out: a sequence with no name cannot be told from
   /// another in a list, so the dialog refuses an empty one rather than the engine.
-  Future<String?> _askForSequenceName() =>
-      showDialog<String>(context: context, builder: (_) => const SequenceNameDialog());
+  Future<String?> _askForSequenceName() => showDialog<String>(
+    context: context,
+    builder: (_) => const SequenceNameDialog(),
+  );
 
   Future<void> _showAddTimelineTextClip(
     ProjectTimelineClipContentKind contentKind, {

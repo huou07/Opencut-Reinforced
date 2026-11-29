@@ -497,3 +497,10 @@ the difference is visible only because the audit diffed the test **names** per h
 instead of trusting one host's total. That is the rule this section exists to
 record: a per-host total is a claim about that host, and a cross-platform claim
 needs the sets.
+
+## Formatting
+
+`cargo fmt --all` and `dart format lib test` (from `apps/or_app`) are both part of
+`scripts/acceptance.sh`, and both run with `--set-exit-if-changed` semantics: a
+formatting difference FAILS the gate rather than being fixed by it. Run them before
+committing, or the gate will report a failure whose only content is whitespace.

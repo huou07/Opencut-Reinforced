@@ -39,20 +39,28 @@ void main() {
     expect(
       field.controller!.text,
       contains('fn fs_main'),
-      reason: 'the starting source must define the entry point the renderer calls',
+      reason:
+          'the starting source must define the entry point the renderer calls',
     );
 
     await tester.enterText(
       find.byKey(const ValueKey('shader-editor-name')),
       '  Warm fade  ',
     );
-    await tester.enterText(sourceField, '@fragment\nfn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }');
+    await tester.enterText(
+      sourceField,
+      '@fragment\nfn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }',
+    );
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('shader-editor-save')));
     await tester.pumpAndSettle();
 
     expect(saved, isNotNull);
-    expect(saved!.id, '', reason: 'a new shader has no id until the host mints one');
+    expect(
+      saved!.id,
+      '',
+      reason: 'a new shader has no id until the host mints one',
+    );
     expect(saved!.name, 'Warm fade', reason: 'the name is trimmed');
     expect(saved!.source, contains('fs_main'));
   });

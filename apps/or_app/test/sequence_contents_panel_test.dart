@@ -52,7 +52,9 @@ Future<void> _pump(WidgetTester tester, SequenceContentsPanel panel) =>
     tester.pumpWidget(MaterialApp(home: Scaffold(body: panel)));
 
 void main() {
-  testWidgets('a clip is named by its file, never by its media id', (tester) async {
+  testWidgets('a clip is named by its file, never by its media id', (
+    tester,
+  ) async {
     await _pump(
       tester,
       SequenceContentsPanel(
@@ -96,15 +98,21 @@ void main() {
     expect(find.text('Opening line'), findsOneWidget);
   });
 
-  testWidgets('an empty sequence says so rather than drawing a blank panel',
-      (tester) async {
+  testWidgets('an empty sequence says so rather than drawing a blank panel', (
+    tester,
+  ) async {
     await _pump(
       tester,
-      SequenceContentsPanel(sequence: _read(name: 'Shot', tracks: const [])),
+      SequenceContentsPanel(
+        sequence: _read(name: 'Shot', tracks: const []),
+      ),
     );
     // A person who placed a compound clip of nothing should learn it here, not from a
     // frame that draws transparent.
-    expect(find.byKey(const ValueKey('sequence-contents-empty')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('sequence-contents-empty')),
+      findsOneWidget,
+    );
   });
 
   testWidgets('the counts say how much the sequence holds', (tester) async {
@@ -116,9 +124,15 @@ void main() {
           tracks: [
             _track(
               kind: ProjectTimelineTrackKind.video,
-              clips: [_clip(), _clip(clipId: 'clip-2')],
+              clips: [
+                _clip(),
+                _clip(clipId: 'clip-2'),
+              ],
             ),
-            _track(kind: ProjectTimelineTrackKind.audio, clips: [_clip(clipId: 'clip-0')]),
+            _track(
+              kind: ProjectTimelineTrackKind.audio,
+              clips: [_clip(clipId: 'clip-0')],
+            ),
           ],
         ),
       ),
@@ -127,15 +141,22 @@ void main() {
     expect(find.text('2 track(s) · 3 clip(s)'), findsOneWidget);
   });
 
-  testWidgets('a failed read names the reason instead of looking empty',
-      (tester) async {
+  testWidgets('a failed read names the reason instead of looking empty', (
+    tester,
+  ) async {
     await _pump(
       tester,
-      const SequenceContentsPanel(sequence: null, error: 'That sequence is gone.'),
+      const SequenceContentsPanel(
+        sequence: null,
+        error: 'That sequence is gone.',
+      ),
     );
     // "Could not read" and "holds nothing" are different answers, and a panel that
     // drew the second for the first would hide a real problem.
-    expect(find.byKey(const ValueKey('sequence-contents-error')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('sequence-contents-error')),
+      findsOneWidget,
+    );
     expect(find.byKey(const ValueKey('sequence-contents-empty')), findsNothing);
   });
 
@@ -146,7 +167,11 @@ void main() {
         sequence: _read(
           name: 'Shot',
           tracks: [
-            _track(kind: ProjectTimelineTrackKind.video, locked: true, clips: [_clip()]),
+            _track(
+              kind: ProjectTimelineTrackKind.video,
+              locked: true,
+              clips: [_clip()],
+            ),
           ],
         ),
       ),
@@ -154,7 +179,9 @@ void main() {
     expect(find.byIcon(Icons.lock_outline), findsOneWidget);
   });
 
-  testWidgets('a compound clip is named by the sequence it draws', (tester) async {
+  testWidgets('a compound clip is named by the sequence it draws', (
+    tester,
+  ) async {
     await _pump(
       tester,
       SequenceContentsPanel(
@@ -191,7 +218,10 @@ void main() {
     );
     // A panel that states "this sequence is empty" and stops leaves the person with a
     // fact and no way past it. The buttons are the way past it.
-    expect(find.byKey(const ValueKey('sequence-add-video-track')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('sequence-add-video-track')),
+      findsOneWidget,
+    );
     await tester.tap(find.byKey(const ValueKey('sequence-add-audio-track')));
     await tester.pumpAndSettle();
     expect(asked, [ProjectTimelineTrackKind.audio]);
@@ -222,13 +252,20 @@ void main() {
     expect(removed, ['clip-9']);
   });
 
-  testWidgets('with no session the edits are absent, not inert', (tester) async {
+  testWidgets('with no session the edits are absent, not inert', (
+    tester,
+  ) async {
     await _pump(
       tester,
-      SequenceContentsPanel(sequence: _read(name: 'Shot', tracks: const [])),
+      SequenceContentsPanel(
+        sequence: _read(name: 'Shot', tracks: const []),
+      ),
     );
     // A button that cannot act teaches people not to trust the ones beside it.
-    expect(find.byKey(const ValueKey('sequence-add-video-track')), findsNothing);
+    expect(
+      find.byKey(const ValueKey('sequence-add-video-track')),
+      findsNothing,
+    );
     expect(find.byType(OutlinedButton), findsNothing);
   });
 }

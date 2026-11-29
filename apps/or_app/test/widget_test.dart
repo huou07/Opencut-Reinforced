@@ -1059,8 +1059,7 @@ void main() {
           state: 'stale',
         ),
       ];
-    final picker = _FakeProjectPicker()
-      ..savePath = '/tmp/compose-watch.orproj';
+    final picker = _FakeProjectPicker()..savePath = '/tmp/compose-watch.orproj';
     await _mount(tester, gateway: gateway, picker: picker);
     await _createProject(tester, 'Keep it current');
 
@@ -1071,7 +1070,8 @@ void main() {
     expect(
       bell,
       findsOneWidget,
-      reason: 'the person told a render moved on is the one who wants to stop that',
+      reason:
+          'the person told a render moved on is the one who wants to stop that',
     );
     await tester.ensureVisible(bell);
     await tester.pumpAndSettle();
@@ -1081,7 +1081,8 @@ void main() {
     expect(
       gateway.watchedCompositions,
       {'link-watchable'},
-      reason: 'the shell must write the watch through the gateway, not only redraw',
+      reason:
+          'the shell must write the watch through the gateway, not only redraw',
     );
     // The row says so afterwards: the list is re-read from the ledger, and the flag
     // travels with it.
@@ -1832,7 +1833,10 @@ void main() {
       1,
       reason: 'the scene button must use the labelled scene dialog',
     );
-    expect(picker.lastCompanionInputLabel, 'Motion scene, drawing or animation');
+    expect(
+      picker.lastCompanionInputLabel,
+      'Motion scene, drawing or animation',
+    );
     expect(
       picker.lastCompanionInputExtensions,
       containsAll(<String>['json', 'svg', 'lottie']),

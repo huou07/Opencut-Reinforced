@@ -2652,21 +2652,24 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
   /// the row can only offer what would actually draw.
   Widget _shaderRow() {
     final known = _shaders.any((shader) => shader.name == _shaderName);
-    final selected = _shaderName.isEmpty
-        ? ''
-        : (known ? _shaderName : null);
+    final selected = _shaderName.isEmpty ? '' : (known ? _shaderName : null);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         DropdownButton<String>(
           key: const ValueKey('inspector-visual-shader'),
           value: selected,
-          hint: Text(_shaderName.isEmpty ? 'No shader' : '$_shaderName (missing)'),
+          hint: Text(
+            _shaderName.isEmpty ? 'No shader' : '$_shaderName (missing)',
+          ),
           isExpanded: true,
           items: [
             const DropdownMenuItem<String>(value: '', child: Text('No shader')),
             for (final shader in _shaders)
-              DropdownMenuItem<String>(value: shader.name, child: Text(shader.name)),
+              DropdownMenuItem<String>(
+                value: shader.name,
+                child: Text(shader.name),
+              ),
           ],
           onChanged: widget.busy || _saving || _loading || widget.trackLocked
               ? null
@@ -2696,7 +2699,9 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                               .firstOrNull,
                         ),
                       ),
-                child: Text(_shaderName.isEmpty ? 'Write a shader' : 'Edit shader'),
+                child: Text(
+                  _shaderName.isEmpty ? 'Write a shader' : 'Edit shader',
+                ),
               ),
             ),
           ],

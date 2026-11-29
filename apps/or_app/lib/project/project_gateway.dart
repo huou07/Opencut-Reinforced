@@ -327,8 +327,12 @@ abstract interface class ProjectLutHandle {
   Future<List<ProjectShaderSummary>> listShaders();
 
   /// Adds a shader to the project's library.
-  Future<ProjectActionResult> addShader(ProjectSessionHandle session, ProjectReadModel current,
-      {required String name, required String source});
+  Future<ProjectActionResult> addShader(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String name,
+    required String source,
+  });
 
   /// Replaces a held shader's name and source.
   Future<ProjectActionResult> updateShader(
@@ -4591,11 +4595,14 @@ abstract interface class ProjectGateway {
     required ProjectRationalTime timelineDuration,
     required ProjectTimelineTextContent content,
   });
+
   /// Every sequence the project holds, for a picker to choose from.
   ///
   /// A summary per sequence, not the sequences: a list carrying every inner
   /// timeline would make opening the picker cost as much as opening them all.
-  Future<ProjectSequenceList> listProjectSequences(ProjectSessionHandle session);
+  Future<ProjectSequenceList> listProjectSequences(
+    ProjectSessionHandle session,
+  );
 
   /// Places a compound clip: a clip whose picture is a held sequence.
   ///
@@ -4610,6 +4617,7 @@ abstract interface class ProjectGateway {
     required ProjectRationalTime timelineStart,
     required ProjectRationalTime timelineDuration,
   });
+
   /// One held sequence's whole timeline, for a drill-in editor.
   ///
   /// Whole rather than paged: a sequence is bounded by what fits in one document, so a

@@ -15,7 +15,11 @@ sealed class ShaderEditorDecision {
 
 /// Writes a new shader, or replaces the one being edited.
 class ShaderEditorSave extends ShaderEditorDecision {
-  const ShaderEditorSave({required this.id, required this.name, required this.source});
+  const ShaderEditorSave({
+    required this.id,
+    required this.name,
+    required this.source,
+  });
 
   /// Empty for a new shader, which the host mints an id for.
   final String id;
@@ -66,9 +70,13 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
 }
 
 class _ShaderEditorDialogState extends State<ShaderEditorDialog> {
-  late final TextEditingController _name = TextEditingController(text: widget.name);
+  late final TextEditingController _name = TextEditingController(
+    text: widget.name,
+  );
   late final TextEditingController _source = TextEditingController(
-    text: widget.source.isEmpty ? ShaderEditorDialog.startingSource : widget.source,
+    text: widget.source.isEmpty
+        ? ShaderEditorDialog.startingSource
+        : widget.source,
   );
 
   @override
@@ -116,7 +124,10 @@ class _ShaderEditorDialogState extends State<ShaderEditorDialog> {
                 controller: _source,
                 minLines: 12,
                 maxLines: 24,
-                style: const TextStyle(fontFamily: 'monospace', fontSize: OrType.tinySize),
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: OrType.tinySize,
+                ),
                 onChanged: (_) => setState(() {}),
                 decoration: const InputDecoration(labelText: 'Source (WGSL)'),
               ),

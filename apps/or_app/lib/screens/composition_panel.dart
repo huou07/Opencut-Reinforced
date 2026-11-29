@@ -63,7 +63,8 @@ class CompositionPanel extends StatelessWidget {
   /// has just been told their render moved on is exactly the person who wants to say
   /// "and keep it current from now on". Absent rather than inert without a session, the
   /// same rule Refresh follows.
-  final Future<bool> Function(String id, {required bool watching})? onToggleWatch;
+  final Future<bool> Function(String id, {required bool watching})?
+  onToggleWatch;
 
   /// Only the rows that need attention, which is what the panel draws.
   List<ProjectComposition> get attention =>
@@ -132,7 +133,8 @@ class CompositionPanel extends StatelessWidget {
                       : () => onRender!(row.id),
                   onToggleWatch: onToggleWatch == null
                       ? null
-                      : (watching) => onToggleWatch!(row.id, watching: watching),
+                      : (watching) =>
+                            onToggleWatch!(row.id, watching: watching),
                 ),
             ],
           ),

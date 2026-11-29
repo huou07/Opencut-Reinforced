@@ -534,9 +534,7 @@ class RustProjectGateway implements ProjectGateway {
         projectInstanceId: page.projectInstanceId,
         projectRevision: page.projectRevision,
         trackId: page.trackId,
-        items: page.items
-            .map(_projectClip)
-            .toList(growable: false),
+        items: page.items.map(_projectClip).toList(growable: false),
         totalCount: page.totalCount.toInt(),
         offset: page.offset.toInt(),
         limit: page.limit.toInt(),
@@ -638,7 +636,9 @@ class RustProjectGateway implements ProjectGateway {
         updateLut: settings.updateLut,
         shaderName: settings.shaderName,
         shaderAmountBasisPoints: settings.shaderAmountBasisPoints,
-        shaderParametersMilli: Int32List.fromList(settings.shaderParametersMilli),
+        shaderParametersMilli: Int32List.fromList(
+          settings.shaderParametersMilli,
+        ),
         updateShader: settings.updateShader,
         adjustment: settings.adjustment,
         updateAdjustment: settings.updateAdjustment,
@@ -790,7 +790,9 @@ class RustProjectGateway implements ProjectGateway {
         updateLut: settings.updateLut,
         shaderName: settings.shaderName,
         shaderAmountBasisPoints: settings.shaderAmountBasisPoints,
-        shaderParametersMilli: Int32List.fromList(settings.shaderParametersMilli),
+        shaderParametersMilli: Int32List.fromList(
+          settings.shaderParametersMilli,
+        ),
         updateShader: settings.updateShader,
         adjustment: settings.adjustment,
         updateAdjustment: settings.updateAdjustment,
@@ -1481,10 +1483,9 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
     String id, {
     required bool watching,
-  }) async => await _host(session).setCompositionAutoRefresh(
-    id: id,
-    watching: watching,
-  );
+  }) async =>
+      await _host(session)
+          .setCompositionAutoRefresh(id: id, watching: watching);
 
   @override
   Future<int> compositionFingerprint(ProjectSessionHandle session) async =>
@@ -1689,7 +1690,6 @@ class RustProjectGateway implements ProjectGateway {
     ),
   );
 
-
   @override
   Future<ProjectSequenceList> listProjectSequences(
     ProjectSessionHandle session,
@@ -1806,10 +1806,8 @@ class RustProjectGateway implements ProjectGateway {
     required String sequenceId,
     required String clipId,
   }) async => _action(
-    await _host(session).removeSequenceClip(
-      sequenceId: sequenceId,
-      clipId: clipId,
-    ),
+    await _host(session)
+        .removeSequenceClip(sequenceId: sequenceId, clipId: clipId),
   );
 
   @override
@@ -3129,8 +3127,9 @@ class RustProjectGateway implements ProjectGateway {
         mediaId: clip.mediaId,
         mediaName: clip.mediaName,
         text: clip.text,
-        formatting:
-            clip.formatting == null ? null : _projectTextFormatting(clip.formatting!),
+        formatting: clip.formatting == null
+            ? null
+            : _projectTextFormatting(clip.formatting!),
         reversed: clip.reversed,
         hasAudio: clip.hasAudio,
         animated: clip.animated,
@@ -3138,8 +3137,9 @@ class RustProjectGateway implements ProjectGateway {
         frozen: clip.frozen,
         timelineStart: _projectRationalTime(clip.timelineStart),
         timelineDuration: _projectRationalTime(clip.timelineDuration),
-        sourceStart:
-            clip.sourceStart == null ? null : _projectRationalTime(clip.sourceStart!),
+        sourceStart: clip.sourceStart == null
+            ? null
+            : _projectRationalTime(clip.sourceStart!),
       );
 
   /// One track's state as the app's model, shared by the root and a sequence.
@@ -3205,7 +3205,9 @@ class _RustProjectSession
     ProjectReadModel current, {
     required String name,
     required String source,
-  }) async => RustProjectGateway._action(await host.addShader(name: name, source: source));
+  }) async => RustProjectGateway._action(
+    await host.addShader(name: name, source: source),
+  );
 
   @override
   Future<ProjectActionResult> updateShader(
@@ -3223,7 +3225,8 @@ class _RustProjectSession
     ProjectSessionHandle session,
     ProjectReadModel current, {
     required String shaderId,
-  }) async => RustProjectGateway._action(await host.removeShader(shaderId: shaderId));
+  }) async =>
+      RustProjectGateway._action(await host.removeShader(shaderId: shaderId));
 
   @override
   Future<List<ProjectShaderSummary>> listShaders() async {

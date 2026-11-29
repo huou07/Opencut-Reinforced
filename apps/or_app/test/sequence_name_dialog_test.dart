@@ -31,12 +31,14 @@ Future<List<String?>> _open(WidgetTester tester) async {
   return answers;
 }
 
-FilledButton _createButton(WidgetTester tester) => tester
-    .widget<FilledButton>(find.byKey(const ValueKey('sequence-name-create')));
+FilledButton _createButton(WidgetTester tester) => tester.widget<FilledButton>(
+  find.byKey(const ValueKey('sequence-name-create')),
+);
 
 void main() {
-  testWidgets('a name with spaces around it is trimmed before it is answered',
-      (tester) async {
+  testWidgets('a name with spaces around it is trimmed before it is answered', (
+    tester,
+  ) async {
     final answers = await _open(tester);
     await tester.enterText(
       find.byKey(const ValueKey('sequence-name-field')),
@@ -51,23 +53,37 @@ void main() {
     expect(answers.single, 'Title shot');
   });
 
-  testWidgets('create stays disabled until the name has something in it',
-      (tester) async {
+  testWidgets('create stays disabled until the name has something in it', (
+    tester,
+  ) async {
     await _open(tester);
     // Disabled rather than silent: a press that does nothing reads as a broken
     // control, and this is the one place a person learns a name is required.
     expect(_createButton(tester).onPressed, isNull);
-    await tester.enterText(find.byKey(const ValueKey('sequence-name-field')), '   ');
+    await tester.enterText(
+      find.byKey(const ValueKey('sequence-name-field')),
+      '   ',
+    );
     await tester.pump();
-    expect(_createButton(tester).onPressed, isNull, reason: 'spaces are not a name');
-    await tester.enterText(find.byKey(const ValueKey('sequence-name-field')), 'Shot');
+    expect(
+      _createButton(tester).onPressed,
+      isNull,
+      reason: 'spaces are not a name',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('sequence-name-field')),
+      'Shot',
+    );
     await tester.pump();
     expect(_createButton(tester).onPressed, isNotNull);
   });
 
   testWidgets('cancelling answers nothing at all', (tester) async {
     final answers = await _open(tester);
-    await tester.enterText(find.byKey(const ValueKey('sequence-name-field')), 'Shot');
+    await tester.enterText(
+      find.byKey(const ValueKey('sequence-name-field')),
+      'Shot',
+    );
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('sequence-name-cancel')));
     await tester.pumpAndSettle();

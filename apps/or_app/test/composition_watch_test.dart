@@ -31,7 +31,8 @@ void main() {
     expect(
       folder.reloads,
       1,
-      reason: 'a list that already states the folder must not be replaced by the '
+      reason:
+          'a list that already states the folder must not be replaced by the '
           'same list every two seconds',
     );
   });
@@ -67,21 +68,24 @@ void main() {
     );
   });
 
-  test('reading twice for one update is avoided but a save is not mistaken for a '
-      'save', () async {
-    // The reload itself may change the fingerprint (the panel is the thing writing
-    // the ledger when a render happens). The fingerprint taken AFTER the reload is
-    // what the next poll compares against, so this settles in one extra read rather
-    // than looping.
-    final folder = _Folder();
-    final watch = folder.watch();
-    folder.fingerprint = 1;
-    await watch.poll();
-    folder.fingerprint = 2; // a render finished while the list was being read
-    await watch.poll();
-    await watch.poll();
-    expect(folder.reloads, 2);
-  });
+  test(
+    'reading twice for one update is avoided but a save is not mistaken for a '
+    'save',
+    () async {
+      // The reload itself may change the fingerprint (the panel is the thing writing
+      // the ledger when a render happens). The fingerprint taken AFTER the reload is
+      // what the next poll compares against, so this settles in one extra read rather
+      // than looping.
+      final folder = _Folder();
+      final watch = folder.watch();
+      folder.fingerprint = 1;
+      await watch.poll();
+      folder.fingerprint = 2; // a render finished while the list was being read
+      await watch.poll();
+      await watch.poll();
+      expect(folder.reloads, 2);
+    },
+  );
 
   test('a reload that changes the folder is seen once, not forever', () async {
     // The panel is itself a writer: pressing Render writes the ledger, so the reload a
@@ -127,7 +131,11 @@ void main() {
     await watch.poll();
     expect(calls, 2, reason: 'a failing poll must still be retried next tick');
     expect(reloads, 0, reason: 'nothing may be replaced by a read that failed');
-    expect(watch.failures, 2, reason: 'a failure is recorded rather than swallowed');
+    expect(
+      watch.failures,
+      2,
+      reason: 'a failure is recorded rather than swallowed',
+    );
   });
 
   test('a reload that throws leaves the fingerprint where it was', () async {
@@ -147,9 +155,7 @@ void main() {
 
   test('a watch started twice is one watch', () async {
     final folder = _Folder();
-    final watch = folder.watch(
-      interval: const Duration(milliseconds: 10),
-    );
+    final watch = folder.watch(interval: const Duration(milliseconds: 10));
     watch.start();
     watch.start();
     expect(watch.isRunning, isTrue);
@@ -167,7 +173,8 @@ void main() {
     expect(
       folder.reloads,
       0,
-      reason: 'the panel already shows this folder, so polling must not replace it',
+      reason:
+          'the panel already shows this folder, so polling must not replace it',
     );
   });
 }
