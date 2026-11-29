@@ -101,3 +101,38 @@ it, and `project_root_tests` pins the platform behaviour itself
 untidy. Unit lane proven red by removing the absolute-ise; the verb lane stays green under it
 because it runs from the project's own folder, where `""` and `.` happen to coincide — which is
 exactly why this survived every existing lane.
+
+## A fourth defect: the sweep that said everything was fine
+
+`or composition refresh --auto` with one watched link whose source had been deleted answered:
+
+```text
+{ "message": "No watched render has moved on, so there is nothing to refresh.",
+  "refreshed": [], "skipped": [] }
+```
+
+while `composition status` on that same link said `missing`. A person's own watched render was
+gone and the sweep's only sentence was about what had *moved*.
+
+Three states ask for three different things — `stale` wants another render, `missing` wants the
+file back, `detached` wants the clip back — and the sweep can act on exactly one of them. So the
+other two are now NAMED instead of swallowed:
+
+```text
+{ "message": "No watched render has moved on, but 1 watched render(s) need you rather than
+             another attempt: link-51fca2ed7cd0 is missing (No such file or directory …)",
+  "needs_attention": [{ "detail": "… restore the file, then refresh",
+                        "id": "link-51fca2ed7cd0", "state": "missing" }],
+  "refreshed": [], "skipped": [] }
+```
+
+`CompositionLedger::watched_links_needing_attention(root, media)` is the list; it is carried on
+**every** answer of the sweep, not only the empty-candidate one, because a sweep that refreshed
+something can still be leaving two renders stranded.
+
+A caller that cannot see the project makes no claim about the media, so the list falls back to
+what the files say — covered in the lane by passing `None`.
+
+The lane `a_watch_reaches_a_render_whose_source_moved_and_nothing_else` grew both halves;
+**proven red** by adding `Stale` to the filter (`left: [("aaa", Stale), ("ccc", Missing)]`), which
+is the mistake the requirement exists to prevent: a list of everything watched says nothing.

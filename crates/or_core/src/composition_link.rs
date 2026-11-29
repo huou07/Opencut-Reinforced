@@ -909,6 +909,34 @@ impl CompositionLedger {
         candidates
     }
 
+    /// The watched links that need a PERSON, and why each one does.
+    ///
+    /// `auto_refresh_candidates` answers "which watched render moved on", and the sweep that
+    /// acts on it can only answer that question. A watched link in `missing` or `detached` is
+    /// asking for something else — a file to put back, a clip to bring back — and before this
+    /// existed the sweep reported "No watched render has moved on" while one of its watched
+    /// renders was missing, which reads as "everything is fine".
+    pub fn watched_links_needing_attention(
+        &self,
+        root: &Path,
+        media: Option<&std::collections::HashSet<String>>,
+    ) -> Vec<CompositionStatus> {
+        let mut rows: Vec<CompositionStatus> = self
+            .links
+            .iter()
+            .filter(|link| link.auto_refresh)
+            .map(|link| link.status_in_project(root, media))
+            .filter(|status| {
+                matches!(
+                    status.state,
+                    CompositionState::Missing | CompositionState::Detached
+                )
+            })
+            .collect();
+        rows.sort_by(|left, right| left.id.cmp(&right.id));
+        rows
+    }
+
     /// Checks every link.
     pub fn statuses(&self, root: &Path) -> Vec<CompositionStatus> {
         self.links.iter().map(|link| link.status_in(root)).collect()
@@ -2126,6 +2154,34 @@ mod tests {
                 .auto_refresh_candidates(&root, Some(&empty))
                 .is_empty(),
             "a detached render needs its clip back, not another render"
+        );
+
+        // And the rows a sweep cannot act on are still NAMED to the caller, in state order.
+        // Found by running it: `--auto` answered "No watched render has moved on" while a
+        // watched render was MISSING, which reads as "everything is fine".
+        // With the project's media VISIBLE the missing file is `missing`, and the watched
+        // rows that need nobody are left out.
+        let attention = ledger.watched_links_needing_attention(&root, Some(&media));
+        let named: Vec<(&str, crate::CompositionState)> = attention
+            .iter()
+            .map(|status| (status.id.as_str(), status.state))
+            .collect();
+        assert_eq!(
+            named,
+            vec![("ccc", crate::CompositionState::Missing)],
+            "a watched render that needs a person is named, and the watched rows that need \
+             nobody (stale is the sweep's own job, current needs nothing) are not: a list \
+             that named every watched row would say nothing"
+        );
+
+        // A caller that CANNOT see the project makes no claim about the media, so the
+        // answer falls back to what the FILES say: the stale render is the sweep's job and
+        // the current one needs nothing, which leaves only the missing file.
+        let blind = ledger.watched_links_needing_attention(&root, None);
+        assert_eq!(
+            blind.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            vec!["ccc"],
+            "a caller blind to the project claims nothing about a clip it cannot see"
         );
     }
 

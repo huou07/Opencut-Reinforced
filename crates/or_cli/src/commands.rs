@@ -2869,6 +2869,7 @@ fn run_composition_refresh(args: &[OsString], json: bool) -> Result<String, CliE
     // clip between two links would otherwise report the second one differently from the
     // first, and the answer would depend on the order of the list.
     let media = composition_media_ids(&project);
+    let mut attention_rows: Vec<Value> = Vec::new();
     let ids: Vec<String> = match options.value("--id") {
         Some(value) => vec![value.to_string_lossy().into_owned()],
         // The links a person asked to keep current, and only those whose source has
@@ -2877,17 +2878,55 @@ fn run_composition_refresh(args: &[OsString], json: bool) -> Result<String, CliE
         // too (`auto_refresh_candidates`) rather than being spelled again here.
         None if options.flag("--auto") => {
             let candidates = ledger.auto_refresh_candidates(&root, media.as_ref());
+            // A watched link that is MISSING or DETACHED is asking for a person, and the
+            // sweep cannot answer it. Saying only "nothing has moved on" while one of the
+            // watched renders was gone reads as "everything is fine", so those rows are
+            // named — before the empty-candidate answer, because that answer would
+            // otherwise be the last word.
+            let attention: Vec<Value> = ledger
+                .watched_links_needing_attention(&root, media.as_ref())
+                .iter()
+                .map(|status| {
+                    json!({
+                        "id": status.id,
+                        "state": status.state.wire_name(),
+                        "detail": status.state.refresh_refusal(&status.detail),
+                    })
+                })
+                .collect();
             if candidates.is_empty() {
+                let message = if attention.is_empty() {
+                    "No watched render has moved on, so there is nothing to refresh.".to_owned()
+                } else {
+                    format!(
+                        "No watched render has moved on, but {} watched render(s) need you \
+                         rather than another attempt: {}",
+                        attention.len(),
+                        ledger
+                            .watched_links_needing_attention(&root, media.as_ref())
+                            .iter()
+                            .map(|status| format!(
+                                "{} is {} ({})",
+                                status.id,
+                                status.state.wire_name(),
+                                status.state.refresh_refusal(&status.detail)
+                            ))
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    )
+                };
                 return Ok(if json {
                     json_string(json!({
                         "refreshed": Vec::<Value>::new(),
                         "skipped": Vec::<Value>::new(),
-                        "message": "No watched render has moved on, so there is nothing to refresh.",
+                        "needs_attention": attention,
+                        "message": message,
                     }))
                 } else {
-                    "No watched render has moved on, so there is nothing to refresh.".to_owned()
+                    message
                 });
             }
+            attention_rows = attention;
             candidates
         }
         // EVERY link, not only the stale ones. A sweep that collected the stale links
@@ -3041,21 +3080,46 @@ fn run_composition_refresh(args: &[OsString], json: bool) -> Result<String, CliE
         let mut answer = json!({
             "refreshed": refreshed,
             "skipped": skipped,
+            "needs_attention": attention_rows,
             "composition_count": ledger.links.len(),
         });
         // Said in the same shape whether the sweep had no links to consider or links
         // that needed no render, because from the caller's side those are one answer:
         // nothing was rendered, and here is why.
         if refreshed.is_empty() {
-            answer["message"] = json!("No render has moved on, so there is nothing to refresh.");
+            answer["message"] = if attention_rows.is_empty() {
+                json!("No render has moved on, so there is nothing to refresh.")
+            } else {
+                json!(format!(
+                    "No render has moved on, but {} watched render(s) need you rather than \
+                     another attempt.",
+                    attention_rows.len()
+                ))
+            };
         }
         return Ok(json_string(answer));
     }
     if refreshed.is_empty() {
-        return Ok(format!(
+        let mut answer = format!(
             "Nothing to refresh ({} render(s) already current).",
             skipped.len()
-        ));
+        );
+        if !attention_rows.is_empty() {
+            answer.push_str(&format!(
+                "\n{} watched render(s) need you rather than another attempt: {}.",
+                attention_rows.len(),
+                attention_rows
+                    .iter()
+                    .map(|row| format!(
+                        "{} is {}",
+                        row["id"].as_str().unwrap_or(""),
+                        row["state"].as_str().unwrap_or("")
+                    ))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ));
+        }
+        return Ok(answer);
     }
     let lines: Vec<String> = refreshed
         .iter()
