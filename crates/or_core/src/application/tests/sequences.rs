@@ -437,6 +437,58 @@ fn a_sequence_cannot_be_told_to_set_an_output_stage() {
     );
 }
 
+/// A sequence can resize and re-rate itself, because the nested programme reads both.
+///
+/// `resolve_sequence_program` builds a nested programme from `view.sequence_frame_rate` and
+/// `view.sequence_canvas`, so a sequence's rate decides how long a frame is and its canvas
+/// decides how big the picture is. Without the verbs a sequence could only ever have the rate
+/// and size it was CREATED with — an empty half of a feature the renderer already honours.
+///
+/// The rule that admits these three (rate, canvas, shutter) and refuses the other two (master,
+/// buses) is not "sequences are second-class": it is that a value a sequence holds must be a
+/// value the renderer applies.
+#[test]
+fn a_sequence_can_resize_and_re_rate_itself() {
+    let mut session = session_with_state("sequence-canvas", 0);
+    create_sequence(&mut session, SEQUENCE_A, "Shot").expect("the sequence is created");
+
+    run_in_sequence(
+        &mut session,
+        SEQUENCE_A,
+        json!({
+            "command_id": "timeline.sequence.set_frame_rate",
+            "arguments": { "sequence_frame_rate": { "numerator": 25, "denominator": 1 } },
+        }),
+    )
+    .expect("a sequence may re-rate itself");
+    run_in_sequence(
+        &mut session,
+        SEQUENCE_A,
+        json!({
+            "command_id": "timeline.sequence.set_canvas",
+            "arguments": { "sequence_canvas": { "width": 1280, "height": 720 } },
+        }),
+    )
+    .expect("a sequence may resize itself");
+
+    let held = session
+        .project()
+        .sequence(SequenceId::from_str(SEQUENCE_A).expect("an id"))
+        .expect("the sequence is held");
+    assert_eq!(
+        held.timeline().sequence_frame_rate(),
+        Some(RationalRate::new(25, 1).expect("25 fps")),
+        "the rate the nested programme will read"
+    );
+    assert_eq!(
+        held.timeline()
+            .sequence_canvas()
+            .map(|canvas| (canvas.width(), canvas.height())),
+        Some((1280, 720)),
+        "the size the nested programme will compose at"
+    );
+}
+
 /// A sequence's own shutter survives an edit inside it and is written to the file.
 ///
 /// The renderer integrates the window a NESTED programme states, so this value is honoured —

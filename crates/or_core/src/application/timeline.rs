@@ -15,7 +15,7 @@ use super::*;
 /// of its own). The list is deliberately the timeline's own verbs rather than a new
 /// set, so a verb added for the root is one line away from working inside a sequence
 /// and its rules are never duplicated.
-const SEQUENCE_EDIT_COMMANDS: [&str; 25] = [
+const SEQUENCE_EDIT_COMMANDS: [&str; 27] = [
     TIMELINE_TRACK_ADD_ID,
     TIMELINE_TRACK_REMOVE_ID,
     TIMELINE_TRACK_SET_STATE_ID,
@@ -45,6 +45,12 @@ const SEQUENCE_EDIT_COMMANDS: [&str; 25] = [
     // with motion blur. Leaving the verb out made that value settable only on the ROOT, which
     // is the empty half of a feature the renderer already honours.
     TIMELINE_SEQUENCE_SET_SHUTTER_ID,
+    // And its frame rate and canvas are read by the SAME nested programme — they decide how
+    // long a frame is and how big the picture is, so a sequence could otherwise only ever have
+    // the rate and size it was created with. Every one of the three is a value the renderer
+    // applies; a value it does NOT apply (a sequence's own master or buses) is refused instead.
+    TIMELINE_SEQUENCE_SET_FRAME_RATE_ID,
+    TIMELINE_SEQUENCE_SET_CANVAS_ID,
 ];
 
 /// Whether any clip on `track` is a compound clip naming `sequence_id`.
