@@ -2975,6 +2975,13 @@ pub enum OperationErrorCode {
     TimelineClipIdAlreadyExists,
     TimelineClipNotFound,
     TimelineMediaIncompatible,
+    /// A link would hold fewer than two clips.
+    ///
+    /// A link is a promise between clips — they move and trim together — so a group of one
+    /// promises nothing, and `ProjectTimeline::validate` refuses it when the file is read. The
+    /// command refuses it where the mistake is, rather than writing a project the next save
+    /// cannot load.
+    TimelineLinkNeedsAnotherClip,
     /// A clip's kind has no track kind it may sit on.
     ///
     /// Four pairs are legal — media on video or audio, text on text, caption on caption,
@@ -3120,6 +3127,9 @@ impl fmt::Display for OperationError {
             }
             OperationErrorCode::TimelineClipKindIncompatible => {
                 "that kind of clip cannot sit on that kind of track"
+            }
+            OperationErrorCode::TimelineLinkNeedsAnotherClip => {
+                "a link holds at least two clips, so one clip has nothing to be linked to"
             }
             OperationErrorCode::TimelineOverlap => {
                 "timeline clip overlaps another clip on the same track"

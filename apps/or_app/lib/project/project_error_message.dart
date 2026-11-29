@@ -70,6 +70,7 @@ String projectErrorMessage(
   'TIMELINE_OVERLAP' => 'That clip overlaps another clip on the same track. Move it, or trim the clip it runs into.',
   'TIMELINE_MEDIA_INCOMPATIBLE' => 'That media has no stream this track can show. Put it on a track of its own kind.',
   'TIMELINE_CLIP_KIND_INCOMPATIBLE' => 'That clip cannot sit on that track. A title goes on a text track, a caption on a caption track, and a sequence clip on a video track.',
+  'TIMELINE_LINK_NEEDS_ANOTHER_CLIP' => 'A link needs two clips or more. Select a second clip and link them together.',
   'TIMELINE_CLIP_NOT_FOUND' => 'That clip is no longer on the timeline. Refresh the project to see the current cut.',
   'TIMELINE_TRACK_NOT_FOUND' => 'That track is no longer in this project. Refresh the project to see its tracks.',
   'TIMELINE_TRACK_NOT_EMPTY' => 'That track still holds clips. Remove or move them before removing the track.',

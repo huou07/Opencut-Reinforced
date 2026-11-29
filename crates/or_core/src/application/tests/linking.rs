@@ -60,6 +60,70 @@ fn link_group(session: &ProjectSession, clip_id: &str) -> Option<LinkId> {
         .and_then(|clip| clip.link())
 }
 
+/// A link needs TWO clips, and the command says so instead of writing a broken project.
+///
+/// `ProjectTimeline::validate` refuses a group of one — a hand-edited file or a half-finished
+/// delete would leave one — so a command that linked a single clip produced a project its own
+/// writer would not accept. The failure surfaced on the NEXT save, far from the edit: found by
+/// running `timeline link --clip <one id>`, which answered
+/// `STORAGE_FAILURE: project document is invalid: project schema version 17 data is invalid`
+/// on the command AFTER it.
+///
+/// The check counts over the WHOLE timeline, not over the named clips, because joining a group
+/// that already has two members by naming only the third is legal — and the lane proves that
+/// too, since a first version of this rule would have refused it.
+#[test]
+fn a_link_of_one_clip_is_refused_where_it_is_asked_for() {
+    let (mut session, video, _audio) = paired_session("link-of-one");
+    let before = session.project().clone();
+
+    let refused = execute(
+        &mut session,
+        "timeline.clips.link",
+        json!({ "clip_ids": [CLIP_A] }),
+    )
+    .unwrap_err();
+    assert_eq!(
+        refused.code,
+        OperationErrorCode::TimelineLinkNeedsAnotherClip,
+        "one clip has nothing to be linked to"
+    );
+    assert_eq!(
+        session.project(),
+        &before,
+        "a refused link leaves the project untouched, which is the whole point of refusing it \
+         here rather than at the writer"
+    );
+
+    // Two clips is legal, and so is joining that group by naming only a third: the group it
+    // joins already has its second member, so counting only the NAMED clips would refuse work
+    // a person asked for.
+    execute(
+        &mut session,
+        "timeline.clips.link",
+        json!({ "clip_ids": [CLIP_A, CLIP_B] }),
+    )
+    .unwrap();
+    let link = link_group(&session, CLIP_A).expect("the pair shares a group");
+    insert_clip(
+        &mut session,
+        CLIP_C,
+        &video,
+        MEDIA_A,
+        (8, 1),
+        (0, 1),
+        (1, 1),
+    )
+    .unwrap();
+    execute(
+        &mut session,
+        "timeline.clips.link",
+        json!({ "clip_ids": [CLIP_C], "link": link }),
+    )
+    .expect("joining an existing group with one named clip is legal");
+    assert_eq!(link_group(&session, CLIP_C), Some(link));
+}
+
 #[test]
 fn a_link_moves_the_picture_and_its_sound_together() {
     let (mut session, video, audio) = paired_session("link-move");

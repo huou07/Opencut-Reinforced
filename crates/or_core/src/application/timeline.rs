@@ -1754,6 +1754,39 @@ impl ProjectSession {
                 OperationErrorCode::TimelineClipNotFound,
             ));
         }
+        // A link needs at least TWO clips, and this check is where that is decided rather than
+        // at the encoder. `ProjectTimeline::validate` refuses a group of one ("a link on its
+        // own ... is the state a hand-edited file or a half-finished delete leaves behind"),
+        // so a command that linked ONE clip mutated the project into a state its own writer
+        // would not accept — and the failure surfaced on the NEXT command that saved, far from
+        // the edit that caused it. Found by running `timeline link --clip <one id>`.
+        //
+        // Counted over the WHOLE timeline, not over the named clips: joining an existing group
+        // with one more clip is legal even when only that clip is named, because the group it
+        // joins already has its second member.
+        if let Some(link) = link {
+            let members = self
+                .project
+                .timeline()
+                .tracks()
+                .iter()
+                .flat_map(|track| track.clips())
+                .filter(|clip| {
+                    // What the clip will carry once this command has run: the new link for
+                    // the clips it joins, and nothing for the clips it vacates.
+                    if joins(&TimelineClipState::from(*clip)) {
+                        arguments.clip_ids.contains(&clip.id())
+                    } else {
+                        clip.link() == Some(link)
+                    }
+                })
+                .count();
+            if members < 2 {
+                return Err(OperationError::new(
+                    OperationErrorCode::TimelineLinkNeedsAnotherClip,
+                ));
+            }
+        }
         // Unlinking a clip nobody linked is a no-op, not an error: the caller
         // asked for a state the project is already in.
         if arguments.unlink && members == 0 {
