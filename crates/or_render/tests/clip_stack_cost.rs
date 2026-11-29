@@ -107,13 +107,11 @@ fn a_clip_stack_on_the_device_is_measured_against_the_host() {
             .expect("settings");
         let mut samples = Vec::with_capacity(RUNS);
         for _ in 0..WARMUP {
-            let _ =
-                device.composite_layers(size, &[or_render::CompositorLayer::Rgba(layer.clone())]);
+            let _ = device.composite_layers(size, &[or_render::CompositorLayer::Rgba(layer)]);
         }
         for _ in 0..RUNS {
             let started = Instant::now();
-            let _ =
-                device.composite_layers(size, &[or_render::CompositorLayer::Rgba(layer.clone())]);
+            let _ = device.composite_layers(size, &[or_render::CompositorLayer::Rgba(layer)]);
             samples.push(started.elapsed().as_secs_f64() * 1_000.0);
         }
         median(samples)

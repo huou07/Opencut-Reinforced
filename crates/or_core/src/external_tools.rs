@@ -1249,7 +1249,6 @@ mod tests {
         assert_eq!(status.state, ToolState::Unsupported);
     }
 
-    #[test]
     /// The HTML adapter is a SIDECAR, and the lane says so in the catalog's own terms.
     ///
     /// It is the adapter the code-to-video row names, and the reason it is a companion
@@ -1305,6 +1304,7 @@ mod tests {
         assert!(!descriptor.outputs.contains(&OutputKind::ProjectManifest));
     }
 
+    #[test]
     fn structured_outputs_are_editable_and_video_is_not() {
         assert!(OutputKind::Svg.is_structured());
         assert!(OutputKind::Gltf.is_structured());

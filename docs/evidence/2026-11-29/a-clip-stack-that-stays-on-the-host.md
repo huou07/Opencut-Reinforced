@@ -23,25 +23,42 @@ picture with structure in both axes (flat rows cannot see a parity inversion, fl
 cannot see a displacement):
 
 ```
-OR_CLIP_STACK host=10.330ms device=28.433ms roundtrip_floor=14.083ms delta=-18.103ms
+OR_CLIP_STACK host=9.887ms  device=21.529ms roundtrip_floor=6.319ms  delta=-11.642ms
+OR_CLIP_STACK host=10.509ms device=27.126ms roundtrip_floor=8.982ms  delta=-16.617ms
+OR_CLIP_STACK host=8.462ms  device=29.003ms roundtrip_floor=7.576ms  delta=-20.540ms
+OR_CLIP_STACK host=7.063ms  device=25.960ms roundtrip_floor=7.588ms  delta=-18.897ms
 ```
 
-**The device loses by 18.1 ms.** One blur on a decoded frame:
+Four runs, because ONE run of a lane like this is a rumour: the host pass ranges
+**7.06–10.51 ms**, the device round trip **21.53–29.00 ms**, and the delta is
+**−11.6 to −20.5 ms** on every run. The floor is the noisiest column (6.32–8.98 ms on
+these runs, 14.08 ms on the first one taken alone), which is why the claim below is
+stated as a range and not as a single figure.
 
-| | ms |
+**The device loses on every run, by 11.6 to 20.5 ms.** One blur on a decoded frame:
+
+| | ms, over four runs |
 |---|---|
-| the host pass, `process_visual_rgba` | 10.33 |
-| the device path, upload → blur → readback | 28.43 |
-| the floor: one upload plus one readback, no effect at all | **14.08** |
+| the host pass, `process_visual_rgba` | 7.06 – 10.51 |
+| the device path, upload → blur → readback | 21.53 – 29.00 |
+| the floor: one upload plus one readback, no effect at all | 6.32 – 14.08 |
 
-The floor is the whole answer. **An upload and a readback alone cost 14.08 ms, which is
-already more than the entire host pass.** No arrangement of effects on decoded pixels can
-pay for the trip, because the trip is the expensive part and it is paid before any effect
-is drawn.
+The floor is the whole answer. **An upload and a readback alone costs as much as the
+entire host pass and, on the runs that measured it high, more than it** — so no
+arrangement of effects on decoded pixels can pay for the trip, because the trip is the
+expensive part and it is paid before any effect is drawn. The device's OWN blur adds
+roughly 17–21 ms on top of that floor, which is the part the bottom-left of the range
+does not explain.
 
 The fixture is deliberately the device's BEST case — a single gaussian blur, the effect
 with the largest device win (2.42× at a boundary). A stack with a glow, a grain or a VHS
 pass would widen the host's number and change nothing about the floor.
+
+The first figure this page carried was a single run (`10.330 / 28.433 / 14.083`), and
+re-running it to check a compiler warning produced `9.887 / 21.529 / 6.319`. That is not a
+contradiction but it IS the reason the table is now a range: a measurement lane whose
+answer moves by 30 % between runs is evidence for a DIRECTION and not for a decimal, and
+publishing the first run alone would have implied a precision this lane does not have.
 
 ## What was done with the answer
 
