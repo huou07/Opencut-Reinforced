@@ -2405,6 +2405,85 @@ mod sequence_edit_verb_tests {
         )
     }
 
+    /// A clip of one shot cannot be edited through another shot's scope.
+    ///
+    /// Every scoped verb names a sequence AND a clip, and nothing in the signature ties the
+    /// two together — which is exactly the shape a caller can get wrong. The engine resolves
+    /// the clip inside the timeline the scope selects, so a clip from another sequence is not
+    /// there, and the edit is refused as `TIMELINE_CLIP_NOT_FOUND`. That refusal is the whole
+    /// guarantee: without it, "scope" would mean "whichever timeline has a clip with this id".
+    #[test]
+    fn a_clip_from_another_sequence_cannot_be_edited_through_this_ones_scope() {
+        use crate::api::project::tests::{TestHostDirectory, handle_without_artifact_service};
+        use crate::api::views::TimelineTrackKindView;
+
+        let directory = TestHostDirectory::new();
+        let handle: ProjectHostHandle = handle_without_artifact_service(&directory);
+        handle.create_timeline_sequence("First".to_owned(), 24, 1, 1920, 1080);
+        handle.create_timeline_sequence("Second".to_owned(), 24, 1, 1920, 1080);
+        let listed = handle.project_sequences().expect("the list");
+        let first = listed.items[0].id.clone();
+        let second = listed.items[1].id.clone();
+
+        // A title inside the FIRST shot.
+        let (project, instance, revision) = identity(&handle);
+        handle.add_sequence_track(
+            project,
+            instance,
+            revision,
+            first.clone(),
+            TimelineTrackKindView::Text,
+        );
+        let read = handle.sequence_timeline(first.clone()).expect("the read");
+        let track_id = read.tracks[0].track_id.clone();
+        let (project, instance, revision) = identity(&handle);
+        handle.insert_sequence_text_clip(
+            project,
+            instance,
+            revision,
+            first.clone(),
+            track_id,
+            0,
+            1,
+            4,
+            1,
+            "Only here".to_owned(),
+        );
+        let with_clip = handle.sequence_timeline(first.clone()).expect("the read");
+        let clip_id = with_clip.tracks[0].clips[0].clip_id.clone();
+
+        // The same clip id, aimed at the SECOND shot: the clip is not in that timeline, so
+        // the edit must be refused rather than applied to whichever timeline holds it.
+        let (project, instance, revision) = identity(&handle);
+        let refused = handle.split_sequence_clip(
+            project,
+            instance,
+            revision,
+            second.clone(),
+            clip_id.clone(),
+            2,
+            1,
+        );
+        assert!(
+            !refused.succeeded,
+            "a clip of another sequence must not be editable through this one"
+        );
+        assert_eq!(
+            refused.error_code, "TIMELINE_CLIP_NOT_FOUND",
+            "and the refusal says the clip is not there: {:?}",
+            refused.message
+        );
+
+        // The FISRT shot is untouched: one clip, still four seconds.
+        let after = handle.sequence_timeline(first).expect("the read");
+        assert_eq!(
+            after.tracks[0].clips.len(),
+            1,
+            "the shot the clip belongs to is unchanged"
+        );
+        assert_eq!(after.tracks[0].clips[0].timeline_duration.numerator, 4);
+    }
+
     /// A stale revision is refused, and the refusal names the conflict.
     ///
     /// The defect this lane exists for: `run_sequence_command` read the revision from the
