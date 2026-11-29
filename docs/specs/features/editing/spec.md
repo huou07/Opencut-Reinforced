@@ -134,7 +134,12 @@ one validated command path with exact, comparable values.
   text track, then a title"). It MUST be ABSENT rather than disabled when there is nowhere
   to put content, and a title appended to a sequence that already holds clips MUST start
   after the last of them, because starting at zero lands on top of what is there and is
-  refused as an overlap. The words a title carries MUST be asked for rather than invented: a placeholder title is a clip nobody wrote, and the panel that would fix it is the timeline this surface has not swapped to. Backing out of the question MUST answer NOTHING, distinct from a blank answer, so a caller cannot mistake a cancel for a title of spaces.
+  refused as an overlap.
+
+  The words a title carries MUST be asked for rather than invented: a placeholder title is
+  a clip nobody wrote, and the panel that would fix it is the timeline this surface has not
+  swapped to. Backing out of the question MUST answer NOTHING, distinct from a blank
+  answer, so a caller cannot mistake a cancel for a title of spaces.
 
 - **R16** A compound clip MUST name its sequence, not embed it. A sequence is held
   once, at document level, and is drawn by any number of compound clips. The reason
