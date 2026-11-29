@@ -71,6 +71,27 @@ is a record describing a file that is gone. `file_digest` is compared before any
 | a file with no record is never reused | `...::a_file_with_no_record_beside_it_is_never_reused` |
 | a second export of an unchanged project encodes nothing | `preview::desktop::delivery_reuse_export_tests::a_second_export_of_an_unchanged_project_encodes_nothing` |
 
+## Measured
+
+`a_second_export_of_an_unchanged_project_encodes_nothing` on the Debian host, a blank
+320x180 10-frame MP4 through the real H.264 encoder:
+
+```
+OR_DELIVERY_REUSE first=0.135s second=0.022s bytes=2346
+```
+
+**6.1x on the second export of an unchanged project**, and the file is byte-identical
+(2346 bytes both times). The remaining 0.022 s is not encoding: it is opening the FFmpeg
+output context, which is what tells the decision which encoder this machine would settle
+on, plus one SHA-256 over the delivered bytes.
+
+That residual is the price of the check sitting where it does, and it is deliberate. The
+cheaper alternative — deciding before the writer opens — needs the encoder selection
+available as a pure function, which would be a second copy of the logic that picks between
+hardware and software paths. Two copies of that decision is how a record comes to describe
+a file this render would not produce, which is the failure this whole mechanism exists to
+prevent. 22 ms against a full encode is the right side of that trade.
+
 ## Proven red
 
 - The encoder comparison deleted: `every_difference_names_the_part_that_moved` and
@@ -79,6 +100,9 @@ is a record describing a file that is gone. `file_digest` is compared before any
 - The byte digest trusted without comparing it: `a_delivery_whose_bytes_changed_under_its_record_is_not_reused`
   failed — which is the mutant that matters, because it is the shape a "the record says so"
   shortcut takes.
+- The record never written: `a_second_export_of_an_unchanged_project_encodes_nothing` failed
+  with `the delivery left no record of itself`, against a real encode. Without that mutant
+  the end-to-end lane would have proved only that two exports succeed.
 
 ## What this does NOT claim
 

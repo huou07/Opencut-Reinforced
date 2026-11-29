@@ -12879,7 +12879,9 @@ mod desktop {
                 result.expect("the export succeeded");
             };
 
+            let first_started = Instant::now();
             render_once(Some(snapshot.clone()));
+            let first_elapsed = first_started.elapsed();
             let bytes = std::fs::metadata(&destination).expect("the delivery").len();
             assert!(bytes > 0, "the first export wrote nothing");
             let record_path = or_core::delivery_sidecar_path(&destination);
@@ -12889,8 +12891,15 @@ mod desktop {
             );
 
             let before = REUSED_DELIVERIES.load(Ordering::SeqCst);
+            let second_started = Instant::now();
             render_once(Some(snapshot));
+            let second_elapsed = second_started.elapsed();
             let after = REUSED_DELIVERIES.load(Ordering::SeqCst);
+            println!(
+                "OR_DELIVERY_REUSE first={:.3}s second={:.3}s bytes={bytes}",
+                first_elapsed.as_secs_f64(),
+                second_elapsed.as_secs_f64()
+            );
             assert_eq!(
                 after,
                 before + 1,
