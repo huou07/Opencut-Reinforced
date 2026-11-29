@@ -19,6 +19,7 @@ import 'editor_timeline_dialogs.dart';
 import 'editor_guided_bar.dart';
 import 'editor_timeline_panel.dart';
 import 'composition_panel.dart';
+import 'sequence_name_dialog.dart';
 import 'meter_panel.dart';
 import 'scopes_panel.dart';
 import 'editor_tool_actions.dart';
@@ -117,6 +118,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onInsertTimelineTextClip,
     this.onInsertTimelineCompoundClip,
     this.onListProjectSequences,
+    this.onCreateProjectSequence,
     this.onUpdateTimelineTextClip,
     this.onMoveTimelineClip,
     this.onMoveTimelineClips,
@@ -313,6 +315,14 @@ class EditorShellPreviewScreen extends StatefulWidget {
   onInsertTimelineCompoundClip;
   final Future<List<ProjectSequenceSummary>?> Function()?
   onListProjectSequences;
+
+  /// Makes a sequence, and answers the list it now belongs to.
+  ///
+  /// Carried as a callback rather than reached through the gateway here because the
+  /// shell owns the session and the project's revision: a screen that dispatched a
+  /// command itself would be a second place that knows how a project edit is run.
+  final Future<List<ProjectSequenceSummary>?> Function(String name)?
+  onCreateProjectSequence;
   final Future<void> Function(
     ProjectReadModel,
     ProjectTimelineTrack,
@@ -2309,6 +2319,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     final project = widget.project;
     final onInsert = widget.onInsertTimelineCompoundClip;
     final listSequences = widget.onListProjectSequences;
+    final onCreateSequence = widget.onCreateProjectSequence;
     if (!widget.isProjectWorkspace ||
         project == null ||
         onInsert == null ||
@@ -2316,13 +2327,33 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
         widget.busy) {
       return;
     }
-    final sequences = await listSequences();
+    final read = await listSequences();
     if (!mounted) return;
-    if (sequences == null || sequences.isEmpty) {
+    if (read == null) {
       _showTimelineEditError(
-        'This project has no sequences yet. Create one before placing a sequence clip.',
+        'The project could not be read, so its sequences are unknown.',
       );
       return;
+    }
+    var sequences = read;
+    // An empty project is not a dead end: the picker offers to MAKE one, because
+    // telling somebody to go elsewhere and create it is an instruction about the code
+    // rather than about their edit. The name is asked for here because a sequence's
+    // name is the only thing that tells two of them apart in the list.
+    if (sequences.isEmpty) {
+      final name = await _askForSequenceName();
+      if (name == null || !mounted) return;
+      final made = await onCreateSequence?.call(name);
+      if (made == null) {
+        if (mounted) {
+          _showTimelineEditError(
+            'That sequence could not be made. The name may be in use, or the project may have reached its sequence limit.',
+          );
+        }
+        return;
+      }
+      sequences = made;
+      if (sequences.isEmpty) return;
     }
     final track = () {
       for (final candidate
@@ -2338,6 +2369,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       _showTimelineEditError('Add an unlocked video track first.');
       return;
     }
+    if (!mounted) return;
     final start =
         _previewState.value?.position ?? ProjectRationalTime(BigInt.zero, 1);
     final chosen = await showDialog<ProjectSequenceSummary>(
@@ -2365,6 +2397,13 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       );
     }
   }
+
+  /// Asks for the name a new sequence will carry.
+  ///
+  /// Null when the person backed out: a sequence with no name cannot be told from
+  /// another in a list, so the dialog refuses an empty one rather than the engine.
+  Future<String?> _askForSequenceName() =>
+      showDialog<String>(context: context, builder: (_) => const SequenceNameDialog());
 
   Future<void> _showAddTimelineTextClip(
     ProjectTimelineClipContentKind contentKind, {

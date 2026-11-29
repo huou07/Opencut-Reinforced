@@ -140,6 +140,20 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String id,
   });
 
+  /// Makes a sequence, and answers the row it made.
+  ///
+  /// A CREATION verb rather than a field on a clip: a sequence carries a timeline of
+  /// its own, and a timeline is filled clip by clip through the timeline's own
+  /// commands. The name is the person's; the id is generated here so the caller
+  /// cannot collide with one another window just made.
+  Future<ProjectActionResult> createTimelineSequence({
+    required String name,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+    required int canvasWidth,
+    required int canvasHeight,
+  });
+
   Future<ProjectActionResult> deleteTimelineClip({
     required String projectId,
     required String projectInstanceId,
@@ -582,6 +596,14 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
 
   /// Removes a shader from the project's library.
   Future<ProjectActionResult> removeShader({required String shaderId});
+
+  /// Removes a sequence the project holds.
+  ///
+  /// The engine refuses while a compound clip still draws it, because a project that
+  /// lost a sequence a clip names could not be saved.
+  Future<ProjectActionResult> removeTimelineSequence({
+    required String sequenceId,
+  });
 
   Future<ProjectActionResult> removeTimelineTrack({
     required String projectId,

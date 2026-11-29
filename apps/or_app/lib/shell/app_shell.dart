@@ -1818,6 +1818,7 @@ class _AppShellState extends State<AppShell> {
               onInsertTimelineTextClip: _insertTimelineTextClip,
               onInsertTimelineCompoundClip: _insertTimelineCompoundClip,
               onListProjectSequences: _listProjectSequences,
+              onCreateProjectSequence: _createProjectSequence,
               onUpdateTimelineTextClip: _updateTimelineTextClip,
               onUpdateTimelineClipVisualSettings:
                   _updateTimelineClipVisualSettings,
@@ -6321,6 +6322,36 @@ class _AppShellState extends State<AppShell> {
         timelineDuration: timelineDuration,
       ),
     );
+  }
+
+  /// Makes a sequence, then answers the list it now belongs to.
+  ///
+  /// The list is re-read rather than appended to locally: the engine trims the name and
+  /// chooses the id, and a row the app invented would disagree with the one the project
+  /// holds.
+  Future<List<ProjectSequenceSummary>?> _createProjectSequence(
+    String name,
+  ) async {
+    final current = _activeProject;
+    if (current == null) return null;
+    final result = await _runProjectActionAtSnapshot(
+      current,
+      (session, snapshot) => widget.projectGateway.createTimelineSequence(
+        session,
+        snapshot,
+        name: name,
+        // The sequence's own rate and shape, stated rather than inherited from the
+        // project: a sequence may nest inside another whose rate differs, and a
+        // canvas copied from the root would make every inner timeline the root's
+        // shape. 24 fps at 1920x1080 is the same default the CLI uses.
+        frameRateNumerator: 24,
+        frameRateDenominator: 1,
+        canvasWidth: 1920,
+        canvasHeight: 1080,
+      ),
+    );
+    if (result == null) return null;
+    return _listProjectSequences();
   }
 
   /// Every sequence the project holds, for the picker.

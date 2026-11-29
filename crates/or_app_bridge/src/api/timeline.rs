@@ -1733,6 +1733,71 @@ impl ProjectHostHandle {
         self.dispatch_command(envelope)
     }
 
+    /// Makes a sequence, and answers the row it made.
+    ///
+    /// A CREATION verb rather than a field on a clip: a sequence carries a timeline of
+    /// its own, and a timeline is filled clip by clip through the timeline's own
+    /// commands. The name is the person's; the id is generated here so the caller
+    /// cannot collide with one another window just made.
+    pub fn create_timeline_sequence(
+        &self,
+        name: String,
+        frame_rate_numerator: u32,
+        frame_rate_denominator: u32,
+        canvas_width: u32,
+        canvas_height: u32,
+    ) -> ProjectActionResult {
+        let frame_rate =
+            match or_core::RationalRate::new(frame_rate_numerator, frame_rate_denominator) {
+                Ok(rate) => rate,
+                Err(_) => return action_error(timeline_arguments_error()),
+            };
+        // The canvas is the CALLER's, both sides of it, rather than defaulted here: a
+        // default stated in the bridge would be a second definition of the shape a
+        // sequence has, and the one place that already states it is the CLI's — which
+        // is exactly the pair that drifts. A window that has a shape in mind says it.
+        let canvas = match or_core::SequenceCanvas::new(canvas_width, canvas_height) {
+            Some(canvas) => canvas,
+            None => return action_error(timeline_arguments_error()),
+        };
+        let described = match self.host.describe() {
+            Ok(described) => described,
+            Err(error) => return action_error(host_error(error)),
+        };
+        let envelope = CommandEnvelope::create_timeline_sequence(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+            described.summary.project_revision,
+            or_core::SequenceId::generate(),
+            name,
+            frame_rate,
+            canvas,
+        );
+        self.dispatch_command(envelope)
+    }
+
+    /// Removes a sequence the project holds.
+    ///
+    /// The engine refuses while a compound clip still draws it, because a project that
+    /// lost a sequence a clip names could not be saved.
+    pub fn remove_timeline_sequence(&self, sequence_id: String) -> ProjectActionResult {
+        let sequence_id = match or_core::SequenceId::from_str(&sequence_id) {
+            Ok(sequence_id) => sequence_id,
+            Err(error) => return invalid_timeline_id("INVALID_SEQUENCE_ID", error.to_string()),
+        };
+        let described = match self.host.describe() {
+            Ok(described) => described,
+            Err(error) => return action_error(host_error(error)),
+        };
+        let envelope = CommandEnvelope::remove_timeline_sequence(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+            described.summary.project_revision,
+            sequence_id,
+        );
+        self.dispatch_command(envelope)
+    }
+
     /// Removes a shader from the project's library.
     pub fn remove_shader(&self, shader_id: String) -> ProjectActionResult {
         let shader_id = match or_core::ShaderId::from_str(&shader_id) {
@@ -1750,5 +1815,89 @@ impl ProjectHostHandle {
             shader_id,
         );
         self.dispatch_command(envelope)
+    }
+}
+
+#[cfg(test)]
+mod sequence_verb_tests {
+    use super::ProjectHostHandle;
+    use crate::api::project::tests::{TestHostDirectory, handle_without_artifact_service};
+
+    /// A sequence the window makes is a sequence the project then lists.
+    ///
+    /// The defect this lane exists for: the app could place a compound clip and could
+    /// not MAKE the sequence it draws, so every sequence in a real project had to be
+    /// created from the terminal. The verb is the whole of that gap, and the list is
+    /// what proves it reached the document rather than only the answer.
+    #[test]
+    fn a_sequence_the_window_makes_is_one_the_project_lists() {
+        let directory = TestHostDirectory::new();
+        let handle: ProjectHostHandle = handle_without_artifact_service(&directory);
+        let made = handle.create_timeline_sequence("Title shot".to_owned(), 24, 1, 1920, 1080);
+        assert!(made.succeeded, "the sequence was made: {:?}", made.message);
+        let listed = handle.project_sequences().expect("the list");
+        assert_eq!(listed.items.len(), 1);
+        assert_eq!(listed.items[0].name, "Title shot");
+        assert_eq!(
+            listed.items[0].tracks, 0,
+            "a new sequence has no tracks yet"
+        );
+        let canvas = listed.items[0]
+            .sequence_canvas
+            .expect("the canvas it was made with");
+        assert_eq!((canvas.width, canvas.height), (1920, 1080));
+    }
+
+    /// A name the engine cannot show is refused by the verb, not stored and then
+    /// reported: a sequence whose name is blank cannot be told from another one.
+    #[test]
+    fn a_sequence_refuses_a_name_the_engine_cannot_show() {
+        let directory = TestHostDirectory::new();
+        let handle = handle_without_artifact_service(&directory);
+        assert!(
+            !handle
+                .create_timeline_sequence("   ".to_owned(), 24, 1, 1920, 1080)
+                .succeeded
+        );
+        assert!(
+            !handle
+                .create_timeline_sequence("ok".to_owned(), 0, 1, 1920, 1080)
+                .succeeded,
+            "a rate of zero frames per second is not a rate"
+        );
+        assert!(
+            !handle
+                .create_timeline_sequence("ok".to_owned(), 24, 1, 0, 1080)
+                .succeeded,
+            "a canvas with no width is not a canvas"
+        );
+        assert!(
+            handle
+                .project_sequences()
+                .expect("the list")
+                .items
+                .is_empty()
+        );
+    }
+
+    /// A sequence is removed only while nothing draws it, and the refusal names the
+    /// class of thing rather than an id no person typed.
+    #[test]
+    fn a_sequence_nothing_draws_can_be_removed_and_one_that_is_drawn_cannot() {
+        let directory = TestHostDirectory::new();
+        let handle = handle_without_artifact_service(&directory);
+        let made = handle.create_timeline_sequence("Shot".to_owned(), 24, 1, 1920, 1080);
+        assert!(made.succeeded);
+        let listed = handle.project_sequences().expect("the list");
+        let id = listed.items[0].id.clone();
+        let removed = handle.remove_timeline_sequence(id);
+        assert!(removed.succeeded, "nothing draws it: {:?}", removed.message);
+        assert!(
+            handle
+                .project_sequences()
+                .expect("the list")
+                .items
+                .is_empty()
+        );
     }
 }

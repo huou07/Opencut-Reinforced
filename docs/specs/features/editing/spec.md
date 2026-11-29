@@ -217,6 +217,16 @@ A held sequence's timeline is edited by the SAME commands that edit the root tim
 - The edited registry is validated BEFORE it is installed. Every held sequence is walked for nesting depth and cycles from ITSELF, not only from the root, because a sequence can now be filled before anything draws it.
 - A sequence that does not exist is refused with `TIMELINE_SEQUENCE_NOT_FOUND`.
 
+### R16f — a sequence can be made where it is needed
+
+A person placing a sequence clip in a project that holds no sequence is offered the making of one, rather than being told to go elsewhere and create it.
+
+- The window's creation verb takes a name and the sequence's own frame rate and canvas. Both sides of the canvas are the caller's: a bridge default would be a second definition of the shape a sequence has, and the CLI already states one.
+- A blank or whitespace-only name is refused at the control as well as by the engine, so the refusal is visible before a round trip rather than only after one.
+- After the creation the list is RE-READ rather than appended to locally, because the engine trims the name and chooses the id: a row the window invented would disagree with the one the project holds.
+- Removing a sequence from the window obeys the same rule the verb does: a sequence a compound clip still draws is refused, and the refusal reaches the person as a sentence.
+- A project whose list cannot be read at all is said to be unknown, which is a different answer from "this project has no sequences".
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -236,6 +246,7 @@ A held sequence's timeline is edited by the SAME commands that edit the root tim
 | R16a, AC10a | `crates/or_core/src/application/tests/sequences.rs` (six lanes: name/rate/canvas, a name it cannot show, one undo step each, a sequence a clip draws, a missing sequence, an audio track); `crates/or_cli/tests/semantic_cli.rs::timeline_sequences_are_created_listed_and_removed`; `apps/or_app/test/project_error_message_test.dart` (the three refusals read as sentences) | unit + CLI + widget |
 | R16c, AC10c | `apps/or_app/test/sequence_clip_paste_test.dart` (both lanes proven red by disabling the compound clipboard arm) | widget |
 | R16b, AC10b | `crates/or_app_bridge/src/preview.rs::a_compound_clip_draws_the_sequence_it_names` (byte identity, proven red by disabling the nested branch); `crates/or_cli/tests/semantic_cli.rs::a_compound_clip_can_be_placed_and_is_refused_when_it_names_nothing` | unit + CLI |
+| R16f | `crates/or_app_bridge/src/api/timeline.rs::sequence_verb_tests` (three lanes: a made sequence is one the project lists with the canvas it was made with, a name/rate/canvas the engine cannot show is refused and nothing is stored, a sequence nothing draws is removed — the canvas lane proven red by making the verb use a fixed 1920x1080); `apps/or_app/test/sequence_name_dialog_test.dart` (three widget lanes: a padded name is trimmed, Create is disabled until there is a name, Cancel answers nothing) | unit + widget |
 | R16e | `crates/or_core/src/application/tests/sequences.rs` (five lanes: a sequence filled from inside itself and the root left empty, one undo step per inner edit, a registry verb refused before it runs, a missing sequence, a self-containing sequence refused from inside and nothing landed — all proven red by disabling the verb allow-list, the root restore, and the per-sequence walk in turn); `crates/or_cli/tests/semantic_cli.rs::a_sequence_can_be_filled_without_leaving_the_sequence` | unit + CLI |
 | R16, AC10 | `crates/or_core/src/project_document.rs::a_compound_clip_keeps_its_sequence_across_a_save_and_a_load` (a compound clip resolves to the same inner clip id after a round trip, and an empty registry writes no key), `::a_compound_clip_naming_a_missing_sequence_is_refused`, `::a_sequence_that_contains_itself_cannot_be_written` (the encoder refuses it, and a hand-patched file is refused by the reader through the same walk) | unit |
 

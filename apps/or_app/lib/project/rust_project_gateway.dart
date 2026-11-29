@@ -1762,6 +1762,34 @@ class RustProjectGateway implements ProjectGateway {
   );
 
   @override
+  Future<ProjectActionResult> createTimelineSequence(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String name,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+    required int canvasWidth,
+    required int canvasHeight,
+  }) async => _action(
+    await _host(session).createTimelineSequence(
+      name: name,
+      frameRateNumerator: frameRateNumerator,
+      frameRateDenominator: frameRateDenominator,
+      canvasWidth: canvasWidth,
+      canvasHeight: canvasHeight,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> removeTimelineSequence(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+  }) async => _action(
+    await _host(session).removeTimelineSequence(sequenceId: sequenceId),
+  );
+
+  @override
   Future<ProjectActionResult> updateTimelineTextClip(
     ProjectSessionHandle session,
     ProjectReadModel current, {

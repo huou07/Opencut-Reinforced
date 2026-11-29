@@ -4537,6 +4537,32 @@ abstract interface class ProjectGateway {
     required ProjectRationalTime timelineStart,
     required ProjectRationalTime timelineDuration,
   });
+  /// Makes a sequence the project holds.
+  ///
+  /// A creation verb rather than a whole-registry write: a sequence carries a
+  /// timeline of its own, and a timeline is filled clip by clip. The NAME is the
+  /// person's; the id is the engine's, so a caller cannot collide with one another
+  /// window just made.
+  Future<ProjectActionResult> createTimelineSequence(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String name,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+    required int canvasWidth,
+    required int canvasHeight,
+  });
+
+  /// Removes a sequence the project holds.
+  ///
+  /// Refused while a compound clip still draws it, because a project that lost a
+  /// sequence a clip names could not be saved.
+  Future<ProjectActionResult> removeTimelineSequence(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+  });
+
   Future<ProjectActionResult> updateTimelineTextClip(
     ProjectSessionHandle session,
     ProjectReadModel current, {

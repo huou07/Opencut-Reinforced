@@ -15139,6 +15139,24 @@ final Uint8List _onePixelPng = Uint8List.fromList(<int>[
 
 class _FakeProjectGateway implements ProjectGateway {
   @override
+  Future<ProjectActionResult> createTimelineSequence(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String name,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+    required int canvasWidth,
+    required int canvasHeight,
+  }) async => const ProjectActionResult(succeeded: true);
+
+  @override
+  Future<ProjectActionResult> removeTimelineSequence(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+  }) async => const ProjectActionResult(succeeded: true);
+
+  @override
   Future<ProjectActionResult> insertTimelineCompoundClip(
     ProjectSessionHandle session,
     ProjectReadModel current, {
