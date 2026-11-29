@@ -1,7 +1,7 @@
 # Capability matrix — what OR can actually do today
 
 Last reviewed: 2026-11-29
-Revision audited: `e7fb4a18`.
+Revision audited: `e84e8ef0`.
 
 **Six rows remain PARTIAL and none remain MISSING.** Each names the piece it still
 lacks, and four of the six are the same piece seen from different rows: a neighbourhood
@@ -15,7 +15,9 @@ Rows 129 and 141 are BLOCKED at ADR 0023 on 2026-11-29 — a recorded decision, 
 Rows 128 and 81 were reclassified at `2f254f7d` and `b8a2add8`; row 130 at `ed5d3825`;
 row 37 at `ed5d3825` and again at `8204fd30`/`bcc5adc1`/`44bd220a` (a sequence can be
 made, placed, read and changed from the window); row 176 at `f8666414`/`e7fb4a18` (a
-delivery that is already made is not encoded again). The mask-placement rows were
+delivery that is already made is not encoded again) and row 142 at `892f2fec`/`7545b31d`
+(a folder is watched rather than read once, and a render can be asked to keep itself
+current). The mask-placement rows were
 reviewed again at `9d4b8524` on 2026-11-24 and row 55 (temporal accumulation) at the
 shutter increment on 2026-11-26.
 
