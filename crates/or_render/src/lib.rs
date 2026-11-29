@@ -354,6 +354,12 @@ pub struct RenderDevice {
     /// Film grain: one integer hash per cell, one fused multiply-add per channel.
     grain_bind_group_layout: wgpu::BindGroupLayout,
     grain_pipeline: wgpu::RenderPipeline,
+    /// The unsharp mask: the picture and its blur, with the gain in a uniform.
+    sharpen_pipeline: wgpu::RenderPipeline,
+    /// The host's closing `un_premultiply_banded`, which sharpen ends with.
+    unpremultiply_pipeline: wgpu::RenderPipeline,
+    /// The host's opening `premultiply_banded`, which sharpen begins with.
+    premultiply_pipeline: wgpu::RenderPipeline,
     /// Reusable NV12 conversion targets and readback buffers.
     ///
     /// An export renders hundreds of frames at one size. Creating two textures
@@ -826,10 +832,11 @@ struct FullOutput {
 }
 
 struct Blur {
-    /// `xy` is the surface size, `z` the radius in pixels, and `w` carries the leg in
-    /// its low bit and "keep it premultiplied" in the next: the clarity pass reads the
-    /// average while it is still premultiplied, because ITS band is where the division
-    /// belongs.
+    /// `xy` is the surface size, `z` the radius in pixels, and `w` is a flag word:
+    /// bit 0 is the leg, bit 1 means "leave the average premultiplied" (clarity reads it
+    /// that way, because its band is where the division belongs), and bit 2 means "the
+    /// input is ALREADY premultiplied" — which sharpen and glow both need, since their
+    /// host counterparts prepare a premultiplied copy before blurring it.
     header: vec4<f32>,
 }
 
@@ -888,6 +895,7 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let flags = u32(blur.header.w + 0.5);
     let leg = flags & 1u;
     let keep = (flags & 2u) != 0u;
+    let already = (flags & 4u) != 0u;
     let x = i32(position.x);
     let y = i32(position.y);
     if (x >= width || y >= height) {
@@ -903,7 +911,7 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     for (var step = low; step <= high; step = step + 1) {
         // A ternary reads the same on both legs without a second loop.
         let value = select(texel(x, step), texel(step, y), horizontal);
-        if (horizontal) {
+        if (horizontal && !already) {
             // Premultiply as the window is gathered, so the sum is over exactly
             // the values the host premultiplied before its running sum.
             let alpha = value.a;
@@ -1198,6 +1206,120 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
         f32(clamp_round(fma(sample, strength, f32(pixel.r)))),
         f32(clamp_round(fma(sample, strength, f32(pixel.g)))),
         f32(clamp_round(fma(sample, strength, f32(pixel.b)))),
+        f32(pixel.a),
+    ) / 255.0;
+}
+"#;
+
+/// The unsharp mask: the picture plus a gain times its difference from a blur.
+///
+/// Sharpen is the last of the blur-class effects that reads its neighbours, and it is
+/// the one with the most per-pixel work on the ends: the original is PREMULTIPLIED
+/// before either pass (the mask has to compare premultiplied values or a transparent
+/// neighbour drags it), the blur is taken of the premultiplied copy, and the result is
+/// clamped so colour never exceeds alpha.
+///
+/// `x` is the gain. The difference and the addition are BOTH fused, and that is not
+/// decoration: `a + g * (a - b)` is a multiply-add a driver may contract, and the host
+/// computes it as two roundings unless it says otherwise. Both sides name `fma` /
+/// `mul_add` so they perform the same exact operation.
+const SHARPEN_SHADER: &str = r#"
+struct FullOutput {
+    @builtin(position) position: vec4<f32>,
+}
+
+struct Sharpen {
+    /// `x` is the gain, and nothing else is used.
+    header: vec4<f32>,
+}
+
+@group(0) @binding(0) var picture: texture_2d<f32>;
+@group(0) @binding(1) var blurred: texture_2d<f32>;
+@group(0) @binding(2) var<uniform> sharpen: Sharpen;
+
+fn decode(value: vec4<f32>) -> vec4<u32> {
+    return vec4<u32>(
+        u32(floor(value.r * 255.0 + 0.5)),
+        u32(floor(value.g * 255.0 + 0.5)),
+        u32(floor(value.b * 255.0 + 0.5)),
+        u32(floor(value.a * 255.0 + 0.5)),
+    );
+}
+
+fn clamp_round(value: f32) -> u32 {
+    return u32(clamp(floor(value + 0.5), 0.0, 255.0));
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32) -> FullOutput {
+    var corners = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -3.0),
+        vec2<f32>(-1.0, 1.0),
+        vec2<f32>(3.0, 1.0),
+    );
+    var out: FullOutput;
+    out.position = vec4<f32>(corners[index], 0.0, 1.0);
+    return out;
+}
+
+@fragment
+fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let at = vec2<i32>(i32(position.x), i32(position.y));
+    let sharp = decode(textureLoad(picture, at, 0));
+    let soft = decode(textureLoad(blurred, at, 0));
+    let gain = sharpen.header.x;
+    // `sharp + gain * (sharp - soft)`: an unsharp mask ADDS its difference back to the
+    // ORIGINAL, not to the blur — adding to the blur would be a sharpened blur, which is
+    // a different picture and was 17 544 differing bytes before this line was right.
+    var out = vec4<u32>(
+        clamp_round(fma(gain, f32(sharp.r) - f32(soft.r), f32(sharp.r))),
+        clamp_round(fma(gain, f32(sharp.g) - f32(soft.g), f32(sharp.g))),
+        clamp_round(fma(gain, f32(sharp.b) - f32(soft.b), f32(sharp.b))),
+        clamp_round(fma(gain, f32(sharp.a) - f32(soft.a), f32(sharp.a))),
+    );
+    // Premultiplied colour cannot represent a channel above its alpha.
+    out = vec4<u32>(min(out.r, out.a), min(out.g, out.a), min(out.b, out.a), out.a);
+    return vec4<f32>(out) / 255.0;
+}
+
+/// `(channel * alpha + 127) / 255`, the exact integer premultiply the host uses.
+fn premultiply_one(channel: u32, alpha: u32) -> u32 {
+    return (channel * alpha + 127u) / 255u;
+}
+
+/// The host's `premultiply_banded`, one pixel at a time — sharpen's first step.
+@fragment
+fn fs_premultiply(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let at = vec2<i32>(i32(position.x), i32(position.y));
+    let pixel = decode(textureLoad(picture, at, 0));
+    return vec4<f32>(
+        f32(premultiply_one(pixel.r, pixel.a)),
+        f32(premultiply_one(pixel.g, pixel.a)),
+        f32(premultiply_one(pixel.b, pixel.a)),
+        f32(pixel.a),
+    ) / 255.0;
+}
+
+/// `(channel * 255 + alpha / 2) / alpha`, clamped — the host's inverse of premultiply.
+fn un_premultiply_one(channel: u32, alpha: u32) -> u32 {
+    if (alpha == 0u) {
+        return 0u;
+    }
+    if (alpha == 255u) {
+        return channel;
+    }
+    return min((channel * 255u + alpha / 2u) / alpha, 255u);
+}
+
+/// The host's closing `un_premultiply_banded`, one pixel at a time.
+@fragment
+fn fs_unpremultiply(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let at = vec2<i32>(i32(position.x), i32(position.y));
+    let pixel = decode(textureLoad(picture, at, 0));
+    return vec4<f32>(
+        f32(un_premultiply_one(pixel.r, pixel.a)),
+        f32(un_premultiply_one(pixel.g, pixel.a)),
+        f32(un_premultiply_one(pixel.b, pixel.a)),
         f32(pixel.a),
     ) / 255.0;
 }
@@ -1549,6 +1671,22 @@ struct BoundaryPlan {
     after: Option<Vec<EffectReference>>,
 }
 
+/// Which of sharpen's three per-pixel steps a pass draws.
+///
+/// One shader rather than three, because they share the two-texture-and-a-uniform
+/// layout and differ only in arithmetic: the host's sharpen is
+/// `premultiply_banded` → blur → mask → `un_premultiply_banded`, so the device draws the
+/// same four things in the same order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SharpenStep {
+    /// Premultiply the picture before the blur.
+    Premultiply,
+    /// The mask itself: picture plus gain times its difference from the blur.
+    Mask,
+    /// The host's closing un-premultiply.
+    Unpremultiply,
+}
+
 /// The neighbourhood effect a plan draws, once it is known to be drawable.
 ///
 /// One field rather than a radius plus two options: the effect either blurs, reads a
@@ -1567,6 +1705,9 @@ enum NeighbourhoodStage {
     Nothing,
     /// Film grain: one fragment per pixel over a cell hash, so ONE pass.
     Grain { amount: f32, cell: u8 },
+    /// The unsharp mask: a blur of the premultiplied picture, the mask, and the host's
+    /// closing un-premultiply.
+    Sharpen { radius: u32, amount: f32 },
 }
 
 impl NeighbourhoodStage {
@@ -1578,6 +1719,7 @@ impl NeighbourhoodStage {
             Self::Glow { .. } => 4,
             Self::Nothing => 0,
             Self::Grain { .. } => 1,
+            Self::Sharpen { .. } => 4,
         }
     }
 }
@@ -2564,6 +2706,84 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             cache: None,
         });
 
+        // Sharpen reads two pictures and a uniform, so it shares the clarity
+        // layout's shape exactly and borrows it.
+        let sharpen_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("or_render.sharpen"),
+            source: wgpu::ShaderSource::Wgsl(SHARPEN_SHADER.into()),
+        });
+        let sharpen_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("or_render.sharpen_pipeline_layout"),
+                bind_group_layouts: &[&clarity_bind_group_layout],
+                push_constant_ranges: &[],
+            });
+        let sharpen_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("or_render.sharpen_pipeline"),
+            layout: Some(&sharpen_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &sharpen_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &sharpen_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &glow_targets,
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        let premultiply_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("or_render.premultiply_pipeline"),
+            layout: Some(&sharpen_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &sharpen_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &sharpen_shader,
+                entry_point: Some("fs_premultiply"),
+                compilation_options: Default::default(),
+                targets: &glow_targets,
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+        let unpremultiply_pipeline =
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("or_render.unpremultiply_pipeline"),
+                layout: Some(&sharpen_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &sharpen_shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &sharpen_shader,
+                    entry_point: Some("fs_unpremultiply"),
+                    compilation_options: Default::default(),
+                    targets: &glow_targets,
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            });
+
         crate::trace::record_at("rd_nv12_layer", trace_init.take());
         Ok(Self {
             _instance: instance,
@@ -2593,6 +2813,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             glow_combine_pipeline,
             grain_bind_group_layout,
             grain_pipeline,
+            sharpen_pipeline,
+            unpremultiply_pipeline,
+            premultiply_pipeline,
             nv12_scratches: std::sync::Arc::new(Nv12ScratchPool::default()),
             rgba_readbacks: std::sync::Arc::new(RgbaReadbackPool::default()),
             nv12_mode: std::sync::atomic::AtomicU8::new(0),
@@ -3422,6 +3645,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     | EffectReference::Clarity { .. }
                     | EffectReference::Glow { .. }
                     | EffectReference::Grain { .. }
+                    | EffectReference::Sharpen { .. }
             )
         };
         let stage_at = live.iter().position(is_stage)?;
@@ -3473,6 +3697,20 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     NeighbourhoodStage::Glow {
                         radius,
                         amount: f32::from(amount_basis_points) / 10_000.0,
+                    }
+                }
+            }
+            EffectReference::Sharpen {
+                amount_milli,
+                radius_milli,
+            } => {
+                let radius = radius_of(radius_milli)?;
+                if radius == 0 || amount_milli == 0 {
+                    NeighbourhoodStage::Nothing
+                } else {
+                    NeighbourhoodStage::Sharpen {
+                        radius,
+                        amount: f32::from(amount_milli) / 1_000.0,
                     }
                 }
             }
@@ -4251,11 +4489,18 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         radius: u32,
         horizontal: bool,
         keep_premultiplied: bool,
+        already_premultiplied: bool,
     ) -> bool {
         if radius == 0 {
             return false;
         }
-        let flags = if horizontal { 0.0 } else { 1.0 } + if keep_premultiplied { 2.0 } else { 0.0 };
+        let mut flags = if horizontal { 0.0 } else { 1.0 };
+        if keep_premultiplied {
+            flags += 2.0;
+        }
+        if already_premultiplied {
+            flags += 4.0;
+        }
         let uniform = [
             size.width() as f32,
             size.height() as f32,
@@ -4388,6 +4633,75 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         // input to survive; only the plain blur can let the picture be overwritten.
         match plan.stage {
             NeighbourhoodStage::Nothing => {}
+            NeighbourhoodStage::Sharpen { radius, amount } => {
+                // Four device passes, in the host's order: premultiply, two blur legs,
+                // mask, un-premultiply. A first draft read the picture back to reuse
+                // `premultiply_banded`, which is exactly the round trip ADR 0021 says
+                // loses — so the premultiply has its own fragment instead.
+                let premultiplied = self.checkout_target(size)?;
+                let horizontal = self.checkout_target(size)?;
+                let vertical = self.checkout_target(size)?;
+                let masked = self.checkout_target(size)?;
+                let output = self.checkout_target(size)?;
+                let mut encoder =
+                    self.device
+                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("or_render.boundary_sharpen_encoder"),
+                        });
+                self.sharpen_texture(
+                    &mut encoder,
+                    size,
+                    current,
+                    current,
+                    &premultiplied.view,
+                    0.0,
+                    SharpenStep::Premultiply,
+                );
+                self.blur_texture(
+                    &mut encoder,
+                    size,
+                    &premultiplied.view,
+                    &horizontal.view,
+                    radius,
+                    true,
+                    false,
+                    true,
+                );
+                self.blur_texture(
+                    &mut encoder,
+                    size,
+                    &horizontal.view,
+                    &vertical.view,
+                    radius,
+                    false,
+                    true,
+                    true,
+                );
+                self.sharpen_texture(
+                    &mut encoder,
+                    size,
+                    &premultiplied.view,
+                    &vertical.view,
+                    &masked.view,
+                    amount,
+                    SharpenStep::Mask,
+                );
+                self.sharpen_texture(
+                    &mut encoder,
+                    size,
+                    &masked.view,
+                    &masked.view,
+                    &output.view,
+                    0.0,
+                    SharpenStep::Unpremultiply,
+                );
+                self.queue.submit(Some(encoder.finish()));
+                for target in [premultiplied, horizontal, vertical, masked] {
+                    self.return_target(target);
+                }
+                owned.push(output);
+                current = &owned.last().expect("just pushed").view;
+            }
             NeighbourhoodStage::Grain { amount, cell } => {
                 // One pass, and it reads the picture while writing elsewhere — so a
                 // grain boundary never needs to park its input.
@@ -4436,6 +4750,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     radius,
                     true,
                     false,
+                    false,
                 );
                 self.blur_texture(
                     &mut encoder,
@@ -4443,6 +4758,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     &horizontal.view,
                     &vertical.view,
                     radius,
+                    false,
                     false,
                     false,
                 );
@@ -4470,6 +4786,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     radius,
                     true,
                     false,
+                    false,
                 );
                 self.blur_texture(
                     &mut encoder,
@@ -4479,6 +4796,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     radius,
                     false,
                     true,
+                    false,
                 );
                 self.clarity_texture(
                     &mut encoder,
@@ -4522,6 +4840,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     radius,
                     true,
                     false,
+                    false,
                 );
                 self.blur_texture(
                     &mut encoder,
@@ -4529,6 +4848,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     &horizontal.view,
                     &vertical.view,
                     radius,
+                    false,
                     false,
                     false,
                 );
@@ -4580,6 +4900,79 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             self.return_target(target);
         }
         Ok(())
+    }
+
+    /// Draws the unsharp mask from the picture and its blur into an output.
+    #[allow(clippy::too_many_arguments)]
+    fn sharpen_texture(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        size: RenderSize,
+        picture: &wgpu::TextureView,
+        blurred: &wgpu::TextureView,
+        destination: &wgpu::TextureView,
+        gain: f32,
+        step: SharpenStep,
+    ) {
+        let mut bytes = Vec::with_capacity(16);
+        for value in [gain, 0.0, 0.0, 0.0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        let buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("or_render.sharpen_header"),
+                contents: &bytes,
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("or_render.sharpen"),
+            layout: &self.clarity_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(picture),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(blurred),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: buffer.as_entire_binding(),
+                },
+            ],
+        });
+        let attachments = [Some(wgpu::RenderPassColorAttachment {
+            view: destination,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                store: wgpu::StoreOp::Store,
+            },
+        })];
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("or_render.sharpen_pass"),
+            color_attachments: &attachments,
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_pipeline(match step {
+            SharpenStep::Mask => &self.sharpen_pipeline,
+            SharpenStep::Premultiply => &self.premultiply_pipeline,
+            SharpenStep::Unpremultiply => &self.unpremultiply_pipeline,
+        });
+        pass.set_bind_group(0, &bind_group, &[]);
+        pass.set_viewport(
+            0.0,
+            0.0,
+            size.width() as f32,
+            size.height() as f32,
+            0.0,
+            1.0,
+        );
+        pass.draw(0..3, 0..1);
     }
 
     /// Draws film grain from one texture into another.
@@ -4824,6 +5217,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             radius,
             true,
             false,
+            false,
         );
         self.blur_texture(
             &mut encoder,
@@ -4831,6 +5225,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             &scratch.view,
             destination,
             radius,
+            false,
             false,
             false,
         );
@@ -5272,6 +5667,110 @@ impl RenderDevice {
     /// pipeline the device will not build, is reported rather than drawn badly. A
     /// source that is fine on one host and too much for another fails HERE, where the
     /// caller can say which shader it was.
+    /// Draws sharpen on the device and reads it back.
+    ///
+    /// Four passes: premultiply the picture, two blur legs, then the mask. The
+    /// premultiply is a pass of its own because the mask compares PREMULTIPLIED values
+    /// — the host premultiplies into a copy for exactly the same reason.
+    pub fn render_sharpened_rgba(
+        &self,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+        radius: u32,
+        amount_milli: u16,
+    ) -> Result<Vec<u8>, RenderError> {
+        if radius == 0 || amount_milli == 0 {
+            return Ok(pixels.to_vec());
+        }
+        let size = RenderSize::new(width, height).map_err(|_| RenderError::InvalidSourceFrame)?;
+        let source = self.checkout_source(width, height, wgpu::TextureFormat::Rgba8Unorm, None);
+        self.queue.write_texture(
+            source.texture.as_image_copy(),
+            pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        let premultiplied = self.checkout_target(size)?;
+        let horizontal = self.checkout_target(size)?;
+        let vertical = self.checkout_target(size)?;
+        let masked = self.checkout_target(size)?;
+        let output = self.checkout_target(size)?;
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("or_render.sharpen_readback_encoder"),
+            });
+        self.sharpen_texture(
+            &mut encoder,
+            size,
+            &source.view,
+            &source.view,
+            &premultiplied.view,
+            0.0,
+            SharpenStep::Premultiply,
+        );
+        // Both flags, for two different reasons found by measurement rather than by
+        // reading. `already_premultiplied`, because the picture was premultiplied above
+        // and a second premultiply squares alpha; and `keep_premultiplied`, because the
+        // HOST'S sharpen never un-premultiplies its average — the mask compares
+        // premultiplied against premultiplied, unlike clarity, whose contrast band does
+        // the division itself. Getting this wrong changed 13 384 bytes, worst 113.
+        self.blur_texture(
+            &mut encoder,
+            size,
+            &premultiplied.view,
+            &horizontal.view,
+            radius,
+            true,
+            false,
+            true,
+        );
+        self.blur_texture(
+            &mut encoder,
+            size,
+            &horizontal.view,
+            &vertical.view,
+            radius,
+            false,
+            true,
+            true,
+        );
+        self.sharpen_texture(
+            &mut encoder,
+            size,
+            &premultiplied.view,
+            &vertical.view,
+            &masked.view,
+            f32::from(amount_milli) / 1_000.0,
+            SharpenStep::Mask,
+        );
+        self.sharpen_texture(
+            &mut encoder,
+            size,
+            &masked.view,
+            &masked.view,
+            &output.view,
+            0.0,
+            SharpenStep::Unpremultiply,
+        );
+        self.queue.submit(Some(encoder.finish()));
+        let picture = self.readback_texture(&output.texture, size);
+        for target in [output, masked, vertical, horizontal, premultiplied] {
+            self.return_target(target);
+        }
+        self.return_source(source);
+        picture
+    }
+
     /// Draws film grain on the device and reads it back.
     ///
     /// Not a neighbourhood effect at all once the hash is written out: it is one
@@ -5384,6 +5883,7 @@ impl RenderDevice {
             radius,
             true,
             false,
+            false,
         );
         self.blur_texture(
             &mut encoder,
@@ -5391,6 +5891,7 @@ impl RenderDevice {
             &horizontal.view,
             &vertical.view,
             radius,
+            false,
             false,
             false,
         );
@@ -5461,6 +5962,7 @@ impl RenderDevice {
             radius,
             true,
             false,
+            false,
         );
         self.blur_texture(
             &mut encoder,
@@ -5470,6 +5972,7 @@ impl RenderDevice {
             radius,
             false,
             true,
+            false,
         );
         self.clarity_texture(
             &mut encoder,
@@ -5535,6 +6038,7 @@ impl RenderDevice {
             radius,
             true,
             false,
+            false,
         );
         self.blur_texture(
             &mut encoder,
@@ -5542,6 +6046,7 @@ impl RenderDevice {
             &scratch.view,
             &destination.view,
             radius,
+            false,
             false,
             false,
         );
@@ -8152,8 +8657,11 @@ pub fn process_visual_rgba_fully_graded(
                         .zip(original.as_chunks::<4>().0)
                     {
                         for channel in 0..4 {
-                            let value = f32::from(sharp[channel])
-                                + amount * (f32::from(sharp[channel]) - f32::from(pixel[channel]));
+                            // `mul_add`, so the device's `fma` is the SAME operation.
+                            let value = amount.mul_add(
+                                f32::from(sharp[channel]) - f32::from(pixel[channel]),
+                                f32::from(sharp[channel]),
+                            );
                             pixel[channel] = value.round().clamp(0.0, 255.0) as u8;
                         }
                         // The mask may push a pixel's colour above its alpha,

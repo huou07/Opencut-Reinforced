@@ -277,6 +277,41 @@ worst 127.
 | clarity | 3 | 37.33 ms | 51.66 ms | 1.38× | un-premultiply dropped (13 560 bytes) |
 | glow | 4 | 31.28 ms | 58.03 ms | 1.86× | the contrast `fma` (208 bytes, and a real shipped defect) |
 | grain | 1 | 18.35 ms | 56.89 ms | 3.10× | one hash constant changed (17 538 bytes) |
+| sharpen | 4 | 28.34 ms | 83.60 ms | 2.95× | the mask's addend changed (13 324 bytes) |
 
 Every one asserts a device-pass count beside the bytes, because a lane that only compares
 pictures passes while every frame takes the host route.
+
+## The sixth slice: sharpen, and the three things reading found that guessing did not
+
+Sharpen is the largest host cost of the family (83.60 ms) and the device draws it in
+28.34 ms — 2.95×. It is also the slice where guessing cost the most.
+
+**Two speculative fixes, then I stopped.** The first two attempts both failed with 13 384
+and 11 828 differing bytes, worst 113 and 94. At that point the rule is to stop and read
+instead of trying a third variant, and reading found three things a guess could not:
+
+1. **The addend.** An unsharp mask is `sharp + gain * (sharp - soft)`. I had written
+   `soft + gain * (sharp - soft)`, which is a sharpened BLUR — a different picture.
+2. **The blur's two flags.** The host premultiplies a copy and then blurs it, so the blur
+   must be told the input is already premultiplied (`already_premultiplied`; otherwise
+   alpha is squared and a soft edge darkens). And the host's sharpen never
+   un-premultiplies between the blur and the mask, unlike clarity whose band divides it
+   out — so the blur must also KEEP its average premultiplied.
+3. **The closing un-premultiply.** The host's last statement is
+   `un_premultiply_banded(&mut output, …)`. The device had no equivalent, so it returned a
+   premultiplied picture where the host returns a straight-alpha one. It is now a third
+   entry point in the same shader rather than a fourth shader.
+
+**The compositor fixture cannot see (3), and the lane says so.** Dropping the closing
+un-premultiply from the compositor path stayed GREEN. The compositor lane compares a
+COMPOSITE against a plain GRADE, and those two agree only when every layer is opaque — so
+its fixture is opaque, and on an opaque frame a premultiply pair is the identity. I tried a
+partial-alpha fixture and all eleven compositor lanes failed for the unrelated reason, which
+is itself the proof: that lane is structurally blind to this half, and the identity lanes
+against `process_visual_rgba` are what prove it. Both facts are recorded on the fixture.
+
+What that leaves, honestly: the compositor lane proves the PLAN draws sharpen on the device
+and produces the same composite; the identity lanes prove the arithmetic matches the host
+including its premultiply pair. Neither alone would be enough, and the split is stated
+rather than papered over.

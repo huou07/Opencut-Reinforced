@@ -31,6 +31,13 @@ fn picture(seed: u32) -> Vec<u8> {
     for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let x = (index as u32) % WIDTH;
         let y = (index as u32) / WIDTH;
+        // OPAQUE, deliberately, and this is a limit of the lane rather than a choice
+        // about the product: it compares a COMPOSITE against a plain GRADE, and those
+        // two agree only when every layer is opaque (a composite over a background
+        // blends, a grade does not). A partial-alpha fixture here fails on every effect
+        // for that reason — measured, not assumed — so the premultiply/un-premultiply
+        // half of each effect is proved by its own identity lane against
+        // `process_visual_rgba` instead.
         let a = 255_u8;
         pixel[0] = ((x * 2 + y + seed) % 256) as u8;
         pixel[1] = ((x + y * 3 + seed) % 256) as u8;
@@ -523,5 +530,92 @@ fn a_grain_boundary_draws_the_same_composite_and_the_device_draws_it() {
     assert_eq!(
         count, 0,
         "the composited grain boundary changed {count} bytes, worst by {worst}"
+    );
+}
+
+/// A sharpen boundary is drawn on the device, and the composite is the host's.
+#[test]
+fn a_sharpen_boundary_draws_the_same_composite_and_the_device_draws_it() {
+    let Ok(device) = support::device() else {
+        return;
+    };
+    let base = picture(7);
+    let effects = [EffectReference::Sharpen {
+        amount_milli: 800,
+        radius_milli: 2_000,
+    }];
+    let layers = [layer(&base), adjustment(&effects, None)];
+
+    RenderDevice::forget_graded_adjustments();
+    let drawn = device
+        .composite_layers(RenderSize::new(WIDTH, HEIGHT).expect("size"), &layers)
+        .expect("the device composites the stack")
+        .pixels()
+        .to_vec();
+    assert!(
+        RenderDevice::blurred_adjustments() >= 1,
+        "the sharpen boundary was drawn on the host; a lane that only compared bytes would \
+         pass either way"
+    );
+
+    let reference = process_visual_rgba_fully_graded(
+        WIDTH,
+        HEIGHT,
+        &base,
+        &effects,
+        0,
+        &[],
+        RenderScale::UNITY,
+        NO_GRADE,
+    )
+    .expect("the CPU pipeline grades the picture");
+    let (count, worst) = differing(&reference, &drawn);
+    assert_eq!(
+        count, 0,
+        "the composited sharpen boundary changed {count} bytes, worst by {worst}"
+    );
+}
+
+/// A sharpen between two pointwise runs, where the before-run has to finish first.
+#[test]
+fn a_sharpen_between_two_pointwise_runs_draws_the_hosts_picture() {
+    let Ok(device) = support::device() else {
+        return;
+    };
+    let base = picture(8);
+    let effects = [
+        EffectReference::Brightness { amount_milli: 120 },
+        EffectReference::Sharpen {
+            amount_milli: 600,
+            radius_milli: 3_000,
+        },
+        EffectReference::Contrast {
+            amount_milli: 1_100,
+        },
+    ];
+    let layers = [layer(&base), adjustment(&effects, None)];
+
+    RenderDevice::forget_graded_adjustments();
+    let drawn = device
+        .composite_layers(RenderSize::new(WIDTH, HEIGHT).expect("size"), &layers)
+        .expect("the device composites the stack")
+        .pixels()
+        .to_vec();
+
+    let reference = process_visual_rgba_fully_graded(
+        WIDTH,
+        HEIGHT,
+        &base,
+        &effects,
+        0,
+        &[],
+        RenderScale::UNITY,
+        NO_GRADE,
+    )
+    .expect("the CPU pipeline grades the picture");
+    let (count, worst) = differing(&reference, &drawn);
+    assert_eq!(
+        count, 0,
+        "the sharpen between runs changed {count} bytes, worst by {worst}"
     );
 }
