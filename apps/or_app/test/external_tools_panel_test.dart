@@ -105,6 +105,114 @@ Widget _host({
 }
 
 void main() {
+  /// A COMPILED companion is a row like any other, and its job asks for its own file.
+  ///
+  /// The panel is data-driven: it lists whatever the catalog returns, so a sixth
+  /// companion needs no screen change. What it does need is for the job flow to be
+  /// reachable — a job that declares an input must open the picker with THAT job's
+  /// extensions, not with an empty filter and not with another tool's. The Rive helper
+  /// is the first companion whose program is a compiled binary rather than `node`, and
+  /// the first whose file extension (`riv`) is unlike any other entry's, so it is the
+  /// one that would expose a hard-coded list.
+  testWidgets('a compiled companion asks for its own file before it renders', (
+    tester,
+  ) async {
+    final rive = _tool(
+      id: 'rive',
+      state: 'ready',
+      version: '0.1.830',
+      projectScoped: true,
+      installCommand: null,
+      jobLabel: 'Render a Rive file to a WebM clip',
+      jobInputLabel: 'Rive file',
+      jobInputExtensions: const <String>['riv'],
+      summary: 'Draw a Rive artboard or state machine with the official runtime.',
+    );
+    final started = <String>[];
+    final asked = <String>[];
+    await tester.pumpWidget(
+      _host(
+        tools: <CompanionTool>[rive],
+        pickJobInput: (tool) async {
+          asked.add(tool.jobInputExtensions.join(','));
+          return '/tmp/logo.riv';
+        },
+        runStarterWithInput: (id, path) async {
+          started.add('$id:$path');
+          return const CompanionRunState(
+            running: true,
+            pid: 44,
+            elapsedSeconds: 0,
+            exitCode: null,
+            lastLine: '',
+            detail: 'Running for 0s as process 44.',
+            output: null,
+          );
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // The job controls are inside the expanded row.
+    await tester.tap(find.byKey(const ValueKey('companion-tool-rive')));
+    await tester.pumpAndSettle();
+    final start = find.byKey(const ValueKey('companion-tool-rive-job-start'));
+    await tester.ensureVisible(start);
+    await tester.pump();
+    await tester.tap(start);
+    // The run polls once a second, so never settle while it is live.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(
+      asked,
+      <String>['riv'],
+      reason: 'the dialog offers the file the CATALOG states, not a general one',
+    );
+    expect(
+      started,
+      <String>['rive:/tmp/logo.riv'],
+      reason: 'the file the person picked is the file the job is given',
+    );
+  });
+
+  testWidgets('a cancelled file dialog starts nothing and says nothing', (
+    tester,
+  ) async {
+    final rive = _tool(
+      id: 'rive',
+      state: 'ready',
+      jobLabel: 'Render a Rive file to a WebM clip',
+      jobInputLabel: 'Rive file',
+      jobInputExtensions: const <String>['riv'],
+    );
+    var started = 0;
+    await tester.pumpWidget(
+      _host(
+        tools: <CompanionTool>[rive],
+        pickJobInput: (_) async => null,
+        runStarterWithInput: (id, path) async {
+          started += 1;
+          return const CompanionRunState(
+            running: true,
+            pid: 45,
+            elapsedSeconds: 0,
+            exitCode: null,
+            lastLine: '',
+            detail: 'Running for 0s as process 45.',
+            output: null,
+          );
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('companion-tool-rive')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('companion-tool-rive-job-start')));
+    await tester.pumpAndSettle();
+    expect(started, 0, reason: 'backing out of the dialog is not a start');
+  });
+
   testWidgets('a missing tool says so and shows what it is for', (
     tester,
   ) async {
