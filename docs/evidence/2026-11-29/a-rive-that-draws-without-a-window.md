@@ -116,6 +116,35 @@ The second is the more interesting one: two companions doing it correctly is not
 it is a coincidence until something breaks it. What made it a rule was writing it where
 the program that writes frames can enforce it.
 
+## The setup step, which also was not what it looked like
+
+`or tools setup rive` is what a person presses before any of the above. It ran, printed
+nothing useful and left nothing behind, for four reasons that only running it could
+reveal:
+
+1. it ran in the person's current directory, so the recipe it invoked had never been
+   written anywhere;
+2. it staged only the RECIPE. A `render.js` is one file; a recipe that compiles is not —
+   it names `main.cpp`, which includes two headers;
+3. the recipe wrote the helper into `./out`, and the folder the job's `PATH` carries is
+   the companion folder itself, so the binary existed and nothing found it;
+4. the catalog's command was `RIVE_RUNTIME_SRC=$HOME/rive-runtime; export … bash x`,
+   whose second command has the leftover word as its program — a setup that reports
+   success having done nothing.
+
+Fixed at each owner: the working directory is the companion folder, the job model gained
+`sources` and the Rive entry ships its three files, the recipe defaults its output to its
+own folder, and the command is one program with an environment.
+
+After the fix, on this host: setup staged four files, built the helper where the job
+looks, `or tools check rive` answered `ready 0.1.830`, and `or tools start rive` produced
+the 90-frame clip described above.
+
+The pattern across all four is the same one this seam keeps teaching: **two companions
+doing a thing correctly is a coincidence, not a rule.** It becomes a rule where the
+program that needs it can enforce it, and it stays true only where a lane reads the
+structure rather than a happy path.
+
 ## Lanes
 
 | Claim | Lane | Proven red by |
