@@ -1,7 +1,7 @@
 # Capability matrix — what OR can actually do today
 
 Last reviewed: 2026-11-29
-Revision audited: `a1080338`.
+Revision audited: `ea0eadf6`.
 
 **Six rows remain PARTIAL and none remain MISSING.** Each names the piece it still
 lacks, and four of the six are the same piece seen from different rows: a neighbourhood
@@ -24,6 +24,26 @@ shutter increment on 2026-11-26.
 Current tally: **100 EXISTING_GOOD, 6 PARTIAL, 0 MISSING, 2 BLOCKED** of 108 rows.
 
 Rows 37 (nested sequences) and 175/177 were advanced on 2026-11-29 by the scoped-sequence verb, the device grade and the fused boundaries; each still names its own remaining gap rather than being rounded up.
+
+The audit at `ea0eadf6` also found **five real defects that were not gaps in a row** — they
+were wrong behaviour in features already marked done, which is why a matrix alone cannot be
+the whole answer. Each is fixed and pinned by a lane:
+
+- a render snapshot hashed only a clip's SETTINGS, so rewriting a title, repointing a compound
+  clip, editing a clip inside a sequence, or resizing a sequence left the digest unchanged and a
+  delivery could be published again from the old bytes (R16m);
+- a sequence storing no canvas was drawn at a blank 640×360, and a compound clip stated no size
+  at all, so a sequence of compounds downscaled a 1080p picture two levels deep (R16n);
+- `direct_video_clip_at` handed a compound clip to the decoder — it was excluded only by a size
+  test that happened to be wrong for the right reason, which the size fix removed;
+- `timeline.sequences.remove` scanned the ROOT timeline only, so a sequence another sequence
+  drew could be deleted, producing a project the encoder then refused to save (R16o);
+- the project's `content_end` advanced before any judgement about the clip, so a muted track's
+  clips lengthened the export (R16q).
+
+The pattern worth keeping: four of the five were "the root is the only timeline" assumptions
+that were correct when written and stopped being correct the moment a sequence could be filled
+from inside itself.
 
 This page is the honest inventory the production mission asks for. Every row was
 classified from **three** sources, not one: the Rust model and its validation, the
