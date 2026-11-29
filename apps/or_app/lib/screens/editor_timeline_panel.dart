@@ -20,6 +20,7 @@ import 'editor_panel_header.dart';
 import 'editor_rational_time.dart';
 import 'editor_timeline_actions.dart';
 import 'editor_timeline_dialogs.dart';
+import 'timeline_edit_target.dart';
 import 'timeline_project_identity.dart';
 import 'editor_timeline_painters.dart';
 import 'editor_timeline_shared.dart';
@@ -39,6 +40,7 @@ class EditorTimelinePanel extends StatefulWidget {
     this.onScrubTo,
     required this.isProjectWorkspace,
     required this.project,
+    this.editTarget = TimelineEditTarget.root,
     required this.tracks,
     required this.clipPages,
     required this.markerPage,
@@ -82,7 +84,6 @@ class EditorTimelinePanel extends StatefulWidget {
     this.onUpdatePlaybackRate,
     this.onAdjustClipVolume,
     required this.onUpdateTextClip,
-    required this.onAddMarker,
     required this.onMoveMarker,
     required this.onRenameMarker,
     required this.onDeleteMarker,
@@ -134,6 +135,27 @@ class EditorTimelinePanel extends StatefulWidget {
   final void Function(ProjectRationalTime position)? onScrubTo;
   final bool isProjectWorkspace;
   final ProjectReadModel? project;
+
+  /// The timeline this panel is showing, and therefore the timeline its edits address.
+  ///
+  /// ONE value for the whole panel rather than a parameter on each mutation callback: the
+  /// panel draws one timeline, and a per-callback scope would let a control address a
+  /// timeline the panel is not drawing — with no type error, because every scope is valid
+  /// at every call site. The data below ([tracks], [clipPages], [markerPage]) is ALREADY
+  /// that timeline's, so the target and the data cannot disagree.
+  ///
+  /// It is used to decide what to OFFER, not to route the edit: the shell owns the routing
+  /// (`_runTimelineEdit`), because routing needs the session and this is a widget.
+  final TimelineEditTarget editTarget;
+
+  /// Whether a mutation the root timeline can do is unavailable here.
+  ///
+  /// A sequence has no markers (the engine refuses to record one anywhere but the project's
+  /// own timeline) and no bus routing (the flattening ignores it, so the engine refuses a
+  /// held timeline that states one). Those controls are absent rather than disabled, because
+  /// a disabled button invites a person to look for the way to enable it.
+  bool get _isRoot => editTarget.isRoot;
+
   final ProjectTimelineTracks? tracks;
   final Map<String, ProjectTimelineClipPage> clipPages;
   final ProjectTimelineMarkerPage? markerPage;
@@ -294,8 +316,6 @@ class EditorTimelinePanel extends StatefulWidget {
     ProjectTimelineTextContent,
   )?
   onUpdateTextClip;
-  final Future<void> Function(ProjectReadModel, ProjectRationalTime, String)?
-  onAddMarker;
   final Future<void> Function(
     ProjectReadModel,
     ProjectTimelineMarker,
@@ -1577,15 +1597,21 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                     value: 'caption-clip',
                     child: Text('Add caption'),
                   ),
-                  if (widget.onInsertSequenceClip != null)
+                  // A sequence cannot hold a compound clip that names another sequence
+                  // (nested sequences stop at MAX_COMPOUND_DEPTH and a compound may not sit
+                  // on an audio track), and `record` refuses to write a marker anywhere but
+                  // the project's own timeline. Offering either here would put a control on
+                  // screen whose only outcome is a refusal the person cannot act on.
+                  if (widget._isRoot && widget.onInsertSequenceClip != null)
                     const PopupMenuItem(
                       value: 'sequence-clip',
                       child: Text('Add sequence clip…'),
                     ),
-                  const PopupMenuItem(
-                    value: 'marker',
-                    child: Text('Add marker at playhead'),
-                  ),
+                  if (widget._isRoot)
+                    const PopupMenuItem(
+                      value: 'marker',
+                      child: Text('Add marker at playhead'),
+                    ),
                   const PopupMenuDivider(),
                   const PopupMenuItem(
                     value: 'import-captions',
