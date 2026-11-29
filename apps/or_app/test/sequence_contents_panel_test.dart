@@ -37,6 +37,7 @@ ProjectTimelineClip _clip({
   String? mediaName,
   String? text,
   String? sequenceId,
+  String? sequenceName,
   ProjectRationalTime? duration,
 }) => ProjectTimelineClip(
   clipId: clipId,
@@ -44,6 +45,7 @@ ProjectTimelineClip _clip({
   mediaName: mediaName,
   text: text,
   sequenceId: sequenceId,
+  sequenceName: sequenceName,
   timelineStart: ProjectRationalTime(BigInt.zero, 1),
   timelineDuration: duration ?? ProjectRationalTime(BigInt.from(7), 2),
 );
@@ -194,6 +196,7 @@ void main() {
                 _clip(
                   kind: ProjectTimelineClipContentKind.compound,
                   sequenceId: 'sequence-2',
+                  sequenceName: 'Shot 2',
                 ),
               ],
             ),
@@ -204,7 +207,13 @@ void main() {
     // A sequence inside a sequence says WHICH one: two compounds of two different
     // sequences are two different pictures, and a row reading only "Sequence" would
     // make them the same shape on screen.
-    expect(find.text('Sequence sequence-2'), findsOneWidget);
+    //
+    // It says which one by NAME. This lane used to assert `Sequence sequence-2` — the id —
+    // and it was pinning the defect rather than the contract: an identifier a person cannot
+    // read is not a name, and R16p says a surface that shows a compound clip shows the
+    // sequence's name. The fixture now carries one, and the id must not reach the screen.
+    expect(find.text('Shot 2'), findsOneWidget);
+    expect(find.textContaining('sequence-2'), findsNothing);
   });
 
   testWidgets('an empty sequence offers the way past it', (tester) async {

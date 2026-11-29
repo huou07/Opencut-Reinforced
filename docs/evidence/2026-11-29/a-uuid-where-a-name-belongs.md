@@ -50,6 +50,19 @@ pins.
 **Proven red** by setting `sequence_name: None` in the builder: `left: None`, `right:
 Some("Shot A")`.
 
+## An existing lane was pinning the defect
+
+`apps/or_app/test/sequence_contents_panel_test.dart::a compound clip is named by the sequence
+it draws` asserted `find.text('Sequence sequence-2')` — the identifier — and it passed for as
+long as the defect shipped. Its COMMENT was right ("two compounds of two different sequences
+are two different pictures, and a row reading only `Sequence` would make them the same shape
+on screen"); its assertion pinned the implementation rather than the contract.
+
+That is worth recording separately: a lane written from the behaviour it saw will defend that
+behaviour. The fixture now carries `sequenceName: 'Shot 2'` and the lane requires
+`find.text('Shot 2')` AND `find.textContaining('sequence-2')` to find nothing, so it would
+fail on either half of the mistake.
+
 The widget lanes assert the ABSENCE of the identifier as well as the presence of the name. A
 lane that only checked for `Shot A` would pass on a surface that showed both.
 
