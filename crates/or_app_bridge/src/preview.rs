@@ -16026,6 +16026,261 @@ mod desktop {
             );
         }
 
+        /// Sound two levels down reaches the mix, with both gains applied.
+        ///
+        /// `push_sequence_audio` flattens a sequence's sound into the timeline that draws
+        /// it, and it is called once per level — so a clip two levels down is flattened
+        /// twice on its way to the root, and both tracks' gains add. Nothing had tested
+        /// that: a single level was covered, and a recursion that dropped the middle level's
+        /// mix would have looked identical at depth 1.
+        ///
+        /// The fixture is the smallest one that can tell the difference: a root track at
+        /// -600 mdB, a middle track at -600 mdB, and an inner AUDIO clip. The flattened clip
+        /// must arrive with -1200 and at the OUTER compound's start.
+        #[test]
+        fn a_sequence_inside_a_sequence_hands_its_sound_up_twice() {
+            use or_core::{RationalTime, SequenceId, TrackKind};
+
+            let mut session =
+                or_core::ProjectSession::open(or_core::ProjectDocument::new("deep sound"));
+            let project_id = session.project_id();
+            let instance = session.project_instance_id();
+            let root_track = or_core::TrackId::generate();
+            let middle = SequenceId::generate();
+            let inner = SequenceId::generate();
+
+            session
+                .execute_command(or_core::CommandEnvelope::add_timeline_track(
+                    project_id,
+                    instance,
+                    session.project_revision(),
+                    root_track,
+                    TrackKind::Video,
+                ))
+                .expect("a root video track");
+            // The root video track carries a -600 mdB mix, so the sum is observable.
+            let revision = session.project_revision();
+            session
+                .execute_command(or_core::CommandEnvelope::set_timeline_track_state(
+                    project_id,
+                    instance,
+                    revision,
+                    root_track,
+                    serde_json::from_value(serde_json::json!({
+                        "locked": false, "visible": true, "muted": false, "solo": false,
+                        "gain_millidecibels": -600, "pan_basis_points": 0,
+                        "effects": [], "bypassed": 0,
+                    }))
+                    .expect("a -600 mdB track state"),
+                ))
+                .expect("a -600 mdB root track");
+
+            for (id, name) in [(middle, "Middle"), (inner, "Inner")] {
+                session
+                    .execute_command(or_core::CommandEnvelope::create_timeline_sequence(
+                        project_id,
+                        instance,
+                        session.project_revision(),
+                        id,
+                        name.to_owned(),
+                        or_core::RationalRate::new(30, 1).expect("a rate"),
+                        or_core::SequenceCanvas::new(WIDTH, HEIGHT).expect("a canvas"),
+                    ))
+                    .expect("a sequence");
+            }
+
+            let scoped = |session: &or_core::ProjectSession,
+                          sequence: SequenceId,
+                          inner_call: serde_json::Value| {
+                or_core::CommandEnvelope {
+                    command_id: "timeline.sequences.command".to_owned(),
+                    schema_version: or_core::CommandEnvelope::remove_timeline_sequence(
+                        project_id,
+                        instance,
+                        session.project_revision(),
+                        sequence,
+                    )
+                    .schema_version,
+                    project_id,
+                    project_instance_id: instance,
+                    expected_project_revision: session.project_revision(),
+                    arguments: serde_json::json!({
+                        "sequence_id": sequence,
+                        "command": inner_call,
+                    }),
+                }
+            };
+
+            // An audio CLIP needs a media item the project holds; the engine refuses one
+            // that names nothing (`MediaNotFound`). Registered before the sequence is
+            // filled, through the same command path every other step uses.
+            let media_id = MediaId::generate();
+            // Spelled as JSON because `MediaItem`'s probe constructors are `pub(crate)` to
+            // `or_core` and a bridge lane cannot reach them. The shape is the document's
+            // own, so a change to it breaks this lane rather than passing silently.
+            let add_media = or_core::CommandEnvelope {
+                command_id: "media.add".to_owned(),
+                schema_version: or_core::CommandEnvelope::remove_timeline_sequence(
+                    project_id,
+                    instance,
+                    session.project_revision(),
+                    inner,
+                )
+                .schema_version,
+                project_id,
+                project_instance_id: instance,
+                expected_project_revision: session.project_revision(),
+                arguments: serde_json::json!({
+                    "item": {
+                        "id": media_id,
+                        "source": { "kind": "local_file", "uri": "file:///missing/tone.wav" },
+                        "metadata": {
+                            "format_names": ["wav"],
+                            "duration": null,
+                            "file_size_bytes": 42,
+                            "streams": [{
+                                "kind": "audio",
+                                "metadata": {
+                                    "index": 0,
+                                    "codec_name": "pcm_s16le",
+                                    "sample_rate": 48000,
+                                    "channels": 1,
+                                    "channel_layout": "mono",
+                                    "duration": null,
+                                },
+                            }],
+                        },
+                    },
+                }),
+            };
+            session
+                .execute_command(add_media)
+                .expect("a media item the project holds");
+
+            // The INNER sequence holds one audio clip.
+            let inner_audio_track = or_core::TrackId::generate();
+            session
+                .execute_command(scoped(
+                    &session,
+                    inner,
+                    serde_json::json!({
+                        "command_id": "timeline.track.add",
+                        "arguments": { "track_id": inner_audio_track, "kind": "audio" },
+                    }),
+                ))
+                .expect("an audio track inside the inner sequence");
+            session
+                .execute_command(scoped(
+                    &session,
+                    inner,
+                    serde_json::json!({
+                        "command_id": "timeline.clip.insert_content",
+                        "arguments": {
+                            "clip_id": or_core::ClipId::generate(),
+                            "track_id": inner_audio_track,
+                            "timeline_start": { "numerator": 0, "denominator": 1 },
+                            "timeline_duration": { "numerator": 1, "denominator": 1 },
+                            "content": {
+                                "type": "media",
+                                "media_id": media_id,
+                                "source_range": {
+                                    "start": { "numerator": 0, "denominator": 1 },
+                                    "duration": { "numerator": 1, "denominator": 1 },
+                                },
+                                "playback_rate": { "numerator": 1, "denominator": 1 },
+                                "reversed": false,
+                                "frozen": false,
+                            },
+                            "settings": serde_json::to_value(or_core::ClipSettings::Audio(
+                                or_core::AudioSettings::default()
+                            ))
+                            .expect("the settings encode"),
+                        },
+                    }),
+                ))
+                .expect("an audio clip inside the inner sequence");
+
+            // The MIDDLE sequence holds a video track at -600 mdB drawing the INNER one.
+            let middle_track = or_core::TrackId::generate();
+            session
+                .execute_command(scoped(
+                    &session,
+                    middle,
+                    serde_json::json!({
+                        "command_id": "timeline.track.add",
+                        "arguments": { "track_id": middle_track, "kind": "video" },
+                    }),
+                ))
+                .expect("a video track inside the middle sequence");
+            session
+                .execute_command(scoped(
+                    &session,
+                    middle,
+                    serde_json::json!({
+                        "command_id": "timeline.track.set_state",
+                        "arguments": {
+                            "track_id": middle_track,
+                            "state": serde_json::from_value::<or_core::TrackState>(
+                                serde_json::json!({
+                                    "locked": false, "visible": true, "muted": false,
+                                    "solo": false, "gain_millidecibels": -600,
+                                    "pan_basis_points": 0, "effects": [], "bypassed": 0,
+                                }),
+                            )
+                            .expect("a -600 mdB track state"),
+                        },
+                    }),
+                ))
+                .expect("a -600 mdB middle track");
+            session
+                .execute_command(scoped(
+                    &session,
+                    middle,
+                    serde_json::json!({
+                        "command_id": "timeline.clip.insert_content",
+                        "arguments": {
+                            "clip_id": or_core::ClipId::generate(),
+                            "track_id": middle_track,
+                            "timeline_start": { "numerator": 0, "denominator": 1 },
+                            "timeline_duration": { "numerator": 1, "denominator": 1 },
+                            "content": { "type": "compound", "sequence": inner },
+                            "settings": serde_json::to_value(or_core::ClipSettings::Visual(
+                                or_core::VisualSettings::default()
+                            ))
+                            .expect("the settings encode"),
+                        },
+                    }),
+                ))
+                .expect("a compound clip inside the middle sequence");
+
+            session
+                .execute_command(or_core::CommandEnvelope::insert_timeline_clip_content(
+                    project_id,
+                    instance,
+                    session.project_revision(),
+                    or_core::ClipId::generate(),
+                    root_track,
+                    RationalTime::ZERO,
+                    RationalTime::new(1, 1).expect("a second"),
+                    or_core::ClipContent::Compound {
+                        sequence_id: middle,
+                    },
+                    or_core::ClipSettings::Visual(or_core::VisualSettings::default()),
+                ))
+                .expect("a compound clip on the root");
+
+            let program = load_program_from_session(&session, None).expect("the programme loads");
+            assert_eq!(
+                program.audio_clips.len(),
+                1,
+                "the inner audio clip reaches the root mix exactly once"
+            );
+            assert_eq!(
+                program.audio_clips[0].track_gain_millidecibels, -1200,
+                "both levels' gains must add: -600 at the middle track and -600 at the root"
+            );
+        }
+
         /// A sequence INSIDE a sequence is drawn two levels deep.
         ///
         /// `MAX_COMPOUND_DEPTH` is 3 and a chain at the limit is refused — but nothing had
