@@ -407,3 +407,118 @@ fn an_audio_track_is_dead_for_its_own_reason_not_because_it_is_hidden() {
         "a VISIBLE audio track draws no picture, and must not be reported as hidden"
     );
 }
+
+/// A clip edited INSIDE a sequence dirties the frames its compound clip covers.
+///
+/// The plan walks the ROOT timeline, so a clip inside a shot was invisible to it: editing one
+/// dirtied no frame, the reuse path copied the old frames over the edit, and the export
+/// reported success. `RenderSnapshot` learnt this first — its digest walks the registry — and
+/// two consumers of "did this change" that disagree is worse than either being blind.
+#[test]
+fn an_edit_inside_a_sequence_dirties_the_frames_its_compound_clip_covers() {
+    let sequence_id = "99999999-9999-4999-8999-999999999999";
+    // An EMPTY root timeline: the compound clip is the only content, so the frames it
+    // covers are the whole plan and nothing else can overlap it.
+    let mut session = session_with("sequence-plan", &[]);
+    // A sequence holding one title, and a compound clip on the root drawing it for 0..4 s.
+    execute(
+        &mut session,
+        "timeline.sequences.create",
+        json!({
+            "sequence_id": sequence_id,
+            "name": "Shot",
+            "frame_rate": { "numerator": 30, "denominator": 1 },
+            "canvas": { "width": 640, "height": 360 },
+        }),
+    )
+    .unwrap();
+    let inner_track = "aaaaaaa1-0000-4000-8000-000000000000";
+    execute(
+        &mut session,
+        "timeline.sequences.command",
+        json!({
+            "sequence_id": sequence_id,
+            "command": {
+                "command_id": "timeline.track.add",
+                "arguments": { "track_id": inner_track, "kind": "text" },
+            },
+        }),
+    )
+    .unwrap();
+    let inner_clip = "aaaaaaa2-0000-4000-8000-000000000000";
+    let insert = |text: &str| {
+        json!({
+            "sequence_id": sequence_id,
+            "command": {
+                "command_id": "timeline.clip.insert_content",
+                "arguments": {
+                    "clip_id": inner_clip,
+                    "track_id": inner_track,
+                    "timeline_start": { "numerator": 0, "denominator": 1 },
+                    "timeline_duration": { "numerator": 4, "denominator": 1 },
+                    "content": {
+                        "type": "text",
+                        "text": text,
+                        "formatting": crate::TextFormatting::DEFAULT,
+                    },
+                    "settings": serde_json::to_value(crate::ClipSettings::Visual(
+                        crate::VisualSettings::default()
+                    ))
+                    .expect("the settings encode"),
+                },
+            },
+        })
+    };
+    execute(&mut session, "timeline.sequences.command", insert("One")).unwrap();
+    execute(
+        &mut session,
+        "timeline.clip.insert_content",
+        json!({
+            "clip_id": clip_id(9),
+            "track_id": TRACK_A,
+            "timeline_start": { "numerator": 0, "denominator": 1 },
+            "timeline_duration": { "numerator": 4, "denominator": 1 },
+            "content": { "type": "compound", "sequence": sequence_id },
+            "settings": serde_json::to_value(crate::ClipSettings::Visual(
+                crate::VisualSettings::default()
+            ))
+            .expect("the settings encode"),
+        }),
+    )
+    .unwrap();
+
+    let before = RenderPlan::of(&session.project).expect("planned");
+    // The root compound clip exists and is live, so its frames are planned.
+    assert!(
+        before.clips.iter().any(|clip| clip.clip_id == clip_id(9)),
+        "the compound clip is in the plan"
+    );
+
+    // Retype the title INSIDE the sequence: nothing on the root timeline changes.
+    execute(
+        &mut session,
+        "timeline.sequences.command",
+        json!({
+            "sequence_id": sequence_id,
+            "command": {
+                "command_id": "timeline.clip.delete",
+                "arguments": { "clip_id": inner_clip },
+            },
+        }),
+    )
+    .unwrap();
+    execute(&mut session, "timeline.sequences.command", insert("Two")).unwrap();
+
+    let after = RenderPlan::of(&session.project).expect("planned");
+    let touched = frames_touched_by(&after, &clip_id(9));
+    let dirty = after.dirty_frames(&before);
+    assert!(
+        !touched.is_empty(),
+        "the compound clip still covers frames after the edit"
+    );
+    assert_eq!(
+        dirty, touched,
+        "an edit inside the sequence must dirty every frame the compound clip covers"
+    );
+    assert_eq!(dirty.len(), 120, "four seconds at 30 fps is 120 frames");
+}

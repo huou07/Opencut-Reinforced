@@ -251,10 +251,18 @@ impl RenderPlan {
         if frame_count == 0 {
             return None;
         }
+        // What each held sequence CONTAINS, so a compound clip's digest can see it.
+        //
+        // A plan walks the ROOT timeline, so a clip inside a shot was invisible to it and
+        // editing one dirtied no frame — the reuse path then copied the old frames over the
+        // edit and reported success. `RenderSnapshot` learnt this lesson first (its digest
+        // now walks the registry); a plan has the same job for a different consumer, and two
+        // consumers of "did this change" that disagree is worse than either being blind.
+        let sequence_digests = held_sequence_digests(document, defaults);
         let mut clips = Vec::new();
         for (track_index, track) in timeline.tracks().iter().enumerate() {
             for (clip_index, clip) in track.clips().iter().enumerate() {
-                clips.push(plan_clip(
+                let mut planned = plan_clip(
                     rate,
                     frame_count,
                     track.kind(),
@@ -263,7 +271,17 @@ impl RenderPlan {
                     clip_index,
                     clip,
                     defaults,
-                )?);
+                )?;
+                // A compound clip draws its sequence, so a change ANYWHERE inside that
+                // sequence changes this clip's contribution to every frame it covers.
+                // Folded into the clip's own digest rather than into a field of its own,
+                // because that is exactly what it is: part of what this clip draws.
+                if let Some(sequence_id) = clip.content().sequence_id()
+                    && let Some(inner) = sequence_digests.get(&sequence_id)
+                {
+                    planned.digest = fold_sequence_digest(&planned.digest, inner);
+                }
+                clips.push(planned);
             }
         }
         if clips.len() > MAX_RENDER_PLAN_CLIPS {
@@ -423,6 +441,60 @@ fn plan_clip(
         dead,
         digest: crate::render_snapshot::clip_settings_digest(clip, defaults),
     })
+}
+
+/// One digest per held sequence, over everything inside it.
+///
+/// Walks each sequence's own timeline with the SAME per-clip digest the plan uses, plus its
+/// frame rate and canvas, because those scale every clip without changing any clip's own
+/// digest. A sequence that contains another sequence is covered transitively: the inner
+/// compound's own digest already folds its sequence in, so folding THIS one's clips in
+/// reaches the whole tree.
+fn held_sequence_digests(
+    document: &ProjectDocument,
+    defaults: &RenderDefaults,
+) -> std::collections::HashMap<crate::SequenceId, String> {
+    let mut digests = std::collections::HashMap::new();
+    for sequence in document.sequences() {
+        let timeline = sequence.timeline();
+        let mut hasher = Sha256::new();
+        hasher.update(b"opencut-reinforced-held-sequence");
+        hasher.update(sequence.id().to_string().as_bytes());
+        if let Some(rate) = timeline.sequence_frame_rate() {
+            hasher.update(rate.numerator().to_le_bytes());
+            hasher.update(rate.denominator().to_le_bytes());
+        }
+        if let Some(canvas) = timeline.sequence_canvas() {
+            hasher.update(canvas.width().to_le_bytes());
+            hasher.update(canvas.height().to_le_bytes());
+        }
+        for track in timeline.tracks() {
+            hasher.update(format!("{:?}", track.kind()).as_bytes());
+            hasher.update([u8::from(track.state().visible())]);
+            for clip in track.clips() {
+                // The clip's own id, so moving a clip between tracks is visible even when
+                // both tracks draw it the same way.
+                hasher.update(clip.id().to_string().as_bytes());
+                hasher.update(
+                    crate::render_snapshot::clip_settings_digest(clip, defaults).as_bytes(),
+                );
+            }
+        }
+        digests.insert(
+            sequence.id(),
+            crate::render_snapshot::hex(&hasher.finalize()),
+        );
+    }
+    digests
+}
+
+/// A clip's digest with its sequence's digest folded in.
+fn fold_sequence_digest(clip_digest: &str, sequence_digest: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(clip_digest.as_bytes());
+    hasher.update(b"\x00sequence\x00");
+    hasher.update(sequence_digest.as_bytes());
+    crate::render_snapshot::hex(&hasher.finalize())
 }
 
 /// Why this clip's own settings make it draw nothing.

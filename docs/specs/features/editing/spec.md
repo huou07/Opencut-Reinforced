@@ -233,6 +233,14 @@ one validated command path with exact, comparable values.
   (`CommandEnvelope::move_timeline_clip(...).arguments`), not spelled by the bridge: a
   hand-written argument object is a second definition of a shape the engine publishes, and the
   two go stale independently.
+- **R16s** A compiled `RenderPlan` MUST see what a compound clip DRAWS, not only the clip
+  row. The plan walks the root timeline, so a clip inside a held sequence was invisible to
+  it: editing one dirtied no frame, and the reuse path copied the old frames over the edit
+  and reported success — a wrong file rather than a slow one. A compound clip's digest
+  therefore folds in a digest over the sequence it names (its clips' own digests, frame rate
+  and canvas), computed once per plan. `RenderSnapshot` learnt this first; two consumers of
+  "did this change" that disagree is worse than either being blind.
+
 
 - **R16** A compound clip MUST name its sequence, not embed it. A sequence is held
   once, at document level, and is drawn by any number of compound clips. The reason
@@ -424,6 +432,7 @@ A compound clip occupies one block on the timeline, and the timeline it draws is
 | R16o | `crates/or_core/src/application/tests/sequences.rs::a_sequence_a_held_sequence_draws_cannot_be_removed` — an inner sequence holds a compound clip naming an outer one, nothing on the root names either; removing the outer is refused `TimelineSequenceInUse`, and removing the inner (which nothing draws) still succeeds. **Proven red** by restoring the root-only scan: the removal returned `changed: true` | unit |
 | R16a (two levels) | `crates/or_app_bridge/src/preview.rs::shutter_integration_tests::a_sequence_inside_a_sequence_is_drawn_two_levels_deep` — an outer compound clip on the root, a middle sequence holding a compound clip, an inner sequence holding a title; built through the public commands all the way down. Requires the nested programme two levels in to hold the text clip, the frame to carry ink, and the frame to equal the inner sequence drawn alone BYTE FOR BYTE. **Proven red** by advancing the recursion depth by two: `PREVIEW_SEQUENCE_TOO_DEEP` | unit |
 | R16a (sequence routing) | `crates/or_app_bridge/src/preview.rs::sequence_audio_tests::a_sequences_own_bus_routing_survives_the_flattening` — an inner audio track sending 40% pre-fader to a bus, flattened through a compound clip whose OUTER track feeds a different bus at 90% post-fader; the flattened clip keeps the inner bus, the inner amount and the inner tap point. **Proven red** by restoring the outer routing: `left: Some(BusId(65136f68…))` against `right: Some(BusId(faeb7512…))` | unit |
+| R16s (a plan sees a sequence) | `crates/or_core/src/application/tests/plan.rs::an_edit_inside_a_sequence_dirties_the_frames_its_compound_clip_covers` — a sequence holding a title, a compound clip drawing it for four seconds on an otherwise empty root; retype the title inside the sequence and require `dirty_frames` to equal exactly the 120 frames the compound clip covers. **Proven red** without the fold: `left: []` against a 120-frame list, which is the reuse path copying old frames over the edit | unit |
 | R16a (two levels of sound) | `crates/or_app_bridge/src/preview.rs::shutter_integration_tests::a_sequence_inside_a_sequence_hands_its_sound_up_twice` — an inner AUDIO clip, a middle video track at −600 mdB, a root video track at −600 mdB; the flattened clip reaches the root mix exactly once with −1200 mdB. **Proven red** by advancing the recursion depth by two, which is what a flatten that stopped one level short looks like: `PREVIEW_SEQUENCE_TOO_DEEP` | unit |
 | R16p | `crates/or_app_bridge/src/api/project.rs::a_compound_clip_carries_its_sequence_name_and_not_only_its_id` (the field carries `Shot A` and still carries the id; a sequence the project lacks answers none) plus `apps/or_app/test/sequence_clip_label_test.dart` (2 widget lanes: the panel shows `Shot A`; a dangling reference shows `Sequence`; neither shows the UUID — **proven red** by `sequence_name: None` in the builder: `left: None / right: Some("Shot A")`) | unit + widget |
 | R16q | `crates/or_app_bridge/src/preview.rs::a_muted_tracks_clip_does_not_lengthen_the_export` — an audible clip at 20 s makes `content_end` 22 s; muting the only track leaves it `None` rather than 22 s | unit |
