@@ -1,12 +1,13 @@
 use or_core::{
     ApplicationRequest, ApplicationResponse, AudioBus, AudioBusStages, BlendMode, BusId,
     CaptionFileFormat, ClipAnimation, ClipContent, ClipId, ClipSettings, CommandEnvelope,
-    CommandResult, CompositionDependency, CompositionLedger, CompositionLink, CompositionRender,
-    CompositionSourceKind, CompositionState, CompressorSettings, EchoSettings, EffectReference,
-    EqSettings, ExportProfile, ExportQuality, ExportRequest, ExportResponse, FontIdentity,
-    ImportedCaption, JobId, JobSnapshot, JobState, Keyframe, KeyframeEasing, KeyframeTrack, LinkId,
-    MAX_TIMELINE_CLIP_PAGE_SIZE, MAX_TIMELINE_MARKER_PAGE_SIZE, MarkerId, Mask, MaskShape, MediaId,
-    MediaItem, MotionMaterializeRequest, Opacity, OperationError, PitchShiftSettings,
+    CommandResult, CompositionDependency, CompositionLedger, CompositionLedgerError,
+    CompositionLink, CompositionRender, CompositionSourceKind, CompositionState,
+    CompressorSettings, EchoSettings, EffectReference, EqSettings, ExportProfile, ExportQuality,
+    ExportRequest, ExportResponse, FontIdentity, ImportedCaption, JobId, JobSnapshot, JobState,
+    Keyframe, KeyframeEasing, KeyframeTrack, LinkId, MAX_TIMELINE_CLIP_PAGE_SIZE,
+    MAX_TIMELINE_MARKER_PAGE_SIZE, MarkerId, Mask, MaskShape, MediaId, MediaItem,
+    MotionMaterializeRequest, Opacity, OperationError, PitchShiftSettings,
     ProjectFileMediaImportError, ProjectFileMediaRelinkError, ProjectFileSession,
     ProjectFileSessionError, QueryEnvelope, QueryResult, RationalRate, RationalTime,
     RecoveryApplyOutcome, RecoveryConflictReason, RecoveryInspection, ReverbSettings,
@@ -2755,7 +2756,24 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
                     .with_dependencies(dependencies)
                     .with_auto_refresh(watched),
                 )
-                .map_err(|error| CliError::usage(json, error.message().to_owned()))?;
+                .map_err(|error| {
+                    // The refusal names WHICH row holds the item and what it was
+                    // recorded for: "that media item already has one" alone leaves a
+                    // person unable to tell a re-record they meant from a second render
+                    // they did not, and the two need different next steps.
+                    if let CompositionLedgerError::MediaAlreadyLinked { existing, source } = &error
+                    {
+                        return CliError::usage(
+                            json,
+                            format!(
+                                "this media item already has the render {existing}, recorded \
+                                 for {source}; re-render THAT one with `composition refresh`, \
+                                 or pass the id its row answered to replace it deliberately"
+                            ),
+                        );
+                    }
+                    CliError::usage(json, error.message().to_owned())
+                })?;
             save_composition_ledger(&project, &ledger, json)?;
             if json {
                 return Ok(json_string(json!({

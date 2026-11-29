@@ -813,6 +813,23 @@ impl CompositionLedger {
             .iter_mut()
             .find(|row| row.media_id() == link.media_id() || row.id() == link.id())
         {
+            // Replacing is how a re-render updates its own row, and replacing is only honest
+            // for the SAME render: a different source (or a different output) is a second
+            // thing a person asked for, and overwriting it with no message lost a row while
+            // `composition_count` stayed the same.
+            // An ID the caller stated is a deliberate replacement, so it is honoured: the
+            // refusal exists to stop a SECOND render taking a row nobody asked it to take,
+            // and the caller who names the row has asked. Without this the refusal's own
+            // sentence ("pass the id its row answered") was advice the verb then refused to
+            // follow — found by doing exactly what it said.
+            if existing.id() != link.id()
+                && (existing.source() != link.source() || existing.output() != link.output())
+            {
+                return Err(CompositionLedgerError::MediaAlreadyLinked {
+                    existing: existing.id().to_owned(),
+                    source: existing.source().to_owned(),
+                });
+            }
             *existing = link;
             self.links.sort_by(|left, right| left.id().cmp(right.id()));
             return Ok(());
@@ -1079,7 +1096,7 @@ fn resolve(root: &Path, stored: &str) -> PathBuf {
 }
 
 /// Why a ledger could not be used.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CompositionLedgerError {
     /// The file is not a ledger this build reads.
     UnsupportedFormat,
@@ -1087,14 +1104,31 @@ pub enum CompositionLedgerError {
     InvalidLink,
     /// The project holds more links than the model allows.
     TooManyLinks,
+    /// A second link names a media item the ledger already has one for.
+    ///
+    /// A media item reaches the timeline once, so it holds ONE link — replacing it is how a
+    /// re-render updates its own row rather than adding a second. But replacing is only right
+    /// when it is the SAME render: recording a different SOURCE against a media item that
+    /// already has one used to overwrite it in silence, so a person who rendered a scene and
+    /// then recorded a code card into the same clip lost the scene's row with no message and
+    /// no change to `composition_count`.
+    MediaAlreadyLinked {
+        /// The link that already claims the item.
+        existing: String,
+        /// The source that link was recorded for.
+        source: String,
+    },
 }
 
 impl CompositionLedgerError {
-    pub const fn message(self) -> &'static str {
+    pub fn message(&self) -> &'static str {
         match self {
             Self::UnsupportedFormat => "the composition ledger is not one this build reads",
             Self::InvalidLink => "the composition ledger holds a link this build cannot use",
             Self::TooManyLinks => "the project holds more composition links than the limit",
+            Self::MediaAlreadyLinked { .. } => {
+                "that media item already has a render recorded for a different source"
+            }
         }
     }
 }
@@ -1468,7 +1502,79 @@ mod tests {
         assert_eq!(ledger.links[0].digest(), "0000000000000002");
     }
 
-    /// A ledger survives being written and read, and a broken one is REFUSED.
+    /// Recording a DIFFERENT source against a linked media item is REFUSED, not applied.
+    ///
+    /// Found by running the verbs: a project held a scene in one clip, and recording a code
+    /// card against the SAME media item replaced the scene's row in silence —
+    /// `composition_count` stayed at 2 and nothing said anything. The person had asked for a
+    /// second render, not for the first one to disappear.
+    ///
+    /// Replacing is still right for the case it was written for: a re-render of the SAME
+    /// render, which is what a refresh does and what `a_re_render_of_one_clip_keeps_one_row_
+    /// whatever_its_id` covers.
+    #[test]
+    fn a_second_source_cannot_take_a_media_items_row_without_saying_so() {
+        let mut ledger = CompositionLedger::empty();
+        let scene = link("link-aaaaaaaaaaaa", "scene.js", "0000000000000001");
+        let media = scene.media_id().to_owned();
+        ledger.record(scene).expect("record");
+
+        // A different SOURCE and a different OUTPUT, the same clip.
+        let code = CompositionLink::new(
+            "link-bbbbbbbbbbbb".to_owned(),
+            CompositionSourceKind::Code,
+            "card.rs".to_owned(),
+            media,
+            "render2.webm".to_owned(),
+            CompositionRender::DEFAULT,
+            "0000000000000002".to_owned(),
+        );
+        let refusal = ledger.record(code).expect_err("a second source is refused");
+        match &refusal {
+            CompositionLedgerError::MediaAlreadyLinked { existing, source } => {
+                assert_eq!(existing, "link-aaaaaaaaaaaa", "the refusal names the row");
+                assert_eq!(source, "scene.js", "and what that row was recorded for");
+            }
+            other => panic!("the wrong refusal: {other:?}"),
+        }
+        assert_eq!(ledger.links.len(), 1, "the scene's row is still there");
+        assert_eq!(ledger.links[0].source(), "scene.js");
+
+        // NAMING the row is a deliberate replacement, and it is honoured — the refusal's own
+        // sentence tells a person to do exactly this, so a refusal that then refused it too
+        // would be advice nobody could follow.
+        let deliberate = CompositionLink::new(
+            "link-aaaaaaaaaaaa".to_owned(),
+            CompositionSourceKind::Code,
+            "card.rs".to_owned(),
+            ledger.links[0].media_id().to_owned(),
+            "render2.webm".to_owned(),
+            CompositionRender::DEFAULT,
+            "0000000000000003".to_owned(),
+        );
+        ledger
+            .record(deliberate)
+            .expect("naming the row replaces it");
+        assert_eq!(ledger.links.len(), 1);
+        assert_eq!(ledger.links[0].source(), "card.rs");
+
+        // And a re-record of the SAME source refreshes its row whatever the id, which is
+        // what a refresh does.
+        let refreshed = CompositionLink::new(
+            "link-cccccccccccc".to_owned(),
+            CompositionSourceKind::Code,
+            "card.rs".to_owned(),
+            ledger.links[0].media_id().to_owned(),
+            "render2.webm".to_owned(),
+            CompositionRender::DEFAULT,
+            "0000000000000004".to_owned(),
+        );
+        ledger.record(refreshed).expect("a refresh replaces");
+        assert_eq!(ledger.links.len(), 1);
+        assert_eq!(ledger.links[0].digest(), "0000000000000004");
+    }
+
+    /// A ledger survives being written and read, and a broken one is REFUSED.    /// A ledger survives being written and read, and a broken one is REFUSED.
     ///
     /// Refused rather than replaced: the next save would erase every link the file
     /// held, which is the failure that loses work silently.
