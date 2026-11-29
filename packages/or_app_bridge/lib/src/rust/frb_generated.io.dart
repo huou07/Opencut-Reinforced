@@ -394,6 +394,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   dco_decode_list_project_missing_media_skip_view(dynamic raw);
 
   @protected
+  List<ProjectSequenceTrackView> dco_decode_list_project_sequence_track_view(
+    dynamic raw,
+  );
+
+  @protected
   List<ProjectSequenceView> dco_decode_list_project_sequence_view(dynamic raw);
 
   @protected
@@ -716,6 +721,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectSequenceListView dco_decode_project_sequence_list_view(dynamic raw);
+
+  @protected
+  ProjectSequenceTimelineView dco_decode_project_sequence_timeline_view(
+    dynamic raw,
+  );
+
+  @protected
+  ProjectSequenceTrackView dco_decode_project_sequence_track_view(dynamic raw);
 
   @protected
   ProjectSequenceView dco_decode_project_sequence_view(dynamic raw);
@@ -1362,6 +1375,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   sse_decode_list_project_missing_media_skip_view(SseDeserializer deserializer);
 
   @protected
+  List<ProjectSequenceTrackView> sse_decode_list_project_sequence_track_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ProjectSequenceView> sse_decode_list_project_sequence_view(
     SseDeserializer deserializer,
   );
@@ -1786,6 +1804,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectSequenceListView sse_decode_project_sequence_list_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectSequenceTimelineView sse_decode_project_sequence_timeline_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectSequenceTrackView sse_decode_project_sequence_track_view(
     SseDeserializer deserializer,
   );
 
@@ -2598,6 +2626,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_project_sequence_track_view(
+    List<ProjectSequenceTrackView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_project_sequence_view(
     List<ProjectSequenceView> self,
     SseSerializer serializer,
@@ -3113,6 +3147,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_sequence_list_view(
     ProjectSequenceListView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_sequence_timeline_view(
+    ProjectSequenceTimelineView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_sequence_track_view(
+    ProjectSequenceTrackView self,
     SseSerializer serializer,
   );
 

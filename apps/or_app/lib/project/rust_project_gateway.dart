@@ -535,39 +535,7 @@ class RustProjectGateway implements ProjectGateway {
         projectRevision: page.projectRevision,
         trackId: page.trackId,
         items: page.items
-            .map(
-              (clip) => ProjectTimelineClip(
-                clipId: clip.clipId,
-                playbackRate: _projectRationalRate(clip.playbackRate),
-                contentKind: switch (clip.contentKind) {
-                  rust.TimelineClipContentKindView.media =>
-                    ProjectTimelineClipContentKind.media,
-                  rust.TimelineClipContentKindView.text =>
-                    ProjectTimelineClipContentKind.text,
-                  rust.TimelineClipContentKindView.caption =>
-                    ProjectTimelineClipContentKind.caption,
-                  rust.TimelineClipContentKindView.compound =>
-                    ProjectTimelineClipContentKind.compound,
-                },
-                sequenceId: clip.sequenceId,
-                mediaId: clip.mediaId,
-                mediaName: clip.mediaName,
-                text: clip.text,
-                formatting: clip.formatting == null
-                    ? null
-                    : _projectTextFormatting(clip.formatting!),
-                reversed: clip.reversed,
-                hasAudio: clip.hasAudio,
-                animated: clip.animated,
-                link: clip.link,
-                frozen: clip.frozen,
-                timelineStart: _projectRationalTime(clip.timelineStart),
-                timelineDuration: _projectRationalTime(clip.timelineDuration),
-                sourceStart: clip.sourceStart == null
-                    ? null
-                    : _projectRationalTime(clip.sourceStart!),
-              ),
-            )
+            .map(_projectClip)
             .toList(growable: false),
         totalCount: page.totalCount.toInt(),
         offset: page.offset.toInt(),
@@ -1758,6 +1726,58 @@ class RustProjectGateway implements ProjectGateway {
       timelineStartDenominator: timelineStart.denominator,
       timelineDurationNumerator: timelineDuration.numerator.toInt(),
       timelineDurationDenominator: timelineDuration.denominator,
+    ),
+  );
+
+  @override
+  Future<ProjectSequenceTimeline> sequenceTimeline(
+    ProjectSessionHandle session,
+    String sequenceId,
+  ) async {
+    final view = await _host(session).sequenceTimeline(sequenceId: sequenceId);
+    return ProjectSequenceTimeline(
+      projectId: view.projectId,
+      projectInstanceId: view.projectInstanceId,
+      projectRevision: view.projectRevision.toInt(),
+      sequenceId: view.sequenceId,
+      name: view.name,
+      sequenceFrameRate: view.sequenceFrameRate == null
+          ? null
+          : ProjectRationalRate(
+              view.sequenceFrameRate!.numerator.toInt(),
+              view.sequenceFrameRate!.denominator,
+            ),
+      sequenceCanvas: view.sequenceCanvas == null
+          ? null
+          : ProjectSequenceCanvas(
+              view.sequenceCanvas!.width,
+              view.sequenceCanvas!.height,
+            ),
+      tracks: view.tracks
+          .map(
+            (track) => ProjectSequenceTrack(
+              trackId: track.trackId,
+              kind: _projectTimelineKind(track.kind),
+              state: _projectTrackState(track.state),
+              clips: track.clips.map(_projectClip).toList(),
+            ),
+          )
+          .toList(),
+    );
+  }
+
+  @override
+  Future<ProjectActionResult> runSequenceCommand(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String commandId,
+    required String arguments,
+  }) async => _action(
+    await _host(session).runSequenceCommand(
+      sequenceId: sequenceId,
+      commandId: commandId,
+      arguments: arguments,
     ),
   );
 
@@ -3039,6 +3059,64 @@ class RustProjectGateway implements ProjectGateway {
         ProjectTimelineTransition.filmBurn => 13,
         ProjectTimelineTransition.morph => 14,
       };
+
+  /// One clip as the app's model, from the bridge's view.
+  ///
+  /// A shared function rather than two copies, because the inside of a sequence and the
+  /// root timeline draw the same clips: a drill-in that converted them differently would
+  /// show a compound clip's sequence id, or a reversed clip's arrow, only on one level.
+  static ProjectTimelineClip _projectClip(rust.ProjectTimelineClipView clip) =>
+      ProjectTimelineClip(
+        clipId: clip.clipId,
+        playbackRate: _projectRationalRate(clip.playbackRate),
+        contentKind: switch (clip.contentKind) {
+          rust.TimelineClipContentKindView.media =>
+            ProjectTimelineClipContentKind.media,
+          rust.TimelineClipContentKindView.text =>
+            ProjectTimelineClipContentKind.text,
+          rust.TimelineClipContentKindView.caption =>
+            ProjectTimelineClipContentKind.caption,
+          rust.TimelineClipContentKindView.compound =>
+            ProjectTimelineClipContentKind.compound,
+        },
+        sequenceId: clip.sequenceId,
+        mediaId: clip.mediaId,
+        mediaName: clip.mediaName,
+        text: clip.text,
+        formatting:
+            clip.formatting == null ? null : _projectTextFormatting(clip.formatting!),
+        reversed: clip.reversed,
+        hasAudio: clip.hasAudio,
+        animated: clip.animated,
+        link: clip.link,
+        frozen: clip.frozen,
+        timelineStart: _projectRationalTime(clip.timelineStart),
+        timelineDuration: _projectRationalTime(clip.timelineDuration),
+        sourceStart:
+            clip.sourceStart == null ? null : _projectRationalTime(clip.sourceStart!),
+      );
+
+  /// One track's state as the app's model, shared by the root and a sequence.
+  static ProjectTimelineTrackState _projectTrackState(
+    rust.ProjectTimelineTrackStateView state,
+  ) => ProjectTimelineTrackState(
+    locked: state.locked,
+    visible: state.visible,
+    muted: state.muted,
+    solo: state.solo,
+    gainMillidecibels: state.gainMillidecibels,
+    panBasisPoints: state.panBasisPoints,
+    effects: [
+      for (final effect in state.effects)
+        ProjectTrackEffect(
+          id: effect.id,
+          amountMilli: effect.amountMilli,
+          radiusMilli: effect.radiusMilli,
+          levels: effect.levels,
+          bypassed: effect.bypassed,
+        ),
+    ],
+  );
 
   static ProjectTimelineTrackKind _projectTimelineKind(
     rust.TimelineTrackKindView kind,

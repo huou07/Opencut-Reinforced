@@ -671,10 +671,32 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required int deltaDenominator,
   });
 
+  /// Runs one ordinary timeline command INSIDE a held sequence.
+  ///
+  /// The scoped verb exists so the inside of a sequence is edited by the timeline's
+  /// own rules rather than by a second set of them; this is the window's door to it.
+  /// `command_id` names the inner verb and `arguments` is that verb's own argument
+  /// object, unparsed here on purpose — the engine validates it, and a bridge that
+  /// parsed the 24 shapes would be a third copy of them.
+  Future<ProjectActionResult> runSequenceCommand({
+    required String sequenceId,
+    required String commandId,
+    required String arguments,
+  });
+
   Future<ProjectActionResult> save();
 
   Future<ProjectTranscriptionModelView> selectTranscriptionModel({
     required String modelId,
+  });
+
+  /// One held sequence's whole timeline, for a drill-in editor.
+  ///
+  /// The clips come with their media names, which needs the same media read the root
+  /// timeline uses: a timeline drawn with `Media <id>` where the root draws `mo1.wav`
+  /// is the defect that produced `media_name` in the first place.
+  Future<ProjectSequenceTimelineView> sequenceTimeline({
+    required String sequenceId,
   });
 
   /// Silences a group, or auditions it, keeping everything else it holds.

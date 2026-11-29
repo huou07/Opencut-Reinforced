@@ -873,6 +873,32 @@ pub struct ProjectSequenceListView {
     pub items: Vec<ProjectSequenceView>,
 }
 
+/// One held sequence's timeline, as a drill-in editor draws it.
+///
+/// The tracks arrive WHOLE, clips included, unlike the root timeline's paged reads: a
+/// sequence is bounded by what fits in one document, and a drill-in that paged its
+/// clips would need its own paging UI for a timeline a person can see at once.
+#[derive(Clone, Debug)]
+pub struct ProjectSequenceTimelineView {
+    pub project_id: String,
+    pub project_instance_id: String,
+    pub project_revision: u64,
+    pub sequence_id: String,
+    pub name: String,
+    pub sequence_frame_rate: Option<RationalRateView>,
+    pub sequence_canvas: Option<SequenceCanvasView>,
+    pub tracks: Vec<ProjectSequenceTrackView>,
+}
+
+/// One track inside a held sequence.
+#[derive(Clone, Debug)]
+pub struct ProjectSequenceTrackView {
+    pub track_id: String,
+    pub kind: TimelineTrackKindView,
+    pub state: ProjectTimelineTrackStateView,
+    pub clips: Vec<ProjectTimelineClipView>,
+}
+
 pub struct ProjectTimelineClipPageView {
     pub project_id: String,
     pub project_instance_id: String,

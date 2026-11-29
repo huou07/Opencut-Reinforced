@@ -1798,6 +1798,58 @@ impl ProjectHostHandle {
         self.dispatch_command(envelope)
     }
 
+    /// Runs one ordinary timeline command INSIDE a held sequence.
+    ///
+    /// The scoped verb exists so the inside of a sequence is edited by the timeline's
+    /// own rules rather than by a second set of them; this is the window's door to it.
+    /// `command_id` names the inner verb and `arguments` is that verb's own argument
+    /// object, unparsed here on purpose — the engine validates it, and a bridge that
+    /// parsed the 24 shapes would be a third copy of them.
+    pub fn run_sequence_command(
+        &self,
+        sequence_id: String,
+        command_id: String,
+        arguments: String,
+    ) -> ProjectActionResult {
+        let sequence_id = match or_core::SequenceId::from_str(&sequence_id) {
+            Ok(sequence_id) => sequence_id,
+            Err(error) => return invalid_timeline_id("INVALID_SEQUENCE_ID", error.to_string()),
+        };
+        let arguments: serde_json::Value = match serde_json::from_str(&arguments) {
+            Ok(arguments) => arguments,
+            Err(_) => return action_error(timeline_arguments_error()),
+        };
+        let described = match self.host.describe() {
+            Ok(described) => described,
+            Err(error) => return action_error(host_error(error)),
+        };
+        // The inner version is omitted: the caller is this build calling its own
+        // dispatch table, so the version the table publishes IS the version. Stating one
+        // would make the window carry a copy of a number the core already knows, and it
+        // would go stale the day a descriptor moves.
+        let envelope = or_core::CommandEnvelope {
+            command_id: "timeline.sequences.command".to_owned(),
+            schema_version: or_core::CommandEnvelope::remove_timeline_sequence(
+                described.summary.project_id,
+                described.summary.project_instance_id,
+                described.summary.project_revision,
+                sequence_id,
+            )
+            .schema_version,
+            project_id: described.summary.project_id,
+            project_instance_id: described.summary.project_instance_id,
+            expected_project_revision: described.summary.project_revision,
+            arguments: serde_json::json!({
+                "sequence_id": sequence_id,
+                "command": {
+                    "command_id": command_id,
+                    "arguments": arguments,
+                },
+            }),
+        };
+        self.dispatch_command(envelope)
+    }
+
     /// Removes a shader from the project's library.
     pub fn remove_shader(&self, shader_id: String) -> ProjectActionResult {
         let shader_id = match or_core::ShaderId::from_str(&shader_id) {
@@ -1898,6 +1950,68 @@ mod sequence_verb_tests {
                 .expect("the list")
                 .items
                 .is_empty()
+        );
+    }
+}
+
+#[cfg(test)]
+mod sequence_timeline_read_tests {
+    use super::ProjectHostHandle;
+    use crate::api::project::tests::{TestHostDirectory, handle_without_artifact_service};
+    use or_core::CommandEnvelope;
+
+    /// The inside of a sequence is READABLE, with the tracks a person put there.
+    ///
+    /// The defect this lane exists for: the renderer could read a sequence's timeline
+    /// through an internal query and nothing else could, so a window had no way to show
+    /// what a sequence contains. A drill-in editor is only possible once the read exists.
+    #[test]
+    fn a_sequences_own_timeline_is_readable_with_the_tracks_it_holds() {
+        let directory = TestHostDirectory::new();
+        let handle: ProjectHostHandle = handle_without_artifact_service(&directory);
+        let made = handle.create_timeline_sequence("Shot".to_owned(), 24, 1, 1920, 1080);
+        assert!(made.succeeded);
+        let listed = handle.project_sequences().expect("the list");
+        let id = listed.items[0].id.clone();
+        let empty = handle.sequence_timeline(id.clone()).expect("the read");
+        assert_eq!(empty.sequence_id, id);
+        assert_eq!(empty.name, "Shot");
+        assert!(empty.tracks.is_empty(), "a new sequence holds no tracks");
+
+        // A track placed INSIDE the sequence, through the window's own door to the
+        // scoped verb. Using the door here rather than a hand-built envelope is what
+        // makes this lane about the surface a person reaches: the first version built
+        // the envelope itself and got the OUTER schema version wrong, which the door
+        // now derives from a real constructor.
+        let added = handle.run_sequence_command(
+            id.clone(),
+            "timeline.track.add".to_owned(),
+            serde_json::json!({
+                "track_id": or_core::TrackId::generate(),
+                "kind": "video",
+            })
+            .to_string(),
+        );
+        assert!(added.succeeded, "the inner track was added: {:?}", added.message);
+        let read = handle.sequence_timeline(id.clone()).expect("the read");
+        assert_eq!(read.tracks.len(), 1);
+        assert!(matches!(
+            read.tracks[0].kind,
+            crate::api::views::TimelineTrackKindView::Video
+        ));
+    }
+
+    /// A sequence the project does not hold is refused by id, not answered empty.
+    #[test]
+    fn a_sequence_the_project_lacks_is_refused_rather_than_answered_empty() {
+        let directory = TestHostDirectory::new();
+        let handle = handle_without_artifact_service(&directory);
+        let missing = handle
+            .sequence_timeline(or_core::SequenceId::generate().to_string())
+            .expect_err("a missing sequence is not an empty one");
+        assert!(
+            missing.code.contains("SEQUENCE") || missing.message.contains("sequence"),
+            "the refusal names what is missing: {missing:?}"
         );
     }
 }

@@ -72,6 +72,7 @@ class EditorTimelinePanel extends StatefulWidget {
     this.onCopyClip,
     this.onPasteClip,
     this.onToggleBladeMode,
+    this.onShowSequenceContents,
     required this.onSlipClip,
     required this.onRollClip,
     required this.onSlideClip,
@@ -233,6 +234,12 @@ class EditorTimelinePanel extends StatefulWidget {
   )?
   onPasteClip;
   final VoidCallback? onToggleBladeMode;
+
+  /// Shows what a compound clip's sequence holds.
+  ///
+  /// Absent rather than inert with no session: a menu item that opens nothing is how a
+  /// person learns to distrust the menu.
+  final ValueChanged<ProjectTimelineClip>? onShowSequenceContents;
   final Future<void> Function(
     ProjectReadModel,
     ProjectTimelineClip,
@@ -2249,6 +2256,17 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
           ),
         ),
         const PopupMenuDivider(),
+        // A compound clip's block says nothing about what it draws, so the one thing a
+        // person wants from it is missing: what is inside. Offered only for a compound
+        // clip, because a media clip's contents are its file and a title's are its words,
+        // both of which the clip already shows.
+        if (clip.contentKind == ProjectTimelineClipContentKind.compound) ...[
+          PopupMenuItem<_ClipMenuChoice>(
+            value: _ClipMenuChoice.contents,
+            enabled: widget.onShowSequenceContents != null,
+            child: const _ClipMenuItem('Show sequence contents', ''),
+          ),
+        ],
         PopupMenuItem<_ClipMenuChoice>(
           value: _ClipMenuChoice.advanced,
           child: const _ClipMenuItem('Advanced clip actions…', ''),
@@ -2291,6 +2309,8 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
         await widget.onDeleteClip!(project, clip);
       case _ClipMenuChoice.rippleDelete:
         await widget.onRippleDeleteClip!(project, clip);
+      case _ClipMenuChoice.contents:
+        widget.onShowSequenceContents?.call(clip);
       case _ClipMenuChoice.advanced:
         await _openClipDialog(track, clip);
     }
@@ -3725,6 +3745,7 @@ enum _ClipMenuChoice {
   delete,
   rippleDelete,
   advanced,
+  contents,
 }
 
 /// One context-menu row: label on the left, shortcut on the right.

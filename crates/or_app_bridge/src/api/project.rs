@@ -1120,6 +1120,80 @@ impl ProjectHostHandle {
         })
     }
 
+    /// One held sequence's whole timeline, for a drill-in editor.
+    ///
+    /// The clips come with their media names, which needs the same media read the root
+    /// timeline uses: a timeline drawn with `Media <id>` where the root draws `mo1.wav`
+    /// is the defect that produced `media_name` in the first place.
+    pub fn sequence_timeline(
+        &self,
+        sequence_id: String,
+    ) -> Result<ProjectSequenceTimelineView, ProjectBridgeError> {
+        let sequence_id =
+            or_core::SequenceId::from_str(&sequence_id).map_err(|error| ProjectBridgeError {
+                code: "INVALID_SEQUENCE_ID".to_owned(),
+                message: error.to_string(),
+            })?;
+        let described = self.host.describe().map_err(host_error)?;
+        let result = self.query(QueryEnvelope::project_sequence_timeline(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+            sequence_id,
+        ))?;
+        let view = result
+            .sequence_timeline
+            .as_ref()
+            .ok_or_else(unexpected_response_error)?;
+        let media_names = self.media_names();
+        let media_with_audio = self.media_with_audio();
+        Ok(ProjectSequenceTimelineView {
+            project_id: result.summary.project_id.to_string(),
+            project_instance_id: result.summary.project_instance_id.to_string(),
+            project_revision: result.summary.project_revision.value(),
+            sequence_id: view.sequence_id.to_string(),
+            name: view.name.clone(),
+            sequence_frame_rate: view.sequence_frame_rate.map(rational_rate_view),
+            sequence_canvas: view.sequence_canvas.map(|canvas| SequenceCanvasView {
+                width: canvas.width(),
+                height: canvas.height(),
+            }),
+            tracks: view
+                .tracks
+                .iter()
+                .map(|track| ProjectSequenceTrackView {
+                    track_id: track.track_id.to_string(),
+                    kind: match track.kind {
+                        TrackKind::Video => TimelineTrackKindView::Video,
+                        TrackKind::Audio => TimelineTrackKindView::Audio,
+                        TrackKind::Text => TimelineTrackKindView::Text,
+                        TrackKind::Caption => TimelineTrackKindView::Caption,
+                    },
+                    state: ProjectTimelineTrackStateView {
+                        locked: track.state.locked(),
+                        visible: track.state.visible(),
+                        muted: track.state.muted(),
+                        solo: track.state.solo(),
+                        gain_millidecibels: track.state.gain_millidecibels(),
+                        pan_basis_points: track.state.pan_basis_points(),
+                        effects: effect_entries_view(track.state.effects(), track.state.bypassed()),
+                        update_effects: false,
+                        bus: track.state.bus().map(|bus| bus.to_string()),
+                        update_bus: false,
+                        send_basis_points: track.state.send_basis_points(),
+                        send_is_pre_fader: track.state.send_is_pre_fader(),
+                        update_send_pre_fader: false,
+                        update_send: false,
+                    },
+                    clips: track
+                        .clips
+                        .iter()
+                        .map(|clip| timeline_clip_view(clip, &media_names, &media_with_audio))
+                        .collect(),
+                })
+                .collect(),
+        })
+    }
+
     pub fn list_timeline_clips(
         &self,
         track_id: String,

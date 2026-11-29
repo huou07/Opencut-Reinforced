@@ -1819,6 +1819,7 @@ class _AppShellState extends State<AppShell> {
               onInsertTimelineCompoundClip: _insertTimelineCompoundClip,
               onListProjectSequences: _listProjectSequences,
               onCreateProjectSequence: _createProjectSequence,
+              onReadSequenceTimeline: _readProjectSequenceTimeline,
               onUpdateTimelineTextClip: _updateTimelineTextClip,
               onUpdateTimelineClipVisualSettings:
                   _updateTimelineClipVisualSettings,
@@ -6364,6 +6365,23 @@ class _AppShellState extends State<AppShell> {
     try {
       final list = await widget.projectGateway.listProjectSequences(session);
       return list.items;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Reads one held sequence whole, for the contents panel.
+  ///
+  /// Answers null rather than throwing: the panel has a sentence for "could not be
+  /// read", and an exception at this seam would reach the person as a red banner about
+  /// a file instead of a sentence about a sequence.
+  Future<ProjectSequenceTimeline?> _readProjectSequenceTimeline(
+    String sequenceId,
+  ) async {
+    final session = _activeSession;
+    if (session == null) return null;
+    try {
+      return await widget.projectGateway.sequenceTimeline(session, sequenceId);
     } catch (_) {
       return null;
     }

@@ -19,6 +19,7 @@ import 'editor_timeline_dialogs.dart';
 import 'editor_guided_bar.dart';
 import 'editor_timeline_panel.dart';
 import 'composition_panel.dart';
+import 'sequence_contents_panel.dart';
 import 'sequence_name_dialog.dart';
 import 'meter_panel.dart';
 import 'scopes_panel.dart';
@@ -119,6 +120,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onInsertTimelineCompoundClip,
     this.onListProjectSequences,
     this.onCreateProjectSequence,
+    this.onReadSequenceTimeline,
     this.onUpdateTimelineTextClip,
     this.onMoveTimelineClip,
     this.onMoveTimelineClips,
@@ -323,6 +325,13 @@ class EditorShellPreviewScreen extends StatefulWidget {
   /// command itself would be a second place that knows how a project edit is run.
   final Future<List<ProjectSequenceSummary>?> Function(String name)?
   onCreateProjectSequence;
+
+  /// Reads one held sequence's whole timeline, for the contents panel.
+  ///
+  /// A callback rather than a gateway call: the shell owns the session, and a screen
+  /// that opened its own session would be a second place that knows how a read is run.
+  final Future<ProjectSequenceTimeline?> Function(String sequenceId)?
+  onReadSequenceTimeline;
   final Future<void> Function(
     ProjectReadModel,
     ProjectTimelineTrack,
@@ -1479,6 +1488,66 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     );
   }
 
+  /// The sequence whose contents the panel is showing, or null at the root level.
+  ///
+  /// A drill-in is a READ here rather than a swap of the whole editor: the timeline below
+  /// is still the project's, and replacing it would mean every panel had to know which
+  /// level it was pointing at. What changes is what the side panel says, which is what a
+  /// person wants when they ask "is this clip what I think it is".
+  ProjectSequenceTimeline? _openSequence;
+  bool _openSequenceLoading = false;
+  String? _openSequenceError;
+
+  /// Reads the sequence a clip draws, so the panel can show what it holds.
+  Future<void> _showSequenceContents(ProjectTimelineClip clip) async {
+    final sequenceId = clip.sequenceId;
+    final read = widget.onReadSequenceTimeline;
+    if (sequenceId == null || read == null) {
+      _showTimelineEditError(
+        'That clip does not name a sequence this window can read.',
+      );
+      return;
+    }
+    setState(() {
+      _openSequenceLoading = true;
+      _openSequenceError = null;
+    });
+    final opened = await read(sequenceId);
+    if (!mounted) return;
+    setState(() {
+      _openSequenceLoading = false;
+      if (opened == null) {
+        _openSequenceError =
+            'That sequence could not be read. It may have been removed in another window.';
+      } else {
+        _openSequence = opened;
+        _openSequenceError = null;
+      }
+    });
+  }
+
+  Future<void> _reloadOpenSequence() async {
+    final open = _openSequence;
+    if (open == null) return;
+    await _showSequenceContents(
+      ProjectTimelineClip(
+        clipId: 'reload',
+        contentKind: ProjectTimelineClipContentKind.compound,
+        sequenceId: open.sequenceId,
+        timelineStart: ProjectRationalTime(BigInt.zero, 1),
+        timelineDuration: ProjectRationalTime(BigInt.one, 1),
+      ),
+    );
+  }
+
+  void _closeSequenceContents() {
+    setState(() {
+      _openSequence = null;
+      _openSequenceError = null;
+      _openSequenceLoading = false;
+    });
+  }
+
   ProjectTimelineClip? get _selectedInspectorClip {
     final selectedId = _selectedClipId;
     final project = widget.project;
@@ -1729,6 +1798,15 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   onOpenCompositionClip: _openCompositionClip,
                   onLoadCompositionDependencies: _loadCompositionDependencies,
                   onRenderComposition: _renderComposition,
+                  sequence: _openSequence,
+                  sequenceLoading: _openSequenceLoading,
+                  sequenceError: _openSequenceError,
+                  onReloadSequence: _openSequence == null
+                      ? null
+                      : _reloadOpenSequence,
+                  onCloseSequence: _openSequence == null
+                      ? null
+                      : _closeSequenceContents,
                   masterGainMillidecibels: _masterGain,
                   masterCeilingMillidecibels: _masterCeiling,
                   loudnessCorrection: _loudnessCorrection,
@@ -1992,6 +2070,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             onAddCaption: () => _showAddTimelineTextClip(
               ProjectTimelineClipContentKind.caption,
             ),
+            onShowSequenceContents: widget.onReadSequenceTimeline == null
+                ? null
+                : _showSequenceContents,
             onInsertSequenceClip: widget.onInsertTimelineCompoundClip != null &&
                     widget.onListProjectSequences != null
                 ? _showAddTimelineSequenceClip
@@ -2115,6 +2196,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             onAddCaption: () => _showAddTimelineTextClip(
               ProjectTimelineClipContentKind.caption,
             ),
+            onShowSequenceContents: widget.onReadSequenceTimeline == null
+                ? null
+                : _showSequenceContents,
             onTimelineEditError: _showTimelineEditError,
             mediaItems: widget.mediaPage?.items ?? const [],
             mediaPreviews: widget.mediaPreviews,
@@ -2147,6 +2231,22 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
           void onClose() => Navigator.of(sheetContext).pop();
 
           final selectedTrack = _selectedInspectorTrack;
+          // The drill-in REPLACES the inspector sheet while it is open: a person who
+          // asked what a sequence holds is reading one thing, and showing it beside an
+          // inspector for a clip on the root timeline would be two answers to two
+          // different questions.
+          if (tool == 'Inspector' && _openSequence != null) {
+            return SizedBox(
+              height: height,
+              child: SequenceContentsPanel(
+                sequence: _openSequence,
+                loading: _openSequenceLoading,
+                error: _openSequenceError,
+                onRefresh: _reloadOpenSequence,
+                onClose: _closeSequenceContents,
+              ),
+            );
+          }
           if (tool == 'Inspector') {
             return SizedBox(
               height: height,
@@ -2676,6 +2776,11 @@ class _EditorToolPanel extends StatelessWidget {
     this.pickMotionScene,
     required this.onNotice,
     this.onClose,
+    this.sequence,
+    this.sequenceLoading = false,
+    this.sequenceError,
+    this.onReloadSequence,
+    this.onCloseSequence,
     this.onResetMeterHolds,
     this.compositions = const [],
     this.onReloadCompositions,
@@ -2698,6 +2803,13 @@ class _EditorToolPanel extends StatelessWidget {
   /// Absent when the panel cannot reach the timeline, rather than inert: a row
   /// that looks openable and does nothing teaches people not to trust the list.
   final ValueChanged<String>? onOpenCompositionClip;
+
+  /// The sequence whose contents are being shown, or null at the root level.
+  final ProjectSequenceTimeline? sequence;
+  final bool sequenceLoading;
+  final String? sequenceError;
+  final VoidCallback? onReloadSequence;
+  final VoidCallback? onCloseSequence;
 
   /// Reads the files one render read, when a row is expanded.
   ///
@@ -2875,6 +2987,18 @@ class _EditorToolPanel extends StatelessWidget {
       );
     }
 
+    // The drill-in sits ABOVE the tool switch so it appears in every tool: a person who
+    // asked what a sequence holds is reading one answer, and a tool tab that replaced it
+    // would lose the question they were in the middle of answering.
+    if (sequence != null || sequenceError != null) {
+      return SequenceContentsPanel(
+        sequence: sequence,
+        loading: sequenceLoading,
+        error: sequenceError,
+        onRefresh: onReloadSequence,
+        onClose: onCloseSequence,
+      );
+    }
     if (selectedTool == 'Text') {
       return _ToolActionsPanel(
         title: 'Text',

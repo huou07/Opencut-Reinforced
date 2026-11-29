@@ -1946,6 +1946,52 @@ class ProjectSequenceSummary {
   final ProjectSequenceCanvas? sequenceCanvas;
 }
 
+/// One track inside a held sequence, as a drill-in editor draws it.
+class ProjectSequenceTrack {
+  const ProjectSequenceTrack({
+    required this.trackId,
+    required this.kind,
+    required this.state,
+    required this.clips,
+  });
+
+  final String trackId;
+  final ProjectTimelineTrackKind kind;
+  final ProjectTimelineTrackState state;
+  final List<ProjectTimelineClip> clips;
+}
+
+/// One held sequence's whole timeline.
+///
+/// Its own class rather than [ProjectSequenceSummary]: a summary is what a picker shows
+/// and this is what an editor draws, and a single class carrying both would make every
+/// picker row pay for a timeline it never reads.
+class ProjectSequenceTimeline {
+  const ProjectSequenceTimeline({
+    required this.projectId,
+    required this.projectInstanceId,
+    required this.projectRevision,
+    required this.sequenceId,
+    required this.name,
+    required this.tracks,
+    this.sequenceFrameRate,
+    this.sequenceCanvas,
+  });
+
+  final String projectId;
+  final String projectInstanceId;
+  final int projectRevision;
+  final String sequenceId;
+  final String name;
+  final List<ProjectSequenceTrack> tracks;
+  final ProjectRationalRate? sequenceFrameRate;
+  final ProjectSequenceCanvas? sequenceCanvas;
+
+  /// Every clip in the sequence, across its tracks.
+  int get clipCount =>
+      tracks.fold(0, (total, track) => total + track.clips.length);
+}
+
 class ProjectSequenceList {
   const ProjectSequenceList({
     required this.projectId,
@@ -4537,6 +4583,30 @@ abstract interface class ProjectGateway {
     required ProjectRationalTime timelineStart,
     required ProjectRationalTime timelineDuration,
   });
+  /// One held sequence's whole timeline, for a drill-in editor.
+  ///
+  /// Whole rather than paged: a sequence is bounded by what fits in one document, so a
+  /// drill-in that paged its clips would need its own paging UI for a timeline a person
+  /// can see at once.
+  Future<ProjectSequenceTimeline> sequenceTimeline(
+    ProjectSessionHandle session,
+    String sequenceId,
+  );
+
+  /// Runs one ordinary timeline command inside a held sequence.
+  ///
+  /// The command is named and its arguments are JSON, rather than one method per inner
+  /// verb: the inside of a sequence is edited by the timeline's OWN verbs, and a
+  /// gateway that spelled out 24 of them would be a second copy of a list the engine
+  /// already keeps.
+  Future<ProjectActionResult> runSequenceCommand(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String commandId,
+    required String arguments,
+  });
+
   /// Makes a sequence the project holds.
   ///
   /// A creation verb rather than a whole-registry write: a sequence carries a
