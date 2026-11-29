@@ -112,6 +112,71 @@ fn a_compound_clip_naming_a_sequence_the_project_lacks_is_refused() {
     assert_eq!(error.code, OperationErrorCode::TimelineSequenceNotFound);
 }
 
+/// A sequence held INSIDE another sequence keeps its inner one alive.
+///
+/// The use-scan walked the ROOT timeline only. A compound clip sitting on a held sequence's
+/// own track names its target just as plainly, and removing that target left the encoder
+/// refusing the state the command had just created — a project that can no longer be saved,
+/// produced by a command that said it succeeded. The shape here is legal at every step: the
+/// inner sequence's clip names the outer one, and nothing on the root names either.
+#[test]
+fn a_sequence_a_held_sequence_draws_cannot_be_removed() {
+    let mut session = session_with_state("sequence-nested-reference", 0);
+    create_sequence(&mut session, SEQUENCE_A, "Outer").unwrap();
+    create_sequence(&mut session, SEQUENCE_B, "Inner").unwrap();
+    // A video track INSIDE the inner sequence, holding a compound clip that names the outer.
+    let track = "44444444-4444-4444-8444-444444444444";
+    run_in_sequence(
+        &mut session,
+        SEQUENCE_B,
+        json!({
+            "command_id": "timeline.track.add",
+            "arguments": { "track_id": track, "kind": "video" },
+        }),
+    )
+    .unwrap();
+    run_in_sequence(
+        &mut session,
+        SEQUENCE_B,
+        json!({
+            "command_id": "timeline.clip.insert_content",
+            "arguments": {
+                "clip_id": "55555555-5555-4555-8555-555555555555",
+                "track_id": track,
+                "timeline_start": { "numerator": 0, "denominator": 1 },
+                "timeline_duration": { "numerator": 1, "denominator": 1 },
+                "content": { "type": "compound", "sequence": SEQUENCE_A },
+                "settings": settings_json(),
+            },
+        }),
+    )
+    .unwrap();
+
+    let revision = session.project_revision();
+    let removal = CommandEnvelope::remove_timeline_sequence(
+        session.project_id(),
+        session.project_instance_id(),
+        revision,
+        SequenceId::from_str(SEQUENCE_A).unwrap(),
+    );
+    let refused = session
+        .execute_command(removal)
+        .expect_err("the outer sequence is still drawn from inside another one");
+    assert_eq!(refused.code, OperationErrorCode::TimelineSequenceInUse);
+
+    // And the one nothing draws still goes, so the guard is not simply shut.
+    let revision = session.project_revision();
+    let ok = CommandEnvelope::remove_timeline_sequence(
+        session.project_id(),
+        session.project_instance_id(),
+        revision,
+        SequenceId::from_str(SEQUENCE_B).unwrap(),
+    );
+    session
+        .execute_command(ok)
+        .expect("the inner sequence is drawn by nothing");
+}
+
 #[test]
 fn a_compound_clip_may_not_sit_on_an_audio_track() {
     let mut session = session_with_state("sequence-audio", 0);

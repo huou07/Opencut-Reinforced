@@ -42,6 +42,17 @@ const SEQUENCE_EDIT_COMMANDS: [&str; 24] = [
     TIMELINE_SEQUENCE_SETTINGS_ID,
 ];
 
+/// Whether any clip on `track` is a compound clip naming `sequence_id`.
+///
+/// One predicate for the two scans the removal performs, because a rule written twice is a
+/// rule that will disagree with itself. It once lived only in the root scan.
+fn draws_sequence(track: &crate::TimelineTrack, sequence_id: crate::SequenceId) -> bool {
+    track
+        .clips()
+        .iter()
+        .any(|clip| clip.content().sequence_id() == Some(sequence_id))
+}
+
 impl ProjectSession {
     pub(super) fn apply_timeline_track_add(
         &mut self,
@@ -2251,12 +2262,31 @@ impl ProjectSession {
         // Refused while a compound clip still names it. A removal that left a
         // dangling reference would not be an edit, it would be a project that can no
         // longer be saved: the encoder refuses the state the command would create.
-        let named = self.project.timeline().tracks().iter().any(|track| {
-            track
-                .clips()
+        //
+        // Every sequence is scanned, not only the root. A compound clip sitting on a held
+        // sequence's own track names its target just as plainly, and the root-only scan let
+        // `timeline.sequences.remove` delete a sequence that a sequence still drew — the
+        // command reported success and produced a project the encoder then refused, so the
+        // next save failed with no edit in between to explain it. The sequence being removed
+        // is skipped: its own clips are going with it.
+        let named = self
+            .project
+            .timeline()
+            .tracks()
+            .iter()
+            .any(|track| draws_sequence(track, arguments.sequence_id))
+            || self
+                .project
+                .sequences()
                 .iter()
-                .any(|clip| clip.content().sequence_id() == Some(arguments.sequence_id))
-        });
+                .filter(|sequence| sequence.id() != arguments.sequence_id)
+                .any(|sequence| {
+                    sequence
+                        .timeline()
+                        .tracks()
+                        .iter()
+                        .any(|track| draws_sequence(track, arguments.sequence_id))
+                });
         if named {
             return Err(OperationError::new(
                 OperationErrorCode::TimelineSequenceInUse,

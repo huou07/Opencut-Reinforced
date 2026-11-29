@@ -181,6 +181,14 @@ one validated command path with exact, comparable values.
   the product can reach. The caller's frame is still a ceiling, and a sequence of titles — with
   no video clip to measure — still falls back to the blank size.
 
+- **R16o** Removing a sequence MUST be refused while ANY sequence draws it, not only while
+  the root timeline does. A compound clip on a held sequence's own track names its target just
+  as plainly, and a root-only scan let `timeline.sequences.remove` delete a sequence another
+  sequence still drew: the command reported success and produced a project the encoder then
+  refused, so the next SAVE failed with no edit in between to explain it. The sequence being
+  removed is skipped, because its own clips go with it, and one predicate serves both scans so
+  a rule written once cannot disagree with itself.
+
 - **R16** A compound clip MUST name its sequence, not embed it. A sequence is held
   once, at document level, and is drawn by any number of compound clips. The reason
   is not size alone: an embedded copy would make "the same inner timeline" and "two
@@ -359,6 +367,7 @@ A compound clip occupies one block on the timeline, and the timeline it draws is
 | R16m (the consequence) | `crates/or_app_bridge/src/preview.rs::an_edit_inside_a_sequence_makes_a_delivery_stale` — a real file and a real delivery record, then a title rewritten through the scoped verb; the record matches before the edit and does not after, while the ROOT clip's digest is unchanged. **Proven red** by removing the sequence walk: `an edit inside a sequence must stop the delivery being reused` | unit |
 | R16m | `crates/or_core/src/render_snapshot.rs::tests::{rewriting_a_clip_s_words_moves_the_snapshot, pointing_a_compound_clip_at_another_sequence_moves_the_snapshot, editing_a_held_sequence_moves_the_snapshot}` — each reads ONE document before and after an edit, asserts the project id is unchanged, and asserts the CLIP's own digest moved. **Proven red** three times by reverting the fix: the first version of these lanes passed against the defective digest because the two fixtures minted two project ids, so the projection was rewritten to compare one document with itself | unit |
 | R16n | `crates/or_app_bridge/src/preview.rs::shutter_integration_tests::a_sequence_with_no_canvas_is_drawn_at_the_size_of_its_biggest_clip` — a canvas-less sequence holds one 1280×720 clip and is sized 1280×720; an export bound still shrinks it; a sequence of titles with no video clip falls back to the blank size. **Proven red** by restoring the `MAX_BLANK_*` fallback: `left: (640, 360)` against `right: (1280, 720)` | unit |
+| R16o | `crates/or_core/src/application/tests/sequences.rs::a_sequence_a_held_sequence_draws_cannot_be_removed` — an inner sequence holds a compound clip naming an outer one, nothing on the root names either; removing the outer is refused `TimelineSequenceInUse`, and removing the inner (which nothing draws) still succeeds. **Proven red** by restoring the root-only scan: the removal returned `changed: true` | unit |
 | R16a, AC10a | `crates/or_core/src/application/tests/sequences.rs` (six lanes: name/rate/canvas, a name it cannot show, one undo step each, a sequence a clip draws, a missing sequence, an audio track); `crates/or_cli/tests/semantic_cli.rs::timeline_sequences_are_created_listed_and_removed`; `apps/or_app/test/project_error_message_test.dart` (the three refusals read as sentences) | unit + CLI + widget |
 | R16c, AC10c | `apps/or_app/test/sequence_clip_paste_test.dart` (both lanes proven red by disabling the compound clipboard arm) | widget |
 | R16b, AC10b | `crates/or_app_bridge/src/preview.rs::a_compound_clip_draws_the_sequence_it_names` (byte identity, proven red by disabling the nested branch); `crates/or_cli/tests/semantic_cli.rs::a_compound_clip_can_be_placed_and_is_refused_when_it_names_nothing` | unit + CLI |
