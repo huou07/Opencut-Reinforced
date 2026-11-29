@@ -1,0 +1,90 @@
+# A Rive that draws without a window
+
+Date: 2026-11-29
+Commit: `5c27f4e1`, `bf1b6c67`
+Rows: Rive (matrix), ADR 0025
+
+## What was asked
+
+The owner took the decision ADR 0023 was waiting for, with four conditions: official
+runtime rather than a reimplementation; optional, pinned and compatibility-checked, so OR
+starts and edits video without it; licence, buildability and renderer support checked
+before choosing; and the plugin system out of scope.
+
+## What was checked before anything was written
+
+| Question | Answer | How |
+|---|---|---|
+| Licence | MIT | the raw `LICENSE` file of `rive-app/rive-runtime`, not the repository badge |
+| Newest tag | `runtime-v0.1.830` | `git ls-remote --tags` |
+| Builds on Debian 13 | **yes** | its own `build/build_rive.sh release` produced `librive.a`, `librive_pls_renderer.a`, `librive_decoders.a` and the rest |
+| Builds on macOS 27.2 | toolchain present | Xcode 27.2, Apple clang 21 |
+| Builds on Windows 11 | toolchain present | VS 2022 BuildTools, MSVC 14.44, Windows SDK; its docs ask for the *C++ Clang Compiler for Windows* component |
+| Which backends a default build carries | GL only | `nm` over `librive_pls_renderer.a` finds `RenderContextGLImpl` and nothing else |
+| Headless on a display-less host | **yes** | a surfaceless EGL context (`EGL_PLATFORM_SURFACELESS_MESA`) initialises against Mesa and reports EGL 1.5 |
+| Is there a wgpu backend? | yes, opt-in | `rive::ore::ContextWGPU::Make(wgpu::Device, wgpu::Queue, …)`, shipped behind Dawn-derived headers and `with-webgpu` |
+
+The wgpu backend was the tempting choice — OR already owns a device — and it was rejected
+for the reason the whole ADR turns on: it exists only in a build configured for it, and an
+optional dependency that OR must be able to start without cannot be a `cargo` dependency of
+the process that has to start.
+
+## What was built
+
+`scripts/rive-render/` holds the companion: `main.cpp` (load, choose, advance, fit, write),
+`egl_context.hpp` (one headless context per platform), `png_writer.hpp` (a PNG writer with
+no dependency at all, using stored deflate blocks) and `build_rive_companion.sh` (the
+recipe, with the tag pinned in one place). The catalog entry is id `rive`, category
+Animation, `package: None`, a job that writes `frame-NNNN.png` and an FFmpeg VP9 stitch —
+the same shape as glTF and HTML.
+
+## Three defects the build found, and what each teaches
+
+1. **`llvm-ar` is not `ar` on this host.** The runtime's archive step calls it by name; a
+   Debian install has `ar` and, without the `llvm` package, nothing at that path. Symptom:
+   `llvm-ar: not found` at the end of a twenty-minute compile.
+2. **The release objects are LLVM bitcode.** Linking without `-flto` reports
+   `file format not recognized`, which reads like a corrupt archive rather than a missing
+   flag.
+3. **A feature macro defined on one side only is an ODR violation.** The first working
+   render aborted with `std::bad_alloc` inside the first artboard. The cause was not
+   memory: `rive.make` shows the library compiled with `WITH_RIVE_TOOLS`, `RIVE_CANVAS`,
+   `RIVE_DESKTOP_GL`, `WITH_RIVE_LAYOUT` and friends, and a class whose layout those macros
+   change had two different layouts across the ABI. The build script now copies that list
+   from the build that produced the archives, and the lane asserts the list is there —
+   because the symptom is an allocation failure, not a link error.
+
+## Proof it draws
+
+```
+rive-render additive_blendmode_test.riv /tmp/riveframes 3 30 128 96
+drawing state machine State Machine 1
+wrote 3 frame(s) at 128x96 into /tmp/riveframes
+
+frame-0000: 128x96 depth=8 ctype=6 opaque=0/12288     distinct_colours=0
+frame-0001: 128x96 depth=8 ctype=6 opaque=9216/12288  distinct_colours=80
+frame-0002: 128x96 depth=8 ctype=6 opaque=9216/12288  distinct_colours=84
+```
+
+The PNGs were decoded back and counted rather than trusted: correct signature, correct
+depth and colour type, and real pictures whose opaque area and colour count change between
+frames. Frame 0 being transparent is the asset's own first frame, not a failure.
+
+`rive-render --version` answers `rive-render (rive-runtime runtime-v0.1.830)`.
+
+## Lanes
+
+| Claim | Lane | Proven red by |
+|---|---|---|
+| The adapter is a companion shaped like the others, and runs a COMPILED helper so there is no package to install | `crates/or_core/src/external_tools.rs::the_rive_adapter_draws_with_the_official_runtime_it_builds` | giving the entry `package: Some("rive")` → `the Rive helper is a compiled program, so there is no package to install` |
+| The pin lives in the recipe, and the tag reaches the compiler | same lane (`RIVE_RUNTIME_TAG=…`, `OR_RIVE_RUNTIME_TAG`) | removing the define |
+| The feature macros travel with the recipe | same lane (`-DRIVE_DESKTOP_GL`) | (asserted, not sabotaged: the failure it prevents is a runtime abort this lane cannot reach) |
+
+## What this does NOT claim
+
+- No layer or keyframe import: what arrives is a render plus its source, the agreement
+  every companion makes.
+- No in-app Rive panel, no per-clip state-machine input control, no MotionScene node.
+- The Windows build has not been MADE. Its toolchain is present and the runtime documents
+  its prerequisites; that is readiness, not a verified build, and this page does not
+  pretend otherwise.

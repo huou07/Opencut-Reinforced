@@ -1,6 +1,6 @@
 # ADR 0023 — Two rows are BLOCKED, not missing
 
-Status: accepted
+Status: accepted, partly superseded by ADR 0025
 Date: 2026-11-29
 
 ## Context
@@ -31,6 +31,20 @@ tree does the thing *yet*, which is a work item. Neither of these is a work item
 
 The matrix has a class for this and neither row used it: **BLOCKED** — "needs a decision,
 a licence or hardware the project cannot assume".
+
+## Update — 2026-11-29, the owner decided both rows
+
+The owner took both decisions the same day this ADR was written:
+
+- **Rive** is IN SCOPE and ships through the OFFICIAL runtime as an optional companion.
+  ADR 0025 supersedes the Rive half of this document: the runtime is MIT, it builds, and
+  it draws a `.riv` headlessly. The matrix row moved from BLOCKED to PARTIAL because the
+  capability now partly exists rather than waiting on a decision.
+- **The plugin system** is OUT OF SCOPE for this mission. No plugin manager, no plugin
+  API, no WASM sandbox, no native loader, no marketplace. The row stays **BLOCKED**, and
+  the reason is now stronger than "needs a separate trust review": it is a scope decision,
+  not a queue item. The architecture stays able to grow one later; nothing is built for a
+  need that has not been stated.
 
 ## Decision
 

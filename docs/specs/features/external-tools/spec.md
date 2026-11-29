@@ -162,8 +162,24 @@ broken install should say why instead of opening a window that dies.
   opens, and an output that is a flat render MUST NOT claim to be structured — the
   source file is what stays editable and it is recorded beside the output.
 
+- **R14a** An engine whose runtime is a COMPILED LIBRARY MUST be reached the same way,
+  through a helper the project builds from a PINNED runtime rather than through a script
+  a package manager supplied. Four things follow, and each is checkable:
+  - the catalog entry names NO package, because there is nothing a package manager
+    installed and a probe that named one would send a person looking for it;
+  - the version the helper was built against MUST be answerable by running it, because a
+    helper built for an older runtime refuses a newer file and the person needs to know
+    which side to update;
+  - the build recipe MUST travel with the product, so the install step is reproducible
+    rather than a sequence of commands someone has to reconstruct;
+  - the recipe MUST carry the FEATURE MACROS the runtime's own build used. A macro that
+    changes a class layout and is defined on one side only is an ODR violation whose
+    symptom is an allocation failure inside the engine, not a link error — so a recipe
+    that omits them fails in the least diagnosable way available.
+
 ## Test mapping
 | R14 | `crates/or_core/src/external_tools.rs::tests::the_html_adapter_is_a_sidecar_that_writes_frames_and_stitches_them` — the HTML adapter as the catalog states it: project-scoped, probed through `puppeteer`'s own manifest, `run` None because there is nothing to launch directly, a `node` job whose input extensions are `html`/`htm`, a script the project owns, a FOLDER output and a stitch, and an output set that names Video while `OutputKind::Video::is_structured()` stays false. **Proven red** by giving the entry a `run` (`node`): the lane fails on `there is nothing to launch directly, only a job to start` | unit |
+| R14a | `crates/or_core/src/external_tools.rs::tests::the_rive_adapter_draws_with_the_official_runtime_it_builds` — the Rive entry as R14a states it: project-scoped, `package` NONE because the helper is a compiled program, a job whose program is `rive-render` with `riv` input and a FOLDER output and a stitch, a build recipe the product embeds that carries the pinned tag and the runtime's own feature macros, and `--version` able to report that tag. **Proven red** by giving the entry `package: Some("rive")`: `the Rive helper is a compiled program, so there is no package to install` | unit |
 
 | Criterion | Check | Kind |
 |---|---|---|

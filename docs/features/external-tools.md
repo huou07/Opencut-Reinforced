@@ -178,6 +178,21 @@ beside it. Neither adds a renderer or a runtime to the core.
   loads and would otherwise be a silent success. This is the HTML/CSS/JS adapter the
   code-to-video row names — and it is still a sidecar, because a browser is a
   JavaScript runtime *and* a second renderer.
+- **Rive** — catalog id `rive`, MIT (`rive-runtime`). `scripts/rive-render` is not a
+  script: the official runtime is C++, so the project ships a **build recipe**
+  (`build_rive_companion.sh`) that turns a checkout pinned at `runtime-v0.1.830` into a
+  compiled helper, `rive-render`. The helper loads the file, picks a state machine (or
+  an animation, or a still artboard), advances it at a FIXED 1/120 s step, fits the
+  artboard with `Fit::contain` and writes `frame-0000.png` …, which FFmpeg stitches into
+  one clip exactly as the glTF and HTML routes do. Fixed steps are not a preference: the
+  runtime documents state machines as deterministic only at fixed steps, so a variable
+  step would render one file two different ways on two machines. It draws through a
+  **headless** GL context — EGL's surfaceless platform on Linux, CGL on macOS, a pbuffer
+  on Windows — so `or tools start rive` works over ssh and in CI, and `--version` reports
+  the runtime tag the helper was built against, because that is what decides whether a
+  file is readable. Nothing of Rive reaches `or_core`, `or_render` or the Flutter
+  process; ADR 0025 records why this is a companion rather than an in-process dependency,
+  and why it is nonetheless the *official* runtime rather than a reimplementation.
 - **glTF** — catalog id `gltf`, MIT (`three.js`). `scripts/gltf-render` renders
   a `.gltf` or `.glb` to a PNG sequence in a browser, `or tools run ffmpeg`
   turns the frames into a clip, and `scripts/make_gltf_fixture.sh` records both
