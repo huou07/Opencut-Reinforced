@@ -121,6 +121,25 @@ fn compositions_against(
         .collect())
 }
 
+/// The ledger's stat-based fingerprint, read beside the project.
+///
+/// A free function for the same reason the other three are: the answer is about a
+/// folder, and a lane that needed a live host to ask "does an edited image change the
+/// number" would be testing the host.
+fn compositions_fingerprint(project_path: &std::path::Path) -> Result<u64, ProjectBridgeError> {
+    let root = project_path
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let ledger =
+        or_core::load_ledger(&root.join(or_core::COMPOSITION_LEDGER_FILE)).map_err(|error| {
+            ProjectBridgeError {
+                code: "COMPOSITION_LEDGER_UNREADABLE".to_owned(),
+                message: error.message().to_owned(),
+            }
+        })?;
+    Ok(ledger.fingerprint(root))
+}
+
 /// The files one link reads beside its source, and which of them moved.
 ///
 /// An unknown id is an EMPTY list rather than an error: a link removed between the
@@ -1001,6 +1020,22 @@ impl ProjectHostHandle {
         // report the clips beyond the first page as gone.
         let media = self.media_ids();
         compositions_against(&self.project_path, Some(&media))
+    }
+
+    /// A cheap fingerprint of the composition ledger and every file it names.
+    ///
+    /// The window polls this to decide whether the panel is worth reading again. It
+    /// opens no file: a source and each of its images contribute their length and
+    /// modification time, so an unchanged folder costs a few `stat` calls rather than
+    /// a read of every byte a render consumed.
+    ///
+    /// It answers "has anything moved", NOT "is the render current" — two pictures of
+    /// the same length written inside one clock tick share a fingerprint, and that is
+    /// why the state itself still reads the bytes. A ledger that cannot be read has no
+    /// fingerprint to give, so the caller keeps whatever it last saw instead of being
+    /// told the folder changed.
+    pub fn composition_fingerprint(&self) -> Result<u64, ProjectBridgeError> {
+        compositions_fingerprint(&self.project_path)
     }
 
     /// The files one render reads beside its own source, and which of them moved.
@@ -5936,7 +5971,8 @@ mod clip_link_view_tests {
 #[cfg(test)]
 mod composition_view_tests {
     use super::{
-        compositions_against, compositions_dependencies, compositions_for, compositions_refresh,
+        compositions_against, compositions_dependencies, compositions_fingerprint,
+        compositions_for, compositions_refresh,
     };
 
     /// A project folder with a ledger beside it, so the bridge reads the same
@@ -5969,6 +6005,80 @@ mod composition_view_tests {
                 "render":{{"frame_rate_numerator":30,"frame_rate_denominator":1,"width":1920,"height":1080}},
                 "digest":"{digest}"}}]}}"#
         )
+    }
+
+    /// The fingerprint moves when a file beside the project moves, and only then.
+    ///
+    /// This is the whole contract the window polls on: nothing moved must cost a few
+    /// `stat` calls and answer the same number, and one edited image must answer a
+    /// different one. Both halves are asserted, because a fingerprint that changed on
+    /// every call would make the panel read the folder every two seconds forever, and
+    /// one that never changed would freeze it.
+    #[test]
+    fn the_fingerprint_moves_only_when_a_file_beside_the_project_does() {
+        let digest =
+            or_core::CompositionLink::digest_of(b"original", or_core::CompositionRender::DEFAULT);
+        let ledger = format!(
+            r#"{{"format":"opencut-reinforced-compositions","schema_version":1,"links":[{{
+                "id":"link-1","source_kind":"scene","source":"scene.json",
+                "media_id":"media-1","output":"clip-1",
+                "render":{{"frame_rate_numerator":30,"frame_rate_denominator":1,"width":1920,"height":1080}},
+                "digest":"{digest}","dependencies":[
+                  {{"path":"images/logo.png","digest":"0000000000000000"}}]}}]}}"#
+        );
+        let (_guard, project) = project_with_ledger("fingerprint", "original", &ledger);
+        let root = project.parent().expect("a folder").to_path_buf();
+        std::fs::create_dir_all(root.join("images")).expect("the images folder");
+        std::fs::write(root.join("images/logo.png"), b"one").expect("the image");
+
+        let first = compositions_fingerprint(&project).expect("a fingerprint");
+        assert_eq!(
+            first,
+            compositions_fingerprint(&project).expect("a fingerprint"),
+            "an unchanged folder is the same fingerprint"
+        );
+
+        // A same-length rewrite. This is the case the design does NOT claim to catch
+        // through the bytes, so the length must NOT be what distinguishes it: writing
+        // three bytes over three bytes changes the modification time, and that is the
+        // half this test relies on.
+        std::fs::write(root.join("images/logo.png"), b"two").expect("the edit");
+        let edited = compositions_fingerprint(&project).expect("a fingerprint");
+        assert_ne!(first, edited, "an edited image changes the fingerprint");
+
+        // The scene itself, not only its dependencies.
+        std::fs::write(root.join("scene.json"), b"edited").expect("the edit");
+        let source_moved = compositions_fingerprint(&project).expect("a fingerprint");
+        assert_ne!(
+            edited, source_moved,
+            "an edited source changes the fingerprint"
+        );
+
+        // A project that never rendered has no ledger, and that is not a failure: it
+        // reads as the empty ledger, exactly as `list_compositions` answers an empty
+        // list for the same project. A panel that showed an error on a fresh project
+        // would make every person explain a state they do not have.
+        std::fs::remove_file(root.join("compositions.json")).expect("the ledger goes");
+        assert_eq!(
+            compositions_fingerprint(&project).expect("an empty ledger has a fingerprint"),
+            or_core::CompositionLedger::empty().fingerprint(&root),
+            "a missing ledger is the empty ledger, not an error"
+        );
+
+        // A ledger that exists and cannot be parsed is the failure case, and it must
+        // not answer a number: a number would be compared against the panel's last one
+        // and silently agree.
+        std::fs::write(root.join("compositions.json"), b"not a ledger").expect("the damage");
+        let damaged = compositions_fingerprint(&project);
+        assert!(
+            matches!(
+                damaged,
+                Err(crate::api::project::ProjectBridgeError { ref code, .. })
+                    if code == "COMPOSITION_LEDGER_UNREADABLE"
+            ),
+            "a damaged ledger must say so rather than answer a number, and it answered {:?}",
+            damaged
+        );
     }
 
     /// A link that needs no render is ANSWERED, not rendered and not failed.

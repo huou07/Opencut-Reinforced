@@ -16517,6 +16517,17 @@ class _FakeProjectGateway implements ProjectGateway {
     ProjectSessionHandle handle,
   ) async => compositions;
 
+  /// The fingerprint this fake's list was read at.
+  ///
+  /// A test drives the poll by changing `compositionFingerprintValue` (and the list
+  /// beside it), which is exactly what the engine does when a file moves: the number
+  /// changes, so the panel reads again.
+  int compositionFingerprintValue = 0;
+
+  @override
+  Future<int> compositionFingerprint(ProjectSessionHandle handle) async =>
+      compositionFingerprintValue;
+
   @override
   Future<List<ProjectCompositionDependency>> compositionDependencies(
     ProjectSessionHandle handle,

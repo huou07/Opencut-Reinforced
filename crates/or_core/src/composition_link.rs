@@ -411,6 +411,65 @@ impl CompositionLink {
         ((changed, missing), digests)
     }
 
+    /// A cheap fingerprint of every file this link's state depends on.
+    ///
+    /// Stat only — no file is opened. The answer changes when a file's length, its
+    /// modification time or the set of paths changes, and it is what a watcher polls:
+    /// a panel that re-read every source and every image on a timer would read the
+    /// whole folder to learn that nothing happened, while a fingerprint that matches
+    /// the last one says so for the price of a few `stat` calls.
+    ///
+    /// It is NOT the digest and never stands in for one. Two different pictures can
+    /// share a length and a timestamp (a tool that preserves mtime, a coarse clock, a
+    /// same-size rewrite inside one tick), so a matching fingerprint means "asking
+    /// again is unnecessary", not "the render is current". A caller that needs the
+    /// answer reads the state, which reads the bytes.
+    pub fn fingerprint(&self, root: &Path) -> u64 {
+        const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+        const PRIME: u64 = 0x0000_0100_0000_01b3;
+        let mut hash = OFFSET;
+        let mut fold = |bytes: &[u8]| {
+            for byte in bytes {
+                hash ^= u64::from(*byte);
+                hash = hash.wrapping_mul(PRIME);
+            }
+        };
+        // The RECORDED digest belongs in the fingerprint: a link re-recorded against the
+        // same files is a different row with the same bytes, and a watcher that only
+        // looked at the folder would not notice the ledger change.
+        fold(self.digest.as_bytes());
+        let source = resolve(root, &self.source);
+        let base = source.parent().unwrap_or(root).to_path_buf();
+        let mut paths: Vec<PathBuf> = Vec::with_capacity(self.dependencies.len() + 1);
+        paths.push(source);
+        for dependency in &self.dependencies {
+            paths.push(base.join(&dependency.path));
+        }
+        for path in paths {
+            // The PATH is folded in as well as its stamp, so a dependency list that
+            // gained or lost an entry changes the fingerprint even when every file in
+            // the new list happens to match a stamp in the old one.
+            fold(path.to_string_lossy().as_bytes());
+            match std::fs::metadata(&path) {
+                Ok(metadata) => {
+                    fold(&metadata.len().to_le_bytes());
+                    if let Ok(modified) = metadata.modified() {
+                        if let Ok(since) = modified.duration_since(std::time::UNIX_EPOCH) {
+                            fold(&since.as_nanos().to_le_bytes());
+                        }
+                    }
+                }
+                // A file that cannot be seen is a state of its own: a deletion, a
+                // permission change and a folder that became a file must all change the
+                // fingerprint, and none of them has a length to fold.
+                Err(error) => {
+                    fold(format!("\0missing\0{}", error.kind() as i32).as_bytes());
+                }
+            }
+        }
+        hash
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -628,6 +687,23 @@ impl CompositionLedger {
     pub fn status_of(&self, id: &str, root: &Path) -> Option<CompositionStatus> {
         let link = self.link(id)?;
         Some(link.status_in(root))
+    }
+
+    /// A fingerprint of every link in the ledger, for a caller watching the folder.
+    ///
+    /// One number over the whole ledger rather than one per link: a panel polls to
+    /// decide whether to read the list again, and reading the list is all-or-nothing.
+    pub fn fingerprint(&self, root: &Path) -> u64 {
+        const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+        const PRIME: u64 = 0x0000_0100_0000_01b3;
+        let mut hash = OFFSET;
+        for link in &self.links {
+            for byte in link.fingerprint(root).to_le_bytes() {
+                hash ^= u64::from(byte);
+                hash = hash.wrapping_mul(PRIME);
+            }
+        }
+        hash
     }
 
     /// Checks every link.
@@ -1660,6 +1736,79 @@ mod tests {
             CompositionLink::digest_of_inputs(b"scene", render, &one),
             CompositionLink::digest_of_inputs(b"scene", render, &two),
             "the bytes a dependency holds are an input to the render"
+        );
+    }
+
+    /// A fingerprint answers "worth asking again" without reading a byte.
+    ///
+    /// The four things a watcher must notice: a file's bytes changing (through the
+    /// stamp), a file being deleted, the dependency LIST changing, and the link being
+    /// re-recorded. The first is checked with a rewrite of a different LENGTH, because
+    /// a same-length rewrite inside one clock tick is exactly the case this design
+    /// does not claim to catch — the doc comment says so, and a lane that pretended
+    /// otherwise would be testing the filesystem's resolution.
+    #[test]
+    fn a_fingerprint_notices_every_change_a_watcher_must_see() {
+        let guard = scratch("fingerprint");
+        let root = guard.path().to_path_buf();
+        std::fs::create_dir_all(root.join("images")).expect("the folder");
+        std::fs::write(root.join("scene.js"), b"draw()").expect("the source");
+        std::fs::write(root.join("images/logo.png"), b"first").expect("the image");
+        let dependency = CompositionDependency::new(
+            "images/logo.png".to_owned(),
+            CompositionDependency::digest_of(b"first"),
+        );
+        let mut link = CompositionLink::new(
+            "one".to_owned(),
+            CompositionSourceKind::Scene,
+            "scene.js".to_owned(),
+            "media-one".to_owned(),
+            "one.mp4".to_owned(),
+            CompositionRender::DEFAULT,
+            CompositionLink::digest_of(b"draw()", CompositionRender::DEFAULT),
+        );
+        let plain = link.fingerprint(&root);
+        assert_eq!(
+            plain,
+            link.fingerprint(&root),
+            "the same files are the same fingerprint"
+        );
+
+        // A dependency list that gained an entry, before any file moves.
+        link = link.with_dependencies(vec![dependency.clone()]);
+        let watched = link.fingerprint(&root);
+        assert_ne!(
+            plain, watched,
+            "a render that started reading an image is a different fingerprint"
+        );
+
+        // The bytes, through the stamp on disk.
+        std::fs::write(root.join("images/logo.png"), b"second, longer").expect("the edit");
+        let edited = link.fingerprint(&root);
+        assert_ne!(watched, edited, "an edited image changes the fingerprint");
+
+        // The source, not only its dependencies.
+        std::fs::write(root.join("scene.js"), b"draw(again)").expect("the edit");
+        let source_moved = link.fingerprint(&root);
+        assert_ne!(
+            edited, source_moved,
+            "an edited source changes the fingerprint"
+        );
+
+        // A deletion.
+        std::fs::remove_file(root.join("images/logo.png")).expect("the delete");
+        let gone = link.fingerprint(&root);
+        assert_ne!(
+            source_moved, gone,
+            "a deleted image changes the fingerprint"
+        );
+
+        // And the link being re-recorded, which no folder walk can see.
+        let recorded = link.clone().with_digest("0000000000000000".to_owned());
+        assert_ne!(
+            gone,
+            recorded.fingerprint(&root),
+            "re-recording a link against unchanged files is a change a watcher must see"
         );
     }
 

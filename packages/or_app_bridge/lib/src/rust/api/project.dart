@@ -151,6 +151,20 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String id,
   });
 
+  /// A cheap fingerprint of the composition ledger and every file it names.
+  ///
+  /// The window polls this to decide whether the panel is worth reading again. It
+  /// opens no file: a source and each of its images contribute their length and
+  /// modification time, so an unchanged folder costs a few `stat` calls rather than
+  /// a read of every byte a render consumed.
+  ///
+  /// It answers "has anything moved", NOT "is the render current" — two pictures of
+  /// the same length written inside one clock tick share a fingerprint, and that is
+  /// why the state itself still reads the bytes. A ledger that cannot be read has no
+  /// fingerprint to give, so the caller keeps whatever it last saw instead of being
+  /// told the folder changed.
+  Future<BigInt> compositionFingerprint();
+
   /// Makes a sequence, and answers the row it made.
   ///
   /// A CREATION verb rather than a field on a clip: a sequence carries a timeline of
@@ -606,6 +620,11 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
   });
 
   /// Takes a clip out of a held sequence.
+  ///
+  /// `timeline.clip.delete`, which is the timeline's own delete — the name matters,
+  /// because there is no `remove` verb and a window that guessed one would get the
+  /// scoped verb's refusal ("that command cannot be run inside a sequence") for a
+  /// verb that merely does not exist.
   Future<ProjectActionResult> removeSequenceClip({
     required String sequenceId,
     required String clipId,

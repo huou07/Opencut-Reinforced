@@ -4467,6 +4467,13 @@ abstract interface class ProjectGateway {
     ProjectSessionHandle session,
   );
 
+  /// A cheap fingerprint of the ledger and every file it names.
+  ///
+  /// The window polls this to decide whether the panel is worth reading again. It is
+  /// NOT the state: two pictures of the same length written inside one clock tick
+  /// share a fingerprint, which is why the state itself still reads the bytes.
+  Future<int> compositionFingerprint(ProjectSessionHandle session);
+
   /// The files one render read when it ran, and which of them have moved since.
   ///
   /// Apart from [listCompositions] on purpose: the row already carries how MANY files

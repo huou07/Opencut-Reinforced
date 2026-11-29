@@ -1476,6 +1476,10 @@ class RustProjectGateway implements ProjectGateway {
   }
 
   @override
+  Future<int> compositionFingerprint(ProjectSessionHandle session) async =>
+      (await _host(session).compositionFingerprint()).toInt();
+
+  @override
   Future<ProjectCompositionRefresh> refreshComposition(
     ProjectSessionHandle session,
     String id,

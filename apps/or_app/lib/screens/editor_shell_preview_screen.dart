@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import 'composition_watch.dart';
 import '../assistant/assistant_controller.dart';
 import '../assistant/assistant_models.dart';
 import '../assistant/assistant_panel.dart';
@@ -528,6 +529,18 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   );
 
   String _selectedTool = 'Media';
+
+  /// Polls the composition folder while the Levels panel is open.
+  ///
+  /// The ledger states whether a render is current, and that answer changes when a
+  /// scene's source or one of its images is written — by this app, by an editor, or by
+  /// a script. A panel that read the list once and never again told a person their
+  /// renders were current long after an image had moved on, which is worse than saying
+  /// nothing: they had to press Refresh to find out, and nothing said so.
+  late final CompositionWatch _compositionWatch = CompositionWatch(
+    readFingerprint: _readCompositionFingerprint,
+    reload: _loadCompositions,
+  );
   _RightPanelTab _rightPanelTab = _RightPanelTab.inspector;
   late final EditorSettingsStore _editorSettings =
       widget.editorSettingsStore ?? EditorSettingsStore();
@@ -968,6 +981,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   @override
   void dispose() {
     widget.assistant?.removeListener(_onAssistantChanged);
+    _compositionWatch.stop();
     _mediaSearchController.dispose();
     _previewState.dispose();
     _motionLibrary.dispose();
@@ -1062,7 +1076,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   ///
   /// Read when the panel opens rather than on every frame: it answers a question
   /// about FILES, and a file does not change between two frames.
-  List<ProjectComposition> _compositions = const [];
+  List<ProjectComposition> _compositionRows = const [];
 
   Future<void> _loadCompositions() async {
     final gateway = widget.projectGateway;
@@ -1071,13 +1085,47 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     try {
       final rows = await gateway.listCompositions(session);
       if (!mounted) return;
-      setState(() => _compositions = rows);
+      setState(() => _compositionRows = rows);
     } catch (_) {
       // A ledger that cannot be read is not a render that is wrong: leaving the
       // list as it was keeps the last true answer on screen instead of claiming
       // every render is fine.
     }
   }
+
+  /// The panel's own Refresh button: read, then record what was read.
+  ///
+  /// Without the second half, pressing Refresh would leave the watch comparing
+  /// against the fingerprint of the list it just replaced, so the next poll would read
+  /// the whole folder again to discover the one thing the button already knew.
+  Future<void> _reloadCompositionsByHand() async {
+    await _loadCompositions();
+    if (!mounted) return;
+    _compositionWatch.observe(await _readCompositionFingerprint());
+  }
+
+  /// The engine's stat-based fingerprint of the ledger and the files it names.
+  ///
+  /// Null when there is no session or the ledger cannot be read. Null is treated as
+  /// "unknown" rather than as "unchanged" by the poll, so a folder that becomes
+  /// readable again is picked up.
+  Future<int?> _readCompositionFingerprint() async {
+    final gateway = widget.projectGateway;
+    final session = widget.projectSession;
+    if (gateway == null || session == null) return null;
+    try {
+      return await gateway.compositionFingerprint(session);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Started when the Levels panel opens, stopped when it closes or the screen does.
+  ///
+  /// The interval is slow on purpose. Nothing here is a preview: the read it guards
+  /// re-renders a panel, so a person needs to be told "an image moved" within a
+  /// breath, not within a frame — and a folder polled at 60 Hz would stat every image
+  /// of every render fifteen times a second to learn nothing.
 
   /// Reads the files one render read when it ran, and which moved since.
   ///
@@ -1740,6 +1788,19 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   void selectTool(String tool) {
     if (_selectedTool == tool) return;
     setState(() => _selectedTool = tool);
+    // `selectTool` is the second door onto the same state as the tool panel, so the
+    // watch is started and stopped HERE too: a shortcut that opened the Levels panel
+    // without it would show a list that never refreshed, and one that left it would
+    // poll forever.
+    if (tool == 'Levels') {
+      _compositionWatch.start();
+      // Read once through the door that also records what was read: the panel's
+      // first poll would otherwise compare against nothing and read the same folder
+      // again two seconds later.
+      unawaited(_reloadCompositionsByHand());
+    } else {
+      _compositionWatch.stop();
+    }
   }
 
   void addMarkerAtPlayhead() => _showAddTimelineMarker();
@@ -1820,12 +1881,20 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   selectedTool: _selectedTool,
                   onSelectedTool: (picked) {
                     setState(() => _selectedTool = picked);
-                    // The Levels panel states the master's real setting, so the
-                    // read happens when the panel that shows it opens rather than
-                    // on every frame.
+                    // The Levels panel states the master's real setting and whether
+                    // each render is current, so both reads happen when the panel that
+                    // shows them opens rather than on every frame.
+                    //
+                    // The compositions list also has to keep up with a folder other
+                    // programs write to, so it is watched while this panel is open and
+                    // not a moment before: a poll costs a stat per file, and a
+                    // freshness claim nobody is looking at does not need to be true.
                     if (picked == 'Levels') {
+                      _compositionWatch.start();
                       unawaited(_loadMasterSettings());
-                      unawaited(_loadCompositions());
+                      unawaited(_reloadCompositionsByHand());
+                    } else {
+                      _compositionWatch.stop();
                     }
                   },
                   // Null when there is no session, so the reset is absent
@@ -1835,11 +1904,11 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                           widget.projectSession != null
                       ? _resetMeterHolds
                       : null,
-                  compositions: _compositions,
+                  compositions: _compositionRows,
                   onReloadCompositions:
                       widget.projectGateway != null &&
                           widget.projectSession != null
-                      ? _loadCompositions
+                      ? _reloadCompositionsByHand
                       : null,
                   // Absent when the timeline cannot be reached: the callback is
                   // what finds the clip, and a row that opened nothing would be a
