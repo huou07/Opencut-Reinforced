@@ -26,6 +26,7 @@ class CompositionPanel extends StatelessWidget {
     this.onSelect,
     this.onLoadDependencies,
     this.onRender,
+    this.onToggleWatch,
   });
 
   final List<ProjectComposition> compositions;
@@ -55,6 +56,14 @@ class CompositionPanel extends StatelessWidget {
   /// and running one for a link that needs no render is the failure mode the verb itself
   /// refuses (`R22`).
   final Future<ProjectCompositionRefresh> Function(String id)? onRender;
+
+  /// Asks this render to keep itself current, or stops asking.
+  ///
+  /// Offered on every row the panel draws, including a stale one, because a person who
+  /// has just been told their render moved on is exactly the person who wants to say
+  /// "and keep it current from now on". Absent rather than inert without a session, the
+  /// same rule Refresh follows.
+  final Future<bool> Function(String id, {required bool watching})? onToggleWatch;
 
   /// Only the rows that need attention, which is what the panel draws.
   List<ProjectComposition> get attention =>
@@ -121,6 +130,9 @@ class CompositionPanel extends StatelessWidget {
                   onRender: onRender == null || !row.isStale
                       ? null
                       : () => onRender!(row.id),
+                  onToggleWatch: onToggleWatch == null
+                      ? null
+                      : (watching) => onToggleWatch!(row.id, watching: watching),
                 ),
             ],
           ),
@@ -137,6 +149,7 @@ class _CompositionRow extends StatefulWidget {
     this.onSelect,
     this.onLoadDependencies,
     this.onRender,
+    this.onToggleWatch,
   });
 
   final ProjectComposition composition;
@@ -144,6 +157,10 @@ class _CompositionRow extends StatefulWidget {
 
   /// Renders this link again. Present only on a stale row.
   final Future<ProjectCompositionRefresh> Function()? onRender;
+
+  /// Asks this render to keep itself current, or stops asking. Present only with a
+  /// session.
+  final Future<bool> Function(bool watching)? onToggleWatch;
 
   /// Reads the files this render read, on the first expand.
   final Future<List<ProjectCompositionDependency>> Function()?
@@ -170,6 +187,31 @@ class _CompositionRowState extends State<_CompositionRow> {
   /// True while a render is running, so the button cannot be pressed twice and the row
   /// says what is happening instead of looking inert.
   bool _rendering = false;
+
+  /// True while the bell is being written, so a second press cannot race the first.
+  bool _toggling = false;
+
+  /// Asks the ledger to change what this row says about keeping itself current.
+  ///
+  /// The answer drawn is the LEDGER's, not the request: a save that did not land must
+  /// not leave a filled bell on screen. The parent reloads the list afterwards, which is
+  /// what makes the row agree with the file.
+  Future<void> _toggleWatch() async {
+    final toggle = widget.onToggleWatch;
+    if (toggle == null) return;
+    setState(() => _toggling = true);
+    try {
+      await toggle(!widget.composition.autoRefresh);
+    } on ProjectGatewayException catch (error) {
+      if (mounted) setState(() => _answer = projectErrorMessage(error));
+    } catch (error) {
+      if (mounted) {
+        setState(() => _answer = 'The watch did not change: $error');
+      }
+    } finally {
+      if (mounted) setState(() => _toggling = false);
+    }
+  }
 
   /// Starts the render.
   ///
@@ -313,6 +355,30 @@ class _CompositionRowState extends State<_CompositionRow> {
                             color: OrColors.warning,
                           ),
                   ),
+                if (widget.onToggleWatch != null)
+                  IconButton(
+                    key: ValueKey('composition-watch-${composition.id}'),
+                    tooltip: composition.autoRefresh
+                        ? 'Stop keeping this render current'
+                        : 'Keep this render current when its source moves',
+                    onPressed: _toggling ? null : _toggleWatch,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 24,
+                      height: 24,
+                    ),
+                    // Filled bell means "this one looks after itself", which is a STATE
+                    // of the row rather than an action someone is about to take.
+                    icon: Icon(
+                      composition.autoRefresh
+                          ? Icons.notifications_active
+                          : Icons.notifications_none,
+                      size: 12,
+                      color: composition.autoRefresh
+                          ? OrColors.selection
+                          : OrColors.textSecondary,
+                    ),
+                  ),
                 if (composition.dependencies > 0 &&
                     widget.onLoadDependencies != null)
                   IconButton(
@@ -366,6 +432,21 @@ class _CompositionRowState extends State<_CompositionRow> {
                 key: ValueKey('composition-watched-${composition.id}'),
                 style: const TextStyle(
                   color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                  height: 1.3,
+                ),
+              ),
+            // Said on every watched row, stale or not: a person who asked a render to
+            // look after itself needs to see that it took, and the fact is true whether
+            // or not the source happens to have moved this second.
+            if (composition.autoRefresh)
+              Text(
+                'Keeps itself current',
+                key: ValueKey('composition-auto-${composition.id}'),
+                style: const TextStyle(
+                  // The same cyan the rest of the window uses for "this is on", so the
+                  // line reads as a state rather than as metadata.
+                  color: OrColors.selection,
                   fontSize: OrType.tinySize,
                   height: 1.3,
                 ),

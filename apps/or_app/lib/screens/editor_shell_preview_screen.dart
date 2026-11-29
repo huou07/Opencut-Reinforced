@@ -1146,6 +1146,28 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   /// The list is re-read because the answer to "did it work" is the LEDGER's, not this
   /// function's: a render can succeed and the source move on again in the same second,
   /// and a row drawn as `current` from an assumption would be a claim nobody checked.
+  /// Asks one render to keep itself current, or stops asking, and reads the list again.
+  ///
+  /// The list is re-read because the row's bell is drawn from the LEDGER: a write this
+  /// screen assumed landed would show a watch the file does not have. The gateway's
+  /// answer is discarded for the same reason — the ledger is the authority, and the
+  /// answer that matters is the one that comes back through `listCompositions`.
+  Future<bool> _toggleCompositionWatch(
+    String id, {
+    required bool watching,
+  }) async {
+    final gateway = widget.projectGateway;
+    final session = widget.projectSession;
+    if (gateway == null || session == null) return false;
+    final answer = await gateway.setCompositionAutoRefresh(
+      session,
+      id,
+      watching: watching,
+    );
+    await _loadCompositions();
+    return answer;
+  }
+
   Future<ProjectCompositionRefresh> _renderComposition(String id) async {
     final gateway = widget.projectGateway;
     final session = widget.projectSession;
@@ -1916,6 +1938,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   onOpenCompositionClip: _openCompositionClip,
                   onLoadCompositionDependencies: _loadCompositionDependencies,
                   onRenderComposition: _renderComposition,
+                  onToggleCompositionWatch: _toggleCompositionWatch,
                   sequence: _openSequence,
                   sequenceLoading: _openSequenceLoading,
                   sequenceError: _openSequenceError,
@@ -2915,6 +2938,7 @@ class _EditorToolPanel extends StatelessWidget {
     this.onOpenCompositionClip,
     this.onLoadCompositionDependencies,
     this.onRenderComposition,
+    this.onToggleCompositionWatch,
     this.masterGainMillidecibels,
     this.masterCeilingMillidecibels,
     this.loudnessCorrection,
@@ -2953,6 +2977,13 @@ class _EditorToolPanel extends StatelessWidget {
   /// Absent rather than inert without a session, the same rule the files button follows.
   final Future<ProjectCompositionRefresh> Function(String id)?
   onRenderComposition;
+
+  /// Asks one render to keep itself current, or stops asking.
+  ///
+  /// Absent rather than inert without a session, the same rule the render button
+  /// follows.
+  final Future<bool> Function(String id, {required bool watching})?
+  onToggleCompositionWatch;
 
   /// Forgets every track's held level; null when there is no session.
   final Future<void> Function()? onResetMeterHolds;
@@ -3204,6 +3235,7 @@ class _EditorToolPanel extends StatelessWidget {
                       onSelect: onOpenCompositionClip,
                       onLoadDependencies: onLoadCompositionDependencies,
                       onRender: onRenderComposition,
+                      onToggleWatch: onToggleCompositionWatch,
                     ),
                     MeterPanel(
                       levels: previewState?.trackLevels ?? const [],

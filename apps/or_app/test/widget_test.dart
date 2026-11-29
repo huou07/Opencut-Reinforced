@@ -1044,6 +1044,55 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a render can be asked to keep itself current from its row', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway()
+      ..compositions = [
+        ProjectComposition(
+          id: 'link-watchable',
+          mediaId: 'media-1',
+          sourceKind: 'code',
+          source: 'title.rs',
+          output: '/tmp/rendered.wav',
+          state: 'stale',
+        ),
+      ];
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/compose-watch.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Keep it current');
+
+    await tester.tap(find.byKey(const ValueKey('editor-tool-levels')));
+    await tester.pumpAndSettle();
+
+    final bell = find.byKey(const ValueKey('composition-watch-link-watchable'));
+    expect(
+      bell,
+      findsOneWidget,
+      reason: 'the person told a render moved on is the one who wants to stop that',
+    );
+    await tester.ensureVisible(bell);
+    await tester.pumpAndSettle();
+    await tester.tap(bell);
+    await tester.pumpAndSettle();
+
+    expect(
+      gateway.watchedCompositions,
+      {'link-watchable'},
+      reason: 'the shell must write the watch through the gateway, not only redraw',
+    );
+    // The row says so afterwards: the list is re-read from the ledger, and the flag
+    // travels with it.
+    expect(
+      find.byKey(const ValueKey('composition-auto-link-watchable')),
+      findsOneWidget,
+      reason: 'a row that looks after itself must say so where it is drawn',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a scene row names the image that moved, not the scene', (
     tester,
   ) async {
@@ -16527,6 +16576,40 @@ class _FakeProjectGateway implements ProjectGateway {
   @override
   Future<int> compositionFingerprint(ProjectSessionHandle handle) async =>
       compositionFingerprintValue;
+
+  /// The watches this fake's ledger holds, so a lane can assert a bell's write
+  /// reached the engine rather than only the widget that drew it.
+  final Set<String> watchedCompositions = <String>{};
+
+  @override
+  Future<bool> setCompositionAutoRefresh(
+    ProjectSessionHandle handle,
+    String id, {
+    required bool watching,
+  }) async {
+    if (watching) {
+      watchedCompositions.add(id);
+    } else {
+      watchedCompositions.remove(id);
+    }
+    compositions = [
+      for (final row in compositions)
+        row.id == id
+            ? ProjectComposition(
+                id: row.id,
+                mediaId: row.mediaId,
+                sourceKind: row.sourceKind,
+                source: row.source,
+                output: row.output,
+                state: row.state,
+                detail: row.detail,
+                dependencies: row.dependencies,
+                autoRefresh: watching,
+              )
+            : row,
+    ];
+    return watching;
+  }
 
   @override
   Future<List<ProjectCompositionDependency>> compositionDependencies(

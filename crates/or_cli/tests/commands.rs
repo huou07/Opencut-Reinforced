@@ -3131,6 +3131,166 @@ fn a_text_track_cannot_feed_an_audio_bus() {
     );
 }
 
+/// A watched render says so, survives a re-record, and can stop being watched.
+///
+/// The flag belongs to the PERSON's decision, so re-recording a row — which is what a
+/// refresh does — must not silently clear it, and `refresh --auto` must reach only the
+/// rows that asked. Through the VERB because the JSON answer is where a person and a
+/// script both read it, and because the default (`--unwatch` never asked for) is what a
+/// mutation test gets wrong.
+#[test]
+fn a_watched_composition_says_so_and_only_it_is_swept() {
+    let project = AuditScratch::new("composition-watch");
+    let root = &project.0;
+    std::fs::create_dir_all(root.join("motion")).expect("motion directory");
+    std::fs::create_dir_all(root.join("out")).expect("out directory");
+    let file = root.join("episode.orproj");
+    let created = spawn(&[
+        "project",
+        "create",
+        "--file",
+        file.to_str().unwrap(),
+        "--name",
+        "Watched",
+        "--json",
+    ]);
+    assert!(created.status.success());
+    let source = root.join("motion/scene.js");
+    let output = root.join("out/scene.mp4");
+    std::fs::write(&source, b"draw(1);\n").expect("write the source");
+    std::fs::write(&output, b"rendered").expect("write the render");
+    let wav = root.join("render.wav");
+    write_audit_wav(&wav, 1);
+    let imported = json(&[
+        "media",
+        "add",
+        "--project",
+        file.to_str().unwrap(),
+        "--source",
+        wav.to_str().unwrap(),
+        "--json",
+    ]);
+    let media = imported["media"]["media_id"]
+        .as_str()
+        .or_else(|| imported["media"]["id"].as_str())
+        .expect("the import answers the item it created")
+        .to_owned();
+
+    let record = |extra: &[&str]| -> Value {
+        let mut argv = vec![
+            "composition",
+            "record",
+            "--project",
+            file.to_str().unwrap(),
+            "--source",
+            source.to_str().unwrap(),
+            "--kind",
+            "code",
+            "--media",
+            media.as_str(),
+            "--output",
+            output.to_str().unwrap(),
+        ];
+        argv.extend_from_slice(extra);
+        // `--json` is LAST: the parser refuses it anywhere else, which is what makes
+        // the flag extendable above without a second parse rule.
+        argv.push("--json");
+        let written = spawn(&argv);
+        assert!(
+            written.status.success(),
+            "record {extra:?} failed: {}",
+            String::from_utf8_lossy(&written.stdout)
+        );
+        serde_json::from_slice(&written.stdout).expect("JSON")
+    };
+
+    // Not watched unless asked, and the answer says which it is.
+    let first = record(&[]);
+    assert_eq!(first["auto_refresh"], serde_json::json!(false));
+    let id = first["id"].as_str().expect("an id").to_owned();
+
+    // Asked for on a re-record.
+    let watched = record(&["--watch"]);
+    assert_eq!(watched["auto_refresh"], serde_json::json!(true));
+    assert_eq!(
+        watched["composition_count"],
+        serde_json::json!(1),
+        "a re-record replaces its own row rather than adding one"
+    );
+
+    // A plain re-record must NOT clear it: the flag is the person's decision and a
+    // refresh re-records.
+    let again = record(&[]);
+    assert_eq!(
+        again["auto_refresh"],
+        serde_json::json!(true),
+        "a re-record must not silently stop watching a render"
+    );
+
+    // Both at once is refused rather than resolved by picking one.
+    let both = spawn(&[
+        "composition",
+        "record",
+        "--project",
+        file.to_str().unwrap(),
+        "--source",
+        source.to_str().unwrap(),
+        "--kind",
+        "code",
+        "--media",
+        media.as_str(),
+        "--output",
+        output.to_str().unwrap(),
+        "--unwatch",
+        "--watch",
+        "--json",
+    ]);
+    assert!(
+        !both.status.success(),
+        "--watch and --unwatch cannot both be asked for"
+    );
+
+    // The list names the watched row and its state.
+    let listed = json(&[
+        "composition",
+        "watch",
+        "--project",
+        file.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(
+        listed["watched"][0]["id"],
+        serde_json::json!(id),
+        "the watch list names the row: {listed}"
+    );
+    assert_eq!(listed["watched"][0]["state"], serde_json::json!("current"));
+
+    // Turning it off is one verb, and the list says so afterwards.
+    let off = json(&[
+        "composition",
+        "watch",
+        "--project",
+        file.to_str().unwrap(),
+        "--id",
+        &id,
+        "--off",
+        "--json",
+    ]);
+    assert_eq!(off["auto_refresh"], serde_json::json!(false));
+    let empty = json(&[
+        "composition",
+        "watch",
+        "--project",
+        file.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(
+        empty["watched"],
+        serde_json::json!([]),
+        "an unwatched ledger lists nothing"
+    );
+}
+
 /// A composition link reports whether its source has moved on, and a refresh keeps
 /// ONE row for one clip.
 ///

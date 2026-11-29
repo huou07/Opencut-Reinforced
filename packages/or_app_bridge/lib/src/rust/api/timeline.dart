@@ -142,6 +142,13 @@ class ProjectCompositionView {
   /// WHICH files, and which of them moved, is `composition_dependencies`' answer.
   final int dependencies;
 
+  /// Whether a person asked this render to keep itself current.
+  ///
+  /// Carried to the row so the window can say which renders look after themselves
+  /// rather than making a person open each one to find out. The flag is a
+  /// DECLARATION in the ledger; nothing in the engine starts a process for it.
+  final bool autoRefresh;
+
   const ProjectCompositionView({
     required this.id,
     required this.mediaId,
@@ -151,6 +158,7 @@ class ProjectCompositionView {
     required this.state,
     required this.detail,
     required this.dependencies,
+    required this.autoRefresh,
   });
 
   @override
@@ -162,7 +170,8 @@ class ProjectCompositionView {
       output.hashCode ^
       state.hashCode ^
       detail.hashCode ^
-      dependencies.hashCode;
+      dependencies.hashCode ^
+      autoRefresh.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -176,5 +185,6 @@ class ProjectCompositionView {
           output == other.output &&
           state == other.state &&
           detail == other.detail &&
-          dependencies == other.dependencies;
+          dependencies == other.dependencies &&
+          autoRefresh == other.autoRefresh;
 }

@@ -116,6 +116,7 @@ fn compositions_against(
                 state: status.state.wire_name().to_owned(),
                 detail: status.detail,
                 dependencies: link.dependencies().len() as u32,
+                auto_refresh: link.auto_refresh(),
             })
         })
         .collect())
@@ -1020,6 +1021,48 @@ impl ProjectHostHandle {
         // report the clips beyond the first page as gone.
         let media = self.media_ids();
         compositions_against(&self.project_path, Some(&media))
+    }
+
+    /// Asks one render to keep itself current, or stops asking.
+    ///
+    /// The flag is a person's decision stored in the ledger, so this writes the ledger
+    /// and nothing else: no render is started, and a link that is stale right now stays
+    /// stale until something looks — the panel's own poll or `composition refresh
+    /// --auto`. Saying "watch" is not the same as saying "render", and a verb that
+    /// rendered on the way would rewrite a file the moment somebody clicked a bell.
+    pub fn set_composition_auto_refresh(
+        &self,
+        id: String,
+        watching: bool,
+    ) -> Result<bool, ProjectBridgeError> {
+        let root = self
+            .project_path
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."));
+        let ledger_path = root.join(or_core::COMPOSITION_LEDGER_FILE);
+        let mut ledger =
+            or_core::load_ledger(&ledger_path).map_err(|error| ProjectBridgeError {
+                code: "COMPOSITION_LEDGER_UNREADABLE".to_owned(),
+                message: error.message().to_owned(),
+            })?;
+        let link = ledger
+            .link(&id)
+            .cloned()
+            .ok_or_else(|| ProjectBridgeError {
+                code: "COMPOSITION_NOT_FOUND".to_owned(),
+                message: format!("no composition link has the id {id}"),
+            })?;
+        ledger
+            .record(link.with_auto_refresh(watching))
+            .map_err(|error| ProjectBridgeError {
+                code: "COMPOSITION_LEDGER_UNREADABLE".to_owned(),
+                message: error.message().to_owned(),
+            })?;
+        or_core::save_ledger(&ledger_path, &ledger).map_err(|error| ProjectBridgeError {
+            code: "COMPOSITION_LEDGER_UNWRITABLE".to_owned(),
+            message: error.to_string(),
+        })?;
+        Ok(watching)
     }
 
     /// A cheap fingerprint of the composition ledger and every file it names.

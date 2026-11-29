@@ -1471,9 +1471,20 @@ class RustProjectGateway implements ProjectGateway {
           state: row.state,
           detail: row.detail,
           dependencies: row.dependencies,
+          autoRefresh: row.autoRefresh,
         ),
     ];
   }
+
+  @override
+  Future<bool> setCompositionAutoRefresh(
+    ProjectSessionHandle session,
+    String id, {
+    required bool watching,
+  }) async => await _host(session).setCompositionAutoRefresh(
+    id: id,
+    watching: watching,
+  );
 
   @override
   Future<int> compositionFingerprint(ProjectSessionHandle session) async =>

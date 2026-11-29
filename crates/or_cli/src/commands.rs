@@ -2590,6 +2590,86 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
                 .collect::<Vec<_>>()
                 .join("\n"))
         }
+        // `watch` alone LISTS; `watch --on`/`--off` CHANGES. One verb because they are
+        // one question — which renders look after themselves — and two verbs would make
+        // a person guess which one answers it.
+        "watch"
+            if action_args
+                .iter()
+                .any(|argument| argument == "--on" || argument == "--off") =>
+        {
+            let options = Options::parse(
+                action_args,
+                &["--project", "--id"],
+                &["--on", "--off"],
+                json,
+            )?;
+            let project = required_path(&options, "--project", json)?;
+            let id = required_name(&options, "--id", json)?;
+            if options.flag("--on") == options.flag("--off") {
+                return Err(CliError::usage(
+                    json,
+                    "expected --on to keep a render current or --off to stop, and not both",
+                ));
+            }
+            let watching = options.flag("--on");
+            let mut ledger = load_composition_ledger(&project, json)?;
+            let link = ledger.link(&id).cloned().ok_or_else(|| {
+                CliError::usage(json, format!("no composition link has the id {id}"))
+            })?;
+            ledger
+                .record(link.with_auto_refresh(watching))
+                .map_err(|error| CliError::usage(json, error.message().to_owned()))?;
+            save_composition_ledger(&project, &ledger, json)?;
+            if json {
+                return Ok(json_string(json!({ "id": id, "auto_refresh": watching })));
+            }
+            return Ok(if watching {
+                format!("{id} keeps itself current when its source moves.")
+            } else {
+                format!("{id} is left alone until somebody refreshes it.")
+            });
+        }
+        "watch" => {
+            let options = Options::parse(action_args, &["--project"], &[], json)?;
+            let project = required_path(&options, "--project", json)?;
+            let root = project
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from("."));
+            let ledger = load_composition_ledger(&project, json)?;
+            let media = composition_media_ids(&project);
+            let rows: Vec<(String, String)> = ledger
+                .links
+                .iter()
+                .filter(|link| link.auto_refresh())
+                .map(|link| {
+                    let state = ledger
+                        .status_of_in_project(link.id(), &root, media.as_ref())
+                        .map(|status| status.state.wire_name().to_owned())
+                        .unwrap_or_default();
+                    (link.id().to_owned(), state)
+                })
+                .collect();
+            if json {
+                return Ok(json_string(json!({
+                    "watched": rows
+                        .iter()
+                        .map(|(id, state)| json!({ "id": id, "state": state }))
+                        .collect::<Vec<_>>(),
+                })));
+            }
+            if rows.is_empty() {
+                return Ok(
+                    "No render is watched: every one of them waits for a refresh.".to_owned(),
+                );
+            }
+            return Ok(rows
+                .iter()
+                .map(|(id, state)| format!("{id} {state}"))
+                .collect::<Vec<_>>()
+                .join("\n"));
+        }
         "record" => {
             let options = Options::parse(
                 action_args,
@@ -2601,7 +2681,7 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "--output",
                     "--id",
                 ],
-                &[],
+                &["--watch", "--unwatch"],
                 json,
             )?;
             let project = required_path(&options, "--project", json)?;
@@ -2644,7 +2724,23 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
                     ),
                 ));
             }
+            if options.flag("--watch") && options.flag("--unwatch") {
+                return Err(CliError::usage(
+                    json,
+                    "--watch and --unwatch cannot both be asked for: a render either keeps                      itself current or it does not",
+                ));
+            }
             let mut ledger = load_composition_ledger(&project, json)?;
+            // A re-record of a row that was already watched must not silently stop
+            // being watched: the flag belongs to the PERSON's decision, and re-recording
+            // is what a refresh does.
+            let watched = if options.flag("--watch") {
+                true
+            } else if options.flag("--unwatch") {
+                false
+            } else {
+                ledger.link(&id).is_some_and(|link| link.auto_refresh())
+            };
             ledger
                 .record(
                     CompositionLink::new(
@@ -2656,7 +2752,8 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
                         render,
                         digest,
                     )
-                    .with_dependencies(dependencies),
+                    .with_dependencies(dependencies)
+                    .with_auto_refresh(watched),
                 )
                 .map_err(|error| CliError::usage(json, error.message().to_owned()))?;
             save_composition_ledger(&project, &ledger, json)?;
@@ -2665,22 +2762,31 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "id": id,
                     "digest": ledger.link(&id).map(|link| link.digest().to_owned()).unwrap_or_default(),
                     "composition_count": ledger.links.len(),
+                    "auto_refresh": watched,
                 })));
             }
             let count = ledger.links.len();
-            let watched = ledger
+            let files = ledger
                 .link(&id)
                 .map(|link| link.dependencies().len())
                 .unwrap_or(0);
-            // Said out loud only when there is something to say: a code render reads
-            // nothing but its own source, and "watches 0 files" on every such record is
-            // noise that trains a person to stop reading the line.
-            if watched == 0 {
-                Ok(format!("Recorded {id} ({count})."))
+            // The FILE COUNT is said only when there is something to say: a code render
+            // reads nothing but its own source, and "reads 0 files" on every such record
+            // is noise that trains a person to stop reading the line. The WATCH is said
+            // on every record, present or absent, because a person who asked for it needs
+            // to see it took and one who did not needs to know this render will not
+            // rewrite itself — those are not the same sentence.
+            let watching = if watched {
+                " It keeps itself current when its source moves."
+            } else {
+                ""
+            };
+            if files == 0 {
+                Ok(format!("Recorded {id} ({count}).{watching}"))
             } else {
                 Ok(format!(
-                    "Recorded {id} ({count}). It reads {watched} file{} beside the source.",
-                    if watched == 1 { "" } else { "s" }
+                    "Recorded {id} ({count}). It reads {files} file{} beside the source.{watching}",
+                    if files == 1 { "" } else { "s" }
                 ))
             }
         }
@@ -2707,7 +2813,7 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
         }
         _ => Err(CliError::usage(
             json,
-            "unknown composition action; expected list, status, dependencies, record, refresh or remove",
+            "unknown composition action; expected list, status, watch, dependencies, record, refresh or remove",
         )),
     }
 }
@@ -2728,7 +2834,12 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
 /// render — re-rendering it would rewrite a file with identical content and report a
 /// change that did not happen.
 fn run_composition_refresh(args: &[OsString], json: bool) -> Result<String, CliError> {
-    let options = Options::parse(args, &["--project", "--id", "--attach"], &["--all"], json)?;
+    let options = Options::parse(
+        args,
+        &["--project", "--id", "--attach"],
+        &["--all", "--auto"],
+        json,
+    )?;
     let project = required_path(&options, "--project", json)?;
     let root = project
         .parent()
@@ -2748,6 +2859,25 @@ fn run_composition_refresh(args: &[OsString], json: bool) -> Result<String, CliE
     let media = composition_media_ids(&project);
     let ids: Vec<String> = match options.value("--id") {
         Some(value) => vec![value.to_string_lossy().into_owned()],
+        // The links a person asked to keep current, and only those whose source has
+        // actually moved. A render that rewrote a file nobody watches is exactly what a
+        // sweep must never do, so the filter lives in the core where the panel reads it
+        // too (`auto_refresh_candidates`) rather than being spelled again here.
+        None if options.flag("--auto") => {
+            let candidates = ledger.auto_refresh_candidates(&root, media.as_ref());
+            if candidates.is_empty() {
+                return Ok(if json {
+                    json_string(json!({
+                        "refreshed": Vec::<Value>::new(),
+                        "skipped": Vec::<Value>::new(),
+                        "message": "No watched render has moved on, so there is nothing to refresh.",
+                    }))
+                } else {
+                    "No watched render has moved on, so there is nothing to refresh.".to_owned()
+                });
+            }
+            candidates
+        }
         // EVERY link, not only the stale ones. A sweep that collected the stale links
         // would render the right files and say nothing about the rest, so a person
         // could not tell "the others are current" from "the others were never
@@ -2761,7 +2891,8 @@ fn run_composition_refresh(args: &[OsString], json: bool) -> Result<String, CliE
         None => {
             return Err(CliError::usage(
                 json,
-                "expected --id for composition refresh, or --all for every render that moved",
+                "expected --id for composition refresh, --all for every render that moved, or \
+             --auto for the renders that asked to keep themselves current",
             ));
         }
     };

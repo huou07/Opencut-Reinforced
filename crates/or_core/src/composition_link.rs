@@ -218,6 +218,24 @@ pub struct CompositionLink {
     /// recorded by a build that could not see them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     dependencies: Vec<CompositionDependency>,
+    /// Whether a person asked this render to keep itself current.
+    ///
+    /// A DECLARATION, not a daemon. The ledger is a file beside the project, read by a
+    /// window that is open and by verbs that are run; nothing here starts a process or
+    /// watches a folder on its own. What the flag decides is whether a surface that is
+    /// ALREADY looking at the folder — the panel that keeps a fingerprint current, the
+    /// `--auto` sweep — renders this link without being asked again.
+    ///
+    /// Absent in every ledger written before this existed, and false is the right
+    /// default: a render that rewrites a file without being asked is a change nobody
+    /// agreed to.
+    #[serde(default, skip_serializing_if = "is_false")]
+    auto_refresh: bool,
+}
+
+/// `skip_serializing_if` for a plain bool, so a link that is not watched writes no key.
+const fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl CompositionLink {
@@ -323,6 +341,7 @@ impl CompositionLink {
             render,
             digest,
             dependencies: Vec::new(),
+            auto_refresh: false,
         }
     }
 
@@ -338,6 +357,17 @@ impl CompositionLink {
     pub fn with_dependencies(mut self, dependencies: Vec<CompositionDependency>) -> Self {
         self.dependencies = dependencies;
         self
+    }
+
+    /// Asks this render to keep itself current, or stops asking.
+    pub const fn with_auto_refresh(mut self, auto_refresh: bool) -> Self {
+        self.auto_refresh = auto_refresh;
+        self
+    }
+
+    /// Whether a person asked this render to keep itself current.
+    pub const fn auto_refresh(&self) -> bool {
+        self.auto_refresh
     }
 
     /// The files this source reads, and what they held at render time.
@@ -704,6 +734,38 @@ impl CompositionLedger {
             }
         }
         hash
+    }
+
+    /// The links a surface should render now, because their people asked them to keep
+    /// up and their sources have moved.
+    ///
+    /// A PLAN, not an action: this function reads nothing it does not have to and starts
+    /// nothing. What it refuses matters more than what it returns —
+    ///
+    /// - a link that did NOT ask is never here, which is the whole difference between a
+    ///   render that keeps up and a file that changes under a person;
+    /// - a link whose source is MISSING or whose clip is DETACHED is never here either.
+    ///   Those need a person (find the file, bring the clip back), and a sweep that
+    ///   retried them would fail on every pass for as long as the file stayed gone;
+    /// - a link that is CURRENT is not here, so an unchanged folder costs the walk and
+    ///   nothing else.
+    ///
+    /// Ordered by id so two runs over one folder ask in the same order, which is what
+    /// makes a failure report comparable between runs.
+    pub fn auto_refresh_candidates(
+        &self,
+        root: &Path,
+        media: Option<&std::collections::HashSet<String>>,
+    ) -> Vec<String> {
+        let mut candidates: Vec<String> = self
+            .links
+            .iter()
+            .filter(|link| link.auto_refresh)
+            .filter(|link| link.status_in_project(root, media).state == CompositionState::Stale)
+            .map(|link| link.id().to_owned())
+            .collect();
+        candidates.sort();
+        candidates
     }
 
     /// Checks every link.
@@ -1737,6 +1799,130 @@ mod tests {
             CompositionLink::digest_of_inputs(b"scene", render, &two),
             "the bytes a dependency holds are an input to the render"
         );
+    }
+
+    /// What a sweep renders, and — more importantly — what it leaves alone.
+    ///
+    /// The three exclusions are the feature: a link nobody asked to watch, a link whose
+    /// file is gone and a link whose clip left the project all need a person rather than
+    /// another attempt, and a sweep that retried them would fail on every pass for as
+    /// long as the cause lasted.
+    #[test]
+    fn a_watch_reaches_a_render_whose_source_moved_and_nothing_else() {
+        use std::collections::HashSet;
+        let guard = scratch("auto-refresh");
+        let root = guard.path().to_path_buf();
+        std::fs::create_dir_all(&root).expect("the folder");
+        std::fs::write(root.join("scene.json"), b"draw()").expect("the source");
+        let render = CompositionRender::DEFAULT;
+        let current = CompositionLink::digest_of(b"draw()", render);
+        let moved = CompositionLink::digest_of(b"something else", render);
+
+        let watched_stale = CompositionLink::new(
+            "aaa".to_owned(),
+            CompositionSourceKind::Scene,
+            "scene.json".to_owned(),
+            "media-1".to_owned(),
+            "one.mp4".to_owned(),
+            render,
+            moved.clone(),
+        )
+        .with_auto_refresh(true);
+        // The same files, a link nobody asked to watch.
+        let unwatched_stale = CompositionLink::new(
+            "bbb".to_owned(),
+            CompositionSourceKind::Scene,
+            "scene.json".to_owned(),
+            "media-2".to_owned(),
+            "two.mp4".to_owned(),
+            render,
+            moved.clone(),
+        );
+        // Asked to watch, but the file it names is not there.
+        let watched_missing = CompositionLink::new(
+            "ccc".to_owned(),
+            CompositionSourceKind::Scene,
+            "gone.json".to_owned(),
+            "media-3".to_owned(),
+            "three.mp4".to_owned(),
+            render,
+            moved,
+        )
+        .with_auto_refresh(true);
+        // Asked to watch, and already current.
+        let watched_current = CompositionLink::new(
+            "ddd".to_owned(),
+            CompositionSourceKind::Scene,
+            "scene.json".to_owned(),
+            "media-4".to_owned(),
+            "four.mp4".to_owned(),
+            render,
+            current,
+        )
+        .with_auto_refresh(true);
+        let mut ledger = CompositionLedger::empty();
+        for link in [
+            watched_stale.clone(),
+            unwatched_stale,
+            watched_missing,
+            watched_current,
+        ] {
+            ledger.record(link).expect("a link");
+        }
+
+        // Four MEDIA ids, because `record` replaces by media item rather than by id:
+        // four links sharing one item would leave one link and this lane would prove
+        // nothing about the other three.
+        let media: HashSet<String> = ["media-1", "media-2", "media-3", "media-4"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(
+            ledger.auto_refresh_candidates(&root, Some(&media)),
+            vec!["aaa".to_owned()],
+            "only the watched, stale, reachable render may be swept"
+        );
+
+        // The clip leaving the project turns the one candidate into a row that needs a
+        // person, so the sweep stops asking for it.
+        let empty: HashSet<String> = HashSet::new();
+        assert!(
+            ledger
+                .auto_refresh_candidates(&root, Some(&empty))
+                .is_empty(),
+            "a detached render needs its clip back, not another render"
+        );
+    }
+
+    /// A watch is a declared flag that an older ledger does not carry.
+    ///
+    /// Absent must read as false, and a link that is not watched must write no key —
+    /// otherwise every ledger this build touches grows a field for every row, including
+    /// the ones nobody watches.
+    #[test]
+    fn a_ledger_written_before_a_watch_existed_reads_as_unwatched() {
+        let encoded = r#"{"format":"opencut-reinforced-compositions","schema_version":1,"links":[
+            {"id":"one","source_kind":"scene","source":"scene.json","media_id":"media-1",
+             "output":"one.mp4",
+             "render":{"frame_rate_numerator":30,"frame_rate_denominator":1,"width":1920,"height":1080},
+             "digest":"0123456789abcdef"}]}"#;
+        let ledger: CompositionLedger = serde_json::from_str(encoded).expect("an older ledger");
+        let link = ledger.link("one").expect("the link");
+        assert!(!link.auto_refresh(), "an absent flag is not a watch");
+        let back = serde_json::to_string(&link).expect("encode");
+        assert!(
+            !back.contains("auto_refresh"),
+            "an unwatched link must write no watch key, and it wrote {back}"
+        );
+
+        let watched = link.clone().with_auto_refresh(true);
+        let encoded = serde_json::to_string(&watched).expect("encode");
+        assert!(
+            encoded.contains("\"auto_refresh\":true"),
+            "a watched link must say so, and it wrote {encoded}"
+        );
+        let restored: CompositionLink = serde_json::from_str(&encoded).expect("read back");
+        assert!(restored.auto_refresh());
     }
 
     /// A fingerprint answers "worth asking again" without reading a byte.

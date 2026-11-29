@@ -1565,6 +1565,12 @@ pub struct ProjectCompositionView {
     /// so a person can tell a render that watches nothing from one that watches four;
     /// WHICH files, and which of them moved, is `composition_dependencies`' answer.
     pub dependencies: u32,
+    /// Whether a person asked this render to keep itself current.
+    ///
+    /// Carried to the row so the window can say which renders look after themselves
+    /// rather than making a person open each one to find out. The flag is a
+    /// DECLARATION in the ledger; nothing in the engine starts a process for it.
+    pub auto_refresh: bool,
 }
 
 /// One file a render reads beside its own source.

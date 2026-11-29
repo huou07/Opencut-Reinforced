@@ -1044,6 +1044,7 @@ class ProjectComposition {
     required this.state,
     this.detail = '',
     this.dependencies = 0,
+    this.autoRefresh = false,
   });
 
   final String id;
@@ -1071,6 +1072,14 @@ class ProjectComposition {
   /// A scene reads its images from its own folder, so editing one changes the picture
   /// without changing the scene. Zero for a code artefact, which reads only itself.
   final int dependencies;
+
+  /// Whether a person asked this render to keep itself current.
+  ///
+  /// A declaration in the ledger, not a running process: what it changes is whether a
+  /// surface that is already looking at the folder renders this row without being asked
+  /// again. The window says so on the row so a person can tell a render that looks after
+  /// itself from one that waits for the play control.
+  final bool autoRefresh;
 
   /// Whether this render no longer matches what produced it.
   bool get needsAttention => state != 'current';
@@ -4493,6 +4502,17 @@ abstract interface class ProjectGateway {
     ProjectSessionHandle session,
     String id,
   );
+
+  /// Asks one render to keep itself current, or stops asking.
+  ///
+  /// Answers what the ledger now says rather than what was asked for, because the write
+  /// is the ledger's: a caller that echoed its own argument could show "watching" for a
+  /// save that did not land.
+  Future<bool> setCompositionAutoRefresh(
+    ProjectSessionHandle session,
+    String id, {
+    required bool watching,
+  });
 
   Future<ProjectBusResult> addTimelineBus(
     ProjectSessionHandle session,
