@@ -1,7 +1,7 @@
 # Capability matrix — what OR can actually do today
 
-Last reviewed: 2026-11-29
-Revision audited: `8e8b9eb1`.
+Last reviewed: 2026-11-30
+Revision audited: `6378c1f2`.
 
 **Six rows remain PARTIAL, none remain MISSING, and one is BLOCKED.** Each names the piece it still
 lacks, and four of the six are the same piece seen from different rows: a neighbourhood
@@ -10,6 +10,16 @@ its neighbours and the picture is a texture only while it is being composited, a
 fuse has the same cause, and an encoded stream cannot be spliced. Those are recorded
 here rather than hidden, because "PARTIAL with a named cause" is an honest state and
 "MISSING" is not.
+
+**An audit on 2026-11-30 found four real defects in one feature that was already marked
+PARTIAL for unrelated reasons** — linked composition — by driving its verbs on a scratch
+project rather than reading them: a second render could take another render's row in silence,
+a project named by a bare file name resolved every stored source against the shell, the
+sweep that said "nothing has moved on" said it while one of the person's own watched renders
+was missing, and a row's "not yet" claimed a refusal that does not exist (an emptied sequence
+is legal, and was verified to be). A fifth correction is recorded in row 75. The lesson is the
+one this file keeps relearning: **a row is a claim about behaviour, and a claim survives only
+as long as somebody runs it.**
 
 Rows 129 and 141 are BLOCKED at ADR 0023 on 2026-11-29 — a recorded decision, not a gap.
 Rows 128 and 81 were reclassified at `2f254f7d` and `b8a2add8`; row 130 at `ed5d3825`;
