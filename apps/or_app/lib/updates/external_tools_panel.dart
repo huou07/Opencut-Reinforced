@@ -819,8 +819,11 @@ class _JobChoiceDialogState extends State<_JobChoiceDialog> {
   Map<String, dynamic> get _chosen {
     final name = _artboard;
     for (final entry in widget.artboards) {
-      if (entry is Map && entry['name'] == name)
+      // Braces because the body is longer than the condition: the lint exists for the
+      // case where a second statement is added under it and silently runs every time.
+      if (entry is Map && entry['name'] == name) {
         return entry.cast<String, dynamic>();
+      }
     }
     final first = widget.artboards.first;
     return first is Map ? first.cast<String, dynamic>() : <String, dynamic>{};

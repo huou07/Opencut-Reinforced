@@ -2241,13 +2241,25 @@ impl ProjectSession {
     ) -> Result<ChangeSet, OperationError> {
         let arguments: TimelineSequencesCreateArguments = serde_json::from_value(arguments)
             .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+        // Three answers, not one. A person who typed a blank name, one who is out of
+        // room, and a caller that reused an id are three different problems, and the
+        // sentence the window shows is chosen from the code — so one code for all three
+        // said "operation arguments are invalid" to each of them, which names nothing.
         let name = arguments.name.trim().to_owned();
-        if name.is_empty()
-            || name.len() > crate::MAX_SEQUENCE_NAME_BYTES
-            || self.project.sequence(arguments.sequence_id).is_some()
-            || self.project.sequences().len() >= crate::MAX_HELD_SEQUENCES
-        {
-            return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+        if name.is_empty() || name.len() > crate::MAX_SEQUENCE_NAME_BYTES {
+            return Err(OperationError::new(
+                OperationErrorCode::TimelineSequenceNameInvalid,
+            ));
+        }
+        if self.project.sequence(arguments.sequence_id).is_some() {
+            return Err(OperationError::new(
+                OperationErrorCode::TimelineSequenceIdAlreadyExists,
+            ));
+        }
+        if self.project.sequences().len() >= crate::MAX_HELD_SEQUENCES {
+            return Err(OperationError::new(
+                OperationErrorCode::TimelineSequenceLimitExceeded,
+            ));
         }
         let frame_rate = arguments.frame_rate;
         // Zero, not `<= 0`: both parts are `u32`, so "not positive" is one value on

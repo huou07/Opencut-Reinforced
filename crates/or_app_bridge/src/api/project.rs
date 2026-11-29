@@ -4398,6 +4398,11 @@ fn operation_error_code(code: OperationErrorCode) -> &'static str {
         OperationErrorCode::TimelineSequenceNotFound => "TIMELINE_SEQUENCE_NOT_FOUND",
         OperationErrorCode::TimelineSequenceTooDeep => "TIMELINE_SEQUENCE_TOO_DEEP",
         OperationErrorCode::TimelineSequenceInUse => "TIMELINE_SEQUENCE_IN_USE",
+        OperationErrorCode::TimelineSequenceNameInvalid => "TIMELINE_SEQUENCE_NAME_INVALID",
+        OperationErrorCode::TimelineSequenceLimitExceeded => "TIMELINE_SEQUENCE_LIMIT_EXCEEDED",
+        OperationErrorCode::TimelineSequenceIdAlreadyExists => {
+            "TIMELINE_SEQUENCE_ID_ALREADY_EXISTS"
+        }
         OperationErrorCode::TimelineSequenceCommandNotAllowed => {
             "TIMELINE_SEQUENCE_COMMAND_NOT_ALLOWED"
         }

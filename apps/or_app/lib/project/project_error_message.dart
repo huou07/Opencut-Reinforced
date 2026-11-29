@@ -83,6 +83,9 @@ String projectErrorMessage(
   'TIMELINE_BUS_IN_USE' => 'That group still has tracks feeding it. Point those tracks elsewhere before removing it.',
   'TIMELINE_SEQUENCE_NOT_FOUND' => 'That sequence is no longer in this project. Refresh the project to see its sequences.',
   'TIMELINE_SEQUENCE_IN_USE' => 'A clip still draws that sequence. Remove the clip, or point it at another sequence, before removing the sequence.',
+  'TIMELINE_SEQUENCE_NAME_INVALID' => 'A sequence needs a name of 1 to 200 letters or digits. Give it one and try again.',
+  'TIMELINE_SEQUENCE_LIMIT_EXCEEDED' => 'This project already holds as many sequences as it can. Remove one you no longer use before adding another.',
+  'TIMELINE_SEQUENCE_ID_ALREADY_EXISTS' => 'A sequence with that id is already in this project. Create one with a new id instead of reusing an old one.',
   'TIMELINE_SEQUENCE_TOO_DEEP' =>
     'That sequence already contains this one. A sequence cannot reach itself.',
   'TIMELINE_SEQUENCE_COMMAND_NOT_ALLOWED' => 'That edit cannot be made inside a sequence. Open the sequence and use a timeline edit instead.',

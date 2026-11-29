@@ -51,6 +51,9 @@ void main() {
       'TIMELINE_BUS_IN_USE': 'still has tracks feeding it',
       'TIMELINE_SEQUENCE_NOT_FOUND': 'no longer in this project',
       'TIMELINE_SEQUENCE_IN_USE': 'still draws that sequence',
+      'TIMELINE_SEQUENCE_NAME_INVALID': 'needs a name of 1 to 200',
+      'TIMELINE_SEQUENCE_LIMIT_EXCEEDED': 'as many sequences as it can',
+      'TIMELINE_SEQUENCE_ID_ALREADY_EXISTS': 'with that id is already in this project',
       'TIMELINE_SEQUENCE_TOO_DEEP': 'cannot reach itself',
       'TIMELINE_SEQUENCE_COMMAND_NOT_ALLOWED':
           'cannot be made inside a sequence',

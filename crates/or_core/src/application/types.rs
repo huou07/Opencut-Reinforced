@@ -2991,6 +2991,12 @@ pub enum OperationErrorCode {
     TimelineSequenceTooDeep,
     /// A sequence is still named by a compound clip, so it cannot be removed.
     TimelineSequenceInUse,
+    /// The name a sequence was given is blank or longer than `MAX_SEQUENCE_NAME_BYTES`.
+    TimelineSequenceNameInvalid,
+    /// The project already holds `MAX_HELD_SEQUENCES` sequences.
+    TimelineSequenceLimitExceeded,
+    /// A sequence with that id is already held, so creating it would overwrite one.
+    TimelineSequenceIdAlreadyExists,
     /// No shader of that id is held by the project.
     ShaderNotFound,
     /// A layer still names the shader, so it cannot be removed.
@@ -3085,6 +3091,15 @@ impl fmt::Display for OperationError {
             }
             OperationErrorCode::TimelineSequenceInUse => {
                 "a compound clip still draws this sequence"
+            }
+            OperationErrorCode::TimelineSequenceNameInvalid => {
+                "a sequence needs a name of 1 to 200 bytes"
+            }
+            OperationErrorCode::TimelineSequenceLimitExceeded => {
+                "this project already holds as many sequences as it can"
+            }
+            OperationErrorCode::TimelineSequenceIdAlreadyExists => {
+                "a sequence with that id is already held by this project"
             }
             OperationErrorCode::ShaderNotFound => "the shader this edit names is not held",
             OperationErrorCode::ShaderInUse => "a layer still draws this shader",

@@ -58,14 +58,19 @@ fn a_created_sequence_is_held_with_its_name_rate_and_canvas() {
 #[test]
 fn a_sequence_refuses_a_name_it_cannot_show() {
     let mut session = session_with_state("sequence-name", 0);
+    // Three ways to fail, three codes. One code for all of them told a person
+    // "operation arguments are invalid", which names neither the problem nor the fix.
     let blank = create_sequence(&mut session, SEQUENCE_A, "   ").unwrap_err();
-    assert_eq!(blank.code, OperationErrorCode::InvalidArguments);
+    assert_eq!(blank.code, OperationErrorCode::TimelineSequenceNameInvalid);
     let long = create_sequence(&mut session, SEQUENCE_A, &"a".repeat(201)).unwrap_err();
-    assert_eq!(long.code, OperationErrorCode::InvalidArguments);
+    assert_eq!(long.code, OperationErrorCode::TimelineSequenceNameInvalid);
     let duplicate = create_sequence(&mut session, SEQUENCE_A, "Shot A").unwrap();
     assert!(duplicate.changed);
     let again = create_sequence(&mut session, SEQUENCE_A, "Shot B").unwrap_err();
-    assert_eq!(again.code, OperationErrorCode::InvalidArguments);
+    assert_eq!(
+        again.code,
+        OperationErrorCode::TimelineSequenceIdAlreadyExists
+    );
     assert_eq!(session.project().sequences().len(), 1);
 }
 
