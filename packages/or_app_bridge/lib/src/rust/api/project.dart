@@ -57,6 +57,9 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
   /// a UUID generator for a number it never shows anybody, and two windows racing would
   /// each believe they had picked a fresh one.
   Future<ProjectActionResult> addSequenceTrack({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
     required String sequenceId,
     required TimelineTrackKindView kind,
   });
@@ -317,6 +320,9 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
   /// literal is a second definition of the envelope and goes stale the day a field is
   /// added.
   Future<ProjectActionResult> insertSequenceTextClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
     required String sequenceId,
     required String trackId,
     required PlatformInt64 timelineStartNumerator,
@@ -433,6 +439,9 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
   /// once. Taking the envelope's own `arguments` means a field added to `move_timeline_clip`
   /// reaches this door the day it reaches the root one.
   Future<ProjectActionResult> moveSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
     required String sequenceId,
     required String clipId,
     required String trackId,
@@ -668,6 +677,9 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
   /// scoped verb's refusal ("that command cannot be run inside a sequence") for a
   /// verb that merely does not exist.
   Future<ProjectActionResult> removeSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
     required String sequenceId,
     required String clipId,
   });
@@ -757,6 +769,9 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
   /// object, unparsed here on purpose — the engine validates it, and a bridge that
   /// parsed the 24 shapes would be a third copy of them.
   Future<ProjectActionResult> runSequenceCommand({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
     required String sequenceId,
     required String commandId,
     required String arguments,
@@ -981,6 +996,9 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
   /// explicit input rather than project state, exactly as on the root verb: an end edge is
   /// the timeline's decision, not a mode.
   Future<ProjectActionResult> trimSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
     required String sequenceId,
     required String clipId,
     required String edge,

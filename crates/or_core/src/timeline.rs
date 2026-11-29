@@ -169,6 +169,42 @@ timeline_id!(BusId);
 timeline_id!(LinkId);
 timeline_id!(ClipId);
 timeline_id!(MarkerId);
+
+/// Which timeline a timeline command addresses.
+///
+/// The distinction exists because a project has one ROOT timeline and any number of held
+/// sequences, and a command's arguments name clips and tracks that exist at exactly one of
+/// them. Before this type, "where" was carried by which Rust function you called — the root
+/// verbs took arguments directly and the sequence verbs wrapped them in a JSON envelope — so
+/// a dispatcher that wanted to run a command "somewhere" had to choose a spelling rather
+/// than a value.
+///
+/// It is deliberately NOT part of `CommandEnvelope`: a scope is a property of a TIMELINE
+/// command, and putting it on every command would say a `media.add` could happen inside a
+/// sequence. The single entry point that reads one is
+/// `ProjectSession::dispatch_timeline_command`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TimelineScope {
+    /// The project's own timeline, which is what an unqualified command means.
+    Root,
+    /// A sequence the project holds, named rather than embedded.
+    Sequence(SequenceId),
+}
+
+impl TimelineScope {
+    /// The sequence this scope names, if it names one.
+    pub const fn sequence_id(self) -> Option<SequenceId> {
+        match self {
+            Self::Root => None,
+            Self::Sequence(sequence_id) => Some(sequence_id),
+        }
+    }
+
+    /// Whether this scope is the project's own timeline.
+    pub const fn is_root(self) -> bool {
+        matches!(self, Self::Root)
+    }
+}
 timeline_id!(SequenceId);
 timeline_id!(ShaderId);
 

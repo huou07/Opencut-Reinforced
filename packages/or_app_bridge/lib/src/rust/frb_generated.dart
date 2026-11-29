@@ -95,6 +95,9 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 abstract class RustLibApi extends BaseApi {
   Future<ProjectActionResult> crateApiProjectProjectHostHandleAddSequenceTrack({
     required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
     required String sequenceId,
     required TimelineTrackKindView kind,
   });
@@ -328,6 +331,9 @@ abstract class RustLibApi extends BaseApi {
   Future<ProjectActionResult>
   crateApiProjectProjectHostHandleInsertSequenceTextClip({
     required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
     required String sequenceId,
     required String trackId,
     required PlatformInt64 timelineStartNumerator,
@@ -433,6 +439,9 @@ abstract class RustLibApi extends BaseApi {
 
   Future<ProjectActionResult> crateApiProjectProjectHostHandleMoveSequenceClip({
     required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
     required String sequenceId,
     required String clipId,
     required String trackId,
@@ -638,6 +647,9 @@ abstract class RustLibApi extends BaseApi {
   Future<ProjectActionResult>
   crateApiProjectProjectHostHandleRemoveSequenceClip({
     required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
     required String sequenceId,
     required String clipId,
   });
@@ -733,6 +745,9 @@ abstract class RustLibApi extends BaseApi {
   Future<ProjectActionResult>
   crateApiProjectProjectHostHandleRunSequenceCommand({
     required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
     required String sequenceId,
     required String commandId,
     required String arguments,
@@ -950,6 +965,9 @@ abstract class RustLibApi extends BaseApi {
 
   Future<ProjectActionResult> crateApiProjectProjectHostHandleTrimSequenceClip({
     required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
     required String sequenceId,
     required String clipId,
     required String edge,
@@ -1477,6 +1495,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @override
   Future<ProjectActionResult> crateApiProjectProjectHostHandleAddSequenceTrack({
     required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
     required String sequenceId,
     required TimelineTrackKindView kind,
   }) {
@@ -1488,6 +1509,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
           sse_encode_String(sequenceId, serializer);
           sse_encode_timeline_track_kind_view(kind, serializer);
           pdeCallFfi(
@@ -1502,7 +1526,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiProjectProjectHostHandleAddSequenceTrackConstMeta,
-        argValues: [that, sequenceId, kind],
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          sequenceId,
+          kind,
+        ],
         apiImpl: this,
       ),
     );
@@ -1512,7 +1543,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   get kCrateApiProjectProjectHostHandleAddSequenceTrackConstMeta =>
       const TaskConstMeta(
         debugName: "ProjectHostHandle_add_sequence_track",
-        argNames: ["that", "sequenceId", "kind"],
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "sequenceId",
+          "kind",
+        ],
       );
 
   @override
@@ -2993,6 +3031,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<ProjectActionResult>
   crateApiProjectProjectHostHandleInsertSequenceTextClip({
     required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
     required String sequenceId,
     required String trackId,
     required PlatformInt64 timelineStartNumerator,
@@ -3009,6 +3050,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
           sse_encode_String(sequenceId, serializer);
           sse_encode_String(trackId, serializer);
           sse_encode_i_64(timelineStartNumerator, serializer);
@@ -3031,6 +3075,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             kCrateApiProjectProjectHostHandleInsertSequenceTextClipConstMeta,
         argValues: [
           that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
           sequenceId,
           trackId,
           timelineStartNumerator,
@@ -3050,6 +3097,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         debugName: "ProjectHostHandle_insert_sequence_text_clip",
         argNames: [
           "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
           "sequenceId",
           "trackId",
           "timelineStartNumerator",
@@ -3629,6 +3679,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @override
   Future<ProjectActionResult> crateApiProjectProjectHostHandleMoveSequenceClip({
     required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
     required String sequenceId,
     required String clipId,
     required String trackId,
@@ -3643,6 +3696,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
           sse_encode_String(sequenceId, serializer);
           sse_encode_String(clipId, serializer);
           sse_encode_String(trackId, serializer);
@@ -3662,6 +3718,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         constMeta: kCrateApiProjectProjectHostHandleMoveSequenceClipConstMeta,
         argValues: [
           that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
           sequenceId,
           clipId,
           trackId,
@@ -3679,6 +3738,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         debugName: "ProjectHostHandle_move_sequence_clip",
         argNames: [
           "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
           "sequenceId",
           "clipId",
           "trackId",
@@ -5022,6 +5084,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<ProjectActionResult>
   crateApiProjectProjectHostHandleRemoveSequenceClip({
     required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
     required String sequenceId,
     required String clipId,
   }) {
@@ -5033,6 +5098,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
           sse_encode_String(sequenceId, serializer);
           sse_encode_String(clipId, serializer);
           pdeCallFfi(
@@ -5047,7 +5115,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiProjectProjectHostHandleRemoveSequenceClipConstMeta,
-        argValues: [that, sequenceId, clipId],
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          sequenceId,
+          clipId,
+        ],
         apiImpl: this,
       ),
     );
@@ -5057,7 +5132,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   get kCrateApiProjectProjectHostHandleRemoveSequenceClipConstMeta =>
       const TaskConstMeta(
         debugName: "ProjectHostHandle_remove_sequence_clip",
-        argNames: ["that", "sequenceId", "clipId"],
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "sequenceId",
+          "clipId",
+        ],
       );
 
   @override
@@ -5637,6 +5719,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<ProjectActionResult>
   crateApiProjectProjectHostHandleRunSequenceCommand({
     required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
     required String sequenceId,
     required String commandId,
     required String arguments,
@@ -5649,6 +5734,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
           sse_encode_String(sequenceId, serializer);
           sse_encode_String(commandId, serializer);
           sse_encode_String(arguments, serializer);
@@ -5664,7 +5752,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: null,
         ),
         constMeta: kCrateApiProjectProjectHostHandleRunSequenceCommandConstMeta,
-        argValues: [that, sequenceId, commandId, arguments],
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          sequenceId,
+          commandId,
+          arguments,
+        ],
         apiImpl: this,
       ),
     );
@@ -5674,7 +5770,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   get kCrateApiProjectProjectHostHandleRunSequenceCommandConstMeta =>
       const TaskConstMeta(
         debugName: "ProjectHostHandle_run_sequence_command",
-        argNames: ["that", "sequenceId", "commandId", "arguments"],
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "sequenceId",
+          "commandId",
+          "arguments",
+        ],
       );
 
   @override
@@ -7083,6 +7187,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @override
   Future<ProjectActionResult> crateApiProjectProjectHostHandleTrimSequenceClip({
     required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
     required String sequenceId,
     required String clipId,
     required String edge,
@@ -7098,6 +7205,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
           sse_encode_String(sequenceId, serializer);
           sse_encode_String(clipId, serializer);
           sse_encode_String(edge, serializer);
@@ -7118,6 +7228,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         constMeta: kCrateApiProjectProjectHostHandleTrimSequenceClipConstMeta,
         argValues: [
           that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
           sequenceId,
           clipId,
           edge,
@@ -7136,6 +7249,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         debugName: "ProjectHostHandle_trim_sequence_clip",
         argNames: [
           "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
           "sequenceId",
           "clipId",
           "edge",
@@ -21503,10 +21619,16 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
   /// a UUID generator for a number it never shows anybody, and two windows racing would
   /// each believe they had picked a fresh one.
   Future<ProjectActionResult> addSequenceTrack({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
     required String sequenceId,
     required TimelineTrackKindView kind,
   }) => RustLib.instance.api.crateApiProjectProjectHostHandleAddSequenceTrack(
     that: this,
+    projectId: projectId,
+    projectInstanceId: projectInstanceId,
+    expectedRevision: expectedRevision,
     sequenceId: sequenceId,
     kind: kind,
   );
@@ -21936,6 +22058,9 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
   /// literal is a second definition of the envelope and goes stale the day a field is
   /// added.
   Future<ProjectActionResult> insertSequenceTextClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
     required String sequenceId,
     required String trackId,
     required PlatformInt64 timelineStartNumerator,
@@ -21946,6 +22071,9 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
   }) => RustLib.instance.api
       .crateApiProjectProjectHostHandleInsertSequenceTextClip(
         that: this,
+        projectId: projectId,
+        projectInstanceId: projectInstanceId,
+        expectedRevision: expectedRevision,
         sequenceId: sequenceId,
         trackId: trackId,
         timelineStartNumerator: timelineStartNumerator,
@@ -22130,6 +22258,9 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
   /// once. Taking the envelope's own `arguments` means a field added to `move_timeline_clip`
   /// reaches this door the day it reaches the root one.
   Future<ProjectActionResult> moveSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
     required String sequenceId,
     required String clipId,
     required String trackId,
@@ -22137,6 +22268,9 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
     required int timelineStartDenominator,
   }) => RustLib.instance.api.crateApiProjectProjectHostHandleMoveSequenceClip(
     that: this,
+    projectId: projectId,
+    projectInstanceId: projectInstanceId,
+    expectedRevision: expectedRevision,
     sequenceId: sequenceId,
     clipId: clipId,
     trackId: trackId,
@@ -22495,10 +22629,16 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
   /// scoped verb's refusal ("that command cannot be run inside a sequence") for a
   /// verb that merely does not exist.
   Future<ProjectActionResult> removeSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
     required String sequenceId,
     required String clipId,
   }) => RustLib.instance.api.crateApiProjectProjectHostHandleRemoveSequenceClip(
     that: this,
+    projectId: projectId,
+    projectInstanceId: projectInstanceId,
+    expectedRevision: expectedRevision,
     sequenceId: sequenceId,
     clipId: clipId,
   );
@@ -22655,11 +22795,17 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
   /// object, unparsed here on purpose — the engine validates it, and a bridge that
   /// parsed the 24 shapes would be a third copy of them.
   Future<ProjectActionResult> runSequenceCommand({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
     required String sequenceId,
     required String commandId,
     required String arguments,
   }) => RustLib.instance.api.crateApiProjectProjectHostHandleRunSequenceCommand(
     that: this,
+    projectId: projectId,
+    projectInstanceId: projectInstanceId,
+    expectedRevision: expectedRevision,
     sequenceId: sequenceId,
     commandId: commandId,
     arguments: arguments,
@@ -23035,6 +23181,9 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
   /// explicit input rather than project state, exactly as on the root verb: an end edge is
   /// the timeline's decision, not a mode.
   Future<ProjectActionResult> trimSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
     required String sequenceId,
     required String clipId,
     required String edge,
@@ -23043,6 +23192,9 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
     required bool ripple,
   }) => RustLib.instance.api.crateApiProjectProjectHostHandleTrimSequenceClip(
     that: this,
+    projectId: projectId,
+    projectInstanceId: projectInstanceId,
+    expectedRevision: expectedRevision,
     sequenceId: sequenceId,
     clipId: clipId,
     edge: edge,

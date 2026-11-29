@@ -79,6 +79,9 @@ fn wire__crate__api__project__ProjectHostHandle_add_sequence_track_impl(
             let api_that = <RustOpaqueMoi<
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ProjectHostHandle>,
             >>::sse_decode(&mut deserializer);
+            let api_project_id = <String>::sse_decode(&mut deserializer);
+            let api_project_instance_id = <String>::sse_decode(&mut deserializer);
+            let api_expected_revision = <u64>::sse_decode(&mut deserializer);
             let api_sequence_id = <String>::sse_decode(&mut deserializer);
             let api_kind =
                 <crate::api::views::TimelineTrackKindView>::sse_decode(&mut deserializer);
@@ -102,6 +105,9 @@ fn wire__crate__api__project__ProjectHostHandle_add_sequence_track_impl(
                     let output_ok =
                         Ok::<_, ()>(crate::api::project::ProjectHostHandle::add_sequence_track(
                             &*api_that_guard,
+                            api_project_id,
+                            api_project_instance_id,
+                            api_expected_revision,
                             api_sequence_id,
                             api_kind,
                         ))?;
@@ -1790,6 +1796,9 @@ fn wire__crate__api__project__ProjectHostHandle_insert_sequence_text_clip_impl(
             let api_that = <RustOpaqueMoi<
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ProjectHostHandle>,
             >>::sse_decode(&mut deserializer);
+            let api_project_id = <String>::sse_decode(&mut deserializer);
+            let api_project_instance_id = <String>::sse_decode(&mut deserializer);
+            let api_expected_revision = <u64>::sse_decode(&mut deserializer);
             let api_sequence_id = <String>::sse_decode(&mut deserializer);
             let api_track_id = <String>::sse_decode(&mut deserializer);
             let api_timeline_start_numerator = <i64>::sse_decode(&mut deserializer);
@@ -1817,6 +1826,9 @@ fn wire__crate__api__project__ProjectHostHandle_insert_sequence_text_clip_impl(
                     let output_ok = Ok::<_, ()>(
                         crate::api::project::ProjectHostHandle::insert_sequence_text_clip(
                             &*api_that_guard,
+                            api_project_id,
+                            api_project_instance_id,
+                            api_expected_revision,
                             api_sequence_id,
                             api_track_id,
                             api_timeline_start_numerator,
@@ -2473,6 +2485,9 @@ fn wire__crate__api__project__ProjectHostHandle_move_sequence_clip_impl(
             let api_that = <RustOpaqueMoi<
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ProjectHostHandle>,
             >>::sse_decode(&mut deserializer);
+            let api_project_id = <String>::sse_decode(&mut deserializer);
+            let api_project_instance_id = <String>::sse_decode(&mut deserializer);
+            let api_expected_revision = <u64>::sse_decode(&mut deserializer);
             let api_sequence_id = <String>::sse_decode(&mut deserializer);
             let api_clip_id = <String>::sse_decode(&mut deserializer);
             let api_track_id = <String>::sse_decode(&mut deserializer);
@@ -2498,6 +2513,9 @@ fn wire__crate__api__project__ProjectHostHandle_move_sequence_clip_impl(
                     let output_ok =
                         Ok::<_, ()>(crate::api::project::ProjectHostHandle::move_sequence_clip(
                             &*api_that_guard,
+                            api_project_id,
+                            api_project_instance_id,
+                            api_expected_revision,
                             api_sequence_id,
                             api_clip_id,
                             api_track_id,
@@ -4134,6 +4152,9 @@ fn wire__crate__api__project__ProjectHostHandle_remove_sequence_clip_impl(
             let api_that = <RustOpaqueMoi<
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ProjectHostHandle>,
             >>::sse_decode(&mut deserializer);
+            let api_project_id = <String>::sse_decode(&mut deserializer);
+            let api_project_instance_id = <String>::sse_decode(&mut deserializer);
+            let api_expected_revision = <u64>::sse_decode(&mut deserializer);
             let api_sequence_id = <String>::sse_decode(&mut deserializer);
             let api_clip_id = <String>::sse_decode(&mut deserializer);
             deserializer.end();
@@ -4156,6 +4177,9 @@ fn wire__crate__api__project__ProjectHostHandle_remove_sequence_clip_impl(
                     let output_ok = Ok::<_, ()>(
                         crate::api::project::ProjectHostHandle::remove_sequence_clip(
                             &*api_that_guard,
+                            api_project_id,
+                            api_project_instance_id,
+                            api_expected_revision,
                             api_sequence_id,
                             api_clip_id,
                         ),
@@ -4842,6 +4866,9 @@ fn wire__crate__api__project__ProjectHostHandle_run_sequence_command_impl(
             let api_that = <RustOpaqueMoi<
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ProjectHostHandle>,
             >>::sse_decode(&mut deserializer);
+            let api_project_id = <String>::sse_decode(&mut deserializer);
+            let api_project_instance_id = <String>::sse_decode(&mut deserializer);
+            let api_expected_revision = <u64>::sse_decode(&mut deserializer);
             let api_sequence_id = <String>::sse_decode(&mut deserializer);
             let api_command_id = <String>::sse_decode(&mut deserializer);
             let api_arguments = <String>::sse_decode(&mut deserializer);
@@ -4865,6 +4892,9 @@ fn wire__crate__api__project__ProjectHostHandle_run_sequence_command_impl(
                     let output_ok = Ok::<_, ()>(
                         crate::api::project::ProjectHostHandle::run_sequence_command(
                             &*api_that_guard,
+                            api_project_id,
+                            api_project_instance_id,
+                            api_expected_revision,
                             api_sequence_id,
                             api_command_id,
                             api_arguments,
@@ -6449,6 +6479,9 @@ fn wire__crate__api__project__ProjectHostHandle_trim_sequence_clip_impl(
             let api_that = <RustOpaqueMoi<
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ProjectHostHandle>,
             >>::sse_decode(&mut deserializer);
+            let api_project_id = <String>::sse_decode(&mut deserializer);
+            let api_project_instance_id = <String>::sse_decode(&mut deserializer);
+            let api_expected_revision = <u64>::sse_decode(&mut deserializer);
             let api_sequence_id = <String>::sse_decode(&mut deserializer);
             let api_clip_id = <String>::sse_decode(&mut deserializer);
             let api_edge = <String>::sse_decode(&mut deserializer);
@@ -6475,6 +6508,9 @@ fn wire__crate__api__project__ProjectHostHandle_trim_sequence_clip_impl(
                     let output_ok =
                         Ok::<_, ()>(crate::api::project::ProjectHostHandle::trim_sequence_clip(
                             &*api_that_guard,
+                            api_project_id,
+                            api_project_instance_id,
+                            api_expected_revision,
                             api_sequence_id,
                             api_clip_id,
                             api_edge,

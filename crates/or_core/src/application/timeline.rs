@@ -1,6 +1,7 @@
 use crate::{
     ClipId, ClipSettings, HeldSequence, MAX_TIMELINE_MARKERS, ProjectTimeline, RationalRate,
-    RationalTime, SequenceCanvas, ShutterInterval, TimelineTrack, TrackId, TrackKind, TrackState,
+    RationalTime, SequenceCanvas, ShutterInterval, TimelineScope, TimelineTrack, TrackId,
+    TrackKind, TrackState,
 };
 use serde_json::Value;
 
@@ -2374,6 +2375,44 @@ impl ProjectSession {
     /// The change set reported is the registry change, not the inner one. A caller
     /// already knows which clip it asked to add; what it cannot know is that the
     /// document-level truth is "this sequence is different now".
+    /// Runs one timeline command at a stated scope.
+    ///
+    /// [`TimelineScope::Root`] is the project's own timeline: the command goes into the same
+    /// dispatch table every root verb uses, and the only thing this adds is the word for
+    /// "where".
+    ///
+    /// [`TimelineScope::Sequence`] swaps that sequence's timeline into the root slot, runs the
+    /// SAME table, and swaps it back — so a sequence is edited by the timeline's own rules
+    /// rather than by a second set written for sequences. Three things make that safe, and
+    /// they are the reason this is one function instead of a door per verb:
+    ///
+    /// 1. the ROOT timeline is put back whether or not the inner command succeeded, so a
+    ///    refusal inside a sequence cannot leave the project pointing at a shot;
+    /// 2. the inner command's undo entry and redo stack are DISCARDED and one entry is
+    ///    written for the whole scoped edit, so one Cmd+Z undoes "the edit inside the shot"
+    ///    rather than "one step of it" with the history pointing into a timeline the undo
+    ///    stack does not describe;
+    /// 3. the registry is validated AFTER the edit and BEFORE it is installed, so a refused
+    ///    edit has not happened at all rather than leaving a document the encoder would
+    ///    refuse to save.
+    pub(super) fn dispatch_timeline_command(
+        &mut self,
+        scope: TimelineScope,
+        command_id: &str,
+        schema_version: u64,
+        arguments: Value,
+    ) -> Result<ChangeSet, OperationError> {
+        match scope {
+            TimelineScope::Root => self.dispatch_command(command_id, schema_version, arguments),
+            TimelineScope::Sequence(sequence_id) => self.apply_sequence_timeline_command(
+                sequence_id,
+                command_id,
+                schema_version,
+                arguments,
+            ),
+        }
+    }
+
     pub(super) fn apply_timeline_sequences_command(
         &mut self,
         arguments: Value,
@@ -2381,21 +2420,50 @@ impl ProjectSession {
         let arguments: TimelineSequencesCommandArguments = serde_json::from_value(arguments)
             .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
         let inner = arguments.command;
-        if !SEQUENCE_EDIT_COMMANDS.contains(&inner.command_id.as_str()) {
-            return Err(OperationError::new(
-                OperationErrorCode::TimelineSequenceCommandNotAllowed,
-            ));
-        }
         let descriptor = COMMANDS
             .iter()
             .find(|descriptor| descriptor.id == inner.command_id)
             .ok_or_else(|| OperationError::new(OperationErrorCode::UnknownCommand))?;
-        // The inner version is OPTIONAL, and an absent one means "this build's current
-        // version", because the inner command is not a client negotiating a schema: it
-        // is a call this same build makes into its own table. A caller that states a
-        // version anyway is still held to the descriptor's rule, so a wrong number is
-        // reported rather than quietly corrected.
+        // An absent version means "this build's current one": the inner call is not a
+        // client negotiating a schema but this build calling into its own table. A caller
+        // that states a version anyway is still held to the descriptor's rule.
         let schema_version = inner.schema_version.unwrap_or(descriptor.schema_version);
+        // The JSON door PARSES and then hands over: the resolution of "which timeline" lives
+        // in one place, so a surface that reaches this by a different spelling cannot reach
+        // a different set of rules.
+        self.dispatch_timeline_command(
+            TimelineScope::Sequence(arguments.sequence_id),
+            &inner.command_id,
+            schema_version,
+            inner.arguments,
+        )
+    }
+
+    /// The body of a scoped edit, with its inputs already parsed.
+    ///
+    /// Split out of the JSON handler above so [`Self::dispatch_timeline_command`] reaches it
+    /// without serialising the command back into JSON only to parse it again — a round trip
+    /// that could only ever turn one input into a different error.
+    fn apply_sequence_timeline_command(
+        &mut self,
+        sequence_id: crate::SequenceId,
+        command_id: &str,
+        schema_version: u64,
+        arguments: Value,
+    ) -> Result<ChangeSet, OperationError> {
+        if !SEQUENCE_EDIT_COMMANDS.contains(&command_id) {
+            return Err(OperationError::new(
+                OperationErrorCode::TimelineSequenceCommandNotAllowed,
+            ));
+        }
+        // One rule for both doors, read from the table rather than restated: a verb whose
+        // current version is 2 also accepts 1, because a version 1 call asks for the shape
+        // it already publishes. `schema_version` is the resolved one, so an absent inner
+        // version arrives here as the current version and passes.
+        let descriptor = COMMANDS
+            .iter()
+            .find(|descriptor| descriptor.id == command_id)
+            .ok_or_else(|| OperationError::new(OperationErrorCode::UnknownCommand))?;
         let schema_supported = if descriptor.id == TIMELINE_TRACK_ADD_ID {
             matches!(schema_version, 1 | 2)
         } else {
@@ -2411,7 +2479,7 @@ impl ProjectSession {
             .project
             .sequences()
             .iter()
-            .position(|sequence| sequence.id() == arguments.sequence_id)
+            .position(|sequence| sequence.id() == sequence_id)
             .ok_or_else(|| OperationError::new(OperationErrorCode::TimelineSequenceNotFound))?;
 
         let root = self
@@ -2421,8 +2489,7 @@ impl ProjectSession {
         let undo_len = self.history.undo.len();
         let redo = std::mem::take(&mut self.history.redo);
 
-        let outcome =
-            self.dispatch_command(inner.command_id.as_str(), schema_version, inner.arguments);
+        let outcome = self.dispatch_command(command_id, schema_version, arguments);
 
         // Read the edited timeline back out and put the root where it belongs, whether
         // or not the inner command succeeded.

@@ -1789,6 +1789,9 @@ class RustProjectGateway implements ProjectGateway {
     required ProjectTimelineTrackKind kind,
   }) async => _action(
     await _host(session).addSequenceTrack(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
       sequenceId: sequenceId,
       kind: switch (kind) {
         ProjectTimelineTrackKind.video => rust.TimelineTrackKindView.video,
@@ -1810,6 +1813,9 @@ class RustProjectGateway implements ProjectGateway {
     required String text,
   }) async => _action(
     await _host(session).insertSequenceTextClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
       sequenceId: sequenceId,
       trackId: trackId,
       timelineStartNumerator: timelineStart.numerator.toInt(),
@@ -1827,8 +1833,13 @@ class RustProjectGateway implements ProjectGateway {
     required String sequenceId,
     required String clipId,
   }) async => _action(
-    await _host(session)
-        .removeSequenceClip(sequenceId: sequenceId, clipId: clipId),
+    await _host(session).removeSequenceClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      clipId: clipId,
+    ),
   );
 
   @override
@@ -1840,6 +1851,9 @@ class RustProjectGateway implements ProjectGateway {
     required String arguments,
   }) async => _action(
     await _host(session).runSequenceCommand(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
       sequenceId: sequenceId,
       commandId: commandId,
       arguments: arguments,
@@ -1856,6 +1870,9 @@ class RustProjectGateway implements ProjectGateway {
     required ProjectRationalTime timelineStart,
   }) async => _action(
     await _host(session).moveSequenceClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
       sequenceId: sequenceId,
       clipId: clipId,
       trackId: trackId,
@@ -1875,6 +1892,9 @@ class RustProjectGateway implements ProjectGateway {
     required bool ripple,
   }) async => _action(
     await _host(session).trimSequenceClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
       sequenceId: sequenceId,
       clipId: clipId,
       edge: edge,

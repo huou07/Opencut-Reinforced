@@ -1812,6 +1812,9 @@ impl ProjectHostHandle {
     /// each believe they had picked a fresh one.
     pub fn add_sequence_track(
         &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
         sequence_id: String,
         kind: crate::api::views::TimelineTrackKindView,
     ) -> ProjectActionResult {
@@ -1829,6 +1832,9 @@ impl ProjectHostHandle {
             .and_then(|value| value.as_str().map(str::to_owned))
             .unwrap_or_else(|| "video".to_owned());
         self.run_sequence_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
             sequence_id,
             "timeline.track.add".to_owned(),
             serde_json::json!({
@@ -1858,6 +1864,9 @@ impl ProjectHostHandle {
     #[allow(clippy::too_many_arguments)]
     pub fn insert_sequence_text_clip(
         &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
         sequence_id: String,
         track_id: String,
         timeline_start_numerator: i64,
@@ -1905,6 +1914,9 @@ impl ProjectHostHandle {
             "settings": settings,
         });
         self.run_sequence_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
             sequence_id,
             "timeline.clip.insert_content".to_owned(),
             arguments.to_string(),
@@ -1919,8 +1931,12 @@ impl ProjectHostHandle {
     /// and the two go stale independently — this project has paid for that lesson more than
     /// once. Taking the envelope's own `arguments` means a field added to `move_timeline_clip`
     /// reaches this door the day it reaches the root one.
+    #[allow(clippy::too_many_arguments)]
     pub fn move_sequence_clip(
         &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
         sequence_id: String,
         clip_id: String,
         track_id: String,
@@ -1954,6 +1970,9 @@ impl ProjectHostHandle {
         )
         .arguments;
         self.run_sequence_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
             sequence_id,
             "timeline.clip.move".to_owned(),
             arguments.to_string(),
@@ -1968,8 +1987,12 @@ impl ProjectHostHandle {
     /// explicit input rather than project state, exactly as on the root verb: an end edge is
     /// the timeline's decision, not a mode.
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     pub fn trim_sequence_clip(
         &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
         sequence_id: String,
         clip_id: String,
         edge: String,
@@ -2006,6 +2029,9 @@ impl ProjectHostHandle {
         )
         .arguments;
         self.run_sequence_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
             sequence_id,
             "timeline.clip.trim".to_owned(),
             arguments.to_string(),
@@ -2020,10 +2046,16 @@ impl ProjectHostHandle {
     /// verb that merely does not exist.
     pub fn remove_sequence_clip(
         &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
         sequence_id: String,
         clip_id: String,
     ) -> ProjectActionResult {
         self.run_sequence_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
             sequence_id,
             "timeline.clip.delete".to_owned(),
             serde_json::json!({ "clip_id": clip_id }).to_string(),
@@ -2039,6 +2071,9 @@ impl ProjectHostHandle {
     /// parsed the 24 shapes would be a third copy of them.
     pub fn run_sequence_command(
         &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
         sequence_id: String,
         command_id: String,
         arguments: String,
@@ -2051,10 +2086,17 @@ impl ProjectHostHandle {
             Ok(arguments) => arguments,
             Err(_) => return action_error(timeline_arguments_error()),
         };
-        let described = match self.host.describe() {
-            Ok(described) => described,
-            Err(error) => return action_error(host_error(error)),
-        };
+        // The revision is the CALLER's, not one read here. Reading it here made every
+        // scoped edit succeed no matter which revision the window was showing: two windows
+        // on one project could edit the same sequence and the loser overwrote the winner
+        // instead of being told `HistoryConflict`. The root verbs have always taken the
+        // caller's revision; this door read its own, which is the defect this signature
+        // closes.
+        let (project_id, project_instance_id, revision) =
+            match parse_session_identity(&project_id, &project_instance_id, expected_revision) {
+                Ok(identity) => identity,
+                Err(error) => return action_error(error),
+            };
         // The inner version is omitted: the caller is this build calling its own
         // dispatch table, so the version the table publishes IS the version. Stating one
         // would make the window carry a copy of a number the core already knows, and it
@@ -2062,15 +2104,15 @@ impl ProjectHostHandle {
         let envelope = or_core::CommandEnvelope {
             command_id: "timeline.sequences.command".to_owned(),
             schema_version: or_core::CommandEnvelope::remove_timeline_sequence(
-                described.summary.project_id,
-                described.summary.project_instance_id,
-                described.summary.project_revision,
+                project_id,
+                project_instance_id,
+                revision,
                 sequence_id,
             )
             .schema_version,
-            project_id: described.summary.project_id,
-            project_instance_id: described.summary.project_instance_id,
-            expected_project_revision: described.summary.project_revision,
+            project_id,
+            project_instance_id,
+            expected_project_revision: revision,
             arguments: serde_json::json!({
                 "sequence_id": sequence_id,
                 "command": {
@@ -2189,6 +2231,16 @@ mod sequence_verb_tests {
 #[cfg(test)]
 mod sequence_timeline_read_tests {
     use super::ProjectHostHandle;
+
+    /// The identity a caller holds: the same three values every root timeline verb takes.
+    fn identity(handle: &ProjectHostHandle) -> (String, String, u64) {
+        let summary = handle.summary().expect("the session describes itself");
+        (
+            summary.project_id,
+            summary.project_instance_id,
+            summary.revision,
+        )
+    }
     use crate::api::project::tests::{TestHostDirectory, handle_without_artifact_service};
 
     /// The inside of a sequence is READABLE, with the tracks a person put there.
@@ -2214,7 +2266,11 @@ mod sequence_timeline_read_tests {
         // makes this lane about the surface a person reaches: the first version built
         // the envelope itself and got the OUTER schema version wrong, which the door
         // now derives from a real constructor.
+        let (project, instance, revision) = identity(&handle);
         let added = handle.run_sequence_command(
+            project.clone(),
+            instance.clone(),
+            revision,
             id.clone(),
             "timeline.track.add".to_owned(),
             serde_json::json!({
@@ -2254,6 +2310,71 @@ mod sequence_timeline_read_tests {
 #[cfg(test)]
 mod sequence_edit_verb_tests {
     use super::ProjectHostHandle;
+
+    /// The identity a caller holds: the same three values every root timeline verb takes.
+    fn identity(handle: &ProjectHostHandle) -> (String, String, u64) {
+        let summary = handle.summary().expect("the session describes itself");
+        (
+            summary.project_id,
+            summary.project_instance_id,
+            summary.revision,
+        )
+    }
+
+    /// A stale revision is refused, and the refusal names the conflict.
+    ///
+    /// The defect this lane exists for: `run_sequence_command` read the revision from the
+    /// session itself instead of taking the caller's, so every scoped edit succeeded no
+    /// matter which revision the window was showing. Two windows on one project could edit
+    /// the same sequence and the loser overwrote the winner — the exact thing the root verbs
+    /// have always prevented, since they take `expected_revision`.
+    #[test]
+    fn a_scoped_edit_from_a_stale_window_is_refused_rather_than_applied() {
+        use crate::api::project::tests::{TestHostDirectory, handle_without_artifact_service};
+        use crate::api::views::TimelineTrackKindView;
+
+        let directory = TestHostDirectory::new();
+        let handle: ProjectHostHandle = handle_without_artifact_service(&directory);
+        handle.create_timeline_sequence("Shot".to_owned(), 24, 1, 1920, 1080);
+        let id = handle.project_sequences().expect("the list").items[0]
+            .id
+            .clone();
+
+        // What the second window is showing: the revision BEFORE any edit.
+        let (project, instance, stale) = identity(&handle);
+        let added = handle.add_sequence_track(
+            project.clone(),
+            instance.clone(),
+            stale,
+            id.clone(),
+            TimelineTrackKindView::Video,
+        );
+        assert!(added.succeeded, "the first window's edit lands");
+
+        // The same call again, with the revision it was holding: it must be refused, and it
+        // must be refused as a CONFLICT rather than as bad arguments, because that is what
+        // the window turns into "refresh before trying again".
+        let (project, instance, _) = identity(&handle);
+        let refused = handle.add_sequence_track(
+            project,
+            instance,
+            stale,
+            id.clone(),
+            TimelineTrackKindView::Video,
+        );
+        assert!(
+            !refused.succeeded,
+            "a stale window must not be allowed to write"
+        );
+        assert_eq!(
+            refused.error_code, "REVISION_CONFLICT",
+            "the refusal names the conflict: {:?}",
+            refused.message
+        );
+        let read = handle.sequence_timeline(id).expect("the read");
+        assert_eq!(read.tracks.len(), 1, "and the refused edit changed nothing");
+    }
+
     use crate::api::project::tests::{TestHostDirectory, handle_without_artifact_service};
     use crate::api::views::TimelineTrackKindView;
 
@@ -2272,7 +2393,14 @@ mod sequence_edit_verb_tests {
             .id
             .clone();
 
-        let added = handle.add_sequence_track(id.clone(), TimelineTrackKindView::Video);
+        let (project, instance, revision) = identity(&handle);
+        let added = handle.add_sequence_track(
+            project.clone(),
+            instance.clone(),
+            revision,
+            id.clone(),
+            TimelineTrackKindView::Video,
+        );
         assert!(
             added.succeeded,
             "the inner track was added: {:?}",
@@ -2302,11 +2430,22 @@ mod sequence_edit_verb_tests {
         let id = handle.project_sequences().expect("the list").items[0]
             .id
             .clone();
-        handle.add_sequence_track(id.clone(), TimelineTrackKindView::Text);
+        let (project, instance, revision) = identity(&handle);
+        handle.add_sequence_track(
+            project.clone(),
+            instance.clone(),
+            revision,
+            id.clone(),
+            TimelineTrackKindView::Text,
+        );
         let with_track = handle.sequence_timeline(id.clone()).expect("the read");
         let track_id = with_track.tracks[0].track_id.clone();
 
+        let (project, instance, revision) = identity(&handle);
         let inserted = handle.insert_sequence_text_clip(
+            project.clone(),
+            instance.clone(),
+            revision,
             id.clone(),
             track_id,
             0,
@@ -2349,10 +2488,21 @@ mod sequence_edit_verb_tests {
         let id = handle.project_sequences().expect("the list").items[0]
             .id
             .clone();
-        handle.add_sequence_track(id.clone(), TimelineTrackKindView::Text);
+        let (project, instance, revision) = identity(&handle);
+        handle.add_sequence_track(
+            project.clone(),
+            instance.clone(),
+            revision,
+            id.clone(),
+            TimelineTrackKindView::Text,
+        );
         let read = handle.sequence_timeline(id.clone()).expect("the read");
         let track_id = read.tracks[0].track_id.clone();
+        let (project, instance, revision) = identity(&handle);
         let inserted = handle.insert_sequence_text_clip(
+            project.clone(),
+            instance.clone(),
+            revision,
             id.clone(),
             track_id.clone(),
             0,
@@ -2373,7 +2523,17 @@ mod sequence_edit_verb_tests {
             "the fixture starts at zero"
         );
 
-        let moved = handle.move_sequence_clip(id.clone(), clip_id, track_id, 10, 1);
+        let (project, instance, revision) = identity(&handle);
+        let moved = handle.move_sequence_clip(
+            project.clone(),
+            instance.clone(),
+            revision,
+            id.clone(),
+            clip_id,
+            track_id,
+            10,
+            1,
+        );
         assert!(moved.succeeded, "the move landed: {:?}", moved.message);
 
         let read = handle.sequence_timeline(id).expect("the read");
@@ -2399,15 +2559,45 @@ mod sequence_edit_verb_tests {
         let id = handle.project_sequences().expect("the list").items[0]
             .id
             .clone();
-        handle.add_sequence_track(id.clone(), TimelineTrackKindView::Text);
+        let (project, instance, revision) = identity(&handle);
+        handle.add_sequence_track(
+            project.clone(),
+            instance.clone(),
+            revision,
+            id.clone(),
+            TimelineTrackKindView::Text,
+        );
         let read = handle.sequence_timeline(id.clone()).expect("the read");
         let track_id = read.tracks[0].track_id.clone();
-        handle.insert_sequence_text_clip(id.clone(), track_id, 0, 1, 4, 1, "A line".to_owned());
+        let (project, instance, revision) = identity(&handle);
+        handle.insert_sequence_text_clip(
+            project.clone(),
+            instance.clone(),
+            revision,
+            id.clone(),
+            track_id,
+            0,
+            1,
+            4,
+            1,
+            "A line".to_owned(),
+        );
         let read = handle.sequence_timeline(id.clone()).expect("the read");
         let clip_id = read.tracks[0].clips[0].clip_id.clone();
 
         // Trim the OUT edge back to two seconds.
-        let trimmed = handle.trim_sequence_clip(id.clone(), clip_id, "end".to_owned(), 2, 1, false);
+        let (project, instance, revision) = identity(&handle);
+        let trimmed = handle.trim_sequence_clip(
+            project.clone(),
+            instance.clone(),
+            revision,
+            id.clone(),
+            clip_id,
+            "end".to_owned(),
+            2,
+            1,
+            false,
+        );
         assert!(trimmed.succeeded, "the trim landed: {:?}", trimmed.message);
 
         let read = handle.sequence_timeline(id).expect("the read");
@@ -2426,11 +2616,22 @@ mod sequence_edit_verb_tests {
         let id = handle.project_sequences().expect("the list").items[0]
             .id
             .clone();
-        handle.add_sequence_track(id.clone(), TimelineTrackKindView::Text);
+        let (project, instance, revision) = identity(&handle);
+        handle.add_sequence_track(
+            project.clone(),
+            instance.clone(),
+            revision,
+            id.clone(),
+            TimelineTrackKindView::Text,
+        );
         let with_track = handle.sequence_timeline(id.clone()).expect("the read");
         let track_id = with_track.tracks[0].track_id.clone();
 
+        let (project, instance, revision) = identity(&handle);
         let inserted = handle.run_sequence_command(
+            project.clone(),
+            instance.clone(),
+            revision,
             id.clone(),
             "timeline.clip.insert_content".to_owned(),
             serde_json::json!({
@@ -2456,7 +2657,14 @@ mod sequence_edit_verb_tests {
         let clip_id = with_clip.tracks[0].clips[0].clip_id.clone();
         assert!(!clip_id.is_empty());
 
-        let removed = handle.remove_sequence_clip(id.clone(), clip_id.clone());
+        let (project, instance, revision) = identity(&handle);
+        let removed = handle.remove_sequence_clip(
+            project.clone(),
+            instance.clone(),
+            revision,
+            id.clone(),
+            clip_id.clone(),
+        );
         assert!(
             removed.succeeded,
             "the clip was removed: {:?}",
