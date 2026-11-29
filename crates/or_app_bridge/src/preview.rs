@@ -5379,10 +5379,24 @@ mod desktop {
             .timeline_start
             .checked_add(clip.timeline_duration)
             .map_err(|error| PreviewError::new("INVALID_TIMELINE_TIME", error.to_string()))?;
-        *content_end = Some(content_end.map_or(end, |current| current.max(end)));
-        if !render_track && !render_audio {
-            return Ok(());
-        }
+        // Only a clip that CONTRIBUTES extends the content.
+        //
+        // `content_end` is what the export encodes and where the viewer's playhead stops, so
+        // a clip that draws nothing and sounds for nothing must not lengthen it. The advance
+        // used to happen before any judgement about the clip at all, which let a hidden or
+        // muted track's clips extend a project's export: the delivery came back with seconds
+        // of background after the last frame anybody could see. The frames were not wrong so
+        // much as unasked for, which is why no picture lane noticed.
+        //
+        // The question cannot be answered from `render_track` and `render_audio` alone. Both
+        // are per TRACK, and whether a track's clip contributes depends on the clip: an audio
+        // track draws nothing whatever `render_track` says, a text track sounds for nothing
+        // whatever `render_audio` says, and a video clip's own soundtrack follows the mute.
+        // So the advance is decided by what the arms below actually PUSHED, measured by the
+        // lengths before and after. That is the only rule that cannot disagree with them:
+        // anything else is a second copy of the pushes' own conditions.
+        let pushed_before = (video_clips.len(), text_clips.len(), audio_clips.len());
+        let compound_span = (clip.clip_id, clip.timeline_start, clip.timeline_duration);
         if !render_track {
             // The picture is off but the track can still be heard: a video track
             // with its sound unmuted still reaches the mix. Only the soundtrack
@@ -5654,6 +5668,11 @@ mod desktop {
                     "timeline track contained unsupported clip content",
                 ));
             }
+        }
+
+        // One advance, from what the arms did rather than from what the flags suggested.
+        if (video_clips.len(), text_clips.len(), audio_clips.len()) != pushed_before {
+            *content_end = Some(content_end.map_or(end, |current| current.max(end)));
         }
         Ok(())
     }
@@ -11095,6 +11114,87 @@ mod desktop {
                 muted.audio_tracks,
                 vec![track],
                 "a muted track must keep its meter row, or a person cannot tell muted from deleted"
+            );
+        }
+
+        /// A muted track's clip past the end does not lengthen the export.
+        ///
+        /// `content_end` is what the export encodes and where the viewer's playhead stops. It
+        /// advanced BEFORE the `render_track`/`render_audio` guard, so a hidden or muted
+        /// track's clips extended it: silencing a track and then moving a long clip past the
+        /// end silently made the delivery longer, with seconds of background after the last
+        /// frame anybody could see. The frames were not wrong so much as unasked for, which is
+        /// why no picture lane noticed.
+        #[test]
+        fn a_muted_tracks_clip_does_not_lengthen_the_export() {
+            let media = r#"{"id":"00000044-2222-4222-8222-222222222222","source":{"kind":"local_file","uri":"file:///fixture-long.wav"},"metadata":{"format_names":["wav"],"duration":{"numerator":30,"denominator":1},"file_size_bytes":4096,"streams":[{"kind":"audio","metadata":{"index":0,"codec_name":"pcm_s16le","sample_rate":48000,"channels":2,"channel_layout":"stereo","duration":{"numerator":30,"denominator":1}}}]}}"#;
+            let project = decode_project(&format!(r#"{{"format":"opencut-reinforced-project","schema_version":7,"project":{{"id":"01234567-89ab-4def-8123-456789abcdfe","revision":0,"name":"Muted length","media":[{media}],"timeline":{{"tracks":[],"markers":[],"sequence_frame_rate":{{"numerator":30,"denominator":1}}}}}}}}"#)).unwrap();
+            let mut session = ProjectSession::open(project);
+            let track = or_core::TrackId::generate();
+            session
+                .execute_command(or_core::CommandEnvelope::add_timeline_track(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    track,
+                    TrackKind::Audio,
+                ))
+                .unwrap();
+            session
+                .execute_command(or_core::CommandEnvelope::insert_timeline_clip(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    or_core::ClipId::generate(),
+                    track,
+                    session.project().media_items()[0].id(),
+                    RationalTime::ZERO,
+                    TimeRange::new(RationalTime::ZERO, RationalTime::new(2, 1).unwrap()).unwrap(),
+                ))
+                .unwrap();
+            // A SECOND clip starting at 20 s, on the same track.
+            session
+                .execute_command(or_core::CommandEnvelope::insert_timeline_clip(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    or_core::ClipId::generate(),
+                    track,
+                    session.project().media_items()[0].id(),
+                    RationalTime::new(20, 1).unwrap(),
+                    TimeRange::new(RationalTime::ZERO, RationalTime::new(2, 1).unwrap()).unwrap(),
+                ))
+                .unwrap();
+
+            let audible = load_program_from_session(&session, None).unwrap();
+            assert_eq!(
+                audible.content_end,
+                Some(RationalTime::new(22, 1).unwrap()),
+                "an audible clip at 20 s makes the content 22 s long"
+            );
+
+            let state = session.project().timeline().tracks()[0].state();
+            session
+                .execute_command(or_core::CommandEnvelope::set_timeline_track_state(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    track,
+                    or_core::TrackState::new(state.locked(), state.visible(), true, state.solo())
+                        .with_mix(state.gain_millidecibels(), state.pan_basis_points()),
+                ))
+                .unwrap();
+
+            let muted = load_program_from_session(&session, None).unwrap();
+            assert!(muted.audio_clips.is_empty(), "a muted track is silent");
+            // The project's ONLY track is muted, so nothing contributes and the content is as
+            // long as nothing: `None`. The point of the lane is the absence of 22 s — a muted
+            // track's clip at 20 s used to stretch the export there while contributing no sound
+            // at all — not the presence of 2 s, which was the first version's wrong expectation
+            // and would have failed on correct code.
+            assert_eq!(
+                muted.content_end, None,
+                "a muted track's clips must not lengthen the export"
             );
         }
 
