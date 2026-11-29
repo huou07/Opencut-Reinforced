@@ -494,6 +494,89 @@ fn a_sequence_can_resize_and_re_rate_itself() {
     );
 }
 
+/// A sequence may be emptied, all the way down to no tracks at all.
+///
+/// The matrix row said removing the last clip or track from a sequence "is refused rather than
+/// cascading", and that was never true of this engine: the refusal it was read from is
+/// `TIMELINE_TRACK_NOT_EMPTY`, which stops a track that still HOLDS clips on the ROOT as well as
+/// in a sequence. A sequence is allowed to be empty — it is the state every sequence starts in —
+/// so a drill-in that could not empty one would leave a person unable to undo a mistake they had
+/// just made. Verified by hand before it was written here; the lane exists so the claim cannot
+/// drift back.
+#[test]
+fn a_sequence_may_be_emptied_to_no_tracks_at_all() {
+    let mut session = session_with_state("sequence-empty", 0);
+    create_sequence(&mut session, SEQUENCE_A, "Shot").expect("the sequence is created");
+    let sequence = SequenceId::from_str(SEQUENCE_A).expect("an id");
+    let track = TrackId::generate();
+    run_in_sequence(
+        &mut session,
+        SEQUENCE_A,
+        json!({
+            "command_id": "timeline.track.add",
+            "arguments": { "track_id": track.to_string(), "kind": "text" },
+        }),
+    )
+    .expect("a sequence may be given a track");
+    let clip = ClipId::generate();
+    run_in_sequence(
+        &mut session,
+        SEQUENCE_A,
+        inner_text_clip(&track.to_string(), &clip.to_string(), 2),
+    )
+    .expect("a sequence may be given a clip");
+
+    // A track that still holds a clip is refused, and that refusal is the one the row mistook
+    // for a nesting rule.
+    let refused = run_in_sequence(
+        &mut session,
+        SEQUENCE_A,
+        json!({ "command_id": "timeline.track.remove", "arguments": { "track_id": track.to_string() } }),
+    )
+    .expect_err("a track holding a clip cannot be removed");
+    assert_eq!(
+        refused.code,
+        OperationErrorCode::TimelineTrackNotEmpty,
+        "the refusal that exists is about the clips in the track, not about nesting"
+    );
+
+    run_in_sequence(
+        &mut session,
+        SEQUENCE_A,
+        json!({ "command_id": "timeline.clip.delete", "arguments": { "clip_id": clip.to_string() } }),
+    )
+    .expect("the last clip of a sequence deletes");
+    run_in_sequence(
+        &mut session,
+        SEQUENCE_A,
+        json!({ "command_id": "timeline.track.remove", "arguments": { "track_id": track.to_string() } }),
+    )
+    .expect("and then its last track removes");
+
+    let held = session
+        .project()
+        .sequence(sequence)
+        .expect("the sequence is held");
+    assert!(
+        held.timeline().tracks().is_empty(),
+        "an empty sequence is a legal sequence"
+    );
+    // And it survives the file: an emptied sequence must not become a project the encoder
+    // refuses, which is what a "refused rather than cascading" rule would have protected
+    // against if it had been real.
+    let encoded = encode_project(session.project()).expect("the project encodes");
+    let decoded = decode_project(&encoded).expect("the project decodes");
+    assert!(
+        decoded
+            .sequence(sequence)
+            .expect("the sequence survives")
+            .timeline()
+            .tracks()
+            .is_empty(),
+        "an emptied sequence is written and read back, not dropped"
+    );
+}
+
 /// A sequence's own shutter survives an edit inside it and is written to the file.
 ///
 /// The renderer integrates the window a NESTED programme states, so this value is honoured —

@@ -136,3 +136,37 @@ what the files say — covered in the lane by passing `None`.
 The lane `a_watch_reaches_a_render_whose_source_moved_and_nothing_else` grew both halves;
 **proven red** by adding `Stale` to the filter (`left: [("aaa", Stale), ("ccc", Missing)]`), which
 is the mistake the requirement exists to prevent: a list of everything watched says nothing.
+
+# A claim that was never checked: the emptied sequence
+
+Different subject, same afternoon, same habit of reading rather than running.
+
+Row 75 (nested sequences) ended with:
+
+> Not yet: removing the last clip or track from a sequence is refused rather than cascading.
+
+That sentence was written from `apply_timeline_track_remove`
+(`crates/or_core/src/application/timeline.rs:121`), which refuses a track whose `clips()` is not
+empty. It was never checked against a SEQUENCE.
+
+Run on a scratch project through the verbs, in order:
+
+```text
+timeline in-sequence --do timeline.clip.delete        -> after_revision 6
+timeline in-sequence --do timeline.track.remove        -> after_revision 7
+timeline sequences --json                              -> "tracks": 0, "clips": 0
+project summary --file …                               -> project_revision 7
+```
+
+Nothing was refused and nothing cascaded. `ripple_delete` on an only clip behaves the same. The
+claim was false in the direction that matters: it made the drill-in sound like it would trap a
+person with a track they could not take out.
+
+The confusion is understandable and now stated in the row: the refusal that exists is
+`TIMELINE_TRACK_NOT_EMPTY`, which is about the clips in a track and applies to the ROOT exactly
+as it does to a sequence. It is not a nesting rule.
+
+Lane `a_sequence_may_be_emptied_to_no_tracks_at_all` (`crates/or_core/src/application/tests/
+sequences.rs`) proves the sequence, the refusal that DOES exist, and the round trip — an emptied
+sequence is written and read back rather than dropped, which is what a "refused rather than
+cascading" rule would have been protecting if it had been real.
