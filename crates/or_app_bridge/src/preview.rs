@@ -5007,7 +5007,13 @@ mod desktop {
         audio_tracks: Vec<or_core::TrackId>,
     }
 
-    /// Lays the root timeline out, reading its clips through the paged queries.
+    /// Lays the ROOT timeline out, reading its clips through the paged queries.
+    ///
+    /// The root is the only level that pages: a timeline edited clip by clip can grow past
+    /// one answer, while a held sequence is bounded by one document and arrives whole. That
+    /// is why `resolve_sequence_program` calls [`lay_out`] directly — calling this instead
+    /// was a real defect (R16l), because every clip read here is looked up by track id on the
+    /// ROOT timeline and a sequence's track ids exist nowhere in it.
     #[allow(clippy::too_many_arguments)]
     fn lay_out_tracks(
         key: ProgramKey,
