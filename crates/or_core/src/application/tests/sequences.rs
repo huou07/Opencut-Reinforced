@@ -397,3 +397,42 @@ fn an_inner_edit_the_timeline_refuses_lands_nothing() {
         "a refused inner edit must not change the sequence"
     );
 }
+
+/// A held sequence cannot state an output stage or channels of its own.
+///
+/// Its sound is FLATTENED into the timeline that draws it, so the OUTER programme's master
+/// applies once and a bus a track inside the sequence names is looked up in the outer
+/// programme. A sequence with its own master would therefore sound like one without, and a
+/// sequence with its own bus would send into nothing — both silently.
+///
+/// Refused in two places, and both are lanes here because they answer different callers:
+/// `timeline.master.set` is not a verb a sequence may be told to run (the allow-list), and a
+/// loaded registry whose sequence carries a master is refused by the validator, which is the
+/// door a file arrives through.
+#[test]
+fn a_sequence_cannot_be_told_to_set_an_output_stage() {
+    let mut session = session_with_state("sequence-master", 0);
+    create_sequence(&mut session, SEQUENCE_A, "Shot").expect("the sequence is created");
+    // A timeline edit inside the sequence still lands, so the refusal below is about the
+    // master and not about the scoped verb being broken.
+    let track_id = "77777777-7777-4777-8777-777777777001";
+    run_in_sequence(&mut session, SEQUENCE_A, inner_track(track_id))
+        .expect("a track inside the sequence is allowed");
+
+    let refused = run_in_sequence(
+        &mut session,
+        SEQUENCE_A,
+        json!({
+            "command_id": "timeline.master.set",
+            "arguments": {
+                "master": { "gain_millidecibels": -600, "ceiling_millidecibels": null }
+            },
+        }),
+    );
+    let error = refused.expect_err("a sequence must not be told to set a master");
+    assert_eq!(
+        error.code,
+        OperationErrorCode::TimelineSequenceCommandNotAllowed,
+        "the refusal must say it is not a sequence edit, not that the arguments were wrong"
+    );
+}

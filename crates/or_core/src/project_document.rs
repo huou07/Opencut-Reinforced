@@ -180,6 +180,21 @@ impl ProjectDocument {
                 return Err(crate::timeline::TimelineValidationError);
             }
             sequence.timeline.validate(&self.media)?;
+            // A held sequence may not state an output stage or channels of its own.
+            //
+            // Its sound is FLATTENED into the timeline that draws it, so the OUTER programme's
+            // master applies once and a bus a track inside the sequence names is looked up in
+            // the OUTER programme. A sequence with its own master would therefore sound like one
+            // without, and a sequence with its own bus would send into nothing — both silently.
+            //
+            // Checked HERE rather than in the compound walk, because this loop is the only place
+            // that knows a timeline is held: the walk is also called for the ROOT, which must be
+            // allowed both. Refused rather than ignored, because an ignored value is the failure
+            // shape this seam keeps paying for — somebody opens the file, sees `-600`, and cannot
+            // tell whether it is applied.
+            if !sequence.timeline.master().is_unity() || !sequence.timeline.buses().is_empty() {
+                return Err(crate::timeline::TimelineValidationError);
+            }
         }
         let by_id: HashMap<SequenceId, &ProjectTimeline> = sequences
             .iter()
@@ -5091,6 +5106,29 @@ mod tests {
         assert_eq!(
             decode_project(&patched).expect_err("a dangling reference must be refused"),
             ProjectCodecError::InvalidV17Data
+        );
+    }
+
+    /// A filed sequence carrying its own master is refused when the FILE is read.
+    ///
+    /// The allow-list stops the product from being told to set one, but a hand-written file or
+    /// a build that once allowed it can still hold one, and an ignored master is the failure
+    /// shape this seam keeps paying for: somebody opens the file, sees `-600`, and cannot tell
+    /// whether it is applied. The validator is the door a file arrives through, so it refuses.
+    #[test]
+    fn a_sequence_that_states_an_output_stage_cannot_be_written() {
+        let mut inner = ProjectTimeline::from_parts_for_codec(Vec::new(), Vec::new());
+        inner.set_master_for_command(crate::MasterBus::from_parts(-600, None));
+        let sequence = HeldSequence::new(
+            SequenceId::from_str("77777777-7777-4777-8777-777777777702").expect("an id"),
+            "Leveled".to_owned(),
+            inner,
+        );
+        let mut document = fixed_project();
+        document.set_sequences_for_command(vec![sequence], document.revision());
+        assert!(
+            document.validate_sequences().is_err(),
+            "a held sequence must not state a master the flattening cannot apply"
         );
     }
 
