@@ -57,12 +57,14 @@ Delivered in this increment, each with evidence under
     slowdown is FFmpeg's scaler inside the decoder (10.0, 12.6 and 18.6 ms per
     frame on the three hosts), and the Windows WebM rate is the same per-frame
     handoff ratio as Debian rather than a thread-count accident.
-30. **Lottie and glTF render outside the core (owner request, 2026-11-09).** Both
-    go through a browser sidecar (`scripts/lottie-render`, `scripts/gltf-render`)
-    with a committed fixture, a provenance record and a journey; the
-    alpha-preserving python route ships beside them. OR still owns no animation
-    or 3D runtime, which is the decision
-    [technology-review.md](technology-review.md) recorded.
+30. **Lottie, glTF and HTML render outside the core (owner request, 2026-11-09;
+    HTML added 2026-11-29).** All three go through a browser sidecar
+    (`scripts/lottie-render`, `scripts/gltf-render`, `scripts/html-render`) with a
+    committed fixture, a provenance record and a journey; the alpha-preserving
+    python route ships beside them. OR still owns no animation, 3D or JavaScript
+    runtime, which is the decision [technology-review.md](technology-review.md)
+    recorded — and the HTML adapter is the clearest case of it: a page is executed
+    by a browser in another process, never by OR.
 31. **The remaining host questions were answered where the host allows it (owner
     request, 2026-11-09).** The Windows GUI was reached through the console
     session with `schtasks /IT` and five journeys passed there; the MCP handshake
