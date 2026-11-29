@@ -123,7 +123,7 @@ and Debian 1.27. The 6.0 ratio and 33.3 ms loaded budget were left as written.
 | `motion-rasterize-frame` | p95 66.6 ms | p95 60.5 ms | p95 326.3 ms |
 | `render-frame-time` | p95 1.71 ms (Metal) | p95 2.36 ms (UHD 770) | p95 1.67 ms (Intel Graphics) |
 | `queue-priority` ratio | 1.08 (4 workers) | 1.27 (4 workers) | 1.43 (4 workers) |
-| `command.import` | p95 23.3 ms | p95 40.7 ms | unverified |
+| `command.import` | p95 3.1 ms | p95 40.7 ms | PASS — the row pins the helper this build ships (ten shared libraries, 2.5 ms) instead of the distribution's `/usr/bin/ffprobe` (212 libraries, 38.8 ms); the old figures measured the host's helper |
 
 `motion-rasterize-frame` is single-threaded CPU work, so it tracks clock speed
 rather than core count. The Windows host's own firmware reports

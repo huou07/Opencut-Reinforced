@@ -95,6 +95,23 @@ if os.name == "nt":
             _ffmpeg_bin + os.pathsep + _runtime_path if _runtime_path else _ffmpeg_bin
         )
 _RUNTIME_ENV["PATH"] = _runtime_path
+
+# `media.add` spawns an ffprobe, and WHICH one decides the row's number by more than an
+# order of magnitude. Measured on the Debian host: the packaged helper links ten shared
+# libraries and answers in 0.55 ms, while the distribution's own `/usr/bin/ffprobe` links
+# **212** and answers in 38.8 ms — the dynamic loader, not the probe. Unpinned, the row
+# therefore measures whatever the host happens to have on PATH and read 40.6 ms p50
+# against a 14.3 ms baseline, which looks like a 2.8x regression in the product and is
+# entirely the host's ffprobe.
+#
+# The row claims to measure `media.add after a real ffprobe`, so it pins the helper this
+# build would SHIP — the same one `media_helpers::ffprobe_executable` prefers beside the
+# binary. A host without the prefix keeps its own PATH and its own number.
+_configured_for_probe = _configured_prefix()
+if _configured_for_probe is not None:
+    _shipped_probe = _configured_for_probe / "bin" / ("ffprobe.exe" if os.name == "nt" else "ffprobe")
+    if _shipped_probe.is_file():
+        _RUNTIME_ENV["OR_FFPROBE_PATH"] = str(_shipped_probe)
 _forced_dyld = _RUNTIME_ENV.pop("DYLD_LIBRARY_PATH", "")
 if _forced_dyld:
     _existing = _RUNTIME_ENV.get("DYLD_FALLBACK_LIBRARY_PATH", "")
@@ -182,7 +199,12 @@ ROWS = {
         # same host measuring as low as 34-36 ms when nothing else is running.
         # The 120 ms ceiling is that host class's own baseline with headroom.
         "threshold_p95_ms_by_host": {"Windows": 120.0},
-        "baseline": {"date": "2026-10-18", "p50_ms": 14.339, "p95_ms": 20.321},
+        # Rebased 2026-11-29: the row now pins the helper this build SHIPS, and that
+        # helper links ten shared libraries against the distribution's 212. Measured
+        # p50 2.553 / p95 2.953 here, against the old figures which were really the
+        # host's `/usr/bin/ffprobe` (p50 40.6 / p95 45.8 on the same host the same day).
+        # A baseline from a different program is not a baseline.
+        "baseline": {"date": "2026-11-29", "p50_ms": 2.553, "p95_ms": 2.953},
         "baseline_by_host": {
             "Windows": {"date": "2026-11-06", "p50_ms": 57.970, "p95_ms": 64.402}
         },
@@ -545,7 +567,7 @@ def find_release_test_binary(prefix: str, row_id: str, settle: str) -> Path:
     # is up to date with every input Cargo tracks, which is the actual question. The settle
     # command is the row's own build line, so this asks Cargo to re-decide rather than
     # trusting a timestamp.
-    if not _cargo_says_fresh(prefix):
+    if not _cargo_says_fresh(prefix, release=True):
         raise Unmeasurable(
             row_id,
             f"the prebuilt release {prefix} binary is older than its inputs",
@@ -554,8 +576,24 @@ def find_release_test_binary(prefix: str, row_id: str, settle: str) -> Path:
     return newest
 
 
-def _cargo_says_fresh(prefix: str) -> bool:
-    """Whether Cargo considers the release test binary for `prefix` up to date.
+# Which crate owns each bench lane, so the freshness question is asked of the right one.
+#
+# `or_render` is the default because most lanes live there; the two that do not are named
+# here, and a lane absent from this map is answered by Cargo for `or_render`, which fails
+# honestly ("not fresh") rather than pretending.
+_PACKAGE_OF_LANE = {
+    "command_latency": "or_core",
+    "software_export": "or_media",
+}
+
+
+def _cargo_says_fresh(prefix: str, release: bool = False) -> bool:
+    """Whether Cargo considers the test binary for `prefix` up to date.
+
+    `release` states WHICH profile the caller reads, because asking Cargo about the wrong
+    one answers a question nobody asked: a debug row whose release sibling is fresh would
+    be reported fresh while its own binary is stale, and a release row whose debug sibling
+    is fresh would be refused for a reason that is not true of it.
 
     Answers `False` when Cargo cannot be asked at all, because a check that cannot run must
     not turn an unverifiable measurement into a verified one.
@@ -564,7 +602,9 @@ def _cargo_says_fresh(prefix: str) -> bool:
     # names its lane that way, so one parser is enough and a new row needs no entry.
     completed = subprocess.run(
         [
-            "cargo", "test", "-p", "or_render", "--release", "--test", prefix,
+            "cargo", "test", "-p", _PACKAGE_OF_LANE.get(prefix, "or_render"),
+            *(["--release"] if release else []),
+            "--test", prefix,
             "--no-run", "--locked", "--offline", "--message-format=json",
         ],
         cwd=ROOT,
@@ -609,6 +649,17 @@ def find_test_binary(prefix: str, row_id: str, settle: str) -> Path:
     ]
     if not candidates:
         raise Unmeasurable(row_id, f"no prebuilt {prefix} test binary", settle)
+    # The same question the RELEASE lookup asks, for the same reason: a debug binary
+    # built from a tree that has since changed measures the code as it WAS, and a
+    # benchmark is exactly where that reads as a real number rather than as a mistake.
+    # This lookup used to return the newest mtime without asking, so four rows could
+    # report stale work as a current measurement while the release row refused to.
+    if not _cargo_says_fresh(prefix):
+        raise Unmeasurable(
+            row_id,
+            f"the prebuilt {prefix} binary is older than its inputs",
+            settle,
+        )
     return max(candidates, key=lambda path: path.stat().st_mtime)
 
 
