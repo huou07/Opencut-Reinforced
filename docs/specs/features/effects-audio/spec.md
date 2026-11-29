@@ -501,10 +501,13 @@ CLI without a second code path.
   derived in Rust by the expression the CPU pass uses, the shader only adds,
   multiplies, rounds half away from zero and clamps, and a value whose derivation is
   not bit-equal across the boundary (`2^stops`, the hue-rotation weights) MUST be
-  computed on the Rust side. A boundary the shader cannot draw — a blur, a glow, a
-  mask, a wheel, a curve, a lookup table — MUST send the WHOLE stack down the CPU
-  path: drawing part of one grade on each side of the boundary is two definitions of
-  one picture. Because the graded picture is already a texture, an export MUST
+  computed on the Rust side. A boundary the shader cannot draw — a mask, a wheel, a
+  curve, a lookup table, and any effect whose requirement has not yet argued for its
+  own device pass — MUST send the WHOLE stack down the CPU path: drawing part of one
+  grade on each side of the boundary is two definitions of one picture. This list is
+  the COEFFICIENT shader's limit and not the device's: a blur, a glow, a clarity, a
+  grain, a sharpen and the VHS look each have their own requirement and their own
+  pass. Because the graded picture is already a texture, an export MUST
   convert it on the device and MAY pipeline, rather than refusing the frame.
 - **R3ao** An effect's stored row MUST carry its controls as a keyed MAP whose keys
   are the schema's own control names, not as a per-kind struct, because a struct makes
@@ -761,11 +764,10 @@ CLI without a second code path.
 - **R3aw** The pointwise runs on either side of that blur MUST also be drawn on the
   device, in the ORDER the CPU applies them, when every effect before and after the blur
   is pointwise. A stack is applied in order, so a blur computed from the ungraded picture
-  is a different effect: the order is the claim, not a detail. A boundary with two blurs
-  MUST NOT be drawn as a plan — it would need a third texture in the rotation and no
-  identity argument covers it — and a boundary whose blur radius is neutral MUST fold its
-  two runs into ONE pass rather than drawing an empty blur between them. The plan's pass
-  count MUST be assertable so a lane can tell a drawn order from a correct coincidence.
+  is a different effect: the order is the claim, not a detail. A boundary whose blur
+  radius is neutral MUST fold its two runs into ONE pass rather than drawing an empty
+  blur between them. The plan's pass count MUST be assertable so a lane can tell a drawn
+  order from a correct coincidence.
   (The two-blur refusal this requirement first stated is superseded by R3ba: a plan is a
   LIST of steps, so two neighbourhood effects are two stages.)
 - **R3ba** A boundary plan MUST be a LIST of steps in the order the host applies them,
