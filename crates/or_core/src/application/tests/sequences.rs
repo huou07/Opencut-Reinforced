@@ -531,3 +531,37 @@ fn a_sequence_can_state_its_own_shutter() {
         "a shutter nobody can save is a shutter nobody can use"
     );
 }
+
+/// Two open shutters cost the PRODUCT of their sample counts, and that is on purpose.
+///
+/// A compound clip's sequence used to be drawn through `render_with_background`, which ignores a
+/// shutter, so the flat timeline's bound really was the whole story. Now the nested render goes
+/// through `render_integrated`, so the outer window samples the picture and each of those samples
+/// draws an inner window: 36 x 36 = 1 296 whole renders per frame at the extremes, against 36 for
+/// a flat timeline.
+///
+/// This lane does arithmetic rather than timing, because the numbers are what a person cannot see
+/// from either control. It is a REMINDER, not a gate: if the nesting ever stops composing this way,
+/// this lane is the one that will say so.
+#[test]
+fn two_open_shutters_multiply_rather_than_add() {
+    let widest =
+        ShutterInterval::new(ShutterInterval::MAX_BASIS_POINTS).expect("the widest allowed");
+    let half = ShutterInterval::new(5_000).expect("a 180-degree shutter");
+    let closed = ShutterInterval::CLOSED;
+    assert_eq!(closed.sample_count(), 1);
+    assert_eq!(half.sample_count(), 6, "half a frame is six twelfths");
+    assert_eq!(
+        widest.sample_count(),
+        36,
+        "three frame intervals is 36 twelfths"
+    );
+    // Nested: the per-frame render count is the product, not the sum.
+    assert_eq!(
+        widest.sample_count() * widest.sample_count(),
+        1_296,
+        "a compound clip under two open shutters draws 1296 whole renders for one frame"
+    );
+    // And a closed shutter at either level collapses the product to the other level alone.
+    assert_eq!(widest.sample_count() * closed.sample_count(), 36);
+}

@@ -5072,9 +5072,18 @@ impl ShutterInterval {
 
     /// The widest allowed shutter: three frame intervals.
     ///
-    /// Bounded because the cost of a frame is linear in this number — each
-    /// sample is a whole render — and an unbounded value would let one setting
-    /// turn a ten-minute export into an hour without saying so.
+    /// Bounded because the cost of a frame grows with this number — each sample is
+    /// a whole render — and an unbounded value would let one setting turn a
+    /// ten-minute export into an hour without saying so.
+    ///
+    /// NOT "linear", which is what this comment used to say and is now false: a
+    /// compound clip's sequence is rendered through `render_integrated` at ITS own
+    /// shutter, so a nested sequence is sampled once per OUTER sample. Two open
+    /// shutters therefore cost the PRODUCT of their sample counts — 36 × 36 = 1 296
+    /// whole renders per frame at the extremes, against 36 for a flat timeline. The
+    /// bound still holds this finite, and both levels are separately bounded, but a
+    /// person who opens both shutters on a nested project is multiplying work they
+    /// cannot see from either control.
     pub const MAX_BASIS_POINTS: u16 = 30_000;
 
     /// Creates a shutter width, refusing anything past the bound.

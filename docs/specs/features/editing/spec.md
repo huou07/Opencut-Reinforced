@@ -83,6 +83,10 @@ one validated command path with exact, comparable values.
   list would therefore be silently ignored, so `timeline.master.set` and `timeline.buses.set`
   are not verbs a sequence may run and `validate_sequence_registry` refuses a filed timeline
   carrying either — the root is allowed both, because it is the programme that applies them.
+  A nested sequence is drawn through `render_integrated` at ITS own shutter, so the per-frame
+  cost is the PRODUCT of the two levels' sample counts (36 × 36 = 1 296 whole renders per frame at
+  the extremes), not their sum. Both levels stay separately bounded; the product is why
+  `MAX_BASIS_POINTS`' own comment now says "grows with" instead of "linear in".
   The same rule ADMITS the three values the nested programme is genuinely built from —
   `sequence_frame_rate`, `sequence_canvas` and `shutter` — so all three are verbs a sequence may
   run. Refused rather than ignored, because an ignored value is a file a person opens, reads a
