@@ -288,6 +288,14 @@ one validated command path with exact, comparable values.
   documented budget, measured by `scripts/bench_quality.py` in a debug build on
   the named host class. These are regression guards for OR's own code, not
   release throughput claims.
+- A budget row MUST ask CARGO whether the binary it measures is up to date
+  (`--message-format=json`, `compiler-artifact.fresh`), not compare file mtimes.
+  A check against the newest `.rs` under `crates/` looked rigorous and was wrong in
+  both directions: a change to `or_core` that `or_render` never rebuilds made a fresh
+  binary look stale, so the row self-marked UNVERIFIED after any edit anywhere and the
+  gate stopped measuring; and an mtime can be set to anything by a checkout or a copy, so
+  the same check could have called a stale binary fresh. A refused measurement is not a
+  measurement, and a gate that always refuses is a gate that is off.
 - A timeline page MUST stay well inside the 1 MiB transport frame.
 
 ## Cross-platform behaviour

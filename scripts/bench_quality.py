@@ -526,26 +526,66 @@ def find_release_test_binary(prefix: str, row_id: str, settle: str) -> Path:
     if not candidates:
         raise Unmeasurable(row_id, f"no prebuilt release {prefix} test binary", settle)
     newest = max(candidates, key=lambda path: path.stat().st_mtime)
-    # A binary older than the newest source measures the tree as it was, and a
-    # benchmark is exactly the place where that reads as a real number rather
-    # than as a mistake. `acceptance_compositing.py` reported PASS on a stale
-    # binary and hid a wrong sign in a project it built, so this row refuses to
-    # report instead.
-    source = 0.0
-    for crate in (ROOT / "crates").rglob("*.rs"):
-        try:
-            source = max(source, crate.stat().st_mtime)
-        except OSError:
-            continue
-    if source and newest.stat().st_mtime < source:
+    # A binary built from a tree that has since changed measures the code as it WAS, and a
+    # benchmark is exactly the place where that reads as a real number rather than as a
+    # mistake: `acceptance_compositing.py` reported PASS on a stale binary and hid a wrong
+    # sign in a project it built. So this row refuses to report instead.
+    #
+    # The question is asked of CARGO, which is the only thing that knows what a binary was
+    # built from. Comparing the binary's mtime against the newest `.rs` anywhere under
+    # `crates/` was the first attempt and it was wrong in BOTH directions:
+    #
+    #  * too strict — a change to `or_core` that `or_render` does not rebuild made a fresh
+    #    binary look stale, so the row self-marked UNVERIFIED after any edit anywhere and the
+    #    gate silently stopped measuring the budget it exists to protect;
+    #  * too loose in the way that matters — it looked at mtimes, and a checkout or a copy
+    #    can set an mtime to anything.
+    #
+    # `cargo test ... --no-run --message-format=json` answers `fresh: true` when the binary
+    # is up to date with every input Cargo tracks, which is the actual question. The settle
+    # command is the row's own build line, so this asks Cargo to re-decide rather than
+    # trusting a timestamp.
+    if not _cargo_says_fresh(prefix):
         raise Unmeasurable(
             row_id,
-            "the prebuilt release "
-            f"{prefix} binary is {(source - newest.stat().st_mtime) / 60.0:.1f} min "
-            "older than the newest source",
+            f"the prebuilt release {prefix} binary is older than its inputs",
             settle,
         )
     return newest
+
+
+def _cargo_says_fresh(prefix: str) -> bool:
+    """Whether Cargo considers the release test binary for `prefix` up to date.
+
+    Answers `False` when Cargo cannot be asked at all, because a check that cannot run must
+    not turn an unverifiable measurement into a verified one.
+    """
+    # The lane's own package and test name, taken from the prefix: every row in this file
+    # names its lane that way, so one parser is enough and a new row needs no entry.
+    completed = subprocess.run(
+        [
+            "cargo", "test", "-p", "or_render", "--release", "--test", prefix,
+            "--no-run", "--locked", "--offline", "--message-format=json",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_RUNTIME_ENV,
+    )
+    if completed.returncode != 0:
+        return False
+    for line in completed.stdout.splitlines():
+        try:
+            message = json.loads(line)
+        except ValueError:
+            continue
+        if (
+            message.get("reason") == "compiler-artifact"
+            and message.get("target", {}).get("name") == prefix
+        ):
+            return bool(message.get("fresh"))
+    return False
 
 
 def find_test_binary(prefix: str, row_id: str, settle: str) -> Path:
