@@ -113,6 +113,17 @@ one validated command path with exact, comparable values.
   asked for. Holding the last frame instead would be a decision, and a lane pins the
   current one so that changing it is a decision too.
 
+- **R16j** A chain of compound references deeper than `MAX_COMPOUND_DEPTH` MUST be refused
+  by the LAYOUT as well as by the document, and the layout's refusal MUST happen before the
+  project is asked anything — a guard that queries first has already spent the read it
+  exists to prevent. The two checks agree at the boundary by construction: the document
+  starts at depth 1 per compound clip and refuses `depth > 3`, so it accepts three links;
+  the layout starts at 0 and refuses `depth >= 3`, so three links reach `resolve(2)` and
+  four are refused by both. The layout's check is defence in depth — the document could be
+  edited by another window since it was read — and a lane MUST drive it directly, because a
+  document read from disk can never present it and a guard nobody has seen fire is a
+  comment with a branch around it.
+
 - **R16** A compound clip MUST name its sequence, not embed it. A sequence is held
   once, at document level, and is drawn by any number of compound clips. The reason
   is not size alone: an embedded copy would make "the same inner timeline" and "two
@@ -283,6 +294,7 @@ A compound clip occupies one block on the timeline, and the timeline it draws is
 | R12 | `crates/or_core/src/application/tests/queries.rs` (bounded page); `crates/or_app_bridge/src/api/project.rs::media_display_name_tests` (a file URI, a percent-escaped name, a raw path on either separator, a source with no name) and the clip page view test asserting `media_name`; `apps/or_app/test/widget_test.dart` "a clip whose media sits on an unloaded library page still names its file" | unit + widget |
 | R16h | `crates/or_app_bridge/src/preview.rs::shutter_integration_tests::an_export_of_a_compound_clip_draws_the_sequence_it_names` — asks for the frame through `RenderResources::render_integrated` with the export's own arguments (the output size, `fail_on_decode_error`, packed pixels, transparent background) and requires the result to be the sequence's own frame BYTE FOR BYTE, plus a non-blank ink test. The sequence is also drawn through the same door, so a difference can only come from the nesting. **Proven red** by disabling the nested branch: `an export of a compound clip must be the sequence's own frame`, followed by `EXPORT_MEDIA_DECODE_FAILED — the media source file does not exist`, which is what exporting the placeholder source looks like | unit |
 | R16i | `crates/or_app_bridge/src/preview.rs::shutter_integration_tests::a_compound_clip_longer_than_its_sequence_draws_the_background` — a compound clip of three seconds naming a one-second sequence, asked for a frame at two seconds, through `render_integrated`: no ink, and every alpha zero, so an export over transparency gains no mystery surface where the sequence ran out | unit |
+| R16j | `crates/or_app_bridge/src/preview.rs::shutter_integration_tests::a_chain_at_the_depth_limit_is_refused_before_the_project_is_asked` — calls `resolve_sequence_program` at `or_core::MAX_COMPOUND_DEPTH` with a query closure that PANICS if invoked, and requires `PREVIEW_SEQUENCE_TOO_DEEP`, so the lane proves the refusal AND its ordering. **Proven red** by disabling the guard: `the depth guard must refuse before the project is asked` | unit |
 | R16a, AC10a | `crates/or_core/src/application/tests/sequences.rs` (six lanes: name/rate/canvas, a name it cannot show, one undo step each, a sequence a clip draws, a missing sequence, an audio track); `crates/or_cli/tests/semantic_cli.rs::timeline_sequences_are_created_listed_and_removed`; `apps/or_app/test/project_error_message_test.dart` (the three refusals read as sentences) | unit + CLI + widget |
 | R16c, AC10c | `apps/or_app/test/sequence_clip_paste_test.dart` (both lanes proven red by disabling the compound clipboard arm) | widget |
 | R16b, AC10b | `crates/or_app_bridge/src/preview.rs::a_compound_clip_draws_the_sequence_it_names` (byte identity, proven red by disabling the nested branch); `crates/or_cli/tests/semantic_cli.rs::a_compound_clip_can_be_placed_and_is_refused_when_it_names_nothing` | unit + CLI |

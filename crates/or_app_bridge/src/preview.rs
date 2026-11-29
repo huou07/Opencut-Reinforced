@@ -15801,6 +15801,52 @@ mod desktop {
             );
         }
 
+        /// The depth guard refuses a chain DEEPER than a sequence may nest, before it asks
+        /// the project anything.
+        ///
+        /// `MAX_COMPOUND_DEPTH` is == 3 and the two checks agree at that boundary: the
+        /// DOCUMENT starts at depth 1 per compound clip and refuses `depth > 3`, so it
+        /// accepts a chain of three links; the LAYOUT starts at 0 and refuses
+        /// `depth >= 3`, so a chain of three reaches `resolve(2)` and stops one link short
+        /// of the guard. Four links is refused by both.
+        ///
+        /// That makes this guard defence in depth rather than a reachable refusal: a
+        /// project read from disk can never present it. It exists because the layout does
+        /// not trust a document it read earlier — a window could have saved since — and a
+        /// guard nobody has ever seen fire is a comment with a branch around it. The
+        /// closure here PANICS if called, which is the whole claim: the refusal happens
+        /// before the project is asked.
+        #[test]
+        fn a_chain_at_the_depth_limit_is_refused_before_the_project_is_asked() {
+            let document = or_core::ProjectDocument::new("depth guard");
+            let key = ProgramKey {
+                project_id: document.id(),
+                project_instance_id: ProjectInstanceId::generate(),
+                revision: document.revision(),
+            };
+            let refused = resolve_sequence_program(
+                key,
+                or_core::MAX_COMPOUND_DEPTH,
+                or_core::SequenceId::generate(),
+                &HashMap::new(),
+                &HashMap::new(),
+                &HashSet::new(),
+                &HashSet::new(),
+                &VisualLibraries {
+                    luts: HashMap::new(),
+                    shaders: HashMap::new(),
+                },
+                &mut |_request| panic!("the depth guard must refuse before the project is asked"),
+            );
+            //  is not `Debug`, so the error is matched rather than
+            // unwrapped through `expect_err`: a Result whose Ok type cannot be printed
+            // cannot be turned into a message about failure.
+            let Err(refused) = refused else {
+                panic!("a chain at the limit must be refused");
+            };
+            assert_eq!(refused.code, "PREVIEW_SEQUENCE_TOO_DEEP");
+        }
+
         /// A compound clip LONGER than the sequence it names draws what the sequence drew
         /// last, not a hole.
         ///
