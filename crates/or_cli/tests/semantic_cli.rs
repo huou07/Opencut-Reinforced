@@ -7257,10 +7257,79 @@ fn copy_tree(from: &Path, to: &Path) {
 /// execute one as a program — the verb would report "the helper could not be
 /// run", which is a true answer to a different question. Gating the lane is
 /// honest about what it covers; the Windows host still exercises the real
-/// helper's listing through `or export formats` and the report is read by hand
-/// in that host's evidence. The alternative — writing a `.bat` fake — would test
-/// a code path the shipped product never takes, because the packaged helper is
-/// an executable on every platform.
+/// helper by hand, and that observation is what the evidence page records.
+///
+/// A code render watches its imports, and the LOOP closes through the real verbs.
+///
+/// The unit lanes prove the walk; this proves the walk is what `composition record`
+/// calls, which is the part that can silently drift back to "the file the person
+/// named". It also pins the sentence a person reads, because "palette.py changed since
+/// this was rendered" names the file — an answer of "the source changed" would send
+/// them to the file that did not change.
+#[test]
+fn a_code_render_watches_the_files_its_source_imports() {
+    let directory = TestDirectory::new();
+    let root = directory.0.clone();
+    let project = root.join("p.orproj");
+    create_project(&project, "Imports");
+    // A real clip, because a link names the media item the render went into.
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../or_media/tests/fixtures/tiny.mkv");
+    std::fs::copy(&fixture, root.join("out.mp4")).expect("the media fixture");
+    let clip = root.join("out.mp4");
+    let (added, _) = json_success(paths_args(
+        &["media", "add"],
+        &[("--project", &project), ("--source", &clip)],
+        &["--json"],
+    ));
+    let media = added["media"]["id"]
+        .as_str()
+        .expect("the media id")
+        .to_owned();
+    let source = root.join("render.py");
+    std::fs::write(&source, "import palette\n").expect("the source");
+    std::fs::write(root.join("palette.py"), "COLOUR = 1\n").expect("the import");
+
+    let output = root.join("link.mp4");
+    let (recorded, _) = json_success(paths_args(
+        &["composition", "record"],
+        &[
+            ("--project", &project),
+            ("--source", &source),
+            ("--output", &output),
+        ],
+        &["--kind", "code", "--media", &media, "--json"],
+    ));
+    let id = recorded["id"].as_str().expect("the link id").to_owned();
+
+    let read_state = || {
+        let (status, _) = json_success(path_args(
+            &["composition", "status"],
+            "--project",
+            &project,
+            &["--id", &id, "--json"],
+        ));
+        status
+    };
+    assert_eq!(read_state()["state"], "current");
+
+    // The edit is in the IMPORTED file, so the file the person named is byte-identical.
+    std::fs::write(root.join("palette.py"), "COLOUR = 2\n").expect("the edit");
+    let stale = read_state();
+    assert_eq!(
+        stale["state"], "stale",
+        "an edit to an imported file must move the row: {}",
+        stale["detail"]
+    );
+    assert!(
+        stale["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("palette.py"),
+        "the sentence names the file that changed, not the one that did not: {}",
+        stale["detail"]
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn export_formats_reports_what_the_ffmpeg_helper_actually_says() {
