@@ -1623,15 +1623,22 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                       value: 'marker',
                       child: Text('Add marker at playhead'),
                     ),
-                  const PopupMenuDivider(),
-                  const PopupMenuItem(
-                    value: 'import-captions',
-                    child: Text('Import captions (SRT)…'),
-                  ),
-                  const PopupMenuItem(
-                    value: 'export-captions',
-                    child: Text('Export captions (SRT)…'),
-                  ),
+                  // Both read and write the PROJECT's captions, not the timeline on screen:
+                  // importing inside a sequence would file a subtitle track against the
+                  // project while the rows showed the shot, and exporting would write a file
+                  // describing something else. The scoped verbs are per-track, not
+                  // per-subtitle-file, so there is nothing at that level to offer.
+                  if (widget._isRoot) ...[
+                    const PopupMenuDivider(),
+                    const PopupMenuItem(
+                      value: 'import-captions',
+                      child: Text('Import captions (SRT)…'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'export-captions',
+                      child: Text('Export captions (SRT)…'),
+                    ),
+                  ],
                 ],
               ),
             ],
