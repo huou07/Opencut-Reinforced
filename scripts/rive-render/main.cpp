@@ -1,0 +1,258 @@
+// Render a .riv into a numbered PNG sequence with the OFFICIAL Rive runtime.
+//
+// Usage: rive-render <file.riv> <frames-dir> <frame-count> <fps> <width> <height>
+//                     [--artboard NAME] [--state-machine NAME] [--animation NAME]
+//
+// The output contract is the one every other companion already speaks, so the same
+// ffmpeg stitch turns it into a clip: `<frames-dir>/frame-0000.png`, one file per
+// frame, RGBA, top row first.
+//
+// Two decisions worth stating, because both are the difference between a clip that
+// matches the editor and one that does not:
+//
+//   - A STATE MACHINE is advanced, at a FIXED timestep, rather than sampling an
+//     animation timeline. State machines are documented as deterministic only at
+//     fixed steps, so a variable step would make the same file render two different
+//     clips on two machines. 1/120 s is the runtime's own recommendation.
+//   - The artboard is fitted to the requested size with `Fit::contain` and centred,
+//     which is what a person sees in the editor's default view and what keeps the
+//     artwork's aspect ratio instead of stretching it.
+extern "C"
+{
+#include "glad_custom.h"
+}
+
+#include "rive/file.hpp"
+#include "rive/artboard.hpp"
+#include "rive/animation/state_machine_instance.hpp"
+#include "rive/animation/linear_animation_instance.hpp"
+#include "rive/renderer/rive_renderer.hpp"
+#include "rive/renderer/render_context.hpp"
+#include "rive/renderer/gl/render_context_gl_impl.hpp"
+#include "rive/renderer/gl/render_target_gl.hpp"
+
+#include "egl_context.hpp"
+#include "png_writer.hpp"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace
+{
+constexpr float kFixedStep = 1.0f / 120.0f;
+
+std::vector<uint8_t> read_file(const char* path)
+{
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+int usage(const char* message)
+{
+    std::fprintf(stderr,
+                 "%s\n"
+                 "usage: rive-render <file.riv> <frames-dir> <frame-count> <fps> <width> <height>\n"
+                 "                   [--artboard NAME] [--state-machine NAME] [--animation NAME]\n",
+                 message);
+    return 2;
+}
+} // namespace
+
+int main(int argc, char** argv)
+{
+    if (argc < 7)
+        return usage("not enough arguments");
+
+    const std::string source = argv[1];
+    const std::string frames = argv[2];
+    const int frame_count = std::atoi(argv[3]);
+    const int fps = std::atoi(argv[4]);
+    const int width = std::atoi(argv[5]);
+    const int height = std::atoi(argv[6]);
+    if (frame_count <= 0 || frame_count > 36'000)
+        return usage("the frame count must be between 1 and 36000");
+    if (fps <= 0 || fps > 240)
+        return usage("the frame rate must be between 1 and 240");
+    if (width <= 0 || height <= 0 || width > 7680 || height > 7680)
+        return usage("the size must be between 1 and 7680 in each direction");
+
+    std::string artboard_name;
+    std::string machine_name;
+    std::string animation_name;
+    for (int i = 7; i + 1 < argc; i += 2)
+    {
+        const std::string flag = argv[i];
+        if (flag == "--artboard")
+            artboard_name = argv[i + 1];
+        else if (flag == "--state-machine")
+            machine_name = argv[i + 1];
+        else if (flag == "--animation")
+            animation_name = argv[i + 1];
+        else
+            return usage(("unknown option " + flag).c_str());
+    }
+
+    orrive::HeadlessGL gl;
+    if (!gl.open())
+        return 3;
+    if (!gladLoadCustomLoader(reinterpret_cast<GLADloadfunc>(orrive::HeadlessGL::loader())))
+    {
+        std::fprintf(stderr, "no GL entry points\n");
+        return 3;
+    }
+
+    const std::vector<uint8_t> bytes = read_file(source.c_str());
+    if (bytes.empty())
+    {
+        std::fprintf(stderr, "the file is empty or cannot be read: %s\n", source.c_str());
+        return 4;
+    }
+
+    std::unique_ptr<rive::gpu::RenderContext> context =
+        rive::gpu::RenderContextGLImpl::MakeContext();
+    if (!context)
+    {
+        std::fprintf(stderr, "no render context\n");
+        return 5;
+    }
+
+    rive::ImportResult imported = rive::ImportResult::malformed;
+    rive::rcp<rive::File> file = rive::File::import(
+        rive::Span<const uint8_t>(bytes.data(), bytes.size()), context.get(), &imported);
+    if (!file || imported != rive::ImportResult::success)
+    {
+        std::fprintf(stderr, "this is not a readable .riv file (import result %d)\n",
+                     (int)imported);
+        return 4;
+    }
+
+    std::unique_ptr<rive::ArtboardInstance> artboard =
+        artboard_name.empty() ? file->artboardDefault() : file->artboardNamed(artboard_name);
+    if (!artboard)
+    {
+        std::fprintf(stderr,
+                     "this file holds no artboard%s%s\n",
+                     artboard_name.empty() ? "" : " named ",
+                     artboard_name.c_str());
+        return 6;
+    }
+    if (!artboard_name.empty())
+        artboard = artboard->instance();
+
+    // A state machine wins over an animation, because that is the order a person
+    // means them in: a file shipped with a machine is meant to run, and the
+    // animation is the fallback for a file without one.
+    std::unique_ptr<rive::StateMachineInstance> machine;
+    std::unique_ptr<rive::LinearAnimationInstance> animation;
+    if (!machine_name.empty())
+        machine = artboard->stateMachineNamed(machine_name);
+    else if (artboard->stateMachineCount() > 0)
+        machine = artboard->defaultStateMachine();
+    if (machine)
+    {
+        std::printf("drawing state machine %s\n", machine->name().c_str());
+    }
+    else
+    {
+        if (!animation_name.empty())
+            animation = artboard->animationNamed(animation_name);
+        else if (artboard->animationCount() > 0)
+            animation = artboard->animationAt(0);
+        if (animation)
+            std::printf("drawing animation %s\n", animation->name().c_str());
+        else
+            std::printf("drawing a still artboard\n");
+    }
+
+    GLuint texture = 0;
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                 nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    GLuint read_buffer = 0;
+    glGenFramebuffers(1, &read_buffer);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, read_buffer);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture,
+                           0);
+
+    rive::gpu::TextureRenderTargetGL target(static_cast<uint32_t>(width),
+                                           static_cast<uint32_t>(height));
+    target.setTargetTexture(texture);
+
+    std::vector<uint8_t> pixels(static_cast<size_t>(width) * height * 4u);
+    float elapsed = 0.0f;
+    const float frame_seconds = 1.0f / static_cast<float>(fps);
+    for (int index = 0; index < frame_count; ++index)
+    {
+        // Advance to this frame's instant. The machine is stepped at the fixed rate
+        // rather than jumping, so a transition that fires mid-way still fires at the
+        // frame a person would see it in.
+        const float target_time = static_cast<float>(index) / static_cast<float>(fps);
+        while (elapsed + kFixedStep <= target_time)
+        {
+            if (machine)
+                machine->advanceAndApply(kFixedStep);
+            else if (animation)
+                animation->advance(kFixedStep);
+            else
+                artboard->advance(kFixedStep);
+            elapsed += kFixedStep;
+        }
+
+        rive::gpu::RenderContext::FrameDescriptor descriptor{};
+        descriptor.renderTargetWidth = static_cast<uint32_t>(width);
+        descriptor.renderTargetHeight = static_cast<uint32_t>(height);
+        descriptor.loadAction = rive::gpu::LoadAction::clear;
+        descriptor.clearColor = 0x00000000;
+        context->beginFrame(descriptor);
+        rive::RiveRenderer renderer(context.get());
+        renderer.save();
+        renderer.align(rive::Fit::contain,
+                       rive::Alignment::center,
+                       rive::AABB(0, 0, static_cast<float>(width), static_cast<float>(height)),
+                       artboard->bounds());
+        if (machine)
+            machine->draw(&renderer);
+        else
+            artboard->draw(&renderer);
+        renderer.restore();
+        rive::gpu::RenderContext::FlushResources flush{};
+        flush.renderTarget = &target;
+        context->flush(flush);
+
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, read_buffer);
+        glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        // GL's rows arrive bottom up; every other companion writes top down, and the
+        // stitch inherits the PNG's order rather than ffmpeg's.
+        std::vector<uint8_t> flipped(pixels.size());
+        for (int row = 0; row < height; ++row)
+            std::memcpy(flipped.data() + static_cast<size_t>(row) * width * 4u,
+                        pixels.data() + static_cast<size_t>(height - 1 - row) * width * 4u,
+                        static_cast<size_t>(width) * 4u);
+
+        char name[32];
+        std::snprintf(name, sizeof(name), "frame-%04d.png", index);
+        const std::string path = frames + "/" + name;
+        if (!orrive::png::write(path, flipped.data(), static_cast<uint32_t>(width),
+                                static_cast<uint32_t>(height)))
+        {
+            std::fprintf(stderr, "cannot write %s\n", path.c_str());
+            return 7;
+        }
+    }
+
+    std::printf("wrote %d frame(s) at %dx%d into %s\n", frame_count, width, height,
+                frames.c_str());
+    glDeleteFramebuffers(1, &read_buffer);
+    glDeleteTextures(1, &texture);
+    (void)frame_seconds;
+    return 0;
+}

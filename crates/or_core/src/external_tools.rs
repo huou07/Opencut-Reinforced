@@ -88,6 +88,7 @@ pub enum OutputKind {
     Svg,
     Lottie,
     Gltf,
+    Rive,
     ImageSequence,
     Subtitle,
     Audio,
@@ -108,6 +109,7 @@ impl OutputKind {
                 | Self::Svg
                 | Self::Lottie
                 | Self::Gltf
+                | Self::Rive
                 | Self::ImageSequence
                 | Self::Subtitle
                 | Self::ProjectManifest
@@ -120,6 +122,7 @@ impl OutputKind {
             Self::Svg => "SVG",
             Self::Lottie => "Lottie",
             Self::Gltf => "glTF",
+            Self::Rive => "Rive",
             Self::ImageSequence => "image sequence",
             Self::Subtitle => "subtitle",
             Self::Audio => "audio",
@@ -206,6 +209,15 @@ pub const GLTF_RENDER_SCRIPT: &str = include_str!("../../../scripts/gltf-render/
 /// a sidecar, because a browser is a JavaScript runtime AND a second renderer, and
 /// this project refuses both inside the product.
 pub const HTML_RENDER_SCRIPT: &str = include_str!("../../../scripts/html-render/render.js");
+
+/// The build script for the Rive companion.
+///
+/// Not a runtime script: the Rive helper is a compiled binary, because the official
+/// runtime is C++ (ADR 0025). The project ships the recipe that turns a pinned
+/// `rive-runtime` checkout into `rive-render`, so the install step is a script OR
+/// owns rather than a sequence of commands a person has to reconstruct.
+pub const RIVE_BUILD_SCRIPT: &str =
+    include_str!("../../../scripts/rive-render/build_rive_companion.sh");
 
 /// A job a person can start from the panel and stop again.
 ///
@@ -723,6 +735,99 @@ pub const TOOLS: &[ToolDescriptor] = &[
         platforms: ALL,
         remove_hint: "Delete the renderer folder; it is installed per project and OR stores nothing else.",
         update_hint: "Run npm update inside the renderer folder.",
+    },
+    ToolDescriptor {
+        id: "rive",
+        name: "Rive renderer",
+        category: ToolCategory::Animation,
+        summary: "Draw a Rive artboard or state machine with the official runtime and save it as a video or an image sequence.",
+        benefit: "A Rive animation becomes a clip at the length and size the project needs, and the .riv stays the source: the runtime draws it, OR carries no Rive code, and every frame the render showed is a frame the person chose.",
+        // The MIT licence was read from the runtime's own LICENSE file, not from a
+        // badge, before this entry existed (ADR 0025).
+        license: "MIT (rive-runtime)",
+        license_note: Some(
+            "The runtime is MIT. OR links none of it: the helper is a separate program OR builds from a pinned checkout and launches, so a project that uses no Rive content needs none of this installed.",
+        ),
+        homepage: "https://github.com/rive-app/rive-runtime",
+        install_page: "https://rive.app/docs/runtimes/cpp/getting-started",
+        install_commands: &[
+            InstallCommand {
+                platform: Platform::MacOs,
+                command: "RIVE_RUNTIME_SRC=$HOME/rive-runtime bash build_rive_companion.sh",
+                note: "Clone rive-runtime at runtime-v0.1.830, run its build, then this script; Xcode's clang is the toolchain.",
+            },
+            InstallCommand {
+                platform: Platform::Windows,
+                command: "RIVE_RUNTIME_SRC=%USERPROFILE%\\rive-runtime bash build_rive_companion.sh",
+                note: "Needs the C++ Clang Compiler for Windows component and Git for Windows' bash, which the runtime's own build requires.",
+            },
+            InstallCommand {
+                platform: Platform::Linux,
+                command: "RIVE_RUNTIME_SRC=$HOME/rive-runtime bash build_rive_companion.sh",
+                note: "Needs clang, make and the EGL/GL development headers; Mesa's surfaceless platform is what makes it work without a display.",
+            },
+        ],
+        size_hint: "about 30 MB for the helper",
+        runtime: "A compiled helper; no browser and no Node.js",
+        gui_program: None,
+        // The helper is what OR probes, because it is what OR launches. A checkout of
+        // the runtime is a build input, not something a probe should find.
+        probe: CommandSpec::new("rive-render", &["--version"]),
+        // The helper takes a file and writes frames; there is no interactive mode,
+        // so there is nothing OR may launch directly.
+        run: None,
+        package: None,
+        job: Some(ToolJob {
+            program: "rive-render",
+            args: &["{input}", "{frames}", "90", "30", "1280", "720"],
+            label: "Render a Rive file to a WebM clip",
+            extension: "webm",
+            seconds_hint: 40,
+            input: Some(JobInput {
+                label: "Rive file",
+                extensions: &["riv"],
+            }),
+            script: Some(ToolScript {
+                file: "build_rive_companion.sh",
+                contents: RIVE_BUILD_SCRIPT,
+            }),
+            output: JobOutput::Folder,
+            // VP9, for the reason the glTF and HTML stitches give: it is the one
+            // encoder every supported FFmpeg build carries, while x264 is the
+            // platforms' hardware encoders.
+            stitch: Some(CommandSpec::new(
+                "ffmpeg",
+                &[
+                    "-y",
+                    "-hide_banner",
+                    "-framerate",
+                    "30",
+                    "-i",
+                    "{frames}/frame-%04d.png",
+                    "-c:v",
+                    "libvpx-vp9",
+                    "-crf",
+                    "32",
+                    "-b:v",
+                    "0",
+                    "-row-mt",
+                    "1",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "{output}",
+                ],
+            )),
+        }),
+        outputs: &[
+            OutputKind::Rive,
+            OutputKind::Video,
+            OutputKind::ImageSequence,
+        ],
+        project_scoped: true,
+        removable: true,
+        platforms: ALL,
+        remove_hint: "Delete the rive-render helper; OR stores nothing else.",
+        update_hint: "Rebuild against a newer rive-runtime tag with build_rive_companion.sh.",
     },
 ];
 
@@ -1255,6 +1360,82 @@ mod tests {
     /// rather than a renderer is the same one the Lottie and glTF entries carry: a
     /// browser is a JavaScript runtime and a second renderer beside wgpu, and both are
     /// outside what this project's review allows inside the product.
+    /// The Rive adapter is a companion that draws frames with the OFFICIAL runtime.
+    ///
+    /// Two claims, and the second is the one ADR 0025 rests on:
+    ///
+    ///   1. it is shaped like every other companion — a job that writes `frame-NNNN.png`
+    ///      and a stitch that turns them into one file, so the panel has one thing to
+    ///      name and the image sequence is a real output;
+    ///   2. it runs a COMPILED HELPER, not a script, because the runtime is C++. That is
+    ///      why `package` is `None`: there is no npm package to install, and a probe
+    ///      that named one would send a person looking for something that does not
+    ///      exist. What the project ships instead is the build recipe, embedded, so the
+    ///      install step is a script OR owns.
+    ///
+    /// `run` is `None` for the same reason the glTF and HTML entries are: there is no
+    /// interactive mode to launch, only a job to start.
+    #[test]
+    fn the_rive_adapter_draws_with_the_official_runtime_it_builds() {
+        let tool = tool("rive").expect("the rive adapter is in the catalogue");
+        assert_eq!(tool.name, "Rive renderer");
+        assert_eq!(tool.category, ToolCategory::Animation);
+        assert!(tool.project_scoped, "a helper is built per project");
+        assert!(tool.supports(Platform::Linux));
+        assert!(tool.supports(Platform::MacOs));
+        assert!(tool.supports(Platform::Windows));
+
+        // A compiled helper, so no npm package — and the licence names the runtime the
+        // helper is built from, not a package manager's copy.
+        assert!(
+            tool.package.is_none(),
+            "the Rive helper is a compiled program, so there is no package to install"
+        );
+        assert!(
+            tool.license.contains("rive-runtime"),
+            "the licence names the runtime that actually ships: {}",
+            tool.license
+        );
+
+        let job = tool.job.expect("the rive adapter runs a job");
+        assert_eq!(job.program, "rive-render");
+        assert_eq!(job.input.expect("an input").extensions, &["riv"]);
+        assert_eq!(
+            job.output,
+            JobOutput::Folder,
+            "frames are written, then stitched"
+        );
+        assert_eq!(job.extension, "webm");
+        // The build recipe is embedded so the install step is reproducible; it is not a
+        // runtime script, which is why nothing here is executed by a job.
+        let script = job
+            .script
+            .expect("the build recipe travels with the product");
+        assert_eq!(script.file, "build_rive_companion.sh");
+        assert!(
+            script
+                .contents
+                .contains("RIVE_RUNTIME_TAG=\"runtime-v0.1.830\""),
+            "the pinned tag lives in the recipe itself, so a version bump is one edit"
+        );
+        assert!(
+            script.contents.contains("-DRIVE_DESKTOP_GL"),
+            "the recipe must carry the runtime's own feature macros; without them the \
+             helper and the archives disagree about a class layout and the first artboard \
+             allocation aborts"
+        );
+
+        // Frames plus one stitched file, exactly like glTF and HTML.
+        assert!(job.stitch.is_some(), "the frames become one clip");
+        assert!(tool.outputs.contains(&OutputKind::Rive));
+        assert!(tool.outputs.contains(&OutputKind::Video));
+        assert!(OutputKind::Rive.is_structured());
+        assert!(
+            !tool.outputs.contains(&OutputKind::ProjectManifest),
+            "a flat render does not claim to be a project"
+        );
+    }
+
     #[test]
     fn the_html_adapter_is_a_sidecar_that_writes_frames_and_stitches_them() {
         let descriptor = tool("html").expect("the catalog names the html renderer");
