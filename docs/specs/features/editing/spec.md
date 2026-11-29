@@ -190,6 +190,12 @@ requirement is satisfied by a per-platform implementation.
   refused; creating and removing are each one undo step; a sequence a compound clip
   draws cannot be removed; a compound clip naming a sequence the project lacks, or
   sitting on an audio track, is refused.
+- **AC10d** A sequence's own timeline is readable where its clip was placed, and the
+  two edits the window offers inside it dispatch `timeline.sequences.command`: a track
+  added inside a sequence lands in the SEQUENCE and leaves the root timeline empty, and
+  a clip taken out of a sequence leaves only that clip. A media clip is described by its
+  FILE and never by its media id; an empty sequence and an unreadable one are different
+  answers; and with no session both edits are absent rather than inert.
 - **AC10c** A sequence clip copies the sequence it draws rather than its (empty)
   text, and a sequence clip with no sequence is not copied; a sequence clip pastes
   as a sequence clip on a video track. `ProjectHost::insert_timeline_compound_clip`
