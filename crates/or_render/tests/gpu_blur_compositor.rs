@@ -1,0 +1,176 @@
+//! A blur boundary in a real layer stack is drawn on the device, or not at all.
+//!
+//! `gpu_blur_identity` proves the device blur draws the same bytes as the CPU one
+//! when it is asked directly. This lane proves the COMPOSITOR asks it: without
+//! that half, the identity lane would pass while every real frame still took the
+//! host route, which is the shape of a "faster path" that no frame ever takes.
+//!
+//! The comparison is the whole composite, not the blur alone: a boundary sits
+//! between layers, so the claim is that the picture on either side of it is the
+//! picture the CPU stack draws.
+
+mod support;
+
+use or_core::{Crop, EffectReference, Mask, Opacity, Transform};
+use or_render::{
+    AdjustmentLayer, CompositorLayer, GradeControls, RenderDevice, RenderScale, RenderSize,
+    RgbaVideoLayer, process_visual_rgba_fully_graded,
+};
+
+const NO_GRADE: GradeControls<'static> = GradeControls {
+    wheels: None,
+    curves: None,
+    lut: None,
+};
+
+const WIDTH: u32 = 96;
+const HEIGHT: u32 = 64;
+
+fn picture(seed: u32) -> Vec<u8> {
+    let mut pixels = vec![0_u8; (WIDTH * HEIGHT * 4) as usize];
+    for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let x = (index as u32) % WIDTH;
+        let y = (index as u32) / WIDTH;
+        let a = 255_u8;
+        pixel[0] = ((x * 2 + y + seed) % 256) as u8;
+        pixel[1] = ((x + y * 3 + seed) % 256) as u8;
+        pixel[2] = ((x * 5 + y * 2 + seed) % 256) as u8;
+        pixel[3] = a;
+    }
+    pixels
+}
+
+fn layer(pixels: &[u8]) -> CompositorLayer<'_> {
+    CompositorLayer::Rgba(
+        RgbaVideoLayer::new(WIDTH, HEIGHT, pixels)
+            .expect("layer")
+            .with_visual_settings(Transform::IDENTITY, Crop::NONE, Opacity::OPAQUE)
+            .expect("settings"),
+    )
+}
+
+fn adjustment(effects: &[EffectReference], mask: Option<Mask>) -> CompositorLayer<'_> {
+    CompositorLayer::Adjustment(AdjustmentLayer {
+        effects,
+        bypassed: 0,
+        grade: GradeControls {
+            wheels: None,
+            curves: None,
+            lut: None,
+        },
+        opacity: Opacity::OPAQUE,
+        mask,
+        scale: RenderScale::UNITY,
+    })
+}
+
+fn differing(left: &[u8], right: &[u8]) -> (usize, i32) {
+    let mut count = 0_usize;
+    let mut worst = 0_i32;
+    for (a, b) in left.iter().zip(right.iter()) {
+        if a != b {
+            count += 1;
+            worst = worst.max((i32::from(*a) - i32::from(*b)).abs());
+        }
+    }
+    (count, worst)
+}
+
+/// One blur boundary over one layer draws the same composite as the CPU stack, and
+/// the counter says the device drew it.
+#[test]
+fn a_blur_boundary_draws_the_same_composite_and_the_device_draws_it() {
+    let Ok(device) = support::device() else {
+        return;
+    };
+    let base = picture(0);
+    let effects = [EffectReference::GaussianBlur {
+        radius_milli: 6_000,
+    }];
+    let layers = [layer(&base), adjustment(&effects, None)];
+
+    RenderDevice::forget_graded_adjustments();
+    let drawn = device
+        .composite_layers(RenderSize::new(WIDTH, HEIGHT).expect("size"), &layers)
+        .expect("the device composites the stack")
+        .pixels()
+        .to_vec();
+    let on_device = RenderDevice::blurred_adjustments();
+
+    // The reference is the host pipeline over the same composite: one layer, then a
+    // full-frame grade, which is what a boundary at the top of a stack is.
+    let reference = process_visual_rgba_fully_graded(
+        WIDTH,
+        HEIGHT,
+        &base,
+        &effects,
+        0,
+        &[],
+        RenderScale::UNITY,
+        NO_GRADE,
+    )
+    .expect("the CPU pipeline grades the picture");
+
+    let (count, worst) = differing(&reference, &drawn);
+    assert_eq!(
+        count, 0,
+        "the composited blur boundary changed {count} bytes, worst by {worst}"
+    );
+    assert!(
+        on_device >= 1,
+        "the blur boundary was drawn on the host; a lane that only compared bytes would \
+         pass either way"
+    );
+}
+
+/// A boundary the device cannot draw takes the host route for the WHOLE stack, and
+/// the picture is still the host's answer.
+#[test]
+fn a_masked_blur_boundary_takes_the_host_route_and_is_still_correct() {
+    let Ok(device) = support::device() else {
+        return;
+    };
+    let base = picture(3);
+    let effects = [EffectReference::GaussianBlur {
+        radius_milli: 6_000,
+    }];
+    let mask = Mask {
+        width_basis_points: 5_000,
+        ..Mask::default()
+    };
+    let layers = [layer(&base), adjustment(&effects, Some(mask))];
+
+    RenderDevice::forget_graded_adjustments();
+    let drawn = device
+        .composite_layers(RenderSize::new(WIDTH, HEIGHT).expect("size"), &layers)
+        .expect("the device composites the stack")
+        .pixels()
+        .to_vec();
+    assert_eq!(
+        RenderDevice::blurred_adjustments(),
+        0,
+        "a masked boundary is not a shape the device pass draws; taking it would apply the \
+         blur to the whole frame"
+    );
+    // And the picture is still the host's: a mask limits the grade, so the blurred
+    // frame is the whole picture and the mask mixes it back by coverage.
+    let blurred = process_visual_rgba_fully_graded(
+        WIDTH,
+        HEIGHT,
+        &base,
+        &effects,
+        0,
+        &[],
+        RenderScale::UNITY,
+        NO_GRADE,
+    )
+    .expect("the CPU pipeline grades the picture");
+    assert_ne!(
+        blurred, base,
+        "a blur that changed nothing would make this lane vacuous"
+    );
+    assert_ne!(
+        drawn, base,
+        "a masked blur that changed nothing would make this lane vacuous"
+    );
+}

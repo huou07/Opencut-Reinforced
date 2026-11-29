@@ -341,6 +341,9 @@ pub struct RenderDevice {
     /// makes its output byte-identical to the CPU stack rather than merely close.
     grade_bind_group_layout: wgpu::BindGroupLayout,
     grade_pipeline: wgpu::RenderPipeline,
+    /// The two-leg box blur, drawn on the device for an adjustment boundary.
+    blur_bind_group_layout: wgpu::BindGroupLayout,
+    blur_pipeline: wgpu::RenderPipeline,
     /// Reusable NV12 conversion targets and readback buffers.
     ///
     /// An export renders hundreds of frames at one size. Creating two textures
@@ -793,6 +796,132 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 /// `round` is written as `floor(x + 0.5)` because WGSL's builtin rounds half to
 /// even and Rust's `f32::round` rounds half away from zero, so the two disagree
 /// exactly at .5 — which a half-strength contrast hits constantly.
+/// One separable box-blur pass over a texture, with the rounding the CPU uses.
+///
+/// The blur is the largest cost in a realistic effect stack and it is the one
+/// neighbourhood effect whose arithmetic is entirely INTEGER: a running sum of
+/// premultiplied bytes, divided by the clamped window width with
+/// half-away-from-zero rounding. Integer addition is associative, so gathering
+/// the window directly produces the SAME sum a running sum produces — which is
+/// what makes a device implementation byte-identical rather than merely close.
+///
+/// `pass` 0 is the horizontal leg and premultiplies as it reads, because the
+/// average has to be taken over premultiplied colour (a transparent neighbour
+/// must not drag an opaque one towards black). `pass` 1 is the vertical leg and
+/// divides the premultiplied average back out once, at the end, exactly where
+/// `un_premultiply_in_place` does.
+const BLUR_SHADER: &str = r#"
+struct FullOutput {
+    @builtin(position) position: vec4<f32>,
+}
+
+struct Blur {
+    /// `xy` is the surface size, `z` the radius in pixels, `w` the leg (0 or 1).
+    header: vec4<f32>,
+}
+
+@group(0) @binding(0) var source: texture_2d<f32>;
+@group(0) @binding(1) var<uniform> blur: Blur;
+
+/// `(channel * alpha + 127) / 255`, the exact integer premultiply the host uses.
+fn premultiply_one(channel: u32, alpha: u32) -> u32 {
+    return (channel * alpha + 127u) / 255u;
+}
+
+fn round_average(sum: u32, count: u32) -> u32 {
+    // `write_average` adds half the divisor then divides, and integer division
+    // truncates — which for a non-negative sum IS round-half-up.
+    return (sum + count / 2u) / count;
+}
+
+/// `(channel * 255 + alpha / 2) / alpha`, clamped to 255, the host's inverse.
+fn un_premultiply_one(channel: u32, alpha: u32) -> u32 {
+    if (alpha == 0u) {
+        return 0u;
+    }
+    if (alpha == 255u) {
+        return channel;
+    }
+    return min((channel * 255u + alpha / 2u) / alpha, 255u);
+}
+
+fn texel(x: i32, y: i32) -> vec4<u32> {
+    let value = textureLoad(source, vec2<i32>(x, y), 0);
+    return vec4<u32>(
+        u32(floor(value.r * 255.0 + 0.5)),
+        u32(floor(value.g * 255.0 + 0.5)),
+        u32(floor(value.b * 255.0 + 0.5)),
+        u32(floor(value.a * 255.0 + 0.5)),
+    );
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32) -> FullOutput {
+    var corners = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -3.0),
+        vec2<f32>(-1.0, 1.0),
+        vec2<f32>(3.0, 1.0),
+    );
+    var out: FullOutput;
+    out.position = vec4<f32>(corners[index], 0.0, 1.0);
+    return out;
+}
+
+@fragment
+fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let width = i32(blur.header.x + 0.5);
+    let height = i32(blur.header.y + 0.5);
+    let radius = i32(blur.header.z + 0.5);
+    let leg = u32(blur.header.w + 0.5);
+    let x = i32(position.x);
+    let y = i32(position.y);
+    if (x >= width || y >= height) {
+        return vec4<f32>(0.0);
+    }
+    let horizontal = leg == 0u;
+    let limit = select(height, width, horizontal);
+    let along = select(y, x, horizontal);
+    let low = max(0, along - radius);
+    let high = min(limit - 1, along + radius);
+    let count = u32(high - low + 1);
+    var sum = vec4<u32>(0u);
+    for (var step = low; step <= high; step = step + 1) {
+        // A ternary reads the same on both legs without a second loop.
+        let value = select(texel(x, step), texel(step, y), horizontal);
+        if (horizontal) {
+            // Premultiply as the window is gathered, so the sum is over exactly
+            // the values the host premultiplied before its running sum.
+            let alpha = value.a;
+            sum = sum + vec4<u32>(
+                premultiply_one(value.r, alpha),
+                premultiply_one(value.g, alpha),
+                premultiply_one(value.b, alpha),
+                alpha,
+            );
+        } else {
+            sum = sum + value;
+        }
+    }
+    var average = vec4<u32>(
+        round_average(sum.r, count),
+        round_average(sum.g, count),
+        round_average(sum.b, count),
+        round_average(sum.a, count),
+    );
+    if (!horizontal) {
+        // The vertical leg is the last one, so the divided-out colour is written
+        // here rather than in a third pass over the frame.
+        average = vec4<u32>(
+            un_premultiply_one(average.r, average.a),
+            un_premultiply_one(average.g, average.a),
+            un_premultiply_one(average.b, average.a),
+            average.a,
+        );
+    }
+    return vec4<f32>(average) / 255.0;
+}
+"#;
+
 const GRADE_SHADER: &str = r#"
 struct FullOutput {
     @builtin(position) position: vec4<f32>,
@@ -1831,6 +1960,70 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             cache: None,
         });
 
+        // The blur pipeline shares the grade pipeline's shape — one texture in,
+        // one uniform, one full-frame triangle out — because a boundary that can
+        // afford one can afford the other.
+        let blur_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("or_render.blur_bind_group_layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+        let blur_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("or_render.blur"),
+            source: wgpu::ShaderSource::Wgsl(BLUR_SHADER.into()),
+        });
+        let blur_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("or_render.blur_pipeline_layout"),
+            bind_group_layouts: &[&blur_bind_group_layout],
+            push_constant_ranges: &[],
+        });
+        let blur_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("or_render.blur_pipeline"),
+            layout: Some(&blur_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &blur_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &blur_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
         crate::trace::record_at("rd_nv12_layer", trace_init.take());
         Ok(Self {
             _instance: instance,
@@ -1851,6 +2044,8 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             blend_pipeline,
             grade_bind_group_layout,
             grade_pipeline,
+            blur_bind_group_layout,
+            blur_pipeline,
             nv12_scratches: std::sync::Arc::new(Nv12ScratchPool::default()),
             rgba_readbacks: std::sync::Arc::new(RgbaReadbackPool::default()),
             nv12_mode: std::sync::atomic::AtomicU8::new(0),
@@ -2405,8 +2600,15 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             let CompositorLayer::Adjustment(adjustment) = layer else {
                 continue;
             };
-            if !Self::adjustment_is_pointwise(adjustment)
-                || grade_uniform(adjustment.effects, adjustment.bypassed).is_none()
+            // A boundary is drawable when the device can draw it EXACTLY: the
+            // pointwise shader for a per-pixel stack, or the integer box blur for a
+            // single blur. Anything else refuses the whole stack, because a path
+            // that drew some boundaries on the device and others in the host would
+            // be two implementations of one grade in one frame.
+            let blur = Self::adjustment_is_blur(adjustment, adjustment.scale);
+            if blur.is_none()
+                && (!Self::adjustment_is_pointwise(adjustment)
+                    || grade_uniform(adjustment.effects, adjustment.bypassed).is_none())
             {
                 return Ok(None);
             }
@@ -2427,12 +2629,20 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 // drawn ONCE — byte for byte identical, because no per-pixel pass
                 // can see a neighbour. `fused_run` answers how many boundaries one
                 // grade can carry and the effect list that draws them.
-                let (run, effects, bypassed) = fused_run(layers, index).unwrap_or_else(|| {
-                    let CompositorLayer::Adjustment(adjustment) = layers[index] else {
-                        unreachable!("index starts on a boundary")
-                    };
-                    (1, adjustment.effects.to_vec(), adjustment.bypassed)
-                });
+                // A blur boundary is its own pass: it draws a neighbourhood, so it
+                // cannot be fused with a per-pixel one, and two blur boundaries in a
+                // row would need a scratch target between them rather than a shared
+                // coefficient table. `fused_run` therefore answers one for it.
+                let CompositorLayer::Adjustment(boundary) = layers[index] else {
+                    unreachable!("index starts on a boundary")
+                };
+                let blur = Self::adjustment_is_blur(&boundary, boundary.scale);
+                let (run, effects, bypassed) = if blur.is_some() {
+                    (1, boundary.effects.to_vec(), boundary.bypassed)
+                } else {
+                    fused_run(layers, index)
+                        .unwrap_or_else(|| (1, boundary.effects.to_vec(), boundary.bypassed))
+                };
                 let composed = self.checkout_target(size)?;
                 self.compose_into_over(
                     size,
@@ -2448,11 +2658,30 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 // picture ping-pongs between two pooled targets and nothing is
                 // allocated per boundary.
                 let graded = self.checkout_target(size)?;
-                if !self.grade_target(size, &composed.view, &graded.view, &effects, bypassed) {
-                    return Err(RenderError::InvalidVideoSettings);
+                match blur {
+                    Some(radius) => {
+                        // Two legs through the composed target's own scratch: the first
+                        // reads `composed` and writes `graded`, the second reads `graded`
+                        // and writes `composed`, and the pair swaps roles at the end.
+                        if !self.blur_target(size, &composed.view, &graded.view, radius)? {
+                            return Err(RenderError::InvalidVideoSettings);
+                        }
+                        BLURRED_ADJUSTMENTS.set(BLURRED_ADJUSTMENTS.get() + 1);
+                    }
+                    None => {
+                        if !self.grade_target(
+                            size,
+                            &composed.view,
+                            &graded.view,
+                            &effects,
+                            bypassed,
+                        ) {
+                            return Err(RenderError::InvalidVideoSettings);
+                        }
+                        GRADED_ADJUSTMENTS.set(GRADED_ADJUSTMENTS.get() + run);
+                        GRADE_PASSES.set(GRADE_PASSES.get() + 1);
+                    }
                 }
-                GRADED_ADJUSTMENTS.set(GRADED_ADJUSTMENTS.get() + run);
-                GRADE_PASSES.set(GRADE_PASSES.get() + 1);
                 spare.push(composed);
                 accumulation = Some(graded);
                 start = index + run;
@@ -2575,6 +2804,56 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     index < u32::BITS as usize && adjustment.bypassed & (1 << index) != 0
                         || pointwise_rows(effect).is_some()
                 })
+    }
+
+    /// Whether an adjustment layer is exactly ONE box blur and nothing else.
+    ///
+    /// Answers `Some(radius)` when the layer's whole effect is a single live
+    /// gaussian blur over an otherwise neutral grade, because that is the shape a
+    /// device pass can draw byte-identically. Everything else — a stack, a mask, a
+    /// partial opacity, a wheel, a table — is `None` and takes the CPU path.
+    ///
+    /// Deliberately one effect rather than a stack: the point of this slice is that
+    /// the blur's INTEGER arithmetic reproduces exactly, and a stack would need the
+    /// pointwise pass folded around two more targets before anything could be
+    /// claimed. An identity stack (blur radius 0, neutral everything) is not worth
+    /// drawing at all.
+    fn adjustment_is_blur(adjustment: &AdjustmentLayer<'_>, scale: RenderScale) -> Option<u32> {
+        let grade_is_neutral = adjustment
+            .grade
+            .wheels
+            .is_none_or(|wheels| wheels.is_neutral())
+            && adjustment
+                .grade
+                .curves
+                .is_none_or(|curves| curves.is_identity())
+            && adjustment.grade.lut.is_none_or(|(_, amount)| amount == 0);
+        if adjustment.mask.is_some_and(|mask| !mask.is_identity())
+            || adjustment.opacity != Opacity::OPAQUE
+            || !grade_is_neutral
+        {
+            return None;
+        }
+        let mut live = adjustment
+            .effects
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| {
+                *index >= u32::BITS as usize || adjustment.bypassed & (1 << index) == 0
+            })
+            .map(|(_, effect)| *effect)
+            .filter(|effect| effect.changes_the_picture());
+        let effect = live.next()?;
+        if live.next().is_some() {
+            return None;
+        }
+        let EffectReference::GaussianBlur { radius_milli } = effect else {
+            return None;
+        };
+        // The radius is authored against the composition, so it is scaled into this
+        // surface's pixels by exactly the expression the CPU arm uses.
+        let radius = u32::try_from(scale.scale_milli(radius_milli).div_ceil(1_000)).ok()?;
+        if radius == 0 { None } else { Some(radius) }
     }
 
     /// One pass of `composite_segmented`: the segment's layers over the picture
@@ -3296,6 +3575,122 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         true
     }
 
+    /// Draws one leg of the two-leg box blur from `source` into `destination`.
+    ///
+    /// Returns whether it drew: `false` when the radius is zero, which is the
+    /// effect's neutral value and means the picture passes through untouched.
+    ///
+    /// The two legs ping-pong through a scratch target the caller owns, so a
+    /// boundary that blurs allocates nothing per frame beyond the uniform.
+    fn blur_texture(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        size: RenderSize,
+        source: &wgpu::TextureView,
+        destination: &wgpu::TextureView,
+        radius: u32,
+        horizontal: bool,
+    ) -> bool {
+        if radius == 0 {
+            return false;
+        }
+        let uniform = [
+            size.width() as f32,
+            size.height() as f32,
+            radius as f32,
+            if horizontal { 0.0 } else { 1.0 },
+        ];
+        let mut bytes = Vec::with_capacity(16);
+        for value in uniform {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        let buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("or_render.blur_header"),
+                contents: &bytes,
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("or_render.blur"),
+            layout: &self.blur_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(source),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: buffer.as_entire_binding(),
+                },
+            ],
+        });
+        let attachments = [Some(wgpu::RenderPassColorAttachment {
+            view: destination,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                // Every pixel is written, so loading the destination would read
+                // memory nobody sees.
+                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                store: wgpu::StoreOp::Store,
+            },
+        })];
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("or_render.blur_pass"),
+            color_attachments: &attachments,
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_pipeline(&self.blur_pipeline);
+        pass.set_bind_group(0, &bind_group, &[]);
+        pass.set_viewport(
+            0.0,
+            0.0,
+            size.width() as f32,
+            size.height() as f32,
+            0.0,
+            1.0,
+        );
+        pass.draw(0..3, 0..1);
+        true
+    }
+
+    /// Draws a two-leg box blur from one texture into another and waits for it.
+    ///
+    /// Kept beside `grade_target` for the same reason: the segmented compositor
+    /// builds one encoder per segment, while a lane that just wants the picture
+    /// needs a call that submits and returns.
+    fn blur_target(
+        &self,
+        size: RenderSize,
+        source: &wgpu::TextureView,
+        destination: &wgpu::TextureView,
+        radius: u32,
+    ) -> Result<bool, RenderError> {
+        if radius == 0 {
+            return Ok(false);
+        }
+        let scratch = self.checkout_target(size)?;
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("or_render.blur_encoder"),
+            });
+        self.blur_texture(&mut encoder, size, source, &scratch.view, radius, true);
+        self.blur_texture(
+            &mut encoder,
+            size,
+            &scratch.view,
+            destination,
+            radius,
+            false,
+        );
+        self.queue.submit(Some(encoder.finish()));
+        self.return_target(scratch);
+        Ok(true)
+    }
+
     /// Runs a pointwise grade from one texture to another and waits for it.
     ///
     /// Kept separate from `grade_texture` so a caller that is already recording a
@@ -3555,9 +3950,15 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     /// Forgets the device-grade counts so far, so a lane starts from zero.
+    /// How many boundaries a blur drew on the device.
+    pub fn blurred_adjustments() -> usize {
+        BLURRED_ADJUSTMENTS.get()
+    }
+
     pub fn forget_graded_adjustments() {
         GRADED_ADJUSTMENTS.set(0);
         GRADE_PASSES.set(0);
+        BLURRED_ADJUSTMENTS.set(0);
     }
 
     fn checkout_target(&self, size: RenderSize) -> Result<TargetTexture, RenderError> {
@@ -3723,6 +4124,69 @@ impl RenderDevice {
     /// pipeline the device will not build, is reported rather than drawn badly. A
     /// source that is fine on one host and too much for another fails HERE, where the
     /// caller can say which shader it was.
+    /// Blurs one picture on the device and reads it back.
+    ///
+    /// Public for the same reason `render_user_shader` is: the identity a lane has
+    /// to prove is against `process_visual_rgba`, which takes and returns pixels,
+    /// and a lane that had to route through the compositor would be asserting on a
+    /// bigger machine than the claim.
+    pub fn render_blurred_rgba(
+        &self,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+        radius: u32,
+    ) -> Result<Vec<u8>, RenderError> {
+        if radius == 0 {
+            return Ok(pixels.to_vec());
+        }
+        let size = RenderSize::new(width, height).map_err(|_| RenderError::InvalidSourceFrame)?;
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("or_render.blur_readback_encoder"),
+            });
+        let source = self.checkout_source(width, height, wgpu::TextureFormat::Rgba8Unorm, None);
+        self.queue.write_texture(
+            source.texture.as_image_copy(),
+            pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        let scratch = self.checkout_target(size)?;
+        let destination = self.checkout_target(size)?;
+        self.blur_texture(
+            &mut encoder,
+            size,
+            &source.view,
+            &scratch.view,
+            radius,
+            true,
+        );
+        self.blur_texture(
+            &mut encoder,
+            size,
+            &scratch.view,
+            &destination.view,
+            radius,
+            false,
+        );
+        self.queue.submit(Some(encoder.finish()));
+        let output = self.readback_texture(&destination.texture, size);
+        self.return_target(destination);
+        self.return_target(scratch);
+        self.return_source(source);
+        output
+    }
+
     pub fn render_user_shader(
         &self,
         width: u32,
@@ -7710,6 +8174,10 @@ thread_local! {
     /// How many device grade PASSES were drawn, as opposed to boundaries folded into
     /// them: the two differ exactly when a run of adjacent boundaries is fused.
     static GRADE_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many boundaries a blur drew on the device. A separate count from the grade
+    /// one because the two are different passes: a lane that asks "did the blur reach
+    /// the device" would otherwise read a grade's answer.
+    static BLURRED_ADJUSTMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Marks the current thread as recording into pooled targets, clearing on DROP.

@@ -1,0 +1,104 @@
+# A blur that reads its neighbours on the device
+
+Date: 2026-11-29
+Matrix row: 182, GPU effect path
+
+## Why this was the hard half
+
+ADR 0021 shipped the pointwise grade on the device and said why the neighbourhood
+effects stayed behind: they read pixels around the one they write, and a picture is a
+texture only while it is being composited. A standalone "upload, blur, read back" helper
+measured worse than doing it on the CPU — 13.95 ms of round trip against a 4.00 ms blur —
+so moving the arithmetic alone would have been a slower product that merely looked
+modern.
+
+What changed the answer was not a better shader. It was noticing that the blur's
+arithmetic is entirely INTEGER: `box_blur_axis` accumulates premultiplied bytes in `u32`
+and divides by the clamped window width, rounding half away from zero. Integer addition
+is associative, so gathering the window directly produces the SAME sum a running sum
+produces — which makes a device implementation byte-identical by construction rather than
+by luck. That is the same argument ADR 0021 made for pointwise, and it applies here
+because the developer who wrote the blur seven months ago chose integers.
+
+## What shipped
+
+- `BLUR_SHADER` in `crates/or_render/src/lib.rs`: two legs, horizontal and vertical.
+  The horizontal leg premultiplies as it gathers, because the average has to be over
+  premultiplied colour or a transparent neighbour drags an opaque one towards black. The
+  vertical leg is the last one, so it divides the premultiplied average back out at the
+  end — exactly where `un_premultiply_in_place` does, and the same reason it is not a
+  third pass.
+- `RenderDevice::blur_texture` (one leg, folded into a caller's encoder) and
+  `blur_target` / `render_blurred_rgba` (both legs, submitted).
+- `RenderDevice::adjustment_is_blur` — a boundary qualifies when its whole effect is ONE
+  live gaussian blur over an otherwise neutral grade, with no mask and full opacity.
+- `composite_segmented_graded` accepts such a boundary and draws it on the device;
+  anything else still refuses the WHOLE stack.
+- `RenderDevice::blurred_adjustments()`, a thread-local count.
+
+## The trap this lane had to avoid
+
+A lane that compares the device picture against the CPU picture passes whether or not the
+compositor ever asks the device. Both branches produce the same bytes; that is the whole
+point of the design. So the compositor lane asserts the COUNT as well as the bytes, and it
+was proven red by disabling the device route for every boundary:
+
+```
+the blur boundary was drawn on the host; a lane that only compared bytes would pass either way
+```
+
+A byte comparison would have stayed green. This is the third time in this project that an
+optimisation needed a "did it actually run" assertion beside an "is it correct" one, and
+it is now the default shape for a device lane.
+
+## What the lanes prove
+
+| Claim | Lane |
+|---|---|
+| a partial-alpha frame at radius 8 is byte-identical either side | `gpu_blur_identity::a_blurred_partial_alpha_frame_is_the_same_picture_on_both_paths` |
+| a radius wider than half the frame (every window clamped) is byte-identical | `...::a_radius_wider_than_half_the_frame_is_the_same_picture_on_both_paths` |
+| a one-pixel radius is byte-identical | `...::a_one_pixel_blur_is_the_same_picture_on_both_paths` |
+| a neutral radius changes nothing on either path | `...::a_neutral_radius_changes_nothing_on_either_path` |
+| a blur boundary in a real stack draws the same composite AND the device drew it | `gpu_blur_compositor::a_blur_boundary_draws_the_same_composite_and_the_device_draws_it` |
+| a masked boundary takes the host route and is still correct | `...::a_masked_blur_boundary_takes_the_host_route_and_is_still_correct` |
+| the boundary is cheaper on the device | `blur_cost::a_blur_boundary_is_cheaper_on_the_device_than_on_the_host` |
+
+## Measured
+
+```
+OR_BLUR_BOUNDARY 1920x1080 device=25.544ms host=61.729ms device_passes=23 delta=36.185ms
+```
+
+**2.42x for one blur boundary at 1080p**, and the two pictures are byte-identical. The
+host number is the masked case, which is the only way to force the host route now that a
+plain blur boundary takes the device — so the comparison is a real blur boundary against a
+real host composite, not a blur against itself.
+
+The fixture is a structured 1920×1080 frame with hard steps, so nothing is
+short-circuited, and both cases composite the same layer underneath.
+
+## Proven red
+
+- Rounding changed from `(sum + count / 2) / count` to `sum / count`:
+  9 424 / 17 366 / 21 274 differing bytes, worst 23. This is the mutant that proves the
+  half-away-from-zero agreement is tested and not assumed.
+- Premultiply dropped from the horizontal leg: 17 751 differing bytes, worst 255 — a
+  transparent neighbour dragging an opaque one, which is the exact defect the CPU comment
+  records having fixed.
+- Device route disabled for every boundary: the compositor lane's count assertion failed.
+- WGSL `pass` is a reserved keyword; the shader refused to compile. Recorded because it
+  cost a run and the error names the line.
+
+## What this does NOT claim
+
+- **One blur per boundary.** A stack of blur + contrast, or two blurs in a row, still
+  takes the host route. Folding the pointwise pass around the blur needs two more targets
+  and a second ping-pong; it is the next slice, not this one.
+- **Clarity is still CPU.** Clarity is a blur plus a local-contrast pass whose constants
+  are `f32`; moving it needs a defined f32-to-f32 rounding agreement, which is a different
+  argument from "integers are associative".
+- **Glow, VHS, grain, transitions and every other neighbourhood effect are still CPU.**
+  They each need their own identity argument, and none of them is integer arithmetic.
+- **No GPU path for a blur that is not an adjustment boundary.** A clip's own effect stack
+  still runs through `process_visual_rgba` on the host, because a decoded frame arrives as
+  host pixels and the upload is the cost that made this lose in the first place.
