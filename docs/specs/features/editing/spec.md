@@ -84,9 +84,16 @@ one validated command path with exact, comparable values.
   are not verbs a sequence may run and `validate_sequence_registry` refuses a filed timeline
   carrying either — the root is allowed both, because it is the programme that applies them.
   A nested sequence is drawn through `render_integrated` at ITS own shutter, so the per-frame
-  cost is the PRODUCT of the two levels' sample counts (36 × 36 = 1 296 whole renders per frame at
-  the extremes), not their sum. Both levels stay separately bounded; the product is why
-  `MAX_BASIS_POINTS`' own comment now says "grows with" instead of "linear in".
+  cost is the PRODUCT of the two levels' sample counts, not their sum: the widest outer shutter
+  over the widest inner one is 1 332 whole renders for a single frame. Both levels stay separately
+  bounded; the product is why `MAX_BASIS_POINTS`' own comment says "grows with" rather than
+  "linear in". Because neither control can show that product, the renderer REFUSES a frame whose
+  cost exceeds `MAX_NESTED_SHUTTER_SAMPLES` (256) with the code `SHUTTER_NESTING_TOO_COSTLY` and a
+  sentence naming the number, checked BEFORE the first sample so a refusal is not a stall with a
+  message at the end. 256 admits every combination a person is likely to author (180° over 180° is
+  36; the widest over 180° is 216) and refuses only the extremes. It is refused rather than
+  silently reduced: halving somebody's motion blur and saying nothing is a wrong picture that
+  looks finished.
   The same rule ADMITS the three values the nested programme is genuinely built from —
   `sequence_frame_rate`, `sequence_canvas` and `shutter` — so all three are verbs a sequence may
   run. Refused rather than ignored, because an ignored value is a file a person opens, reads a

@@ -1814,8 +1814,24 @@ mod desktop {
             // sample would move the colour of every edge that blurred. Every
             // sample renders packed whatever the caller asked for, and the one
             // conversion runs once, on the average.
+            let samples = shutter_sample_times(program, time, shutter)?;
+            // `nested_render_cost` already multiplies this programme's own samples in, so the
+            // number below is the whole frame's work: refusing after some of it had run would
+            // be a stall with a message at the end.
+            let cost = nested_render_cost(program);
+            if cost > MAX_NESTED_SHUTTER_SAMPLES {
+                return Err(PreviewError::new(
+                    "SHUTTER_NESTING_TOO_COSTLY",
+                    format!(
+                        "this frame would be drawn {cost} times: an open shutter over a \
+                         sequence with an open shutter multiplies the two, and the budget is \
+                         {MAX_NESTED_SHUTTER_SAMPLES}. Close one of the two shutters, or \
+                         narrow one."
+                    ),
+                ));
+            }
             let mut total: Option<Integrated> = None;
-            for sample in shutter_sample_times(program, time, shutter)? {
+            for sample in samples {
                 // Each sample re-checks cancellation and the generation inside
                 // `render_with_background`, so a superseded preview request stops
                 // at the next sample instead of finishing the window it was in.
@@ -4631,6 +4647,49 @@ mod desktop {
     /// A frame is therefore never left with nothing to average: if the
     /// intersection is empty the frame's own instant is what is read, which is
     /// exactly the closed-shutter frame.
+    /// The most whole renders one output frame may cost through nesting.
+    ///
+    /// Two open shutters cost the PRODUCT of their sample counts — the outer window
+    /// samples the picture, and each of those samples draws an inner window — so the
+    /// extremes (36 × 36) are 1 296 renders for one frame. Each level is bounded on its
+    /// own (`ShutterInterval::MAX_BASIS_POINTS`), and the product is what no single
+    /// control can show: a person who opens both shutters multiplies work they cannot
+    /// see from either one.
+    ///
+    /// 256 is the budget because it admits every combination a person is likely to
+    /// author — a 180° outer over a 180° inner is 36, and a full-width outer over a
+    /// 180° inner is 216 — while refusing the extremes with a sentence instead of
+    /// stalling an export for hours.
+    ///
+    /// Refused rather than silently reduced: halving somebody's motion blur and
+    /// saying nothing is a wrong picture that looks finished, which is the failure
+    /// this project has spent the most effort removing.
+    const MAX_NESTED_SHUTTER_SAMPLES: u64 = 256;
+
+    /// How many whole renders one frame of this programme costs, through nesting.
+    ///
+    /// A programme's own shutter samples the picture, and each sample draws every
+    /// compound clip's sequence — which samples ITS shutter in turn. So the cost of a
+    /// programme is `samples × (1 + the cost of everything it draws)`, and the product
+    /// is what neither shutter control can show on its own.
+    ///
+    /// The recursion terminates because the layout already refused a chain deeper than
+    /// `or_core::MAX_COMPOUND_DEPTH`; a programme in hand is therefore finite.
+    fn nested_render_cost(program: &PreviewProgram) -> u64 {
+        // Both factors matter, and my first version had only one of them: a sequence's own
+        // shutter multiplies ITS renders, and the outer shutter multiplies the whole thing
+        // again because each outer sample draws the inner programme once per inner sample.
+        // `1 +` is the frame the programme draws for one sample of itself.
+        let samples = u64::from(program.shutter.sample_count());
+        let drawn: u64 = program
+            .video_clips
+            .iter()
+            .filter_map(|clip| clip.nested.as_deref())
+            .map(nested_render_cost)
+            .sum();
+        samples.saturating_mul(1 + drawn)
+    }
+
     fn shutter_sample_times(
         program: &PreviewProgram,
         time: RationalTime,
@@ -16153,6 +16212,91 @@ mod desktop {
 
         const WIDTH: u32 = 320;
         const HEIGHT: u32 = 180;
+
+        /// Two open shutters are refused when the product exceeds the budget.
+        ///
+        /// Each shutter is bounded on its own, so nothing stops a person opening both — and a
+        /// compound clip under two open shutters is drawn once per outer sample at every inner
+        /// sample, which is 1 296 whole renders for one frame at the extremes. That cost is
+        /// invisible from either control, so it is refused with a sentence rather than stalling
+        /// an export for hours or, worse, halving the motion blur and saying nothing.
+        #[test]
+        fn two_open_shutters_beyond_the_budget_are_refused_by_their_own_code() {
+            let key = ProgramKey {
+                project_id: or_core::ProjectId::generate(),
+                project_instance_id: ProjectInstanceId::generate(),
+                revision: or_core::ProjectRevision::INITIAL,
+            };
+            let duration = RationalTime::new(4, 1).expect("4 s");
+            let widest = or_core::ShutterInterval::new(or_core::ShutterInterval::MAX_BASIS_POINTS)
+                .expect("the widest allowed");
+            // An outer programme at the widest shutter whose one clip is a sequence also at the
+            // widest: 36 x 36.
+            let mut nested = Box::new(inner_program(key, duration));
+            nested.shutter = widest;
+            let mut outer = inner_program(key, duration);
+            outer.shutter = widest;
+            outer.video_clips.push(
+                crate::preview::desktop::blend_shortcut_tests::video_clip_for_test(
+                    BlendMode::Normal,
+                ),
+            );
+            outer.video_clips[0].nested = Some(nested);
+
+            let cancellation = CancellationToken::new();
+            let answer = resources().render_integrated(
+                &outer,
+                RationalTime::new(2, 1).expect("2 s"),
+                Some((WIDTH, HEIGHT)),
+                None,
+                true,
+                RenderOutput::Packed,
+                or_render::SyntheticColor::TRANSPARENT,
+                &cancellation,
+            );
+            match answer {
+                Err(error) => {
+                    assert_eq!(error.code, "SHUTTER_NESTING_TOO_COSTLY");
+                    // 1 332 = 36 outer samples x (the outer frame itself + the inner
+                    // programme's own 36 samples). The nested 36 x 36 = 1 296 is the part a
+                    // person can work out; the outer 36 are the samples that asked.
+                    assert!(
+                        error.message.contains("1332"),
+                        "the refusal names the cost it refused: {}",
+                        error.message
+                    );
+                }
+                Ok(_) => panic!("36 x 36 samples must be refused, not drawn"),
+            }
+
+            // A 180-degree outer over a 180-degree inner is 36 and must still be ALLOWED, or the
+            // budget would refuse the case it was sized to admit.
+            let mut nested = Box::new(inner_program(key, duration));
+            nested.shutter = or_core::ShutterInterval::new(5_000).expect("180 degrees");
+            let mut outer = inner_program(key, duration);
+            outer.shutter = or_core::ShutterInterval::new(5_000).expect("180 degrees");
+            outer.video_clips.push(
+                crate::preview::desktop::blend_shortcut_tests::video_clip_for_test(
+                    BlendMode::Normal,
+                ),
+            );
+            outer.video_clips[0].nested = Some(nested);
+            let allowed = resources().render_integrated(
+                &outer,
+                RationalTime::new(2, 1).expect("2 s"),
+                Some((WIDTH, HEIGHT)),
+                None,
+                true,
+                RenderOutput::Packed,
+                or_render::SyntheticColor::TRANSPARENT,
+                &cancellation,
+            );
+            assert!(
+                allowed.is_ok(),
+                "36 renders for one frame is inside the budget: {:?}",
+                allowed.err().map(|error| error.code)
+            );
+        }
 
         /// An open shutter over a moving title draws a different picture.
         ///
