@@ -108,6 +108,43 @@ void main() {
     );
   });
 
+  test('a poll that throws is counted, not thrown at the timer', () async {
+    // The timer drives poll through `unawaited`, so a throw inside it is an unhandled
+    // async error in a callback nothing awaits — the kind that surfaces as a red screen
+    // in a widget test and as a logged stack in the product, far from its cause.
+    var calls = 0;
+    var reloads = 0;
+    final watch = CompositionWatch(
+      readFingerprint: () async {
+        calls += 1;
+        throw StateError('the project went away');
+      },
+      reload: () async {
+        reloads += 1;
+      },
+    );
+    await watch.poll();
+    await watch.poll();
+    expect(calls, 2, reason: 'a failing poll must still be retried next tick');
+    expect(reloads, 0, reason: 'nothing may be replaced by a read that failed');
+    expect(watch.failures, 2, reason: 'a failure is recorded rather than swallowed');
+  });
+
+  test('a reload that throws leaves the fingerprint where it was', () async {
+    final folder = _Folder();
+    final watch = CompositionWatch(
+      readFingerprint: () async => folder.fingerprint,
+      reload: () async => throw StateError('the engine went away'),
+    );
+    await watch.poll();
+    expect(watch.failures, 1);
+    // The next tick still compares against "unknown", so it reads again rather than
+    // deciding the folder is already on screen.
+    folder.fingerprint = 2;
+    await watch.poll();
+    expect(watch.failures, 2);
+  });
+
   test('a watch started twice is one watch', () async {
     final folder = _Folder();
     final watch = folder.watch(

@@ -67,15 +67,35 @@ class CompositionWatch {
   /// ledger that cannot be read now may be readable on the next tick, and skipping it
   /// would leave the panel on an answer that may have stopped being true.
   Future<void> poll() async {
-    final fingerprint = await readFingerprint();
-    if (fingerprint != null && fingerprint == _fingerprint) return;
-    _reloads += 1;
-    await reload();
-    // Recorded AFTER the reload, using a fresh read: a file that moved while the list
-    // was being read must be seen on the next poll, not swallowed by a fingerprint
-    // taken before it.
-    _fingerprint = await readFingerprint() ?? fingerprint;
+    // The TIMER drives this through `unawaited`, so a throw here would become an
+    // unhandled async error inside a callback nothing is waiting on — the kind that
+    // surfaces as a red screen in a widget test and as a logged stack in the product,
+    // both far from the file that caused it. A poll that failed changes nothing and is
+    // retried on the next tick, which is exactly the behaviour a folder that is briefly
+    // unreadable needs.
+    try {
+      final fingerprint = await readFingerprint();
+      if (fingerprint != null && fingerprint == _fingerprint) return;
+      _reloads += 1;
+      await reload();
+      // Recorded AFTER the reload, using a fresh read: a file that moved while the list
+      // was being read must be seen on the next poll, not swallowed by a fingerprint
+      // taken before it.
+      _fingerprint = await readFingerprint() ?? fingerprint;
+    } on Object {
+      // Counted rather than swallowed: the watch changes nothing on a failure and is
+      // retried on the next tick, and a bare `catch` with no record would make "it has
+      // been failing for an hour" indistinguishable from "nothing ever moved".
+      failures += 1;
+    }
   }
+
+  /// How many polls did not finish. Zero is the normal answer.
+  ///
+  /// Public so a lane can assert the timer's path is not the path that throws: an
+  /// `unawaited` callback that throws is an unhandled async error, which in a widget
+  /// test is a failing test in a different file from the one that caused it.
+  int failures = 0;
 
   /// Records the fingerprint a list someone else read is current against.
   ///
