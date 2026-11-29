@@ -4386,16 +4386,56 @@ fn run_effects_check_shader(args: &[OsString], json: bool) -> Result<String, Cli
     Ok(answer)
 }
 
+/// The `--parameter` values, as the floats the renderer's uniform slot holds.
+///
+/// Refused here rather than at the device so the sentence names the flag a person typed:
+/// too many values is `or_render::shader::MAX_USER_SHADER_PARAMETER_BYTES / 4` (sixteen),
+/// and a value that is not a finite number is a value the shader could not use.
+fn parse_shader_parameters(options: &Options, json: bool) -> Result<Vec<f32>, CliError> {
+    let values = options.all("--parameter");
+    let limit = or_render::shader::MAX_USER_SHADER_PARAMETER_BYTES / std::mem::size_of::<f32>();
+    if values.len() > limit {
+        return Err(CliError::usage(
+            json,
+            format!(
+                "--parameter was given {} time(s); a shader holds at most {limit} numbers",
+                values.len()
+            ),
+        ));
+    }
+    values
+        .iter()
+        .map(|value| {
+            let text = value.to_string_lossy();
+            match text.trim().parse::<f32>() {
+                Ok(number) if number.is_finite() => Ok(number),
+                _ => Err(CliError::usage(
+                    json,
+                    format!("--parameter must be a number, not {text}"),
+                )),
+            }
+        })
+        .collect()
+}
+
 /// `or effects render-shader` — draws a shader over a picture, so it can be seen.
 ///
 /// A shader a person wrote is code; a checker says whether it is legal, and only a draw
 /// says what it looks like. The input picture is a PNG (or the renderer's own reference
 /// when none is given), and the output is a PNG, so the verb composes with the rest of
 /// the CLI and with any image viewer.
+///
+/// `--parameter` is REPEATABLE and carries one float each, because a shader that
+/// declares a uniform is the whole reason the buffer exists: this verb passed an empty
+/// slice for its first year, so every parameterised shader drew with all zeros and the
+/// verb reported success. The bound is the renderer's own
+/// (or_render::shader::MAX_USER_SHADER_PARAMETER_BYTES / 4), refused here so the answer
+/// names `--parameter` instead of a device error.
 fn run_effects_render_shader(args: &[OsString], json: bool) -> Result<String, CliError> {
-    let options = Options::parse(
+    let options = Options::parse_with(
         args,
         &["--source", "--output", "--input", "--width", "--height"],
+        &["--parameter"],
         &[],
         json,
     )?;
@@ -4453,11 +4493,12 @@ fn run_effects_render_shader(args: &[OsString], json: bool) -> Result<String, Cl
             )
         })?,
     };
+    let parameters = parse_shader_parameters(&options, json)?;
     let renderer = or_render::RenderDevice::shared().map_err(|error| {
         CliError::new(4, json, "effects_render_shader", "RENDER_NO_DEVICE", error)
     })?;
     let drawn = renderer
-        .render_user_shader(width, height, &picture, &source, &[])
+        .render_user_shader(width, height, &picture, &source, &parameters)
         .map_err(|error| {
             CliError::new(
                 4,

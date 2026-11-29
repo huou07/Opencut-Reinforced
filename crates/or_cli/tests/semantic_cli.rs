@@ -8091,6 +8091,78 @@ fn effects_render_shader_writes_a_picture_of_the_requested_size() {
     );
 }
 
+/// A shader that declares a uniform must be drawable WITH values, through the verb.
+///
+/// The verb passed an empty parameter slice for its first year: every parameterised
+/// shader drew with all zeros and the verb reported success, which is the shape of bug
+/// that no amount of "the file was written" can see. A shader whose output depends on a
+/// uniform is the only fixture that catches it, so this lane pairs two draws that differ
+/// only in `--parameter` and requires the pictures to differ.
+#[test]
+fn effects_render_shader_passes_its_parameters_to_the_shader() {
+    let directory = TestDirectory::new();
+    let shader_path = directory.path().join("gain.wgsl");
+    fs::write(
+        &shader_path,
+        // A STRUCT, not a bare `f32`: the checker classifies a binding by its type, and
+        // only a struct is a uniform block. A scalar there is refused as outside the
+        // contract, which is the right answer — the buffer holds sixteen floats and a
+        // shader that wants one of them addresses it as a member.
+        "struct Gains { gain: f32 }\n\
+         @group(0) @binding(0) var picture: texture_2d<f32>;\n\
+         @group(0) @binding(1) var<uniform> params: Gains;\n\
+         @fragment fn fs_main(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {\n\
+           let texel = textureLoad(picture, vec2<i32>(i32(at.x), i32(at.y)), 0);\n\
+           return vec4<f32>(clamp(texel.rgb * params.gain, vec3<f32>(0.0), vec3<f32>(1.0)), texel.a);\n\
+         }\n",
+    )
+    .expect("the shader was written");
+
+    let draw = |gain: &str, name: &str| -> Vec<u8> {
+        let output_path = directory.path().join(name);
+        let args: Vec<std::ffi::OsString> = vec![
+            "effects".into(),
+            "render-shader".into(),
+            "--source".into(),
+            shader_path.display().to_string().into(),
+            "--output".into(),
+            output_path.display().to_string().into(),
+            "--width".into(),
+            "24".into(),
+            "--height".into(),
+            "16".into(),
+            "--parameter".into(),
+            gain.into(),
+            "--json".into(),
+        ];
+        let drawn = cli(args);
+        assert!(
+            drawn.status.success(),
+            "--parameter {gain} failed: {}",
+            String::from_utf8_lossy(&drawn.stderr)
+        );
+        fs::read(&output_path).expect("the picture was written")
+    };
+
+    // Run twice with the same value first: the fixture has to be stable before a
+    // difference between two values can mean anything.
+    let dark = draw("0.25", "dark.png");
+    let dark_again = draw("0.25", "dark-again.png");
+    assert_eq!(
+        dark, dark_again,
+        "the same parameter must draw the same picture"
+    );
+
+    // A gain of one draws the reference picture; a quarter draws it darker. If the verb
+    // dropped the parameter, BOTH would draw as a zero gain — a black frame — and the
+    // two files would be identical.
+    let full = draw("1.0", "full.png");
+    assert_ne!(
+        full, dark,
+        "a gain of 1.0 and a gain of 0.25 drew the same bytes, so --parameter never reached the shader"
+    );
+}
+
 /// A shader can be added, listed, edited and removed from the command line.
 ///
 /// The library is the project's, not the file's: a shader added here is what a layer
