@@ -126,7 +126,8 @@ void main() {
       jobLabel: 'Render a Rive file to a WebM clip',
       jobInputLabel: 'Rive file',
       jobInputExtensions: const <String>['riv'],
-      summary: 'Draw a Rive artboard or state machine with the official runtime.',
+      summary:
+          'Draw a Rive artboard or state machine with the official runtime.',
     );
     final started = <String>[];
     final asked = <String>[];
@@ -167,13 +168,12 @@ void main() {
     expect(
       asked,
       <String>['riv'],
-      reason: 'the dialog offers the file the CATALOG states, not a general one',
+      reason:
+          'the dialog offers the file the CATALOG states, not a general one',
     );
-    expect(
-      started,
-      <String>['rive:/tmp/logo.riv'],
-      reason: 'the file the person picked is the file the job is given',
-    );
+    expect(started, <String>[
+      'rive:/tmp/logo.riv',
+    ], reason: 'the file the person picked is the file the job is given');
   });
 
   testWidgets('a cancelled file dialog starts nothing and says nothing', (
@@ -208,7 +208,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('companion-tool-rive')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('companion-tool-rive-job-start')));
+    await tester.tap(
+      find.byKey(const ValueKey('companion-tool-rive-job-start')),
+    );
     await tester.pumpAndSettle();
     expect(started, 0, reason: 'backing out of the dialog is not a start');
   });
