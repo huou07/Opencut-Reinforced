@@ -354,6 +354,8 @@ pub struct RenderDevice {
     /// Film grain: one integer hash per cell, one fused multiply-add per channel.
     grain_bind_group_layout: wgpu::BindGroupLayout,
     grain_pipeline: wgpu::RenderPipeline,
+    /// The VHS look: one texture, one flag word, every address an integer.
+    vhs_pipeline: wgpu::RenderPipeline,
     /// The unsharp mask: the picture and its blur, with the gain in a uniform.
     sharpen_pipeline: wgpu::RenderPipeline,
     /// The host's closing `un_premultiply_banded`, which sharpen ends with.
@@ -1325,6 +1327,78 @@ fn fs_unpremultiply(@builtin(position) position: vec4<f32>) -> @location(0) vec4
 }
 "#;
 
+/// The VHS look: a horizontal chroma displacement, then per-row darkening.
+///
+/// Every address in this effect is an integer — `min(column + chroma, width - 1)` for the
+/// red channel and `column.saturating_sub(chroma)` for blue — so the device reads the same
+/// texels the host reads, with no sampling or filtering involved. Green and alpha are
+/// never displaced; only red and blue are.
+///
+/// The darkening alternates by ROW PARITY, so the coefficients are computed in Rust and
+/// passed in: `y` is the factor for a bright row and `z` for a dark one, both exactly the
+/// values the host multiplies by. The shader only chooses between them and rounds, which
+/// keeps the one rounding on both sides the same operation.
+///
+/// `x` is the displacement in pixels.
+const VHS_SHADER: &str = r#"
+struct FullOutput {
+    @builtin(position) position: vec4<f32>,
+}
+
+struct Vhs {
+    /// `x` is the chroma shift in pixels, `y` the bright-row factor, `z` the dark-row
+    /// factor.
+    header: vec4<f32>,
+}
+
+@group(0) @binding(0) var picture: texture_2d<f32>;
+@group(0) @binding(1) var<uniform> vhs: Vhs;
+
+fn decode(value: vec4<f32>) -> vec4<u32> {
+    return vec4<u32>(
+        u32(floor(value.r * 255.0 + 0.5)),
+        u32(floor(value.g * 255.0 + 0.5)),
+        u32(floor(value.b * 255.0 + 0.5)),
+        u32(floor(value.a * 255.0 + 0.5)),
+    );
+}
+
+fn clamp_round(value: f32) -> u32 {
+    return u32(clamp(floor(value + 0.5), 0.0, 255.0));
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32) -> FullOutput {
+    var corners = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -3.0),
+        vec2<f32>(-1.0, 1.0),
+        vec2<f32>(3.0, 1.0),
+    );
+    var out: FullOutput;
+    out.position = vec4<f32>(corners[index], 0.0, 1.0);
+    return out;
+}
+
+@fragment
+fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let at = vec2<i32>(i32(position.x), i32(position.y));
+    let limit = i32(textureDimensions(picture).x) - 1;
+    let shift = i32(vhs.header.x + 0.5);
+    let red_at = vec2<i32>(min(at.x + shift, limit), at.y);
+    let blue_at = vec2<i32>(max(at.x - shift, 0), at.y);
+    let centre = decode(textureLoad(picture, at, 0));
+    // A field is two lines interleaved, so the darker line is every second one.
+    let dark = (u32(at.y) & 1u) != 0u;
+    let factor = select(vhs.header.y, vhs.header.z, dark);
+    return vec4<f32>(
+        f32(clamp_round(f32(decode(textureLoad(picture, red_at, 0)).r) * factor)),
+        f32(clamp_round(f32(centre.g) * factor)),
+        f32(clamp_round(f32(decode(textureLoad(picture, blue_at, 0)).b) * factor)),
+        f32(centre.a),
+    ) / 255.0;
+}
+"#;
+
 const GRADE_SHADER: &str = r#"
 struct FullOutput {
     @builtin(position) position: vec4<f32>,
@@ -1708,6 +1782,8 @@ enum NeighbourhoodStage {
     /// The unsharp mask: a blur of the premultiplied picture, the mask, and the host's
     /// closing un-premultiply.
     Sharpen { radius: u32, amount: f32 },
+    /// The VHS look: integer chroma displacement plus per-row darkening, ONE pass.
+    Vhs { chroma: usize, scanlines: u16 },
 }
 
 impl NeighbourhoodStage {
@@ -1720,6 +1796,7 @@ impl NeighbourhoodStage {
             Self::Nothing => 0,
             Self::Grain { .. } => 1,
             Self::Sharpen { .. } => 4,
+            Self::Vhs { .. } => 1,
         }
     }
 }
@@ -2784,6 +2861,37 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                 cache: None,
             });
 
+        let vhs_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("or_render.vhs"),
+            source: wgpu::ShaderSource::Wgsl(VHS_SHADER.into()),
+        });
+        let vhs_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("or_render.vhs_pipeline_layout"),
+            bind_group_layouts: &[&grain_bind_group_layout],
+            push_constant_ranges: &[],
+        });
+        let vhs_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("or_render.vhs_pipeline"),
+            layout: Some(&vhs_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &vhs_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &vhs_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &glow_targets,
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
         crate::trace::record_at("rd_nv12_layer", trace_init.take());
         Ok(Self {
             _instance: instance,
@@ -2813,6 +2921,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             glow_combine_pipeline,
             grain_bind_group_layout,
             grain_pipeline,
+            vhs_pipeline,
             sharpen_pipeline,
             unpremultiply_pipeline,
             premultiply_pipeline,
@@ -3646,6 +3755,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     | EffectReference::Glow { .. }
                     | EffectReference::Grain { .. }
                     | EffectReference::Sharpen { .. }
+                    | EffectReference::Vhs { .. }
             )
         };
         let stage_at = live.iter().position(is_stage)?;
@@ -3697,6 +3807,27 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
                     NeighbourhoodStage::Glow {
                         radius,
                         amount: f32::from(amount_basis_points) / 10_000.0,
+                    }
+                }
+            }
+            EffectReference::Vhs {
+                chroma_shift_milli,
+                scanline_basis_points,
+            } => {
+                // The plan is an `Option`, not a `Result`: a shift that cannot be a
+                // pixel offset leaves the boundary to the host, which reports the refusal
+                // properly. A `?` here does not compile for exactly that reason.
+                let Ok(chroma) =
+                    usize::try_from(scale.scale_milli(chroma_shift_milli).div_ceil(1_000))
+                else {
+                    return None;
+                };
+                if chroma == 0 && scanline_basis_points == 0 {
+                    NeighbourhoodStage::Nothing
+                } else {
+                    NeighbourhoodStage::Vhs {
+                        chroma,
+                        scanlines: scanline_basis_points,
                     }
                 }
             }
@@ -4633,6 +4764,19 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         // input to survive; only the plain blur can let the picture be overwritten.
         match plan.stage {
             NeighbourhoodStage::Nothing => {}
+            NeighbourhoodStage::Vhs { chroma, scanlines } => {
+                // One pass, and it reads the picture while writing elsewhere.
+                let output = self.checkout_target(size)?;
+                let mut encoder =
+                    self.device
+                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("or_render.boundary_vhs_encoder"),
+                        });
+                self.vhs_texture(&mut encoder, size, current, &output.view, chroma, scanlines);
+                self.queue.submit(Some(encoder.finish()));
+                owned.push(output);
+                current = &owned.last().expect("just pushed").view;
+            }
             NeighbourhoodStage::Sharpen { radius, amount } => {
                 // Four device passes, in the host's order: premultiply, two blur legs,
                 // mask, un-premultiply. A first draft read the picture back to reuse
@@ -4963,6 +5107,73 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
             SharpenStep::Premultiply => &self.premultiply_pipeline,
             SharpenStep::Unpremultiply => &self.unpremultiply_pipeline,
         });
+        pass.set_bind_group(0, &bind_group, &[]);
+        pass.set_viewport(
+            0.0,
+            0.0,
+            size.width() as f32,
+            size.height() as f32,
+            0.0,
+            1.0,
+        );
+        pass.draw(0..3, 0..1);
+    }
+
+    /// Draws the VHS look from one texture into another.
+    #[allow(clippy::too_many_arguments)]
+    fn vhs_texture(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        size: RenderSize,
+        source: &wgpu::TextureView,
+        destination: &wgpu::TextureView,
+        chroma: usize,
+        scanline_basis_points: u16,
+    ) {
+        // The host derives the darkening exactly this way, and the shader receives both
+        // row factors so it never evaluates a `*` a driver could reassociate.
+        let darkening = f32::from(scanline_basis_points) / 10_000.0 * 0.6;
+        let mut bytes = Vec::with_capacity(16);
+        for value in [chroma as f32, 1.0_f32, 1.0_f32 - darkening, 0.0_f32] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        let buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("or_render.vhs_header"),
+                contents: &bytes,
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("or_render.vhs"),
+            layout: &self.grain_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(source),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: buffer.as_entire_binding(),
+                },
+            ],
+        });
+        let attachments = [Some(wgpu::RenderPassColorAttachment {
+            view: destination,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                store: wgpu::StoreOp::Store,
+            },
+        })];
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("or_render.vhs_pass"),
+            color_attachments: &attachments,
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_pipeline(&self.vhs_pipeline);
         pass.set_bind_group(0, &bind_group, &[]);
         pass.set_viewport(
             0.0,
@@ -5767,6 +5978,61 @@ impl RenderDevice {
         for target in [output, masked, vertical, horizontal, premultiplied] {
             self.return_target(target);
         }
+        self.return_source(source);
+        picture
+    }
+
+    /// Draws the VHS look on the device and reads it back.
+    pub fn render_vhs_rgba(
+        &self,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+        chroma_shift_milli: u32,
+        scanline_basis_points: u16,
+    ) -> Result<Vec<u8>, RenderError> {
+        let chroma = usize::try_from(
+            RenderScale::UNITY
+                .scale_milli(chroma_shift_milli)
+                .div_ceil(1_000),
+        )
+        .map_err(|_| RenderError::InvalidVideoSettings)?;
+        if chroma == 0 && scanline_basis_points == 0 {
+            return Ok(pixels.to_vec());
+        }
+        let size = RenderSize::new(width, height).map_err(|_| RenderError::InvalidSourceFrame)?;
+        let source = self.checkout_source(width, height, wgpu::TextureFormat::Rgba8Unorm, None);
+        self.queue.write_texture(
+            source.texture.as_image_copy(),
+            pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        let target = self.checkout_target(size)?;
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("or_render.vhs_readback_encoder"),
+            });
+        self.vhs_texture(
+            &mut encoder,
+            size,
+            &source.view,
+            &target.view,
+            chroma,
+            scanline_basis_points,
+        );
+        self.queue.submit(Some(encoder.finish()));
+        let picture = self.readback_texture(&target.texture, size);
+        self.return_target(target);
         self.return_source(source);
         picture
     }

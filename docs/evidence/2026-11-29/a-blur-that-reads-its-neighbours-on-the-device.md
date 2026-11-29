@@ -278,6 +278,7 @@ worst 127.
 | glow | 4 | 31.28 ms | 58.03 ms | 1.86× | the contrast `fma` (208 bytes, and a real shipped defect) |
 | grain | 1 | 18.35 ms | 56.89 ms | 3.10× | one hash constant changed (17 538 bytes) |
 | sharpen | 4 | 28.34 ms | 83.60 ms | 2.95× | the mask's addend changed (13 324 bytes) |
+| VHS | 1 | 16.49 ms | 41.38 ms | 2.51× | row parity inverted (10 093 bytes) |
 
 Every one asserts a device-pass count beside the bytes, because a lane that only compares
 pictures passes while every frame takes the host route.
@@ -315,3 +316,24 @@ What that leaves, honestly: the compositor lane proves the PLAN draws sharpen on
 and produces the same composite; the identity lanes prove the arithmetic matches the host
 including its premultiply pair. Neither alone would be enough, and the split is stated
 rather than papered over.
+
+## The seventh slice: VHS, where the fixture had to be aimed
+
+VHS is the first effect of the family that is not a blur at all: a horizontal chroma
+displacement, clamped at the edges, plus per-row darkening that alternates by row parity.
+Every address is an integer, so identity is exact and there is no rounding to argue about
+— 16.49 ms device against 41.38 ms host, 2.51×.
+
+Two fixture mistakes, both caught by the lanes rather than by reading:
+
+- The first "wide shift" lane asked for `chroma_shift_milli: 120_000`, and the CPU refused
+  it with `InvalidVideoSettings` before either path drew anything. The schema bounds the
+  field at 100 000, so the widest LEGAL shift is what the lane may ask for. A lane whose
+  fixture the product would refuse proves nothing about the product.
+- The picture needed structure in rows AND columns. A fixture with flat rows cannot see a
+  parity inversion, and one with flat columns cannot see a displacement in the wrong
+  direction — the two mutants this slice has.
+
+The shader receives both row factors from the host rather than deriving one, for the same
+reason the contrast curve receives its gain: a second derivation of the same number is a
+second place for it to drift.
