@@ -65,6 +65,10 @@ companion folder:
   from its own folder so a relative stylesheet or image resolves the way it does when a
   person opens the file.
 - One frame is accepted, which is a still card and not an error.
+- A page that is NOT there exits **2** with `the page is not there: /tmp/…/nope.html` — the
+  path the caller gave, not the `ERR_FILE_NOT_FOUND` URL the browser would have named. That
+  check was added after the CLI's end-to-end run reported the browser's version of the
+  sentence, which names a URL nobody typed.
 - A page whose script throws exits **1** with `the page reported 1 script error(s); the
   frames are kept` — kept because a person can look at what did render, and non-zero because
   a page that fails to parse still loads and would otherwise be a silent success.

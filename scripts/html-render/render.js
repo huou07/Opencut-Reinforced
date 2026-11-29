@@ -97,6 +97,14 @@ window.__orReady = true;
     height: Number(height),
     deviceScaleFactor: 1,
   });
+  // A page that is not there is reported before the browser is asked: the renderer's own
+  // `ERR_FILE_NOT_FOUND` names a URL rather than a path, and the answer a person needs is
+  // which FILE was looked for. This also means the check runs on the host that owns the
+  // file rather than in the sandbox the page is loaded through.
+  if (!fs.existsSync(pagePath)) {
+    console.error(`the page is not there: ${pagePath}`);
+    process.exit(2);
+  }
   await tab.goto(pageUrl, { waitUntil: 'load' });
   // Injected AFTER load so the page's own `window.frame` exists by the time the
   // driver closes over it.
