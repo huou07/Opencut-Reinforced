@@ -10736,18 +10736,6 @@ fn box_blur_axis(
     }
 }
 
-/// Horizontal pass: one row at a time, both reads and writes sequential.
-///
-/// A line is walked in three stretches, because the running window is not the
-/// same shape along it: it grows while clipping at the left edge, is exactly
-/// `2 * radius + 1` wide in the middle, then shrinks while clipping at the right
-/// edge. The middle stretch therefore needs no edge branch and no variable
-/// divisor. Measured on the local M5 at 1080p radius 8: the pair of passes went
-/// 11.49 ms → 8.20 ms with byte-identical output.
-///
-/// Lines too short for a genuine middle (`width < 2 * radius + 2`) take the
-/// plain sliding loop, which is the same arithmetic without the split — that
-/// keeps a small title glyph correct instead of special-casing its edges.
 /// How many bands a blur pass splits into.
 ///
 /// A blur is the largest single cost in a realistic stack (`docs/evidence/
@@ -10779,13 +10767,6 @@ fn blur_band_count(width: usize, height: usize, horizontal: bool) -> usize {
     cores.clamp(1, MAX_BLUR_WORKERS).min(lines).max(1)
 }
 
-/// An `ExactDivision` for every window width a pass can produce, indexed by the
-/// width.
-///
-/// A blur's window width runs from `1` to `2 * radius + 1`, and a vertical pass
-/// carries a DIFFERENT width per column, so the divisor cannot be hoisted. The
-/// table costs about two hundred small divisions once per pass and saves eight
-/// million of them.
 /// The same table for the one caller whose divisor is an ALPHA: `ExactDivision`
 /// for every 8-bit alpha, built at compile time so an un-premultiply does not pay
 /// for 255 divisions on a frame.
@@ -10802,6 +10783,13 @@ const fn exact_divisions_table() -> [ExactDivision; 256] {
     table
 }
 
+/// An `ExactDivision` for every window width a pass can produce, indexed by the
+/// width.
+///
+/// A blur's window width runs from `1` to `2 * radius + 1`, and a vertical pass
+/// carries a DIFFERENT width per column, so the divisor cannot be hoisted. The
+/// table costs about two hundred small divisions once per pass and saves eight
+/// million of them.
 fn exact_divisions(maximum_count: u32) -> Vec<ExactDivision> {
     let maximum = usize::try_from(maximum_count.max(1)).unwrap_or(usize::MAX);
     (0..=maximum)
@@ -10828,6 +10816,18 @@ fn band_widths(length: usize, bands: usize) -> Vec<(usize, usize)> {
     spans
 }
 
+/// Horizontal pass: one row at a time, both reads and writes sequential.
+///
+/// A line is walked in three stretches, because the running window is not the
+/// same shape along it: it grows while clipping at the left edge, is exactly
+/// `2 * radius + 1` wide in the middle, then shrinks while clipping at the right
+/// edge. The middle stretch therefore needs no edge branch and no variable
+/// divisor. Measured on the local M5 at 1080p radius 8: the pair of passes went
+/// 11.49 ms → 8.20 ms with byte-identical output.
+///
+/// Lines too short for a genuine middle (`width < 2 * radius + 2`) take the
+/// plain sliding loop, which is the same arithmetic without the split — that
+/// keeps a small title glyph correct instead of special-casing its edges.
 fn box_blur_rows(
     source: &[u8],
     destination: &mut [u8],
