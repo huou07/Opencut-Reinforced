@@ -4680,6 +4680,8 @@ mod desktop {
         // shutter multiplies ITS renders, and the outer shutter multiplies the whole thing
         // again because each outer sample draws the inner programme once per inner sample.
         // `1 +` is the frame the programme draws for one sample of itself.
+        // The programme's own frame, before any of its samples are counted: one sample of an
+        // un-nested programme is one render, and the outer multiplies everything inside it.
         let samples = u64::from(program.shutter.sample_count());
         let drawn: u64 = program
             .video_clips
