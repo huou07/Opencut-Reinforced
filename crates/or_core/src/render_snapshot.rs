@@ -203,13 +203,26 @@ impl RenderSnapshot {
         // holding byte-identical timelines are still two different pictures when they are
         // drawn at different places on the root.
         for sequence in document.sequences() {
+            // The sequence's own CANVAS is part of what it draws: its clips are scaled into
+            // it, so resizing a sequence changes every pixel of the compound clip while every
+            // inner clip's settings and content stay identical. It rides on the first inner
+            // clip's digest rather than in a field of its own, because a sequence with no
+            // clips draws nothing and needs no entry — and adding a field to `ClipSnapshot`
+            // would change the sidecar's shape for a fact that is not about a clip.
+            let canvas = sequence.timeline().sequence_canvas();
+            let mut first = true;
             for (track_index, track) in sequence.timeline().tracks().iter().enumerate() {
                 for (clip_index, clip) in track.clips().iter().enumerate() {
+                    let mut digest = clip_settings_digest(clip, defaults);
+                    if first {
+                        digest.push_str(&sequence_canvas_digest(canvas));
+                        first = false;
+                    }
                     clips.push(ClipSnapshot {
                         track: track_index,
                         clip: clip_index,
                         clip_id: format!("{}/{}", sequence.id(), clip.id()),
-                        digest: clip_settings_digest(clip, defaults),
+                        digest,
                     });
                 }
             }
@@ -326,6 +339,21 @@ pub fn clip_settings_digest(clip: &TimelineClip, defaults: &RenderDefaults) -> S
 /// two different pairs hash the same.
 const fn client_content_separator() -> &'static [u8] {
     b"\x00content\x00"
+}
+
+/// A short digest of a held sequence's canvas, appended to its first inner clip.
+///
+/// Empty for a sequence that states no canvas, so a project written before this existed
+/// keeps its digest and its records keep matching.
+fn sequence_canvas_digest(canvas: Option<crate::SequenceCanvas>) -> String {
+    let Some(canvas) = canvas else {
+        return String::new();
+    };
+    let mut hasher = Sha256::new();
+    hasher.update(b"opencut-reinforced-held-sequence-canvas");
+    hasher.update(canvas.width().to_le_bytes());
+    hasher.update(canvas.height().to_le_bytes());
+    hex(&hasher.finalize())
 }
 
 /// A digest over the whole clip list and the sequence it was exposed with.
@@ -548,6 +576,19 @@ mod tests {
         TimelineTrack::from_parts_for_codec(fixed_track_id(), TrackKind::Video, vec![clip])
     }
 
+    /// A held sequence with a STATED canvas and one text clip.
+    fn held_sequence_on(
+        sequence_id: crate::SequenceId,
+        text: &str,
+        width: u32,
+        height: u32,
+    ) -> crate::HeldSequence {
+        let base = held_sequence(sequence_id, text);
+        let mut timeline = base.timeline().clone();
+        timeline.set_sequence_canvas_for_command(crate::SequenceCanvas::new(width, height));
+        crate::HeldSequence::new(sequence_id, base.name().to_owned(), timeline)
+    }
+
     /// A held sequence whose single text clip says `text`.
     fn held_sequence(sequence_id: crate::SequenceId, text: &str) -> crate::HeldSequence {
         let clip = TimelineClip::from_content_for_command(
@@ -570,6 +611,37 @@ mod tests {
             "Inner".to_owned(),
             crate::ProjectTimeline::from_parts_for_codec(vec![track], Vec::new()),
         )
+    }
+
+    /// Changing a held sequence's CANVAS moves the snapshot.
+    ///
+    /// A sequence's canvas is what its inner clips are scaled into, so it decides every
+    /// pixel of the compound clip that draws it. The clip walk hashes the inner clips' own
+    /// settings and content and says nothing about the canvas, so a sequence resized from
+    /// 320×180 to 1920×1080 — the same clips, drawn at a different scale — kept the digest
+    /// and a delivery could be published again with the old framing.
+    #[test]
+    fn resizing_a_held_sequence_moves_the_snapshot() {
+        let sequence_id = crate::SequenceId::generate();
+        let mut document = document_with_held_sequence(sequence_id, "Chapter one");
+        let before = RenderSnapshot::of(&document);
+        // The same clips, in a sequence twice the size. Nothing inside the sequence's
+        // timeline changes: only the canvas it is composed at.
+        document.set_sequences_for_command(
+            vec![held_sequence_on(sequence_id, "Chapter one", 640, 360)],
+            document.revision(),
+        );
+        let after = RenderSnapshot::of(&document);
+        assert_eq!(before.project, after.project);
+        assert_eq!(
+            before.clips.first().map(|clip| clip.digest.clone()),
+            after.clips.first().map(|clip| clip.digest.clone()),
+            "the root compound clip did not change"
+        );
+        assert_ne!(
+            before.digest, after.digest,
+            "a sequence's canvas decides how its clips are scaled into the frame"
+        );
     }
 
     fn document_with_text(text: &str) -> crate::ProjectDocument {

@@ -23,6 +23,7 @@ is drawn: which media, which words, which sequence. So:
 | rewrite a title | identical | **different** | unchanged |
 | point a compound clip at another sequence | identical | **different** | unchanged |
 | edit a clip inside a held sequence | root identical | **root identical** | unchanged |
+| resize a held sequence | root identical | root identical | unchanged |
 
 Three edits, two of which change every pixel, and not one of them reached the digest. The
 third is worse than it looks: a sequence's clips were not walked at all, so a nested project's
@@ -62,7 +63,11 @@ after.project)` so the comparison could only be about the edit.
 2. `RenderSnapshot::of_with` walks every held sequence, not only the root, with the clip id
    namespaced by the holding sequence so a sequence's clipping cannot collide with a root
    one's.
-3. `SnapshotDifference.kind` changed from `"settings"` to `"changed"`. The old label named one
+3. A held sequence's **canvas** is folded into its first inner clip's digest. Its clips are
+   scaled into that canvas, so resizing a sequence changes every pixel of the compound clip
+   while every inner clip's own digest stays identical — a fourth edit hiding behind the same
+   defect, found by asking what else a sequence decides about the picture.
+4. `SnapshotDifference.kind` changed from `"settings"` to `"changed"`. The old label named one
    of two causes and the sentence a person read claimed the settings had moved when the words
    had. `DeliveryDifference.sentence` in the app follows, and the three places that asserted
    the old word were updated — two CLI fixtures and one widget fixture.
@@ -74,6 +79,7 @@ after.project)` so the comparison could only be about the edit.
 | rewriting a clip's words moves its own digest | `rewriting_a_clip_s_words_moves_the_snapshot` |
 | pointing a compound clip elsewhere moves it | `pointing_a_compound_clip_at_another_sequence_moves_the_snapshot` |
 | editing a held sequence moves the whole digest while the root clip does not | `editing_a_held_sequence_moves_the_snapshot` |
+| resizing a held sequence moves the digest while its clips do not | `resizing_a_held_sequence_moves_the_snapshot` |
 | such an edit makes a DELIVERY stale | `an_edit_inside_a_sequence_makes_a_delivery_stale` |
 
 Each reads ONE document before and after an edit, asserts the project id is unchanged, and
