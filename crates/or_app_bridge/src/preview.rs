@@ -17096,6 +17096,179 @@ mod desktop {
         /// programme out, and draw a frame. The frame must carry ink, and the ink must be
         /// the SAME BYTES as the sequence drawn on its own.
         #[test]
+        /// Edit inside the shot, come back to the root, and the root's picture is new.
+        ///
+        /// The lane above proves an edit inside a sequence reaches the frame. This one proves
+        /// the half a person actually checks: they open a shot, change the words, close it,
+        /// and the ROOT timeline now draws something else. Without it, an edit could land in
+        /// the sequence and the programme could keep a cached nested programme — the frame
+        /// lane would still pass, because it would be measuring the state before the edit.
+        ///
+        /// The two renders come from the SAME project session, one before the edit and one
+        /// after, so nothing but the edit can account for the difference.
+        #[test]
+        fn an_edit_inside_a_sequence_changes_what_the_root_draws_after_returning() {
+            use or_core::{RationalTime, SequenceId, TrackKind};
+
+            let mut session =
+                or_core::ProjectSession::open(or_core::ProjectDocument::new("return from a shot"));
+            let project_id = session.project_id();
+            let instance = session.project_instance_id();
+            let root_track = or_core::TrackId::generate();
+            let inner_track = or_core::TrackId::generate();
+            let sequence_id = SequenceId::generate();
+
+            session
+                .execute_command(or_core::CommandEnvelope::add_timeline_track(
+                    project_id,
+                    instance,
+                    session.project_revision(),
+                    root_track,
+                    TrackKind::Video,
+                ))
+                .expect("a root video track");
+            session
+                .execute_command(or_core::CommandEnvelope::create_timeline_sequence(
+                    project_id,
+                    instance,
+                    session.project_revision(),
+                    sequence_id,
+                    "Inner".to_owned(),
+                    or_core::RationalRate::new(30, 1).expect("a rate"),
+                    or_core::SequenceCanvas::new(WIDTH, HEIGHT).expect("a canvas"),
+                ))
+                .expect("a sequence");
+
+            let scoped = |session: &or_core::ProjectSession, inner: serde_json::Value| {
+                or_core::CommandEnvelope {
+                    command_id: "timeline.sequences.command".to_owned(),
+                    schema_version: or_core::CommandEnvelope::remove_timeline_sequence(
+                        project_id,
+                        instance,
+                        session.project_revision(),
+                        sequence_id,
+                    )
+                    .schema_version,
+                    project_id,
+                    project_instance_id: instance,
+                    expected_project_revision: session.project_revision(),
+                    arguments: serde_json::json!({
+                        "sequence_id": sequence_id,
+                        "command": inner,
+                    }),
+                }
+            };
+            session
+                .execute_command(scoped(
+                    &session,
+                    serde_json::json!({
+                        "command_id": "timeline.track.add",
+                        "arguments": { "track_id": inner_track, "kind": "text" },
+                    }),
+                ))
+                .expect("a text track inside the sequence");
+
+            // The title's id is kept so the SAME clip can be retyped: an edit that deleted
+            // and inserted would also change the picture, and this lane is about an edit.
+            let inner_clip = or_core::ClipId::generate();
+            let inner_content = |text: &str| {
+                serde_json::json!({
+                    "clip_id": inner_clip,
+                    "track_id": inner_track,
+                    "timeline_start": { "numerator": 0, "denominator": 1 },
+                    "timeline_duration": { "numerator": 1, "denominator": 1 },
+                    "content": {
+                        "type": "text",
+                        "text": text,
+                        "formatting": or_core::TextFormatting::DEFAULT,
+                    },
+                    "settings": serde_json::to_value(or_core::ClipSettings::Visual(
+                        or_core::VisualSettings::default()
+                    ))
+                    .expect("the settings encode"),
+                })
+            };
+            session
+                .execute_command(scoped(
+                    &session,
+                    serde_json::json!({
+                        "command_id": "timeline.clip.insert_content",
+                        "arguments": inner_content("I"),
+                    }),
+                ))
+                .expect("a title inside the sequence");
+            session
+                .execute_command(or_core::CommandEnvelope::insert_timeline_clip_content(
+                    project_id,
+                    instance,
+                    session.project_revision(),
+                    or_core::ClipId::generate(),
+                    root_track,
+                    RationalTime::ZERO,
+                    RationalTime::new(1, 1).expect("a second"),
+                    or_core::ClipContent::Compound { sequence_id },
+                    or_core::ClipSettings::Visual(or_core::VisualSettings::default()),
+                ))
+                .expect("a compound clip on the root");
+
+            let time = RationalTime::new(1, 2).expect("half a second");
+            let before = {
+                let program =
+                    load_program_from_session(&session, None).expect("the programme loads");
+                render(&program, time).pixels
+            };
+
+            // Back inside the shot, retype the words, and return: the scoped verb is the
+            // door the window's own control walks.
+            // `timeline.clip.update` takes the clip's DURATION and content, not its track or
+            // start — a different shape from `insert_content`, which is why the arguments are
+            // spelled here rather than reusing `inner_content`.
+            session
+                .execute_command(scoped(
+                    &session,
+                    serde_json::json!({
+                        "command_id": "timeline.clip.update",
+                        "arguments": {
+                            "clip_id": inner_clip,
+                            "timeline_duration": { "numerator": 1, "denominator": 1 },
+                            "content": {
+                                "type": "text",
+                                "text": "WWWW",
+                                "formatting": or_core::TextFormatting::DEFAULT,
+                            },
+                            "settings": serde_json::to_value(or_core::ClipSettings::Visual(
+                                or_core::VisualSettings::default()
+                            ))
+                            .expect("the settings encode"),
+                        },
+                    }),
+                ))
+                .expect("the title was retyped inside the sequence");
+
+            let after = {
+                let program =
+                    load_program_from_session(&session, None).expect("the programme reloads");
+                assert_eq!(
+                    program.video_clips.len(),
+                    1,
+                    "returning to the root still lays out one compound clip"
+                );
+                render(&program, time).pixels
+            };
+
+            assert_eq!(before.len(), after.len(), "the frame size did not change");
+            let differing = before
+                .iter()
+                .zip(after.iter())
+                .filter(|(left, right)| left != right)
+                .count();
+            assert!(
+                differing > 0,
+                "a title retyped inside a shot must change what the root draws; the two \
+                 renders of the same session are identical"
+            );
+        }
+
         fn a_title_written_inside_a_sequence_is_what_the_compound_clip_draws() {
             use or_core::{RationalTime, SequenceId, TrackKind};
 
