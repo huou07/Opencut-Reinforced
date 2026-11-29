@@ -33,6 +33,26 @@ nobody writes well.
 All three verbs now run inside a sequence, and the nested programme is built from the view
 instead of from defaults.
 
+## And then the shutter was still not applied
+
+Carrying `view.shutter` into the nested programme and letting a sequence SET it were both real
+fixes, and both were incomplete. The compound clip rendered its sequence through
+`render_with_background`, and that function — 766 lines — contains **zero** references to
+`shutter`. Only `render_integrated` integrates a window, and the nested path never called it.
+
+So the value travelled: file → query answer → nested programme → nothing. The lane that proved
+the fix asserted `nested.shutter == open`, which is true and changes no pixel.
+
+Caught by asking the next question instead of stopping at the green: *who reads this field?* The
+answer took one brace-counting pass over the function body. The nested render now calls
+`render_integrated`, and the new lane asserts PIXELS — a moving title drawn at a closed shutter
+and at 5 000 bp must differ, **proven red** by forcing `render_integrated` onto the closed path:
+`drew 0 differing pixels, which is what dropping the window looks like`.
+
+Nested integration composes with outer integration in the right direction: the outer window is
+the picture's exposure, the inner window is what each of those instants contains. The cost is the
+product of the two sample counts, which is why both are bounded.
+
 ## Why one answer for both would have been wrong
 
 "Sequences may have either" would have left a master silently ignored. "Sequences may have

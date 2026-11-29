@@ -2149,7 +2149,20 @@ mod desktop {
                 // would draw on its own.
                 if let Some(nested) = clip.nested.as_deref() {
                     let nested_time = offset;
-                    let presentation = self.render_with_background(
+                    // `render_integrated`, not `render_with_background`: a nested programme is
+                    // a programme, and `render_integrated` is the ONE place a shutter is
+                    // honoured. Calling the shutter-free inner function meant a sequence's own
+                    // window was read by nobody — the value travelled all the way here and was
+                    // then dropped, so a shot authored at 180 degrees was drawn without motion
+                    // blur however carefully the value was carried.
+                    //
+                    // The outer programme ALSO integrates, so a nested clip inside an open
+                    // outer shutter is rendered once per outer sample at this clip's own
+                    // sub-frame offsets: nested integration composes with outer integration in
+                    // the right direction (the outer window is the picture's exposure; the inner
+                    // window is what each of those instants contains), and the cost is the
+                    // product of the two sample counts, which is why both are bounded.
+                    let presentation = self.render_integrated(
                         nested,
                         nested_time,
                         Some(nested_canvas_size(nested, fixed_size)),
@@ -9470,17 +9483,17 @@ mod desktop {
         #[test]
         fn a_keyframed_clip_draws_a_different_transform_at_each_keyframe() {
             let animation = ClipAnimation {
-                x_milli_canvas: KeyframeTrack {
+                x_milli_canvas: or_core::KeyframeTrack {
                     keyframes: vec![
-                        Keyframe {
+                        or_core::Keyframe {
                             at: RationalTime::ZERO,
                             value: 0,
-                            easing: KeyframeEasing::Linear,
+                            easing: or_core::KeyframeEasing::Linear,
                         },
-                        Keyframe {
+                        or_core::Keyframe {
                             at: RationalTime::new(2, 1).unwrap(),
                             value: 500,
-                            easing: KeyframeEasing::Linear,
+                            easing: or_core::KeyframeEasing::Linear,
                         },
                     ],
                 },
@@ -16140,6 +16153,82 @@ mod desktop {
 
         const WIDTH: u32 = 320;
         const HEIGHT: u32 = 180;
+
+        /// An open shutter over a moving title draws a different picture.
+        ///
+        /// This is the pixel half of a value the renderer must APPLY. `render_integrated` is the
+        /// only place a shutter is honoured; the compound clip used to call
+        /// `render_with_background`, which does not read `program.shutter` at all, so a
+        /// sequence's window reached the nested programme and was then dropped.
+        ///
+        /// The fixture is built with a factory rather than cloned, because `PreviewProgram` owns
+        /// its clips and is not `Clone`; the animation is a value, so the two builds differ only
+        /// in the shutter.
+        #[test]
+        fn an_open_shutter_over_a_moving_title_draws_a_different_picture() {
+            let key = ProgramKey {
+                project_id: or_core::ProjectId::generate(),
+                project_instance_id: ProjectInstanceId::generate(),
+                revision: or_core::ProjectRevision::INITIAL,
+            };
+            let duration = RationalTime::new(4, 1).expect("4 s");
+            let animated = || {
+                let mut clip = moving_text(duration);
+                // A title that MOVES, so integration over a window and an instant cannot agree.
+                clip.animation = or_core::ClipAnimation {
+                    x_milli_canvas: or_core::KeyframeTrack {
+                        keyframes: vec![
+                            or_core::Keyframe {
+                                at: RationalTime::ZERO,
+                                value: -200,
+                                easing: or_core::KeyframeEasing::Linear,
+                            },
+                            or_core::Keyframe {
+                                at: duration,
+                                value: 200,
+                                easing: or_core::KeyframeEasing::Linear,
+                            },
+                        ],
+                    },
+                    ..or_core::ClipAnimation::default()
+                };
+                clip
+            };
+            let at = RationalTime::new(2, 1).expect("2 s");
+            let cancellation = CancellationToken::new();
+            let draw = |shutter: or_core::ShutterInterval| {
+                let program = PreviewProgram {
+                    shutter,
+                    text_clips: vec![animated()],
+                    ..inner_program(key, duration)
+                };
+                resources()
+                    .render_integrated(
+                        &program,
+                        at,
+                        Some((WIDTH, HEIGHT)),
+                        None,
+                        true,
+                        RenderOutput::Packed,
+                        or_render::SyntheticColor::TRANSPARENT,
+                        &cancellation,
+                    )
+                    .expect("the sequence renders")
+                    .pixels
+            };
+            let instant = draw(or_core::ShutterInterval::CLOSED);
+            let open = draw(or_core::ShutterInterval::new(5_000).expect("a 180-degree shutter"));
+            let differing = instant
+                .iter()
+                .zip(open.iter())
+                .filter(|(left, right)| left != right)
+                .count();
+            assert!(
+                differing > 0,
+                "an open shutter over a moving title must draw a different picture; this drew \
+                 0 differing pixels, which is what dropping the window looks like"
+            );
+        }
 
         /// A compound clip's picture is its sequence's picture.
         ///
