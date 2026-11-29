@@ -1827,6 +1827,8 @@ class _AppShellState extends State<AppShell> {
               onInsertSequenceTitle: _insertSequenceTitle,
               onAskMoveSequenceClip: _moveSequenceClip,
               onTrimSequenceClip: _trimSequenceClip,
+              onSplitSequenceClip: _splitSequenceClip,
+              onRippleDeleteSequenceClip: _rippleDeleteSequenceClip,
               onAskTitleText: _askForTitleText,
               onUpdateTimelineTextClip: _updateTimelineTextClip,
               onUpdateTimelineClipVisualSettings:
@@ -6489,6 +6491,50 @@ class _AppShellState extends State<AppShell> {
         clipId: target.clipId,
         trackId: target.trackId,
         timelineStart: timelineStart,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Splits a clip inside a held sequence at a time.
+  Future<bool> _splitSequenceClip(
+    String sequenceId,
+    String clipId,
+    ProjectRationalTime timelineTime,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.splitSequenceClip(
+        session,
+        current,
+        sequenceId: sequenceId,
+        clipId: clipId,
+        timelineTime: timelineTime,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Removes a clip inside a held sequence and closes the gap it left.
+  Future<bool> _rippleDeleteSequenceClip(
+    String sequenceId,
+    String clipId,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.rippleDeleteSequenceClip(
+        session,
+        current,
+        sequenceId: sequenceId,
+        clipId: clipId,
       );
       return result.succeeded;
     } catch (_) {

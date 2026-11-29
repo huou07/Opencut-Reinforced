@@ -4676,6 +4676,23 @@ abstract interface class ProjectGateway {
     required String clipId,
   });
 
+  /// Splits a clip INSIDE a sequence at a time the person chose.
+  Future<ProjectActionResult> splitSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+    required ProjectRationalTime timelineTime,
+  });
+
+  /// Removes a clip INSIDE a sequence and closes the gap it left.
+  Future<ProjectActionResult> rippleDeleteSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+  });
+
   /// Runs one ordinary timeline command inside a held sequence.
   ///
   /// The command is named and its arguments are JSON, rather than one method per inner

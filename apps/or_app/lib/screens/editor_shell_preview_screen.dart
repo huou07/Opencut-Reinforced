@@ -130,6 +130,8 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onInsertSequenceTitle,
     this.onAskMoveSequenceClip,
     this.onTrimSequenceClip,
+    this.onSplitSequenceClip,
+    this.onRippleDeleteSequenceClip,
     this.onAskTitleText,
     this.onUpdateTimelineTextClip,
     this.onMoveTimelineClip,
@@ -382,6 +384,18 @@ class EditorShellPreviewScreen extends StatefulWidget {
     String edge,
   )?
   onTrimSequenceClip;
+
+  /// Splits a clip inside a held sequence at a time, answering whether it landed.
+  final Future<bool> Function(
+    String sequenceId,
+    String clipId,
+    ProjectRationalTime timelineTime,
+  )?
+  onSplitSequenceClip;
+
+  /// Removes a clip inside a held sequence and closes the gap, answering whether it landed.
+  final Future<bool> Function(String sequenceId, String clipId)?
+  onRippleDeleteSequenceClip;
 
   /// Asks for the words a title will carry, answering null when backed out.
   final Future<String?> Function()? onAskTitleText;
@@ -1759,6 +1773,51 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     return null;
   }
 
+  /// Splits a clip inside the open sequence at the playhead.
+  ///
+  /// The time is the preview's own playhead, which is why this is a handler rather than a
+  /// dialog: a split has no second question to ask, and asking for a number a person can
+  /// already see would be worse than using it.
+  Future<void> _splitClipInsideOpenSequence(ProjectTimelineClip clip) async {
+    final open = _openSequence;
+    final split = widget.onSplitSequenceClip;
+    final at = _previewState.value?.position;
+    if (open == null || split == null) return;
+    if (at == null) {
+      _showTimelineEditError(
+        'Scrub to the point where the clip should be cut, then split again.',
+      );
+      return;
+    }
+    final split_ = await split(open.sequenceId, clip.clipId, at);
+    if (!mounted) return;
+    if (!split_) {
+      _showTimelineEditError(
+        'That clip could not be split inside the sequence.',
+      );
+      return;
+    }
+    await _reloadOpenSequence();
+  }
+
+  /// Removes a clip inside the open sequence and closes the gap.
+  Future<void> _rippleDeleteClipInsideOpenSequence(
+    ProjectTimelineClip clip,
+  ) async {
+    final open = _openSequence;
+    final remove = widget.onRippleDeleteSequenceClip;
+    if (open == null || remove == null) return;
+    final removed = await remove(open.sequenceId, clip.clipId);
+    if (!mounted) return;
+    if (!removed) {
+      _showTimelineEditError(
+        'That clip could not be removed from the sequence.',
+      );
+      return;
+    }
+    await _reloadOpenSequence();
+  }
+
   Future<void> _removeClipInsideOpenSequence(ProjectTimelineClip clip) async {
     final open = _openSequence;
     if (open == null || widget.onRemoveSequenceClip == null) return;
@@ -2410,13 +2469,17 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                         ),
                         edge.name,
                       ),
-            onSplitClip: widget.onSplitTimelineClip,
+            onSplitClip: _openSequence == null
+                ? widget.onSplitTimelineClip
+                : (expected, clip, at) => _splitClipInsideOpenSequence(clip),
             bladeMode: _bladeMode,
             onToggleBladeMode: () => setBladeMode(!_bladeMode),
             onSlipClip: widget.onSlipTimelineClip,
             onRollClip: widget.onRollTimelineClip,
             onSlideClip: widget.onSlideTimelineClip,
-            onRippleDeleteClip: widget.onRippleDeleteTimelineClip,
+            onRippleDeleteClip: _openSequence == null
+                ? widget.onRippleDeleteTimelineClip
+                : (expected, clip) => _rippleDeleteClipInsideOpenSequence(clip),
             onSetClipReversed: widget.onSetTimelineClipReversed,
             onSetClipFrozen: widget.onSetTimelineClipFrozen,
             onUpdatePlaybackRate: widget.onUpdateTimelineClipPlaybackRate,
@@ -2566,11 +2629,15 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                         ),
                         edge.name,
                       ),
-            onSplitClip: widget.onSplitTimelineClip,
+            onSplitClip: _openSequence == null
+                ? widget.onSplitTimelineClip
+                : (expected, clip, at) => _splitClipInsideOpenSequence(clip),
             onSlipClip: widget.onSlipTimelineClip,
             onRollClip: widget.onRollTimelineClip,
             onSlideClip: widget.onSlideTimelineClip,
-            onRippleDeleteClip: widget.onRippleDeleteTimelineClip,
+            onRippleDeleteClip: _openSequence == null
+                ? widget.onRippleDeleteTimelineClip
+                : (expected, clip) => _rippleDeleteClipInsideOpenSequence(clip),
             onSetClipReversed: widget.onSetTimelineClipReversed,
             onSetClipFrozen: widget.onSetTimelineClipFrozen,
             onUpdatePlaybackRate: widget.onUpdateTimelineClipPlaybackRate,

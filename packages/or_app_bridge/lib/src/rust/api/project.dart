@@ -744,6 +744,15 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required int targetTimeDenominator,
   });
 
+  /// Removes a clip INSIDE a held sequence and closes the gap it left.
+  Future<ProjectActionResult> rippleDeleteSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+  });
+
   Future<ProjectActionResult> rippleDeleteTimelineClip({
     required String projectId,
     required String projectInstanceId,
@@ -915,6 +924,21 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String clipId,
     required PlatformInt64 deltaNumerator,
     required int deltaDenominator,
+  });
+
+  /// Splits a clip INSIDE a held sequence at a time the person chose.
+  ///
+  /// The inner arguments come from the engine's own `split_timeline_clip` envelope rather
+  /// than being spelled here: a hand-written object is a second definition of a shape the
+  /// core publishes, and it goes stale the day the shape gains a field.
+  Future<ProjectActionResult> splitSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required PlatformInt64 timelineTimeNumerator,
+    required int timelineTimeDenominator,
   });
 
   Future<ProjectActionResult> splitTimelineClip({

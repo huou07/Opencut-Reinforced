@@ -2062,6 +2062,90 @@ impl ProjectHostHandle {
         )
     }
 
+    /// Splits a clip INSIDE a held sequence at a time the person chose.
+    ///
+    /// The inner arguments come from the engine's own `split_timeline_clip` envelope rather
+    /// than being spelled here: a hand-written object is a second definition of a shape the
+    /// core publishes, and it goes stale the day the shape gains a field.
+    #[allow(clippy::too_many_arguments)]
+    pub fn split_sequence_clip(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        sequence_id: String,
+        clip_id: String,
+        timeline_time_numerator: i64,
+        timeline_time_denominator: u32,
+    ) -> ProjectActionResult {
+        let clip_id = match ClipId::from_str(&clip_id) {
+            Ok(clip_id) => clip_id,
+            Err(error) => return invalid_timeline_id("INVALID_CLIP_ID", error.to_string()),
+        };
+        let timeline_time =
+            match RationalTime::new(timeline_time_numerator, timeline_time_denominator) {
+                Ok(time) => time,
+                Err(_) => return action_error(timeline_arguments_error()),
+            };
+        let described = match self.host.describe() {
+            Ok(described) => described,
+            Err(error) => return action_error(host_error(error)),
+        };
+        // The second half is a NEW clip, so its id is minted here exactly as the root verb
+        // mints it: the engine is told which clip to make, not asked to invent one.
+        let arguments = CommandEnvelope::split_timeline_clip(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+            described.summary.project_revision,
+            clip_id,
+            ClipId::generate(),
+            timeline_time,
+        )
+        .arguments;
+        self.run_sequence_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            sequence_id,
+            "timeline.clip.split".to_owned(),
+            arguments.to_string(),
+        )
+    }
+
+    /// Removes a clip INSIDE a held sequence and closes the gap it left.
+    pub fn ripple_delete_sequence_clip(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        sequence_id: String,
+        clip_id: String,
+    ) -> ProjectActionResult {
+        let clip_id = match ClipId::from_str(&clip_id) {
+            Ok(clip_id) => clip_id,
+            Err(error) => return invalid_timeline_id("INVALID_CLIP_ID", error.to_string()),
+        };
+        let described = match self.host.describe() {
+            Ok(described) => described,
+            Err(error) => return action_error(host_error(error)),
+        };
+        let arguments = CommandEnvelope::ripple_delete_timeline_clip(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+            described.summary.project_revision,
+            clip_id,
+        )
+        .arguments;
+        self.run_sequence_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            sequence_id,
+            "timeline.clip.ripple_delete".to_owned(),
+            arguments.to_string(),
+        )
+    }
+
     /// Runs one ordinary timeline command INSIDE a held sequence.
     ///
     /// The scoped verb exists so the inside of a sequence is edited by the timeline's
@@ -2474,6 +2558,96 @@ mod sequence_edit_verb_tests {
         assert!(root.items.is_empty(), "the root timeline gained a track");
     }
 
+    /// A clip SPLIT inside a sequence becomes two clips there, and the root does not move.
+    ///
+    /// The scoped verbs `split_sequence_clip` / `ripple_delete_sequence_clip` exist because the
+    /// drill-in's panel now offers both controls, and a control that reaches a root verb would
+    /// cut a root clip that happens to share the id. The lane builds everything through the
+    /// window's own doors so it fails if any of them disagrees with the engine.
+    #[test]
+    fn a_clip_split_inside_a_sequence_is_two_clips_there() {
+        use crate::api::project::tests::{TestHostDirectory, handle_without_artifact_service};
+        use crate::api::views::TimelineTrackKindView;
+
+        let directory = TestHostDirectory::new();
+        let handle: ProjectHostHandle = handle_without_artifact_service(&directory);
+        handle.create_timeline_sequence("Shot".to_owned(), 24, 1, 1920, 1080);
+        let id = handle.project_sequences().expect("the list").items[0]
+            .id
+            .clone();
+
+        let (project, instance, revision) = identity(&handle);
+        handle.add_sequence_track(
+            project.clone(),
+            instance.clone(),
+            revision,
+            id.clone(),
+            TimelineTrackKindView::Text,
+        );
+        let read = handle.sequence_timeline(id.clone()).expect("the read");
+        let track_id = read.tracks[0].track_id.clone();
+
+        let (project, instance, revision) = identity(&handle);
+        handle.insert_sequence_text_clip(
+            project,
+            instance,
+            revision,
+            id.clone(),
+            track_id,
+            0,
+            1,
+            4,
+            1,
+            "A line".to_owned(),
+        );
+        let with_clip = handle.sequence_timeline(id.clone()).expect("the read");
+        let clip_id = with_clip.tracks[0].clips[0].clip_id.clone();
+        assert_eq!(with_clip.tracks[0].clips.len(), 1);
+
+        // Cut it in half at 2 s. The second half is a NEW clip, so two clips result.
+        let (project, instance, revision) = identity(&handle);
+        let split = handle.split_sequence_clip(
+            project,
+            instance,
+            revision,
+            id.clone(),
+            clip_id.clone(),
+            2,
+            1,
+        );
+        assert!(split.succeeded, "the clip was split: {:?}", split.message);
+        let after = handle.sequence_timeline(id.clone()).expect("the read");
+        assert_eq!(
+            after.tracks[0].clips.len(),
+            2,
+            "a split makes two clips in the sequence"
+        );
+        assert!(
+            after.tracks[0]
+                .clips
+                .iter()
+                .all(|clip| clip.timeline_duration.numerator == 2),
+            "each half is two seconds"
+        );
+
+        // And the ROOT never gained a track: the other half of every scoped lane.
+        let root = handle.list_timeline_tracks().expect("the root");
+        assert!(root.items.is_empty(), "the root timeline gained a track");
+
+        // Ripple-deleting one half leaves exactly one, still inside the sequence.
+        let (project, instance, revision) = identity(&handle);
+        let removed =
+            handle.ripple_delete_sequence_clip(project, instance, revision, id.clone(), clip_id);
+        assert!(
+            removed.succeeded,
+            "the half was removed: {:?}",
+            removed.message
+        );
+        let end = handle.sequence_timeline(id).expect("the read");
+        assert_eq!(end.tracks[0].clips.len(), 1, "one half remains");
+    }
+
+    /// A clip MOVED inside a sequence moved inside the sequence.
     /// A clip MOVED inside a sequence moved inside the sequence.
     ///
     /// The inner arguments are taken from the engine's own `move_timeline_clip` envelope, so
