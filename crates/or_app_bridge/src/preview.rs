@@ -6230,9 +6230,18 @@ mod desktop {
     /// composited at its own size and scaled by the shader — which is right, but
     /// costs the memory of the larger picture for no visible gain.
     fn nested_canvas_size(nested: &PreviewProgram, fixed_size: Option<(u32, u32)>) -> (u32, u32) {
+        // A sequence with no canvas is sized against the largest video clip it holds, not
+        // against a blank 640×360.
+        //
+        // `MAX_BLANK_*` is the size of an EMPTY preview — what to show when there is
+        // nothing to show. Using it here sized a real 1080p inner clip at 640×360 and the
+        // compound layer was then upscaled into the export frame: a visible softness that
+        // survives every later stage, and one that only appears when a person clears a
+        // sequence's canvas, which the canvas control allows. The document's canvas is
+        // still the first choice, so nothing changes for a sequence that has one.
         let (width, height) = nested
             .canvas
-            .map_or((MAX_BLANK_WIDTH, MAX_BLANK_HEIGHT), preview_canvas_size);
+            .map_or_else(|| natural_nested_size(nested), preview_canvas_size);
         match fixed_size {
             Some((bound_width, bound_height)) => {
                 let scale = (f64::from(bound_width) / f64::from(width))
@@ -6245,6 +6254,26 @@ mod desktop {
             }
             None => (width, height),
         }
+    }
+
+    /// The size a sequence with no canvas is drawn at: its biggest video clip.
+    ///
+    /// The same rule the root timeline uses when the project sets no canvas, so a sequence
+    /// and a project answer "how big is this" the same way. `MAX_BLANK_*` when there is no
+    /// video clip at all, because a sequence of titles has no clip to measure and the blank
+    /// size is what an unmeasurable preview already means.
+    fn natural_nested_size(nested: &PreviewProgram) -> (u32, u32) {
+        nested
+            .video_clips
+            .iter()
+            .filter_map(|clip| clip.source_dimensions)
+            .max_by_key(|(width, height)| u64::from(*width) * u64::from(*height))
+            .map_or((MAX_BLANK_WIDTH, MAX_BLANK_HEIGHT), |(width, height)| {
+                (
+                    even_dimension(f64::from(width)),
+                    even_dimension(f64::from(height)),
+                )
+            })
     }
 
     fn preview_canvas_size(canvas: SequenceCanvas) -> (u32, u32) {
@@ -15746,6 +15775,54 @@ mod desktop {
             assert_eq!(
                 frame.pixels, direct.pixels,
                 "a compound clip must draw the sequence's own frame, byte for byte"
+            );
+        }
+
+        /// A sequence with no canvas is drawn at the size of what it HOLDS.
+        ///
+        /// The defect this lane exists for: `nested_canvas_size` fell back to
+        /// `MAX_BLANK_WIDTH`/`MAX_BLANK_HEIGHT` (640×360) whenever a sequence had no canvas,
+        /// and the canvas control lets a person clear one. A real 1080p inner clip was then
+        /// rendered at 640×360 and upscaled into the frame — visible softness that survives
+        /// every later stage, and one that no lane noticed because every fixture either set
+        /// a canvas or drew a blank sequence.
+        #[test]
+        fn a_sequence_with_no_canvas_is_drawn_at_the_size_of_its_biggest_clip() {
+            let key = ProgramKey {
+                project_id: or_core::ProjectId::generate(),
+                project_instance_id: ProjectInstanceId::generate(),
+                revision: or_core::ProjectRevision::INITIAL,
+            };
+            let mut nested = inner_program(key, RationalTime::new(1, 1).expect("a second"));
+            // No canvas, and one video clip that knows it is 1280×720. `inner_program` draws
+            // a TITLE, so the clip is pushed rather than assumed: a fixture that indexed a
+            // list it had not filled is how the first version of this lane failed.
+            nested.canvas = None;
+            let mut clip = crate::preview::desktop::blend_shortcut_tests::video_clip_for_test(
+                BlendMode::Normal,
+            );
+            clip.source_dimensions = Some((1280, 720));
+            nested.video_clips.push(clip);
+
+            assert_eq!(
+                nested_canvas_size(&nested, None),
+                (1280, 720),
+                "a sequence with no canvas is as big as the clip it draws"
+            );
+            // And the caller's bound still shrinks it, which is what an export passes.
+            assert_eq!(
+                nested_canvas_size(&nested, Some((640, 360))),
+                (640, 360),
+                "an export's frame is still a ceiling"
+            );
+            // A sequence of titles has no clip to measure, so the blank size stands.
+            let mut titles = inner_program(key, RationalTime::new(1, 1).expect("a second"));
+            titles.canvas = None;
+            titles.video_clips.clear();
+            assert_eq!(
+                nested_canvas_size(&titles, None),
+                (MAX_BLANK_WIDTH, MAX_BLANK_HEIGHT),
+                "nothing to measure means the blank size"
             );
         }
 

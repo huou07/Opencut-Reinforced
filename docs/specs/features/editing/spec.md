@@ -168,6 +168,14 @@ one validated command path with exact, comparable values.
   the comparison MUST be one document read before and after an edit, and MUST assert that
   the clip's own digest moved rather than only the project-level digest.
 
+- **R16n** A sequence that states no canvas MUST be drawn at the size of the biggest video
+  clip it holds, not at a blank preview's size. `MAX_BLANK_*` is what to show when there is
+  NOTHING to show; using it for a sequence that has content sizes a real 1080p inner clip at
+  640×360 and the compound layer is then upscaled into the frame, which is visible softness
+  surviving every later stage. The canvas control lets a person clear one, so this is a state
+  the product can reach. The caller's frame is still a ceiling, and a sequence of titles — with
+  no video clip to measure — still falls back to the blank size.
+
 - **R16** A compound clip MUST name its sequence, not embed it. A sequence is held
   once, at document level, and is drawn by any number of compound clips. The reason
   is not size alone: an embedded copy would make "the same inner timeline" and "two
@@ -343,6 +351,7 @@ A compound clip occupies one block on the timeline, and the timeline it draws is
 | R16k (the words) | `apps/or_app/test/title_text_dialog_test.dart` (3 lanes: the typed words are the answer and are trimmed; a blank or whitespace-only field leaves Add disabled; backing out answers null, which is not the same as a blank title) | widget |
 | R16l | `crates/or_app_bridge/src/preview.rs::shutter_integration_tests::a_title_written_inside_a_sequence_is_what_the_compound_clip_draws` — creates a sequence, adds a text track and a title INSIDE it through the scoped verb, places a compound clip, loads the programme, then requires the nested programme to hold a text clip, the frame to carry ink, and the frame to equal the sequence drawn on its own BYTE FOR BYTE. **Proven red** by routing the nested layout back through `lay_out_tracks`: `the programme loads: PreviewError { code: "PREVIEW_QUERY_FAILED", message: "timeline track was not found" }` — the sentence a person would have seen. The same lane then renders through `render_integrated` with the export's arguments and requires ink plus byte equality, so the EXPORT door is covered by the same fixture | unit |
 | R16m | `crates/or_core/src/render_snapshot.rs::tests::{rewriting_a_clip_s_words_moves_the_snapshot, pointing_a_compound_clip_at_another_sequence_moves_the_snapshot, editing_a_held_sequence_moves_the_snapshot}` — each reads ONE document before and after an edit, asserts the project id is unchanged, and asserts the CLIP's own digest moved. **Proven red** three times by reverting the fix: the first version of these lanes passed against the defective digest because the two fixtures minted two project ids, so the projection was rewritten to compare one document with itself | unit |
+| R16n | `crates/or_app_bridge/src/preview.rs::shutter_integration_tests::a_sequence_with_no_canvas_is_drawn_at_the_size_of_its_biggest_clip` — a canvas-less sequence holds one 1280×720 clip and is sized 1280×720; an export bound still shrinks it; a sequence of titles with no video clip falls back to the blank size. **Proven red** by restoring the `MAX_BLANK_*` fallback: `left: (640, 360)` against `right: (1280, 720)` | unit |
 | R16a, AC10a | `crates/or_core/src/application/tests/sequences.rs` (six lanes: name/rate/canvas, a name it cannot show, one undo step each, a sequence a clip draws, a missing sequence, an audio track); `crates/or_cli/tests/semantic_cli.rs::timeline_sequences_are_created_listed_and_removed`; `apps/or_app/test/project_error_message_test.dart` (the three refusals read as sentences) | unit + CLI + widget |
 | R16c, AC10c | `apps/or_app/test/sequence_clip_paste_test.dart` (both lanes proven red by disabling the compound clipboard arm) | widget |
 | R16b, AC10b | `crates/or_app_bridge/src/preview.rs::a_compound_clip_draws_the_sequence_it_names` (byte identity, proven red by disabling the nested branch); `crates/or_cli/tests/semantic_cli.rs::a_compound_clip_can_be_placed_and_is_refused_when_it_names_nothing` | unit + CLI |
