@@ -243,6 +243,40 @@ pub fn removal_command(install: &str) -> Option<String> {
 pub fn run_setup(id: &str, remove: bool, timeout: Duration) -> Result<CommandOutput, String> {
     let platform = Platform::current();
     let install = setup_command(id, platform)?;
+    // A setup command that NAMES A SCRIPT needs that script to be there. The build
+    // recipe for a COMPILED companion travels inside the product
+    // (`ToolScript::contents`), exactly as a job's `render.js` does, so staging it
+    // before the setup runs is what turns the catalog's command into something a shell
+    // can actually execute. Without this the first compiled companion's setup was
+    // `bash build_rive_companion.sh` in a folder that never received the file.
+    //
+    // Staged whether or not it is used: an npm setup ignores `{script}` entirely, and
+    // writing one small file into a folder OR owns costs nothing.
+    if !remove
+        && let Some(descriptor) = tool(id)
+        && let Some(script) = descriptor.job.and_then(|job| job.script)
+    {
+        let directory = process::companion_directory(id);
+        std::fs::create_dir_all(&directory)
+            .map_err(|error| format!("{}: {error}", directory.display()))?;
+        // The recipe AND the files it compiles. A `render.js` needs nothing else;
+        // a build recipe names `main.cpp` and its headers, and staging only the recipe
+        // hands the compiler a file that does not exist — which is exactly how the
+        // first real `or tools setup rive` failed.
+        for file in std::iter::once(script).chain(
+            descriptor
+                .job
+                .iter()
+                .flat_map(|job| job.sources.iter().copied()),
+        ) {
+            let path = directory.join(file.file);
+            let current = std::fs::read_to_string(&path).ok();
+            if current.as_deref() != Some(file.contents) {
+                std::fs::write(&path, file.contents)
+                    .map_err(|error| format!("{}: {error}", path.display()))?;
+            }
+        }
+    }
     let command = if remove {
         removal_command(&install).ok_or_else(|| {
             format!(
@@ -264,6 +298,15 @@ pub fn run_setup(id: &str, remove: bool, timeout: Duration) -> Result<CommandOut
         process.arg("-lc").arg(&command);
         process
     };
+    // The command runs where the script was staged, so `bash build_rive_companion.sh`
+    // means the file this catalog entry ships. An npm install would otherwise run in
+    // the person's current directory, which is also not where the package belongs.
+    if tool(id).is_some_and(|descriptor| descriptor.project_scoped) {
+        let directory = process::companion_directory(id);
+        std::fs::create_dir_all(&directory)
+            .map_err(|error| format!("{}: {error}", directory.display()))?;
+        process.current_dir(&directory);
+    }
     let mut child = process
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -397,6 +440,100 @@ pub fn launch(id: &str) -> Result<LaunchOutcome, String> {
 
 #[cfg(test)]
 mod tests {
+    /// A build recipe and the files it compiles travel together.
+    ///
+    /// The Rive helper needs `main.cpp` and two headers beside the recipe, and the
+    /// first attempt staged only the recipe: `or tools setup rive` then ran
+    /// `clang++ … main.cpp` in a folder that never received it, and the error named a
+    /// path inside OR's own companion folder rather than anything the person could act
+    /// on. A recipe that compiles is not a script that runs.
+    #[test]
+    fn a_build_recipe_is_shipped_with_the_files_it_compiles() {
+        let descriptor = crate::tool("rive").expect("the rive entry exists");
+        let job = descriptor.job.expect("rive runs a job");
+        let recipe = job.script.expect("rive ships a recipe");
+        assert_eq!(recipe.file, "build_rive_companion.sh");
+        let names: Vec<&str> = job.sources.iter().map(|file| file.file).collect();
+        assert_eq!(names, vec!["main.cpp", "egl_context.hpp", "png_writer.hpp"]);
+        // The recipe names the TRANSLATION UNIT; the two headers are reachable because
+        // `main.cpp` includes them, which is the pair of facts that has to agree. Assert
+        // both, because a renamed header that nothing includes is a file staged for
+        // nothing, and a renamed include that nothing stages is a compile error reported
+        // after the whole build has run.
+        for file in job.sources {
+            assert!(!file.contents.is_empty(), "{} is empty", file.file);
+        }
+        let main = job
+            .sources
+            .iter()
+            .find(|file| file.file == "main.cpp")
+            .expect("main.cpp ships");
+        assert!(
+            recipe.contents.contains("main.cpp"),
+            "the recipe compiles main.cpp by name"
+        );
+        for header in ["egl_context.hpp", "png_writer.hpp"] {
+            assert!(
+                main.contents.contains(&format!("#include \"{header}\"")),
+                "main.cpp includes {header}, which is why it has to be staged"
+            );
+        }
+        // And it must not write the helper into a subfolder: the folder OR puts on PATH
+        // is the one the recipe is staged into.
+        assert!(
+            recipe
+                .contents
+                .contains("OR_RIVE_OUT=\"${OR_RIVE_OUT:-$here}\""),
+            "the default output is the script's own folder"
+        );
+    }
+
+    /// Every other job ships no sources, and that is a fact worth pinning: a `render.js`
+    /// that quietly grew a `sources` list would mean the setup step is now writing files
+    /// the panel never mentions.
+    #[test]
+    fn a_script_that_needs_nothing_else_ships_no_sources() {
+        for id in ["lottie", "gltf", "html"] {
+            let descriptor = crate::tool(id).expect("the entry exists");
+            let job = descriptor.job.expect("it runs a job");
+            assert!(job.script.is_some(), "{id} ships a script");
+            assert!(
+                job.sources.is_empty(),
+                "{id} is one self-contained file, so its setup stages one file"
+            );
+        }
+    }
+
+    /// The catalog's setup command must be runnable by the button that runs it.
+    ///
+    /// `or tools setup rive` executes the string in the entry. A shell one-liner with a
+    /// semicolon in it — `A=x; export A bash y` — makes `bash y` a COMMAND whose name is
+    /// the leftover word, so the setup silently does nothing and reports success. Every
+    /// other command in the catalog is a single program and its arguments; this lane
+    /// holds the compiled companion's to that shape.
+    #[test]
+    fn a_setup_command_is_one_program_with_arguments() {
+        let descriptor = crate::tool("rive").expect("the rive entry exists");
+        for platform in [Platform::Linux, Platform::MacOs] {
+            let command = descriptor
+                .install_command(platform)
+                .expect("rive states a setup command")
+                .command;
+            assert!(
+                !command.contains(';'),
+                "{command} must not chain two commands: the setup runs ONE"
+            );
+            assert!(
+                command.contains("bash build_rive_companion.sh"),
+                "{command} must run the staged recipe"
+            );
+            assert!(
+                command.contains("${RIVE_RUNTIME_SRC:-"),
+                "{command} must let a person's own checkout win over the documented path"
+            );
+        }
+    }
+
     use super::*;
 
     #[test]

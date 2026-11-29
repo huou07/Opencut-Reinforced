@@ -219,6 +219,26 @@ pub const HTML_RENDER_SCRIPT: &str = include_str!("../../../scripts/html-render/
 pub const RIVE_BUILD_SCRIPT: &str =
     include_str!("../../../scripts/rive-render/build_rive_companion.sh");
 
+/// The sources the Rive build recipe compiles.
+///
+/// Shipped as text for the same reason the recipe is: the setup step must be able to
+/// run from the app without a repository checkout, and a build recipe plus its three
+/// source files is the whole input.
+pub const RIVE_BUILD_SOURCES: &[ToolScript] = &[
+    ToolScript {
+        file: "main.cpp",
+        contents: include_str!("../../../scripts/rive-render/main.cpp"),
+    },
+    ToolScript {
+        file: "egl_context.hpp",
+        contents: include_str!("../../../scripts/rive-render/egl_context.hpp"),
+    },
+    ToolScript {
+        file: "png_writer.hpp",
+        contents: include_str!("../../../scripts/rive-render/png_writer.hpp"),
+    },
+];
+
 /// A job a person can start from the panel and stop again.
 ///
 /// The catalog states the program and every fixed argument; the caller appends
@@ -245,6 +265,13 @@ pub struct ToolJob {
     pub input: Option<JobInput>,
     /// Set when the job runs a script OR wrote into the companion folder.
     pub script: Option<ToolScript>,
+    /// Files the script above compiles or imports, when it is a BUILD recipe.
+    ///
+    /// A `render.js` is one self-contained file. A recipe that drives a C++ compiler
+    /// is not: it names `main.cpp` and the headers beside it, and a setup step that
+    /// staged only the recipe would hand `clang++` a file that does not exist. Empty
+    /// for every script that needs nothing but itself.
+    pub sources: &'static [ToolScript],
     /// Whether `{output}` names a file or a folder the job fills.
     pub output: JobOutput,
     /// A second command that turns what the first one produced into
@@ -420,6 +447,7 @@ pub const TOOLS: &[ToolDescriptor] = &[
                 "96k",
                 "{output}",
             ],
+            sources: &[],
             label: "Compress a clip you pick to the smallest WebM (slow)",
             extension: "webm",
             seconds_hint: 90,
@@ -533,6 +561,7 @@ pub const TOOLS: &[ToolDescriptor] = &[
                 label: "Lottie animation",
                 extensions: &["json"],
             }),
+            sources: &[],
             script: Some(ToolScript {
                 file: "render.js",
                 contents: LOTTIE_RENDER_SCRIPT,
@@ -603,6 +632,7 @@ pub const TOOLS: &[ToolDescriptor] = &[
                 label: "glTF model",
                 extensions: &["gltf", "glb"],
             }),
+            sources: &[],
             script: Some(ToolScript {
                 file: "render.js",
                 contents: GLTF_RENDER_SCRIPT,
@@ -698,6 +728,7 @@ pub const TOOLS: &[ToolDescriptor] = &[
                 label: "HTML page",
                 extensions: &["html", "htm"],
             }),
+            sources: &[],
             script: Some(ToolScript {
                 file: "render.js",
                 contents: HTML_RENDER_SCRIPT,
@@ -753,7 +784,7 @@ pub const TOOLS: &[ToolDescriptor] = &[
         install_commands: &[
             InstallCommand {
                 platform: Platform::MacOs,
-                command: "RIVE_RUNTIME_SRC=$HOME/rive-runtime bash build_rive_companion.sh",
+                command: "RIVE_RUNTIME_SRC=\"${RIVE_RUNTIME_SRC:-$HOME/rive-runtime}\" bash build_rive_companion.sh",
                 note: "Clone rive-runtime at runtime-v0.1.830, run its build, then this script; Xcode's clang is the toolchain.",
             },
             InstallCommand {
@@ -763,7 +794,7 @@ pub const TOOLS: &[ToolDescriptor] = &[
             },
             InstallCommand {
                 platform: Platform::Linux,
-                command: "RIVE_RUNTIME_SRC=$HOME/rive-runtime bash build_rive_companion.sh",
+                command: "RIVE_RUNTIME_SRC=\"${RIVE_RUNTIME_SRC:-$HOME/rive-runtime}\" bash build_rive_companion.sh",
                 note: "Needs clang, make and the EGL/GL development headers; Mesa's surfaceless platform is what makes it work without a display.",
             },
         ],
@@ -787,6 +818,7 @@ pub const TOOLS: &[ToolDescriptor] = &[
                 label: "Rive file",
                 extensions: &["riv"],
             }),
+            sources: RIVE_BUILD_SOURCES,
             script: Some(ToolScript {
                 file: "build_rive_companion.sh",
                 contents: RIVE_BUILD_SCRIPT,

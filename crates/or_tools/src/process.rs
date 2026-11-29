@@ -1043,6 +1043,7 @@ mod tests {
             extension: "mp4",
             seconds_hint: 20,
             input: None,
+            sources: &[],
             script: None,
             output: JobOutput::File,
             stitch: None,

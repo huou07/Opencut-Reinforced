@@ -9,7 +9,8 @@
 #   RIVE_RUNTIME_SRC   an rive-runtime checkout at the pinned tag (required)
 #   RIVE_RUNTIME_OUT   the directory the runtime's own build wrote (default:
 #                      $RIVE_RUNTIME_SRC/tests/out/release)
-#   OR_RIVE_OUT        where the helper lands (default: ./out)
+#   OR_RIVE_OUT        where the helper lands (default: this script's own folder,
+#                      which is the folder OR puts on PATH when it runs the job)
 #
 # The pinned tag lives in one place — RIVE_RUNTIME_TAG below — so a version bump
 # is one edit and the compatibility check in the product can name the same string.
@@ -18,8 +19,8 @@ set -euo pipefail
 RIVE_RUNTIME_TAG="runtime-v0.1.830"
 RIVE_RUNTIME_SRC="${RIVE_RUNTIME_SRC:?RIVE_RUNTIME_SRC must name an rive-runtime checkout}"
 RIVE_RUNTIME_OUT="${RIVE_RUNTIME_OUT:-$RIVE_RUNTIME_SRC/tests/out/release}"
-OR_RIVE_OUT="${OR_RIVE_OUT:-$(pwd)/out}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OR_RIVE_OUT="${OR_RIVE_OUT:-$here}"
 
 if [[ ! -f "$RIVE_RUNTIME_OUT/librive.a" ]]; then
   echo "no runtime libraries under $RIVE_RUNTIME_OUT" >&2
