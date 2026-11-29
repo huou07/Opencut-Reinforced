@@ -161,18 +161,42 @@ impl ProjectDocument {
     /// a cycle among unreferenced sequences is not reachable by a render, and
     /// refusing it would make an inert row un-editable for no gain.
     fn validate_sequences(&self) -> Result<(), crate::timeline::TimelineValidationError> {
-        let mut ids = HashSet::with_capacity(self.sequences.len());
-        for sequence in &self.sequences {
+        self.validate_sequence_registry(&self.sequences)
+    }
+
+    /// Validates a sequence registry that is about to replace this one.
+    ///
+    /// Takes the list rather than reading `self.sequences`, because a command that
+    /// edits inside a sequence has the edited list in hand and must prove it sound
+    /// BEFORE it is installed: validating after the fact would mean a refused edit
+    /// had already happened.
+    pub(crate) fn validate_sequence_registry(
+        &self,
+        sequences: &[HeldSequence],
+    ) -> Result<(), crate::timeline::TimelineValidationError> {
+        let mut ids = HashSet::with_capacity(sequences.len());
+        for sequence in sequences {
             if sequence.name.trim().is_empty() || !ids.insert(sequence.id) {
                 return Err(crate::timeline::TimelineValidationError);
             }
             sequence.timeline.validate(&self.media)?;
         }
-        let by_id: HashMap<SequenceId, &ProjectTimeline> = self
-            .sequences
+        let by_id: HashMap<SequenceId, &ProjectTimeline> = sequences
             .iter()
             .map(|sequence| (sequence.id, &sequence.timeline))
             .collect();
+        // Every sequence is walked from ITSELF, not only from the root.
+        //
+        // A walk that starts at the root reaches only the sequences some clip draws, so
+        // a cycle nobody references yet was never seen — fine while the registry could
+        // only be written whole, wrong now that a sequence's own timeline is editable:
+        // `A` may be filled with a clip naming `A` before any compound clip draws `A`,
+        // and the cycle would only surface later, on an unrelated edit or on save.
+        for sequence in sequences {
+            sequence
+                .timeline
+                .validate_compound_references(&by_id, 0, &mut Vec::new())?;
+        }
         self.timeline
             .validate_compound_references(&by_id, 0, &mut Vec::new())
     }
@@ -184,6 +208,31 @@ impl ProjectDocument {
         revision: ProjectRevision,
     ) {
         self.sequences = sequences;
+        self.revision = revision;
+    }
+
+    /// Puts `timeline` in the root slot and answers the timeline it displaced.
+    ///
+    /// The scoped sequence command runs an ordinary timeline command against a held
+    /// sequence by presenting that sequence's timeline as the project's own, so one
+    /// dispatch table and one set of validation rules serve both levels. It is a swap
+    /// rather than a copy because the root must come back exactly as it went out.
+    ///
+    /// The revision is deliberately untouched: swapping which timeline the command
+    /// path can see is not itself a change to the document.
+    pub(crate) fn swap_timeline_for_command(
+        &mut self,
+        timeline: ProjectTimeline,
+    ) -> ProjectTimeline {
+        std::mem::replace(&mut self.timeline, timeline)
+    }
+
+    /// Restores the revision after a scope that ran handlers against a swapped timeline.
+    ///
+    /// Those handlers bump the revision as usual, but the edit they made is not in the
+    /// root document yet, so the bump belongs to the single change the wrapper reports
+    /// rather than to each inner step.
+    pub(crate) fn set_revision_for_command(&mut self, revision: ProjectRevision) {
         self.revision = revision;
     }
 
@@ -1208,6 +1257,15 @@ impl HeldSequence {
 
     pub const fn timeline(&self) -> &ProjectTimeline {
         &self.timeline
+    }
+
+    /// The same sequence with a replacement timeline, keeping its id and name.
+    pub(crate) fn with_timeline(&self, timeline: ProjectTimeline) -> Self {
+        Self {
+            id: self.id,
+            name: self.name.clone(),
+            timeline,
+        }
     }
 }
 

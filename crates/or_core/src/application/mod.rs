@@ -50,6 +50,7 @@ const TIMELINE_MASTER_SET_ID: &str = "timeline.master.set";
 const TIMELINE_BUSES_SET_ID: &str = "timeline.buses.set";
 const TIMELINE_SEQUENCES_CREATE_ID: &str = "timeline.sequences.create";
 const TIMELINE_SEQUENCES_REMOVE_ID: &str = "timeline.sequences.remove";
+const TIMELINE_SEQUENCES_COMMAND_ID: &str = "timeline.sequences.command";
 const SHADER_ADD_ID: &str = "shader.add";
 const SHADER_UPDATE_ID: &str = "shader.update";
 const SHADER_REMOVE_ID: &str = "shader.remove";
@@ -579,81 +580,8 @@ impl ProjectSession {
         let command_id = envelope.command_id;
         let schema_version = envelope.schema_version;
         let before_revision = self.project_revision();
-        let change_set = match command_id.as_str() {
-            PROJECT_RENAME_ID => {
-                let call = CommandCall {
-                    command_id: command_id.clone(),
-                    schema_version,
-                    arguments: envelope.arguments,
-                };
-                self.apply_forward_commands(std::slice::from_ref(&call))?.1
-            }
-            HISTORY_UNDO_ID => {
-                parse_empty_arguments(envelope.arguments)?;
-                self.apply_history(HistoryDirection::Undo)?.2
-            }
-            HISTORY_REDO_ID => {
-                parse_empty_arguments(envelope.arguments)?;
-                self.apply_history(HistoryDirection::Redo)?.2
-            }
-            MEDIA_ADD_ID => self.apply_media_add(envelope.arguments)?,
-            MEDIA_REMOVE_ID => self.apply_media_remove(envelope.arguments)?,
-            MEDIA_RELINK_ID => self.apply_media_relink(envelope.arguments)?,
-            TIMELINE_TRACK_ADD_ID => {
-                self.apply_timeline_track_add(envelope.arguments, schema_version)?
-            }
-            TIMELINE_TRACK_REMOVE_ID => self.apply_timeline_track_remove(envelope.arguments)?,
-            TIMELINE_TRACK_SET_STATE_ID => {
-                self.apply_timeline_track_set_state(envelope.arguments)?
-            }
-            TIMELINE_TRACK_MOVE_ID => self.apply_timeline_track_move(envelope.arguments)?,
-            TIMELINE_CLIP_INSERT_ID => self.apply_timeline_clip_insert(envelope.arguments)?,
-            TIMELINE_CLIP_INSERT_CONTENT_ID => {
-                self.apply_timeline_clip_insert_content(envelope.arguments)?
-            }
-            TIMELINE_CAPTIONS_IMPORT_ID => {
-                self.apply_timeline_captions_import(envelope.arguments)?
-            }
-            TIMELINE_CLIP_MOVE_ID => self.apply_timeline_clip_move(envelope.arguments)?,
-            TIMELINE_CLIPS_MOVE_ID => self.apply_timeline_clips_move(envelope.arguments)?,
-            TIMELINE_CLIP_UPDATE_ID => self.apply_timeline_clip_update(envelope.arguments)?,
-            TIMELINE_CLIP_DELETE_ID => self.apply_timeline_clip_delete(envelope.arguments)?,
-            TIMELINE_CLIP_TRIM_ID => self.apply_timeline_clip_trim(envelope.arguments)?,
-            TIMELINE_CLIPS_LINK_ID => self.apply_timeline_clips_link(envelope.arguments)?,
-            TIMELINE_CLIP_SPLIT_ID => self.apply_timeline_clip_split(envelope.arguments)?,
-            TIMELINE_CLIP_DUCK_ID => self.apply_timeline_clip_duck(envelope.arguments)?,
-            TIMELINE_CLIP_SLIP_ID => self.apply_timeline_clip_slip(envelope.arguments)?,
-            TIMELINE_CLIP_ROLL_ID => self.apply_timeline_clip_roll(envelope.arguments)?,
-            TIMELINE_CLIP_SLIDE_ID => self.apply_timeline_clip_slide(envelope.arguments)?,
-            TIMELINE_CLIP_RIPPLE_DELETE_ID => {
-                self.apply_timeline_clip_ripple_delete(envelope.arguments)?
-            }
-            TIMELINE_MARKER_ADD_ID => self.apply_timeline_marker_add(envelope.arguments)?,
-            TIMELINE_MARKER_MOVE_ID => self.apply_timeline_marker_move(envelope.arguments)?,
-            TIMELINE_MARKER_RENAME_ID => self.apply_timeline_marker_rename(envelope.arguments)?,
-            TIMELINE_MARKER_DELETE_ID => self.apply_timeline_marker_delete(envelope.arguments)?,
-            TIMELINE_SEQUENCE_SET_FRAME_RATE_ID => {
-                self.apply_timeline_sequence_set_frame_rate(envelope.arguments)?
-            }
-            TIMELINE_SEQUENCE_SET_SHUTTER_ID => {
-                self.apply_timeline_sequence_set_shutter(envelope.arguments)?
-            }
-            TIMELINE_SEQUENCE_SET_CANVAS_ID => {
-                self.apply_timeline_sequence_set_canvas(envelope.arguments)?
-            }
-            TIMELINE_MASTER_SET_ID => self.apply_timeline_master_set(envelope.arguments)?,
-            TIMELINE_BUSES_SET_ID => self.apply_timeline_buses_set(envelope.arguments)?,
-            TIMELINE_SEQUENCES_CREATE_ID => {
-                self.apply_timeline_sequences_create(envelope.arguments)?
-            }
-            TIMELINE_SEQUENCES_REMOVE_ID => {
-                self.apply_timeline_sequences_remove(envelope.arguments)?
-            }
-            SHADER_ADD_ID => self.apply_shader_add(envelope.arguments)?,
-            SHADER_UPDATE_ID => self.apply_shader_update(envelope.arguments)?,
-            SHADER_REMOVE_ID => self.apply_shader_remove(envelope.arguments)?,
-            _ => return Err(OperationError::new(OperationErrorCode::UnknownCommand)),
-        };
+        let change_set =
+            self.dispatch_command(command_id.as_str(), schema_version, envelope.arguments)?;
 
         let after_revision = self.project_revision();
         Ok(CommandResult {
@@ -666,6 +594,84 @@ impl ProjectSession {
             changed: !change_set.is_empty(),
             change_set,
         })
+    }
+
+    /// Runs one already-validated command and answers its change set.
+    ///
+    /// Split out of [`Self::execute_command`] so the scoped sequence command can run an
+    /// ordinary timeline command against a held sequence through the SAME table. Two
+    /// tables would be two rule sets that could disagree; this is one.
+    pub(super) fn dispatch_command(
+        &mut self,
+        command_id: &str,
+        schema_version: u64,
+        arguments: Value,
+    ) -> Result<ChangeSet, OperationError> {
+        let change_set = match command_id {
+            PROJECT_RENAME_ID => {
+                let call = CommandCall {
+                    command_id: command_id.to_owned(),
+                    schema_version,
+                    arguments: arguments,
+                };
+                self.apply_forward_commands(std::slice::from_ref(&call))?.1
+            }
+            HISTORY_UNDO_ID => {
+                parse_empty_arguments(arguments)?;
+                self.apply_history(HistoryDirection::Undo)?.2
+            }
+            HISTORY_REDO_ID => {
+                parse_empty_arguments(arguments)?;
+                self.apply_history(HistoryDirection::Redo)?.2
+            }
+            MEDIA_ADD_ID => self.apply_media_add(arguments)?,
+            MEDIA_REMOVE_ID => self.apply_media_remove(arguments)?,
+            MEDIA_RELINK_ID => self.apply_media_relink(arguments)?,
+            TIMELINE_TRACK_ADD_ID => self.apply_timeline_track_add(arguments, schema_version)?,
+            TIMELINE_TRACK_REMOVE_ID => self.apply_timeline_track_remove(arguments)?,
+            TIMELINE_TRACK_SET_STATE_ID => self.apply_timeline_track_set_state(arguments)?,
+            TIMELINE_TRACK_MOVE_ID => self.apply_timeline_track_move(arguments)?,
+            TIMELINE_CLIP_INSERT_ID => self.apply_timeline_clip_insert(arguments)?,
+            TIMELINE_CLIP_INSERT_CONTENT_ID => {
+                self.apply_timeline_clip_insert_content(arguments)?
+            }
+            TIMELINE_CAPTIONS_IMPORT_ID => self.apply_timeline_captions_import(arguments)?,
+            TIMELINE_CLIP_MOVE_ID => self.apply_timeline_clip_move(arguments)?,
+            TIMELINE_CLIPS_MOVE_ID => self.apply_timeline_clips_move(arguments)?,
+            TIMELINE_CLIP_UPDATE_ID => self.apply_timeline_clip_update(arguments)?,
+            TIMELINE_CLIP_DELETE_ID => self.apply_timeline_clip_delete(arguments)?,
+            TIMELINE_CLIP_TRIM_ID => self.apply_timeline_clip_trim(arguments)?,
+            TIMELINE_CLIPS_LINK_ID => self.apply_timeline_clips_link(arguments)?,
+            TIMELINE_CLIP_SPLIT_ID => self.apply_timeline_clip_split(arguments)?,
+            TIMELINE_CLIP_DUCK_ID => self.apply_timeline_clip_duck(arguments)?,
+            TIMELINE_CLIP_SLIP_ID => self.apply_timeline_clip_slip(arguments)?,
+            TIMELINE_CLIP_ROLL_ID => self.apply_timeline_clip_roll(arguments)?,
+            TIMELINE_CLIP_SLIDE_ID => self.apply_timeline_clip_slide(arguments)?,
+            TIMELINE_CLIP_RIPPLE_DELETE_ID => self.apply_timeline_clip_ripple_delete(arguments)?,
+            TIMELINE_MARKER_ADD_ID => self.apply_timeline_marker_add(arguments)?,
+            TIMELINE_MARKER_MOVE_ID => self.apply_timeline_marker_move(arguments)?,
+            TIMELINE_MARKER_RENAME_ID => self.apply_timeline_marker_rename(arguments)?,
+            TIMELINE_MARKER_DELETE_ID => self.apply_timeline_marker_delete(arguments)?,
+            TIMELINE_SEQUENCE_SET_FRAME_RATE_ID => {
+                self.apply_timeline_sequence_set_frame_rate(arguments)?
+            }
+            TIMELINE_SEQUENCE_SET_SHUTTER_ID => {
+                self.apply_timeline_sequence_set_shutter(arguments)?
+            }
+            TIMELINE_SEQUENCE_SET_CANVAS_ID => {
+                self.apply_timeline_sequence_set_canvas(arguments)?
+            }
+            TIMELINE_MASTER_SET_ID => self.apply_timeline_master_set(arguments)?,
+            TIMELINE_BUSES_SET_ID => self.apply_timeline_buses_set(arguments)?,
+            TIMELINE_SEQUENCES_CREATE_ID => self.apply_timeline_sequences_create(arguments)?,
+            TIMELINE_SEQUENCES_REMOVE_ID => self.apply_timeline_sequences_remove(arguments)?,
+            TIMELINE_SEQUENCES_COMMAND_ID => self.apply_timeline_sequences_command(arguments)?,
+            SHADER_ADD_ID => self.apply_shader_add(arguments)?,
+            SHADER_UPDATE_ID => self.apply_shader_update(arguments)?,
+            SHADER_REMOVE_ID => self.apply_shader_remove(arguments)?,
+            _ => return Err(OperationError::new(OperationErrorCode::UnknownCommand)),
+        };
+        Ok(change_set)
     }
 
     /// Evaluates a command group in staged state and commits its net change atomically.

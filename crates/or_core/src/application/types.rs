@@ -27,7 +27,7 @@ pub struct QueryDescriptor {
     pub schema_version: u64,
 }
 
-pub(super) const COMMANDS: [CommandDescriptor; 39] = [
+pub(super) const COMMANDS: [CommandDescriptor; 40] = [
     CommandDescriptor {
         id: PROJECT_RENAME_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
@@ -252,6 +252,12 @@ pub(super) const COMMANDS: [CommandDescriptor; 39] = [
     },
     CommandDescriptor {
         id: TIMELINE_SEQUENCES_REMOVE_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: TIMELINE_SEQUENCES_COMMAND_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
         mutates_project: true,
         allowed_in_transaction: false,
@@ -2981,6 +2987,8 @@ pub enum OperationErrorCode {
     ShaderNotFound,
     /// A layer still names the shader, so it cannot be removed.
     ShaderInUse,
+    /// The command asked to run inside a sequence is not one that may.
+    TimelineSequenceCommandNotAllowed,
 }
 
 /// A safe structured operation error with a stable code and optional context.
@@ -3072,6 +3080,9 @@ impl fmt::Display for OperationError {
             }
             OperationErrorCode::ShaderNotFound => "the shader this edit names is not held",
             OperationErrorCode::ShaderInUse => "a layer still draws this shader",
+            OperationErrorCode::TimelineSequenceCommandNotAllowed => {
+                "that command cannot be run inside a sequence"
+            }
             OperationErrorCode::TimelineMediaIncompatible => {
                 "media has no stream compatible with the timeline track"
             }

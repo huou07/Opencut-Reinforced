@@ -148,3 +148,187 @@ fn insert_compound(
         ClipSettings::Visual(VisualSettings::default()),
     ))
 }
+
+/// Runs one timeline command against a held sequence's timeline.
+fn run_in_sequence(
+    session: &mut ProjectSession,
+    sequence_id: &str,
+    command: serde_json::Value,
+) -> Result<CommandResult, OperationError> {
+    execute(
+        session,
+        "timeline.sequences.command",
+        json!({ "sequence_id": sequence_id, "command": command }),
+    )
+}
+
+/// The clip settings envelope a client sends, encoded from the real type.
+///
+/// Spelled by hand, a settings payload is a second definition of the same shape that
+/// silently goes stale; encoding the default keeps a fixture out of that business.
+fn settings_json() -> serde_json::Value {
+    serde_json::to_value(ClipSettings::Visual(VisualSettings::default()))
+        .expect("the default visual settings encode")
+}
+
+fn inner_track(track_id: &str) -> serde_json::Value {
+    json!({
+        "command_id": "timeline.track.add",
+        "schema_version": 2,
+        "arguments": { "track_id": track_id, "kind": "text" },
+    })
+}
+
+fn inner_text_clip(track_id: &str, clip_id: &str, seconds: i64) -> serde_json::Value {
+    json!({
+        "command_id": "timeline.clip.insert_content",
+        "arguments": {
+            "clip_id": clip_id,
+            "track_id": track_id,
+            "timeline_start": { "numerator": 0, "denominator": 1 },
+            "timeline_duration": { "numerator": seconds, "denominator": 1 },
+            "content": {
+                "type": "text",
+                "text": "inside",
+                "formatting": TextFormatting::default(),
+            },
+            "settings": settings_json(),
+        },
+    })
+}
+
+const INNER_TRACK: &str = "22222222-2222-4222-8222-222222222222";
+const INNER_CLIP: &str = "33333333-3333-4333-8333-333333333333";
+
+#[test]
+fn a_sequence_can_be_filled_from_inside_itself() {
+    let mut session = session_with_state("sequence-edit", 0);
+    create_sequence(&mut session, SEQUENCE_A, "Inner").unwrap();
+
+    run_in_sequence(&mut session, SEQUENCE_A, inner_track(INNER_TRACK)).unwrap();
+    run_in_sequence(
+        &mut session,
+        SEQUENCE_A,
+        inner_text_clip(INNER_TRACK, INNER_CLIP, 3),
+    )
+    .unwrap();
+
+    let held = session
+        .project()
+        .sequence(SequenceId::from_str(SEQUENCE_A).unwrap())
+        .unwrap()
+        .timeline();
+    assert_eq!(held.tracks().len(), 1);
+    assert_eq!(held.tracks()[0].clips().len(), 1);
+    assert_eq!(
+        held.tracks()[0].clips()[0].id(),
+        ClipId::from_str(INNER_CLIP).unwrap()
+    );
+    // The edit belongs to the sequence: a swap that leaked would put the inside of a
+    // sequence onto the root timeline, which is the failure this lane exists for.
+    assert!(
+        session.project().timeline().tracks().is_empty(),
+        "the root timeline must not gain the sequence's tracks"
+    );
+}
+
+#[test]
+fn an_edit_inside_a_sequence_is_one_undo_step() {
+    let mut session = session_with_state("sequence-edit-undo", 0);
+    create_sequence(&mut session, SEQUENCE_A, "Inner").unwrap();
+    run_in_sequence(&mut session, SEQUENCE_A, inner_track(INNER_TRACK)).unwrap();
+    run_in_sequence(
+        &mut session,
+        SEQUENCE_A,
+        inner_text_clip(INNER_TRACK, INNER_CLIP, 3),
+    )
+    .unwrap();
+
+    execute(&mut session, "history.undo", json!({})).unwrap();
+    let held = session
+        .project()
+        .sequence(SequenceId::from_str(SEQUENCE_A).unwrap())
+        .unwrap()
+        .timeline();
+    assert_eq!(held.tracks().len(), 1, "the track survives its clip's undo");
+    assert!(
+        held.tracks()[0].clips().is_empty(),
+        "one undo takes back one inner edit rather than the whole sequence"
+    );
+}
+
+#[test]
+fn a_command_that_is_not_a_timeline_edit_cannot_run_inside_a_sequence() {
+    let mut session = session_with_state("sequence-edit-refused-verb", 0);
+    create_sequence(&mut session, SEQUENCE_A, "Inner").unwrap();
+    let refused = run_in_sequence(
+        &mut session,
+        SEQUENCE_A,
+        json!({
+            "command_id": "shader.add",
+            "arguments": {
+                "shader_id": "44444444-4444-4444-8444-444444444444",
+                "name": "Nope",
+                "source": "not wgsl",
+            },
+        }),
+    )
+    .unwrap_err();
+    assert_eq!(
+        refused.code,
+        OperationErrorCode::TimelineSequenceCommandNotAllowed
+    );
+    // A registry verb is refused BEFORE it runs, so nothing was added.
+    assert!(session.project().shaders().is_empty());
+}
+
+#[test]
+fn an_edit_to_a_sequence_the_project_lacks_is_refused() {
+    let mut session = session_with_state("sequence-edit-missing", 0);
+    let refused = run_in_sequence(&mut session, SEQUENCE_A, inner_track(INNER_TRACK)).unwrap_err();
+    assert_eq!(refused.code, OperationErrorCode::TimelineSequenceNotFound);
+}
+
+#[test]
+fn an_inner_edit_the_timeline_refuses_lands_nothing() {
+    let mut session = session_with_state("sequence-edit-invalid", 0);
+    create_sequence(&mut session, SEQUENCE_A, "Inner").unwrap();
+    // A compound clip naming the sequence it is being placed INSIDE would make the
+    // sequence contain itself, which the registry validation refuses. The edit is
+    // reached through the inner door and must be refused for the same reason.
+    let refused = run_in_sequence(
+        &mut session,
+        SEQUENCE_A,
+        json!({
+            "command_id": "timeline.track.add",
+            "arguments": { "track_id": INNER_TRACK, "kind": "video" },
+        }),
+    )
+    .unwrap();
+    assert!(refused.changed);
+    let before = session.project().clone();
+    let bad = run_in_sequence(
+        &mut session,
+        SEQUENCE_A,
+        json!({
+            "command_id": "timeline.clip.insert_content",
+            "arguments": {
+                "clip_id": INNER_CLIP,
+                "track_id": INNER_TRACK,
+                "timeline_start": { "numerator": 0, "denominator": 1 },
+                "timeline_duration": { "numerator": 2, "denominator": 1 },
+                "content": { "type": "compound", "sequence": SEQUENCE_A },
+                "settings": settings_json(),
+            },
+        }),
+    );
+    assert!(
+        bad.is_err(),
+        "a sequence that contains itself must be refused from inside too"
+    );
+    assert_eq!(
+        session.project().sequences(),
+        before.sequences(),
+        "a refused inner edit must not change the sequence"
+    );
+}

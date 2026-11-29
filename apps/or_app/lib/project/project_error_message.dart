@@ -84,6 +84,7 @@ String projectErrorMessage(
   'TIMELINE_SEQUENCE_NOT_FOUND' => 'That sequence is no longer in this project. Refresh the project to see its sequences.',
   'TIMELINE_SEQUENCE_IN_USE' => 'A clip still draws that sequence. Remove the clip, or point it at another sequence, before removing the sequence.',
   'TIMELINE_SEQUENCE_TOO_DEEP' => 'That sequence already contains this one. A sequence cannot reach itself.',
+  'TIMELINE_SEQUENCE_COMMAND_NOT_ALLOWED' => 'That edit cannot be made inside a sequence. Open the sequence and use a timeline edit instead.',
   'SHADER_NOT_FOUND' => 'That shader is no longer in this project. Refresh the project to see the shaders it holds.',
   'SHADER_IN_USE' => 'A layer still draws that shader. Change the layer, or point it at another shader, before removing the shader.',
 

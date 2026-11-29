@@ -8211,3 +8211,111 @@ fn timeline_add_shader_refuses_a_source_it_cannot_read() {
         "{failure}"
     );
 }
+
+/// The payload a text clip is placed with, encoded from the real types.
+///
+/// Spelled by hand this is a second definition of two shapes that a change to either
+/// one would leave stale — and the settings envelope in particular carries fields no
+/// fixture should have to know about.
+fn inner_clip_arguments() -> String {
+    serde_json::json!({
+        "clip_id": "33333333-3333-4333-8333-333333333333",
+        "track_id": "22222222-2222-4222-8222-222222222222",
+        "timeline_start": { "numerator": 0, "denominator": 1 },
+        "timeline_duration": { "numerator": 2, "denominator": 1 },
+        "content": {
+            "type": "text",
+            "text": "inside",
+            "formatting": or_core::TextFormatting::DEFAULT,
+        },
+        "settings": serde_json::to_value(ClipSettings::Visual(or_core::VisualSettings::default()))
+            .expect("the default visual settings encode"),
+    })
+    .to_string()
+}
+
+#[test]
+fn a_sequence_can_be_filled_without_leaving_the_sequence() {
+    let directory = TestDirectory::new();
+    let path = directory.project_path();
+    create_project(&path, "Inside");
+    let (created, _) = json_success(path_args(
+        &["timeline", "add-sequence"],
+        "--project",
+        &path,
+        &["--name", "Inner", "--json"],
+    ));
+    let sequence_id = created["sequence_id"]
+        .as_str()
+        .expect("the created sequence's id")
+        .to_owned();
+
+    // A track, then a clip, both placed through the sequence rather than through the
+    // root timeline. The verb takes the ordinary command and its own arguments, so
+    // there is one rule set for both levels instead of a second family of verbs.
+    let (_, added) = json_success(path_args(
+        &["timeline", "in-sequence"],
+        "--project",
+        &path,
+        &[
+            "--id",
+            &sequence_id,
+            "--do",
+            "timeline.track.add",
+            "--arguments",
+            r#"{"track_id":"22222222-2222-4222-8222-222222222222","kind":"text"}"#,
+            "--json",
+        ],
+    ));
+    assert!(added.status.success());
+    let (_, placed) = json_success(path_args(
+        &["timeline", "in-sequence"],
+        "--project",
+        &path,
+        &[
+            "--id",
+            &sequence_id,
+            "--do",
+            "timeline.clip.insert_content",
+            "--arguments",
+            inner_clip_arguments().as_str(),
+            "--json",
+        ],
+    ));
+    assert!(placed.status.success());
+
+    // The sequence holds the clip, and the ROOT timeline is still empty: the edit went
+    // inside, which is the whole claim this verb makes.
+    let (detail, _) = json_success(path_args(
+        &["timeline", "sequences"],
+        "--project",
+        &path,
+        &["--json"],
+    ));
+    let listed = detail["sequences"]
+        .as_array()
+        .or_else(|| detail.as_array())
+        .expect("a list of sequences");
+    let inner = listed
+        .iter()
+        .find(|row| row["id"].as_str() == Some(sequence_id.as_str()))
+        .expect("the sequence we made");
+    assert_eq!(
+        inner["clips"].as_u64(),
+        Some(1),
+        "the sequence holds a clip"
+    );
+    assert_eq!(inner["tracks"].as_u64(), Some(1));
+
+    let (root, _) = json_success(path_args(
+        &["timeline", "tracks"],
+        "--project",
+        &path,
+        &["--json"],
+    ));
+    let tracks = root["tracks"].as_array().cloned().unwrap_or_default();
+    assert!(
+        tracks.is_empty(),
+        "the root timeline must not gain the sequence's track"
+    );
+}

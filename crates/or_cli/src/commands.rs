@@ -5631,6 +5631,7 @@ const TIMELINE_ACTIONS: &[&str] = &[
     "set-shader",
     "remove-shader",
     "insert-compound",
+    "in-sequence",
     "remove-track",
     "move-track",
     "insert-clip",
@@ -8039,6 +8040,74 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                 attached,
                 json,
                 Some(("clip_id", clip_id.to_string())),
+            ))
+        }
+        "in-sequence" => {
+            // One verb rather than a second family of verbs, because a sequence IS a
+            // timeline and its edits are the timeline's own: `--do` names the command
+            // and `--arguments` is the payload that command already documents. A new
+            // timeline verb is usable here the day it exists, and there is no second
+            // copy of its rules to keep in step.
+            let options = Options::parse(
+                action_args,
+                &[
+                    "--project",
+                    "--attach",
+                    "--id",
+                    "--do",
+                    "--arguments",
+                    "--input",
+                ],
+                &[],
+                json,
+            )?;
+            let (path, attached) = media_project_path(&options, json)?;
+            let sequence_id = required_name(&options, "--id", json)?
+                .parse::<SequenceId>()
+                .map_err(|_| CliError::usage(json, "--id must be a sequence ID"))?;
+            let command_id = required_name(&options, "--do", json)?;
+            let arguments = match options.value("--arguments") {
+                Some(value) => {
+                    let text = value
+                        .to_str()
+                        .ok_or_else(|| CliError::usage(json, "--arguments must be valid UTF-8"))?;
+                    serde_json::from_str::<Value>(text)
+                        .map_err(|_| CliError::usage(json, "--arguments must be a JSON object"))?
+                }
+                None => match options.value("--input") {
+                    Some(value) => {
+                        let file = Path::new(value);
+                        let text = std::fs::read_to_string(file).map_err(|error| {
+                            CliError::usage(json, format!("--input could not be read: {error}"))
+                        })?;
+                        serde_json::from_str::<Value>(&text)
+                            .map_err(|_| CliError::usage(json, "--input must hold a JSON object"))?
+                    }
+                    None => Value::Object(serde_json::Map::new()),
+                },
+            };
+            let result = timeline_mutation(
+                &path,
+                attached,
+                "timeline.sequences.command",
+                // No `schema_version`: the inner call is this build calling its own
+                // dispatch table, so the version the table publishes IS the version.
+                // Stating one here would mean the CLI carried a copy of a number the
+                // core already knows, and would go stale the day a descriptor moves.
+                json!({
+                    "sequence_id": sequence_id,
+                    "command": {
+                        "command_id": command_id,
+                        "arguments": arguments,
+                    },
+                }),
+                json,
+            )?;
+            Ok(render_timeline_command(
+                &result,
+                attached,
+                json,
+                Some(("sequence_id", sequence_id.to_string())),
             ))
         }
         "remove-sequence" => {

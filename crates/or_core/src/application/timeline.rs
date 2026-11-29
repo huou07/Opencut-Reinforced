@@ -7,6 +7,41 @@ use serde_json::Value;
 use super::media::deserialize_canonical_media_id;
 use super::*;
 
+/// The commands a held sequence's timeline may be edited with.
+///
+/// Everything that edits a TIMELINE and nothing that edits the project around it: no
+/// media, no shader or sequence registry, no project rename, and no undo or redo (a
+/// history entry is about the document, and the inside of a sequence is not a document
+/// of its own). The list is deliberately the timeline's own verbs rather than a new
+/// set, so a verb added for the root is one line away from working inside a sequence
+/// and its rules are never duplicated.
+const SEQUENCE_EDIT_COMMANDS: [&str; 24] = [
+    TIMELINE_TRACK_ADD_ID,
+    TIMELINE_TRACK_REMOVE_ID,
+    TIMELINE_TRACK_SET_STATE_ID,
+    TIMELINE_TRACK_MOVE_ID,
+    TIMELINE_CLIP_INSERT_ID,
+    TIMELINE_CLIP_INSERT_CONTENT_ID,
+    TIMELINE_CAPTIONS_IMPORT_ID,
+    TIMELINE_CLIP_MOVE_ID,
+    TIMELINE_CLIPS_MOVE_ID,
+    TIMELINE_CLIP_UPDATE_ID,
+    TIMELINE_CLIP_DELETE_ID,
+    TIMELINE_CLIP_TRIM_ID,
+    TIMELINE_CLIP_SPLIT_ID,
+    TIMELINE_CLIP_DUCK_ID,
+    TIMELINE_CLIP_SLIP_ID,
+    TIMELINE_CLIP_ROLL_ID,
+    TIMELINE_CLIP_SLIDE_ID,
+    TIMELINE_CLIP_RIPPLE_DELETE_ID,
+    TIMELINE_CLIPS_LINK_ID,
+    TIMELINE_MARKER_ADD_ID,
+    TIMELINE_MARKER_MOVE_ID,
+    TIMELINE_MARKER_RENAME_ID,
+    TIMELINE_MARKER_DELETE_ID,
+    TIMELINE_SEQUENCE_SETTINGS_ID,
+];
+
 impl ProjectSession {
     pub(super) fn apply_timeline_track_add(
         &mut self,
@@ -2259,6 +2294,113 @@ impl ProjectSession {
         Ok(change_set)
     }
 
+    /// Runs one ordinary timeline command INSIDE a held sequence.
+    ///
+    /// A sequence IS a timeline, and every rule about timelines already exists: a clip
+    /// may not overlap another, a locked track refuses edits, a compound may not nest
+    /// past the ceiling. Writing a second family of verbs for the inside of a sequence
+    /// would be a second copy of those rules, and two copies of a rule are two rules
+    /// that can disagree. So this verb presents the held sequence's timeline as the
+    /// project's own for exactly one dispatch, runs the SAME handler through the SAME
+    /// table, and then reports the result as one registry change.
+    ///
+    /// Three things make the swap safe:
+    ///
+    /// * the inner command must be one of [`SEQUENCE_EDIT_COMMANDS`], so a verb that
+    ///   edits the project, its media or the registries cannot reach this path;
+    /// * the history the inner handler wrote is discarded, because it describes indices
+    ///   in a timeline that is not the root one; the single entry written here carries
+    ///   the whole sequence, which is what undo needs to restore it;
+    /// * the edited registry is validated BEFORE it is installed, so a refused edit
+    ///   has not happened rather than being rolled back.
+    ///
+    /// The change set reported is the registry change, not the inner one. A caller
+    /// already knows which clip it asked to add; what it cannot know is that the
+    /// document-level truth is "this sequence is different now".
+    pub(super) fn apply_timeline_sequences_command(
+        &mut self,
+        arguments: Value,
+    ) -> Result<ChangeSet, OperationError> {
+        let arguments: TimelineSequencesCommandArguments = serde_json::from_value(arguments)
+            .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+        let inner = arguments.command;
+        if !SEQUENCE_EDIT_COMMANDS.contains(&inner.command_id.as_str()) {
+            return Err(OperationError::new(
+                OperationErrorCode::TimelineSequenceCommandNotAllowed,
+            ));
+        }
+        let descriptor = COMMANDS
+            .iter()
+            .find(|descriptor| descriptor.id == inner.command_id)
+            .ok_or_else(|| OperationError::new(OperationErrorCode::UnknownCommand))?;
+        // The inner version is OPTIONAL, and an absent one means "this build's current
+        // version", because the inner command is not a client negotiating a schema: it
+        // is a call this same build makes into its own table. A caller that states a
+        // version anyway is still held to the descriptor's rule, so a wrong number is
+        // reported rather than quietly corrected.
+        let schema_version = inner.schema_version.unwrap_or(descriptor.schema_version);
+        let schema_supported = if descriptor.id == TIMELINE_TRACK_ADD_ID {
+            matches!(schema_version, 1 | 2)
+        } else {
+            schema_version == descriptor.schema_version
+        };
+        if !schema_supported {
+            return Err(OperationError::new(
+                OperationErrorCode::UnsupportedCommandSchema,
+            ));
+        }
+
+        let index = self
+            .project
+            .sequences()
+            .iter()
+            .position(|sequence| sequence.id() == arguments.sequence_id)
+            .ok_or_else(|| OperationError::new(OperationErrorCode::TimelineSequenceNotFound))?;
+
+        let root = self
+            .project
+            .swap_timeline_for_command(self.project.sequences()[index].timeline().clone());
+        let revision = self.project_revision();
+        let undo_len = self.history.undo.len();
+        let redo = std::mem::take(&mut self.history.redo);
+
+        let outcome =
+            self.dispatch_command(inner.command_id.as_str(), schema_version, inner.arguments);
+
+        // Read the edited timeline back out and put the root where it belongs, whether
+        // or not the inner command succeeded.
+        let edited = self.project.swap_timeline_for_command(root);
+        self.project.set_revision_for_command(revision);
+        self.history.undo.truncate(undo_len);
+        self.history.redo = redo;
+        let inner_change_set = outcome?;
+
+        if inner_change_set.is_empty() {
+            return Ok(inner_change_set);
+        }
+
+        let mut after = self.project.sequences().to_vec();
+        after[index] = after[index].with_timeline(edited);
+        if self.project.validate_sequence_registry(&after).is_err() {
+            return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+        }
+
+        let before = self.project.sequences().to_vec();
+        let before_rows = before.iter().map(SequenceRow::of).collect::<Vec<_>>();
+        let after_rows = after.iter().map(SequenceRow::of).collect::<Vec<_>>();
+        let after_revision = self
+            .project_revision()
+            .checked_next()
+            .map_err(|_| OperationError::new(OperationErrorCode::RevisionOverflow))?;
+        let change_set = ChangeSet::timeline_sequences_changed(before_rows, after_rows)?;
+        let history_entry = change_set.clone();
+        self.project
+            .set_sequences_for_command(after, after_revision);
+        self.history.undo.push(history_entry);
+        self.history.redo.clear();
+        Ok(change_set)
+    }
+
     /// Adds a shader to the project's library.
     pub(super) fn apply_shader_add(
         &mut self,
@@ -2788,6 +2930,35 @@ struct TimelineClipInsertContentArguments {
     timeline_duration: RationalTimeArguments,
     content: ClipContent,
     settings: ClipSettings,
+}
+
+/// One command call, with the version optional.
+///
+/// [`CommandCall`] is also the transaction payload, where a version is mandatory because
+/// a client is naming a schema it was written against. Here the caller is this build
+/// calling its own table, so leaving the version out means "current" and stating one is
+/// still checked.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScopedCommandCall {
+    command_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    schema_version: Option<u64>,
+    arguments: Value,
+}
+
+/// One timeline command, scoped to a held sequence rather than the root timeline.
+///
+/// The inner call is a whole [`CommandCall`], because the point of this verb is that
+/// the set of editable commands is the timeline's own set: a new edit verb becomes
+/// usable inside a sequence the day it exists, and no second copy of its rules is
+/// written. Which verbs are allowed is [`SEQUENCE_EDIT_COMMANDS`], checked in the
+/// handler so the list is one place rather than a second dispatch table.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimelineSequencesCommandArguments {
+    sequence_id: crate::SequenceId,
+    command: ScopedCommandCall,
 }
 
 #[derive(Deserialize)]

@@ -206,6 +206,17 @@ requirement is satisfied by a per-platform implementation.
   where it would be written and where a hand-patched file would be read. A project
   holding no sequences writes no `sequences` key at all.
 
+### R16e — a sequence is edited from inside itself
+
+A held sequence's timeline is edited by the SAME commands that edit the root timeline, reached through one scoped verb (`timeline.sequences.command`) that names the sequence and carries one ordinary command call.
+
+- The set of commands allowed inside a sequence is the timeline's own verbs: no media, no registries, no project rename, no undo or redo. A verb that is not in that set is refused with `TIMELINE_SEQUENCE_COMMAND_NOT_ALLOWED` before it runs.
+- The inner command's schema version is OPTIONAL, and an absent one means this build's current version for that command. Stating one is still checked against the descriptor, so a wrong number is reported rather than silently corrected.
+- The change is ONE history entry: undoing it restores the sequence as it was, not the sequence's individual clip operations. The inner handler's history is discarded because it names indices in a timeline that is not the root one.
+- The root timeline is untouched by an edit inside a sequence, and the document's revision moves once per scoped command.
+- The edited registry is validated BEFORE it is installed. Every held sequence is walked for nesting depth and cycles from ITSELF, not only from the root, because a sequence can now be filled before anything draws it.
+- A sequence that does not exist is refused with `TIMELINE_SEQUENCE_NOT_FOUND`.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -225,6 +236,7 @@ requirement is satisfied by a per-platform implementation.
 | R16a, AC10a | `crates/or_core/src/application/tests/sequences.rs` (six lanes: name/rate/canvas, a name it cannot show, one undo step each, a sequence a clip draws, a missing sequence, an audio track); `crates/or_cli/tests/semantic_cli.rs::timeline_sequences_are_created_listed_and_removed`; `apps/or_app/test/project_error_message_test.dart` (the three refusals read as sentences) | unit + CLI + widget |
 | R16c, AC10c | `apps/or_app/test/sequence_clip_paste_test.dart` (both lanes proven red by disabling the compound clipboard arm) | widget |
 | R16b, AC10b | `crates/or_app_bridge/src/preview.rs::a_compound_clip_draws_the_sequence_it_names` (byte identity, proven red by disabling the nested branch); `crates/or_cli/tests/semantic_cli.rs::a_compound_clip_can_be_placed_and_is_refused_when_it_names_nothing` | unit + CLI |
+| R16e | `crates/or_core/src/application/tests/sequences.rs` (five lanes: a sequence filled from inside itself and the root left empty, one undo step per inner edit, a registry verb refused before it runs, a missing sequence, a self-containing sequence refused from inside and nothing landed — all proven red by disabling the verb allow-list, the root restore, and the per-sequence walk in turn); `crates/or_cli/tests/semantic_cli.rs::a_sequence_can_be_filled_without_leaving_the_sequence` | unit + CLI |
 | R16, AC10 | `crates/or_core/src/project_document.rs::a_compound_clip_keeps_its_sequence_across_a_save_and_a_load` (a compound clip resolves to the same inner clip id after a round trip, and an empty registry writes no key), `::a_compound_clip_naming_a_missing_sequence_is_refused`, `::a_sequence_that_contains_itself_cannot_be_written` (the encoder refuses it, and a hand-patched file is refused by the reader through the same walk) | unit |
 
 ## Non-goals and rejected alternatives
