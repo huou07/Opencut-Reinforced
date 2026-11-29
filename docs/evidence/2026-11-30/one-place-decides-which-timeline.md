@@ -102,6 +102,31 @@ onDeleteClip: _openSequence == null
 | Two spellings of one scope are one scope | `two different open sequences give two different targets` and its neighbours | the identity-equality version failed this lane |
 | A sequence is reshaped for the panel, not re-modelled | nine lanes in `timeline_sequence_view_test.dart` | — |
 
+## Three more lanes, and the one that made the boundary real
+
+| Claim | Lane | Proven red by |
+|---|---|---|
+| A clip can be cut inside a shot and the root does not move | `a_clip_split_inside_a_sequence_is_two_clips_there` | pointing the scoped split at the root verb |
+| A clip belongs to ONE shot, not to a clip id | `a_clip_from_another_sequence_cannot_be_edited_through_this_ones_scope` | making the sequence lookup accept the first sequence it sees |
+| A title written from the timeline goes into the shot | the widget lanes plus the scoped insert they reach | — |
+
+The second one is the one worth keeping. A scope and a clip id are two independent arguments,
+so a caller can pair one shot's scope with another shot's clip, and the correct answer is
+`TIMELINE_CLIP_NOT_FOUND` — because the engine resolves the clip inside the timeline the scope
+selects. Without that, "scope" would be a label rather than a boundary, and a caller who
+mislabelled one argument would edit a shot they were not looking at.
+
+`split_sequence_clip` and `ripple_delete_sequence_clip` were added for the same reason: the
+panel now offers cut and ripple-delete, and a control with no scoped door reaches the root
+verb, which on a sequence's clip id would cut a root clip that happens to share it. The second
+half of a split is a new clip, so its id is minted at the bridge exactly as the root verb mints
+it: the engine is told which clip to make, not asked to invent one.
+
+**Add title** inside a drill-in writes into the open sequence at the playhead, creating a text
+track when the sequence has none. The refusal committed an hour earlier (hiding the control)
+was the right answer while there was nowhere for the clip to go; now there is, so the control
+reaches the scoped insert instead of refusing.
+
 ## What this does NOT claim
 
 * **No full GUI round trip is proven by a lane.** The window's open→edit→close path is

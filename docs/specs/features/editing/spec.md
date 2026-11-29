@@ -440,6 +440,11 @@ A compound clip occupies one block on the timeline, and the timeline it draws is
   on one project edit the same sequence, both succeed, and the loser silently overwrites the
   winner. `expected_revision` is therefore a parameter of every scoped verb, exactly as it is
   of every root verb, and the window passes the read model it is showing.
+- **R16q** A scoped edit MUST resolve its clip inside the timeline its scope names, and MUST
+  refuse a clip that is not there. A scope and a clip id are two independent arguments, so a
+  caller can pair one shot's scope with another shot's clip; the correct answer is
+  `TIMELINE_CLIP_NOT_FOUND`, not "edit whichever timeline holds a clip with this id". Without
+  the refusal, `scope` would be a label rather than a boundary.
 - **R16p** The timeline panel MUST know which timeline it is drawing, as ONE value, and MUST
   NOT offer a control whose only outcome is a refusal at that level. A held sequence has no
   markers (a marker can only be recorded on the project's own timeline) and cannot hold a
@@ -503,6 +508,7 @@ A compound clip occupies one block on the timeline, and the timeline it draws is
 | R16m | `crates/or_app_bridge/src/api/timeline.rs::sequence_edit_verb_tests::a_scoped_edit_from_a_stale_window_is_refused_rather_than_applied` and `crates/or_core/src/application/tests/sequences.rs` (the five scoped lanes) — the first proves the scope's revision rule, and the core lanes prove the same body serves both doors. **Proven red** by restoring the defect (reading the revision from the session): `a stale window must not be allowed to write`. Routing `TimelineScope::Sequence` into the root table fails 10 lanes | unit |
 | R16n | same lane — the refusal is `REVISION_CONFLICT`, which the window turns into "refresh before trying again", and the lane also asserts the refused edit changed nothing | unit |
 | R16p | `apps/or_app/test/timeline_sequence_view_test.dart` (nine lanes) — the target rule from the one fact, two spellings of one scope comparing equal, and the reshaped sequence keeping each clip attached to its track; the panel's own 10 lanes in `sequence_contents_panel_test.dart` cover the hidden controls | widget |
+| R16q | `crates/or_app_bridge/src/api/timeline.rs::sequence_edit_verb_tests::a_clip_from_another_sequence_cannot_be_edited_through_this_ones_scope` — a clip id from the first shot aimed at the second shot's scope must be refused as `TIMELINE_CLIP_NOT_FOUND`, and the shot the clip belongs to must be unchanged. **Proven red** by making the sequence lookup accept the first sequence it sees: `a clip of another sequence must not be editable through this one` | unit |
 
 ## Non-goals and rejected alternatives
 
