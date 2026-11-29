@@ -310,18 +310,26 @@ fn source_dependencies(
     kind: CompositionSourceKind,
     bytes: &[u8],
 ) -> Vec<or_core::CompositionDependency> {
-    if kind != CompositionSourceKind::Scene {
-        return Vec::new();
-    }
-    let Ok(scene) = or_motion::parse_motion_scene(bytes) else {
-        return Vec::new();
+    let roots: Vec<String> = match kind {
+        CompositionSourceKind::Scene => match or_motion::parse_motion_scene(bytes) {
+            Ok(scene) => scene
+                .assets
+                .iter()
+                .map(|asset| asset.path.clone())
+                .collect(),
+            Err(_) => return Vec::new(),
+        },
+        // The same rule the CLI applies, through the same function: a code file's imports
+        // are dependencies whether the record came from a verb or from a button.
+        CompositionSourceKind::Code => {
+            let own = source
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_default();
+            std::iter::once(own).collect()
+        }
     };
-    let paths: Vec<String> = scene
-        .assets
-        .iter()
-        .map(|asset| asset.path.clone())
-        .collect();
-    or_core::CompositionDependency::read_beside(source, &paths)
+    or_core::CompositionDependency::read_transitively(source, &roots)
 }
 
 pub fn create_project(path: String, name: String) -> Result<ProjectHostHandle, ProjectBridgeError> {

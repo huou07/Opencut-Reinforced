@@ -125,6 +125,9 @@ impl CompositionDependency {
     /// nothing: a missing dependency is not an input, and a link that recorded one would
     /// report the row missing over a scene the renderer would refuse for the same reason.
     pub fn read_beside(source: &std::path::Path, paths: &[String]) -> Vec<Self> {
+        // One level, for a caller that already knows its list is complete.
+        // `read_transitively` is the one the record and refresh paths use, because a
+        // dependency can name its own.
         let base = source.parent().unwrap_or_else(|| std::path::Path::new("."));
         paths
             .iter()
@@ -135,6 +138,127 @@ impl CompositionDependency {
             })
             .take(Self::MAX_DEPENDENCIES)
             .collect()
+    }
+
+    /// The dependencies a source names, plus what THOSE files name, walked to a bound.
+    ///
+    /// A scene's `assets[]` is one level. A code file's imports are not: `render.py`
+    /// imports `palette.py`, which imports `timings.py`, and editing the third changes
+    /// the picture while the first is byte-identical — so a link that watched only the
+    /// file the person named would answer `current` about a render that no longer
+    /// matches. That is a WRONG answer, not a missing one, which is why it is worth
+    /// walking.
+    ///
+    /// The walk is bounded in BOTH directions the renderer bounds it: `MAX_DEPENDENCIES`
+    /// files, and [`Self::MAX_DEPENDENCY_DEPTH`] levels, because an import graph is a
+    /// graph and a cycle would otherwise be Walked until the file cap hid it. Each file
+    /// is folded in once by its resolved path, so a diamond (`a` and `b` both importing
+    /// `c`) records `c` once, and a cycle stops when it reaches a file it already has.
+    ///
+    /// What it does NOT do: decide which imports the language actually loads. It reads
+    /// the names a file STATES — `use`/`mod` for Rust, `import`/`from` for Python — and
+    /// resolves the ones that land on a file beside it. A name that resolves to a package
+    /// or to nothing is left out, because no render read it.
+    pub fn read_transitively(source: &std::path::Path, roots: &[String]) -> Vec<Self> {
+        let base = source.parent().unwrap_or_else(|| std::path::Path::new("."));
+        let mut collected: Vec<Self> = Vec::new();
+        let mut seen: std::collections::BTreeSet<std::path::PathBuf> =
+            std::collections::BTreeSet::new();
+        // One queue of (path relative to the source, how deep), breadth first, so the cap
+        // keeps the files NEAREST the source when a graph is wider than it.
+        let mut queue: std::collections::VecDeque<(String, u8)> = roots
+            .iter()
+            .filter(|path| Self::is_watchable(path))
+            .map(|path| (path.clone(), 0_u8))
+            .collect();
+        while let Some((path, depth)) = queue.pop_front() {
+            if collected.len() >= Self::MAX_DEPENDENCIES {
+                break;
+            }
+            let resolved = base.join(&path);
+            let Ok(canonical) = resolved.canonicalize() else {
+                continue;
+            };
+            if !seen.insert(canonical) {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&resolved) else {
+                continue;
+            };
+            let imports = Self::imports_of(&bytes);
+            collected.push(Self::new(path.clone(), Self::digest_of(&bytes)));
+            if depth >= Self::MAX_DEPENDENCY_DEPTH {
+                continue;
+            }
+            for named in imports {
+                if !Self::is_watchable(&named) {
+                    continue;
+                }
+                queue.push_back((named, depth + 1));
+            }
+        }
+        collected
+    }
+
+    /// How far from the source a transitive dependency is still recorded.
+    ///
+    /// Three levels reaches `render.py` → `palette.py` → `timings.py`, which is what a
+    /// person writes by hand. A deeper graph is not refused; it is simply not claimed,
+    /// and the row's own count says how many files were watched.
+    pub const MAX_DEPENDENCY_DEPTH: u8 = 3;
+
+    /// The files a source's text NAMES, relative to the source's own folder.
+    ///
+    /// Deliberately a text scan rather than a parser: this asks "which sibling files does
+    /// this file mention", and a language's own loader is the only thing that could
+    /// answer it exactly. Being conservative is the point — a name that does not land on
+    /// an existing file beside the source is dropped by the caller, so a wrong guess
+    /// costs nothing and a missed import is what the bound is for.
+    fn imports_of(bytes: &[u8]) -> Vec<String> {
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            return Vec::new();
+        };
+        let mut names = Vec::new();
+        for line in text.lines() {
+            let line = line.trim();
+            if line.starts_with("//") || line.starts_with('#') {
+                continue;
+            }
+            let stripped = line.strip_prefix("from ").or_else(|| {
+                // `import a, b as c` and `import a` both name the FIRST module; the rest
+                // are aliases of the same statement.
+                line.strip_prefix("import ")
+            });
+            let Some(rest) = stripped else {
+                // Rust: `mod palette;` and `use palette::…;`
+                for prefix in ["mod ", "pub mod ", "use ", "pub use "] {
+                    if let Some(rest) = line.strip_prefix(prefix) {
+                        names.extend(Self::pythonish(rest));
+                    }
+                }
+                continue;
+            };
+            names.extend(Self::pythonish(rest));
+        }
+        names
+    }
+
+    /// Turns the tail of an import statement into candidate relative file names.
+    fn pythonish(rest: &str) -> Vec<String> {
+        let head = rest
+            .split(|c: char| c.is_whitespace() || c == ';' || c == ',' || c == ':')
+            .find(|part| !part.is_empty())
+            .unwrap_or("");
+        if head.is_empty() || head.starts_with('{') || head.starts_with('"') {
+            return Vec::new();
+        }
+        let dotted = head.replace("::", "/").replace('.', "/");
+        let mut candidates = Vec::new();
+        for extension in ["py", "rs"] {
+            candidates.push(format!("{dotted}.{extension}"));
+            candidates.push(format!("{dotted}/mod.{extension}"));
+        }
+        candidates
     }
 
     /// A digest of one dependency file's bytes.
@@ -1051,6 +1175,11 @@ mod tests {
     /// `No space left on device (os error 28)`.
     fn scratch(label: &str) -> or_scratch::Scratch {
         or_scratch::Scratch::new(label)
+    }
+
+    /// One file in the scratch folder, created if the folder is not there yet.
+    fn write(base: &std::path::Path, name: &str, bytes: &[u8]) {
+        std::fs::write(base.join(name), bytes).expect("the fixture file is writable");
     }
 
     fn link(id: &str, source: &str, digest: &str) -> CompositionLink {
@@ -2006,6 +2135,93 @@ mod tests {
     /// makes that safe: `digest_of_reads` with the digests just read equals
     /// `digest_of_inputs` with the same files on disk — so a caller that folded in
     /// what it read is asking the same question as one that re-read.
+    /// A file three levels down is a dependency, and editing it makes the row stale.
+    ///
+    /// The defect this pins: `render.py` imports `palette.py`, which imports `timings.py`.
+    /// Editing the THIRD file changes the picture while the first is byte-identical, so a
+    /// link watching only the file the person named would answer `current` about a render
+    /// that no longer matches — a wrong answer rather than a missing one.
+    #[test]
+    fn a_dependency_of_a_dependency_is_watched() {
+        let scratch = scratch("imports");
+        let base = scratch.path();
+        write(base, "render.py", b"import palette\nprint('render')\n");
+        write(base, "palette.py", b"from timings import FRAMES\n");
+        write(base, "timings.py", b"FRAMES = 30\n");
+
+        let read = CompositionDependency::read_transitively(
+            &base.join("render.py"),
+            &["render.py".to_owned()],
+        );
+        let paths: Vec<&str> = read.iter().map(|entry| entry.path()).collect();
+        assert!(
+            paths.contains(&"timings.py"),
+            "a file two imports deep is still read at render time; watched: {paths:?}"
+        );
+
+        // The rendered picture would change, so the digest must move.
+        let before = read
+            .iter()
+            .find(|entry| entry.path() == "timings.py")
+            .expect("timings is a dependency")
+            .digest()
+            .to_owned();
+        write(base, "timings.py", b"FRAMES = 60\n");
+        let after = CompositionDependency::read_transitively(
+            &base.join("render.py"),
+            &["render.py".to_owned()],
+        )
+        .into_iter()
+        .find(|entry| entry.path() == "timings.py")
+        .expect("timings is still a dependency")
+        .digest()
+        .to_owned();
+        assert_ne!(
+            before, after,
+            "editing a deep dependency must move its digest"
+        );
+    }
+
+    /// A diamond and a cycle each record a file once, and a cycle terminates.
+    #[test]
+    fn an_import_graph_records_each_file_once_and_survives_a_cycle() {
+        let scratch = scratch("cycles");
+        let base = scratch.path();
+        // a imports b and c; b imports c; c imports a. A naive walk never returns.
+        write(base, "a.py", b"import b\nimport c\n");
+        write(base, "b.py", b"import c\n");
+        write(base, "c.py", b"import a\n");
+
+        let read =
+            CompositionDependency::read_transitively(&base.join("a.py"), &["a.py".to_owned()]);
+        let paths: Vec<&str> = read.iter().map(|entry| entry.path()).collect();
+        for name in ["a.py", "b.py", "c.py"] {
+            assert_eq!(
+                paths.iter().filter(|path| **path == name).count(),
+                1,
+                "{name} must be recorded exactly once in {paths:?}"
+            );
+        }
+    }
+
+    /// A name that lands on nothing beside the source is not a dependency.
+    #[test]
+    fn an_import_that_names_no_local_file_is_left_out() {
+        let scratch = scratch("stdlib");
+        let base = scratch.path();
+        write(base, "render.py", b"import os\nimport sys\n");
+        let read = CompositionDependency::read_transitively(
+            &base.join("render.py"),
+            &["render.py".to_owned()],
+        );
+        let paths: Vec<&str> = read.iter().map(|entry| entry.path()).collect();
+        assert_eq!(
+            paths,
+            vec!["render.py"],
+            "a standard-library name resolves to no file here, so nothing else is watched"
+        );
+    }
+
     #[test]
     fn a_dependency_is_read_once_for_both_its_state_and_its_digest() {
         let guard = scratch("dep-once");
