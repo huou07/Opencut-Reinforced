@@ -4676,6 +4676,43 @@ abstract interface class ProjectGateway {
     required String clipId,
   });
 
+  /// Moves SEVERAL clips inside a sequence by one delta.
+  Future<ProjectActionResult> moveSequenceClips(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required List<String> clipIds,
+    required ProjectRationalTime delta,
+  });
+
+  /// Slips a clip's source inside a sequence, leaving it where it sits.
+  Future<ProjectActionResult> slipSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+    required ProjectRationalTime delta,
+  });
+
+  /// Rolls an edit point inside a sequence.
+  Future<ProjectActionResult> rollSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+    required ProjectRationalTime delta,
+  });
+
+  /// Slides a clip inside a sequence, closing one gap and opening the other.
+  Future<ProjectActionResult> slideSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+    required ProjectRationalTime delta,
+  });
+
   /// Moves a track INSIDE a sequence to a new position.
   Future<ProjectActionResult> moveSequenceTrack(
     ProjectSessionHandle session,

@@ -130,6 +130,10 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onInsertSequenceTitle,
     this.onAskMoveSequenceClip,
     this.onTrimSequenceClip,
+    this.onMoveSequenceClips,
+    this.onSlipSequenceClip,
+    this.onRollSequenceClip,
+    this.onSlideSequenceClip,
     this.onMoveSequenceTrack,
     this.onRemoveSequenceTrack,
     this.onSetSequenceTrackState,
@@ -387,6 +391,39 @@ class EditorShellPreviewScreen extends StatefulWidget {
     String edge,
   )?
   onTrimSequenceClip;
+
+  /// Moves several clips inside a held sequence by one delta.
+  final Future<bool> Function(
+    String sequenceId,
+    String trackId,
+    List<String> clipIds,
+    ProjectRationalTime delta,
+  )?
+  onMoveSequenceClips;
+
+  /// Slips a clip's source inside a held sequence.
+  final Future<bool> Function(
+    String sequenceId,
+    String clipId,
+    ProjectRationalTime delta,
+  )?
+  onSlipSequenceClip;
+
+  /// Rolls an edit point inside a held sequence.
+  final Future<bool> Function(
+    String sequenceId,
+    String clipId,
+    ProjectRationalTime delta,
+  )?
+  onRollSequenceClip;
+
+  /// Slides a clip inside a held sequence.
+  final Future<bool> Function(
+    String sequenceId,
+    String clipId,
+    ProjectRationalTime delta,
+  )?
+  onSlideSequenceClip;
 
   /// Moves a track inside a held sequence, answering whether it landed.
   final Future<bool> Function(String sequenceId, String trackId, int toIndex)?
@@ -1853,6 +1890,26 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     return null;
   }
 
+  /// Applies one spatial clip edit INSIDE the open sequence.
+  ///
+  /// The four share a body because they differ only in which verb they reach: the panel
+  /// decides WHAT to do and the target decides WHERE, and a handler per control would repeat
+  /// the same four lines and the same reload.
+  Future<void> _editClipsInsideOpenSequence(
+    Future<bool> Function(String sequenceId) edit,
+    String failure,
+  ) async {
+    final open = _openSequence;
+    if (open == null) return;
+    final done = await edit(open.sequenceId);
+    if (!mounted) return;
+    if (!done) {
+      _showTimelineEditError(failure);
+      return;
+    }
+    await _reloadOpenSequence();
+  }
+
   /// Moves a track INSIDE the OPEN sequence.
   Future<void> _moveTrackInsideOpenSequence(
     ProjectTimelineTrack track,
@@ -2611,7 +2668,19 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                           timelineDuration: clip.timelineDuration,
                         ),
                       ),
-            onMoveClips: widget.onMoveTimelineClips,
+            onMoveClips:
+                _openSequence == null || widget.onMoveSequenceClips == null
+                ? widget.onMoveTimelineClips
+                : (expected, trackId, clipIds, delta) =>
+                      _editClipsInsideOpenSequence(
+                        (id) => widget.onMoveSequenceClips!(
+                          id,
+                          trackId,
+                          clipIds,
+                          delta,
+                        ),
+                        'Those clips could not be moved inside the sequence.',
+                      ),
             onDuplicateClip: widget.onDuplicateTimelineClip,
             onResolveSnap: widget.onResolveTimelineSnap,
             // While a drill-in is open the panel is drawing the SEQUENCE's clips, so a
@@ -2638,9 +2707,27 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 : (expected, clip, at) => _splitClipInsideOpenSequence(clip),
             bladeMode: _bladeMode,
             onToggleBladeMode: () => setBladeMode(!_bladeMode),
-            onSlipClip: widget.onSlipTimelineClip,
-            onRollClip: widget.onRollTimelineClip,
-            onSlideClip: widget.onSlideTimelineClip,
+            onSlipClip:
+                _openSequence == null || widget.onSlipSequenceClip == null
+                ? widget.onSlipTimelineClip
+                : (expected, clip, delta) => _editClipsInsideOpenSequence(
+                    (id) => widget.onSlipSequenceClip!(id, clip.clipId, delta),
+                    'That clip could not be slipped inside the sequence.',
+                  ),
+            onRollClip:
+                _openSequence == null || widget.onRollSequenceClip == null
+                ? widget.onRollTimelineClip
+                : (expected, clip, delta) => _editClipsInsideOpenSequence(
+                    (id) => widget.onRollSequenceClip!(id, clip.clipId, delta),
+                    'That edit point could not be rolled inside the sequence.',
+                  ),
+            onSlideClip:
+                _openSequence == null || widget.onSlideSequenceClip == null
+                ? widget.onSlideTimelineClip
+                : (expected, clip, delta) => _editClipsInsideOpenSequence(
+                    (id) => widget.onSlideSequenceClip!(id, clip.clipId, delta),
+                    'That clip could not be slid inside the sequence.',
+                  ),
             onRippleDeleteClip: _openSequence == null
                 ? widget.onRippleDeleteTimelineClip
                 : (expected, clip) => _rippleDeleteClipInsideOpenSequence(clip),
@@ -2802,7 +2889,19 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                           timelineDuration: clip.timelineDuration,
                         ),
                       ),
-            onMoveClips: widget.onMoveTimelineClips,
+            onMoveClips:
+                _openSequence == null || widget.onMoveSequenceClips == null
+                ? widget.onMoveTimelineClips
+                : (expected, trackId, clipIds, delta) =>
+                      _editClipsInsideOpenSequence(
+                        (id) => widget.onMoveSequenceClips!(
+                          id,
+                          trackId,
+                          clipIds,
+                          delta,
+                        ),
+                        'Those clips could not be moved inside the sequence.',
+                      ),
             onDuplicateClip: widget.onDuplicateTimelineClip,
             onResolveSnap: widget.onResolveTimelineSnap,
             // While a drill-in is open the panel is drawing the SEQUENCE's clips, so a
@@ -2827,9 +2926,27 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             onSplitClip: _openSequence == null
                 ? widget.onSplitTimelineClip
                 : (expected, clip, at) => _splitClipInsideOpenSequence(clip),
-            onSlipClip: widget.onSlipTimelineClip,
-            onRollClip: widget.onRollTimelineClip,
-            onSlideClip: widget.onSlideTimelineClip,
+            onSlipClip:
+                _openSequence == null || widget.onSlipSequenceClip == null
+                ? widget.onSlipTimelineClip
+                : (expected, clip, delta) => _editClipsInsideOpenSequence(
+                    (id) => widget.onSlipSequenceClip!(id, clip.clipId, delta),
+                    'That clip could not be slipped inside the sequence.',
+                  ),
+            onRollClip:
+                _openSequence == null || widget.onRollSequenceClip == null
+                ? widget.onRollTimelineClip
+                : (expected, clip, delta) => _editClipsInsideOpenSequence(
+                    (id) => widget.onRollSequenceClip!(id, clip.clipId, delta),
+                    'That edit point could not be rolled inside the sequence.',
+                  ),
+            onSlideClip:
+                _openSequence == null || widget.onSlideSequenceClip == null
+                ? widget.onSlideTimelineClip
+                : (expected, clip, delta) => _editClipsInsideOpenSequence(
+                    (id) => widget.onSlideSequenceClip!(id, clip.clipId, delta),
+                    'That clip could not be slid inside the sequence.',
+                  ),
             onRippleDeleteClip: _openSequence == null
                 ? widget.onRippleDeleteTimelineClip
                 : (expected, clip) => _rippleDeleteClipInsideOpenSequence(clip),

@@ -458,6 +458,14 @@ A compound clip occupies one block on the timeline, and the timeline it draws is
   that decides it, never stored, so it cannot fall out of step with what is on screen; and it
   MUST compare by value, because a guard that asks "is this still the timeline I started
   editing" answers *no* for every edit if two spellings of one scope are not equal.
+  The four SPATIAL clip edits — move a set, slip, roll, slide — are scoped for a reason
+  stronger than the others: each reads the neighbours on either side of the clip, so a root
+  verb reached from inside a shot moves a ROOT clip against ROOT neighbours. That is not a
+  refusal and not a stray row — it is a plausible-looking edit to the wrong timeline, which
+  is the kind a person finds in the file rather than on the screen. Every one of them
+  therefore names a scoped door, and those doors take the engine's own argument shape (the
+  roll takes ONE clip id because the engine finds the adjacent pair; a door that asked for
+  two ids would be a second definition of which boundary is meant).
 
 ## Test mapping
 
@@ -508,6 +516,7 @@ A compound clip occupies one block on the timeline, and the timeline it draws is
 | R16m | `crates/or_app_bridge/src/api/timeline.rs::sequence_edit_verb_tests::a_scoped_edit_from_a_stale_window_is_refused_rather_than_applied` and `crates/or_core/src/application/tests/sequences.rs` (the five scoped lanes) — the first proves the scope's revision rule, and the core lanes prove the same body serves both doors. **Proven red** by restoring the defect (reading the revision from the session): `a stale window must not be allowed to write`. Routing `TimelineScope::Sequence` into the root table fails 10 lanes | unit |
 | R16n | same lane — the refusal is `REVISION_CONFLICT`, which the window turns into "refresh before trying again", and the lane also asserts the refused edit changed nothing | unit |
 | R16t | `apps/or_app/test/timeline_sequence_view_test.dart` (nine lanes) — the target rule from the one fact, two spellings of one scope comparing equal, and the reshaped sequence keeping each clip attached to its track; the panel's own 10 lanes in `sequence_contents_panel_test.dart` cover the hidden controls | widget |
+| R16t (spatial) | `crates/or_app_bridge/src/api/timeline.rs::sequence_edit_verb_tests::the_spatial_clip_edits_act_inside_the_shot` (slide moves the MIDDLE of three end-to-end clips, so the engine's neighbour requirement is satisfied rather than sidestepped; a set move gets its own track because a move on a packed track is refused for overlap; **proven red** by pointing the set move at an empty sequence id: `the set moved: "timeline ID must be a UUID"`) | unit |
 | R16q | `crates/or_app_bridge/src/api/timeline.rs::sequence_edit_verb_tests::a_clip_from_another_sequence_cannot_be_edited_through_this_ones_scope` — a clip id from the first shot aimed at the second shot's scope must be refused as `TIMELINE_CLIP_NOT_FOUND`, and the shot the clip belongs to must be unchanged. **Proven red** by making the sequence lookup accept the first sequence it sees: `a clip of another sequence must not be editable through this one` | unit |
 
 ## Non-goals and rejected alternatives

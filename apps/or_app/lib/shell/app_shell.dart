@@ -1827,6 +1827,25 @@ class _AppShellState extends State<AppShell> {
               onInsertSequenceTitle: _insertSequenceTitle,
               onAskMoveSequenceClip: _moveSequenceClip,
               onTrimSequenceClip: _trimSequenceClip,
+              onMoveSequenceClips: _moveSequenceClips,
+              onSlipSequenceClip: (id, clip, delta) => _spatialSequenceEdit(
+                id,
+                clip,
+                delta,
+                widget.projectGateway.slipSequenceClip,
+              ),
+              onRollSequenceClip: (id, clip, delta) => _spatialSequenceEdit(
+                id,
+                clip,
+                delta,
+                widget.projectGateway.rollSequenceClip,
+              ),
+              onSlideSequenceClip: (id, clip, delta) => _spatialSequenceEdit(
+                id,
+                clip,
+                delta,
+                widget.projectGateway.slideSequenceClip,
+              ),
               onMoveSequenceTrack: _moveSequenceTrack,
               onRemoveSequenceTrack: _removeSequenceTrack,
               onSetSequenceTrackState: _setSequenceTrackState,
@@ -6494,6 +6513,62 @@ class _AppShellState extends State<AppShell> {
         clipId: target.clipId,
         trackId: target.trackId,
         timelineStart: timelineStart,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Moves several clips inside a held sequence by one delta.
+  Future<bool> _moveSequenceClips(
+    String sequenceId,
+    String trackId,
+    List<String> clipIds,
+    ProjectRationalTime delta,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.moveSequenceClips(
+        session,
+        current,
+        sequenceId: sequenceId,
+        trackId: trackId,
+        clipIds: clipIds,
+        delta: delta,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Runs one of the three one-clip spatial edits inside a held sequence.
+  Future<bool> _spatialSequenceEdit(
+    String sequenceId,
+    String clipId,
+    ProjectRationalTime delta,
+    Future<ProjectActionResult> Function(
+      ProjectSessionHandle,
+      ProjectReadModel, {
+      required String sequenceId,
+      required String clipId,
+      required ProjectRationalTime delta,
+    })
+    verb,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await verb(
+        session,
+        current,
+        sequenceId: sequenceId,
+        clipId: clipId,
+        delta: delta,
       );
       return result.succeeded;
     } catch (_) {

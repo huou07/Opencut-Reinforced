@@ -1861,6 +1861,84 @@ class RustProjectGateway implements ProjectGateway {
   );
 
   @override
+  Future<ProjectActionResult> moveSequenceClips(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required List<String> clipIds,
+    required ProjectRationalTime delta,
+  }) async => _action(
+    await _host(session).moveSequenceClips(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      trackId: trackId,
+      clipIds: clipIds,
+      deltaNumerator: delta.numerator.toInt(),
+      deltaDenominator: delta.denominator,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> slipSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+    required ProjectRationalTime delta,
+  }) async => _action(
+    await _host(session).slipSequenceClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      clipId: clipId,
+      deltaNumerator: delta.numerator.toInt(),
+      deltaDenominator: delta.denominator,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> rollSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+    required ProjectRationalTime delta,
+  }) async => _action(
+    await _host(session).rollSequenceClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      clipId: clipId,
+      deltaNumerator: delta.numerator.toInt(),
+      deltaDenominator: delta.denominator,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> slideSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+    required ProjectRationalTime delta,
+  }) async => _action(
+    await _host(session).slideSequenceClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      clipId: clipId,
+      deltaNumerator: delta.numerator.toInt(),
+      deltaDenominator: delta.denominator,
+    ),
+  );
+
+  @override
   Future<ProjectActionResult> removeSequenceTrack(
     ProjectSessionHandle session,
     ProjectReadModel current, {

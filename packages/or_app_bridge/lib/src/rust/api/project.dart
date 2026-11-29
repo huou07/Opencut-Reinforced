@@ -449,6 +449,18 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required int timelineStartDenominator,
   });
 
+  /// Moves SEVERAL clips INSIDE a held sequence by one delta.
+  Future<ProjectActionResult> moveSequenceClips({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+    required List<String> clipIds,
+    required PlatformInt64 deltaNumerator,
+    required int deltaDenominator,
+  });
+
   /// Moves a track INSIDE a held sequence to a new position.
   Future<ProjectActionResult> moveSequenceTrack({
     required String projectId,
@@ -783,6 +795,20 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String clipId,
   });
 
+  /// Rolls an edit point INSIDE a held sequence.
+  ///
+  /// One clip id, exactly as the root verb takes: the ENGINE finds the adjacent pair, so a
+  /// door that asked for two ids would be a second definition of which boundary is meant.
+  Future<ProjectActionResult> rollSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required PlatformInt64 deltaNumerator,
+    required int deltaDenominator,
+  });
+
   /// Moves the boundary between two adjacent clips by the given delta.
   Future<ProjectActionResult> rollTimelineClip({
     required String projectId,
@@ -944,11 +970,33 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required ProjectTimelineTrackStateView state,
   });
 
+  /// Slides a clip INSIDE a held sequence, closing one gap and opening the other.
+  Future<ProjectActionResult> slideSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required PlatformInt64 deltaNumerator,
+    required int deltaDenominator,
+  });
+
   /// Moves a clip in time by the given delta, letting its neighbours absorb it.
   Future<ProjectActionResult> slideTimelineClip({
     required String projectId,
     required String projectInstanceId,
     required BigInt expectedRevision,
+    required String clipId,
+    required PlatformInt64 deltaNumerator,
+    required int deltaDenominator,
+  });
+
+  /// Slips a clip's SOURCE inside a held sequence, leaving it where it sits.
+  Future<ProjectActionResult> slipSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
     required String clipId,
     required PlatformInt64 deltaNumerator,
     required int deltaDenominator,

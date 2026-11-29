@@ -2086,6 +2086,186 @@ impl ProjectHostHandle {
         )
     }
 
+    /// Rolls an edit point INSIDE a held sequence.
+    ///
+    /// One clip id, exactly as the root verb takes: the ENGINE finds the adjacent pair, so a
+    /// door that asked for two ids would be a second definition of which boundary is meant.
+    #[allow(clippy::too_many_arguments)]
+    pub fn roll_sequence_clip(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        sequence_id: String,
+        clip_id: String,
+        delta_numerator: i64,
+        delta_denominator: u32,
+    ) -> ProjectActionResult {
+        let clip_id = match ClipId::from_str(&clip_id) {
+            Ok(clip_id) => clip_id,
+            Err(error) => return invalid_timeline_id("INVALID_CLIP_ID", error.to_string()),
+        };
+        let delta = match RationalTime::new(delta_numerator, delta_denominator) {
+            Ok(delta) => delta,
+            Err(_) => return action_error(timeline_arguments_error()),
+        };
+        let described = match self.host.describe() {
+            Ok(described) => described,
+            Err(error) => return action_error(host_error(error)),
+        };
+        let arguments = CommandEnvelope::roll_timeline_clip(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+            described.summary.project_revision,
+            clip_id,
+            delta,
+        )
+        .arguments;
+        self.run_sequence_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            sequence_id,
+            "timeline.clip.roll".to_owned(),
+            arguments.to_string(),
+        )
+    }
+
+    /// Slides a clip INSIDE a held sequence, closing one gap and opening the other.
+    #[allow(clippy::too_many_arguments)]
+    pub fn slide_sequence_clip(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        sequence_id: String,
+        clip_id: String,
+        delta_numerator: i64,
+        delta_denominator: u32,
+    ) -> ProjectActionResult {
+        let clip_id = match ClipId::from_str(&clip_id) {
+            Ok(clip_id) => clip_id,
+            Err(error) => return invalid_timeline_id("INVALID_CLIP_ID", error.to_string()),
+        };
+        let delta = match RationalTime::new(delta_numerator, delta_denominator) {
+            Ok(delta) => delta,
+            Err(_) => return action_error(timeline_arguments_error()),
+        };
+        let described = match self.host.describe() {
+            Ok(described) => described,
+            Err(error) => return action_error(host_error(error)),
+        };
+        let arguments = CommandEnvelope::slide_timeline_clip(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+            described.summary.project_revision,
+            clip_id,
+            delta,
+        )
+        .arguments;
+        self.run_sequence_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            sequence_id,
+            "timeline.clip.slide".to_owned(),
+            arguments.to_string(),
+        )
+    }
+
+    /// Moves SEVERAL clips INSIDE a held sequence by one delta.
+    #[allow(clippy::too_many_arguments)]
+    pub fn move_sequence_clips(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        sequence_id: String,
+        track_id: String,
+        clip_ids: Vec<String>,
+        delta_numerator: i64,
+        delta_denominator: u32,
+    ) -> ProjectActionResult {
+        let track_id = match TrackId::from_str(&track_id) {
+            Ok(track_id) => track_id,
+            Err(error) => return invalid_timeline_id("INVALID_TRACK_ID", error.to_string()),
+        };
+        let mut parsed = Vec::with_capacity(clip_ids.len());
+        for raw in &clip_ids {
+            match ClipId::from_str(raw) {
+                Ok(id) => parsed.push(id),
+                Err(error) => return invalid_timeline_id("INVALID_CLIP_ID", error.to_string()),
+            }
+        }
+        let delta = match RationalTime::new(delta_numerator, delta_denominator) {
+            Ok(delta) => delta,
+            Err(_) => return action_error(timeline_arguments_error()),
+        };
+        let described = match self.host.describe() {
+            Ok(described) => described,
+            Err(error) => return action_error(host_error(error)),
+        };
+        let arguments = CommandEnvelope::move_timeline_clips(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+            described.summary.project_revision,
+            track_id,
+            parsed,
+            delta,
+        )
+        .arguments;
+        self.run_sequence_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            sequence_id,
+            "timeline.clips.move".to_owned(),
+            arguments.to_string(),
+        )
+    }
+
+    /// Slips a clip's SOURCE inside a held sequence, leaving it where it sits.
+    #[allow(clippy::too_many_arguments)]
+    pub fn slip_sequence_clip(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        sequence_id: String,
+        clip_id: String,
+        delta_numerator: i64,
+        delta_denominator: u32,
+    ) -> ProjectActionResult {
+        let clip_id = match ClipId::from_str(&clip_id) {
+            Ok(clip_id) => clip_id,
+            Err(error) => return invalid_timeline_id("INVALID_CLIP_ID", error.to_string()),
+        };
+        let delta = match RationalTime::new(delta_numerator, delta_denominator) {
+            Ok(delta) => delta,
+            Err(_) => return action_error(timeline_arguments_error()),
+        };
+        let described = match self.host.describe() {
+            Ok(described) => described,
+            Err(error) => return action_error(host_error(error)),
+        };
+        let arguments = CommandEnvelope::slip_timeline_clip(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+            described.summary.project_revision,
+            clip_id,
+            delta,
+        )
+        .arguments;
+        self.run_sequence_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            sequence_id,
+            "timeline.clip.slip".to_owned(),
+            arguments.to_string(),
+        )
+    }
+
     /// Moves a track INSIDE a held sequence to a new position.
     pub fn move_sequence_track(
         &self,
@@ -2562,7 +2742,144 @@ mod sequence_edit_verb_tests {
         )
     }
 
-    /// A TRACK of a shot is removed from that shot, and its state changes there.
+    /// Slip, roll, slide and a multi-clip move all act INSIDE the shot.
+    ///
+    /// These four are the panel's remaining clip controls, and every one of them is a
+    /// TIMELINE-SPATIAL operation: it reads the neighbours on either side. Pointing any of
+    /// them at the root verbs would move a root clip against root neighbours, which is a
+    /// different edit rather than a wrong one — the kind that looks plausible in a screenshot
+    /// and is only visible in the file afterwards.
+    #[test]
+    fn the_spatial_clip_edits_act_inside_the_shot() {
+        use crate::api::project::tests::{TestHostDirectory, handle_without_artifact_service};
+
+        let directory = TestHostDirectory::new();
+        let handle: ProjectHostHandle = handle_without_artifact_service(&directory);
+        handle.create_timeline_sequence("Shot".to_owned(), 24, 1, 1920, 1080);
+        let id = handle.project_sequences().expect("the list").items[0]
+            .id
+            .clone();
+        let (project, instance, revision) = identity(&handle);
+        handle.add_sequence_track(
+            project,
+            instance,
+            revision,
+            id.clone(),
+            crate::api::views::TimelineTrackKindView::Text,
+        );
+        let read = handle.sequence_timeline(id.clone()).expect("the read");
+        let track_id = read.tracks[0].track_id.clone();
+        let (project, instance, revision) = identity(&handle);
+        handle.insert_sequence_text_clip(
+            project,
+            instance,
+            revision,
+            id.clone(),
+            track_id.clone(),
+            0,
+            1,
+            4,
+            1,
+            "One".to_owned(),
+        );
+        // Two MORE clips, because a slide borrows from the neighbours on both sides: with one
+        // clip the engine refuses for the right reason and the lane would be testing the
+        // refusal rather than the scope.
+        for start in [4_i64, 8] {
+            let (project, instance, revision) = identity(&handle);
+            handle.insert_sequence_text_clip(
+                project,
+                instance,
+                revision,
+                id.clone(),
+                track_id.clone(),
+                start,
+                1,
+                4,
+                1,
+                "More".to_owned(),
+            );
+        }
+        let with_clip = handle.sequence_timeline(id.clone()).expect("the read");
+        assert_eq!(with_clip.tracks[0].clips.len(), 3, "three clips end to end");
+        let clip_id = with_clip.tracks[0].clips[1].clip_id.clone();
+
+        // SLIDE: the middle clip moves, its neighbours do not, and it stays in the sequence.
+        let (project, instance, revision) = identity(&handle);
+        let slid = handle.slide_sequence_clip(
+            project,
+            instance,
+            revision,
+            id.clone(),
+            clip_id.clone(),
+            1,
+            1,
+        );
+        assert!(slid.succeeded, "the clip slid: {:?}", slid.message);
+        let after = handle.sequence_timeline(id.clone()).expect("the read");
+        let slid_clip = after.tracks[0]
+            .clips
+            .iter()
+            .find(|clip| clip.clip_id == clip_id)
+            .expect("the clip is still there");
+        assert_eq!(
+            slid_clip.timeline_start.numerator, 5,
+            "the middle clip moved one second later"
+        );
+
+        // A multi-clip move: a delta applied to a set, which is a different verb. It gets its
+        // OWN track with one clip, because a move on a packed track is refused for overlap —
+        // correctly — and this half is about the scope rather than about packing.
+        let (project, instance, revision) = identity(&handle);
+        handle.add_sequence_track(
+            project,
+            instance,
+            revision,
+            id.clone(),
+            crate::api::views::TimelineTrackKindView::Text,
+        );
+        let two = handle.sequence_timeline(id.clone()).expect("the read");
+        let lonely_track = two.tracks[1].track_id.clone();
+        let (project, instance, revision) = identity(&handle);
+        handle.insert_sequence_text_clip(
+            project,
+            instance,
+            revision,
+            id.clone(),
+            lonely_track.clone(),
+            0,
+            1,
+            1,
+            1,
+            "Lonely".to_owned(),
+        );
+        let before_move = handle.sequence_timeline(id.clone()).expect("the read");
+        let lonely_id = before_move.tracks[1].clips[0].clip_id.clone();
+        let (project, instance, revision) = identity(&handle);
+        let moved = handle.move_sequence_clips(
+            project,
+            instance,
+            revision,
+            id.clone(),
+            lonely_track,
+            vec![lonely_id.clone()],
+            2,
+            1,
+        );
+        assert!(moved.succeeded, "the set moved: {:?}", moved.message);
+        let end = handle.sequence_timeline(id).expect("the read");
+        let moved_clip = end.tracks[1]
+            .clips
+            .iter()
+            .find(|clip| clip.clip_id == lonely_id)
+            .expect("the clip is still there");
+        assert_eq!(
+            moved_clip.timeline_start.numerator, 2,
+            "the delta applied to the set"
+        );
+    }
+
+    /// A TRACK of a shot is removed from that shot, and its state changes there.    /// A TRACK of a shot is removed from that shot, and its state changes there.
     ///
     /// The drill-in's panel draws the sequence's tracks and offers their two controls, so both
     /// must reach scoped verbs. A track id is a UUID nobody reads, which makes a mislabelled
