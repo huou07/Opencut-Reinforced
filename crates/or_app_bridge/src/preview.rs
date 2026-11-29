@@ -4999,6 +4999,11 @@ mod desktop {
             text_clips: layout.text_clips,
             audio_clips: layout.audio_clips,
             audio_tracks: layout.audio_tracks,
+            // A nested programme states NO output stage of its own, and that is a
+            // decision rather than an oversight: its sound is flattened into the outer mix
+            // (`push_sequence_audio`), where the outer master applies ONCE. A master here
+            // would either be inert — nothing reads a nested programme's master — or, if
+            // something ever did, apply the outer master twice.
             master: or_core::MasterBus::default(),
             buses: Vec::new(),
         }))
