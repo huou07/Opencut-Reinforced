@@ -79,10 +79,9 @@ fn composite(
 
 #[test]
 fn an_empty_stack_on_a_transparent_background_is_nothing_at_all() {
-    let Ok(renderer) = support::device() else {
+    let Ok((renderer, _paint)) = support::device() else {
         return;
     };
-    let _lock = support::render_lock();
     let pixels = composite(renderer, &[], SyntheticColor::TRANSPARENT);
     let opaque = pixels
         .as_chunks::<4>()
@@ -101,10 +100,9 @@ fn an_empty_stack_on_a_transparent_background_is_nothing_at_all() {
 fn an_empty_stack_on_black_is_still_an_opaque_frame() {
     // The default is what every existing caller gets, so the change of taking a
     // background must not have moved it.
-    let Ok(renderer) = support::device() else {
+    let Ok((renderer, _paint)) = support::device() else {
         return;
     };
-    let _lock = support::render_lock();
     let pixels = composite(renderer, &[], SyntheticColor::BLACK);
     for pixel in pixels.as_chunks::<4>().0 {
         assert_eq!(
@@ -117,10 +115,9 @@ fn an_empty_stack_on_black_is_still_an_opaque_frame() {
 
 #[test]
 fn the_pixels_a_layer_does_not_cover_stay_transparent() {
-    let Ok(renderer) = support::device() else {
+    let Ok((renderer, _paint)) = support::device() else {
         return;
     };
-    let _lock = support::render_lock();
     let covered = solid(200, 40, 40);
     let pixels = composite(
         renderer,
@@ -144,10 +141,9 @@ fn a_transparent_frame_still_carries_the_colour_the_layer_drew() {
     // Hardware alpha blending multiplies colour by alpha as it accumulates, so a
     // frame read back without dividing it out again would store a half-covered
     // pixel as half-dark. The colour has to survive the round trip.
-    let Ok(renderer) = support::device() else {
+    let Ok((renderer, _paint)) = support::device() else {
         return;
     };
-    let _lock = support::render_lock();
     let source = solid(200, 40, 40);
     let half = CompositorLayer::Rgba(
         RgbaVideoLayer::new(WIDTH, HEIGHT, &source)
@@ -179,10 +175,9 @@ fn a_transparent_frame_still_carries_the_colour_the_layer_drew() {
 
 #[test]
 fn an_opaque_background_is_drawn_under_the_layers() {
-    let Ok(renderer) = support::device() else {
+    let Ok((renderer, _paint)) = support::device() else {
         return;
     };
-    let _lock = support::render_lock();
     let covered = solid(0, 0, 0);
     let blue = SyntheticColor::rgba(0, 0, 220, 255);
     let pixels = composite(renderer, &[left_half(&covered)], blue);

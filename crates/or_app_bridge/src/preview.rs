@@ -5092,7 +5092,7 @@ mod desktop {
                         // A compound clip can carry sound the content alone does not
                         // show: whether it does is a fact about the sequence it
                         // names, which the resolved programme already answers.
-                        clip_carries_sound(clip, &media_with_audio)
+                        clip_carries_sound(clip, media_with_audio)
                             || nested
                                 .get(&clip.clip_id)
                                 .is_some_and(|program| !program.audio_clips.is_empty())
@@ -5887,13 +5887,15 @@ mod desktop {
                 ))
                 .expect("a text track");
 
-            let mut settings = or_core::VisualSettings::default();
-            settings.shader = Some(or_core::ShaderReference {
-                name: "Warm fade".to_owned(),
-                amount_basis_points: 5_000,
-                // Thousandths in the file, the number the shader reads in memory.
-                parameters: vec![250, -1_500],
-            });
+            let settings = or_core::VisualSettings {
+                shader: Some(or_core::ShaderReference {
+                    name: "Warm fade".to_owned(),
+                    amount_basis_points: 5_000,
+                    // Thousandths in the file, the number the shader reads in memory.
+                    parameters: vec![250, -1_500],
+                }),
+                ..or_core::VisualSettings::default()
+            };
             session
                 .execute_command(or_core::CommandEnvelope::insert_timeline_clip_content(
                     project_id,
@@ -5951,12 +5953,14 @@ mod desktop {
                     TrackKind::Text,
                 ))
                 .expect("a text track");
-            let mut settings = or_core::VisualSettings::default();
-            settings.shader = Some(or_core::ShaderReference {
-                name: "Nowhere".to_owned(),
-                amount_basis_points: 10_000,
-                parameters: Vec::new(),
-            });
+            let settings = or_core::VisualSettings {
+                shader: Some(or_core::ShaderReference {
+                    name: "Nowhere".to_owned(),
+                    amount_basis_points: 10_000,
+                    parameters: Vec::new(),
+                }),
+                ..or_core::VisualSettings::default()
+            };
             session
                 .execute_command(or_core::CommandEnvelope::insert_timeline_clip_content(
                     project_id,
@@ -6042,7 +6046,7 @@ mod desktop {
             let mut text_clips = Vec::new();
             let mut audio_clips = Vec::new();
             let mut content_end = None;
-            let mut sources = HashMap::new();
+            let sources = HashMap::new();
             let dimensions: HashMap<MediaId, (u32, u32)> = HashMap::new();
             let libraries = VisualLibraries {
                 luts: HashMap::new(),
@@ -6072,7 +6076,7 @@ mod desktop {
                     settings: ClipSettings::Visual(VisualSettings::default()),
                     link: None,
                 },
-                &mut sources,
+                &sources,
                 &dimensions,
                 &no_set,
                 &no_set,
@@ -7093,12 +7097,11 @@ mod desktop {
                 height: output_size.1,
                 frame_rate_numerator: frame_rate.numerator(),
                 frame_rate_denominator: frame_rate.denominator(),
-                content_digest: match or_core::file_digest(&delivered_path) {
-                    Ok(digest) => digest,
-                    // A file that cannot be read back is a delivery this build cannot
-                    // vouch for, so no record is written rather than an empty digest.
-                    Err(_) => String::new(),
-                },
+                // A file that cannot be read back is a delivery this build cannot
+                // vouch for, so no record is written rather than an empty digest —
+                // `unwrap_or_default` is exactly that: an empty digest, which
+                // `DeliveryTarget::accepts` then refuses to match.
+                content_digest: or_core::file_digest(&delivered_path).unwrap_or_default(),
                 bytes: std::fs::metadata(&delivered_path)
                     .map(|metadata| metadata.len())
                     .unwrap_or(0),
@@ -7794,6 +7797,11 @@ mod desktop {
         }
     }
 
+    /// Eleven parameters because an export is eleven facts about one delivery, and every
+    /// one of them is read at least twice (the plan, the writer, the reuse decision).
+    /// Bundling them would be a struct that exists only to be destructured back into
+    /// these names at the top of the body.
+    #[allow(clippy::too_many_arguments)]
     fn export_png_sequence(
         program: &PreviewProgram,
         destination: std::path::PathBuf,
@@ -12915,6 +12923,10 @@ mod desktop {
     }
 
     mod export_cancellation_invariant_tests {
+        // The lint cannot see through this one: taking it out fails 37 lanes, because
+        // the names it resolves reach this module through two globs. Silenced with the
+        // reason rather than left looking like something nobody cleaned up.
+        #[allow(unused_imports)]
         use super::*;
 
         /// What a cancel may and may not do, at every point it can land.
@@ -16856,6 +16868,10 @@ mod echo_seek_tests {
 #[cfg(test)]
 mod delivery_reuse_tests {
     use super::desktop::delivery_reuse;
+    // The lint cannot see through this one: taking it out fails 37 lanes, because the
+    // names it resolves reach this module through two globs. Silenced with the reason
+    // rather than left looking like something nobody cleaned up.
+    #[allow(unused_imports)]
     use super::*;
     use or_core::{ExportProfile, ExportQuality, RationalRate};
 

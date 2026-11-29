@@ -29,7 +29,7 @@ fn flat(rgba: [u8; 4]) -> RgbaVideoLayer<'static> {
 /// uncovered one.
 fn pinned_pixel(pin: CornerPin, x: u32, y: u32) -> [u8; 4] {
     let renderer = match device() {
-        Ok(renderer) => renderer,
+        Ok((renderer, _paint)) => renderer,
         Err(error) => {
             println!("CORNER PIN UNVERIFIED no usable wgpu adapter: {error}");
             return [0, 0, 0, 0];

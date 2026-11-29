@@ -167,6 +167,14 @@ pub struct SaveResponse {
     pub dirty: bool,
 }
 
+/// A successful answer to one request.
+///
+/// `Application` carries every kind of application answer and is therefore much larger
+/// than the other three. It stays unboxed: this value is built once per request at the
+/// end of that request's life, moved into a frame and dropped, so the extra bytes are
+/// one stack slot rather than a per-item cost — while a `Box` would add an allocation to
+/// every answer in the commonest path to save nothing on the rare ones.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",

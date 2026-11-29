@@ -34,7 +34,7 @@ fn composite(base: [u8; 4], over: [u8; 4], blend: BlendMode) -> [u8; 4] {
     let over_pixels = flat(over, blend);
     let size = RenderSize::new(SIZE, SIZE).expect("a non-zero size");
     let renderer = match device() {
-        Ok(renderer) => renderer,
+        Ok((renderer, _paint)) => renderer,
         Err(error) => {
             println!("BLEND UNVERIFIED no usable wgpu adapter: {error}");
             return [0, 0, 0, 0];
@@ -83,7 +83,7 @@ fn close(actual: [u8; 4], expected: [u8; 4], label: &str) {
 #[test]
 fn a_blended_frame_publishes_its_targets_only_after_the_submit() {
     let renderer = match device() {
-        Ok(renderer) => renderer,
+        Ok((renderer, _paint)) => renderer,
         Err(error) => {
             println!("BLEND UNVERIFIED no usable wgpu adapter: {error}");
             return;
@@ -217,7 +217,7 @@ fn difference_is_the_absolute_gap() {
 #[test]
 fn a_half_opacity_layer_only_half_applies_its_mode() {
     let renderer = match device() {
-        Ok(renderer) => renderer,
+        Ok((renderer, _paint)) => renderer,
         Err(error) => {
             println!("BLEND UNVERIFIED no usable wgpu adapter: {error}");
             return;
@@ -246,7 +246,7 @@ fn a_half_opacity_layer_only_half_applies_its_mode() {
 #[test]
 fn a_blended_layer_reads_the_layers_under_it_in_order() {
     let renderer = match device() {
-        Ok(renderer) => renderer,
+        Ok((renderer, _paint)) => renderer,
         Err(error) => {
             println!("BLEND UNVERIFIED no usable wgpu adapter: {error}");
             return;
@@ -278,7 +278,7 @@ fn a_blended_layer_reads_the_layers_under_it_in_order() {
 #[test]
 fn an_all_normal_stack_is_unchanged() {
     let renderer = match device() {
-        Ok(renderer) => renderer,
+        Ok((renderer, _paint)) => renderer,
         Err(error) => {
             println!("BLEND UNVERIFIED no usable wgpu adapter: {error}");
             return;
@@ -324,7 +324,7 @@ fn a_scissored_blended_layer_draws_only_inside_its_scissor() {
     let over = flat([200, 140, 70, 255], BlendMode::Multiply);
     let size = RenderSize::new(SIZE, SIZE).expect("a non-zero size");
     let renderer = match device() {
-        Ok(renderer) => renderer,
+        Ok((renderer, _paint)) => renderer,
         Err(error) => {
             println!("BLEND UNVERIFIED no usable wgpu adapter: {error}");
             return;

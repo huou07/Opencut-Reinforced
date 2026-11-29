@@ -2228,7 +2228,11 @@ impl ProjectSession {
             return Err(OperationError::new(OperationErrorCode::InvalidArguments));
         }
         let frame_rate = arguments.frame_rate;
-        if frame_rate.numerator() <= 0 || frame_rate.denominator() <= 0 {
+        // Zero, not `<= 0`: both parts are `u32`, so "not positive" is one value on
+        // each side and the sign test this used to spell can never fire. A `RationalRate`
+        // whose denominator is zero is not a rate — no frame can be placed against it —
+        // and a numerator of zero is a still timeline nobody asked for.
+        if frame_rate.numerator() == 0 || frame_rate.denominator() == 0 {
             return Err(OperationError::new(OperationErrorCode::InvalidArguments));
         }
         let mut timeline = ProjectTimeline::default();

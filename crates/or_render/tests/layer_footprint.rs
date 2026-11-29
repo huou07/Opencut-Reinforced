@@ -27,7 +27,7 @@ fn flat(rgba: [u8; 4]) -> &'static [u8] {
 fn footprint(transform: Transform) -> (u32, u32, u32, u32, u32) {
     let size = RenderSize::new(SIZE, SIZE).expect("a non-zero size");
     let renderer = match support::device() {
-        Ok(renderer) => renderer,
+        Ok((renderer, _paint)) => renderer,
         Err(error) => {
             println!("FOOTPRINT UNVERIFIED no usable wgpu adapter: {error}");
             return (0, 0, 0, 0, 0);

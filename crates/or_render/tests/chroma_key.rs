@@ -26,7 +26,7 @@ fn flat(rgba: [u8; 4]) -> RgbaVideoLayer<'static> {
 /// pixel. Blue underneath makes a keyed pixel obvious: it shows the base.
 fn keyed_pixel(over: [u8; 4], key: Option<ChromaKey>) -> [u8; 4] {
     let renderer = match device() {
-        Ok(renderer) => renderer,
+        Ok((renderer, _paint)) => renderer,
         Err(error) => {
             println!("KEY UNVERIFIED no usable wgpu adapter: {error}");
             return [0, 0, 0, 0];

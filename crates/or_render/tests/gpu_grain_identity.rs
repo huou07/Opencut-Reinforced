@@ -24,7 +24,11 @@ fn picture() -> Vec<u8> {
         let y = (index as u32) / WIDTH;
         // Broad bands with fine structure, so both a whole-cell and a per-pixel
         // disagreement would show.
-        let base = if (x / 13 + y / 11) % 2 == 0 { 70 } else { 180 };
+        let base = if (x / 13 + y / 11).is_multiple_of(2) {
+            70
+        } else {
+            180
+        };
         let a = if x < 3 {
             255_u8
         } else {
@@ -67,7 +71,7 @@ fn differing(left: &[u8], right: &[u8]) -> (usize, i32) {
 /// Fine grain at half strength, which is the product's own preset.
 #[test]
 fn grain_is_the_same_picture_on_both_paths() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let cpu = expected(5_000, 2);
@@ -85,7 +89,7 @@ fn grain_is_the_same_picture_on_both_paths() {
 /// disagreement about the CELL rather than the pixel shows up.
 #[test]
 fn coarse_grain_is_the_same_picture_on_both_paths() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let cpu = expected(8_000, 9);
@@ -103,7 +107,7 @@ fn coarse_grain_is_the_same_picture_on_both_paths() {
 /// addition is most likely to land on a half.
 #[test]
 fn full_strength_grain_is_the_same_picture_on_both_paths() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let cpu = expected(10_000, 1);
@@ -120,7 +124,7 @@ fn full_strength_grain_is_the_same_picture_on_both_paths() {
 /// Neutral grain is the identity on both paths.
 #[test]
 fn a_neutral_grain_changes_nothing_on_either_path() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let source = picture();

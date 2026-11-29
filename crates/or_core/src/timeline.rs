@@ -6533,10 +6533,13 @@ mod tests {
             EFFECT_KIND_NAMES.len(),
             "the published list carries a duplicate"
         );
-        for name in EFFECT_KIND_NAMES {
-            let effect = EffectReference::from_parameters(*name, [])
+        // Iterated by VALUE (`EFFECT_KIND_NAMES` is `&[&str]`), so `name` is already a
+        // `&str` and the deref this used to spell was the reference the iterator
+        // produced, handed straight back to it.
+        for name in EFFECT_KIND_NAMES.iter().copied() {
+            let effect = EffectReference::from_parameters(name, [])
                 .unwrap_or_else(|error| panic!("{name} cannot be built: {error}"));
-            assert_eq!(effect.wire_name(), *name, "a name maps to a different kind");
+            assert_eq!(effect.wire_name(), name, "a name maps to a different kind");
             // Zero controls means every control at its neutral value, so the effect
             // must leave the picture alone — that is what neutral MEANS here.
             assert!(

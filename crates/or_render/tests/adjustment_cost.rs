@@ -57,7 +57,7 @@ fn median(mut samples: Vec<f64>) -> f64 {
 #[ignore = "measures cost; run with --ignored --nocapture"]
 fn an_adjustment_layer_costs_a_pass_and_a_transfer() {
     let renderer: &RenderDevice = match support::device() {
-        Ok(renderer) => renderer,
+        Ok((renderer, _paint)) => renderer,
         Err(error) => {
             println!("adjustment_cost: no usable wgpu adapter: {error}");
             return;
@@ -259,7 +259,7 @@ fn a_grade_with_nothing_to_do_costs_about_a_copy() {
 #[ignore = "measures cost; run with --ignored --nocapture"]
 fn a_drawable_grade_stays_on_the_device_and_a_masked_one_does_not() {
     let renderer: &RenderDevice = match support::device() {
-        Ok(renderer) => renderer,
+        Ok((renderer, _paint)) => renderer,
         Err(error) => {
             println!("adjustment_cost: no usable wgpu adapter: {error}");
             return;
@@ -278,25 +278,26 @@ fn a_drawable_grade_stays_on_the_device_and_a_masked_one_does_not() {
     ];
 
     let stack = |mask: Option<Mask>| {
-        let mut layers: Vec<CompositorLayer<'_>> = Vec::with_capacity(2);
-        layers.push(CompositorLayer::Rgba(
-            RgbaVideoLayer::new(WIDTH, HEIGHT, &base)
-                .expect("base layer")
-                .with_visual_settings(Transform::IDENTITY, Crop::NONE, Opacity::OPAQUE)
-                .expect("base settings"),
-        ));
-        layers.push(CompositorLayer::Adjustment(AdjustmentLayer {
-            effects: &EFFECTS,
-            bypassed: 0,
-            grade: GradeControls {
-                wheels: None,
-                curves: None,
-                lut: None,
-            },
-            opacity: Opacity::OPAQUE,
-            mask,
-            scale: RenderScale::UNITY,
-        }));
+        let layers: Vec<CompositorLayer<'_>> = vec![
+            CompositorLayer::Rgba(
+                RgbaVideoLayer::new(WIDTH, HEIGHT, &base)
+                    .expect("base layer")
+                    .with_visual_settings(Transform::IDENTITY, Crop::NONE, Opacity::OPAQUE)
+                    .expect("base settings"),
+            ),
+            CompositorLayer::Adjustment(AdjustmentLayer {
+                effects: &EFFECTS,
+                bypassed: 0,
+                grade: GradeControls {
+                    wheels: None,
+                    curves: None,
+                    lut: None,
+                },
+                opacity: Opacity::OPAQUE,
+                mask,
+                scale: RenderScale::UNITY,
+            }),
+        ];
         layers
     };
 
@@ -362,7 +363,7 @@ fn a_drawable_grade_stays_on_the_device_and_a_masked_one_does_not() {
 #[test]
 #[ignore = "cost lane: run with --ignored --nocapture"]
 fn fused_boundaries_cost() {
-    let Some(renderer) = support::device().ok() else {
+    let Some((renderer, _paint)) = support::device().ok() else {
         println!("fused_boundaries_cost: no device");
         return;
     };

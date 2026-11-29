@@ -1080,7 +1080,7 @@ fn render_preview(
 ) -> Result<(Vec<u8>, u32, u32), (String, String)> {
     let scratch = TransientDirectory::new();
     let scratch = scratch.path();
-    let result = (|| {
+    (|| {
         let prepared = library
             .prepare_scene_assets(scene, scratch)
             .map_err(|error| (error.code().to_owned(), error.to_string()))?;
@@ -1099,8 +1099,7 @@ fn render_preview(
         let png = encode_png(canvas.width(), canvas.height(), canvas.pixels())
             .map_err(|error| (error.code().to_owned(), error.code().to_owned()))?;
         Ok((png, canvas.width(), canvas.height()))
-    })();
-    result
+    })()
 }
 
 fn parse_category(value: Option<&str>) -> Result<Option<MotionAssetCategory>, String> {

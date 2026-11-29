@@ -3738,8 +3738,13 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         if live.is_empty() {
             return None;
         }
+        // `scale_milli` answers a `u32` that is already clamped at `u32::MAX`, so the
+        // conversion this used to spell was the identity. The `div_ceil` is not: a radius
+        // under one pixel still has to become one, or a blur asked for at a fractional
+        // scale would round to nothing and the boundary would take the host route for an
+        // effect the device can draw.
         let radius_of = |radius_milli: u32| -> Option<u32> {
-            u32::try_from(scale.scale_milli(radius_milli).div_ceil(1_000)).ok()
+            Some(scale.scale_milli(radius_milli).div_ceil(1_000))
         };
         // Walk the stack in order and cut it into runs of per-pixel effects and
         // single neighbourhood effects. A run cannot see a neighbour, so a run is
@@ -4623,6 +4628,12 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     ///
     /// The two legs ping-pong through a scratch target the caller owns, so a
     /// boundary that blurs allocates nothing per frame beyond the uniform.
+    /// Eight parameters because a blur leg is four independent facts: where it reads,
+    /// where it writes, how wide, and three policies about premultiplied alpha that
+    /// each exist for a caller that would otherwise need a second pass. A struct would
+    /// be built at twelve call sites to be read once, and would hide which of the four
+    /// policies a given stage actually turns on.
+    #[allow(clippy::too_many_arguments)]
     fn blur_texture(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -6405,7 +6416,13 @@ pub fn mix_premultiplied_into(pixels: &mut [u8], shaded: &[u8], amount_basis_poi
     // shaded one and at 0 it is untouched, rather than one code value away from it.
     let weight = u32::from(amount);
     let remainder = 10_000 - weight;
-    for (kept, drawn) in pixels.chunks_exact_mut(4).zip(shaded.chunks_exact(4)) {
+    // `as_chunks_mut`/`as_chunks` rather than `chunks_exact*`: the width is a constant
+    // the signature can state, and a four-byte pixel as `&[u8; 4]` needs no re-shaping
+    // inside the loop.
+    let (pixels, pixel_rest) = pixels.as_chunks_mut::<4>();
+    let (shaded, shaded_rest) = shaded.as_chunks::<4>();
+    debug_assert!(pixel_rest.is_empty() && shaded_rest.is_empty());
+    for (kept, drawn) in pixels.iter_mut().zip(shaded) {
         for channel in 0..4 {
             let mixed =
                 (u32::from(kept[channel]) * remainder + u32::from(drawn[channel]) * weight + 5_000)

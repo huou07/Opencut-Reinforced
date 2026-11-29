@@ -30,8 +30,40 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
     }
 }
 
-/// The device this test binary shares, or the reason none could be created.
-pub fn device() -> Result<&'static RenderDevice, &'static str> {
+/// The device this test binary shares, with the binary's render lock already taken.
+///
+/// The guard is bound to `_paint` at every call site on purpose: naming it `_` would
+/// drop it immediately and silently restore the race this exists to remove, and a
+/// binding called `lock` would shadow the one `composite_background.rs` used to take
+/// by hand.
+///
+/// A lane calls this and holds the guard for as long as it draws. Both halves are
+/// returned together because they are one requirement: the application renders under a
+/// `Mutex` (`PreviewRuntime::render_lock`), so ten test threads submitting to one device
+/// at once exercises a shape the product never has. On this Debian host that shape
+/// intermittently CRASHES the binary (a bare `SIGSEGV`, no failing test) and, less
+/// visibly, makes two lanes' readbacks disagree: `cargo test -p or_render --test
+/// gpu_grade_identity` failed 0 to 3 of its twelve lanes on different runs while
+/// `-- --test-threads=1` passed all twelve five times in a row.
+///
+/// Returning the guard rather than a device is what keeps a new lane from forgetting
+/// it, and a lane that drops the guard early is visible at its `let` rather than at the
+/// call site of a second function it never knew about.
+pub fn device() -> Result<(&'static RenderDevice, std::sync::MutexGuard<'static, ()>), &'static str>
+{
+    static DEVICE: OnceLock<Result<RenderDevice, String>> = OnceLock::new();
+    let device = DEVICE
+        .get_or_init(|| block_on(RenderDevice::new()).map_err(|error| error.to_string()))
+        .as_ref()
+        .map_err(String::as_str)?;
+    Ok((device, render_lock()))
+}
+
+/// The device WITHOUT the lock, for a caller that must take it itself.
+///
+/// Exactly one case needs this: a test that has to prove something about a device that
+/// could not be created. Everything else uses [`device`].
+pub fn device_unlocked() -> Result<&'static RenderDevice, &'static str> {
     static DEVICE: OnceLock<Result<RenderDevice, String>> = OnceLock::new();
     DEVICE
         .get_or_init(|| block_on(RenderDevice::new()).map_err(|error| error.to_string()))
@@ -40,13 +72,6 @@ pub fn device() -> Result<&'static RenderDevice, &'static str> {
 }
 
 /// Holds the binary's render lock for as long as it lives.
-///
-/// The application renders under a `Mutex` (`PreviewRuntime::render_lock`), so a
-/// test that let ten threads submit to one device at once would exercise a shape
-/// the product never has — and, on this host, one that intermittently crashes.
-/// Serialising also makes each lane's readback wait on its own submission rather
-/// than on nine others', which is why the lanes got *slower* when they shared a
-/// device without also sharing the lock.
 pub fn render_lock() -> std::sync::MutexGuard<'static, ()> {
     static RENDER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     RENDER_LOCK

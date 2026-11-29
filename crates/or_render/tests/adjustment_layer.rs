@@ -72,7 +72,7 @@ fn exposure(stops_milli: i16) -> AdjustmentLayer<'static> {
 #[test]
 fn an_adjustment_layer_grades_the_picture_under_it_and_draws_nothing() {
     let renderer = match support::device() {
-        Ok(renderer) => renderer,
+        Ok((renderer, _paint)) => renderer,
         Err(error) => {
             println!("adjustment_layer: no usable wgpu adapter: {error}");
             return;
@@ -115,7 +115,7 @@ fn an_adjustment_layer_grades_the_picture_under_it_and_draws_nothing() {
 #[test]
 fn a_layer_above_the_adjustment_draws_over_the_graded_backdrop() {
     let renderer = match support::device() {
-        Ok(renderer) => renderer,
+        Ok((renderer, _paint)) => renderer,
         Err(error) => {
             println!("adjustment_layer: no usable wgpu adapter: {error}");
             return;
@@ -168,7 +168,7 @@ fn a_layer_above_the_adjustment_draws_over_the_graded_backdrop() {
 #[test]
 fn an_adjustment_layer_is_the_same_picture_in_both_output_layouts() {
     let renderer = match support::device() {
-        Ok(renderer) => renderer,
+        Ok((renderer, _paint)) => renderer,
         Err(error) => {
             println!("adjustment_layer: no usable wgpu adapter: {error}");
             return;
@@ -235,7 +235,7 @@ fn an_adjustment_layer_is_the_same_picture_in_both_output_layouts() {
 #[test]
 fn a_masked_adjustment_layer_grades_only_inside_its_shape() {
     let renderer = match support::device() {
-        Ok(renderer) => renderer,
+        Ok((renderer, _paint)) => renderer,
         Err(error) => {
             println!("adjustment_layer: no usable wgpu adapter: {error}");
             return;

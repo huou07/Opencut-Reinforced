@@ -2624,11 +2624,11 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
             if json {
                 return Ok(json_string(json!({ "id": id, "auto_refresh": watching })));
             }
-            return Ok(if watching {
+            Ok(if watching {
                 format!("{id} keeps itself current when its source moves.")
             } else {
                 format!("{id} is left alone until somebody refreshes it.")
-            });
+            })
         }
         "watch" => {
             let options = Options::parse(action_args, &["--project"], &[], json)?;
@@ -2664,11 +2664,11 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
                     "No render is watched: every one of them waits for a refresh.".to_owned(),
                 );
             }
-            return Ok(rows
+            Ok(rows
                 .iter()
                 .map(|(id, state)| format!("{id} {state}"))
                 .collect::<Vec<_>>()
-                .join("\n"));
+                .join("\n"))
         }
         "record" => {
             let options = Options::parse(

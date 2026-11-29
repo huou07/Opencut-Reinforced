@@ -30,7 +30,7 @@ fn picture() -> Vec<u8> {
     for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let x = (index as u32) % WIDTH;
         let y = (index as u32) / WIDTH;
-        let flat = (x / 9 + y / 7) % 2 == 0;
+        let flat = (x / 9 + y / 7).is_multiple_of(2);
         let a = if x < 3 || y < 3 {
             255_u8
         } else {
@@ -80,7 +80,7 @@ fn differing(left: &[u8], right: &[u8]) -> (usize, i32) {
 /// The product's own clarity: radius 8 at half strength.
 #[test]
 fn clarity_is_the_same_picture_on_both_paths() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let cpu = expected(8_000, 5_000);
@@ -98,7 +98,7 @@ fn clarity_is_the_same_picture_on_both_paths() {
 /// disagreement would be most visible and least forgivable.
 #[test]
 fn full_strength_clarity_is_the_same_picture_on_both_paths() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let cpu = expected(4_000, 10_000);
@@ -116,7 +116,7 @@ fn full_strength_clarity_is_the_same_picture_on_both_paths() {
 /// the blur's own rounding is exercised through the contrast pass.
 #[test]
 fn a_wide_clarity_is_the_same_picture_on_both_paths() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let cpu = expected(40_000, 3_000);
@@ -133,7 +133,7 @@ fn a_wide_clarity_is_the_same_picture_on_both_paths() {
 /// A neutral clarity is the identity on both paths.
 #[test]
 fn a_neutral_clarity_changes_nothing_on_either_path() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let source = picture();

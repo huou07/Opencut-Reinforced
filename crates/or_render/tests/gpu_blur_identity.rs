@@ -29,7 +29,11 @@ fn picture() -> Vec<u8> {
     for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let x = (index as u32) % WIDTH;
         let y = (index as u32) / WIDTH;
-        let step = if ((x / 7) + (y / 5)) % 3 == 0 { 60 } else { 0 };
+        let step = if ((x / 7) + (y / 5)).is_multiple_of(3) {
+            60
+        } else {
+            0
+        };
         let r = ((x * 3 + y + step) % 256) as u8;
         let g = ((x + y * 5 + step) % 256) as u8;
         let b = ((x * 2 + y * 7) % 256) as u8;
@@ -76,7 +80,7 @@ fn differing(left: &[u8], right: &[u8]) -> (usize, i32) {
 /// A radius of 8 composition pixels at unity scale, which is the cost lane's case.
 #[test]
 fn a_blurred_partial_alpha_frame_is_the_same_picture_on_both_paths() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let cpu = expected(8_000);
@@ -92,7 +96,7 @@ fn a_blurred_partial_alpha_frame_is_the_same_picture_on_both_paths() {
 /// ramps at both ends — the shape a shortcut on the interior would get wrong.
 #[test]
 fn a_radius_wider_than_half_the_frame_is_the_same_picture_on_both_paths() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let cpu = expected(40_000);
@@ -108,7 +112,7 @@ fn a_radius_wider_than_half_the_frame_is_the_same_picture_on_both_paths() {
 /// of one would be easiest to hide.
 #[test]
 fn a_one_pixel_blur_is_the_same_picture_on_both_paths() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let cpu = expected(1_000);
@@ -124,7 +128,7 @@ fn a_one_pixel_blur_is_the_same_picture_on_both_paths() {
 /// draw anything at all.
 #[test]
 fn a_neutral_radius_changes_nothing_on_either_path() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let source = picture();

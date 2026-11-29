@@ -87,7 +87,7 @@ fn differing(left: &[u8], right: &[u8]) -> (usize, i32) {
 /// the counter says the device drew it.
 #[test]
 fn a_blur_boundary_draws_the_same_composite_and_the_device_draws_it() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let base = picture(0);
@@ -134,7 +134,7 @@ fn a_blur_boundary_draws_the_same_composite_and_the_device_draws_it() {
 /// the picture is still the host's answer.
 #[test]
 fn a_masked_blur_boundary_takes_the_host_route_and_is_still_correct() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let base = picture(3);
@@ -194,7 +194,7 @@ fn a_masked_blur_boundary_takes_the_host_route_and_is_still_correct() {
 /// blur alone.
 #[test]
 fn a_blur_between_two_pointwise_runs_draws_the_hosts_picture() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let base = picture(7);
@@ -249,7 +249,7 @@ fn a_blur_between_two_pointwise_runs_draws_the_hosts_picture() {
 /// this lane checks rather than assumes.
 #[test]
 fn a_boundary_with_two_blurs_is_drawn_on_the_device() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let base = picture(11);
@@ -302,7 +302,7 @@ fn a_boundary_with_two_blurs_is_drawn_on_the_device() {
 /// still pass every single-stage lane.
 #[test]
 fn a_three_step_plan_draws_the_hosts_picture() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let base = picture(23);
@@ -360,7 +360,7 @@ fn a_three_step_plan_draws_the_hosts_picture() {
 /// local contrast — which is a different effect, and visibly so.
 #[test]
 fn a_clarity_boundary_draws_the_same_composite_and_the_device_draws_it() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let base = picture(5);
@@ -408,7 +408,7 @@ fn a_clarity_boundary_draws_the_same_composite_and_the_device_draws_it() {
 /// still be byte-identical for a clarity alone.
 #[test]
 fn a_clarity_between_two_pointwise_runs_draws_the_hosts_picture() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let base = picture(2);
@@ -460,7 +460,7 @@ fn a_clarity_between_two_pointwise_runs_draws_the_hosts_picture() {
 /// with no threshold and no addition, which is a different effect.
 #[test]
 fn a_glow_boundary_draws_the_same_composite_and_the_device_draws_it() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let base = picture(9);
@@ -505,7 +505,7 @@ fn a_glow_boundary_draws_the_same_composite_and_the_device_draws_it() {
 /// A glow with pointwise runs on either side keeps the CPU's order.
 #[test]
 fn a_glow_between_two_pointwise_runs_draws_the_hosts_picture() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let base = picture(4);
@@ -556,7 +556,7 @@ fn a_glow_between_two_pointwise_runs_draws_the_hosts_picture() {
 /// case where moving it is most marginal and most worth measuring.
 #[test]
 fn a_grain_boundary_draws_the_same_composite_and_the_device_draws_it() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let base = picture(6);
@@ -599,7 +599,7 @@ fn a_grain_boundary_draws_the_same_composite_and_the_device_draws_it() {
 /// A sharpen boundary is drawn on the device, and the composite is the host's.
 #[test]
 fn a_sharpen_boundary_draws_the_same_composite_and_the_device_draws_it() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let base = picture(7);
@@ -642,7 +642,7 @@ fn a_sharpen_boundary_draws_the_same_composite_and_the_device_draws_it() {
 /// A sharpen between two pointwise runs, where the before-run has to finish first.
 #[test]
 fn a_sharpen_between_two_pointwise_runs_draws_the_hosts_picture() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let base = picture(8);
@@ -686,7 +686,7 @@ fn a_sharpen_between_two_pointwise_runs_draws_the_hosts_picture() {
 /// A VHS boundary is drawn on the device, and the composite is the host's.
 #[test]
 fn a_vhs_boundary_draws_the_same_composite_and_the_device_draws_it() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let base = picture(9);

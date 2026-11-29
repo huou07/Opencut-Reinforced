@@ -721,7 +721,7 @@ impl ProjectDocument {
         let mut seen = std::collections::HashSet::with_capacity(project.shaders.len());
         let mut shaders = Vec::with_capacity(project.shaders.len());
         for shader in project.shaders {
-            if seen.insert(shader.id) == false {
+            if !seen.insert(shader.id) {
                 return Err(ProjectCodecError::InvalidV16Data);
             }
             // The document keeps the source as it stands and checks only what it can

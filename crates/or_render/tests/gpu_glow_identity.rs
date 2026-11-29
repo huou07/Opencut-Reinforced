@@ -71,7 +71,7 @@ fn differing(left: &[u8], right: &[u8]) -> (usize, i32) {
 /// The product's own glow: radius 8 at 40 per cent.
 #[test]
 fn a_glow_is_the_same_picture_on_both_paths() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let cpu = expected(8_000, 4_000);
@@ -89,7 +89,7 @@ fn a_glow_is_the_same_picture_on_both_paths() {
 /// disagreement would show in most clearly.
 #[test]
 fn a_full_glow_is_the_same_picture_on_both_paths() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let cpu = expected(5_000, 10_000);
@@ -106,7 +106,7 @@ fn a_full_glow_is_the_same_picture_on_both_paths() {
 /// A radius wider than half the frame, so every spread window is clamped.
 #[test]
 fn a_wide_glow_is_the_same_picture_on_both_paths() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let cpu = expected(40_000, 6_000);
@@ -125,7 +125,7 @@ fn a_wide_glow_is_the_same_picture_on_both_paths() {
 /// dark frame.
 #[test]
 fn a_glow_over_a_dark_picture_adds_nothing_on_either_path() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let dark: Vec<u8> = (0..(WIDTH * HEIGHT))

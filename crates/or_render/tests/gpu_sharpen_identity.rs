@@ -20,7 +20,7 @@ fn picture() -> Vec<u8> {
     for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let x = (index as u32) % WIDTH;
         let y = (index as u32) / WIDTH;
-        let edge = ((x / 6 + y / 5) % 2) == 0;
+        let edge = (x / 6 + y / 5).is_multiple_of(2);
         let a = if x < 4 {
             255_u8
         } else {
@@ -66,7 +66,7 @@ fn differing(left: &[u8], right: &[u8]) -> (usize, i32) {
 /// The product's own sharpen: radius 3 at 60 per cent.
 #[test]
 fn sharpen_is_the_same_picture_on_both_paths() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let cpu = expected(3_000, 600);
@@ -84,7 +84,7 @@ fn sharpen_is_the_same_picture_on_both_paths() {
 /// fusion difference would be largest.
 #[test]
 fn full_strength_sharpen_is_the_same_picture_on_both_paths() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let cpu = expected(4_000, 1_500);
@@ -101,7 +101,7 @@ fn full_strength_sharpen_is_the_same_picture_on_both_paths() {
 /// A wide radius, so the blur the mask compares against is heavily smoothed.
 #[test]
 fn a_wide_sharpen_is_the_same_picture_on_both_paths() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let cpu = expected(30_000, 400);
@@ -118,7 +118,7 @@ fn a_wide_sharpen_is_the_same_picture_on_both_paths() {
 /// Neutral sharpen is the identity on both paths.
 #[test]
 fn a_neutral_sharpen_changes_nothing_on_either_path() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let source = picture();

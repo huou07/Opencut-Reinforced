@@ -118,12 +118,14 @@ fn a_shader_a_layer_still_draws_cannot_be_removed() {
     assert!(track.changed);
     // A layer naming the shader is created through the same command a person's edit
     // uses, so this lane cannot pass on a model the product never builds.
-    let mut settings = VisualSettings::default();
-    settings.shader = Some(crate::ShaderReference {
-        name: "Fade".to_owned(),
-        amount_basis_points: 5_000,
-        parameters: Vec::new(),
-    });
+    let settings = VisualSettings {
+        shader: Some(crate::ShaderReference {
+            name: "Fade".to_owned(),
+            amount_basis_points: 5_000,
+            parameters: Vec::new(),
+        }),
+        ..VisualSettings::default()
+    };
     let inserted = session.execute_command(CommandEnvelope::insert_timeline_clip_content(
         session.project_id(),
         session.project_instance_id(),

@@ -915,7 +915,9 @@ mod delivery_target_tests {
     /// person reads before deciding to re-render.
     #[test]
     fn every_difference_names_the_part_that_moved() {
-        let cases: [(&str, fn(&mut DeliveryRecord)); 6] = [
+        /// One named reason and the edit that produces it.
+        type Case = (&'static str, fn(&mut DeliveryRecord));
+        let cases: [Case; 6] = [
             ("the project changed", |record| {
                 record.snapshot_digest = "other pictures".to_owned();
             }),

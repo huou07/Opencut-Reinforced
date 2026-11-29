@@ -121,7 +121,7 @@ fn differing(expected: &[u8], got: &[u8]) -> (usize, u8) {
 
 #[test]
 fn every_pointwise_kind_draws_the_same_bytes_as_the_cpu_pipeline() {
-    let Some(renderer) = support::device().ok() else {
+    let Some((renderer, _paint)) = support::device().ok() else {
         return;
     };
     let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
@@ -154,7 +154,7 @@ fn every_pointwise_kind_draws_the_same_bytes_as_the_cpu_pipeline() {
 
 #[test]
 fn a_mixed_stack_draws_the_same_bytes_as_the_cpu_pipeline() {
-    let Some(renderer) = support::device().ok() else {
+    let Some((renderer, _paint)) = support::device().ok() else {
         return;
     };
     let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
@@ -187,7 +187,7 @@ fn a_mixed_stack_draws_the_same_bytes_as_the_cpu_pipeline() {
 
 #[test]
 fn a_neutral_stack_changes_nothing() {
-    let Some(renderer) = support::device().ok() else {
+    let Some((renderer, _paint)) = support::device().ok() else {
         return;
     };
     let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
@@ -211,7 +211,7 @@ fn a_neutral_stack_changes_nothing() {
 
 #[test]
 fn a_stack_the_shader_cannot_draw_falls_back_to_the_cpu() {
-    let Some(renderer) = support::device().ok() else {
+    let Some((renderer, _paint)) = support::device().ok() else {
         return;
     };
     let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
@@ -235,7 +235,7 @@ fn a_stack_the_shader_cannot_draw_falls_back_to_the_cpu() {
 
 #[test]
 fn a_bypassed_effect_is_not_drawn() {
-    let Some(renderer) = support::device().ok() else {
+    let Some((renderer, _paint)) = support::device().ok() else {
         return;
     };
     let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
@@ -253,7 +253,7 @@ fn a_bypassed_effect_is_not_drawn() {
 
 #[test]
 fn a_drawable_grade_really_is_drawn_on_the_device() {
-    let Some(renderer) = support::device().ok() else {
+    let Some((renderer, _paint)) = support::device().ok() else {
         return;
     };
     let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
@@ -277,7 +277,7 @@ fn a_drawable_grade_really_is_drawn_on_the_device() {
 
 #[test]
 fn an_export_of_a_drawable_grade_converts_on_the_device() {
-    let Some(renderer) = support::device().ok() else {
+    let Some((renderer, _paint)) = support::device().ok() else {
         return;
     };
     let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
@@ -317,7 +317,7 @@ fn an_export_of_a_drawable_grade_converts_on_the_device() {
 
 #[test]
 fn an_export_of_an_undrawable_grade_still_takes_the_host_route() {
-    let Some(renderer) = support::device().ok() else {
+    let Some((renderer, _paint)) = support::device().ok() else {
         return;
     };
     let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
@@ -357,7 +357,7 @@ fn an_export_of_an_undrawable_grade_still_takes_the_host_route() {
 
 #[test]
 fn a_pending_export_pipelines_a_drawable_grade() {
-    let Some(renderer) = support::device().ok() else {
+    let Some((renderer, _paint)) = support::device().ok() else {
         return;
     };
     let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
@@ -383,7 +383,7 @@ fn a_pending_export_pipelines_a_drawable_grade() {
 /// one the person asked for.
 #[test]
 fn two_adjacent_boundaries_draw_one_pass_and_the_same_bytes() {
-    let Some(renderer) = support::device().ok() else {
+    let Some((renderer, _paint)) = support::device().ok() else {
         return;
     };
     let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
@@ -435,7 +435,7 @@ fn two_adjacent_boundaries_draw_one_pass_and_the_same_bytes() {
 /// the two pointwise boundaries on the other side of it still share one device pass.
 #[test]
 fn a_boundary_the_shader_cannot_draw_splits_the_run() {
-    let Some(renderer) = support::device().ok() else {
+    let Some((renderer, _paint)) = support::device().ok() else {
         return;
     };
     let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
@@ -476,7 +476,7 @@ fn a_boundary_the_shader_cannot_draw_splits_the_run() {
 /// into a run must not remove anything either.
 #[test]
 fn an_identity_boundary_inside_a_run_is_free() {
-    let Some(renderer) = support::device().ok() else {
+    let Some((renderer, _paint)) = support::device().ok() else {
         return;
     };
     let size = RenderSize::new(WIDTH, HEIGHT).expect("size");

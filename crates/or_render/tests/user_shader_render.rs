@@ -78,7 +78,7 @@ fn render(device: &RenderDevice, source: &str, parameters: &[f32]) -> Vec<u8> {
 /// pixel, with the right entry point.
 #[test]
 fn a_shader_draws_the_picture_it_describes() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let drawn = render(device, REPLACES_WITH_RED, &[]);
@@ -95,7 +95,7 @@ fn a_shader_draws_the_picture_it_describes() {
 /// A parameter block reaches the shader, at the value the caller gave it.
 #[test]
 fn a_parameter_reaches_the_shader() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let drawn = render(device, HALVES_WITH_A_PARAMETER, &[0.5, 0.0, 0.0, 0.0]);
@@ -121,7 +121,7 @@ fn a_parameter_reaches_the_shader() {
 /// the wrong viewport or read the wrong pixel, an identity shader is where it shows.
 #[test]
 fn an_identity_shader_returns_the_picture_unchanged() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let drawn = render(device, IDENTITY, &[]);
@@ -131,7 +131,7 @@ fn an_identity_shader_returns_the_picture_unchanged() {
 /// A shader the contract refuses is refused by the DRAW, with its own code.
 #[test]
 fn a_shader_outside_the_contract_is_refused_by_the_draw() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     // Legal-looking but not a program: the brace never closes, so this is a PARSE
@@ -161,7 +161,7 @@ fn a_shader_outside_the_contract_is_refused_by_the_draw() {
 /// on a constant — this lane then reports that the identity shader drew the red one.
 #[test]
 fn two_shaders_on_one_device_each_draw_their_own_picture() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let red = render(device, REPLACES_WITH_RED, &[]);
@@ -187,7 +187,7 @@ fn two_shaders_on_one_device_each_draw_their_own_picture() {
 /// A second draw of the same shader reuses the compiled pipeline.
 #[test]
 fn a_repeated_shader_is_compiled_once() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let first = render(device, REPLACES_WITH_RED, &[]);

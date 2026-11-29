@@ -483,10 +483,10 @@ impl CompositionLink {
             match std::fs::metadata(&path) {
                 Ok(metadata) => {
                     fold(&metadata.len().to_le_bytes());
-                    if let Ok(modified) = metadata.modified() {
-                        if let Ok(since) = modified.duration_since(std::time::UNIX_EPOCH) {
-                            fold(&since.as_nanos().to_le_bytes());
-                        }
+                    if let Ok(modified) = metadata.modified()
+                        && let Ok(since) = modified.duration_since(std::time::UNIX_EPOCH)
+                    {
+                        fold(&since.as_nanos().to_le_bytes());
                     }
                 }
                 // A file that cannot be seen is a state of its own: a deletion, a

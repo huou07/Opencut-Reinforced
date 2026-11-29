@@ -540,6 +540,15 @@ impl Prop {
     }
 }
 
+/// Whether a shape's side is a length a picture can be drawn at.
+///
+/// Positive and finite: zero is a shape with no area, and a NaN compares false against
+/// everything, so a caller that only asked `> 0.0` would be told a NaN side is fine and
+/// then draw nothing.
+fn is_drawable_side(value: f64) -> bool {
+    value.is_finite() && value > 0.0
+}
+
 /// Reads a Lottie property (`{"a":0,"k":…}` or `{"a":1,"k":[…]}`), or a bare value.
 ///
 /// A property that is absent answers `None`, so a caller can tell "the document says
@@ -1096,10 +1105,11 @@ impl Importer<'_> {
         if let Some(parent_id) = object.get("parent").and_then(Value::as_f64) {
             let mut seen: Vec<f64> = vec![parent_id];
             let mut cursor = parent_id;
-            loop {
-                let Some(parent_layer) = self.parent_layer(cursor).cloned() else {
-                    break;
-                };
+            // `while let` rather than `loop` + `break`: the only way out of the first
+            // half is "this document names a parent it does not contain", and saying so
+            // in the loop's own header keeps that exit visible next to the condition
+            // that causes it.
+            while let Some(parent_layer) = self.parent_layer(cursor).cloned() {
                 let empty = Value::Object(serde_json::Map::new());
                 let (parent_affine, parent_level) =
                     read_transform(parent_layer.get("ks").unwrap_or(&empty), &self.timing);
@@ -1178,6 +1188,13 @@ impl Importer<'_> {
 
 impl Importer<'_> {
     /// Walks a shape tree, mapping every leaf into the canvas space.
+    ///
+    /// Eight parameters because every one of them is a fact about this level that the
+    /// level below must inherit unchanged: the transform so far, the paint so far, the
+    /// layer's own affine map, the timing, the placement map and the depth. A struct
+    /// bundling them would be one shape to keep in sync with the recursion and would
+    /// hide which of the eight a caller actually varies.
+    #[allow(clippy::too_many_arguments)]
     fn walk(
         &mut self,
         items: &[Value],
@@ -1199,16 +1216,16 @@ impl Importer<'_> {
         for item in items {
             match item.get("ty").and_then(Value::as_str) {
                 Some("tr") => {
-                    let (affine, animated) = read_transform(item, &timing);
+                    let (affine, animated) = read_transform(item, timing);
                     if animated.any() {
                         self.note("a group with an animated transform was left out");
                     }
                     group_transform = affine;
                 }
-                Some("fl") => group_paint.fill = fill_paint(item, &timing),
+                Some("fl") => group_paint.fill = fill_paint(item, timing),
                 Some("st") => {
-                    group_paint.stroke = fill_paint(item, &timing);
-                    group_paint.stroke_width = property(item, "w", &timing)
+                    group_paint.stroke = fill_paint(item, timing);
+                    group_paint.stroke_width = property(item, "w", timing)
                         .map(|prop| prop.value_at(0.0, 0))
                         .unwrap_or(0.0);
                 }
@@ -1311,7 +1328,10 @@ impl Importer<'_> {
                 }
                 let width = size.value_at(0.0, 0) * scale_x;
                 let height = size.value_at(0.0, 1) * scale_y;
-                if !(width > 0.0) || !(height > 0.0) {
+                // A rectangle or an ellipse needs both sides POSITIVE and finite: a NaN
+                // fails every comparison, so one predicate that also refuses a NaN is
+                // what keeps a shape the arithmetic could not measure off the timeline.
+                if !is_drawable_side(width) || !is_drawable_side(height) {
                     return None;
                 }
                 let centre = total.apply((position.value_at(0.0, 0), position.value_at(0.0, 1)));
@@ -1339,7 +1359,10 @@ impl Importer<'_> {
                 }
                 let width = size.value_at(0.0, 0) * scale_x;
                 let height = size.value_at(0.0, 1) * scale_y;
-                if !(width > 0.0) || !(height > 0.0) {
+                // A rectangle or an ellipse needs both sides POSITIVE and finite: a NaN
+                // fails every comparison, so one predicate that also refuses a NaN is
+                // what keeps a shape the arithmetic could not measure off the timeline.
+                if !is_drawable_side(width) || !is_drawable_side(height) {
                     return None;
                 }
                 let centre = total.apply((position.value_at(0.0, 0), position.value_at(0.0, 1)));

@@ -612,7 +612,7 @@ impl ProjectSession {
                 let call = CommandCall {
                     command_id: command_id.to_owned(),
                     schema_version,
-                    arguments: arguments,
+                    arguments,
                 };
                 self.apply_forward_commands(std::slice::from_ref(&call))?.1
             }

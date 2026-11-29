@@ -62,7 +62,7 @@ fn differing(left: &[u8], right: &[u8]) -> (usize, i32) {
 /// The product's own preset: a small chroma shift with visible scanlines.
 #[test]
 fn vhs_is_the_same_picture_on_both_paths() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let cpu = expected(3_000, 4_000);
@@ -79,7 +79,7 @@ fn vhs_is_the_same_picture_on_both_paths() {
 /// A displacement wider than the frame, where every read clamps to an edge.
 #[test]
 fn a_vhs_shift_wider_than_the_frame_is_the_same_picture_on_both_paths() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     // `chroma_shift_milli` is bounded at 100 000 by the effect's own schema, so the
@@ -98,7 +98,7 @@ fn a_vhs_shift_wider_than_the_frame_is_the_same_picture_on_both_paths() {
 /// Scanlines only, at full strength: the row-parity half alone.
 #[test]
 fn scanlines_alone_are_the_same_picture_on_both_paths() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let cpu = expected(0, 10_000);
@@ -115,7 +115,7 @@ fn scanlines_alone_are_the_same_picture_on_both_paths() {
 /// Neutral VHS is the identity on both paths.
 #[test]
 fn a_neutral_vhs_changes_nothing_on_either_path() {
-    let Ok(device) = support::device() else {
+    let Ok((device, _paint)) = support::device() else {
         return;
     };
     let source = picture();
