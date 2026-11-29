@@ -40,6 +40,21 @@ class ProjectSequenceTitleTarget {
   final ProjectRationalTime timelineDuration;
 }
 
+/// One clip inside a sequence, named well enough to edit it.
+class ProjectSequenceClipTarget {
+  const ProjectSequenceClipTarget({
+    required this.trackId,
+    required this.clipId,
+    required this.timelineStart,
+    required this.timelineDuration,
+  });
+
+  final String trackId;
+  final String clipId;
+  final ProjectRationalTime timelineStart;
+  final ProjectRationalTime timelineDuration;
+}
+
 class SequenceContentsPanel extends StatelessWidget {
   const SequenceContentsPanel({
     super.key,
@@ -51,6 +66,8 @@ class SequenceContentsPanel extends StatelessWidget {
     this.onAddTrack,
     this.onRemoveClip,
     this.onAskTitle,
+    this.onAskMove,
+    this.onTrimClip,
     this.busy = false,
   });
 
@@ -97,6 +114,24 @@ class SequenceContentsPanel extends StatelessWidget {
   /// panel cannot know, so the screen asks for them and builds the target itself once it
   /// has them. Absent rather than inert without a session.
   final Future<void> Function(ProjectSequenceTitleTarget target)? onAskTitle;
+
+  /// Asks where a clip should start, then moves it there.
+  ///
+  /// A callback rather than a text field in the row: a time is a rational, and a row that
+  /// parsed free text would accept `1.5` and then have to decide what that means. The screen
+  /// asks with the project's own time control, exactly as the root timeline's move does.
+  ///
+  /// Absent rather than inert without a session, like every other edit here.
+  final Future<void> Function(ProjectSequenceClipTarget target)? onAskMove;
+
+  /// Trims one edge of a clip by a fixed step.
+  ///
+  /// Two buttons rather than a drag: this panel is a list, and a drag would be a second
+  /// gesture language beside the timeline's. The STEP is deliberate — one second in, one
+  /// second out — because a person editing inside a sequence wants to shorten a shot, not to
+  /// dial a frame.
+  final void Function(ProjectSequenceClipTarget target, String edge)?
+  onTrimClip;
 
   final bool busy;
 
@@ -306,6 +341,80 @@ class SequenceContentsPanel extends StatelessWidget {
                     fontSize: OrType.metadataCompactSize,
                   ),
                 ),
+                if (onAskMove != null)
+                  IconButton(
+                    key: ValueKey(
+                      'sequence-move-${track.trackId}-${clip.clipId}',
+                    ),
+                    tooltip: 'Change where this clip starts',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 24,
+                      minHeight: 24,
+                    ),
+                    onPressed: busy
+                        ? null
+                        : () => onAskMove!(
+                            ProjectSequenceClipTarget(
+                              trackId: track.trackId,
+                              clipId: clip.clipId,
+                              timelineStart: clip.timelineStart,
+                              timelineDuration: clip.timelineDuration,
+                            ),
+                          ),
+                    icon: const Icon(Icons.schedule, size: 14),
+                  ),
+                if (onTrimClip != null) ...[
+                  IconButton(
+                    key: ValueKey(
+                      'sequence-trim-in-${track.trackId}-${clip.clipId}',
+                    ),
+                    tooltip: 'Shorten this clip from its start',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 24,
+                      minHeight: 24,
+                    ),
+                    onPressed: busy
+                        ? null
+                        : () => onTrimClip!(
+                            ProjectSequenceClipTarget(
+                              trackId: track.trackId,
+                              clipId: clip.clipId,
+                              timelineStart: clip.timelineStart,
+                              timelineDuration: clip.timelineDuration,
+                            ),
+                            'start',
+                          ),
+                    icon: const Icon(Icons.first_page, size: 14),
+                  ),
+                  IconButton(
+                    key: ValueKey(
+                      'sequence-trim-out-${track.trackId}-${clip.clipId}',
+                    ),
+                    tooltip: 'Shorten this clip from its end',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 24,
+                      minHeight: 24,
+                    ),
+                    onPressed: busy
+                        ? null
+                        : () => onTrimClip!(
+                            ProjectSequenceClipTarget(
+                              trackId: track.trackId,
+                              clipId: clip.clipId,
+                              timelineStart: clip.timelineStart,
+                              timelineDuration: clip.timelineDuration,
+                            ),
+                            'end',
+                          ),
+                    icon: const Icon(Icons.last_page, size: 14),
+                  ),
+                ],
                 if (onRemoveClip != null)
                   IconButton(
                     key: ValueKey(

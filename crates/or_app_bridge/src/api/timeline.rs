@@ -1911,6 +1911,107 @@ impl ProjectHostHandle {
         )
     }
 
+    /// Moves a clip INSIDE a held sequence.
+    ///
+    /// The inner call's arguments are taken from the engine's own envelope for the same verb
+    /// (`CommandEnvelope::move_timeline_clip(...).arguments`) rather than spelled here. A
+    /// hand-written argument object is a second definition of a shape the engine publishes,
+    /// and the two go stale independently — this project has paid for that lesson more than
+    /// once. Taking the envelope's own `arguments` means a field added to `move_timeline_clip`
+    /// reaches this door the day it reaches the root one.
+    pub fn move_sequence_clip(
+        &self,
+        sequence_id: String,
+        clip_id: String,
+        track_id: String,
+        timeline_start_numerator: i64,
+        timeline_start_denominator: u32,
+    ) -> ProjectActionResult {
+        let clip_id = match ClipId::from_str(&clip_id) {
+            Ok(clip_id) => clip_id,
+            Err(error) => return invalid_timeline_id("INVALID_CLIP_ID", error.to_string()),
+        };
+        let track_id = match TrackId::from_str(&track_id) {
+            Ok(track_id) => track_id,
+            Err(error) => return invalid_timeline_id("INVALID_TRACK_ID", error.to_string()),
+        };
+        let timeline_start =
+            match RationalTime::new(timeline_start_numerator, timeline_start_denominator) {
+                Ok(time) => time,
+                Err(_) => return action_error(timeline_arguments_error()),
+            };
+        let described = match self.host.describe() {
+            Ok(described) => described,
+            Err(error) => return action_error(host_error(error)),
+        };
+        let arguments = CommandEnvelope::move_timeline_clip(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+            described.summary.project_revision,
+            clip_id,
+            track_id,
+            timeline_start,
+        )
+        .arguments;
+        self.run_sequence_command(
+            sequence_id,
+            "timeline.clip.move".to_owned(),
+            arguments.to_string(),
+        )
+    }
+
+    /// Trims a clip's edge inside a held sequence.
+    ///
+    /// `edge` arrives as the engine's own name for it (`start`/`end`, which is what
+    /// `TimelineTrimEdge`'s `rename_all = "lowercase"` publishes), and the arguments come
+    /// from the envelope for the same reason `move_sequence_clip`'s do. `ripple` is an
+    /// explicit input rather than project state, exactly as on the root verb: an end edge is
+    /// the timeline's decision, not a mode.
+    #[allow(clippy::too_many_arguments)]
+    pub fn trim_sequence_clip(
+        &self,
+        sequence_id: String,
+        clip_id: String,
+        edge: String,
+        timeline_time_numerator: i64,
+        timeline_time_denominator: u32,
+        ripple: bool,
+    ) -> ProjectActionResult {
+        let clip_id = match ClipId::from_str(&clip_id) {
+            Ok(clip_id) => clip_id,
+            Err(error) => return invalid_timeline_id("INVALID_CLIP_ID", error.to_string()),
+        };
+        let edge: or_core::TimelineTrimEdge =
+            match serde_json::from_value(serde_json::Value::String(edge)) {
+                Ok(edge) => edge,
+                Err(_) => return action_error(timeline_arguments_error()),
+            };
+        let timeline_time =
+            match RationalTime::new(timeline_time_numerator, timeline_time_denominator) {
+                Ok(time) => time,
+                Err(_) => return action_error(timeline_arguments_error()),
+            };
+        let described = match self.host.describe() {
+            Ok(described) => described,
+            Err(error) => return action_error(host_error(error)),
+        };
+        let arguments = CommandEnvelope::trim_timeline_clip_with_ripple(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+            described.summary.project_revision,
+            clip_id,
+            edge,
+            timeline_time,
+            ripple,
+        )
+        .arguments;
+        self.run_sequence_command(
+            sequence_id,
+            "timeline.clip.trim".to_owned(),
+            arguments.to_string(),
+        )
+    }
+
     /// Takes a clip out of a held sequence.
     ///
     /// `timeline.clip.delete`, which is the timeline's own delete — the name matters,
@@ -2232,6 +2333,88 @@ mod sequence_edit_verb_tests {
         // timeline, which is the failure the scoped verb's swap exists to prevent.
         let root = handle.list_timeline_tracks().expect("the root");
         assert!(root.items.is_empty(), "the root timeline gained a track");
+    }
+
+    /// A clip MOVED inside a sequence moved inside the sequence.
+    ///
+    /// The inner arguments are taken from the engine's own `move_timeline_clip` envelope, so
+    /// this lane is also what proves that shortcut works: a hand-written argument object
+    /// would have passed this lane too, and then gone stale the day the envelope gained a
+    /// field.
+    #[test]
+    fn a_clip_moved_inside_a_sequence_moves_inside_the_sequence() {
+        let directory = TestHostDirectory::new();
+        let handle: ProjectHostHandle = handle_without_artifact_service(&directory);
+        handle.create_timeline_sequence("Shot".to_owned(), 24, 1, 1920, 1080);
+        let id = handle.project_sequences().expect("the list").items[0]
+            .id
+            .clone();
+        handle.add_sequence_track(id.clone(), TimelineTrackKindView::Text);
+        let read = handle.sequence_timeline(id.clone()).expect("the read");
+        let track_id = read.tracks[0].track_id.clone();
+        let inserted = handle.insert_sequence_text_clip(
+            id.clone(),
+            track_id.clone(),
+            0,
+            1,
+            4,
+            1,
+            "A line".to_owned(),
+        );
+        assert!(
+            inserted.succeeded,
+            "the title landed: {:?}",
+            inserted.message
+        );
+        let read = handle.sequence_timeline(id.clone()).expect("the read");
+        let clip_id = read.tracks[0].clips[0].clip_id.clone();
+        assert_eq!(
+            read.tracks[0].clips[0].timeline_start.numerator, 0,
+            "the fixture starts at zero"
+        );
+
+        let moved = handle.move_sequence_clip(id.clone(), clip_id, track_id, 10, 1);
+        assert!(moved.succeeded, "the move landed: {:?}", moved.message);
+
+        let read = handle.sequence_timeline(id).expect("the read");
+        assert_eq!(
+            read.tracks[0].clips[0].timeline_start.numerator, 10,
+            "the clip moved to ten seconds"
+        );
+        assert_eq!(
+            read.tracks[0].clips[0].timeline_start.denominator, 1,
+            "and the denominator came through unchanged"
+        );
+        // The root timeline still holds nothing, so the swap put it back.
+        let root = handle.list_timeline_tracks().expect("the root");
+        assert!(root.items.is_empty(), "the root timeline gained a track");
+    }
+
+    /// A clip TRIMMED inside a sequence was trimmed there.
+    #[test]
+    fn a_clip_trimmed_inside_a_sequence_is_trimmed_inside_the_sequence() {
+        let directory = TestHostDirectory::new();
+        let handle: ProjectHostHandle = handle_without_artifact_service(&directory);
+        handle.create_timeline_sequence("Shot".to_owned(), 24, 1, 1920, 1080);
+        let id = handle.project_sequences().expect("the list").items[0]
+            .id
+            .clone();
+        handle.add_sequence_track(id.clone(), TimelineTrackKindView::Text);
+        let read = handle.sequence_timeline(id.clone()).expect("the read");
+        let track_id = read.tracks[0].track_id.clone();
+        handle.insert_sequence_text_clip(id.clone(), track_id, 0, 1, 4, 1, "A line".to_owned());
+        let read = handle.sequence_timeline(id.clone()).expect("the read");
+        let clip_id = read.tracks[0].clips[0].clip_id.clone();
+
+        // Trim the OUT edge back to two seconds.
+        let trimmed = handle.trim_sequence_clip(id.clone(), clip_id, "end".to_owned(), 2, 1, false);
+        assert!(trimmed.succeeded, "the trim landed: {:?}", trimmed.message);
+
+        let read = handle.sequence_timeline(id).expect("the read");
+        assert_eq!(
+            read.tracks[0].clips[0].timeline_duration.numerator, 2,
+            "the clip is two seconds long after trimming its out edge to two"
+        );
     }
 
     /// A clip taken out of a sequence is gone from the sequence and nowhere else.

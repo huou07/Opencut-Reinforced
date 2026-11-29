@@ -1825,6 +1825,8 @@ class _AppShellState extends State<AppShell> {
               onAddSequenceTrack: _addSequenceTrack,
               onRemoveSequenceClip: _removeSequenceClip,
               onInsertSequenceTitle: _insertSequenceTitle,
+              onAskMoveSequenceClip: _moveSequenceClip,
+              onTrimSequenceClip: _trimSequenceClip,
               onAskTitleText: _askForTitleText,
               onUpdateTimelineTextClip: _updateTimelineTextClip,
               onUpdateTimelineClipVisualSettings:
@@ -6464,6 +6466,54 @@ class _AppShellState extends State<AppShell> {
         current,
         sequenceId: sequenceId,
         clipId: clipId,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _moveSequenceClip(
+    String sequenceId,
+    ProjectSequenceClipTarget target,
+    ProjectRationalTime timelineStart,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.moveSequenceClip(
+        session,
+        current,
+        sequenceId: sequenceId,
+        clipId: target.clipId,
+        trackId: target.trackId,
+        timelineStart: timelineStart,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _trimSequenceClip(
+    String sequenceId,
+    ProjectSequenceClipTarget target,
+    ProjectRationalTime timelineTime,
+    String edge,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.trimSequenceClip(
+        session,
+        current,
+        sequenceId: sequenceId,
+        clipId: target.clipId,
+        edge: edge,
+        timelineTime: timelineTime,
+        ripple: false,
       );
       return result.succeeded;
     } catch (_) {

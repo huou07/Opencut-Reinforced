@@ -217,6 +217,23 @@ one validated command path with exact, comparable values.
   nothing, a text track sounds for nothing, a video clip's soundtrack follows the mute), so the
   advance is taken from what the layout actually PUSHED.
 
+- **R16r** The contents panel MUST let a person MOVE a clip and TRIM either of its edges
+  inside the sequence. Before this it could add a track, put a title in and take a clip out —
+  so a person could see a shot's contents and change almost nothing about them, which reads as
+  a read-only panel with two buttons rather than as an editor. The move asks for a time in
+  SECONDS and answers an exact rational composed from the typed thousandths, because a
+  rational is the project's time rather than a person's: asking for `numerator` and
+  `denominator` makes everyone who wants "one and a half seconds" do division at the door. Text
+  that is not a time is refused with a sentence rather than truncated (`1.2345` is not
+  `1.234`), a negative start is refused with its own sentence, and the trim is a fixed
+  one-second step rather than a drag, because the panel is a list and a drag would be a second
+  gesture language beside the timeline's.
+
+  The inner arguments for both MUST be taken from the engine's own envelope for the same verb
+  (`CommandEnvelope::move_timeline_clip(...).arguments`), not spelled by the bridge: a
+  hand-written argument object is a second definition of a shape the engine publishes, and the
+  two go stale independently.
+
 - **R16** A compound clip MUST name its sequence, not embed it. A sequence is held
   once, at document level, and is drawn by any number of compound clips. The reason
   is not size alone: an embedded copy would make "the same inner timeline" and "two
@@ -401,6 +418,7 @@ A compound clip occupies one block on the timeline, and the timeline it draws is
 | R16a (two levels of sound) | `crates/or_app_bridge/src/preview.rs::shutter_integration_tests::a_sequence_inside_a_sequence_hands_its_sound_up_twice` — an inner AUDIO clip, a middle video track at −600 mdB, a root video track at −600 mdB; the flattened clip reaches the root mix exactly once with −1200 mdB. **Proven red** by advancing the recursion depth by two, which is what a flatten that stopped one level short looks like: `PREVIEW_SEQUENCE_TOO_DEEP` | unit |
 | R16p | `crates/or_app_bridge/src/api/project.rs::a_compound_clip_carries_its_sequence_name_and_not_only_its_id` (the field carries `Shot A` and still carries the id; a sequence the project lacks answers none) plus `apps/or_app/test/sequence_clip_label_test.dart` (2 widget lanes: the panel shows `Shot A`; a dangling reference shows `Sequence`; neither shows the UUID — **proven red** by `sequence_name: None` in the builder: `left: None / right: Some("Shot A")`) | unit + widget |
 | R16q | `crates/or_app_bridge/src/preview.rs::a_muted_tracks_clip_does_not_lengthen_the_export` — an audible clip at 20 s makes `content_end` 22 s; muting the only track leaves it `None` rather than 22 s | unit |
+| R16r | `crates/or_app_bridge/src/api/timeline.rs::sequence_edit_verb_tests::{a_clip_moved_inside_a_sequence_moves_inside_the_sequence, a_clip_trimmed_inside_a_sequence_is_trimmed_inside_the_sequence}` — a clip moved to 10 s reads back at 10 s, a clip whose out edge is trimmed to 2 s is 2 s long, and the ROOT timeline stays empty in both. **Proven red** by sending the move a hand-spelled argument object: `left: 0` against `right: 10`. Plus `apps/or_app/test/sequence_clip_edits_test.dart` (4 widget lanes: the row offers a move and two trims; the move names the clip and its current start; the trims name `start`/`end`; absent without a session) and `apps/or_app/test/clip_time_dialog_test.dart` (7 lanes: whole seconds, fractions reduced, three decimals exact, `1.2345` refused rather than truncated, the initial shown as seconds ROUNDED DOWN, garbage refused in place, a negative start refused by its own sentence) | unit + widget |
 | R16a, AC10a | `crates/or_core/src/application/tests/sequences.rs` (six lanes: name/rate/canvas, a name it cannot show, one undo step each, a sequence a clip draws, a missing sequence, an audio track); `crates/or_cli/tests/semantic_cli.rs::timeline_sequences_are_created_listed_and_removed`; `apps/or_app/test/project_error_message_test.dart` (the three refusals read as sentences) | unit + CLI + widget |
 | R16c, AC10c | `apps/or_app/test/sequence_clip_paste_test.dart` (both lanes proven red by disabling the compound clipboard arm) | widget |
 | R16b, AC10b | `crates/or_app_bridge/src/preview.rs::a_compound_clip_draws_the_sequence_it_names` (byte identity, proven red by disabling the nested branch); `crates/or_cli/tests/semantic_cli.rs::a_compound_clip_can_be_placed_and_is_refused_when_it_names_nothing` | unit + CLI |

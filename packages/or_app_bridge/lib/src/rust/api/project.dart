@@ -424,6 +424,22 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
 
   Future<ProjectTimelineTracksView> listTimelineTracks();
 
+  /// Moves a clip INSIDE a held sequence.
+  ///
+  /// The inner call's arguments are taken from the engine's own envelope for the same verb
+  /// (`CommandEnvelope::move_timeline_clip(...).arguments`) rather than spelled here. A
+  /// hand-written argument object is a second definition of a shape the engine publishes,
+  /// and the two go stale independently — this project has paid for that lesson more than
+  /// once. Taking the envelope's own `arguments` means a field added to `move_timeline_clip`
+  /// reaches this door the day it reaches the root one.
+  Future<ProjectActionResult> moveSequenceClip({
+    required String sequenceId,
+    required String clipId,
+    required String trackId,
+    required PlatformInt64 timelineStartNumerator,
+    required int timelineStartDenominator,
+  });
+
   Future<ProjectActionResult> moveTimelineClip({
     required String projectId,
     required String projectInstanceId,
@@ -955,6 +971,22 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
 
   Future<ProjectTranscriptProposalView?> transcriptionProposal({
     required String jobId,
+  });
+
+  /// Trims a clip's edge inside a held sequence.
+  ///
+  /// `edge` arrives as the engine's own name for it (`start`/`end`, which is what
+  /// `TimelineTrimEdge`'s `rename_all = "lowercase"` publishes), and the arguments come
+  /// from the envelope for the same reason `move_sequence_clip`'s do. `ripple` is an
+  /// explicit input rather than project state, exactly as on the root verb: an end edge is
+  /// the timeline's decision, not a mode.
+  Future<ProjectActionResult> trimSequenceClip({
+    required String sequenceId,
+    required String clipId,
+    required String edge,
+    required PlatformInt64 timelineTimeNumerator,
+    required int timelineTimeDenominator,
+    required bool ripple,
   });
 
   Future<ProjectActionResult> trimTimelineClip({

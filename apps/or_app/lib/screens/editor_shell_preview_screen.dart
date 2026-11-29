@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import 'clip_time_dialog.dart';
 import 'composition_watch.dart';
 import '../assistant/assistant_controller.dart';
 import '../assistant/assistant_models.dart';
@@ -125,6 +126,8 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onAddSequenceTrack,
     this.onRemoveSequenceClip,
     this.onInsertSequenceTitle,
+    this.onAskMoveSequenceClip,
+    this.onTrimSequenceClip,
     this.onAskTitleText,
     this.onUpdateTimelineTextClip,
     this.onMoveTimelineClip,
@@ -357,6 +360,26 @@ class EditorShellPreviewScreen extends StatefulWidget {
     String text,
   )?
   onInsertSequenceTitle;
+
+  /// Moves a clip inside a held sequence, answering whether it landed.
+  ///
+  /// The panel decides WHICH clip and the screen decides WHERE, which is why the time is an
+  /// argument here and a dialog there.
+  final Future<bool> Function(
+    String sequenceId,
+    ProjectSequenceClipTarget target,
+    ProjectRationalTime timelineStart,
+  )?
+  onAskMoveSequenceClip;
+
+  /// Trims one edge of a clip inside a held sequence, answering whether it landed.
+  final Future<bool> Function(
+    String sequenceId,
+    ProjectSequenceClipTarget target,
+    ProjectRationalTime timelineTime,
+    String edge,
+  )?
+  onTrimSequenceClip;
 
   /// Asks for the words a title will carry, answering null when backed out.
   final Future<String?> Function()? onAskTitleText;
@@ -1701,6 +1724,71 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     await _reloadOpenSequence();
   }
 
+  /// Moves a clip inside the open sequence to a time the person chooses.
+  ///
+  /// The dialog asks in SECONDS and answers an exact rational, so a person types `1.5`
+  /// rather than doing division at the door — and the engine still receives `3/2`.
+  Future<void> _moveClipInsideOpenSequence(
+    ProjectSequenceClipTarget target,
+  ) async {
+    final open = _openSequence;
+    if (open == null || widget.onAskMoveSequenceClip == null) return;
+    final time = await showDialog<ProjectRationalTime>(
+      context: context,
+      builder: (_) => ClipTimeDialog(initial: target.timelineStart),
+    );
+    if (time == null || !mounted) return;
+    final moved = await widget.onAskMoveSequenceClip!(
+      open.sequenceId,
+      target,
+      time,
+    );
+    if (!mounted) return;
+    if (!moved) {
+      _showTimelineEditError(
+        'That clip could not be moved inside the sequence.',
+      );
+      return;
+    }
+    await _reloadOpenSequence();
+  }
+
+  /// Trims one edge of a clip inside the open sequence by one second.
+  ///
+  /// A fixed step, not a drag: the panel is a list, and the timeline's drag language would
+  /// be a second one here. One second is enough to shorten a shot, which is what a person
+  /// opening a sequence's contents wants.
+  static final ProjectRationalTime _sequenceTrimStep = ProjectRationalTime(
+    BigInt.one,
+    1,
+  );
+
+  Future<void> _trimClipInsideOpenSequence(
+    ProjectSequenceClipTarget target,
+    String edge,
+  ) async {
+    final open = _openSequence;
+    if (open == null || widget.onTrimSequenceClip == null) return;
+    final end = target.timelineStart.add(target.timelineDuration);
+    final time = edge == 'start'
+        ? target.timelineStart.add(_sequenceTrimStep)
+        : end.add(ProjectRationalTime(BigInt.from(-1), 1));
+    final trimmed = await widget.onTrimSequenceClip!(
+      open.sequenceId,
+      target,
+      time,
+      edge,
+    );
+    if (!mounted) return;
+    if (!trimmed) {
+      _showTimelineEditError(
+        'That clip could not be trimmed inside the sequence.',
+      );
+      return;
+    }
+    await _reloadOpenSequence();
+  }
+
   void _closeSequenceContents() {
     setState(() {
       _openSequence = null;
@@ -1996,6 +2084,12 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   onRemoveSequenceClip: _openSequence == null
                       ? null
                       : _removeClipInsideOpenSequence,
+                  onAskMoveSequenceClip: _openSequence == null
+                      ? null
+                      : _moveClipInsideOpenSequence,
+                  onTrimSequenceClip: _openSequence == null
+                      ? null
+                      : _trimClipInsideOpenSequence,
                   onAskSequenceTitle:
                       widget.onAskTitleText == null || _openSequence == null
                       ? null
@@ -2440,6 +2534,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 onClose: _closeSequenceContents,
                 onAddTrack: _addTrackInsideOpenSequence,
                 onRemoveClip: _removeClipInsideOpenSequence,
+                onAskMove: _moveClipInsideOpenSequence,
+                onTrimClip: _trimClipInsideOpenSequence,
               ),
             );
           }
@@ -2980,6 +3076,8 @@ class _EditorToolPanel extends StatelessWidget {
     this.onAddSequenceTrack,
     this.onRemoveSequenceClip,
     this.onAskSequenceTitle,
+    this.onAskMoveSequenceClip,
+    this.onTrimSequenceClip,
     this.onResetMeterHolds,
     this.compositions = const [],
     this.onReloadCompositions,
@@ -3018,6 +3116,16 @@ class _EditorToolPanel extends StatelessWidget {
   /// The screen owns the dialog and the insert, because the words are what only the
   /// person knows and the panel is drawn inside a sheet it cannot reach past.
   final Future<void> Function(ProjectSequenceTitleTarget)? onAskSequenceTitle;
+
+  /// Asks the screen where a clip inside the sequence should start.
+  ///
+  /// The screen owns the dialog for the same reason it owns the title one: a time is a
+  /// rational, and the panel is a list of rows rather than a form.
+  final Future<void> Function(ProjectSequenceClipTarget)? onAskMoveSequenceClip;
+
+  /// Asks the screen to trim one edge of a clip inside the sequence.
+  final void Function(ProjectSequenceClipTarget target, String edge)?
+  onTrimSequenceClip;
 
   /// Reads the files one render read, when a row is expanded.
   ///
@@ -3215,6 +3323,8 @@ class _EditorToolPanel extends StatelessWidget {
         onAddTrack: onAddSequenceTrack,
         onRemoveClip: onRemoveSequenceClip,
         onAskTitle: onAskSequenceTitle,
+        onAskMove: onAskMoveSequenceClip,
+        onTrimClip: onTrimSequenceClip,
       );
     }
     if (selectedTool == 'Text') {

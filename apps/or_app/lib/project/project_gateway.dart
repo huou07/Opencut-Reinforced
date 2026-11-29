@@ -4690,6 +4690,34 @@ abstract interface class ProjectGateway {
     required String arguments,
   });
 
+  /// Moves a clip INSIDE a sequence.
+  ///
+  /// A verb rather than a [runSequenceCommand] call from each panel handler: the inner
+  /// command's arguments are the engine's own, taken from the envelope for the same verb, and
+  /// a surface that spelled them would be a second definition of a shape the engine publishes.
+  Future<ProjectActionResult> moveSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+    required String trackId,
+    required ProjectRationalTime timelineStart,
+  });
+
+  /// Trims one edge of a clip INSIDE a sequence.
+  ///
+  /// `edge` is the engine's own word for it (`start`/`end`), and `ripple` is an explicit input
+  /// rather than project state: an end edge is the timeline's decision, not a mode.
+  Future<ProjectActionResult> trimSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+    required String edge,
+    required ProjectRationalTime timelineTime,
+    required bool ripple,
+  });
+
   /// Makes a sequence the project holds.
   ///
   /// A creation verb rather than a whole-registry write: a sequence carries a
