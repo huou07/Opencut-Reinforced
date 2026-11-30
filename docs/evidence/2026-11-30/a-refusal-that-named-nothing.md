@@ -1,112 +1,62 @@
-# A refusal that named nothing
+# Two refusals that named nothing, and one that named the wrong thing
 
 Occurred: 2026-11-30
 
-## Found by using it
+Four commands were asked the same question — *if this is refused, what will a person read?* — and
+three of them answered `operation arguments are invalid`.
+
+## The four
+
+| verb | the mistake | before | after |
+|---|---|---|---|
+| `timeline insert-text --track <a VIDEO track>` | a clip kind with no track kind | `INVALID_ARGUMENTS` / "operation arguments are invalid" | `TIMELINE_CLIP_KIND_INCOMPATIBLE` / "that kind of clip cannot sit on that kind of track" |
+| `timeline link --clip <one id>` | a group of one | **nothing at the time**, then `STORAGE_FAILURE` on the NEXT command | `TIMELINE_LINK_NEEDS_ANOTHER_CLIP` / "a link holds at least two clips, so one clip has nothing to be linked to" |
+| `timeline sequences create --name ''` | a blank name, a 201-byte name, a reused id, a full registry | one `INVALID_ARGUMENTS` for all four | four codes, four sentences |
+| `timeline plan` | no frame rate / no content | one "no frame rate or no content" | two sentences naming which, and what to do |
+
+## The one that mattered most
+
+`timeline link --clip <one id>` did not refuse at all. It wrote a project its own writer refuses,
+so the failure arrived **one command later**:
 
 ```text
-$ or timeline insert-text --project p.orproj --track <a VIDEO track> \
-    --at 5/1 --duration 1/1 --text "Wrong track" --json
-{ "error": { "category": "application", "code": "INVALID_ARGUMENTS",
-             "message": "operation arguments are invalid" } }
+$ or timeline link --project p.orproj --clip <one id> --json
+$ or timeline insert-text …
+{ "code": "STORAGE_FAILURE",
+  "message": "project document is invalid: project schema version 17 data is invalid" }
 ```
 
-The arguments were all well formed. The clip was a title and the track was a video track, and
-`validate_clip_state` (`crates/or_core/src/application/timeline.rs:4551`) ends every match arm
-it does not recognise with `InvalidArguments` — the same code it uses for a malformed envelope,
-a negative start, a zero duration and an invalid formatting block. A person reading that
-sentence cannot tell which of five things to change.
+`ProjectTimeline::validate` has refused a group of one since the feature landed, and its own
+comment says why — *"it is refused here so no later command has to reason about it"* — but
+`apply_timeline_clips_link` checked only that the named clips **exist**. Validation at the writer
+is a net, not a door: it catches the state after the command has already been reported as done.
 
-## Why it is the fifth case and not a new kind of thing
+The lane proves the door and the two legal neighbours: one clip refused with the project
+**unchanged**, two clips forming a group, and a third joining that group by naming only itself —
+the case a rule that counted the NAMED clips would have refused.
 
-Four pairs are legal, all in that one match:
+## The line between a bad argument and a wrong pair
 
-| content | track |
+The first attempt at the clip-kind refusal returned the new code for a compound clip on an audio
+track, and the existing lane failed — correctly. A compound clip carries VISUAL settings, so an
+audio track refuses it one check earlier, as a bad settings block. Two lanes that already existed
+(`clips::video_visual_settings_…`, `recut::a_keyframe_past_the_new_end_…`) pin that split:
+
+* a settings block that cannot be valid for its **own** track is a bad argument;
+* a clip **kind** with no track kind is a wrong pair.
+
+## What the lanes hold
+
+| claim | lane |
 |---|---|
-| `Media` | `Video` or `Audio` |
-| `Text` | `Text` |
-| `Caption` | `Caption` |
-| `Compound` | `Video` |
-
-Everything else is a clip that will never be legal on that track, and the codebase already names
-the sibling case — `TimelineMediaIncompatible` says "media has no stream compatible with the
-timeline track" — so the gap was a missing code, not a missing idea.
-
-## The fix
-
-`OperationErrorCode::TimelineClipKindIncompatible`, Display `that kind of clip cannot sit on
-that kind of track`, mapped in the bridge to `TIMELINE_CLIP_KIND_INCOMPATIBLE`, and given a
-sentence in the app's one table: *"That clip cannot sit on that track. A title goes on a text
-track, a caption on a caption track, and a sequence clip on a video track."*
-
-## A lane that was part of the problem
-
-`a_compound_clip_may_not_sit_on_an_audio_track` accepted **either** `InvalidArguments` **or**
-`TimelineMediaIncompatible`:
-
-```rust
-assert!(error.code == OperationErrorCode::InvalidArguments
-        || error.code == OperationErrorCode::TimelineMediaIncompatible, …);
-```
-
-A refusal that could be one of two things cannot notice when it becomes the less useful one. It
-now asserts the pair and nothing else, and a second lane covers a title on a video track.
-**Proven red** by restoring `InvalidArguments`: `left: InvalidArguments, right:
-TimelineClipKindIncompatible`.
-
-## The line between "bad argument" and "wrong pair", drawn by two lanes
-
-The first version of this change reported the new code for the SETTINGS/track mismatch as well,
-and two existing lanes failed:
-
-```text
-clips::video_visual_settings_update_validation_history_and_serialization_are_exact
-recut::a_keyframe_past_the_new_end_is_still_refused_when_the_caller_sends_it
-  left: TimelineClipKindIncompatible
- right: InvalidArguments
-```
-
-They were right and the change was wrong. A settings block that cannot be valid for its own
-track kind — a keyframe past the end, a mask out of range — is a **bad argument**, and the
-person's next step is to fix it. A clip kind with no track kind it may sit on is a **wrong
-pair**, and the next step is to move the clip. Both now say which, and
-`a_compound_clip_may_not_sit_on_an_audio_track` shows the seam: a compound clip carries VISUAL
-settings, so an audio track refuses it one check earlier, as `InvalidArguments` — the lane now
-says so with the reason instead of accepting either code.
+| a kind with no track is refused by the pair, not by the arguments | `a_title_on_a_video_track_is_refused_by_the_pair` (**proven red**) |
+| a link of one is refused where it is asked for, and the project is untouched | `a_link_of_one_clip_is_refused_where_it_is_asked_for` (**proven red**) |
+| three ways to fail a name are three sentences | `a_sequence_refuses_a_name_it_cannot_show` (**proven red**) |
+| a project with nothing to plan says which nothing | `a_project_with_nothing_to_plan_says_which_nothing` (**proven red**) |
 
 ## What this does NOT claim
 
-* **The track is still not consulted for a LEGAL pair.** A text clip on a text track is legal
-  whatever the track's size or lock; the lock is refused separately, by
-  `TIMELINE_TRACK_LOCKED`, and both were verified through the verbs.
-* **The remaining `InvalidArguments` uses in that function are unchanged**: a negative start, a
-  non-positive duration and an invalid formatting block really are one thing — a bad argument —
-  and splitting them would be three ways to say the same sentence.
-
-# A second refusal of the same family: the plan that named two faults as one
-
-```text
-$ or timeline plan --project p.orproj --json     # rate 30/1 already set, one empty track
-{ "message": "this project has no frame rate or no content, so there is nothing to plan" }
-```
-
-The rate was set. The sentence offered a cause that could not apply, and a person who had just
-set it would read the message twice looking for what they had missed.
-
-`RenderPlan::of` answers `None` for three different reasons — no `sequence_frame_rate`, no
-`content_end`, and a `content_end` that rounds to zero frames — and the verb reported all three
-as one sentence. Two causes, two sentences, each naming the action:
-
-| state | sentence |
-|---|---|
-| no rate | "this project has no frame rate, so there are no frames to plan: set one with `timeline set-frame-rate`" |
-| rate, no timed content | "this project's timeline holds no timed content, so there are no frames to plan: add a clip" |
-
-Lane `a_project_with_nothing_to_plan_says_which_nothing` asserts both, and asserts that the
-second does **not** mention a frame rate — the negative half is the whole point. **Proven red** by
-restoring the single sentence.
-
-The zero-frame case has no separate sentence on purpose: a rate and a content end that rounds to
-no frame is a project whose content is shorter than one frame, which the "add a clip" sentence
-already answers honestly, and inventing a third sentence for it would be a third thing to keep
-true.
+* **The engine's validator keeps its rules.** It runs on every read, because a hand-edited file is
+  a door no command closes. What changed is that the commands reach the same refusal FIRST.
+* **Not every `INVALID_ARGUMENTS` in the tree was audited.** These four were found by running the
+  verbs and reading what came back, which is the only method that finds them.
