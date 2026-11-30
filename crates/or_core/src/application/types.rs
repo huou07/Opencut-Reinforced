@@ -2783,6 +2783,15 @@ pub struct SequenceTimelineView {
     #[serde(default)]
     pub shutter: crate::ShutterInterval,
     pub tracks: Vec<SequenceTrackView>,
+    /// The markers the sequence carries.
+    ///
+    /// Carried because a sequence may HAVE them — `timeline.marker.add` is one of the verbs a
+    /// sequence may run — and the window hid its marker control on the strength of a comment
+    /// about a type that does not exist in this tree. A view that cannot answer the question
+    /// is the reason a control goes missing, so the answer travels with the rest of the
+    /// sequence.
+    #[serde(default)]
+    pub markers: Vec<TimelineMarkerState>,
 }
 
 /// One held sequence as a list shows it.

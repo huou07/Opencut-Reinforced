@@ -1250,6 +1250,53 @@ impl ProjectHostHandle {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Adds a marker to the SEQUENCE a drill-in is showing.
+    ///
+    /// The panel hides **Add marker at playhead** inside a sequence, and its own comment says
+    /// why: "`record` refuses to write a marker anywhere but the project's own timeline". That
+    /// was true of the BRIDGE, not of the engine — `timeline.marker.add` is one of the twenty-
+    /// seven verbs a sequence may run — so the control was missing for a reason that did not
+    /// exist, and a shot could not be marked at all while the same operation worked from the
+    /// terminal. Found by walking the scoped verbs and asking which of them the panel offered.
+    pub fn add_sequence_marker(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        sequence_id: String,
+        timeline_time_numerator: i64,
+        timeline_time_denominator: u32,
+        label: String,
+    ) -> ProjectActionResult {
+        let sequence_id = match or_core::SequenceId::from_str(&sequence_id) {
+            Ok(sequence_id) => sequence_id,
+            Err(error) => return invalid_timeline_id("INVALID_SEQUENCE_ID", error.to_string()),
+        };
+        let timeline_time =
+            match RationalTime::new(timeline_time_numerator, timeline_time_denominator) {
+                Ok(time) => time,
+                Err(_) => return action_error(timeline_arguments_error()),
+            };
+        let arguments = serde_json::json!({
+            "marker_id": or_core::MarkerId::generate().to_string(),
+            "timeline_time": {
+                "numerator": timeline_time.numerator(),
+                "denominator": timeline_time.denominator(),
+            },
+            "label": label,
+        });
+        // Through the ONE scoped door, so this verb cannot grow its own copy of the rules the
+        // door already enforces (the allowed-verb list, the schema version, the revision).
+        self.run_sequence_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            sequence_id.to_string(),
+            "timeline.marker.add".to_owned(),
+            arguments.to_string(),
+        )
+    }
+
     pub fn add_timeline_marker(
         &self,
         project_id: String,
@@ -3339,6 +3386,56 @@ mod sequence_edit_verb_tests {
         // timeline, which is the failure the scoped verb's swap exists to prevent.
         let root = handle.list_timeline_tracks().expect("the root");
         assert!(root.items.is_empty(), "the root timeline gained a track");
+    }
+
+    /// A marker added from a drill-in lands in the SEQUENCE, and the panel offers it.
+    ///
+    /// The panel used to hide **Add marker at playhead** inside a sequence, on the strength of
+    /// a comment saying `record` refuses to write a marker anywhere but the project's own
+    /// timeline. That was true of the BRIDGE — no scoped marker verb existed — and false of the
+    /// engine, where `timeline.marker.add` is one of the twenty-seven verbs a sequence may run.
+    /// So a shot could not be marked from the window while the same operation worked from the
+    /// terminal, and the row's own note explained the gap with a rule that did not exist.
+    #[test]
+    fn a_marker_added_from_a_drill_in_lands_in_the_sequence() {
+        use crate::api::project::tests::{TestHostDirectory, handle_without_artifact_service};
+        let directory = TestHostDirectory::new();
+        let handle: ProjectHostHandle = handle_without_artifact_service(&directory);
+        handle.create_timeline_sequence("Shot".to_owned(), 24, 1, 1920, 1080);
+        let id = handle.project_sequences().expect("the list").items[0]
+            .id
+            .clone();
+
+        let (project, instance, revision) = identity(&handle);
+        let added = handle.add_sequence_marker(
+            project,
+            instance,
+            revision,
+            id.clone(),
+            12,
+            1,
+            "Beat".to_owned(),
+        );
+        assert!(added.succeeded, "the marker landed: {:?}", added.message);
+
+        let read = handle.sequence_timeline(id).expect("the read");
+        let labels: Vec<&str> = read.markers.iter().map(|row| row.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            vec!["Beat"],
+            "the sequence holds the marker: {:?}",
+            labels
+        );
+        // And the root holds none, which is the half that fails if the verb reached the root
+        // table instead of the scoped one.
+        let root = handle
+            .list_timeline_markers(0, 64)
+            .expect("the root markers");
+        assert!(
+            root.items.is_empty(),
+            "the root gained a marker: {:?}",
+            root.items.len()
+        );
     }
 
     /// A clip SPLIT inside a sequence becomes two clips there, and the root does not move.

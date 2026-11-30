@@ -1874,6 +1874,7 @@ class _AppShellState extends State<AppShell> {
               onSlideTimelineClip: _slideTimelineClip,
               onRippleDeleteTimelineClip: _rippleDeleteTimelineClip,
               onAddTimelineMarker: _addTimelineMarker,
+              onAddSequenceMarker: _addSequenceTimelineMarker,
               onMoveTimelineMarker: _moveTimelineMarker,
               onRenameTimelineMarker: _renameTimelineMarker,
               onDeleteTimelineMarker: _deleteTimelineMarker,
@@ -7328,6 +7329,38 @@ class _AppShellState extends State<AppShell> {
         clip.clipId,
       ),
     );
+  }
+
+  /// Adds a marker to the sequence a drill-in is showing, answering whether it landed.
+  ///
+  /// The shell owns the PROJECT session, so it runs the verb; the SCREEN owns the open
+  /// sequence, so it decides which one. That split is why this takes the id rather than
+  /// reading it: the shell has no business knowing what the timeline panel is drawing.
+  Future<bool> _addSequenceTimelineMarker(
+    String sequenceId,
+    ProjectRationalTime timelineTime,
+    String label,
+  ) async {
+    // The same shape as every other scoped edit: read the session and the read model, run the
+    // verb, answer whether it landed. It does NOT go through `_runProjectActionAtSnapshot`
+    // because that helper refreshes the window's model, and the panel then re-reads the
+    // SEQUENCE itself — two reads for one edit, with the second able to disagree with the
+    // first.
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.addSequenceMarker(
+        session,
+        current,
+        sequenceId: sequenceId,
+        timelineTime: timelineTime,
+        label: label,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> _addTimelineMarker(

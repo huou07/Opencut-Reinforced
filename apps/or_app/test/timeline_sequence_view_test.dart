@@ -5,6 +5,7 @@ import 'package:or_app/screens/timeline_sequence_view.dart';
 
 ProjectSequenceTimeline sequenceWith({
   required List<ProjectSequenceTrack> tracks,
+  List<ProjectTimelineMarker> markers = const [],
 }) => ProjectSequenceTimeline(
   projectId: 'project-1',
   projectInstanceId: 'instance-1',
@@ -12,6 +13,7 @@ ProjectSequenceTimeline sequenceWith({
   sequenceId: 'sequence-1',
   name: 'Shot A',
   tracks: tracks,
+  markers: markers,
 );
 
 ProjectSequenceTrack track(String id, List<ProjectTimelineClip> clips) =>
@@ -88,16 +90,45 @@ void main() {
       expect(view.clipPages['track-a']!.projectRevision, BigInt.from(7));
     });
 
-    test('a sequence states no markers and no buses', () {
+    test('a sequence carries its own markers and no buses', () {
       final view = SequenceTimelineView.of(
-        sequenceWith(tracks: [track('track-a', const [])]),
+        sequenceWith(
+          tracks: [track('track-a', const [])],
+          markers: [
+            ProjectTimelineMarker(
+              markerId: 'marker-1',
+              timelineTime: ProjectRationalTime(BigInt.from(2), 1),
+              label: 'Beat',
+            ),
+          ],
+        ),
       );
-      // The engine refuses to record a marker anywhere but the project's own timeline, and
-      // refuses a held timeline that states a bus, so both are absent rather than empty by
-      // accident.
-      expect(view.markerPage, isNull);
+      // A MARKER is allowed inside a sequence — `timeline.marker.add` is one of the verbs a
+      // sequence may run — and this lane used to assert the opposite, on the strength of a
+      // comment about a type that does not exist in this tree. A marker the sequence holds is
+      // drawn at that level.
+      expect(view.markerPage, isNotNull);
+      expect(view.markerPage!.items.map((marker) => marker.label), ['Beat']);
+      // Buses are the OTHER half and are genuinely absent: the flattening ignores a held
+      // timeline's routing, so the engine refuses one that states it. That absence is what
+      // the lane was for, and it is still asserted.
       expect(view.tracks.buses, isEmpty);
     });
+
+    test(
+      'a sequence with no markers answers an empty page rather than nothing',
+      () {
+        final view = SequenceTimelineView.of(
+          sequenceWith(tracks: [track('track-a', const [])]),
+        );
+        // Empty is a real ANSWER ("this sequence holds none"), distinct from "this level does
+        // not have markers": the panel draws the control either way, and a null page would make
+        // it hide the control it just gained.
+        expect(view.markerPage, isNotNull);
+        expect(view.markerPage!.items, isEmpty);
+        expect(view.markerPage!.nextOffset, isNull);
+      },
+    );
   });
 
   group('the target implied by what the screen is showing', () {

@@ -36,9 +36,13 @@ class SequenceTimelineView {
   /// "load more" row it would have nothing to fetch for.
   final Map<String, ProjectTimelineClipPage> clipPages;
 
-  /// No markers: recording one demands the ROOT timeline by construction
-  /// (`CompositionFrame::record` refuses a timeline that is not the project's own), so a
-  /// sequence has none and the panel must not offer to add one.
+  /// The markers the sequence carries.
+  ///
+  /// A sequence MAY be marked: `timeline.marker.add` is one of the verbs a sequence may run.
+  /// This used to be `null` on the strength of a comment about `CompositionFrame::record`
+  /// refusing a timeline that is not the project's own — a type that does not exist anywhere
+  /// in this tree — so the panel hid its marker control and drew no markers for a shot, while
+  /// the same operation worked from the terminal.
   final ProjectTimelineMarkerPage? markerPage;
 
   /// Reshapes one sequence answer for the panel.
@@ -74,7 +78,16 @@ class SequenceTimelineView {
         items: items,
       ),
       clipPages: pages,
-      markerPage: null,
+      markerPage: ProjectTimelineMarkerPage(
+        projectId: sequence.projectId,
+        projectInstanceId: sequence.projectInstanceId,
+        projectRevision: BigInt.from(sequence.projectRevision),
+        items: sequence.markers,
+        totalCount: sequence.markers.length,
+        offset: 0,
+        limit: math.max(sequence.markers.length, 0),
+        nextOffset: null,
+      ),
     );
   }
 }

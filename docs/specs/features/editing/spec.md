@@ -474,6 +474,21 @@ A compound clip occupies one block on the timeline, and the timeline it draws is
   its door from the clip's kind rather than by elimination, which is how a compound clip came
   to be offered to the text editor and refused by name on the button.
 
+**R16u.** A marker MUST be addable at whichever timeline the panel is drawing, and a sequence
+MUST carry its own markers in the answer that describes it.
+
+* `timeline.marker.add` is one of the verbs a sequence may run (`SEQUENCE_EDIT_COMMANDS`), so the
+  engine has always allowed a marker inside a held sequence.
+* The bridge had no scoped marker verb and the sequence view carried no markers, so the window
+  hid **Add marker at playhead** at that level and drew none — justified by a comment citing
+  "`CompositionFrame::record` refuses a timeline that is not the project's own", a type that
+  exists nowhere in this tree. A control was missing for a rule the engine does not have.
+* The view therefore carries `markers`, and the panel's control is gated on the callback rather
+  than on the level: a level that can mark is a level that offers the control.
+* An empty marker list is a real ANSWER ("this sequence holds none") and MUST NOT be confused
+  with a level that cannot carry markers — a `null` page would hide the control the level just
+  gained.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -523,6 +538,7 @@ A compound clip occupies one block on the timeline, and the timeline it draws is
 | R16m | `crates/or_app_bridge/src/api/timeline.rs::sequence_edit_verb_tests::a_scoped_edit_from_a_stale_window_is_refused_rather_than_applied` and `crates/or_core/src/application/tests/sequences.rs` (the five scoped lanes) — the first proves the scope's revision rule, and the core lanes prove the same body serves both doors. **Proven red** by restoring the defect (reading the revision from the session): `a stale window must not be allowed to write`. Routing `TimelineScope::Sequence` into the root table fails 10 lanes | unit |
 | R16n | same lane — the refusal is `REVISION_CONFLICT`, which the window turns into "refresh before trying again", and the lane also asserts the refused edit changed nothing | unit |
 | R16t | `apps/or_app/test/timeline_sequence_view_test.dart` (nine lanes) — the target rule from the one fact, two spellings of one scope comparing equal, and the reshaped sequence keeping each clip attached to its track; the panel's own 10 lanes in `sequence_contents_panel_test.dart` cover the hidden controls | widget |
+| R16u | `the_marker_control_follows_what_the_level_can_do`; `a_sequence_carries_its_own_markers_and_no_buses`; `a_marker_added_from_a_drill_in_lands_in_the_sequence` |
 | R16t (spatial) | `crates/or_app_bridge/src/api/timeline.rs::sequence_edit_verb_tests::the_spatial_clip_edits_act_inside_the_shot` (slide moves the MIDDLE of three end-to-end clips, so the engine's neighbour requirement is satisfied rather than sidestepped; a set move gets its own track because a move on a packed track is refused for overlap; **proven red** by pointing the set move at an empty sequence id: `the set moved: "timeline ID must be a UUID"`) | unit |
 | R16t (duplicate) | `apps/or_app/test/duplicate_sequence_clip_test.dart` (four lanes over `duplicateRouteFor`, the pure decision that replaced a fallthrough; **proven red** by routing a compound clip to the text door: `Expected: DuplicateRoute:<DuplicateRoute.sequence>`). The first version of this file read `app_shell.dart` as text and stayed GREEN under that same sabotage — it proved the branch was written, not that it was taken | unit |
 | R16t (title words) | `crates/or_app_bridge/src/api/timeline.rs::sequence_edit_verb_tests::a_title_inside_a_shot_is_rewritten_without_losing_its_settings` (the words land, the clip does not move and is not retimed, because the settings come from the SEQUENCE rather than from the caller; **proven red** by routing the door at an empty sequence id: `the words changed: "timeline ID must be a UUID"`) | unit |

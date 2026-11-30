@@ -50,6 +50,24 @@ Future<ExportCapabilityView> exportCapabilities() =>
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ProjectHostHandle>>
 abstract class ProjectHostHandle implements RustOpaqueInterface {
+  /// Adds a marker to the SEQUENCE a drill-in is showing.
+  ///
+  /// The panel hides **Add marker at playhead** inside a sequence, and its own comment says
+  /// why: "`record` refuses to write a marker anywhere but the project's own timeline". That
+  /// was true of the BRIDGE, not of the engine — `timeline.marker.add` is one of the twenty-
+  /// seven verbs a sequence may run — so the control was missing for a reason that did not
+  /// exist, and a shot could not be marked at all while the same operation worked from the
+  /// terminal. Found by walking the scoped verbs and asking which of them the panel offered.
+  Future<ProjectActionResult> addSequenceMarker({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required PlatformInt64 timelineTimeNumerator,
+    required int timelineTimeDenominator,
+    required String label,
+  });
+
   /// Adds a track INSIDE a held sequence.
   ///
   /// Its own verb rather than a caller-supplied `timeline.track.add` argument object,

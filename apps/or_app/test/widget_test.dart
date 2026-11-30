@@ -15242,6 +15242,24 @@ class _FakeProjectGateway implements ProjectGateway {
     return const ProjectActionResult(succeeded: true);
   }
 
+  int addSequenceMarkerCalls = 0;
+  String? lastMarkerSequenceId;
+  String? lastSequenceMarkerLabel;
+
+  @override
+  Future<ProjectActionResult> addSequenceMarker(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required ProjectRationalTime timelineTime,
+    required String label,
+  }) async {
+    addSequenceMarkerCalls++;
+    lastMarkerSequenceId = sequenceId;
+    lastSequenceMarkerLabel = label;
+    return const ProjectActionResult(succeeded: true);
+  }
+
   @override
   Future<ProjectActionResult> moveSequenceClip(
     ProjectSessionHandle session,

@@ -1285,6 +1285,15 @@ impl ProjectHostHandle {
                         .collect(),
                 })
                 .collect(),
+            markers: view
+                .markers
+                .iter()
+                .map(|marker| ProjectTimelineMarkerView {
+                    marker_id: marker.marker_id.to_string(),
+                    timeline_time: rational_time_view(marker.timeline_time),
+                    label: marker.label.clone(),
+                })
+                .collect(),
         })
     }
 

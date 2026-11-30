@@ -1778,6 +1778,15 @@ class RustProjectGateway implements ProjectGateway {
             ),
           )
           .toList(),
+      markers: view.markers
+          .map(
+            (marker) => ProjectTimelineMarker(
+              markerId: marker.markerId,
+              timelineTime: _projectRationalTime(marker.timelineTime),
+              label: marker.label,
+            ),
+          )
+          .toList(growable: false),
     );
   }
 
@@ -2419,6 +2428,25 @@ class RustProjectGateway implements ProjectGateway {
       projectInstanceId: current.projectInstanceId,
       expectedRevision: current.revision,
       clipId: clipId,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> addSequenceMarker(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required ProjectRationalTime timelineTime,
+    required String label,
+  }) async => _action(
+    await _host(session).addSequenceMarker(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      timelineTimeNumerator: timelineTime.numerator.toInt(),
+      timelineTimeDenominator: timelineTime.denominator,
+      label: label,
     ),
   );
 

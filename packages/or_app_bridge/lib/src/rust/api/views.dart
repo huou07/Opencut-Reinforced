@@ -1366,6 +1366,13 @@ class ProjectSequenceTimelineView {
   final SequenceCanvasView? sequenceCanvas;
   final List<ProjectSequenceTrackView> tracks;
 
+  /// The markers the sequence carries.
+  ///
+  /// The window hid its marker control inside a drill-in because this view could not answer
+  /// the question, and the comment excusing it named a type that does not exist in this tree.
+  /// A sequence MAY be marked; the answer travels with the rest of it.
+  final List<ProjectTimelineMarkerView> markers;
+
   const ProjectSequenceTimelineView({
     required this.projectId,
     required this.projectInstanceId,
@@ -1375,6 +1382,7 @@ class ProjectSequenceTimelineView {
     this.sequenceFrameRate,
     this.sequenceCanvas,
     required this.tracks,
+    required this.markers,
   });
 
   @override
@@ -1386,7 +1394,8 @@ class ProjectSequenceTimelineView {
       name.hashCode ^
       sequenceFrameRate.hashCode ^
       sequenceCanvas.hashCode ^
-      tracks.hashCode;
+      tracks.hashCode ^
+      markers.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1400,7 +1409,8 @@ class ProjectSequenceTimelineView {
           name == other.name &&
           sequenceFrameRate == other.sequenceFrameRate &&
           sequenceCanvas == other.sequenceCanvas &&
-          tracks == other.tracks;
+          tracks == other.tracks &&
+          markers == other.markers;
 }
 
 /// One track inside a held sequence.

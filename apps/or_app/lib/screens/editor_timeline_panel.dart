@@ -148,12 +148,13 @@ class EditorTimelinePanel extends StatefulWidget {
   /// (`_runTimelineEdit`), because routing needs the session and this is a widget.
   final TimelineEditTarget editTarget;
 
-  /// Whether a mutation the root timeline can do is unavailable here.
+  /// Whether the panel is drawing the PROJECT's own timeline.
   ///
-  /// A sequence has no markers (the engine refuses to record one anywhere but the project's
-  /// own timeline) and no bus routing (the flattening ignores it, so the engine refuses a
-  /// held timeline that states one). Those controls are absent rather than disabled, because
-  /// a disabled button invites a person to look for the way to enable it.
+  /// A sequence has no bus routing (the flattening ignores it, so the engine refuses a held
+  /// timeline that states one) and cannot hold a compound clip that names another sequence.
+  /// Those controls are absent rather than disabled, because a disabled button invites a
+  /// person to look for the way to enable it. Markers are NOT in that list: a sequence may be
+  /// marked, and this getter used to gate them on a rule the engine does not have.
   bool get _isRoot => editTarget.isRoot;
 
   final ProjectTimelineTracks? tracks;
@@ -1610,15 +1611,19 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                   ],
                   // A sequence cannot hold a compound clip that names another sequence
                   // (nested sequences stop at MAX_COMPOUND_DEPTH and a compound may not sit
-                  // on an audio track), and `record` refuses to write a marker anywhere but
-                  // the project's own timeline. Offering either here would put a control on
-                  // screen whose only outcome is a refusal the person cannot act on.
+                  // on an audio track), so that control is absent at that level.
                   if (widget._isRoot && widget.onInsertSequenceClip != null)
                     const PopupMenuItem(
                       value: 'sequence-clip',
                       child: Text('Add sequence clip…'),
                     ),
-                  if (widget._isRoot)
+                  // A marker IS allowed inside a sequence — `timeline.marker.add` is one of
+                  // the verbs a sequence may run — and this control used to be hidden here on
+                  // the strength of a comment saying `record` refuses it. That was true of the
+                  // BRIDGE, which had no scoped verb, and false of the engine: a shot could
+                  // not be marked from the window while the same operation worked from the
+                  // terminal. The scoped verb exists now, so the control does.
+                  if (widget.onRequestMarker != null)
                     const PopupMenuItem(
                       value: 'marker',
                       child: Text('Add marker at playhead'),

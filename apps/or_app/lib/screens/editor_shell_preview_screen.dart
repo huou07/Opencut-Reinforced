@@ -127,6 +127,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onReadSequenceTimeline,
     this.onAddSequenceTrack,
     this.onRemoveSequenceClip,
+    this.onAddSequenceMarker,
     this.onInsertSequenceTitle,
     this.onAskMoveSequenceClip,
     this.onTrimSequenceClip,
@@ -154,6 +155,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onSlideTimelineClip,
     this.onRippleDeleteTimelineClip,
     this.onAddTimelineMarker,
+    this.onAddSequenceTimelineMarker,
     this.onMoveTimelineMarker,
     this.onRenameTimelineMarker,
     this.onDeleteTimelineMarker,
@@ -361,6 +363,17 @@ class EditorShellPreviewScreen extends StatefulWidget {
   final Future<bool> Function(String sequenceId, String clipId)?
   onRemoveSequenceClip;
 
+  /// Adds a marker inside a held sequence, answering whether it landed.
+  ///
+  /// A marker IS allowed inside a sequence — `timeline.marker.add` is one of the
+  /// verbs a sequence may run — so the control is offered at that level.
+  final Future<bool> Function(
+    String sequenceId,
+    ProjectRationalTime timelineTime,
+    String label,
+  )?
+  onAddSequenceMarker;
+
   /// Puts a title inside a held sequence, answering whether it landed.
   ///
   /// Typed by the panel's own target rather than by three loose strings: the panel decides
@@ -552,6 +565,14 @@ class EditorShellPreviewScreen extends StatefulWidget {
     String label,
   )?
   onAddTimelineMarker;
+
+  /// Adds a marker to the sequence a drill-in is showing, when one is open.
+  final Future<void> Function(
+    ProjectReadModel project,
+    ProjectRationalTime timelineTime,
+    String label,
+  )?
+  onAddSequenceTimelineMarker;
   final Future<void> Function(
     ProjectReadModel project,
     ProjectTimelineMarker marker,
@@ -3216,7 +3237,33 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   Future<void> _showAddTimelineMarker() async {
     final project = widget.project;
     final onAdd = widget.onAddTimelineMarker;
-    if (!widget.isProjectWorkspace || project == null || onAdd == null) return;
+    final sequenceId = _openSequence?.sequenceId;
+    if (!widget.isProjectWorkspace || project == null) return;
+    // A marker goes where the timeline on screen IS. Inside a drill-in that is the sequence,
+    // and the same dialog drives both: the person is answering "where and what", not "which
+    // timeline", so asking them to confirm the timeline too would be a second question with
+    // one possible answer.
+    if (sequenceId != null) {
+      final onAddInside = widget.onAddSequenceMarker;
+      if (onAddInside == null) return;
+      await showAddTimelineMarkerDialog(
+        context: context,
+        project: project,
+        onAdd: (expected, time, label) async {
+          final landed = await onAddInside(sequenceId, time, label);
+          if (!mounted) return;
+          if (landed) {
+            await _reloadOpenSequence();
+          } else {
+            _showTimelineEditError(
+              'That marker could not be added inside the sequence.',
+            );
+          }
+        },
+      );
+      return;
+    }
+    if (onAdd == null) return;
     await showAddTimelineMarkerDialog(
       context: context,
       project: project,

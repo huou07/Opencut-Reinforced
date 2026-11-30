@@ -1993,6 +1993,7 @@ class ProjectSequenceTimeline {
     required this.sequenceId,
     required this.name,
     required this.tracks,
+    this.markers = const [],
     this.sequenceFrameRate,
     this.sequenceCanvas,
   });
@@ -2003,6 +2004,13 @@ class ProjectSequenceTimeline {
   final String sequenceId;
   final String name;
   final List<ProjectSequenceTrack> tracks;
+
+  /// The markers the sequence carries.
+  ///
+  /// A sequence MAY be marked — `timeline.marker.add` is one of the verbs a sequence may run —
+  /// and the panel hid its marker control because this model could not answer the question.
+  /// Empty is a real answer: the sequence holds none.
+  final List<ProjectTimelineMarker> markers;
   final ProjectRationalRate? sequenceFrameRate;
   final ProjectSequenceCanvas? sequenceCanvas;
 
@@ -4961,6 +4969,20 @@ abstract interface class ProjectGateway {
     ProjectReadModel current,
     String clipId,
   );
+
+  /// Adds a marker to the SEQUENCE a drill-in is showing.
+  ///
+  /// The engine allows markers inside a sequence (`timeline.marker.add` is one of the verbs a
+  /// sequence may run) and the panel hid the control because the BRIDGE had no scoped verb,
+  /// not because the operation was refused. This closes that.
+  Future<ProjectActionResult> addSequenceMarker(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required ProjectRationalTime timelineTime,
+    required String label,
+  });
+
   Future<ProjectActionResult> addTimelineMarker(
     ProjectSessionHandle session,
     ProjectReadModel current, {

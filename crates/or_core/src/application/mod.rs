@@ -861,6 +861,12 @@ impl ProjectSession {
                         clips: track.clips().iter().map(TimelineClipState::from).collect(),
                     })
                     .collect(),
+                markers: sequence
+                    .timeline()
+                    .markers()
+                    .iter()
+                    .map(TimelineMarkerState::from)
+                    .collect(),
             }));
         } else {
             return Err(OperationError::new(OperationErrorCode::UnknownQuery));

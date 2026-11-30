@@ -896,6 +896,12 @@ pub struct ProjectSequenceTimelineView {
     pub sequence_frame_rate: Option<RationalRateView>,
     pub sequence_canvas: Option<SequenceCanvasView>,
     pub tracks: Vec<ProjectSequenceTrackView>,
+    /// The markers the sequence carries.
+    ///
+    /// The window hid its marker control inside a drill-in because this view could not answer
+    /// the question, and the comment excusing it named a type that does not exist in this tree.
+    /// A sequence MAY be marked; the answer travels with the rest of it.
+    pub markers: Vec<ProjectTimelineMarkerView>,
 }
 
 /// One track inside a held sequence.
