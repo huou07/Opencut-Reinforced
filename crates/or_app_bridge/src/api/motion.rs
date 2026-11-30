@@ -164,7 +164,7 @@ pub fn materialize_motion_scene_from_code(
 /// leaving it as it runs. Splitting it would be a second implementation of a materialisation, and
 /// the two would disagree the first time either grew a rule.
 #[allow(clippy::too_many_arguments)]
-pub fn materialize_motion_scene_from_code_told(
+pub(crate) fn materialize_motion_scene_from_code_told(
     source_path: &str,
     output_path: &Path,
     frame_rate_numerator: u32,

@@ -563,6 +563,27 @@ program accepts MUST be documented.
   `or export` and `or assets`, each naming a subset of what it accepted — `or workspace` showed
   two of six.
 
+**R16aa.** A render a surface starts MUST be a job, and a job MUST be able to say how far it has
+got and to be stopped.
+
+* The motion sweep already had a cancel flag, but only its own failure path could raise it: a caller
+  that wanted to stop could only stop by failing. The cancellable entry raises it **between
+  frames**, never mid-frame, so the frame being drawn is finished into the visitor, which then
+  refuses the next one.
+* A cancelled sweep MUST answer a cancellation, not a raster error. "Somebody asked me to stop" and
+  "the canvas could not be drawn" lead a surface to different sentences, and a cancellation reported
+  as a defect sends a person looking for a bug that is not there.
+* The frame total MUST be available before the first frame is drawn, from the same function that
+  decides it. A caller deriving it again would be a second copy of the rounding rule that decides
+  whether a partial final frame is drawn.
+* Progress MUST be reported **after** the frame lands in the encoder. A bar that runs ahead of the
+  work is a bar nobody can trust.
+* A render job MUST be its own kind rather than another export: a row's progress must not wait
+  behind an unrelated encode in a fairness bucket that does not know the difference.
+* The job body MUST be the same function a hand-run refresh goes through, given a sink. A second
+  implementation would be a second set of rules about digests, dependency reads and ledger writes,
+  and the two would disagree the first time either grew one.
+
 **R16x.** Which items the timeline lane's add menu draws MUST be decided by ONE rule, and an item
 MUST be drawn exactly when the screen handed that lane a handler that can honour it.
 
@@ -654,6 +675,7 @@ governs a name at creation.
 | R16t | `apps/or_app/test/timeline_sequence_view_test.dart` (nine lanes) — the target rule from the one fact, two spellings of one scope comparing equal, and the reshaped sequence keeping each clip attached to its track; the panel's own 10 lanes in `sequence_contents_panel_test.dart` cover the hidden controls | widget |
 | R16u | `the_marker_control_follows_what_the_level_can_do`; `a_sequence_carries_its_own_markers_and_no_buses`; `a_marker_added_from_a_drill_in_lands_in_the_sequence` |
 | R16u (caption door) | `a_caption_inserted_inside_a_sequence_lands_on_its_caption_track`; `a caption track offers a caption and not only a title`; `a sequence with no caption track offers no caption button` |
+| R16aa | `crates/or_render/src/motion.rs::cancellation_tests` (a cancelled sweep stops before its first frame and answers `Cancelled`; the same call with the flag down draws every frame and the published count matches) and `crates/or_app_bridge/src/preview.rs::a_composition_render_reports_progress_and_can_be_stopped` (start → cancel → poll through the production submit path; **proven red 4/4** by disconnecting the cancel → `a render still in progress when its cancel was accepted must end cancelled, not Succeeded`) | unit + integration |
 | R16y2 | `crates/or_cli/tests/commands.rs::every_dispatchable_verb_is_documented` (per verb: the noun names it, it answers its own help, and the no-action sentence names it; **proven red** by deleting `publish`'s line → `or motion publish is dispatchable but undocumented`) | integration |
 | R16z | `crates/or_cli/tests/commands.rs::a_watcher_runs_a_sweep_and_reports_one_that_could_not_run` (a bad attach REFUSES and says `a sweep failed`, does not say `No watched render needed one`, and leaves the link stale and still watched) | integration |
 | R16y | `crates/or_cli/tests/commands.rs::a_composition_sweep_needs_the_app_only_when_a_render_is_due` (a sweep of current renders answers without `--attach`; a sweep with a stale render refuses and names `--attach`; **proven red** by restoring the eager demand → `a sweep of current renders refused: … "code": "INVALID_ARGUMENTS"`) | integration |

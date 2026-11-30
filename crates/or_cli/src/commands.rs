@@ -2498,7 +2498,7 @@ fn run_lut(args: &[OsString], json: bool) -> Result<String, CliError> {
 /// what the source says", which is the question a person asks a day later and cannot
 /// answer today at all.
 /// Every verb `or composition` accepts.
-const COMPOSITION_ACTIONS: [&str; 8] = [
+const COMPOSITION_ACTIONS: [&str; 11] = [
     "list",
     "status",
     "watch",
@@ -2506,6 +2506,9 @@ const COMPOSITION_ACTIONS: [&str; 8] = [
     "record",
     "refresh",
     "serve",
+    "render",
+    "render-status",
+    "cancel-render",
     "remove",
 ];
 
@@ -2877,6 +2880,11 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
                 ))
             }
         }
+        // A row's own render, as a job: started, polled and stopped without holding the
+        // window. `refresh` finishes before it returns and can only say what happened.
+        "render" => run_composition_render(action_args, json),
+        "render-status" => run_composition_render_status(action_args, json),
+        "cancel-render" => run_composition_cancel(action_args, json),
         "refresh" => run_composition_refresh(action_args, json),
         "serve" => run_composition_serve(action_args, json),
         "remove" => {
@@ -3048,6 +3056,115 @@ fn run_composition_serve(args: &[OsString], json: bool) -> Result<String, CliErr
         }
         std::thread::sleep(interval);
     }
+}
+
+/// Starts one link's render as a job and answers the job it queued.
+///
+/// The project ID and instance come from the attached session rather than from `--project`:
+/// the job belongs to the runtime that will run it, and naming a different project would
+/// submit work to a session that does not own the link.
+fn run_composition_render(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let options = Options::parse(args, &["--attach", "--id"], &[], json)?;
+    let attach = required_path(&options, "--attach", json)?;
+    let id = required_name(&options, "--id", json)?;
+    let client = attached_client(&attach, json)?;
+    let described = client
+        .describe()
+        .map_err(|error| CliError::ipc(error, json))?;
+    let response = request_export(
+        &client,
+        ExportRequest::RenderComposition {
+            project_id: described.project_id,
+            project_instance_id: described.project_instance_id,
+            link_id: id,
+        },
+        json,
+    )?;
+    render_composition_job(&response, json)
+}
+
+fn run_composition_render_status(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let options = Options::parse(args, &["--attach", "--job"], &[], json)?;
+    let attach = required_path(&options, "--attach", json)?;
+    let job = parse_job_id(&required_name(&options, "--job", json)?, json)?;
+    let client = attached_client(&attach, json)?;
+    let described = client
+        .describe()
+        .map_err(|error| CliError::ipc(error, json))?;
+    let response = request_export(
+        &client,
+        ExportRequest::CompositionStatus {
+            project_id: described.project_id,
+            project_instance_id: described.project_instance_id,
+            job_id: job,
+        },
+        json,
+    )?;
+    render_composition_job(&response, json)
+}
+
+fn run_composition_cancel(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let options = Options::parse(args, &["--attach", "--job"], &[], json)?;
+    let attach = required_path(&options, "--attach", json)?;
+    let job = parse_job_id(&required_name(&options, "--job", json)?, json)?;
+    let client = attached_client(&attach, json)?;
+    let described = client
+        .describe()
+        .map_err(|error| CliError::ipc(error, json))?;
+    let response = request_export(
+        &client,
+        ExportRequest::CancelComposition {
+            project_id: described.project_id,
+            project_instance_id: described.project_instance_id,
+            job_id: job,
+        },
+        json,
+    )?;
+    render_composition_job(&response, json)
+}
+
+/// One answer shape for all three verbs, because they are three questions about one job.
+fn render_composition_job(response: &ExportResponse, json: bool) -> Result<String, CliError> {
+    if !response.succeeded {
+        return Err(CliError::usage(
+            json,
+            format!("{}: {}", response.error_code, response.message),
+        ));
+    }
+    let Some(job) = response.job.as_ref() else {
+        return Err(CliError::usage(json, response.message.clone()));
+    };
+    if json {
+        return Ok(json_string(json!({
+            "job_id": job.id.to_string(),
+            "state": match job.state {
+                JobState::Queued => "queued",
+                JobState::Running => "running",
+                JobState::Succeeded => "succeeded",
+                JobState::Failed => "failed",
+                JobState::Cancelled => "cancelled",
+            },
+            "progress_completed": job.progress.map(|progress| progress.completed),
+            "progress_total": job.progress.map(|progress| progress.total),
+            "detail": job.detail,
+            "failure_message": job.failure_message,
+            "message": response.message,
+        })));
+    }
+    let mut line = format!("{} — {}", job.id, response.message);
+    if let Some(progress) = job.progress {
+        line.push_str(&format!(
+            "\n  {} of {} frame(s)",
+            progress.completed, progress.total
+        ));
+    }
+    if let Some(detail) = job.detail.as_deref() {
+        line.push_str(&format!("\n  {detail}"));
+    }
+    if let Some(failure) = job.failure_message.as_deref() {
+        line.push_str(&format!("\n  {failure}"));
+    }
+    Ok(line)
 }
 
 fn run_composition_refresh(args: &[OsString], json: bool) -> Result<String, CliError> {

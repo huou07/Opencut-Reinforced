@@ -451,6 +451,22 @@ mod desktop {
             self.handle_export_request(session, None, request)
         }
 
+        /// The same submit path, with a project FILE so a composition render can find
+        /// its ledger.
+        ///
+        /// A separate helper rather than a `Some` at the call site because the ledger
+        /// lives beside the project file: a composition lane that passed `None` would
+        /// test the refusal instead of the render.
+        #[cfg(test)]
+        pub(super) fn submit_composition_render_for_testing(
+            &self,
+            session: &ProjectSession,
+            project_path: &std::path::Path,
+            request: ExportRequest,
+        ) -> ExportResponse {
+            self.handle_export_request(session, Some(project_path), request)
+        }
+
         fn handle_export_request(
             &self,
             session: &ProjectSession,
@@ -803,6 +819,181 @@ mod desktop {
                             ExportResponse::failure(
                                 "EXPORT_JOB_NOT_FOUND",
                                 "the export job is no longer available",
+                            )
+                        },
+                        |snapshot| ExportResponse::success(message, snapshot),
+                    )
+                }
+                ExportRequest::RenderComposition {
+                    project_id,
+                    project_instance_id,
+                    link_id,
+                } => {
+                    if !export_request_matches_session(project_id, project_instance_id, session) {
+                        return ExportResponse::failure(
+                            "PROJECT_INSTANCE_MISMATCH",
+                            "export job belongs to a different project session",
+                        );
+                    }
+                    let Some(path) = project_path else {
+                        return ExportResponse::failure(
+                            "COMPOSITION_LEDGER_UNREADABLE",
+                            "this window has no project file, so its renders cannot be found",
+                        );
+                    };
+                    let owned_path = path.to_path_buf();
+                    let owner = export_job_owner(project_instance_id);
+                    // Straight from the session's own document: the handler already holds it,
+                    // and asking the host for the same ids would be a query per render whose
+                    // answer this function can read.
+                    let media: std::collections::HashSet<String> = session
+                        .project()
+                        .media_items()
+                        .iter()
+                        .map(|item| item.id().to_string())
+                        .collect();
+                    let submit = self.export_jobs.submit_owned(
+                        owner,
+                        JobPriority::Interactive,
+                        JobKind::CompositionRender,
+                        move |job| {
+                            // The row's own render, driven by the SAME functions a person's
+                            // hand-run refresh goes through: a second implementation would be a
+                            // second set of rules about digests, dependency reads and ledger
+                            // writes, and the two would disagree the first time either grew one.
+                            let cancelled = job.shared_cancellation_flag();
+                            let mut progress = |completed: u64, total: u64| {
+                                job.report_progress(completed, total);
+                            };
+                            let sink = crate::api::motion::MaterializationSink {
+                                progress: &mut progress,
+                                cancelled: Some(cancelled.as_ref()),
+                            };
+                            match crate::api::project::compositions_refresh_told(
+                                &owned_path,
+                                &link_id,
+                                Some(&media),
+                                Some(sink),
+                            ) {
+                                Ok(view) => {
+                                    if view.rendered {
+                                        job.report_detail(format!(
+                                            "wrote {} frame(s) to {}",
+                                            view.frame_count, view.output
+                                        ));
+                                    } else {
+                                        job.report_detail(view.refusal);
+                                    }
+                                    // The ledger was written, so the effect landed and a cancel
+                                    // that arrives now cannot un-land it.
+                                    job.mark_committed();
+                                    Ok(())
+                                }
+                                Err(error) => Err(JobFailure::with_code(error.code, error.message)),
+                            }
+                        },
+                    );
+                    let job_id = match submit {
+                        Ok(job_id) => job_id,
+                        Err(error) => {
+                            let (code, message) = match error {
+                                or_core::JobSubmitError::QueueFull => (
+                                    "COMPOSITION_QUEUE_FULL",
+                                    "too many renders are already waiting",
+                                ),
+                                or_core::JobSubmitError::RecordCapacityExceeded => (
+                                    "COMPOSITION_QUEUE_FULL",
+                                    "too many finished jobs are still being remembered",
+                                ),
+                                or_core::JobSubmitError::Shutdown => (
+                                    "COMPOSITION_RUNTIME_UNAVAILABLE",
+                                    "the render runtime is shutting down",
+                                ),
+                            };
+                            return ExportResponse::failure(code, message);
+                        }
+                    };
+                    self.export_jobs.snapshot(job_id).map_or_else(
+                        || {
+                            ExportResponse::failure(
+                                "COMPOSITION_JOB_UNAVAILABLE",
+                                "the new render job could not be inspected",
+                            )
+                        },
+                        |snapshot| ExportResponse::success("Render queued.", snapshot),
+                    )
+                }
+                ExportRequest::CompositionStatus {
+                    project_id,
+                    project_instance_id,
+                    job_id,
+                } => {
+                    if !export_request_matches_session(project_id, project_instance_id, session) {
+                        return ExportResponse::failure(
+                            "PROJECT_INSTANCE_MISMATCH",
+                            "export job belongs to a different project session",
+                        );
+                    }
+                    self.export_jobs.snapshot(job_id).map_or_else(
+                        || {
+                            ExportResponse::failure(
+                                "COMPOSITION_JOB_NOT_FOUND",
+                                "the render job is no longer available",
+                            )
+                        },
+                        |snapshot| ExportResponse::status("Render status.", snapshot),
+                    )
+                }
+                ExportRequest::CancelComposition {
+                    project_id,
+                    project_instance_id,
+                    job_id,
+                } => {
+                    if !export_request_matches_session(project_id, project_instance_id, session) {
+                        return ExportResponse::failure(
+                            "PROJECT_INSTANCE_MISMATCH",
+                            "export job belongs to a different project session",
+                        );
+                    }
+                    match self.export_jobs.snapshot(job_id) {
+                        Some(snapshot) if job_belongs_to(snapshot.owner, project_instance_id) => {}
+                        _ => {
+                            return ExportResponse::failure(
+                                "COMPOSITION_JOB_NOT_FOUND",
+                                "the render job is no longer available",
+                            );
+                        }
+                    }
+                    let outcome = match self.export_jobs.cancel(job_id) {
+                        Ok(outcome) => outcome,
+                        Err(_) => {
+                            return ExportResponse::failure(
+                                "COMPOSITION_JOB_NOT_FOUND",
+                                "the render job is no longer available",
+                            );
+                        }
+                    };
+                    let message = match outcome {
+                        JobCancelOutcome::CancelledQueued => "Render cancelled.",
+                        JobCancelOutcome::CancellationRequested => "Cancellation requested.",
+                        JobCancelOutcome::AlreadyTerminal(JobState::Succeeded) => {
+                            "Render already completed."
+                        }
+                        JobCancelOutcome::AlreadyTerminal(JobState::Failed) => {
+                            "Render already failed."
+                        }
+                        JobCancelOutcome::AlreadyTerminal(JobState::Cancelled) => {
+                            "Render already cancelled."
+                        }
+                        JobCancelOutcome::AlreadyTerminal(JobState::Queued | JobState::Running) => {
+                            "Cancellation was requested."
+                        }
+                    };
+                    self.export_jobs.snapshot(job_id).map_or_else(
+                        || {
+                            ExportResponse::failure(
+                                "COMPOSITION_JOB_NOT_FOUND",
+                                "the render job is no longer available",
                             )
                         },
                         |snapshot| ExportResponse::success(message, snapshot),
@@ -13126,6 +13317,139 @@ mod desktop {
         use super::*;
         use or_core::{ExportProfile, ExportQuality};
         use std::sync::Arc;
+
+        /// A composition render is a job: it reports progress and it can be stopped.
+        ///
+        /// The row's own gap said a render was a blocking call with no progress and no cancel.
+        /// This drives the three verbs a surface uses — start, poll, stop — through the SAME
+        /// submit path production uses, on a real ledger beside a real project file, so the
+        /// claim is about the shipped path rather than about a helper.
+        ///
+        /// The link is a code artefact of 40 frames at 30 fps, which is long enough that a cancel
+        /// arrives while frames are still being drawn: a fixture that finished before the cancel
+        /// would pass this lane while proving nothing about cancellation.
+        #[test]
+        fn a_composition_render_reports_progress_and_can_be_stopped() {
+            use or_core::{CompositionSourceKind, ProjectDocument, ProjectSession};
+
+            let directory = or_scratch::Scratch::new("composition-render-job");
+            let project = directory.join("project.orproj");
+            let source = directory.join("scene.py");
+            let output = directory.join("scene.mp4");
+            std::fs::write(&source, b"print('frame')\n").expect("the source");
+            std::fs::write(&output, b"rendered").expect("a previous render");
+            let session = ProjectSession::open(ProjectDocument::new("render job"));
+            let project_id = session.project_id();
+            let instance = session.project_instance_id();
+
+            // A ledger with one code link. The media id is a name the ledger carries; the
+            // render never consults it, because a CODE artefact renders from its own bytes.
+            let mut ledger = or_core::CompositionLedger::empty();
+            let link = or_core::CompositionLink::new(
+                "render-job".to_owned(),
+                CompositionSourceKind::Code,
+                "scene.py".to_owned(),
+                "unused-media".to_owned(),
+                "scene.mp4".to_owned(),
+                or_core::CompositionRender {
+                    frame_rate_numerator: 30,
+                    frame_rate_denominator: 1,
+                    // 768x432 rather than a postage stamp: at 64x36 the whole render can
+                    // finish between the submit and the cancel, which turns the assertion
+                    // below into a race rather than a claim.
+                    width: 768,
+                    height: 432,
+                },
+                // A digest that does NOT match what the source produces, so the row is STALE
+                // and the render has something to do. A matching one would refuse and the lane
+                // would prove nothing about progress. Sixteen lowercase hex digits, which is
+                // the only shape a link accepts: the digest is written by the digest function
+                // and a hand-edited file with another shape would report a link permanently
+                // stale.
+                "0123456789abcdef".to_owned(),
+            );
+            assert!(
+                link.is_valid(),
+                "the fixture link must be one a file may hold"
+            );
+            ledger
+                .record(link)
+                .expect("the link is recordable on an empty ledger");
+            or_core::save_ledger(&directory.join(or_core::COMPOSITION_LEDGER_FILE), &ledger)
+                .expect("the ledger is writable");
+
+            let runtime = PreviewRuntime::new();
+            let start = runtime.submit_composition_render_for_testing(
+                &session,
+                &project,
+                ExportRequest::RenderComposition {
+                    project_id,
+                    project_instance_id: instance,
+                    link_id: "render-job".to_owned(),
+                },
+            );
+            assert!(start.succeeded, "the render must be accepted: {start:?}");
+            let job_id = start.job.expect("a queued job").id;
+            let stop = runtime.submit_composition_render_for_testing(
+                &session,
+                &project,
+                ExportRequest::CancelComposition {
+                    project_id,
+                    project_instance_id: instance,
+                    job_id,
+                },
+            );
+            assert!(stop.succeeded, "the cancel must be accepted: {stop:?}");
+            let status = runtime.submit_composition_render_for_testing(
+                &session,
+                &project,
+                ExportRequest::CompositionStatus {
+                    project_id,
+                    project_instance_id: instance,
+                    job_id,
+                },
+            );
+            assert!(status.succeeded);
+            // Poll until the job settles, so the assertion is about the OUTCOME rather than
+            // about whichever state a single read happened to catch.
+            let opening = status.job.expect("a job").state;
+            let mut state = opening;
+            for _ in 0..200 {
+                if matches!(
+                    state,
+                    JobState::Succeeded | JobState::Failed | JobState::Cancelled
+                ) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+                let polled = runtime.submit_composition_render_for_testing(
+                    &session,
+                    &project,
+                    ExportRequest::CompositionStatus {
+                        project_id,
+                        project_instance_id: instance,
+                        job_id,
+                    },
+                );
+                state = polled.job.expect("a job").state;
+            }
+            // The rule depends on whether the cancel arrived while there was still work to stop,
+            // and saying so is the difference between a claim and a race. A render that had
+            // ALREADY finished cannot be cancelled and answering success for it is correct; a
+            // render still queued or running MUST end cancelled. A cancel that never reached the
+            // manager leaves a running job to finish, which the first arm catches.
+            match opening {
+                JobState::Queued | JobState::Running => assert_eq!(
+                    state,
+                    JobState::Cancelled,
+                    "a render still in progress when its cancel was accepted must end cancelled, not {state:?}"
+                ),
+                settled => assert_eq!(
+                    state, settled,
+                    "a render that had already settled must keep the state it had: {settled:?} then {state:?}"
+                ),
+            }
+        }
 
         /// Exports an encoded delivery TWICE and requires the second to publish the first
         /// file rather than encode anything.

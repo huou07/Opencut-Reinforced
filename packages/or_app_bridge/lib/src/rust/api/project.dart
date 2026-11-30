@@ -13,7 +13,7 @@ import 'project_tracking.dart';
 import 'timeline.dart';
 import 'views.dart';
 
-// These functions are ignored because they are not marked as `pub`: `action_error`, `action_operation_error`, `audio_settings_view`, `cache_artifact_kind`, `cache_unavailable_error`, `caption_time_error`, `clip_in_track`, `command`, `compositions_against`, `compositions_dependencies`, `compositions_fingerprint`, `compositions_refresh`, `dispatch_command`, `duration_label`, `effect_entries_view`, `effect_from_view`, `effect_kind_code`, `effect_kind_modified`, `effects_from_view`, `ensure_decoders_available`, `ensure_visual_settings_snapshot`, `event_view`, `export_captions_at_revision`, `export_job_view`, `export_profile_for_extension`, `export_profile_for_wire`, `failed`, `find_timeline_clip_state`, `format_automation_curve`, `format_curve`, `forward_events`, `forward_media_artifact_events`, `from_request`, `handle_export_application_request`, `hex_digit`, `host_error`, `invalid_arguments`, `invalid_timeline_id`, `media_artifact_event_view`, `media_display_name`, `media_ids`, `media_item_view`, `media_names`, `media_provenance`, `media_with_audio`, `operation_bridge_error`, `operation_error_code`, `parse_curve_text`, `parse_export_identity`, `parse_session_identity`, `percent_decode`, `prepare_import_source`, `probe_import_source`, `project_session_error`, `project_view`, `query`, `rasterize_if_vector`, `rational_rate_view`, `rational_time_millis`, `rational_time_view`, `read_bounded_caption_file`, `recovery_action_error`, `recovery_conflict_name`, `request_identity`, `revision_conflict_error`, `sequence_names`, `source_dependencies`, `source_is_available`, `stack_from_view`, `start_host`, `start_project_host`, `text_clip_content`, `text_formatting_from_view`, `text_formatting_view`, `time_from_view`, `timeline_arguments_error`, `timeline_clip_page_view`, `timeline_clip_view`, `timeline_command`, `timeline_marker_page_view`, `timeline_marker_query_arguments_error`, `timeline_marker_view`, `timeline_query_arguments_error`, `timeline_snap_view`, `timeline_track_view`, `transcription_failure`, `transcription_job`, `transcription_service_failure`, `transition_easing_code`, `transition_from_view`, `transition_kind_code`, `unexpected_response_error`, `unsupported_audio_settings`, `unsupported_visual_settings`, `vector_cache_root`, `view_from_query`, `visual_settings_view`, `write_caption_file_atomically`
+// These functions are ignored because they are not marked as `pub`: `action_error`, `action_operation_error`, `audio_settings_view`, `cache_artifact_kind`, `cache_unavailable_error`, `caption_time_error`, `clip_in_track`, `command`, `compositions_against`, `compositions_dependencies`, `compositions_fingerprint`, `compositions_refresh_told`, `compositions_refresh`, `dispatch_command`, `dispatch_composition_render`, `duration_label`, `effect_entries_view`, `effect_from_view`, `effect_kind_code`, `effect_kind_modified`, `effects_from_view`, `ensure_decoders_available`, `ensure_visual_settings_snapshot`, `event_view`, `export_captions_at_revision`, `export_job_view`, `export_profile_for_extension`, `export_profile_for_wire`, `failed`, `find_timeline_clip_state`, `format_automation_curve`, `format_curve`, `forward_events`, `forward_media_artifact_events`, `from_request`, `handle_composition_job_request`, `handle_export_application_request`, `hex_digit`, `host_error`, `invalid_arguments`, `invalid_timeline_id`, `media_artifact_event_view`, `media_display_name`, `media_ids`, `media_item_view`, `media_names`, `media_provenance`, `media_with_audio`, `operation_bridge_error`, `operation_error_code`, `parse_curve_text`, `parse_export_identity`, `parse_session_identity`, `percent_decode`, `prepare_import_source`, `probe_import_source`, `project_session_error`, `project_view`, `query`, `rasterize_if_vector`, `rational_rate_view`, `rational_time_millis`, `rational_time_view`, `read_bounded_caption_file`, `recovery_action_error`, `recovery_conflict_name`, `request_identity`, `revision_conflict_error`, `sequence_names`, `source_dependencies`, `source_is_available`, `stack_from_view`, `start_host`, `start_project_host`, `text_clip_content`, `text_formatting_from_view`, `text_formatting_view`, `time_from_view`, `timeline_arguments_error`, `timeline_clip_page_view`, `timeline_clip_view`, `timeline_command`, `timeline_marker_page_view`, `timeline_marker_query_arguments_error`, `timeline_marker_view`, `timeline_query_arguments_error`, `timeline_snap_view`, `timeline_track_view`, `transcription_failure`, `transcription_job`, `transcription_service_failure`, `transition_easing_code`, `transition_from_view`, `transition_kind_code`, `unexpected_response_error`, `unsupported_audio_settings`, `unsupported_visual_settings`, `vector_cache_root`, `view_from_query`, `visual_settings_view`, `write_caption_file_atomically`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BridgeTranscriptionHandler`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `drop`, `handle_transcription_request`
 
@@ -131,6 +131,13 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String modelId,
   });
 
+  /// Stops a render between frames.
+  Future<ProjectExportJobView> cancelCompositionRender({
+    required String projectId,
+    required String projectInstanceId,
+    required String jobId,
+  });
+
   Future<ProjectExportJobView> cancelExport({
     required String projectId,
     required String projectInstanceId,
@@ -185,6 +192,13 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
   /// fingerprint to give, so the caller keeps whatever it last saw instead of being
   /// told the folder changed.
   Future<BigInt> compositionFingerprint();
+
+  /// What a render started by [`Self::render_composition`] is doing.
+  Future<ProjectExportJobView> compositionRenderStatus({
+    required String projectId,
+    required String projectInstanceId,
+    required String jobId,
+  });
 
   /// Makes a sequence, and answers the row it made.
   ///
@@ -849,6 +863,19 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
   Future<ProjectActionResult> renameTimelineSequence({
     required String sequenceId,
     required String name,
+  });
+
+  /// Starts rendering one link, as a job.
+  ///
+  /// Its own verb rather than an argument on `refresh_composition`, because the two answer
+  /// differently: a refresh finishes before it returns and can only say what happened, while a
+  /// render hands back a job a surface can draw a bar for and stop. A row that offered only the
+  /// first had to choose between a window that freezes for the length of a render and no way to
+  /// start one at all.
+  Future<ProjectExportJobView> renderComposition({
+    required String projectId,
+    required String projectInstanceId,
+    required String linkId,
   });
 
   Future<MediaArtifactRequestView> requestMediaThumbnail({

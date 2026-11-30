@@ -3326,6 +3326,30 @@ pub enum ExportRequest {
         project_instance_id: ProjectInstanceId,
         job_id: crate::JobId,
     },
+    /// One render of a linked composition, started from its row.
+    ///
+    /// Its own variant rather than an `ExportRequest::Start` with a flag, because the two start
+    /// from different questions: an export names a destination and a profile, a composition render
+    /// names a LINK and takes its destination, size and rate from the row. Folding them would make
+    /// every export argument optional.
+    RenderComposition {
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        /// The `CompositionLink` whose render this is.
+        link_id: String,
+    },
+    /// The state of a composition render.
+    CompositionStatus {
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        job_id: crate::JobId,
+    },
+    /// Stops a composition render between frames.
+    CancelComposition {
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        job_id: crate::JobId,
+    },
 }
 
 /// How an export job should use the machine, as the settings and the export

@@ -199,7 +199,7 @@ fn compositions_refresh(
 /// progress reporter and cancellation flag of its `JobContext`, so the row can draw a bar and the
 /// person can stop it. One implementation, because a second one would be a second set of rules
 /// about digests, dependency reads and ledger writes.
-fn compositions_refresh_told(
+pub(crate) fn compositions_refresh_told(
     project_path: &std::path::Path,
     id: &str,
     media: Option<&std::collections::HashSet<String>>,
@@ -1146,6 +1146,114 @@ impl ProjectHostHandle {
     ) -> Result<ProjectCompositionRefreshView, ProjectBridgeError> {
         let media = self.media_ids();
         compositions_refresh(&self.project_path, &id, Some(&media))
+    }
+
+    /// Starts rendering one link, as a job.
+    ///
+    /// Its own verb rather than an argument on `refresh_composition`, because the two answer
+    /// differently: a refresh finishes before it returns and can only say what happened, while a
+    /// render hands back a job a surface can draw a bar for and stop. A row that offered only the
+    /// first had to choose between a window that freezes for the length of a render and no way to
+    /// start one at all.
+    pub fn render_composition(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        link_id: String,
+    ) -> ProjectExportJobView {
+        self.dispatch_composition_render(
+            project_id,
+            project_instance_id,
+            |project_id, project_instance_id| ExportRequest::RenderComposition {
+                project_id,
+                project_instance_id,
+                link_id,
+            },
+        )
+    }
+
+    /// What a render started by [`Self::render_composition`] is doing.
+    pub fn composition_render_status(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        job_id: String,
+    ) -> ProjectExportJobView {
+        self.handle_composition_job_request(
+            project_id,
+            project_instance_id,
+            job_id,
+            |project_id, project_instance_id, job_id| ExportRequest::CompositionStatus {
+                project_id,
+                project_instance_id,
+                job_id,
+            },
+        )
+    }
+
+    /// Stops a render between frames.
+    pub fn cancel_composition_render(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        job_id: String,
+    ) -> ProjectExportJobView {
+        self.handle_composition_job_request(
+            project_id,
+            project_instance_id,
+            job_id,
+            |project_id, project_instance_id, job_id| ExportRequest::CancelComposition {
+                project_id,
+                project_instance_id,
+                job_id,
+            },
+        )
+    }
+
+    fn dispatch_composition_render(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        build: impl FnOnce(or_core::ProjectId, or_core::ProjectInstanceId) -> ExportRequest,
+    ) -> ProjectExportJobView {
+        let (project_id, project_instance_id) =
+            match parse_export_identity(&project_id, &project_instance_id) {
+                Ok(identity) => identity,
+                Err(error) => {
+                    return export_job_view(ExportResponse::failure(error.code, error.message));
+                }
+            };
+        self.handle_export_application_request(build(project_id, project_instance_id))
+    }
+
+    fn handle_composition_job_request(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        job_id: String,
+        build: impl FnOnce(
+            or_core::ProjectId,
+            or_core::ProjectInstanceId,
+            or_core::JobId,
+        ) -> ExportRequest,
+    ) -> ProjectExportJobView {
+        let (project_id, project_instance_id) =
+            match parse_export_identity(&project_id, &project_instance_id) {
+                Ok(identity) => identity,
+                Err(error) => {
+                    return export_job_view(ExportResponse::failure(error.code, error.message));
+                }
+            };
+        let job_id = match or_core::JobId::from_str(&job_id) {
+            Ok(job_id) => job_id,
+            Err(error) => {
+                return export_job_view(ExportResponse::failure(
+                    "INVALID_COMPOSITION_JOB_ID",
+                    error.to_string(),
+                ));
+            }
+        };
+        self.handle_export_application_request(build(project_id, project_instance_id, job_id))
     }
 
     /// Every media id the project holds.
