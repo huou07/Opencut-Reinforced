@@ -970,6 +970,16 @@ pub struct DeliveryRecord {
     pub height: u32,
     pub frame_rate_numerator: u32,
     pub frame_rate_denominator: u32,
+    /// How often this delivery starts a new keyframe, in frames.
+    ///
+    /// Recorded because it is a fact about the BUILD rather than about the container: the
+    /// encoder's own default interval differs between libvpx and libx264 and changes with
+    /// their versions, so a reader who finds a boundary in a file needs to know whether the
+    /// build chose it. `0` means "not recorded", which is what every delivery written before
+    /// this field existed answers — and a reader MUST treat that as "unknown", never as "no
+    /// keyframes".
+    #[serde(default)]
+    pub keyframe_interval_frames: u32,
     /// The digest of the published bytes.
     pub content_digest: String,
     pub bytes: u64,
@@ -1071,6 +1081,7 @@ mod delivery_record_tests {
     #[test]
     fn a_record_round_trips_and_refuses_a_field_it_does_not_know() {
         let record = DeliveryRecord {
+            keyframe_interval_frames: 30,
             schema_version: 1,
             snapshot_digest: "abc".to_owned(),
             profile: "mp4_h264_aac".to_owned(),
@@ -1233,6 +1244,7 @@ mod delivery_target_tests {
 
     fn record() -> DeliveryRecord {
         DeliveryRecord {
+            keyframe_interval_frames: 30,
             schema_version: 1,
             snapshot_digest: "pictures".to_owned(),
             profile: "mp4_h264_aac".to_owned(),
@@ -1318,5 +1330,54 @@ mod delivery_target_tests {
         let answer = target().accepts(&changed);
         let reason = answer.reason().expect("a refusal");
         assert!(reason.contains("does not record its encoder"), "{reason}");
+    }
+}
+
+/// A delivery records the keyframe interval its encoder was given.
+#[cfg(test)]
+mod delivery_interval_tests {
+
+    fn sample() -> super::DeliveryRecord {
+        super::DeliveryRecord {
+            schema_version: 1,
+            snapshot_digest: "0000000000000000".to_owned(),
+            profile: "webm".to_owned(),
+            quality: "speed".to_owned(),
+            encoder: Some("libvpx-vp9".to_owned()),
+            width: 320,
+            height: 180,
+            frame_rate_numerator: 30,
+            frame_rate_denominator: 1,
+            keyframe_interval_frames: 30,
+            content_digest: "0123456789abcdef".to_owned(),
+            bytes: 1234,
+        }
+    }
+
+    #[test]
+    fn a_delivery_records_the_interval_its_encoder_was_given() {
+        let record = super::DeliveryRecord {
+            keyframe_interval_frames: 30,
+            ..sample()
+        };
+        let encoded = serde_json::to_value(&record).expect("a record encodes");
+        assert_eq!(encoded["keyframe_interval_frames"], 30);
+        let decoded: super::DeliveryRecord =
+            serde_json::from_value(encoded).expect("a record decodes");
+        assert_eq!(decoded.keyframe_interval_frames, 30);
+    }
+
+    /// An older record without the field reads as zero, and zero is "not recorded".
+    #[test]
+    fn a_record_written_before_the_field_existed_reads_as_unknown() {
+        let encoded = serde_json::to_value(sample()).expect("a record encodes");
+        let mut object = encoded.as_object().cloned().expect("an object");
+        object.remove("keyframe_interval_frames");
+        let decoded: super::DeliveryRecord =
+            serde_json::from_value(serde_json::Value::Object(object)).expect("a record decodes");
+        assert_eq!(
+            decoded.keyframe_interval_frames, 0,
+            "an old record must answer `not recorded`, which is a different thing from `no keyframes`"
+        );
     }
 }

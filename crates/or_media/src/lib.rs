@@ -21,7 +21,7 @@ pub use encoder::{
     ExportCapability, ExportEncodeError, ExportWriterOptions, FfmpegExportProfile,
     FfmpegExportWriter, FfmpegSoftwareExportWriter, MatroskaFfv1PcmS16leWriter,
     SoftwareExportProfile, check_export_destination, describe_export_capability,
-    probe_h264_encoders,
+    keyframe_interval_frames, probe_h264_encoders,
 };
 pub use sequence_export::{
     PngSequenceExportWriter, SequenceContents, check_sequence_destination,

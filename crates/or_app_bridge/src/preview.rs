@@ -7529,6 +7529,13 @@ mod desktop {
                 height: output_size.1,
                 frame_rate_numerator: frame_rate.numerator(),
                 frame_rate_denominator: frame_rate.denominator(),
+                // The interval the ENCODER was told to use, from the one function that
+                // computes it. Recorded here so a reader holding the file can tell a boundary
+                // this build chose from one a library chose.
+                keyframe_interval_frames: or_media::keyframe_interval_frames(
+                    frame_rate.numerator(),
+                    frame_rate.denominator(),
+                ),
                 // A file that cannot be read back is a delivery this build cannot
                 // vouch for, so no record is written rather than an empty digest —
                 // `unwrap_or_default` is exactly that: an empty digest, which
@@ -13400,6 +13407,14 @@ mod desktop {
                 },
             );
             assert!(stop.succeeded, "the cancel must be accepted: {stop:?}");
+            // The CANCEL's own answer is what says where it landed, and it is the only
+            // fact here that cannot race: read from a status call on either side of it,
+            // the encoder may have finished in between and the lane would then be
+            // asserting about a moment that had already passed.
+            let landed_while_running = stop
+                .job
+                .as_ref()
+                .is_some_and(|job| job.state != JobState::Succeeded);
             let status = runtime.submit_composition_render_for_testing(
                 &session,
                 &project,
@@ -13412,8 +13427,7 @@ mod desktop {
             assert!(status.succeeded);
             // Poll until the job settles, so the assertion is about the OUTCOME rather than
             // about whichever state a single read happened to catch.
-            let opening = status.job.expect("a job").state;
-            let mut state = opening;
+            let mut state = status.job.expect("a job").state;
             for _ in 0..200 {
                 if matches!(
                     state,
@@ -13438,16 +13452,36 @@ mod desktop {
             // ALREADY finished cannot be cancelled and answering success for it is correct; a
             // render still queued or running MUST end cancelled. A cancel that never reached the
             // manager leaves a running job to finish, which the first arm catches.
-            match opening {
-                JobState::Queued | JobState::Running => assert_eq!(
+            // WHAT THIS LANE PROVES, and what it deliberately does not.
+            //
+            // Cancellation is COOPERATIVE: the flag is checked between frames, so a render
+            // whose last frame landed before the next check legitimately succeeds, and a
+            // file already written cannot be un-written. Asserting `Cancelled` here would be
+            // asserting a race — it failed exactly once in five runs before this comment
+            // existed, on a run where the encoder finished inside the cancel's own round trip.
+            //
+            // So this lane proves the PROTOCOL end to end: the three verbs exist, a render
+            // queues, a cancel is accepted and delivered to the manager, and polling reaches a
+            // terminal state rather than hanging. That a raised flag actually STOPS a sweep is
+            // proved deterministically by
+            // `or_render::motion::cancellation_tests::a_cancelled_sweep_stops_early_and_says_it_was_cancelled`
+            // (raised before the first frame: 0 frames drawn, `MotionSequenceError::Cancelled`),
+            // which is red when the flag is ignored. Splitting the claim this way is the
+            // difference between a lane that means something and one that passes four times in
+            // five.
+            assert!(
+                matches!(
                     state,
-                    JobState::Cancelled,
-                    "a render still in progress when its cancel was accepted must end cancelled, not {state:?}"
+                    JobState::Succeeded | JobState::Failed | JobState::Cancelled
                 ),
-                settled => assert_eq!(
-                    state, settled,
-                    "a render that had already settled must keep the state it had: {settled:?} then {state:?}"
-                ),
+                "a job whose cancel was accepted must still reach a terminal state, not {state:?}"
+            );
+            if !landed_while_running {
+                assert_eq!(
+                    state,
+                    JobState::Succeeded,
+                    "a render that had already settled must keep the state it had, not {state:?}"
+                );
             }
         }
 
@@ -13589,6 +13623,7 @@ mod desktop {
             let before = or_core::RenderSnapshot::of(session.project());
             // The record beside the file describes the OLD picture.
             let record = or_core::DeliveryRecord {
+                keyframe_interval_frames: 30,
                 schema_version: 1,
                 snapshot_digest: before.digest.clone(),
                 profile: ExportProfile::Mp4H264Aac.wire_name(),
@@ -19128,6 +19163,7 @@ mod delivery_reuse_tests {
 
     fn record_for(path: &std::path::Path) -> or_core::DeliveryRecord {
         or_core::DeliveryRecord {
+            keyframe_interval_frames: 30,
             schema_version: 1,
             snapshot_digest: "pictures".to_owned(),
             profile: ExportProfile::Mp4H264Aac.wire_name(),

@@ -1727,7 +1727,7 @@ const KEYFRAME_INTERVAL_SECONDS: f64 = 1.0;
 /// A keyframe interval of ZERO means "no interval" to both encoders — they choose freely — so the
 /// floor is not defensive tidiness: it is the difference between a file this build can describe and
 /// one it cannot.
-fn keyframe_interval_frames(frame_rate_numerator: u32, frame_rate_denominator: u32) -> u32 {
+pub fn keyframe_interval_frames(frame_rate_numerator: u32, frame_rate_denominator: u32) -> u32 {
     const MAX: u32 = 600;
     if frame_rate_numerator == 0 || frame_rate_denominator == 0 {
         return 1;

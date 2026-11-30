@@ -71,3 +71,40 @@ output, and neither row claims it yet.
   low one second is under half a frame (still one frame), and 100 000 fps (capped at 600).
 
 Rust **2289 passed / 0 failed**; clippy 0.
+
+## The record, so the fact travels with the file
+
+A keyframe interval the build sets is only useful if a reader can discover it later, and a reader
+holding an `.mp4` cannot ask which build wrote it. `DeliveryRecord` gained
+`keyframe_interval_frames: u32`, filled from **the same function the encoder is given**, so the two
+cannot disagree:
+
+```json
+{
+  "schema_version": 1,
+  "profile": "webm_vp9_opus",
+  "quality": "speed",
+  "encoder": "libvpx-vp9",
+  "frame_rate_numerator": 30,
+  "frame_rate_denominator": 1,
+  "keyframe_interval_frames": 30,
+  "content_digest": "f09296a9…",
+  "bytes": 8064
+}
+```
+
+That is a real export, and its file carries keyframes at frames 0, 30 and 60 — the record says 30 and
+the file agrees.
+
+### The field is `#[serde(default)]`, and the default matters more than the field
+
+Every delivery written before today reads back as **0**. That value MUST mean *not recorded*, never
+*no keyframes*:
+
+- a reader that treated 0 as "this file has no boundaries" would **refuse to reuse** a file that has
+  plenty — a lost optimisation dressed as caution;
+- a reader that treats it as "unknown" falls back to the old whole-file behaviour, which is correct
+  and merely no better.
+
+The lane `a_record_written_before_the_field_existed_reads_as_unknown` pins that sentence, because the
+distinction is the whole reason the field defaults rather than being required.
