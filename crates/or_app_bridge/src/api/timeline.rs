@@ -1933,6 +1933,71 @@ impl ProjectHostHandle {
     /// literal is a second definition of the envelope and goes stale the day a field is
     /// added.
     #[allow(clippy::too_many_arguments)]
+    /// Puts a caption clip inside the SEQUENCE a drill-in is showing.
+    ///
+    /// The engine allows one on a caption track, exactly as it allows a title on a text track —
+    /// `timeline.clip.insert_content` is scoped and the pair `(Caption, Caption)` is one of the
+    /// four legal pairs. The bridge had only the TEXT door, so a sequence could hold a title and
+    /// never a caption, and the sequence panel listed "Caption" as a track kind it could add
+    /// while offering nothing that could then go on it: a track a person can create and never
+    /// use is worse than an absent one.
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_sequence_caption_clip(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        sequence_id: String,
+        track_id: String,
+        timeline_start_numerator: i64,
+        timeline_start_denominator: u32,
+        timeline_duration_numerator: i64,
+        timeline_duration_denominator: u32,
+        text: String,
+    ) -> ProjectActionResult {
+        let track_id = match or_core::TrackId::from_str(&track_id) {
+            Ok(track_id) => track_id,
+            Err(error) => return invalid_timeline_id("INVALID_TRACK_ID", error.to_string()),
+        };
+        let start = match or_core::RationalTime::new(
+            timeline_start_numerator,
+            timeline_start_denominator,
+        ) {
+            Ok(time) => time,
+            Err(_) => return action_error(timeline_arguments_error()),
+        };
+        let duration = match or_core::RationalTime::new(
+            timeline_duration_numerator,
+            timeline_duration_denominator,
+        ) {
+            Ok(time) => time,
+            Err(_) => return action_error(timeline_arguments_error()),
+        };
+        // The same envelope the root caption verb sends, spelled from the types rather than as
+        // a JSON literal: a literal is a second definition of a shape the engine publishes.
+        let content = or_core::ClipContent::Caption {
+            text,
+            formatting: or_core::TextFormatting::DEFAULT,
+        };
+        let settings = or_core::ClipSettings::Visual(or_core::VisualSettings::default());
+        let arguments = serde_json::json!({
+            "clip_id": or_core::ClipId::generate(),
+            "track_id": track_id,
+            "timeline_start": start,
+            "timeline_duration": duration,
+            "content": content,
+            "settings": settings,
+        });
+        self.run_sequence_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            sequence_id,
+            "timeline.clip.insert_content".to_owned(),
+            arguments.to_string(),
+        )
+    }
+
     pub fn insert_sequence_text_clip(
         &self,
         project_id: String,
@@ -3386,6 +3451,72 @@ mod sequence_edit_verb_tests {
         // timeline, which is the failure the scoped verb's swap exists to prevent.
         let root = handle.list_timeline_tracks().expect("the root");
         assert!(root.items.is_empty(), "the root timeline gained a track");
+    }
+
+    /// A caption can be put inside a shot, on the caption track the panel offers.
+    ///
+    /// The engine has always allowed the pair `(Caption, Caption)` through
+    /// `timeline.clip.insert_content`, which is one of the twenty-seven scoped verbs. The bridge
+    /// had only the TEXT door, so a sequence could hold a title and never a caption — and the
+    /// sequence panel lists "Caption" among the track kinds it can add, so a person could create
+    /// a caption track inside a shot and had nothing in the product that could go on it.
+    #[test]
+    fn a_caption_inserted_inside_a_sequence_lands_on_its_caption_track() {
+        use crate::api::project::tests::{TestHostDirectory, handle_without_artifact_service};
+        let directory = TestHostDirectory::new();
+        let handle: ProjectHostHandle = handle_without_artifact_service(&directory);
+        handle.create_timeline_sequence("Shot".to_owned(), 24, 1, 1920, 1080);
+        let id = handle.project_sequences().expect("the list").items[0]
+            .id
+            .clone();
+        let (project, instance, revision) = identity(&handle);
+        handle.add_sequence_track(
+            project,
+            instance,
+            revision,
+            id.clone(),
+            TimelineTrackKindView::Caption,
+        );
+        let read = handle.sequence_timeline(id.clone()).expect("the read");
+        let track_id = read.tracks[0].track_id.clone();
+
+        let (project, instance, revision) = identity(&handle);
+        let inserted = handle.insert_sequence_caption_clip(
+            project,
+            instance,
+            revision,
+            id.clone(),
+            track_id,
+            0,
+            1,
+            2,
+            1,
+            "A spoken line".to_owned(),
+        );
+        assert!(
+            inserted.succeeded,
+            "the caption landed: {:?}",
+            inserted.message
+        );
+
+        let read = handle.sequence_timeline(id).expect("the read");
+        assert_eq!(read.tracks.len(), 1);
+        assert_eq!(read.tracks[0].clips.len(), 1, "the sequence holds the clip");
+        assert_eq!(
+            read.tracks[0].clips[0].content_kind,
+            crate::api::views::TimelineClipContentKindView::Caption,
+            "a CAPTION is what was inserted, not a title"
+        );
+        // The root is the other half: a verb that reached the root table would put the caption
+        // on the project's own timeline while the rows on screen showed the shot.
+        assert!(
+            handle
+                .list_timeline_tracks()
+                .expect("the root")
+                .items
+                .is_empty(),
+            "the root timeline gained a track"
+        );
     }
 
     /// A marker added from a drill-in lands in the SEQUENCE, and the panel offers it.

@@ -66,6 +66,7 @@ class SequenceContentsPanel extends StatelessWidget {
     this.onAddTrack,
     this.onRemoveClip,
     this.onAskTitle,
+    this.onAskCaption,
     this.onAskMove,
     this.onTrimClip,
     this.busy = false,
@@ -114,6 +115,13 @@ class SequenceContentsPanel extends StatelessWidget {
   /// panel cannot know, so the screen asks for them and builds the target itself once it
   /// has them. Absent rather than inert without a session.
   final Future<void> Function(ProjectSequenceTitleTarget target)? onAskTitle;
+
+  /// Asks for a caption's words and puts them inside a held sequence.
+  ///
+  /// The same target shape as a title's, because the panel knows WHICH track and WHERE and the
+  /// screen asks WHAT — the difference between the two is the track kind and the content kind,
+  /// both of which the caller derives from the track it was given.
+  final Future<void> Function(ProjectSequenceTitleTarget target)? onAskCaption;
 
   /// Asks where a clip should start, then moves it there.
   ///
@@ -215,14 +223,21 @@ class SequenceContentsPanel extends StatelessWidget {
         vertical: OrSpacing.x1,
       ),
       children: [
-        if (_titleOffer(read) != null)
+        if (_titleOffer(read) != null || _captionOffer(read) != null)
           Padding(
             padding: const EdgeInsets.only(
               left: OrSpacing.x2,
               right: OrSpacing.x2,
               bottom: OrSpacing.x1,
             ),
-            child: _titleOffer(read)!,
+            child: Wrap(
+              spacing: OrSpacing.x2,
+              runSpacing: OrSpacing.x2,
+              children: [
+                if (_titleOffer(read) != null) _titleOffer(read)!,
+                if (_captionOffer(read) != null) _captionOffer(read)!,
+              ],
+            ),
           ),
         for (final track in read.tracks) _trackRow(context, track),
       ],
@@ -235,6 +250,33 @@ class SequenceContentsPanel extends StatelessWidget {
   /// offering the button only in the empty state made the one path that matters ("add a
   /// text track, then a title") unreachable. This is the button as its own widget so the
   /// same offer can sit above the tracks, where it is reachable from both states.
+  /// The "Add a caption" button, or `null` when the sequence has no caption track.
+  ///
+  /// A caption on a TEXT track is refused by the engine's own pair rule, and a title on a
+  /// CAPTION track is refused the same way, so the two buttons are gated on their own track and
+  /// neither can be pressed into a refusal.
+  Widget? _captionOffer(ProjectSequenceTimeline read) {
+    final track = _firstCaptionTrack(read);
+    final ask = onAskCaption;
+    if (ask == null || track == null) return null;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: OutlinedButton(
+        key: const ValueKey('sequence-insert-caption'),
+        onPressed: busy
+            ? null
+            : () => ask(
+                ProjectSequenceTitleTarget(
+                  trackId: track.trackId,
+                  timelineStart: _endOfSequence(read),
+                  timelineDuration: ProjectRationalTime(BigInt.two, 1),
+                ),
+              ),
+        child: const Text('Add a caption'),
+      ),
+    );
+  }
+
   Widget? _titleOffer(ProjectSequenceTimeline read) {
     final track = _firstTextTrack(read);
     final ask = onAskTitle;
@@ -447,6 +489,16 @@ class SequenceContentsPanel extends StatelessWidget {
   ) {
     for (final track in sequence.tracks) {
       if (track.kind == ProjectTimelineTrackKind.text) return track;
+    }
+    return null;
+  }
+
+  /// The track a new caption should go on, or `null` when the sequence has none.
+  static ProjectSequenceTrack? _firstCaptionTrack(
+    ProjectSequenceTimeline sequence,
+  ) {
+    for (final track in sequence.tracks) {
+      if (track.kind == ProjectTimelineTrackKind.caption) return track;
     }
     return null;
   }

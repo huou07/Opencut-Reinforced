@@ -1826,6 +1826,7 @@ class _AppShellState extends State<AppShell> {
               onAddSequenceTrack: _addSequenceTrack,
               onRemoveSequenceClip: _removeSequenceClip,
               onInsertSequenceTitle: _insertSequenceTitle,
+              onInsertSequenceCaption: _insertSequenceCaption,
               onAskMoveSequenceClip: _moveSequenceClip,
               onTrimSequenceClip: _trimSequenceClip,
               onUpdateSequenceTextClip: _updateSequenceTextClip,
@@ -6459,6 +6460,34 @@ class _AppShellState extends State<AppShell> {
   /// The gap this closes: the window could make a sequence, add a track and take a clip
   /// out, but had no way to put one in — so every sequence made here stayed empty and the
   /// compound clip drawing it was transparent.
+  /// Puts a caption inside a held sequence, answering whether it landed.
+  ///
+  /// The same shape as the title's, and a different verb: the engine refuses a title on a
+  /// caption track and a caption on a text track, so one door could not serve both.
+  Future<bool> _insertSequenceCaption(
+    String sequenceId,
+    ProjectSequenceTitleTarget target,
+    String text,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.insertSequenceCaptionClip(
+        session,
+        current,
+        sequenceId: sequenceId,
+        trackId: target.trackId,
+        timelineStart: target.timelineStart,
+        timelineDuration: target.timelineDuration,
+        text: text,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<bool> _insertSequenceTitle(
     String sequenceId,
     ProjectSequenceTitleTarget target,

@@ -1812,6 +1812,30 @@ class RustProjectGateway implements ProjectGateway {
   );
 
   @override
+  Future<ProjectActionResult> insertSequenceCaptionClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime timelineDuration,
+    required String text,
+  }) async => _action(
+    await _host(session).insertSequenceCaptionClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      trackId: trackId,
+      timelineStartNumerator: timelineStart.numerator.toInt(),
+      timelineStartDenominator: timelineStart.denominator,
+      timelineDurationNumerator: timelineDuration.numerator.toInt(),
+      timelineDurationDenominator: timelineDuration.denominator,
+      text: text,
+    ),
+  );
+
+  @override
   Future<ProjectActionResult> insertSequenceTextClip(
     ProjectSessionHandle session,
     ProjectReadModel current, {

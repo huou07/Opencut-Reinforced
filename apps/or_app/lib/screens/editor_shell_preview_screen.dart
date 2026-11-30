@@ -142,6 +142,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onSplitSequenceClip,
     this.onRippleDeleteSequenceClip,
     this.onAskTitleText,
+    this.onInsertSequenceCaption,
     this.onUpdateTimelineTextClip,
     this.onMoveTimelineClip,
     this.onMoveTimelineClips,
@@ -478,6 +479,14 @@ class EditorShellPreviewScreen extends StatefulWidget {
 
   /// Asks for the words a title will carry, answering null when backed out.
   final Future<String?> Function()? onAskTitleText;
+
+  /// Puts a caption inside a held sequence, answering whether it landed.
+  final Future<bool> Function(
+    String sequenceId,
+    ProjectSequenceTitleTarget target,
+    String text,
+  )?
+  onInsertSequenceCaption;
 
   final Future<void> Function(
     ProjectReadModel,
@@ -1844,6 +1853,30 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     await _reloadOpenSequence();
   }
 
+  /// Asks for a caption's words and puts them on the open sequence's caption track.
+  ///
+  /// The same door as a title's, and the same dialog: the person is answering WHAT, and the
+  /// panel already decided which track and where.
+  Future<void> _addCaptionInsideOpenSequence(
+    ProjectSequenceTitleTarget target,
+  ) async {
+    final ask = widget.onAskTitleText;
+    final insert = widget.onInsertSequenceCaption;
+    final open = _openSequence;
+    if (ask == null || insert == null || open == null) return;
+    final text = await ask();
+    if (!mounted || text == null) return;
+    final inserted = await insert(open.sequenceId, target, text);
+    if (!mounted) return;
+    if (!inserted) {
+      _showTimelineEditError(
+        'That caption could not be added to the sequence.',
+      );
+      return;
+    }
+    await _reloadOpenSequence();
+  }
+
   /// Takes a clip out of the open sequence, through the scoped verb.
   /// Which track holds a clip, in the timeline the panel is drawing.
   ///
@@ -2429,6 +2462,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                       widget.onAskTitleText == null || _openSequence == null
                       ? null
                       : _askForSequenceTitle,
+                  onAskSequenceCaption:
+                      widget.onAskTitleText == null || _openSequence == null
+                      ? null
+                      : _addCaptionInsideOpenSequence,
                   masterGainMillidecibels: _masterGain,
                   masterCeilingMillidecibels: _masterCeiling,
                   loudnessCorrection: _loudnessCorrection,
@@ -3653,6 +3690,7 @@ class _EditorToolPanel extends StatelessWidget {
     this.onAddSequenceTrack,
     this.onRemoveSequenceClip,
     this.onAskSequenceTitle,
+    this.onAskSequenceCaption,
     this.onAskMoveSequenceClip,
     this.onTrimSequenceClip,
     this.onResetMeterHolds,
@@ -3693,6 +3731,9 @@ class _EditorToolPanel extends StatelessWidget {
   /// The screen owns the dialog and the insert, because the words are what only the
   /// person knows and the panel is drawn inside a sheet it cannot reach past.
   final Future<void> Function(ProjectSequenceTitleTarget)? onAskSequenceTitle;
+
+  /// Asks for a caption's words inside the open sequence.
+  final Future<void> Function(ProjectSequenceTitleTarget)? onAskSequenceCaption;
 
   /// Asks the screen where a clip inside the sequence should start.
   ///
@@ -3900,6 +3941,7 @@ class _EditorToolPanel extends StatelessWidget {
         onAddTrack: onAddSequenceTrack,
         onRemoveClip: onRemoveSequenceClip,
         onAskTitle: onAskSequenceTitle,
+        onAskCaption: onAskSequenceCaption,
         onAskMove: onAskMoveSequenceClip,
         onTrimClip: onTrimSequenceClip,
       );

@@ -337,6 +337,27 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
   /// through `ClipSettings`/`VisualSettings` rather than as a JSON literal, because a
   /// literal is a second definition of the envelope and goes stale the day a field is
   /// added.
+  /// Puts a caption clip inside the SEQUENCE a drill-in is showing.
+  ///
+  /// The engine allows one on a caption track, exactly as it allows a title on a text track —
+  /// `timeline.clip.insert_content` is scoped and the pair `(Caption, Caption)` is one of the
+  /// four legal pairs. The bridge had only the TEXT door, so a sequence could hold a title and
+  /// never a caption, and the sequence panel listed "Caption" as a track kind it could add
+  /// while offering nothing that could then go on it: a track a person can create and never
+  /// use is worse than an absent one.
+  Future<ProjectActionResult> insertSequenceCaptionClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+    required PlatformInt64 timelineStartNumerator,
+    required int timelineStartDenominator,
+    required PlatformInt64 timelineDurationNumerator,
+    required int timelineDurationDenominator,
+    required String text,
+  });
+
   Future<ProjectActionResult> insertSequenceTextClip({
     required String projectId,
     required String projectInstanceId,

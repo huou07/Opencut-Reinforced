@@ -4667,6 +4667,21 @@ abstract interface class ProjectGateway {
   /// and an envelope spelled by hand in Dart is a second definition of a shape the core
   /// owns — it goes stale the day a field is added, and it fails at the ENGINE with an
   /// arguments error rather than at the caller.
+  /// Puts a caption clip inside a held sequence, on the caption track that holds it.
+  ///
+  /// `insertSequenceTextClip` writes a TITLE, and a title on a caption track is refused by the
+  /// engine's own pair rule. The sequence panel offers a caption track, so without this door a
+  /// person could add one and had nothing in the product that could go on it.
+  Future<ProjectActionResult> insertSequenceCaptionClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime timelineDuration,
+    required String text,
+  });
+
   Future<ProjectActionResult> insertSequenceTextClip(
     ProjectSessionHandle session,
     ProjectReadModel current, {
