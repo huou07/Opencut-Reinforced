@@ -50,6 +50,7 @@ void main() {
       'TIMELINE_MARKER_NOT_FOUND': 'no longer in this project',
       'TIMELINE_MARKER_TIME_INVALID': 'before the start of the timeline',
       'TIMELINE_MARKER_LABEL_INVALID': '1 to 256 bytes',
+      'TIMELINE_SPLIT_POINT_OUTSIDE_CLIP': 'inside the clip',
       'TIMELINE_MARKER_ID_ALREADY_EXISTS': 'already in this project',
       'TIMELINE_BUS_NOT_FOUND': 'no longer in this project',
       'TIMELINE_BUS_IN_USE': 'still has tracks feeding it',

@@ -1324,7 +1324,13 @@ impl ProjectSession {
         let before = TimelineClipState::from(&track.clips()[index]);
         let original_end = timeline_clip_end(&before)?;
         if split_time <= before.timeline_start || split_time >= original_end {
-            return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+            // The two edges are EQUAL and both wrong: a cut at the clip's own start leaves the
+            // left half empty, a cut at its end leaves the right half empty. Naming the clip's
+            // span is the only answer a person can act on — "operation arguments are invalid"
+            // told them a number was wrong without saying which numbers were available.
+            return Err(OperationError::new(
+                OperationErrorCode::TimelineSplitPointOutsideClip,
+            ));
         }
         let left_duration = split_time
             .checked_sub(before.timeline_start)

@@ -1181,9 +1181,12 @@ fn timeline_clip_split_partitions_exactly_and_restores_history() {
 
     let before = session.project().clone();
     let before_history = session.history.clone();
+    // Both edges of the clip, and both are the SAME mistake: a cut has to land strictly
+    // inside it, or one half would be empty. The code names that, where "arguments are
+    // invalid" named a number without saying what kind of number it had to be.
     for (time, expected) in [
-        ((2, 1), OperationErrorCode::InvalidArguments),
-        ((8, 1), OperationErrorCode::InvalidArguments),
+        ((2, 1), OperationErrorCode::TimelineSplitPointOutsideClip),
+        ((8, 1), OperationErrorCode::TimelineSplitPointOutsideClip),
     ] {
         let error = execute(
             &mut session,

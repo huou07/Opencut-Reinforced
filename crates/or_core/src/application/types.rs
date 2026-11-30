@@ -3013,6 +3013,12 @@ pub enum OperationErrorCode {
     /// two marker inputs and did not say what would be accepted: found by running `timeline
     /// add-marker --at -1/1`.
     TimelineMarkerTimeInvalid,
+    /// A cut has to land strictly INSIDE the clip: at either edge one half would be empty.
+    ///
+    /// Its own code because the shared "operation arguments are invalid" did not say that the
+    /// number was a position within the clip rather than an absolute time — found by running
+    /// `timeline split-clip --at 9/1` on a two-second clip.
+    TimelineSplitPointOutsideClip,
     /// A marker needs words, within `MAX_TIMELINE_MARKER_LABEL_BYTES`.
     TimelineMarkerLabelInvalid,
     /// No voice clip on the selected track overlaps the music clip.
@@ -3166,6 +3172,9 @@ impl fmt::Display for OperationError {
             }
             OperationErrorCode::TimelineMarkerLabelInvalid => {
                 "a marker needs a label of 1 to 256 bytes"
+            }
+            OperationErrorCode::TimelineSplitPointOutsideClip => {
+                "a split has to land inside the clip, after its start and before its end"
             }
         };
 
