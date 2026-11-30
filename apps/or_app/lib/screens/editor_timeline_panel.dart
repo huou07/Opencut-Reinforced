@@ -21,6 +21,7 @@ import 'editor_rational_time.dart';
 import 'editor_timeline_actions.dart';
 import 'editor_timeline_dialogs.dart';
 import 'timeline_edit_target.dart';
+import 'timeline_menu_rule.dart';
 import 'timeline_project_identity.dart';
 import 'editor_timeline_painters.dart';
 import 'editor_timeline_shared.dart';
@@ -147,15 +148,6 @@ class EditorTimelinePanel extends StatefulWidget {
   /// It is used to decide what to OFFER, not to route the edit: the shell owns the routing
   /// (`_runTimelineEdit`), because routing needs the session and this is a widget.
   final TimelineEditTarget editTarget;
-
-  /// Whether the panel is drawing the PROJECT's own timeline.
-  ///
-  /// A sequence has no bus routing (the flattening ignores it, so the engine refuses a held
-  /// timeline that states one) and cannot hold a compound clip that names another sequence.
-  /// Those controls are absent rather than disabled, because a disabled button invites a
-  /// person to look for the way to enable it. Markers are NOT in that list: a sequence may be
-  /// marked, and this getter used to gate them on a rule the engine does not have.
-  bool get _isRoot => editTarget.isRoot;
 
   final ProjectTimelineTracks? tracks;
   final Map<String, ProjectTimelineClipPage> clipPages;
@@ -376,6 +368,12 @@ class EditorTimelinePanel extends StatefulWidget {
 }
 
 class EditorTimelinePanelState extends State<EditorTimelinePanel> {
+  /// What the add menu offers at the level this panel is drawing.
+  ///
+  /// Derived rather than stored, for the reason the edit target is: it is a function of what
+  /// the screen handed this panel, and a stored copy would go stale the first time a session
+  /// appeared and a handler went from null to a function.
+  TimelineMenuItems get _menuItems => menuItemsFor(widget);
   final Map<String, GlobalKey> _laneKeys = {};
   final FocusNode _timelineFocusNode = FocusNode(debugLabel: 'Timeline');
 
@@ -481,6 +479,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
       timelinePanelBuilds += 1;
       return true;
     }());
+
     final timeline = ValueListenableBuilder<ProjectPreviewState?>(
       valueListenable: widget.previewState,
       builder: (context, preview, _) => _buildTimeline(context, preview),
@@ -1544,7 +1543,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                 ),
               ),
             ],
-            if (widget.isProjectWorkspace) ...[
+            if (widget.isProjectWorkspace && !_menuItems.isEmpty) ...[
               const SizedBox(width: OrSpacing.x1),
               PopupMenuButton<String>(
                 key: const ValueKey('timeline-create-menu'),
@@ -1576,43 +1575,49 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                   }
                 },
                 itemBuilder: (context) => [
-                  const PopupMenuItem(
-                    value: 'video',
-                    child: Text('Add video track'),
-                  ),
-                  const PopupMenuItem(
-                    value: 'audio',
-                    child: Text('Add audio track'),
-                  ),
-                  const PopupMenuItem(
-                    value: 'text',
-                    child: Text('Add text track'),
-                  ),
-                  const PopupMenuItem(
-                    value: 'caption',
-                    child: Text('Add caption track'),
-                  ),
-                  const PopupMenuDivider(),
+                  if (_menuItems.addVideoTrack)
+                    const PopupMenuItem(
+                      value: 'video',
+                      child: Text('Add video track'),
+                    ),
+                  if (_menuItems.addAudioTrack)
+                    const PopupMenuItem(
+                      value: 'audio',
+                      child: Text('Add audio track'),
+                    ),
+                  if (_menuItems.addTextTrack)
+                    const PopupMenuItem(
+                      value: 'text',
+                      child: Text('Add text track'),
+                    ),
+                  if (_menuItems.addCaptionTrack)
+                    const PopupMenuItem(
+                      value: 'caption',
+                      child: Text('Add caption track'),
+                    ),
+                  if (_menuItems.hasTrack && _menuItems.hasBelowTracks)
+                    const PopupMenuDivider(),
                   // A title and a caption are written into the timeline this panel is
-                  // DRAWING, and the panel's handlers address the ROOT timeline. Offering
-                  // them inside a sequence would append a clip to the project while the rows
-                  // on screen are the sequence's — the clip would vanish from view and land
-                  // somewhere the person was not looking. The contents panel has its own
-                  // "Add a title" for that level.
-                  if (widget._isRoot) ...[
+                  // DRAWING. Outside a sequence those handlers address the root timeline, and
+                  // inside one they reach scoped verbs that write into the shot — so both
+                  // levels can honour the control and both offer it. Offering it at only one
+                  // level was the same mistake the marker control made, in the other
+                  // direction: a caption track is one a sequence may hold, and the panel hid
+                  // the way to put anything on it while the contents panel offered one.
+                  if (_menuItems.addTitle)
                     const PopupMenuItem(
                       value: 'title',
                       child: Text('Add title'),
                     ),
+                  if (_menuItems.addCaption)
                     const PopupMenuItem(
                       value: 'caption-clip',
                       child: Text('Add caption'),
                     ),
-                  ],
                   // A sequence cannot hold a compound clip that names another sequence
                   // (nested sequences stop at MAX_COMPOUND_DEPTH and a compound may not sit
                   // on an audio track), so that control is absent at that level.
-                  if (widget._isRoot && widget.onInsertSequenceClip != null)
+                  if (_menuItems.addSequenceClip)
                     const PopupMenuItem(
                       value: 'sequence-clip',
                       child: Text('Add sequence clip…'),
@@ -1623,7 +1628,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                   // BRIDGE, which had no scoped verb, and false of the engine: a shot could
                   // not be marked from the window while the same operation worked from the
                   // terminal. The scoped verb exists now, so the control does.
-                  if (widget.onRequestMarker != null)
+                  if (_menuItems.addMarker)
                     const PopupMenuItem(
                       value: 'marker',
                       child: Text('Add marker at playhead'),
@@ -1633,7 +1638,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                   // project while the rows showed the shot, and exporting would write a file
                   // describing something else. The scoped verbs are per-track, not
                   // per-subtitle-file, so there is nothing at that level to offer.
-                  if (widget._isRoot) ...[
+                  if (_menuItems.importCaptions) ...[
                     const PopupMenuDivider(),
                     const PopupMenuItem(
                       value: 'import-captions',
@@ -5148,3 +5153,24 @@ Future<void> _showMoveTimelineMarkerDialog({
     valid.dispose();
   }
 }
+
+/// What the add menu offers for one panel.
+///
+/// A free function rather than a getter because this panel is STATELESS: there is no `widget`
+/// to read, and a getter placed in the class silently compiled against nothing until the
+/// analyser named it. Taking the panel as a parameter says the truth — the answer is a function
+/// of what the screen handed it.
+TimelineMenuItems menuItemsFor(EditorTimelinePanel panel) => timelineMenuItems(
+  target: panel.editTarget,
+  hasTrackHandlers:
+      panel.onAddVideoTrack != null ||
+      panel.onAddAudioTrack != null ||
+      panel.onAddTextTrack != null ||
+      panel.onAddCaptionTrack != null,
+  hasTitle: panel.onAddTitle != null,
+  hasCaption: panel.onAddCaption != null,
+  hasSequenceClip: panel.onInsertSequenceClip != null,
+  hasMarker: panel.onRequestMarker != null,
+  hasCaptionsFileHandlers:
+      panel.onImportCaptions != null || panel.onExportCaptions != null,
+);

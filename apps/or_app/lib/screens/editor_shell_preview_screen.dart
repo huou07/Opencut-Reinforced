@@ -2052,6 +2052,64 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     return true;
   }
 
+  /// Adds a caption to the OPEN sequence, at the playhead, on its first caption track.
+  ///
+  /// The same act the contents panel offers, reached from the timeline a person is already
+  /// looking at. A caption track is created when the sequence has none, for the reason a
+  /// title's track is: a sequence that can only hold a caption after someone visits another
+  /// panel is a sequence with a hidden prerequisite.
+  ///
+  /// `_addTitleInsideOpenSequence` with a different track kind and a different insert, and
+  /// deliberately NOT folded into it — the two read differently in a stack trace, and the
+  /// kind is the whole difference in what lands.
+  Future<bool> _addCaptionInsideOpenSequenceTrack() async {
+    final open = _openSequence;
+    final insert = widget.onInsertSequenceCaption;
+    final ask = widget.onAskTitleText;
+    final addTrack = widget.onAddSequenceTrack;
+    if (open == null || insert == null || ask == null) return false;
+
+    var track = _firstSequenceTrackOfKind(ProjectTimelineTrackKind.caption);
+    if (track == null) {
+      if (addTrack == null) return false;
+      final added = await addTrack(
+        open.sequenceId,
+        ProjectTimelineTrackKind.caption,
+      );
+      if (!mounted) return false;
+      if (!added) {
+        _showTimelineEditError(
+          'A caption track could not be added to the sequence.',
+        );
+        return false;
+      }
+      await _reloadOpenSequence();
+      if (!mounted) return false;
+      track = _firstSequenceTrackOfKind(ProjectTimelineTrackKind.caption);
+      if (track == null) return false;
+    }
+
+    final start =
+        _previewState.value?.position ?? ProjectRationalTime(BigInt.zero, 1);
+    final target = ProjectSequenceTitleTarget(
+      trackId: track,
+      timelineStart: start,
+      timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+    );
+    final text = await ask();
+    if (!mounted || text == null) return false;
+    final inserted = await insert(open.sequenceId, target, text);
+    if (!mounted) return false;
+    if (!inserted) {
+      _showTimelineEditError(
+        'That caption could not be added to the sequence.',
+      );
+      return false;
+    }
+    await _reloadOpenSequence();
+    return true;
+  }
+
   /// The id of the first track of a kind in the OPEN sequence, if it has one.
   String? _firstSequenceTrackOfKind(ProjectTimelineTrackKind kind) {
     for (final track
@@ -2951,9 +3009,11 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                     ProjectTimelineClipContentKind.text,
                   )
                 : () => unawaited(_addTitleInsideOpenSequence()),
-            onAddCaption: () => _showAddTimelineTextClip(
-              ProjectTimelineClipContentKind.caption,
-            ),
+            onAddCaption: _openSequence == null
+                ? () => _showAddTimelineTextClip(
+                    ProjectTimelineClipContentKind.caption,
+                  )
+                : () => unawaited(_addCaptionInsideOpenSequenceTrack()),
             onShowSequenceContents: widget.onReadSequenceTimeline == null
                 ? null
                 : _showSequenceContents,
@@ -3193,9 +3253,11 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                     ProjectTimelineClipContentKind.text,
                   )
                 : () => unawaited(_addTitleInsideOpenSequence()),
-            onAddCaption: () => _showAddTimelineTextClip(
-              ProjectTimelineClipContentKind.caption,
-            ),
+            onAddCaption: _openSequence == null
+                ? () => _showAddTimelineTextClip(
+                    ProjectTimelineClipContentKind.caption,
+                  )
+                : () => unawaited(_addCaptionInsideOpenSequenceTrack()),
             onShowSequenceContents: widget.onReadSequenceTimeline == null
                 ? null
                 : _showSequenceContents,

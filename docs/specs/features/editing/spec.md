@@ -512,6 +512,26 @@ shutter — MUST be settable wherever the sequence can be opened.
   divided by a hundred called a 180 degree shutter "50", which is the kind of wrong that reads
   as a broken field rather than as a unit mistake.
 
+**R16x.** Which items the timeline lane's add menu draws MUST be decided by ONE rule, and an item
+MUST be drawn exactly when the screen handed that lane a handler that can honour it.
+
+* The same mistake has now been made three times in three shapes: a control ABSENT at a level
+  that could honour it (a marker inside a sequence, excused by a type that does not exist in
+  this tree), a control that reached the ROOT while the panel drew a shot (the marker menu, and
+  every clip edit before the scope existed), and a control present but inert with no session.
+  All three are one sentence, and a sentence that lives in a widget is a sentence that gets one
+  branch at a time — which is why the rule is a function with its own lanes.
+* The rule MUST be about HANDLERS, not about kinds. "May a sequence hold a caption?" is the
+  engine's question — `(Caption, Caption)` is one of the four legal pairs — and a menu that
+  re-derived it would be a second copy of that answer, which is how the caption control came to
+  be hidden at a level the engine has always allowed.
+* Two items genuinely cannot be scoped and MUST stay root only, each for its own reason: a
+  compound clip inside a shot would nest one level past `MAX_COMPOUND_DEPTH`, and a subtitle FILE
+  belongs to the project while neither of its verbs takes a track.
+* The dividers MUST follow the items: a menu whose last divider leads to nothing is a menu that
+  says something else was once there. A lane draws no plus button at all when nothing is offered,
+  because a button that opens an empty menu is worse than no button.
+
 **R16v.** A sequence's NAME MUST be changeable after it is created, by the same rule that
 governs a name at creation.
 
@@ -583,6 +603,7 @@ governs a name at creation.
 | R16t | `apps/or_app/test/timeline_sequence_view_test.dart` (nine lanes) — the target rule from the one fact, two spellings of one scope comparing equal, and the reshaped sequence keeping each clip attached to its track; the panel's own 10 lanes in `sequence_contents_panel_test.dart` cover the hidden controls | widget |
 | R16u | `the_marker_control_follows_what_the_level_can_do`; `a_sequence_carries_its_own_markers_and_no_buses`; `a_marker_added_from_a_drill_in_lands_in_the_sequence` |
 | R16u (caption door) | `a_caption_inserted_inside_a_sequence_lands_on_its_caption_track`; `a caption track offers a caption and not only a title`; `a sequence with no caption track offers no caption button` |
+| R16x | `apps/or_app/test/timeline_menu_rule_test.dart` (four lanes: a sequence offers title, caption, marker and every track kind; the two that cannot be scoped are root only; no handler means no item at either level; the dividers follow the items) | widget |
 | R16w | `crates/or_app_bridge/src/api/timeline.rs::sequence_verb_tests::a_sequence_output_stage_can_be_stated_from_the_window` (all three land; one value at a time is the same door; asking for none is not an edit; a half-stated canvas is `INVALID_ARGUMENTS`; **proven red** by skipping the shutter write → `left: 0, right: 5000`); `apps/or_app/test/sequence_output_dialog_test.dart` (four lanes: the fields open on what the sequence is, a shutter asked for in degrees is answered in basis points, half a canvas cannot be submitted, a rate that is not `NUM/DEN` is refused in the field) | unit + widget |
 | R16v | `crates/or_core/src/application/tests/sequences.rs::a_sequence_can_be_renamed_after_it_is_created` (trimmed, the id unmoved, the timeline untouched, one undo step restoring the old name); `a_rename_a_creation_would_refuse_is_refused_the_same_way` (blank and oversized answer the name code, an unheld id answers the not-found code, and nothing lands); `crates/or_app_bridge/src/api/timeline.rs::sequence_verb_tests::a_sequence_the_window_makes_can_be_renamed`; `crates/or_cli/tests/semantic_cli.rs::timeline_a_sequence_can_be_renamed_after_it_is_created`; `apps/or_app/test/sequence_rename_test.dart` (three widget lanes: the field opens with the current name selected, a blank rename cannot be confirmed, a new sequence still opens empty and says Create) | unit + integration + widget |
 | R16t (spatial) | `crates/or_app_bridge/src/api/timeline.rs::sequence_edit_verb_tests::the_spatial_clip_edits_act_inside_the_shot` (slide moves the MIDDLE of three end-to-end clips, so the engine's neighbour requirement is satisfied rather than sidestepped; a set move gets its own track because a move on a packed track is refused for overlap; **proven red** by pointing the set move at an empty sequence id: `the set moved: "timeline ID must be a UUID"`) | unit |
