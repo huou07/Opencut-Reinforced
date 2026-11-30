@@ -301,6 +301,12 @@ pub enum JobKind {
     ProxyGenerate,
     Transcription,
     Export,
+    /// One render of a linked composition, started from its row.
+    ///
+    /// Its own kind rather than another `Export` because the two are queued separately: a
+    /// composition render is a scene materialisation that can be cancelled between frames, and a
+    /// person watching a row's progress bar must not see it wait behind an unrelated encode.
+    CompositionRender,
 }
 
 /// Lifecycle state shared by future bounded background jobs.

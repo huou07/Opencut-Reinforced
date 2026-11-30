@@ -189,6 +189,22 @@ fn compositions_refresh(
     id: &str,
     media: Option<&std::collections::HashSet<String>>,
 ) -> Result<ProjectCompositionRefreshView, ProjectBridgeError> {
+    compositions_refresh_told(project_path, id, media, None)
+}
+
+/// The same refresh, told about each frame and given a way to be stopped.
+///
+/// `sink` is `None` for every existing caller, so a refresh nobody is watching behaves exactly as
+/// before. A caller that IS watching — the job a row's own render button starts — passes the
+/// progress reporter and cancellation flag of its `JobContext`, so the row can draw a bar and the
+/// person can stop it. One implementation, because a second one would be a second set of rules
+/// about digests, dependency reads and ledger writes.
+fn compositions_refresh_told(
+    project_path: &std::path::Path,
+    id: &str,
+    media: Option<&std::collections::HashSet<String>>,
+    sink: Option<crate::api::motion::MaterializationSink<'_>>,
+) -> Result<ProjectCompositionRefreshView, ProjectBridgeError> {
     let root = project_path
         .parent()
         .unwrap_or_else(|| std::path::Path::new("."));
@@ -227,20 +243,36 @@ fn compositions_refresh(
     let source = link.resolved_source(root);
     let output = link.resolved_output(root);
     let render = link.render();
-    let view = match link.source_kind() {
-        CompositionSourceKind::Code => crate::api::motion::materialize_motion_scene_from_code(
-            source.display().to_string(),
-            output.display().to_string(),
-            render.frame_rate_numerator,
-            render.frame_rate_denominator,
-            render.width,
-            render.height,
-            source
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-        ),
-        CompositionSourceKind::Scene => crate::api::motion::materialize_motion_scene(
+    let title = source
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let view = match (link.source_kind(), sink) {
+        (CompositionSourceKind::Code, Some(told)) => {
+            crate::api::motion::materialize_motion_scene_from_code_told(
+                &source.display().to_string(),
+                &output,
+                render.frame_rate_numerator,
+                render.frame_rate_denominator,
+                render.width,
+                render.height,
+                &title,
+                told.progress,
+                told.cancelled,
+            )
+        }
+        (CompositionSourceKind::Code, None) => {
+            crate::api::motion::materialize_motion_scene_from_code(
+                source.display().to_string(),
+                output.display().to_string(),
+                render.frame_rate_numerator,
+                render.frame_rate_denominator,
+                render.width,
+                render.height,
+                title,
+            )
+        }
+        (CompositionSourceKind::Scene, _) => crate::api::motion::materialize_motion_scene(
             source.display().to_string(),
             output.display().to_string(),
             render.frame_rate_numerator,

@@ -249,9 +249,9 @@ fn materialize_parsed_scene(
 /// before the first frame (`or_render::motion_frame_count`). Asking "should I stop" BETWEEN frames
 /// rather than inside one is what makes a cancelled render leave a whole frame's worth of work
 /// finished instead of half a buffer.
-struct MaterializationSink<'a> {
-    progress: &'a mut dyn FnMut(u64, u64),
-    cancelled: Option<&'a std::sync::atomic::AtomicBool>,
+pub(crate) struct MaterializationSink<'a> {
+    pub(crate) progress: &'a mut dyn FnMut(u64, u64),
+    pub(crate) cancelled: Option<&'a std::sync::atomic::AtomicBool>,
 }
 
 /// The shared materialiser, told about each frame as it is written.
