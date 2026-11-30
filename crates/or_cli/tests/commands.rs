@@ -359,6 +359,73 @@ fn every_dispatchable_verb_is_documented() {
     }
 }
 
+/// Every lane in this file still carries its `#[test]`.
+///
+/// A text edit that inserts a function by anchoring on `}\n\nfn <name>(` consumes the attribute
+/// of the lane BELOW it, and the result compiles: the body stays, the attribute is gone, and
+/// `cargo test` reports every remaining lane green while one has silently stopped being run. It
+/// has happened eight times in one session, and only `cargo clippy --all-targets` catches it —
+/// which runs in the acceptance gate and not in `cargo test`.
+///
+/// This lane reads its own source, which is unusual and deliberate: the failure is a property of
+/// the FILE, not of any behaviour, and no amount of running the suite reveals a lane that is no
+/// longer in it. A helper is told from a lane by its body — a lane asserts something, a helper
+/// builds something — so an unattributed function containing an assertion fails.
+#[test]
+fn every_lane_in_this_file_still_carries_its_test_attribute() {
+    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/commands.rs"))
+        .expect("this file is readable");
+    let lines: Vec<&str> = source.lines().collect();
+    let mut orphaned = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let Some(rest) = line.strip_prefix("fn ") else {
+            continue;
+        };
+        let name = rest.split('(').next().unwrap_or_default();
+        // A lane returns nothing; a helper returns the thing it builds. That, plus an assertion
+        // in the body, is what separates the two without a list of names to maintain.
+        // The signature runs UP TO AND INCLUDING the line that opens the body. Leaving that line
+        // out was a real defect in the first version: a one-line signature contains `{`, so
+        // `take_while` returned nothing and every lane looked like a helper.
+        let mut signature = String::new();
+        for sig_line in &lines[index..] {
+            signature.push_str(sig_line);
+            if sig_line.contains('{') {
+                break;
+            }
+        }
+        if !signature.contains("()") {
+            continue;
+        }
+        let mut above = index;
+        while above > 0 {
+            let previous = lines[above - 1].trim_start();
+            if previous.starts_with("//") || previous.is_empty() {
+                above -= 1;
+                continue;
+            }
+            break;
+        }
+        if above > 0 && lines[above - 1].contains("#[test]") {
+            continue;
+        }
+        // The body runs to the first `}` at column 0.
+        let body: String = lines[index + 1..]
+            .iter()
+            .take_while(|body_line| !body_line.starts_with('}'))
+            .copied()
+            .collect::<Vec<&str>>()
+            .join("\n");
+        if body.contains("assert") {
+            orphaned.push(name.to_owned());
+        }
+    }
+    assert!(
+        orphaned.is_empty(),
+        "these functions assert but have no #[test], so they are not run: {orphaned:?}"
+    );
+}
+
 /// The verbs a `or timeline --help` block documents, in the order it prints them.
 ///
 /// Read from the output rather than from the source: the point of the lane above
@@ -3378,6 +3445,7 @@ fn a_watcher_runs_a_sweep_and_reports_one_that_could_not_run() {
 /// The app is still demanded at the moment it is needed: the FIRST link that actually has a
 /// render to do. That half is asserted too, because a lazily-opened client that never opened
 /// would pass a lane about the no-op case and fail on the only case that renders.
+#[test]
 fn a_composition_sweep_needs_the_app_only_when_a_render_is_due() {
     let project = AuditScratch::new("composition-lazy-attach");
     let root = &project.0;

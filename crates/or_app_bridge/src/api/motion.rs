@@ -157,6 +157,63 @@ pub fn materialize_motion_scene_from_code(
     )
 }
 
+/// The code path, told about each frame and given a way to be stopped.
+///
+/// The job a composition row starts goes through this one, so a render from a row is the SAME
+/// render a person gets by hand — same tokeniser, same canvas, same encoder — with two facts
+/// leaving it as it runs. Splitting it would be a second implementation of a materialisation, and
+/// the two would disagree the first time either grew a rule.
+#[allow(clippy::too_many_arguments)]
+pub fn materialize_motion_scene_from_code_told(
+    source_path: &str,
+    output_path: &Path,
+    frame_rate_numerator: u32,
+    frame_rate_denominator: u32,
+    width: u32,
+    height: u32,
+    title: &str,
+    progress: &mut dyn FnMut(u64, u64),
+    cancelled: Option<&std::sync::atomic::AtomicBool>,
+) -> MotionMaterializationView {
+    let source = match std::fs::read(source_path) {
+        Ok(source) => source,
+        Err(error) => {
+            return failure(
+                "MOTION_SOURCE_UNREADABLE",
+                format!("The code source could not be read: {error}"),
+                output_path,
+            );
+        }
+    };
+    let options = or_motion::CodeSceneOptions {
+        title: if title.trim().is_empty() {
+            "Illustration".to_owned()
+        } else {
+            title.to_owned()
+        },
+        canvas: or_motion::MotionCanvas { width, height },
+        ..or_motion::CodeSceneOptions::default()
+    };
+    let language = or_motion::CodeLanguage::from_path(source_path);
+    let scene = match or_motion::scene_from_source(&source, language, &options) {
+        Ok(scene) => scene,
+        Err(error) => return failure(error.code(), error.code().to_owned(), output_path),
+    };
+    materialize_parsed_scene_told(
+        &scene,
+        output_path,
+        frame_rate_numerator,
+        frame_rate_denominator,
+        width,
+        height,
+        &BTreeMap::new(),
+        Some(MaterializationSink {
+            progress,
+            cancelled,
+        }),
+    )
+}
+
 fn output_directory_of(scene_path: &str) -> PathBuf {
     Path::new(scene_path)
         .parent()
@@ -173,6 +230,45 @@ fn materialize_parsed_scene(
     width: u32,
     height: u32,
     images: &BTreeMap<String, MotionImage>,
+) -> MotionMaterializationView {
+    materialize_parsed_scene_told(
+        scene,
+        output,
+        frame_rate_numerator,
+        frame_rate_denominator,
+        width,
+        height,
+        images,
+        None,
+    )
+}
+
+/// One frame of a materialisation, as somebody outside the encoder needs to hear it.
+///
+/// Two facts and no more. A progress report needs `index` and the total, which the caller knows
+/// before the first frame (`or_render::motion_frame_count`). Asking "should I stop" BETWEEN frames
+/// rather than inside one is what makes a cancelled render leave a whole frame's worth of work
+/// finished instead of half a buffer.
+struct MaterializationSink<'a> {
+    progress: &'a mut dyn FnMut(u64, u64),
+    cancelled: Option<&'a std::sync::atomic::AtomicBool>,
+}
+
+/// The shared materialiser, told about each frame as it is written.
+///
+/// `sink` is `None` for every existing caller: a render nobody is watching has nothing to report
+/// to, and threading an `Option` keeps the old behaviour byte for byte because the writer, the
+/// rasteriser and the order are untouched.
+#[allow(clippy::too_many_arguments)]
+fn materialize_parsed_scene_told(
+    scene: &or_motion::MotionScene,
+    output: &Path,
+    frame_rate_numerator: u32,
+    frame_rate_denominator: u32,
+    width: u32,
+    height: u32,
+    images: &BTreeMap<String, MotionImage>,
+    mut sink: Option<MaterializationSink<'_>>,
 ) -> MotionMaterializationView {
     if frame_rate_numerator == 0 || frame_rate_denominator == 0 {
         return failure(
@@ -272,17 +368,28 @@ fn materialize_parsed_scene(
     // type describes rasterisation only, so an encoder failure is carried out in a
     // local and reported as itself rather than being disguised as a canvas problem.
     let mut encoder_failure: Option<String> = None;
-    let encoded = or_render::for_each_motion_frame_with_images(
+    let cancelled = sink.as_ref().and_then(|told| told.cancelled);
+    let total = frame_count;
+    let encoded = or_render::for_each_motion_frame_cancellable(
         scene,
         frame_rate_numerator,
         frame_rate_denominator,
         images,
+        cancelled,
         |index, frame| {
             if encoder_failure.is_some() {
                 return Err(or_render::MotionRasterError::InvalidCanvas);
             }
             match writer.write_video_frame(frame.pixels(), frame.width(), frame.height(), index) {
-                Ok(()) => Ok(()),
+                Ok(()) => {
+                    // AFTER the frame is in the encoder, not before: progress that runs ahead of
+                    // the work is progress a person cannot trust, and the whole point of a bar is
+                    // that it can be believed.
+                    if let Some(told) = sink.as_mut() {
+                        (told.progress)(index + 1, total);
+                    }
+                    Ok(())
+                }
                 Err(error) => {
                     encoder_failure = Some(error.to_string());
                     Err(or_render::MotionRasterError::InvalidCanvas)

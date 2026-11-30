@@ -873,6 +873,12 @@ pub enum MotionSequenceError {
     InvalidFrameRate,
     /// A frame failed to evaluate or rasterise.
     Frame(MotionRasterError),
+    /// Somebody asked the sweep to stop before it reached the end.
+    ///
+    /// Its own variant rather than a raster error, because "I was told to stop" and "the canvas
+    /// could not be drawn" lead a surface to different sentences — and a cancellation reported as
+    /// a defect sends a person looking for a bug that is not there.
+    Cancelled,
 }
 
 impl MotionSequenceError {
@@ -880,6 +886,7 @@ impl MotionSequenceError {
         match self {
             Self::InvalidFrameRate => "MOTION_INVALID_FRAME_RATE",
             Self::Frame(error) => error.code(),
+            Self::Cancelled => "MOTION_CANCELLED",
         }
     }
 }
@@ -928,6 +935,39 @@ pub fn for_each_motion_frame_with_images<F>(
     frame_rate_numerator: u32,
     frame_rate_denominator: u32,
     images: &BTreeMap<String, MotionImage>,
+    visitor: F,
+) -> Result<u64, MotionSequenceError>
+where
+    F: FnMut(u64, &RasterizedMotionFrame) -> Result<(), MotionRasterError>,
+{
+    for_each_motion_frame_cancellable(
+        scene,
+        frame_rate_numerator,
+        frame_rate_denominator,
+        images,
+        None,
+        visitor,
+    )
+}
+
+/// The same sweep, with a flag an outside caller can raise to stop it.
+///
+/// The sequence already had a cancel flag: `visit_in_order` raises it when the visitor fails or a
+/// worker stops delivering, so the rasterisers never outlive the encode. What it did NOT have was
+/// a way for a PERSON to raise it — a job that wanted to stop could only stop by failing. This
+/// takes the flag the job manager already hands out (`JobContext::shared_cancellation_flag`) and
+/// checks it before each frame, so a cancelled render stops between frames rather than mid-frame:
+/// the frame being drawn is finished into the visitor, which then refuses the next one.
+///
+/// A cancelled sweep answers [`MotionSequenceError::Cancelled`] rather than a raster error, because
+/// "somebody asked me to stop" and "the canvas could not be drawn" are different answers and a
+/// surface that could not tell them apart would report a cancellation as a defect.
+pub fn for_each_motion_frame_cancellable<F>(
+    scene: &MotionScene,
+    frame_rate_numerator: u32,
+    frame_rate_denominator: u32,
+    images: &BTreeMap<String, MotionImage>,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
     mut visitor: F,
 ) -> Result<u64, MotionSequenceError>
 where
@@ -938,6 +978,46 @@ where
         return Ok(0);
     }
     let workers = raster_worker_count(frames, scene.canvas.width, scene.canvas.height);
+    // The frame counter is the one place both sweeps pass through, so the check lives in the
+    // wrapped visitor rather than in each of them: a cancel between frames, never mid-frame.
+    let mut visitor = |index: u64, frame: &RasterizedMotionFrame| {
+        if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
+            return Err(MotionRasterError::InvalidCanvas);
+        }
+        visitor(index, frame)
+    };
+    let result = run_motion_sweep(
+        scene,
+        frame_rate_numerator,
+        frame_rate_denominator,
+        images,
+        frames,
+        workers,
+        &mut visitor,
+    );
+    match result {
+        Err(MotionSequenceError::Frame(MotionRasterError::InvalidCanvas))
+            if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) =>
+        {
+            Err(MotionSequenceError::Cancelled)
+        }
+        other => other,
+    }
+}
+
+/// Runs the sweep with the visitor already wrapped by the caller.
+fn run_motion_sweep<F>(
+    scene: &MotionScene,
+    frame_rate_numerator: u32,
+    frame_rate_denominator: u32,
+    images: &BTreeMap<String, MotionImage>,
+    frames: u64,
+    workers: usize,
+    visitor: &mut F,
+) -> Result<u64, MotionSequenceError>
+where
+    F: FnMut(u64, &RasterizedMotionFrame) -> Result<(), MotionRasterError>,
+{
     if workers <= 1 {
         return sweep_on_one_thread(
             scene,
@@ -987,11 +1067,25 @@ where
             });
         }
         drop(sender);
-        visit_in_order(receiver, frames, &cancelled, &mut visitor)
+        visit_in_order(receiver, frames, &cancelled, visitor)
     })
 }
 
 /// The number of frames `[0, duration)` produces at an exact rate.
+/// How many frames a scene draws at one rate.
+///
+/// Public because a CALLER that reports progress needs the total before the first frame
+/// exists: `for_each_motion_frame_with_images` knows it internally, and a surface that had to
+/// derive it again would be a second copy of the rounding rule — the one that decides whether a
+/// partial final frame is drawn.
+pub fn motion_frame_count(
+    scene: &MotionScene,
+    frame_rate_numerator: u32,
+    frame_rate_denominator: u32,
+) -> Result<u64, MotionSequenceError> {
+    sequence_frame_count(scene, frame_rate_numerator, frame_rate_denominator)
+}
+
 fn sequence_frame_count(
     scene: &MotionScene,
     frame_rate_numerator: u32,
@@ -1316,7 +1410,7 @@ mod tests {
 
     /// A small scene with one node per kind the rasteriser draws, all inside a
     /// 64x64 canvas so a test can name exact pixels.
-    fn scene() -> MotionScene {
+    pub(super) fn scene() -> MotionScene {
         let scene = serde_json::json!({
             "format": "opencut-reinforced-motion-scene",
             "schema_version": 1,
@@ -2175,5 +2269,71 @@ mod ink_extent_tests {
         let extent = ink.get("hidden").copied().unwrap_or_default();
         assert_eq!(extent.pixels, 0);
         assert_eq!(extent.bounds(), None);
+    }
+}
+
+/// A cancellation stops the sweep between frames and says so.
+#[cfg(test)]
+mod cancellation_tests {
+    use super::{
+        MotionScene, MotionSequenceError, for_each_motion_frame_cancellable, motion_frame_count,
+    };
+    use std::sync::atomic::AtomicBool;
+
+    fn scene() -> MotionScene {
+        super::tests::scene()
+    }
+
+    /// A cancelled sweep stops early and answers `Cancelled` rather than a raster error.
+    ///
+    /// The distinction is the whole point: a surface that could not tell "somebody asked me to
+    /// stop" from "the canvas could not be drawn" would report a cancellation as a defect.
+    #[test]
+    fn a_cancelled_sweep_stops_early_and_says_it_was_cancelled() {
+        let scene = scene();
+        let flag = AtomicBool::new(true);
+        let mut visited = 0_u64;
+        let error = for_each_motion_frame_cancellable(
+            &scene,
+            30,
+            1,
+            &std::collections::BTreeMap::new(),
+            Some(&flag),
+            |_, _| {
+                visited += 1;
+                Ok(())
+            },
+        )
+        .expect_err("a sweep asked to stop before its first frame must not report success");
+        assert_eq!(error, MotionSequenceError::Cancelled);
+        assert_eq!(visited, 0, "no frame should have been handed over");
+    }
+
+    /// With the flag down the same call draws every frame, so the branch above is not simply
+    /// "the cancellable entry never draws".
+    #[test]
+    fn a_sweep_with_the_flag_down_draws_every_frame() {
+        let scene = scene();
+        let flag = AtomicBool::new(false);
+        let mut visited = 0_u64;
+        let drawn = for_each_motion_frame_cancellable(
+            &scene,
+            30,
+            1,
+            &std::collections::BTreeMap::new(),
+            Some(&flag),
+            |_, _| {
+                visited += 1;
+                Ok(())
+            },
+        )
+        .expect("an uncancelled sweep draws");
+        assert!(drawn > 1, "the fixture must produce more than one frame");
+        assert_eq!(drawn, visited);
+        let total = motion_frame_count(&scene, 30, 1).expect("the count");
+        assert_eq!(
+            total, drawn,
+            "the published count must match what was drawn"
+        );
     }
 }
