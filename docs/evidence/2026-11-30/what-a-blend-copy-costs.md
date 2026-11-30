@@ -38,6 +38,35 @@ fusion is possible.
 The copy exists because a render pass cannot sample the attachment it writes to. That is the rule the
 row named; the price is 6.4 ms per blended layer at 1080p, and a run of them is linear.
 
+## The second measurement, which changed the conclusion
+
+The first version of this page said the COPY is the cost, and that ping-ponging two targets would
+remove it. Then I added a 64×64 scissored layer, expecting a nearly-free copy:
+
+| stack | median ms (three runs) |
+|---|---|
+| one video layer | 6.54 / 6.61 / 6.68 |
+| + blended, 64×64 scissor | **10.46 / 10.46 / 10.47** |
+| + blended, 320×180 scissor | **10.27 / 10.49 / 10.63** |
+| + blended, full frame | **13.36 / 13.41 / 13.51** |
+
+A 64×64 copy and a 320×180 copy cost the SAME, so the copy is not linear in area — but a full-frame
+copy costs 3 ms more than either. Read those two facts together and the structure is:
+
+- **one extra render pass per blended layer is ~3.9 ms at 1080p**, whatever the rect (that is the
+  gap between 6.6 and 10.4 and it does not move with the scissor);
+- **a full-frame copy is another ~3.0 ms**, on top, only when there is no scissor to limit it.
+
+So the scissored path — which is what a title, a lower third or a badge actually is — is already
+paying only the pass. Ping-ponging would replace the FULL-FRAME COPY with a FULL-FRAME PASS: a wash
+for a layer that covers the frame, and a **loss** for the scissored ones that are the common case,
+because they already avoid the copy and would gain a pass.
+
+**A single-run reading of 7.45 ms for the 320×180 case almost sent me the other way.** Three runs
+give 10.27–10.63 with no overlap against that number; one sample on this host is not a measurement.
+The lane's own `measure` helper already takes a median — what it cannot do is make me take three
+runs before believing an outlier.
+
 ## What would remove it, and why it is not free
 
 Ping-ponging between two targets removes the copy: read A, write B, swap. The obstacle is that the
@@ -46,9 +75,13 @@ outside it. Writing into B instead would leave B blank wherever the layer does n
 ping-pong needs the pass to cover the whole frame and the shader to emit the backdrop unchanged
 where the layer is absent.
 
-That is a shader change plus a full-screen geometry path, not a rearrange, and it is exactly the
-"fuse two layers into one pass" the row is about. It is also why the row is still PARTIAL: the
-measurement says what the work is worth, and nobody has done it yet.
+And the numbers above say that trade is a wash at best for a full-frame layer and a LOSS for a
+scissored one. **The copy is not what a blend costs; the extra pass is.** Removing the copy would
+remove at most 3 of the 3.9–6.8 ms, and only for the layers that do not already avoid it.
+
+That is the honest answer to the row: the remaining work is not "ping-pong the targets", it is
+"draw two blended layers in ONE pass", which needs both layers' bind groups available at once and a
+shader that composites them in order — a different design, and the one the row's own title names.
 
 ## What this did NOT do
 

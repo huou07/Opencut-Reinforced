@@ -168,6 +168,24 @@ fn composited_nv12_stage_cost() {
         planes.luma().len() + planes.chroma().len()
     });
 
+    // Does the blend copy scale with the layer's own rect? If it does, ping-ponging
+    // two targets would trade a rect-sized copy for a FULL-FRAME pass — a loss for the
+    // small overlays that are the common case.
+    measure("video_plus_tiny_scissored_blended_text", || {
+        let nv12 = Nv12VideoLayer::new(WIDTH, HEIGHT, &luma, &chroma).expect("a video layer");
+        let text = RgbaVideoLayer::new(WIDTH, HEIGHT, &rgba)
+            .expect("a text layer")
+            .with_blend(or_core::BlendMode::Multiply)
+            .with_scissor(0, 0, 64, 64);
+        let planes = renderer
+            .composite_layers_nv12(
+                size,
+                &[CompositorLayer::Nv12(nv12), CompositorLayer::Rgba(text)],
+            )
+            .expect("a tiny scissored blend");
+        planes.luma().len() + planes.chroma().len()
+    });
+
     // Two full-frame blended layers: does a run of them pay ONE copy or one per
     // layer? The answer decides whether ping-ponging two targets could ever save the
     // copy, because a run that covers the whole frame leaves no pixel to preserve.
