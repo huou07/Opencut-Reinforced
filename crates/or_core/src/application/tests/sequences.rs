@@ -351,6 +351,7 @@ fn an_edit_inside_a_sequence_is_one_undo_step() {
     )
     .unwrap();
 
+    let root_before = session.project().timeline().clone();
     execute(&mut session, "history.undo", json!({})).unwrap();
     let held = session
         .project()
@@ -361,6 +362,19 @@ fn an_edit_inside_a_sequence_is_one_undo_step() {
     assert!(
         held.tracks()[0].clips().is_empty(),
         "one undo takes back one inner edit rather than the whole sequence"
+    );
+    // The ROOT is the other half, and it is the half a handler that swapped the wrong way
+    // would break: the undo must restore the sequence's timeline without the root having
+    // gained or lost anything along the way.
+    assert_eq!(
+        session.project().timeline().tracks().len(),
+        root_before.tracks().len(),
+        "the root timeline neither gained nor lost a track to the sequence's history"
+    );
+    assert_eq!(
+        session.project().timeline().markers().len(),
+        root_before.markers().len(),
+        "and neither did its markers"
     );
 }
 
