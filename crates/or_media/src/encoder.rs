@@ -1039,8 +1039,20 @@ impl FfmpegExportWriter {
                 let (tile_columns, tile_rows) = vp9_tiles(width, height, quality);
                 options.set("tile-columns", tile_columns.to_string());
                 options.set("tile-rows", tile_rows.to_string());
+                // A named keyframe interval, so a boundary is a fact about this build rather
+                // than about whichever library version happened to open the encoder.
+                options.set(
+                    "g",
+                    keyframe_interval_frames(frame_rate_numerator, frame_rate_denominator)
+                        .to_string(),
+                );
             } else {
                 options.set("b", video_bitrate(width, height, quality).to_string());
+                options.set(
+                    "g",
+                    keyframe_interval_frames(frame_rate_numerator, frame_rate_denominator)
+                        .to_string(),
+                );
                 if video_codec.name() == "h264_nvenc" {
                     // NVENC's own speed ladder is its preset. Leaving it at the
                     // default spends the same time on a Speed export as on a
@@ -1697,6 +1709,65 @@ impl FfmpegExportWriter {
 /// `cpu-used` 8 with `deadline=realtime` is libvpx's cheapest mode and visibly
 /// softer; `cpu-used` 4 with `deadline=good` costs several times the encoding
 /// time and measurably better pictures at a similar size.
+/// How often an encoded delivery may start a new keyframe, in seconds.
+///
+/// No encoder option set this before, so libvpx and libx264 picked their own interval — and that
+/// is why every note about partial reuse said "a keyframe boundary this build did not choose". A
+/// boundary nobody can name is a boundary nobody can reuse across, so the build names one.
+///
+/// One second, and not for picture quality: it bounds how much of an interrupted or partly
+/// reusable export has to be re-encoded. A longer interval makes a cleaner file and a more
+/// expensive interruption; the value is a product decision recorded here rather than a default
+/// inherited from a library.
+const KEYFRAME_INTERVAL_SECONDS: f64 = 1.0;
+
+/// That interval in frames at a given rate, floored at one frame and capped at `MAX` so a
+/// pathological rate cannot ask for an unbounded interval.
+///
+/// A keyframe interval of ZERO means "no interval" to both encoders — they choose freely — so the
+/// floor is not defensive tidiness: it is the difference between a file this build can describe and
+/// one it cannot.
+fn keyframe_interval_frames(frame_rate_numerator: u32, frame_rate_denominator: u32) -> u32 {
+    const MAX: u32 = 600;
+    if frame_rate_numerator == 0 || frame_rate_denominator == 0 {
+        return 1;
+    }
+    let frames = (f64::from(frame_rate_numerator) * KEYFRAME_INTERVAL_SECONDS
+        / f64::from(frame_rate_denominator))
+    .round() as u32;
+    frames.clamp(1, MAX)
+}
+
+#[cfg(test)]
+mod keyframe_interval_tests {
+    use super::keyframe_interval_frames;
+
+    /// One second of frames at the usual rates, which is what "a boundary this build chose"
+    /// has to mean before any partial reuse can cite one.
+    #[test]
+    fn an_interval_is_one_second_of_frames() {
+        assert_eq!(keyframe_interval_frames(24, 1), 24);
+        assert_eq!(keyframe_interval_frames(30, 1), 30);
+        assert_eq!(keyframe_interval_frames(60, 1), 60);
+        // 29.97 is 30 000/1001: one second is 29.97 frames, which rounds to 30.
+        assert_eq!(keyframe_interval_frames(30_000, 1_001), 30);
+        // 23.976 is 24 000/1001: 23.98 rounds to 24.
+        assert_eq!(keyframe_interval_frames(24_000, 1_001), 24);
+    }
+
+    /// A zero interval means "the encoder chooses", so the floor is the rule that keeps the
+    /// claim honest rather than a defensive tidy-up.
+    #[test]
+    fn an_interval_is_never_zero_and_never_unbounded() {
+        assert_eq!(keyframe_interval_frames(0, 1), 1);
+        assert_eq!(keyframe_interval_frames(1, 0), 1);
+        // A frame rate so small that one second is under half a frame still names one frame.
+        assert_eq!(keyframe_interval_frames(1, 100), 1);
+        // And a pathological rate cannot ask for a module-sized interval.
+        assert_eq!(keyframe_interval_frames(100_000, 1), 600);
+    }
+}
+
 const fn vp9_settings(quality: ExportQuality) -> (&'static str, &'static str, &'static str) {
     match quality {
         ExportQuality::Quality => ("good", "4", "32"),
