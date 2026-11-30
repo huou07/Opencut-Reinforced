@@ -3007,6 +3007,14 @@ pub enum OperationErrorCode {
     TimelineLimitExceeded,
     TimelineMarkerIdAlreadyExists,
     TimelineMarkerNotFound,
+    /// A marker before the start of the timeline has nowhere to sit.
+    ///
+    /// Its own code because the shared "operation arguments are invalid" named neither of the
+    /// two marker inputs and did not say what would be accepted: found by running `timeline
+    /// add-marker --at -1/1`.
+    TimelineMarkerTimeInvalid,
+    /// A marker needs words, within `MAX_TIMELINE_MARKER_LABEL_BYTES`.
+    TimelineMarkerLabelInvalid,
     /// No voice clip on the selected track overlaps the music clip.
     TimelineNothingToDuck,
     /// A compound clip names a sequence the document does not hold.
@@ -3153,6 +3161,12 @@ impl fmt::Display for OperationError {
                 "timeline marker ID already exists in the project"
             }
             OperationErrorCode::TimelineMarkerNotFound => "timeline marker was not found",
+            OperationErrorCode::TimelineMarkerTimeInvalid => {
+                "a marker cannot sit before the start of the timeline"
+            }
+            OperationErrorCode::TimelineMarkerLabelInvalid => {
+                "a marker needs a label of 1 to 256 bytes"
+            }
         };
 
         formatter.write_str(message)?;

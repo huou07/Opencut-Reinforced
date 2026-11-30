@@ -4406,6 +4406,8 @@ fn operation_error_code(code: OperationErrorCode) -> &'static str {
         OperationErrorCode::TimelineLimitExceeded => "TIMELINE_LIMIT_EXCEEDED",
         OperationErrorCode::TimelineMarkerIdAlreadyExists => "TIMELINE_MARKER_ID_ALREADY_EXISTS",
         OperationErrorCode::TimelineMarkerNotFound => "TIMELINE_MARKER_NOT_FOUND",
+        OperationErrorCode::TimelineMarkerTimeInvalid => "TIMELINE_MARKER_TIME_INVALID",
+        OperationErrorCode::TimelineMarkerLabelInvalid => "TIMELINE_MARKER_LABEL_INVALID",
         OperationErrorCode::TimelineSequenceNotFound => "TIMELINE_SEQUENCE_NOT_FOUND",
         OperationErrorCode::TimelineSequenceTooDeep => "TIMELINE_SEQUENCE_TOO_DEEP",
         OperationErrorCode::TimelineSequenceInUse => "TIMELINE_SEQUENCE_IN_USE",

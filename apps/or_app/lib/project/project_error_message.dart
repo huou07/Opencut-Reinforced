@@ -79,6 +79,9 @@ String projectErrorMessage(
   'TIMELINE_CLIP_ID_ALREADY_EXISTS' =>
     'A clip with that ID is already on the timeline. Try the edit again.',
   'TIMELINE_MARKER_NOT_FOUND' => 'That marker is no longer in this project. Refresh the project to see its markers.',
+  'TIMELINE_MARKER_TIME_INVALID' => 'A marker cannot sit before the start of the timeline. Move it to a time inside the project.',
+  'TIMELINE_MARKER_LABEL_INVALID' =>
+    'A marker needs a label of 1 to 256 bytes.',
   'TIMELINE_MARKER_ID_ALREADY_EXISTS' =>
     'A marker with that ID is already in this project. Try the edit again.',
   'TIMELINE_BUS_NOT_FOUND' => 'That group is no longer in this project. Refresh the project to see its groups.',

@@ -4531,17 +4531,27 @@ pub(super) fn marker_insertion_index(
     index
 }
 
+/// A marker before the start of the timeline has nowhere to sit.
+///
+/// Its own code because `INVALID_ARGUMENTS` / "operation arguments are invalid" told a person
+/// neither which of the two marker inputs was wrong nor what would be accepted, and a marker is
+/// the one timeline object with no second validator to narrow it down.
 pub(super) fn validate_marker_time(time: RationalTime) -> Result<(), OperationError> {
     if time.is_negative() {
-        Err(OperationError::new(OperationErrorCode::InvalidArguments))
+        Err(OperationError::new(
+            OperationErrorCode::TimelineMarkerTimeInvalid,
+        ))
     } else {
         Ok(())
     }
 }
 
+/// A marker needs words, and a bounded number of them.
 pub(super) fn validate_marker_label(label: &str) -> Result<(), OperationError> {
     if label.trim().is_empty() || label.len() > MAX_TIMELINE_MARKER_LABEL_BYTES {
-        Err(OperationError::new(OperationErrorCode::InvalidArguments))
+        Err(OperationError::new(
+            OperationErrorCode::TimelineMarkerLabelInvalid,
+        ))
     } else {
         Ok(())
     }

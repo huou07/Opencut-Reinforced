@@ -13,6 +13,8 @@ three of them answered `operation arguments are invalid`.
 | `timeline link --clip <one id>` | a group of one | **nothing at the time**, then `STORAGE_FAILURE` on the NEXT command | `TIMELINE_LINK_NEEDS_ANOTHER_CLIP` / "a link holds at least two clips, so one clip has nothing to be linked to" |
 | `timeline sequences create --name ''` | a blank name, a 201-byte name, a reused id, a full registry | one `INVALID_ARGUMENTS` for all four | four codes, four sentences |
 | `timeline plan` | no frame rate / no content | one "no frame rate or no content" | two sentences naming which, and what to do |
+| `timeline add-marker --at -1/1` | a marker before the start | `INVALID_ARGUMENTS` / "operation arguments are invalid" | `TIMELINE_MARKER_TIME_INVALID` / "a marker cannot sit before the start of the timeline" |
+| `timeline add-marker --label '  '` | a blank label, or one over 256 bytes | the same one code | `TIMELINE_MARKER_LABEL_INVALID` / "a marker needs a label of 1 to 256 bytes" |
 
 ## The one that mattered most
 
@@ -53,6 +55,17 @@ audio track refuses it one check earlier, as a bad settings block. Two lanes tha
 | a link of one is refused where it is asked for, and the project is untouched | `a_link_of_one_clip_is_refused_where_it_is_asked_for` (**proven red**) |
 | three ways to fail a name are three sentences | `a_sequence_refuses_a_name_it_cannot_show` (**proven red**) |
 | a project with nothing to plan says which nothing | `a_project_with_nothing_to_plan_says_which_nothing` (**proven red**) |
+
+## A lane can be too WIDE as well as too narrow
+
+`timeline_marker_commands_validate_bounds_duplicates_and_transactions` accepted
+`InvalidArguments` **or** `TimelineMarkerIdAlreadyExists` for all four malformed marker rows,
+which meant it could not tell a wrong time from a wrong label from a duplicate id. Giving each
+mistake its own code made that looseness visible; the lane now pairs every fixture with the ONE
+code it should answer, and the duplicate case is pinned as a duplicate rather than "one of two".
+
+The fourth row is the exception that proves the rule: an unknown FIELD is refused by serde before
+any marker validator runs, so it is `InvalidArguments` — the bad argument really is the argument.
 
 ## What this does NOT claim
 
