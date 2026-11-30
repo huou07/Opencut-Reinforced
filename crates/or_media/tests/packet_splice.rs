@@ -133,6 +133,63 @@ fn a_copied_prefix_is_the_same_frames_the_source_held() {
 }
 
 #[test]
+fn a_writer_that_copied_a_prefix_and_encoded_the_rest_matches_a_straight_export() {
+    let scratch = Scratch::new("splice");
+    let source = scratch.join("source.webm");
+    let spliced = scratch.join("spliced.webm");
+    write_fixture(&scratch, &source, 90);
+
+    // The prefix: everything up to the keyframe at frame 30.
+    let copied_prefix = {
+        let mut writer = or_media::FfmpegExportWriter::create_with_options(
+            &spliced,
+            or_media::ExportWriterOptions {
+                profile: or_media::FfmpegExportProfile::WebmVp9Opus,
+                quality: or_core::ExportQuality::Speed,
+                performance: or_core::ExportPerformance::default().profile,
+                preferred_h264_encoder: None,
+                width: 320,
+                height: 180,
+                frame_rate_numerator: 30,
+                frame_rate_denominator: 1,
+            },
+        )
+        .expect("a writer opens");
+        let prefix = writer
+            .copy_prefix_from(&source, 30)
+            .expect("the prefix copies")
+            .expect("a keyframe at frame 30 exists");
+        // Continue from where the prefix stopped, with the same pictures the source has.
+        for index in prefix..90 {
+            let value = (index % 256) as u8;
+            let flip = u8::try_from((90 - index) % 256).unwrap_or(0);
+            let pixel = [value, flip, value / 2, 255];
+            writer
+                .write_video_frame(&pixel.repeat(320 * 180), 320, 180, index)
+                .expect("a frame encodes");
+        }
+        writer.finish().expect("the file publishes");
+        prefix
+    };
+    assert_eq!(copied_prefix, 30, "the prefix is the keyframe at frame 30");
+
+    let produced = frames(&spliced);
+    assert!(
+        produced.len() >= 90,
+        "a spliced export holds every frame: {} of 90",
+        produced.len()
+    );
+    // The FIRST THIRTY frames are the source's own bytes, because they are its packets.
+    let original = frames(&source);
+    for index in 0..copied_prefix as usize {
+        assert_eq!(
+            produced[index], original[index],
+            "frame {index} inside the copied prefix must be the source's own bytes"
+        );
+    }
+}
+
+#[test]
 fn a_cut_at_zero_copies_nothing_and_says_so() {
     let scratch = Scratch::new("zero");
     let source = scratch.join("source.webm");

@@ -1611,6 +1611,98 @@ impl FfmpegExportWriter {
     }
 
     /// Flushes both codecs and atomically replaces the chosen destination.
+    /// Copies the packets of an earlier delivery into THIS file, up to a cut.
+    ///
+    /// The difference from [`copy_packets_until`] is the destination: that one opens a file
+    /// of its own, while this one writes into the output this writer already has open, so
+    /// the staging-and-publish step at the end cannot rename over the prefix. That is why
+    /// appending needed this method rather than a constructor.
+    ///
+    /// Must be called BEFORE the first frame is written: packet order in a stream is the
+    /// order the packets arrive, and a prefix appended after a frame would be a file whose
+    /// frames are out of order.
+    ///
+    /// Answers how many frames the prefix covers, and `None` when the earlier delivery
+    /// cannot be entered at or before the cut — a caller that gets `None` must encode from
+    /// the first frame rather than leave a hole.
+    pub fn copy_prefix_from(
+        &mut self,
+        source: &Path,
+        cut_frames: u64,
+    ) -> Result<Option<u64>, ExportEncodeError> {
+        let (input_index, input_time_base, rate) = {
+            let input = format::input(source).map_err(ExportEncodeError::from)?;
+            let stream = input
+                .streams()
+                .best(ffmpeg::media::Type::Video)
+                .ok_or_else(|| {
+                    ExportEncodeError("the earlier delivery holds no video stream".to_owned())
+                })?;
+            (stream.index(), stream.time_base(), stream.rate())
+        };
+        if rate.0 <= 0 || rate.1 <= 0 {
+            return Err(ExportEncodeError(
+                "the earlier delivery states no frame rate".to_owned(),
+            ));
+        }
+
+        // Where may the stream be entered? Read before writing, because a packet written
+        // and then regretted cannot be taken back out of a muxer.
+        let mut start: Option<u64> = None;
+        {
+            let mut scan = format::input(source).map_err(ExportEncodeError::from)?;
+            let mut origin: Option<i64> = None;
+            for entry in scan.packets() {
+                let (stream, packet) = entry.map_err(ExportEncodeError::from)?;
+                if stream.index() != input_index || !packet.is_key() {
+                    continue;
+                }
+                let timestamp = packet.pts().or_else(|| packet.dts()).unwrap_or(0);
+                let first = *origin.get_or_insert(timestamp);
+                let at = frames_between(first, timestamp, input_time_base, rate);
+                if at <= cut_frames {
+                    start = Some(at);
+                }
+            }
+        }
+        let Some(start) = start else {
+            return Ok(None);
+        };
+        if start == 0 {
+            // A prefix ending at the first keyframe covers no frames, and a file with no
+            // first frame is not a prefix.
+            return Ok(None);
+        }
+
+        let output_time_base = stream_time_base(self.output.as_ref(), self.video_stream)?;
+        let mut input = format::input(source).map_err(ExportEncodeError::from)?;
+        let mut written = 0_u64;
+        let mut origin: Option<i64> = None;
+        for entry in input.packets() {
+            let (stream, mut packet) = entry.map_err(ExportEncodeError::from)?;
+            if stream.index() != input_index {
+                continue;
+            }
+            let timestamp = packet.pts().or_else(|| packet.dts()).unwrap_or(0);
+            let first = *origin.get_or_insert(timestamp);
+            let at = frames_between(first, timestamp, input_time_base, rate);
+            if at >= start {
+                break;
+            }
+            packet.set_stream(self.video_stream);
+            packet.rescale_ts(input_time_base, output_time_base);
+            // The copied span starts at zero in the NEW file: a delivery that begins at a
+            // keyframe is one a player can start at frame zero.
+            packet.set_pts(packet.pts().map(|_| timestamp - first));
+            packet.set_dts(packet.dts().map(|_| timestamp - first));
+            packet
+                .write_interleaved(self.output.as_mut().expect("export output is open"))
+                .map_err(ExportEncodeError::from)?;
+            written = written.max(at + 1);
+        }
+        Ok(Some(written.min(start)))
+    }
+
     pub fn finish(mut self) -> Result<(), ExportEncodeError> {
         if self.profile == FfmpegExportProfile::WebmVp9Opus && !self.pending_audio.is_empty() {
             self.encode_opus_frame(self.pending_audio.len() / 2)?;
