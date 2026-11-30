@@ -18,10 +18,10 @@ pub use decoder::{
     VideoDecodeSessionMetrics, VideoFrame, probe_decoders,
 };
 pub use encoder::{
-    ExportCapability, ExportEncodeError, ExportWriterOptions, FfmpegExportProfile,
+    CopiedPrefix, ExportCapability, ExportEncodeError, ExportWriterOptions, FfmpegExportProfile,
     FfmpegExportWriter, FfmpegSoftwareExportWriter, MatroskaFfv1PcmS16leWriter,
-    SoftwareExportProfile, check_export_destination, describe_export_capability,
-    keyframe_interval_frames, probe_h264_encoders,
+    SoftwareExportProfile, check_export_destination, copy_packets_until,
+    describe_export_capability, keyframe_interval_frames, probe_h264_encoders,
 };
 pub use sequence_export::{
     PngSequenceExportWriter, SequenceContents, check_sequence_destination,

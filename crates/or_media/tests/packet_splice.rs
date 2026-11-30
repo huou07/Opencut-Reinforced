@@ -1,0 +1,172 @@
+//! Copying the compressed packets of an earlier delivery into a new file.
+//!
+//! This is the primitive frame-level reuse needs. The alternative — decode a frame and
+//! re-encode it — was built and refused on 2026-11-30, because it costs a SECOND lossy
+//! generation (worst delta 9 code values, cumulative). A copied packet is the same bytes.
+
+use std::path::{Path, PathBuf};
+
+/// A scratch folder the lane removes when it ends.
+struct Scratch {
+    path: PathBuf,
+}
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let unique = format!(
+            "or-packet-splice-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or_default()
+        );
+        let path = std::env::temp_dir().join(unique);
+        std::fs::create_dir_all(&path).expect("a scratch folder");
+        Self { path }
+    }
+
+    fn join(&self, name: &str) -> PathBuf {
+        self.path.join(name)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// Every frame an encoded file holds, decoded to RGBA.
+fn frames(path: &Path) -> Vec<Vec<u8>> {
+    let mut frames = Vec::new();
+    let mut child = std::process::Command::new(or_core::ffmpeg_executable())
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-f", "rawvideo", "-pix_fmt", "rgba", "-"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("ffmpeg starts");
+    use std::io::Read as _;
+    let mut bytes = Vec::new();
+    child
+        .stdout
+        .take()
+        .expect("stdout")
+        .read_to_end(&mut bytes)
+        .expect("ffmpeg writes frames");
+    child.wait().expect("ffmpeg exits");
+    // The fixture is 320x180 RGBA.
+    for frame in bytes.as_chunks::<{ 320 * 180 * 4 }>().0 {
+        frames.push(frame.to_vec());
+    }
+    frames
+}
+
+/// A real WebM this build's writer made, so the lane reads the format the product writes.
+fn write_fixture(scratch: &Scratch, destination: &Path, frames_wanted: u64) {
+    let mut writer = or_media::FfmpegExportWriter::create_with_options(
+        destination,
+        or_media::ExportWriterOptions {
+            profile: or_media::FfmpegExportProfile::WebmVp9Opus,
+            quality: or_core::ExportQuality::Speed,
+            performance: or_core::ExportPerformance::default().profile,
+            preferred_h264_encoder: None,
+            width: 320,
+            height: 180,
+            frame_rate_numerator: 30,
+            frame_rate_denominator: 1,
+        },
+    )
+    .expect("a writer opens");
+    for index in 0..frames_wanted {
+        // A picture that changes every frame, so a copied prefix is not a still.
+        let value = (index % 256) as u8;
+        let pixel = [value, 255 - value, value / 2, 255];
+        let frame = pixel.repeat(320 * 180);
+        writer
+            .write_video_frame(&frame, 320, 180, index)
+            .expect("a frame encodes");
+    }
+    writer.finish().expect("the file finishes");
+    let _ = scratch;
+}
+
+#[test]
+fn a_copied_prefix_is_the_same_frames_the_source_held() {
+    let scratch = Scratch::new("prefix");
+    let source = scratch.join("source.webm");
+    let copy = scratch.join("copy.webm");
+    // 90 frames at 30 fps, so the writer's one-second GOP puts keyframes at 0, 30 and 60.
+    // A 30-frame fixture has ONE keyframe (at zero), and a prefix ending at keyframe zero
+    // covers nothing — the lane must render past a keyframe it can splice AT.
+    write_fixture(&scratch, &source, 90);
+
+    let copied = or_media::copy_packets_until(&source, &copy, 31)
+        .expect("a finished WebM can be copied")
+        .expect("a keyframe at or before frame 31 exists");
+    assert!(
+        copied.frames > 0,
+        "a cut past the keyframe copies a real prefix"
+    );
+
+    let original = frames(&source);
+    let reproduced = frames(&copy);
+    assert!(
+        !reproduced.is_empty(),
+        "the copied file holds frames, not just a header"
+    );
+    assert_eq!(
+        reproduced.len() as u64,
+        copied.frames,
+        "the answer's frame count is what the file holds"
+    );
+    // The claim: every copied frame is the frame the source held, BYTE FOR BYTE. A
+    // decode-and-re-encode cannot make this claim, which is the whole point of copying.
+    for (index, frame) in reproduced.iter().enumerate() {
+        assert_eq!(
+            frame, &original[index],
+            "copied frame {index} must be the source's own bytes"
+        );
+    }
+}
+
+#[test]
+fn a_cut_at_zero_copies_nothing_and_says_so() {
+    let scratch = Scratch::new("zero");
+    let source = scratch.join("source.webm");
+    let copy = scratch.join("copy.webm");
+    write_fixture(&scratch, &source, 10);
+    let copied = or_media::copy_packets_until(&source, &copy, 0).expect("the call answers");
+    assert!(
+        copied.is_none(),
+        "a cut at the first frame has no prefix to copy, and inventing one would be a \
+         file with no first frame"
+    );
+}
+
+#[test]
+fn a_cut_that_lands_between_keyframes_rounds_down_to_one() {
+    let scratch = Scratch::new("round down");
+    let source = scratch.join("source.webm");
+    let shallow = scratch.join("shallow.webm");
+    let deep = scratch.join("deep.webm");
+    // 90 frames at 30 fps with the writer's one-second GOP: keyframes at 0, 30, 60.
+    write_fixture(&scratch, &source, 90);
+    let shallow = or_media::copy_packets_until(&source, &shallow, 35)
+        .expect("the call answers")
+        .expect("a prefix exists");
+    let deep = or_media::copy_packets_until(&source, &deep, 65)
+        .expect("the call answers")
+        .expect("a prefix exists");
+    assert_eq!(
+        shallow.frames, 30,
+        "a cut at 35 rounds DOWN to the keyframe at 30, because a packet stream can only \
+         be entered at one"
+    );
+    assert_eq!(
+        deep.frames, 60,
+        "a cut at 65 rounds down to the keyframe at 60"
+    );
+}

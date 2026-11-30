@@ -1961,6 +1961,174 @@ fn publish_outcome(
     }
 }
 
+/// Copies the compressed packets of a finished delivery into a new file, up to a cut.
+///
+/// This is the primitive frame-level reuse needs, and the reason it needs it: a
+/// decoded frame re-encoded is a SECOND lossy generation (measured at 2026-11-30: worst
+/// delta 9 code values, cumulative), while a copied packet is the same bytes. Pricing the
+/// alternative put the copy two orders of magnitude ahead as well — a full 96-frame remux
+/// through this FFmpeg takes 7 ms, against 6.995 ms to render and encode ONE frame.
+///
+/// The cut is expressed in FRAMES, and it is rounded DOWN to the nearest keyframe,
+/// because a packet stream can only be entered at one. That is why the encoder states a
+/// GOP at all (`keyframe_interval_frames`): without a chosen interval the boundary would
+/// be wherever the encoder felt like putting it, and an edit could cost a whole file.
+///
+/// Answers the number of frames the prefix covers and the stream parameters a caller needs
+/// to continue encoding after it, or `None` when the source cannot be entered at or before
+/// `cut_frames` — a caller that gets `None` must encode from the start rather than guess.
+pub fn copy_packets_until(
+    source: &Path,
+    destination: &Path,
+    cut_frames: u64,
+) -> Result<Option<CopiedPrefix>, ExportEncodeError> {
+    // Read the stream's shape ONCE, into values, so the packet passes below can hold the
+    // input mutably: a borrow of `input.streams()` lives as long as the input does.
+    let (input_index, input_time_base, parameters, rate) = {
+        let input = format::input(source).map_err(ExportEncodeError::from)?;
+        let stream = input
+            .streams()
+            .best(ffmpeg::media::Type::Video)
+            .ok_or_else(|| {
+                ExportEncodeError("the earlier delivery holds no video stream".to_owned())
+            })?;
+        // The codec ID and the rate are values; the parameters themselves cannot be
+        // lifted out of `ParametersRef` (it borrows the input), so the second pass
+        // re-reads them through `output_stream.set_parameters` on a fresh handle.
+        (
+            stream.index(),
+            stream.time_base(),
+            stream.parameters().id(),
+            stream.rate(),
+        )
+    };
+    if rate.0 <= 0 || rate.1 <= 0 {
+        return Err(ExportEncodeError(
+            "the earlier delivery states no frame rate".to_owned(),
+        ));
+    }
+    let frames_from = |timestamp: i64| -> u64 {
+        // `timestamp * rate / time_base` in frame units, clamped at zero: a stream may
+        // start at a negative or non-zero timestamp and the caller counts from the first
+        // frame it sees, not from zero on the media clock.
+        // seconds = timestamp · tb.0 / tb.1, frames = seconds · rate.0 / rate.1 — so the
+        // time base's NUMERATOR and the rate's NUMERATOR are multiplied and the two
+        // denominators are the divisor. The first version had tb.1 over tb.0, which for a
+        // millisecond time base multiplied by 1000 instead of dividing, and the probe that
+        // printed `time_base=1/1000 pts=1000` for frame 30 is what showed it.
+        let scaled = i128::from(timestamp) * i128::from(rate.0) * i128::from(input_time_base.0);
+        let divisor = i128::from(rate.1) * i128::from(input_time_base.1);
+        if divisor == 0 || input_time_base.0 == 0 {
+            return 0;
+        }
+        let frames = scaled / divisor;
+        u64::try_from(frames.max(0)).unwrap_or(0)
+    };
+
+    // Pass one: where may the stream be entered? Collected before writing, because a
+    // destination opened and then abandoned would leave a file the caller has to remove.
+    let mut keyframes: Vec<u64> = Vec::new();
+    let mut first_timestamp: Option<i64> = None;
+    let mut scan = format::input(source).map_err(ExportEncodeError::from)?;
+    for entry in scan.packets() {
+        let (stream, packet) = entry.map_err(ExportEncodeError::from)?;
+        if stream.index() != input_index {
+            continue;
+        }
+        let timestamp = packet.pts().or_else(|| packet.dts()).unwrap_or(0);
+        let origin = *first_timestamp.get_or_insert(timestamp);
+        if packet.is_key() {
+            keyframes.push(frames_from(timestamp - origin));
+        }
+    }
+    let Some(start) = keyframes
+        .iter()
+        .copied()
+        .filter(|at| *at <= cut_frames)
+        .max()
+    else {
+        return Ok(None);
+    };
+    if start == 0 {
+        // `start` is the keyframe the prefix ENDS at, so a prefix ending at keyframe zero
+        // covers no frames at all. The earlier version only returned here when the cut was
+        // also zero, so a 30-frame file — whose only keyframe is frame 0 — copied nothing
+        // and answered `Some(CopiedPrefix { frames: 0 })`, which is a file with no first
+        // frame. The lane that asserts `frames > 0` is what caught it.
+        return Ok(None);
+    }
+
+    // The stream is created from the CODEC and then given the source's parameters, which
+    // is the order the crate requires: `add_stream` takes something that can be an
+    // encoder, and a stream being copied has no encoder to offer.
+    let codec = ffmpeg::codec::decoder::find(parameters).ok_or_else(|| {
+        ExportEncodeError("the earlier delivery names a codec this build cannot read".to_owned())
+    })?;
+    let mut output = format::output(destination).map_err(ExportEncodeError::from)?;
+    // The stream is configured while the handle is held, then the handle is DROPPED
+    // before the header is written: `output` may only be borrowed once at a time, and a
+    // `StreamMut` borrows it for as long as it lives.
+    let output_index = {
+        let mut output_stream = output.add_stream(codec).map_err(ExportEncodeError::from)?;
+        {
+            let source_input = format::input(source).map_err(ExportEncodeError::from)?;
+            let source_stream = source_input
+                .streams()
+                .find(|candidate| candidate.index() == input_index)
+                .ok_or_else(|| {
+                    ExportEncodeError("the earlier delivery holds no video stream".to_owned())
+                })?;
+            output_stream.set_parameters(source_stream.parameters());
+        }
+        output_stream.set_time_base(input_time_base);
+        output_stream.index()
+    };
+    output.write_header().map_err(ExportEncodeError::from)?;
+    let output_time_base = stream_time_base(Some(&output), output_index)?;
+
+    // Pass two: copy every packet before `start`, re-based onto the output stream.
+    let mut input = format::input(source).map_err(ExportEncodeError::from)?;
+    let mut written = 0_u64;
+    let mut origin: Option<i64> = None;
+    for entry in input.packets() {
+        let (stream, mut packet) = entry.map_err(ExportEncodeError::from)?;
+        if stream.index() != input_index {
+            continue;
+        }
+        let timestamp = packet.pts().or_else(|| packet.dts()).unwrap_or(0);
+        let first = *origin.get_or_insert(timestamp);
+        if frames_from(timestamp - first) >= start {
+            break;
+        }
+        packet.set_stream(output_index);
+        packet.rescale_ts(input_time_base, output_time_base);
+        // The copied span starts at zero in the NEW file: a delivery that begins at a
+        // keyframe is a file a player can start at frame zero.
+        packet.set_pts(packet.pts().map(|_| timestamp - first));
+        packet.set_dts(packet.dts().map(|_| timestamp - first));
+        packet
+            .write_interleaved(&mut output)
+            .map_err(ExportEncodeError::from)?;
+        // A packet may cover more than one frame; counting frames through the same
+        // arithmetic keeps the answer in the caller's units rather than in packets.
+        written = written.max(frames_from(timestamp - first) + 1);
+    }
+    output.write_trailer().map_err(ExportEncodeError::from)?;
+    Ok(Some(CopiedPrefix {
+        frames: written.min(start),
+        codec_id: parameters,
+    }))
+}
+
+/// What a copied prefix leaves for its caller to continue from.
+pub struct CopiedPrefix {
+    /// How many frames the prefix covers, counted in frames rather than packets.
+    pub frames: u64,
+    /// The codec the copied packets were made by, so an encoder that continues can refuse
+    /// to append packets of a different one.
+    pub codec_id: ffmpeg::codec::Id,
+}
+
 fn stream_time_base(
     output: Option<&format::context::Output>,
     stream_index: usize,

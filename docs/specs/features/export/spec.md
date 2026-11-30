@@ -207,6 +207,21 @@ rendering.
   boundaries" would refuse to reuse a file that has them, which is a lost optimisation; a reader
   that treated it as "unknown" loses nothing.
 
+- **R25g** A previous encoded delivery MUST be reusable by COPYING its compressed
+  packets, never by decoding and re-encoding them.
+
+  The distinction is not an optimisation: a decoded frame re-encoded is a second lossy
+  generation (measured 2026-11-30 at worst delta 9 code values, and cumulative over
+  repeated reuse), while a copied packet is the same bytes. The price agrees — a full
+  96-frame remux through the shipped FFmpeg takes 7 ms, against 6.995 ms to render and
+  encode ONE frame — but the correctness argument is the one that decides it.
+
+  A copy MUST round DOWN to the keyframe at or before the requested cut, because a packet
+  stream can only be entered at a keyframe; it MUST answer "no prefix" rather than an empty
+  file when that keyframe is the first frame; and it MUST answer the frame count it actually
+  copied, in frames rather than packets. The stated keyframe interval (R25e) is what makes
+  the boundary exist at all.
+
 - **R25e** An encoded delivery MUST name its own keyframe interval, so a boundary in the
   file is a fact about this build rather than about whichever library version opened the
   encoder.
@@ -417,6 +432,7 @@ rendering.
 | R22 | `crates/or_core/src/media_helpers.rs::{the_provenance_names_where_the_helper_came_from, an_empty_override_is_not_an_override}`, `crates/or_cli/tests/commands.rs::export_formats_says_which_program_answered_and_warns_when_it_is_not_the_packaged_one`, `crates/or_cli/tests/semantic_cli.rs::export_formats_reports_what_the_ffmpeg_helper_actually_says`. **Proven red** by making `is_packaged()` answer `true` for every variant: `a PATH answer must never be reported as packaged` | unit, cli |
 | R26 | `crates/or_core/src/hardware.rs::estimate_tests` (five lanes, each carrying a MEASURED byte count from `17.orproj`: the frame-writing profiles are bounded above their own measurement and below twenty times it, a rate-controlled bound is exactly its target bitrate over the duration, a stem is its PCM rate over the duration and does not move with the canvas, a sequence is per frame not per second, an unknown duration bounds nothing), `apps/or_app/test/widget_test.dart::the export dialog estimates the size it is about to write` (a real dialog; the row says "At most about", the size parses back to bytes, and the three intents stay in their measured order — MP4 below FFV1 below PNG). **Proven red three ways**: the lossless per-frame factor dropped tenfold (`an FFV1 bound must not undersell the tree's own export: 1763280 against 8058353`), the PNG factor dropped tenfold (`a PNG bound must not undersell the tree's own export: 2488320 against 23860620`), and the dialog bounding the default profile instead of the chosen one (`Expected: a value greater than BigInt:<1180172290> Actual: BigInt:<714289971>`) | unit, widget |
 | R25b | `apps/or_app/test/widget_test.dart::the export dialog says a receipt is written beside the file` — a real dialog, the file sentence, then the sequence choice and its folder sentence. **Proven red** by renaming the key: `Found 0 widgets with key [<'export-receipt-note'>]: []` | widget |
+| R25g | `crates/or_media/tests/packet_splice.rs::{a_copied_prefix_is_the_same_frames_the_source_held (every copied frame is the source's own bytes), a_cut_at_zero_copies_nothing_and_says_so, a_cut_that_lands_between_keyframes_rounds_down_to_one (35 → 30, 65 → 60)}; **proven red** by copying one packet past the boundary → `the answer's frame count is what the file holds: left 32` | integration |
 | R25f | `crates/or_core/src/render_snapshot.rs::delivery_interval_tests` (two lanes: a delivery records the interval its encoder was given and round-trips it, and a record written before the field existed reads as `0` — "not recorded", which is a different thing from "no keyframes") plus a real export: `out.webm.delivery.json` carries `"keyframe_interval_frames": 30` for a 30 fps delivery whose file has keyframes at 0, 30 and 60 | unit, integration |
 | R25e | `crates/or_media/src/encoder.rs::keyframe_interval_tests` (two lanes: an interval is one second of frames at 24/30/60/29.97/23.976, and it is never zero and never unbounded) plus a real export verified with `ffprobe`: 90 frames at 30 fps carry keyframes at **0, 30 and 60** — one second apart, which is what "a boundary this build chose" has to mean before any partial reuse can cite one | unit, integration |
 | R25d | `crates/or_core/src/render_snapshot.rs::delivery_target_tests` (four lanes: a matching delivery is published as it stands, every difference names the part that moved, the pictures are named before the encoding, an encoder never recorded cannot be vouched for), `crates/or_core/src/render_snapshot.rs::delivery_record_tests` (four lanes: a file's digest changes when one byte does, a missing file cannot be digested, a record sits beside its delivery, a record round-trips and refuses a field it does not know), `crates/or_app_bridge/src/preview.rs::delivery_reuse_tests` (five lanes: a matching delivery is reused with no reason, an edited delivery is not reused, a file with no record is never reused, another encoder's delivery is not reused, a render with no snapshot refuses with a reason), `...::delivery_reuse_export_tests::a_second_export_of_an_unchanged_project_encodes_nothing` (a real encode, twice). **Proven red twice**: the encoder comparison deleted (`every_difference_names_the_part_that_moved` and `an_encoder_that_was_never_recorded_cannot_be_vouched_for` FAILED), the quality comparison deleted (same lane FAILED), and the byte digest trusted without comparing it (`a_delivery_whose_bytes_changed_under_its_record_is_not_reused` FAILED) | unit, integration |
