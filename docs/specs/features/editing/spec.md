@@ -512,6 +512,20 @@ shutter — MUST be settable wherever the sequence can be opened.
   divided by a hundred called a 180 degree shutter "50", which is the kind of wrong that reads
   as a broken field rather than as a unit mistake.
 
+**R16y.** A verb MUST NOT demand a precondition it has not yet needed.
+
+* `or composition refresh` required `--attach` before it read the ledger, so the commonest use of
+  the verb — asking a project whether any render needs redoing — refused for want of an attached
+  window on a project with nothing to refresh, while every sibling verb in the family accepts
+  `--project` alone.
+* The precondition is a REAL one: driving a render needs the app. The defect is its POSITION. A
+  precondition checked at the top of a function is demanded by every call, including the ones that
+  never reach the work it guards.
+* The rule is about the answer as well as the check: "nothing to do" MUST be answerable without
+  the app, and an app MUST be demanded at the first link that actually has a render to do.
+* This is invisible to any lane that already supplies what the defect demanded — which is why the
+  no-op path needs its own lane, and not only the render path.
+
 **R16x.** Which items the timeline lane's add menu draws MUST be decided by ONE rule, and an item
 MUST be drawn exactly when the screen handed that lane a handler that can honour it.
 
@@ -603,6 +617,7 @@ governs a name at creation.
 | R16t | `apps/or_app/test/timeline_sequence_view_test.dart` (nine lanes) — the target rule from the one fact, two spellings of one scope comparing equal, and the reshaped sequence keeping each clip attached to its track; the panel's own 10 lanes in `sequence_contents_panel_test.dart` cover the hidden controls | widget |
 | R16u | `the_marker_control_follows_what_the_level_can_do`; `a_sequence_carries_its_own_markers_and_no_buses`; `a_marker_added_from_a_drill_in_lands_in_the_sequence` |
 | R16u (caption door) | `a_caption_inserted_inside_a_sequence_lands_on_its_caption_track`; `a caption track offers a caption and not only a title`; `a sequence with no caption track offers no caption button` |
+| R16y | `crates/or_cli/tests/commands.rs::a_composition_sweep_needs_the_app_only_when_a_render_is_due` (a sweep of current renders answers without `--attach`; a sweep with a stale render refuses and names `--attach`; **proven red** by restoring the eager demand → `a sweep of current renders refused: … "code": "INVALID_ARGUMENTS"`) | integration |
 | R16x | `apps/or_app/test/timeline_menu_rule_test.dart` (four lanes: a sequence offers title, caption, marker and every track kind; the two that cannot be scoped are root only; no handler means no item at either level; the dividers follow the items) | widget |
 | R16w | `crates/or_app_bridge/src/api/timeline.rs::sequence_verb_tests::a_sequence_output_stage_can_be_stated_from_the_window` (all three land; one value at a time is the same door; asking for none is not an edit; a half-stated canvas is `INVALID_ARGUMENTS`; **proven red** by skipping the shutter write → `left: 0, right: 5000`); `apps/or_app/test/sequence_output_dialog_test.dart` (four lanes: the fields open on what the sequence is, a shutter asked for in degrees is answered in basis points, half a canvas cannot be submitted, a rate that is not `NUM/DEN` is refused in the field) | unit + widget |
 | R16v | `crates/or_core/src/application/tests/sequences.rs::a_sequence_can_be_renamed_after_it_is_created` (trimmed, the id unmoved, the timeline untouched, one undo step restoring the old name); `a_rename_a_creation_would_refuse_is_refused_the_same_way` (blank and oversized answer the name code, an unheld id answers the not-found code, and nothing lands); `crates/or_app_bridge/src/api/timeline.rs::sequence_verb_tests::a_sequence_the_window_makes_can_be_renamed`; `crates/or_cli/tests/semantic_cli.rs::timeline_a_sequence_can_be_renamed_after_it_is_created`; `apps/or_app/test/sequence_rename_test.dart` (three widget lanes: the field opens with the current name selected, a blank rename cannot be confirmed, a new sequence still opens empty and says Create) | unit + integration + widget |

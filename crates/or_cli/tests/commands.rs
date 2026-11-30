@@ -3139,6 +3139,117 @@ fn a_text_track_cannot_feed_an_audio_bus() {
 /// script both read it, and because the default (`--unwatch` never asked for) is what a
 /// mutation test gets wrong.
 #[test]
+/// The sweep answers "is anything stale?" without an attached app.
+///
+/// `refresh` demanded `--attach` BEFORE it read the ledger, so the commonest use of the verb —
+/// asking a project whether any of its renders needs one — refused for want of a descriptor on
+/// a project with nothing to refresh. Every sibling verb here accepts `--project` alone.
+///
+/// The app is still demanded at the moment it is needed: the FIRST link that actually has a
+/// render to do. That half is asserted too, because a lazily-opened client that never opened
+/// would pass a lane about the no-op case and fail on the only case that renders.
+fn a_composition_sweep_needs_the_app_only_when_a_render_is_due() {
+    let project = AuditScratch::new("composition-lazy-attach");
+    let root = &project.0;
+    std::fs::create_dir_all(root.join("motion")).expect("motion directory");
+    std::fs::create_dir_all(root.join("out")).expect("out directory");
+    let file = root.join("episode.orproj");
+    std::fs::create_dir_all(&root).expect("the scratch exists");
+    let created = spawn(&[
+        "project",
+        "create",
+        "--file",
+        file.to_str().unwrap(),
+        "--name",
+        "Lazy",
+        "--json",
+    ]);
+    assert!(created.status.success());
+    let source = root.join("motion/scene.js");
+    let output = root.join("out/scene.mp4");
+    std::fs::write(&source, b"draw(1);\n").expect("write the source");
+    std::fs::write(&output, b"rendered").expect("write the render");
+    let wav = root.join("render.wav");
+    write_audit_wav(&wav, 1);
+    let imported = json(&[
+        "media",
+        "add",
+        "--project",
+        file.to_str().unwrap(),
+        "--source",
+        wav.to_str().unwrap(),
+        "--json",
+    ]);
+    let media = imported["media"]["media_id"]
+        .as_str()
+        .or_else(|| imported["media"]["id"].as_str())
+        .expect("the import answers the item it created")
+        .to_owned();
+    let recorded = spawn(&[
+        "composition",
+        "record",
+        "--project",
+        file.to_str().unwrap(),
+        "--source",
+        source.to_str().unwrap(),
+        "--kind",
+        "code",
+        "--media",
+        media.as_str(),
+        "--output",
+        output.to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(
+        recorded.status.success(),
+        "the record refused: {}",
+        String::from_utf8_lossy(&recorded.stdout)
+    );
+
+    // Nothing has moved, so the sweep has nothing to render and must answer WITHOUT an app.
+    let current = spawn(&[
+        "composition",
+        "refresh",
+        "--project",
+        file.to_str().unwrap(),
+        "--all",
+        "--json",
+    ]);
+    assert!(
+        current.status.success(),
+        "a sweep of current renders refused: {}",
+        String::from_utf8_lossy(&current.stdout)
+    );
+    let answer: Value = serde_json::from_slice(&current.stdout).expect("valid JSON");
+    assert!(
+        answer["refreshed"]
+            .as_array()
+            .is_some_and(|rows| rows.is_empty()),
+        "a sweep of current renders rendered something: {answer}"
+    );
+
+    // Now move the source. A render IS due, and the app is what drives it — so the refusal is
+    // about the missing descriptor rather than about the project.
+    std::fs::write(&source, b"draw(2);\n").expect("edit the source");
+    let due = spawn(&[
+        "composition",
+        "refresh",
+        "--project",
+        file.to_str().unwrap(),
+        "--all",
+        "--json",
+    ]);
+    assert!(
+        !due.status.success(),
+        "a sweep with a stale render must say it needs the app"
+    );
+    let refusal = String::from_utf8_lossy(&due.stdout);
+    assert!(
+        refusal.contains("--attach"),
+        "the refusal must name what is missing: {refusal}"
+    );
+}
+
 fn a_watched_composition_says_so_and_only_it_is_swept() {
     let project = AuditScratch::new("composition-watch");
     let root = &project.0;

@@ -2857,7 +2857,12 @@ fn run_composition_refresh(args: &[OsString], json: bool) -> Result<String, CliE
     )?;
     let project = required_path(&options, "--project", json)?;
     let root = project_root(&project);
-    let attach = required_path(&options, "--attach", json)?;
+    // `--attach` is demanded only once there is something to render. Every other composition
+    // verb here accepts `--project` alone, so refusing the sweep for want of an attach
+    // descriptor before it has even read the ledger made `refresh --project PATH` answer
+    // "--attach requires a path" on a project with nothing to refresh — a refusal about the
+    // wrong thing. The attached app is what DRIVES a render, and a sweep with no candidates
+    // never reaches it.
     let ledger = load_composition_ledger(&project, json)?;
     if ledger.links.is_empty() {
         return Err(CliError::usage(
@@ -2958,13 +2963,15 @@ fn run_composition_refresh(args: &[OsString], json: bool) -> Result<String, CliE
             "No render has moved on, so there is nothing to refresh.".to_owned()
         });
     }
-    let client = attached_client(&attach, json)?;
-    let description = client
-        .describe()
-        .map_err(|error| CliError::ipc(error, json))?;
     let mut ledger = ledger;
     let mut refreshed: Vec<Value> = Vec::new();
     let mut skipped: Vec<Value> = Vec::new();
+    // The attached app is opened on the FIRST link that actually needs a render, not before
+    // the loop. A sweep where every render is current is the commonest use of this verb — it
+    // is what a person runs to find out whether anything needs one — and demanding an attached
+    // window to answer "nothing to do" made the verb unusable without one, while every
+    // sibling verb here accepts `--project` alone.
+    let mut client: Option<LocalIpcClient> = None;
     for id in ids {
         let status = ledger
             .status_of_in_project(&id, &root, media.as_ref())
@@ -2992,6 +2999,14 @@ fn run_composition_refresh(args: &[OsString], json: bool) -> Result<String, CliE
                 ),
             ));
         }
+        if client.is_none() {
+            let attach = required_path(&options, "--attach", json)?;
+            client = Some(attached_client(&attach, json)?);
+        }
+        let client = client.as_ref().expect("the client was just opened");
+        let description = client
+            .describe()
+            .map_err(|error| CliError::ipc(error, json))?;
         let link = ledger
             .link(&id)
             .ok_or_else(|| CliError::usage(json, format!("no composition link has the id {id}")))?
