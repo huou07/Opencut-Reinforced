@@ -162,6 +162,20 @@ broken install should say why instead of opening a window that dies.
   opens, and an output that is a flat render MUST NOT claim to be structured — the
   source file is what stays editable and it is recorded beside the output.
 
+- **R14c** A companion that renders inside ANOTHER application MUST run under that
+  application's own interpreter, MUST isolate itself from the person's own configuration, and
+  MUST NOT invent what the scene does not state.
+
+  Blender is the case. `blender --background --python render.py -- …` puts the script inside
+  Blender's interpreter, so `import bpy` needs nothing installed; `--factory-startup` keeps a
+  person's add-ons, preferences and startup file out of a render, without which the same scene
+  file produces different pictures on two machines; and the adapter applies only the four things a
+  job decides — PNG output, size, rate, frame range — leaving geometry, camera and material to the
+  author. An adapter that added a default cube or a camera would be rendering its own scene.
+
+  A scene is a `.blend` saved from the application or a `.py` script that builds one, because those
+  are the two ways a person has a scene.
+
 - **R14b** A companion whose renderer muxes its own video MUST promise a FILE, and MUST NOT
   claim an image sequence or a stitch.
 
@@ -218,6 +232,7 @@ broken install should say why instead of opening a window that dies.
 
 ## Test mapping
 | R14 | `crates/or_core/src/external_tools.rs::tests::the_html_adapter_is_a_sidecar_that_writes_frames_and_stitches_them` — the HTML adapter as the catalog states it: project-scoped, probed through `puppeteer`'s own manifest, `run` None because there is nothing to launch directly, a `node` job whose input extensions are `html`/`htm`, a script the project owns, a FOLDER output and a stitch, and an output set that names Video while `OutputKind::Video::is_structured()` stays false. **Proven red** by giving the entry a `run` (`node`): the lane fails on `there is nothing to launch directly, only a job to start` | unit |
+| R14c | `crates/or_core/src/external_tools.rs::tests::the_blender_adapter_renders_frames_headlessly_and_stitches_them` (the program is `blender`, the arguments carry `--background` and `--factory-startup`, the input accepts `blend|py`, the output is a stitched `Folder`; **proven red** by deleting the flag → `a person's own preferences, add-ons and startup file must not change a render`) plus a real render: `or tools start blender --input or-scene.py` → vp9 1280×720, 90 frames, 41 496 bytes, first and last frame differing | unit, integration |
 | R14b | `crates/or_core/src/external_tools.rs::tests::the_manim_adapter_drives_its_own_cli_to_one_file` (the program is `python3`, the input is `py`, the output is `JobOutput::File`, there is no stitch, and the descriptor claims `Video` only; **proven red** by switching the output to `Folder` → `Manim muxes the video itself, so the job promises a file rather than a folder`) plus a real render: `or tools start manim --input scene.py` → 854×480 h264, 45 frames, 31 001 bytes, frame 0 and frame 44 differing | unit, integration |
 | R14a | `crates/or_core/src/external_tools.rs::tests::the_rive_adapter_draws_with_the_official_runtime_it_builds` — the Rive entry as R14a states it: project-scoped, `package` NONE because the helper is a compiled program, a job whose program is `rive-render` with `riv` input and a FOLDER output and a stitch, a build recipe the product embeds that carries the pinned tag and the runtime's own feature macros, and `--version` able to report that tag. **Proven red** by giving the entry `package: Some("rive")`: `the Rive helper is a compiled program, so there is no package to install` | unit |
 | R14a (staging) | `crates/or_tools/src/lib.rs::tests::{a_build_recipe_is_shipped_with_the_files_it_compiles, a_script_that_needs_nothing_else_ships_no_sources, a_setup_command_is_one_program_with_arguments}` — a build recipe ships its translation unit and headers, `main.cpp` includes each header so staging them is not decoration, the other three companions ship no sources, and the catalog's setup command is one program whose environment honours a checkout the person already has. **Proven red twice**: dropping `egl_context.hpp` (`left: ["main.cpp", "png_writer.hpp"]`) and restoring the `;`-chained form (`must not chain two commands: the setup runs ONE`) | unit |

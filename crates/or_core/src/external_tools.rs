@@ -220,6 +220,15 @@ pub const HTML_RENDER_SCRIPT: &str = include_str!("../../../scripts/html-render/
 /// written in Manim's language and drawn by Manim's renderer.
 pub const MANIM_RENDER_SCRIPT: &str = include_str!("../../../scripts/manim-render/render.py");
 
+/// The Blender renderer, embedded for the same reason as the others.
+///
+/// Blender is an APPLICATION with its own scene language and its own Python, and this
+/// script exists because neither of those is a problem: `blender --background --python`
+/// renders a scene headlessly, and the one thing a companion job must be able to say —
+/// where the frames go — is a property the script sets on the scene. Nothing is
+/// re-implemented; the geometry, camera and animation are the author's.
+pub const BLENDER_RENDER_SCRIPT: &str = include_str!("../../../scripts/blender-render/render.py");
+
 /// The build script for the Rive companion.
 ///
 /// Not a runtime script: the Rive helper is a compiled binary, because the official
@@ -820,6 +829,103 @@ pub const TOOLS: &[ToolDescriptor] = &[
         platforms: ALL,
         remove_hint: "Delete the renderer folder; it is installed per project and OR stores nothing else.",
         update_hint: "Run npm update inside the renderer folder.",
+    },
+    ToolDescriptor {
+        id: "blender",
+        name: "Blender renderer",
+        category: ToolCategory::Animation,
+        summary: "Render a Blender scene — a .blend file or a .py script — headlessly and save it as a video or an image sequence.",
+        benefit: "A 3D shot built in Blender becomes a clip, and the scene stays the source: OR runs no Blender code and carries no Blender, and the file that produced the render is recorded beside it.",
+        license: "GPL-2.0-or-later (Blender)",
+        license_note: Some(
+            "Blender is GPL, and OR links none of it: the binary is the person's own install, launched as a separate process exactly as its own documentation launches it. Nothing GPL is distributed with OR.",
+        ),
+        homepage: "https://www.blender.org",
+        install_page: "https://www.blender.org/download/",
+        install_commands: &[
+            InstallCommand {
+                platform: Platform::MacOs,
+                command: "brew install --cask blender",
+                note: "Per machine. The cask puts `blender` on PATH, which is how OR finds it.",
+            },
+            InstallCommand {
+                platform: Platform::Windows,
+                command: "winget install --id BlenderFoundation.Blender",
+                note: "Per machine; add the install folder to PATH if `blender` is not found.",
+            },
+            InstallCommand {
+                platform: Platform::Linux,
+                command: "sudo apt-get install blender",
+                note: "Per machine; the distribution package is a full build with the Workbench and EEVEE engines.",
+            },
+        ],
+        size_hint: "about 300 MB for the application",
+        runtime: "Blender 4.x",
+        gui_program: None,
+        requires_capabilities: &[],
+        describe: None,
+        probe: CommandSpec::new("blender", &["--background", "--version"]),
+        run: None,
+        package: None,
+        job: Some(ToolJob {
+            // `--factory-startup` so a person's own preferences, add-ons and startup file
+            // cannot change what a render looks like; `--python` runs the author's scene.
+            program: "blender",
+            args: &[
+                "--background",
+                "--factory-startup",
+                "--python",
+                "{script}",
+                "--",
+                "{input}",
+                "{frames}",
+                "90",
+                "30",
+                "1280",
+                "720",
+            ],
+            label: "Render a Blender scene to a WebM clip",
+            extension: "webm",
+            seconds_hint: 180,
+            input: Some(JobInput {
+                label: "Blender scene",
+                extensions: &["blend", "py"],
+            }),
+            sources: &[],
+            script: Some(ToolScript {
+                file: "render.py",
+                contents: BLENDER_RENDER_SCRIPT,
+            }),
+            output: JobOutput::Folder,
+            stitch: Some(CommandSpec::new(
+                "ffmpeg",
+                &[
+                    "-y",
+                    "-hide_banner",
+                    "-framerate",
+                    "30",
+                    "-i",
+                    "{frames}/frame-%04d.png",
+                    "-c:v",
+                    "libvpx-vp9",
+                    "-crf",
+                    "32",
+                    "-b:v",
+                    "0",
+                    "-row-mt",
+                    "1",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "{output}",
+                ],
+            )),
+        }),
+        outputs: &[OutputKind::Video, OutputKind::ImageSequence],
+        project_scoped: false,
+        removable: true,
+        platforms: &[Platform::MacOs, Platform::Windows, Platform::Linux],
+        remove_hint: "Uninstall it with the same package manager that installed it.",
+        update_hint: "Upgrade it with the same package manager that installed it.",
     },
     ToolDescriptor {
         id: "manim",
@@ -1736,6 +1842,59 @@ mod tests {
     /// The claims here are the ones that decide whether the panel can drive it at all —
     /// the program, the input it asks for, the file it promises, and the fact that it
     /// claims no image sequence, because Manim muxes one video itself.
+    /// Blender is an application reached headlessly, and the adapter adds the one thing
+    /// a companion job must be able to say: where the frames go.
+    #[test]
+    fn the_blender_adapter_renders_frames_headlessly_and_stitches_them() {
+        let descriptor = tool("blender").expect("the catalog names the blender renderer");
+        assert_eq!(descriptor.name, "Blender renderer");
+        assert_eq!(descriptor.category, ToolCategory::Animation);
+        assert!(
+            !descriptor.project_scoped,
+            "one Blender install serves every project"
+        );
+        assert_eq!(descriptor.package, None, "an application, not a package");
+        assert!(
+            descriptor.run.is_none(),
+            "the script owns the frame path, so it is the entry point"
+        );
+        assert_eq!(
+            descriptor.probe.program, "blender",
+            "asking the application its own version is the cheapest true answer"
+        );
+        let job = descriptor.job.expect("the blender renderer has a job");
+        assert_eq!(job.program, "blender");
+        assert_eq!(job.extension, "webm");
+        assert!(
+            job.args.contains(&"--background"),
+            "a render must not open a window on somebody's desktop"
+        );
+        assert!(
+            job.args.contains(&"--factory-startup"),
+            "a person's own preferences, add-ons and startup file must not change a render"
+        );
+        assert_eq!(
+            job.input.expect("a job takes one file").extensions,
+            &["blend", "py"],
+            "a scene is a .blend saved from the application or a .py script"
+        );
+        assert!(
+            job.script.is_some(),
+            "the job runs the script this build ships"
+        );
+        assert_eq!(
+            job.output,
+            JobOutput::Folder,
+            "Blender writes numbered frames"
+        );
+        assert!(
+            job.stitch.is_some(),
+            "the frames are stitched, because Blender writes frames rather than a file"
+        );
+        assert!(descriptor.outputs.contains(&OutputKind::Video));
+        assert!(descriptor.outputs.contains(&OutputKind::ImageSequence));
+    }
+
     fn the_manim_adapter_drives_its_own_cli_to_one_file() {
         let descriptor = tool("manim").expect("the catalog names the manim renderer");
         assert_eq!(descriptor.name, "Manim renderer");

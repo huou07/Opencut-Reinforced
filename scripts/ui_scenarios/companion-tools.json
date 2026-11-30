@@ -98,6 +98,22 @@
    "key": "companion-tool-manim-detail"
   },
   {
+   "op": "tap",
+   "key": "companion-tool-blender"
+  },
+  {
+   "op": "wait",
+   "text": "Install"
+  },
+  {
+   "op": "expect",
+   "key": "companion-tool-blender-state"
+  },
+  {
+   "op": "expect",
+   "key": "companion-tool-blender-detail"
+  },
+  {
    "op": "shot",
    "name": "companion-gltf-expanded"
   },
