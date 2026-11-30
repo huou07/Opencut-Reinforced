@@ -1998,6 +1998,7 @@ impl ProjectHostHandle {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn insert_sequence_text_clip(
         &self,
         project_id: String,
