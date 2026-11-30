@@ -11626,6 +11626,34 @@ impl Error for RenderError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A device the whole binary shares, and the lock the application renders under.
+    ///
+    /// Twelve lanes in this module used to call `RenderDevice::new()` themselves, so a
+    /// `cargo test -p or_render --lib` run put a dozen threads on one adapter at once —
+    /// a shape the product never has, because `PreviewRuntime` renders under a `Mutex`.
+    /// On this Debian host that intermittently CRASHES the binary: the full workspace
+    /// run exited 101 with `SIGSEGV: invalid memory reference`, ZERO failed assertions
+    /// and 33 binaries already green, while `cargo test -p or_render --lib` alone passed.
+    ///
+    /// The integration tests' `support::device()` solved exactly this in `e84e8ef0` and
+    /// the lib lanes were left behind. The guard is returned WITH the device and must be
+    /// bound to a name that lives as long as the lane: binding it to `_` drops it at once
+    /// and restores the race silently.
+    fn shared_device() -> Option<(&'static RenderDevice, std::sync::MutexGuard<'static, ()>)> {
+        static DEVICE: std::sync::OnceLock<Result<RenderDevice, String>> =
+            std::sync::OnceLock::new();
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let device = DEVICE
+            .get_or_init(|| block_on(RenderDevice::new()).map_err(|error| error.to_string()))
+            .as_ref()
+            .map_err(String::as_str)
+            .ok()?;
+        // A poisoned lock means an earlier lane panicked while holding it; the device is
+        // still usable, and failing every later lane for one panic would hide them.
+        let guard = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        Some((device, guard))
+    }
     /// The plan's own arithmetic, in the two shapes the compositor lanes prove.
     ///
     /// The lanes read a pass COUNT off the device, which answers "did the device
@@ -11884,12 +11912,9 @@ mod tests {
     fn viewer_render_composites_video_pixels_through_wgpu_when_adapter_is_available() {
         let layer_pixels = [255, 16, 8, 255].repeat(4);
         let layer = RgbaVideoLayer::new(2, 2, &layer_pixels).unwrap();
-        let renderer = match block_on(RenderDevice::new()) {
-            Ok(renderer) => renderer,
-            Err(error) => {
-                eprintln!("skipping wgpu viewer test: {error}");
-                return;
-            }
+        let Some((renderer, _paint)) = shared_device() else {
+            eprintln!("skipping wgpu viewer test: no usable device on this host");
+            return;
         };
 
         let rendered = renderer
@@ -11901,12 +11926,9 @@ mod tests {
 
     #[test]
     fn viewer_render_accepts_2560x1440_sources_when_adapter_allows_them() {
-        let renderer = match block_on(RenderDevice::new()) {
-            Ok(renderer) => renderer,
-            Err(error) => {
-                eprintln!("skipping wgpu large-source test: {error}");
-                return;
-            }
+        let Some((renderer, _paint)) = shared_device() else {
+            eprintln!("skipping wgpu large-source test: no usable device on this host");
+            return;
         };
         if renderer.limits().max_texture_dimension_2d < 2560 {
             eprintln!("skipping wgpu large-source test: adapter limit is below 2560");
@@ -11924,12 +11946,9 @@ mod tests {
 
     #[test]
     fn viewer_render_applies_crop_opacity_and_transform_when_adapter_is_available() {
-        let renderer = match block_on(RenderDevice::new()) {
-            Ok(renderer) => renderer,
-            Err(error) => {
-                eprintln!("skipping wgpu visual settings test: {error}");
-                return;
-            }
+        let Some((renderer, _paint)) = shared_device() else {
+            eprintln!("skipping wgpu visual settings test: no usable device on this host");
+            return;
         };
 
         let split_pixels = [
@@ -13198,12 +13217,9 @@ mod tests {
 
     #[test]
     fn nv12_readback_converts_bt709_limited_range_when_adapter_is_available() {
-        let renderer = match block_on(RenderDevice::new()) {
-            Ok(renderer) => renderer,
-            Err(error) => {
-                eprintln!("skipping wgpu nv12 test: {error}");
-                return;
-            }
+        let Some((renderer, _paint)) = shared_device() else {
+            eprintln!("skipping wgpu nv12 test: no usable device on this host");
+            return;
         };
         // White is the fixed point of the limited-range mapping: luma 235,
         // chroma 128. A red field then exercises the BT.709 coefficients.
@@ -13251,12 +13267,9 @@ mod tests {
 
     #[test]
     fn nv12_readback_falls_back_when_width_is_not_a_multiple_of_four() {
-        let renderer = match block_on(RenderDevice::new()) {
-            Ok(renderer) => renderer,
-            Err(error) => {
-                eprintln!("skipping wgpu nv12 test: {error}");
-                return;
-            }
+        let Some((renderer, _paint)) = shared_device() else {
+            eprintln!("skipping wgpu nv12 test: no usable device on this host");
+            return;
         };
         // The compute path needs four-pixel blocks; a two-pixel-wide frame must
         // take the older two-pass conversion and still read as limited-range
@@ -13305,12 +13318,9 @@ mod tests {
 
     #[test]
     fn a_second_rasterizer_never_reuses_the_first_ones_cached_upload() {
-        let renderer = match block_on(RenderDevice::new()) {
-            Ok(renderer) => renderer,
-            Err(error) => {
-                eprintln!("skipping wgpu text identity test: {error}");
-                return;
-            }
+        let Some((renderer, _paint)) = shared_device() else {
+            eprintln!("skipping wgpu text identity test: no usable device on this host");
+            return;
         };
         let size = render_size(256, 256);
         let formatting = or_core::TextFormatting::DEFAULT;
@@ -13364,12 +13374,9 @@ mod tests {
 
     #[test]
     fn a_scissored_layer_paints_only_inside_its_ink_rectangle_when_adapter_is_available() {
-        let renderer = match block_on(RenderDevice::new()) {
-            Ok(renderer) => renderer,
-            Err(error) => {
-                eprintln!("skipping wgpu scissor test: {error}");
-                return;
-            }
+        let Some((renderer, _paint)) = shared_device() else {
+            eprintln!("skipping wgpu scissor test: no usable device on this host");
+            return;
         };
         let size = render_size(4, 4);
         let pixels = [255_u8, 0, 0, 255].repeat(16);
@@ -13397,12 +13404,9 @@ mod tests {
 
     #[test]
     fn nv12_layers_composite_through_the_shared_pipeline_when_adapter_is_available() {
-        let renderer = match block_on(RenderDevice::new()) {
-            Ok(renderer) => renderer,
-            Err(error) => {
-                eprintln!("skipping wgpu nv12 layer test: {error}");
-                return;
-            }
+        let Some((renderer, _paint)) = shared_device() else {
+            eprintln!("skipping wgpu nv12 layer test: no usable device on this host");
+            return;
         };
         let size = render_size(4, 4);
         // The inverse matrix matches the BT.601 limited-range conversion the
@@ -13431,12 +13435,9 @@ mod tests {
 
     #[test]
     fn a_cached_layer_keeps_its_upload_until_the_key_changes_when_adapter_is_available() {
-        let renderer = match block_on(RenderDevice::new()) {
-            Ok(renderer) => renderer,
-            Err(error) => {
-                eprintln!("skipping wgpu layer cache test: {error}");
-                return;
-            }
+        let Some((renderer, _paint)) = shared_device() else {
+            eprintln!("skipping wgpu layer cache test: no usable device on this host");
+            return;
         };
         let size = render_size(4, 4);
         let white = [235_u8; 16];
@@ -13508,12 +13509,9 @@ mod tests {
 
     #[test]
     fn nv12_readback_refuses_an_odd_size_when_adapter_is_available() {
-        let renderer = match block_on(RenderDevice::new()) {
-            Ok(renderer) => renderer,
-            Err(error) => {
-                eprintln!("skipping wgpu nv12 test: {error}");
-                return;
-            }
+        let Some((renderer, _paint)) = shared_device() else {
+            eprintln!("skipping wgpu nv12 test: no usable device on this host");
+            return;
         };
         let size = render_size(3, 2);
         let input = RenderGraphInput::new(
@@ -13530,12 +13528,9 @@ mod tests {
 
     #[test]
     fn offscreen_render_readback_is_deterministic_when_adapter_is_available() {
-        let renderer = match block_on(RenderDevice::new()) {
-            Ok(renderer) => renderer,
-            Err(error) => {
-                eprintln!("skipping wgpu readback test: {error}");
-                return;
-            }
+        let Some((renderer, _paint)) = shared_device() else {
+            eprintln!("skipping wgpu readback test: no usable device on this host");
+            return;
         };
         let size = render_size(3, 2);
         let input = RenderGraphInput::new(
