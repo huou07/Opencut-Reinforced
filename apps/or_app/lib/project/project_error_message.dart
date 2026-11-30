@@ -84,6 +84,38 @@ String projectErrorMessage(
     'A marker needs a label of 1 to 256 bytes.',
   'TIMELINE_SPLIT_POINT_OUTSIDE_CLIP' =>
     'A split has to land inside the clip, after its start and before its end.',
+
+  // History and concurrency. These are the codes the shell already handles in its own
+  // branches, and the table answers them too because a code path that reaches the banner
+  // rather than the branch used to read as the engine's lowercase prose.
+  'NOTHING_TO_UNDO' => 'There is nothing to undo: this project has no change behind it yet.',
+  'NOTHING_TO_REDO' => 'There is nothing to redo: nothing has been undone since the last edit.',
+  'HISTORY_CONFLICT' =>
+    'The change behind this one was already undone, so this one cannot be undone on its own.',
+  'HISTORY_STORAGE_FAILURE' =>
+    'The edit could not be recorded in this project\'s history, so nothing was changed. '
+        'Free some memory and try again.',
+  'REVISION_OVERFLOW' =>
+    'This project has been edited more times than one session can count. Save it, then open it again.',
+
+  // Protocol mismatches. A person cannot act on these; they say the pieces disagree, which
+  // is what a half-updated install looks like. Naming that is better than showing a bare
+  // "unsupported command schema".
+  'UNKNOWN_COMMAND' || 'UNSUPPORTED_COMMAND_SCHEMA' =>
+    'This build does not know that edit, which usually means the app and its engine are '
+        'different versions. Reinstall so both come from the same build.',
+  'UNKNOWN_QUERY' || 'UNSUPPORTED_QUERY_SCHEMA' =>
+    'This build does not know that question, which usually means the app and its engine are '
+        'different versions. Reinstall so both come from the same build.',
+  'UNSUPPORTED_TRANSACTION_SCHEMA' || 'COMMAND_NOT_ALLOWED_IN_TRANSACTION' || 'EMPTY_TRANSACTION' =>
+    'That group of edits cannot be applied as one step. Make the edits one at a time.',
+
+  // A job id that no longer exists: finished, cancelled, or from a session that has gone.
+  'JOB_NOT_FOUND' => 'That job is no longer running. Its result, if it finished, is at its destination.',
+
+  // Two long-running services a person can retry once the other one stops.
+  'TRANSCRIPTION_BUSY' || 'MODEL_DOWNLOAD_BUSY' =>
+    'Another transcription or download is already running. Wait for it to finish, then try again.',
   'TIMELINE_MARKER_ID_ALREADY_EXISTS' =>
     'A marker with that ID is already in this project. Try the edit again.',
   'TIMELINE_BUS_NOT_FOUND' => 'That group is no longer in this project. Refresh the project to see its groups.',

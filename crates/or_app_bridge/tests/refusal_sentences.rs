@@ -57,13 +57,62 @@ fn app_sentences() -> Vec<String> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../apps/or_app/lib/project/project_error_message.dart");
     let source = fs::read_to_string(&path).expect("the app's sentence table is readable");
-    source
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix('\''))
-        .filter_map(|rest| rest.split('\'').next())
-        .filter(|code| !code.is_empty() && code.chars().all(|c| c.is_ascii_uppercase() || c == '_'))
-        .map(str::to_owned)
-        .collect()
+    codes_on_marked_lines(&source)
+}
+
+/// Every refusal code a table line opens with, including the ones behind `||`.
+fn codes_on_marked_lines(source: &str) -> Vec<String> {
+    // EVERY code on the line, not the first: a grouped arm (`'A' || 'B' => …`) answers both,
+    // and a reader that took only the leading string left every code behind a `||` unchecked —
+    // which is how three transaction codes sat in the table looking covered.
+    let mut codes = Vec::new();
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('\'') {
+            continue;
+        }
+        let mut rest = trimmed;
+        while let Some(opening) = rest.find('\'') {
+            let after = &rest[opening + 1..];
+            let Some(closing) = after.find('\'') else {
+                break;
+            };
+            let candidate = &after[..closing];
+            if !candidate.is_empty()
+                && candidate
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c == '_')
+            {
+                codes.push(candidate.to_owned());
+            }
+            rest = &after[closing + 1..];
+        }
+    }
+    codes
+}
+
+#[test]
+fn a_grouped_arm_answers_every_code_on_it() {
+    // The table groups codes that share a sentence: `'A' || 'B' => …`. A reader that took only
+    // the leading string on each line would leave every code behind a `||` unchecked — and the
+    // three transaction codes sat in the table looking covered because of exactly that. The
+    // helper is therefore fed a line in the grouped shape and must answer BOTH names.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/or_app/lib/project/project_error_message.dart");
+    let source = fs::read_to_string(&path).expect("the app's sentence table is readable");
+    let codes = codes_on_marked_lines(&source);
+    // These three are grouped in the real table, and this is the assertion the widened reader
+    // exists for: the parse must see the MIDDLE and LAST names, not only the first.
+    for code in [
+        "COMMAND_NOT_ALLOWED_IN_TRANSACTION",
+        "EMPTY_TRANSACTION",
+        "UNSUPPORTED_TRANSACTION_SCHEMA",
+    ] {
+        assert!(
+            codes.contains(&code.to_owned()),
+            "a grouped arm answers {code} and the reader did not see it; got {codes:?}"
+        );
+    }
 }
 
 #[test]
