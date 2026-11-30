@@ -1977,6 +1977,25 @@ fn publish_outcome(
 /// Answers the number of frames the prefix covers and the stream parameters a caller needs
 /// to continue encoding after it, or `None` when the source cannot be entered at or before
 /// `cut_frames` — a caller that gets `None` must encode from the start rather than guess.
+/// Frames elapsed between two packet timestamps, in a stream's own units.
+///
+/// `frames = ((timestamp · time_base) seconds) · rate` — so the time base's NUMERATOR and
+/// the rate's NUMERATOR multiply, and the two denominators divide. The first version of the
+/// caller below had that inverted, which a probe printing `time_base=1/1000 pts=1000` for
+/// frame 30 is what exposed. It is one function now so two copies cannot drift apart the way
+/// that one did.
+fn frames_between(from: i64, to: i64, time_base: ffmpeg::Rational, rate: ffmpeg::Rational) -> u64 {
+    if time_base.0 == 0 || time_base.1 == 0 || rate.0 <= 0 || rate.1 <= 0 {
+        return 0;
+    }
+    let scaled = i128::from(to - from) * i128::from(rate.0) * i128::from(time_base.0);
+    let divisor = i128::from(rate.1) * i128::from(time_base.1);
+    if divisor == 0 {
+        return 0;
+    }
+    u64::try_from((scaled / divisor).max(0)).unwrap_or(0)
+}
+
 pub fn copy_packets_until(
     source: &Path,
     destination: &Path,
@@ -2007,23 +2026,8 @@ pub fn copy_packets_until(
             "the earlier delivery states no frame rate".to_owned(),
         ));
     }
-    let frames_from = |timestamp: i64| -> u64 {
-        // `timestamp * rate / time_base` in frame units, clamped at zero: a stream may
-        // start at a negative or non-zero timestamp and the caller counts from the first
-        // frame it sees, not from zero on the media clock.
-        // seconds = timestamp · tb.0 / tb.1, frames = seconds · rate.0 / rate.1 — so the
-        // time base's NUMERATOR and the rate's NUMERATOR are multiplied and the two
-        // denominators are the divisor. The first version had tb.1 over tb.0, which for a
-        // millisecond time base multiplied by 1000 instead of dividing, and the probe that
-        // printed `time_base=1/1000 pts=1000` for frame 30 is what showed it.
-        let scaled = i128::from(timestamp) * i128::from(rate.0) * i128::from(input_time_base.0);
-        let divisor = i128::from(rate.1) * i128::from(input_time_base.1);
-        if divisor == 0 || input_time_base.0 == 0 {
-            return 0;
-        }
-        let frames = scaled / divisor;
-        u64::try_from(frames.max(0)).unwrap_or(0)
-    };
+    let frames_from =
+        |timestamp: i64| -> u64 { frames_between(0, timestamp, input_time_base, rate) };
 
     // Pass one: where may the stream be entered? Collected before writing, because a
     // destination opened and then abandoned would leave a file the caller has to remove.
