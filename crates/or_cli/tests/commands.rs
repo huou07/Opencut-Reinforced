@@ -3234,7 +3234,6 @@ fn a_composition_sweep_needs_the_app_only_when_a_render_is_due() {
     std::fs::create_dir_all(root.join("motion")).expect("motion directory");
     std::fs::create_dir_all(root.join("out")).expect("out directory");
     let file = root.join("episode.orproj");
-    std::fs::create_dir_all(&root).expect("the scratch exists");
     let created = spawn(&[
         "project",
         "create",
@@ -3330,6 +3329,7 @@ fn a_composition_sweep_needs_the_app_only_when_a_render_is_due() {
     );
 }
 
+#[test]
 fn a_watched_composition_says_so_and_only_it_is_swept() {
     let project = AuditScratch::new("composition-watch");
     let root = &project.0;
