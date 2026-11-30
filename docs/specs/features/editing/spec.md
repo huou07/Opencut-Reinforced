@@ -541,6 +541,10 @@ program accepts MUST be documented.
 * A lane MUST assert in BOTH directions: every dispatchable verb appears in the noun's help,
   answers help about itself, and is named by the no-action refusal. The lane's verb list is part
   of the specification, so a verb added without help fails rather than being quietly listed.
+* The rule covers EVERY noun with an action list, not the one where the defect was found. An
+  audit after the first fix found five more: `or project`, `or media`, `or workspace`,
+  `or export` and `or assets`, each naming a subset of what it accepted — `or workspace` showed
+  two of six.
 
 **R16x.** Which items the timeline lane's add menu draws MUST be decided by ONE rule, and an item
 MUST be drawn exactly when the screen handed that lane a handler that can honour it.

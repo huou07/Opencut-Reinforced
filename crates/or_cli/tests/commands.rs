@@ -254,7 +254,34 @@ fn every_noun_help_and_refusal_name_the_same_surface() {
 #[test]
 fn every_dispatchable_verb_is_documented() {
     // `(noun, verbs)`, verbatim from the dispatch tables.
-    let surfaces: [(&str, &[&str]); 2] = [
+    let surfaces: [(&str, &[&str]); 8] = [
+        (
+            "project",
+            &["create", "audit", "receipt", "summary", "rename", "save"],
+        ),
+        (
+            "media",
+            &[
+                "probe",
+                "list",
+                "add",
+                "relink",
+                "missing",
+                "get",
+                "remove",
+                "clean-audio",
+            ],
+        ),
+        (
+            "workspace",
+            &["inspect", "scan", "group", "session", "add", "fork"],
+        ),
+        ("export", &["start", "status", "cancel", "formats"]),
+        (
+            "assets",
+            &["list", "get", "credits", "render", "verify", "user"],
+        ),
+        ("captions", &["transcribe", "export"]),
         (
             "motion",
             &[

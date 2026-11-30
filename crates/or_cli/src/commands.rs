@@ -422,11 +422,13 @@ pub(super) fn run(args: Vec<OsString>) -> Result<CommandOutput, CliError> {
     Ok(CommandOutput::Immediate(output))
 }
 
+const PROJECT_ACTIONS: [&str; 6] = ["create", "audit", "receipt", "summary", "rename", "save"];
+
 fn run_project(args: &[OsString], json: bool) -> Result<String, CliError> {
     let Some(action) = args.first().and_then(|value| value.to_str()) else {
         return Err(CliError::usage(
             json,
-            "expected project create, summary, rename, or save",
+            format!("expected project {}", join_actions(&PROJECT_ACTIONS)),
         ));
     };
     match action {
@@ -485,11 +487,22 @@ fn run_project(args: &[OsString], json: bool) -> Result<String, CliError> {
     }
 }
 
+const MEDIA_ACTIONS: [&str; 8] = [
+    "probe",
+    "list",
+    "add",
+    "relink",
+    "missing",
+    "get",
+    "remove",
+    "clean-audio",
+];
+
 fn run_media(args: &[OsString], json: bool) -> Result<String, CliError> {
     let Some(action) = args.first().and_then(|value| value.to_str()) else {
         return Err(CliError::usage(
             json,
-            "expected media probe, list, add, relink, or remove",
+            format!("expected media {}", join_actions(&MEDIA_ACTIONS)),
         ));
     };
     match action {
@@ -3332,11 +3345,13 @@ fn composition_render_for(project: &Path, json: bool) -> Result<CompositionRende
     }
     Ok(render)
 }
+const ASSETS_ACTIONS: [&str; 6] = ["list", "get", "credits", "render", "verify", "user"];
+
 fn run_assets(args: &[OsString], json: bool) -> Result<String, CliError> {
     let Some(action) = args.first().and_then(|value| value.to_str()) else {
         return Err(CliError::usage(
             json,
-            "expected assets list, get, credits, render, verify or user",
+            format!("expected assets {}", join_actions(&ASSETS_ACTIONS)),
         ));
     };
     match action {
@@ -5718,11 +5733,13 @@ fn find_files_named(root: &Path, wanted: &str) -> NameSearch {
     }
 }
 
+const CAPTIONS_ACTIONS: [&str; 2] = ["transcribe", "export"];
+
 fn run_captions(args: &[OsString], json: bool) -> Result<String, CliError> {
     let Some(action) = args.first().and_then(|value| value.to_str()) else {
         return Err(CliError::usage(
             json,
-            "expected captions transcribe or export",
+            format!("expected captions {}", join_actions(&CAPTIONS_ACTIONS)),
         ));
     };
     match action {
@@ -10804,11 +10821,13 @@ fn collect_caption_cues(
     Ok(captions)
 }
 
+const EXPORT_ACTIONS: [&str; 4] = ["start", "status", "cancel", "formats"];
+
 fn run_export(args: &[OsString], json: bool) -> Result<String, CliError> {
     let Some(action) = args.first().and_then(|value| value.to_str()) else {
         return Err(CliError::usage(
             json,
-            "expected export start, status, or cancel",
+            format!("expected export {}", join_actions(&EXPORT_ACTIONS)),
         ));
     };
     match action {
@@ -12185,9 +12204,14 @@ fn run_recovery(args: &[OsString], json: bool) -> Result<String, CliError> {
 /// Read-only in this round. It exists so a caller can discover what a folder
 /// holds without opening every project, and so the manifest's rules have a
 /// public face to be checked through.
+const WORKSPACE_ACTIONS: [&str; 6] = ["inspect", "scan", "group", "session", "add", "fork"];
+
 fn run_workspace(args: &[OsString], json: bool) -> Result<String, CliError> {
     let Some(action) = args.first().and_then(|value| value.to_str()) else {
-        return Err(CliError::usage(json, "expected workspace inspect or scan"));
+        return Err(CliError::usage(
+            json,
+            format!("expected workspace {}", join_actions(&WORKSPACE_ACTIONS)),
+        ));
     };
     match action {
         "inspect" => {
