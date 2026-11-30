@@ -62,3 +62,34 @@ The row stays PARTIAL, and now says why in terms a reader can check rather than 
 No Revideo render was ever produced — the attempt stopped at `project.scenes`, and this page says
 so rather than implying a working integration that was then declined. Nothing here says Revideo is
 unsuitable software; it says the shape does not match.
+
+## Manim, probed the same way
+
+Revideo failed on its project layout. The obvious question was whether Manim is different — it has a
+real CLI (`manim render`), which is the interface the companion catalog wants.
+
+It is not different, and it fails EARLIER:
+
+```
+$ python3 -m venv /tmp/mvenv && /tmp/mvenv/bin/pip install manim
+  Collecting pycairo ...
+  ../cairo/meson.build:51:15: ERROR: Python dependency not found
+  error: metadata-generation-failed
+
+$ ls /usr/include/python3.13/Python.h
+NO Python.h
+```
+
+`pycairo` is a C extension and needs a Python **development** install to build against. This host has
+the runtime and not the headers, so Manim cannot be installed here at all — before any Manim code
+runs, before any scene is authored, before any frame is drawn.
+
+That is the same conclusion as Revideo from the opposite direction. Revideo asks the product to own
+a **project layout** (vite config, scene registry, transform pipeline). Manim asks it to own a
+**CPython build dependency** on every platform OR ships. Both are "a second product wearing an
+adapter's clothes", and neither is a page.
+
+The distinguishing question is therefore not "is this a video library?" but **"can it be driven by
+giving it a file that describes a picture?"** Three.js can — that is what the shipped HTML adapter
+proves (6 frames, 6 distinct checksums). A scene engine cannot, because the file it wants is its own
+project.
