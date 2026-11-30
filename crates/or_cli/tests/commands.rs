@@ -239,6 +239,86 @@ fn every_noun_help_and_refusal_name_the_same_surface() {
     }
 }
 
+/// Every verb the binary DISPATCHES is documented, in both directions.
+///
+/// The sibling lane above compares a noun's help against its refusal, and it missed three
+/// verbs because both halves had drifted the same way: `or motion` documented ten of its
+/// twelve (and its no-action sentence named two), `or effects` documented all six but its
+/// no-action sentence named two, and `or motion publish` was dispatchable and documented
+/// NOWHERE — `or motion publish --help` answered "no help for" a verb the program accepts.
+///
+/// The lane cannot ask the binary which verbs it dispatches, so it embeds the list. That is
+/// the right trade here: the list is the SPEC of the surface, and a verb added without a line
+/// of help is exactly what must fail. When this lane goes red the fix is a help line or a
+/// deleted arm, never an edit to this array to match the code.
+#[test]
+fn every_dispatchable_verb_is_documented() {
+    // `(noun, verbs)`, verbatim from the dispatch tables.
+    let surfaces: [(&str, &[&str]); 2] = [
+        (
+            "motion",
+            &[
+                "validate",
+                "inspect",
+                "evaluate",
+                "layout",
+                "audit",
+                "render",
+                "from-code",
+                "from-svg",
+                "from-lottie",
+                "materialize",
+                "publish",
+                "asset",
+            ],
+        ),
+        (
+            "effects",
+            &[
+                "list",
+                "preview",
+                "presets",
+                "transitions",
+                "check-shader",
+                "render-shader",
+            ],
+        ),
+    ];
+    for (noun, verbs) in surfaces {
+        let help = run(&[noun, "--help"]);
+        assert!(help.status.success(), "or {noun} --help must answer");
+        let text = String::from_utf8_lossy(&help.stdout);
+        for verb in verbs {
+            assert!(
+                text.contains(*verb),
+                "or {noun} {verb} is dispatchable but undocumented; the help block omits it\n{text}"
+            );
+            // And the verb answers help about ITSELF, which is the half that failed for
+            // `publish`: the noun's block did not name it, and asking directly said so.
+            let scoped = run(&[noun, verb, "--help"]);
+            assert!(
+                scoped.status.success(),
+                "or {noun} {verb} is dispatchable but answers no help"
+            );
+        }
+        // The no-action sentence names the same surface, because it is the answer a person
+        // gets after typing the two words that are hardest to get wrong.
+        let bare = spawn(&[noun]);
+        assert!(!bare.status.success());
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&bare.stdout),
+            String::from_utf8_lossy(&bare.stderr)
+        );
+        for verb in verbs {
+            assert!(
+                said.contains(verb),
+                "or {noun}'s no-action sentence omits {verb}\n{said}"
+            );
+        }
+    }
+}
+
 /// The verbs a `or timeline --help` block documents, in the order it prints them.
 ///
 /// Read from the output rather than from the source: the point of the lane above

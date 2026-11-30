@@ -526,6 +526,22 @@ shutter — MUST be settable wherever the sequence can be opened.
 * This is invisible to any lane that already supplies what the defect demanded — which is why the
   no-op path needs its own lane, and not only the render path.
 
+**R16y2.** A noun's help, its refusals and its dispatch table MUST be one surface, and a verb the
+program accepts MUST be documented.
+
+* `or motion` accepted twelve verbs and its no-action sentence named two; `or effects` accepted six
+  and its sentence named two; and `or motion publish` — validate, save to the library, render,
+  import and insert in one call — was dispatchable and documented **nowhere**, so `or motion
+  publish --help` answered "no help for" a verb the program runs.
+* The existing lane compared help against refusal and missed all three, because both had drifted
+  the SAME way: a verb present in neither is invisible to a comparison of the two.
+* Every sentence about a noun's surface MUST be built from ONE table, and the table is the
+  dispatch table's own list. A refusal written out by hand beside a match written out by hand is
+  two lists that will disagree.
+* A lane MUST assert in BOTH directions: every dispatchable verb appears in the noun's help,
+  answers help about itself, and is named by the no-action refusal. The lane's verb list is part
+  of the specification, so a verb added without help fails rather than being quietly listed.
+
 **R16x.** Which items the timeline lane's add menu draws MUST be decided by ONE rule, and an item
 MUST be drawn exactly when the screen handed that lane a handler that can honour it.
 
@@ -617,6 +633,7 @@ governs a name at creation.
 | R16t | `apps/or_app/test/timeline_sequence_view_test.dart` (nine lanes) — the target rule from the one fact, two spellings of one scope comparing equal, and the reshaped sequence keeping each clip attached to its track; the panel's own 10 lanes in `sequence_contents_panel_test.dart` cover the hidden controls | widget |
 | R16u | `the_marker_control_follows_what_the_level_can_do`; `a_sequence_carries_its_own_markers_and_no_buses`; `a_marker_added_from_a_drill_in_lands_in_the_sequence` |
 | R16u (caption door) | `a_caption_inserted_inside_a_sequence_lands_on_its_caption_track`; `a caption track offers a caption and not only a title`; `a sequence with no caption track offers no caption button` |
+| R16y2 | `crates/or_cli/tests/commands.rs::every_dispatchable_verb_is_documented` (per verb: the noun names it, it answers its own help, and the no-action sentence names it; **proven red** by deleting `publish`'s line → `or motion publish is dispatchable but undocumented`) | integration |
 | R16y | `crates/or_cli/tests/commands.rs::a_composition_sweep_needs_the_app_only_when_a_render_is_due` (a sweep of current renders answers without `--attach`; a sweep with a stale render refuses and names `--attach`; **proven red** by restoring the eager demand → `a sweep of current renders refused: … "code": "INVALID_ARGUMENTS"`) | integration |
 | R16x | `apps/or_app/test/timeline_menu_rule_test.dart` (four lanes: a sequence offers title, caption, marker and every track kind; the two that cannot be scoped are root only; no handler means no item at either level; the dividers follow the items) | widget |
 | R16w | `crates/or_app_bridge/src/api/timeline.rs::sequence_verb_tests::a_sequence_output_stage_can_be_stated_from_the_window` (all three land; one value at a time is the same door; asking for none is not an edit; a half-stated canvas is `INVALID_ARGUMENTS`; **proven red** by skipping the shutter write → `left: 0, right: 5000`); `apps/or_app/test/sequence_output_dialog_test.dart` (four lanes: the fields open on what the sequence is, a shutter asked for in degrees is answered in basis points, half a canvas cannot be submitted, a rate that is not `NUM/DEN` is refused in the field) | unit + widget |

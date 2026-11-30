@@ -578,11 +578,51 @@ fn run_media_clean_audio(args: &[OsString], json: bool) -> Result<String, CliErr
 ///
 /// Validation and inspection are pure reads of a scene file: no project is opened,
 /// nothing is rendered, and no provider is contacted.
+/// Every verb `or motion` accepts, in the order the help prints them.
+///
+/// One constant for BOTH sentences, because they are one list: the no-action refusal and the
+/// unknown-action refusal are the same question asked with and without a word. They had drifted
+/// apart — the no-action sentence named two verbs while the table accepted twelve — so a person
+/// who typed `or motion` and read the answer learned that eight of the twelve did not exist.
+/// The timeline's `TIMELINE_ACTIONS` has carried this shape since its own drift was found.
+const MOTION_ACTIONS: [&str; 12] = [
+    "validate",
+    "inspect",
+    "evaluate",
+    "layout",
+    "audit",
+    "render",
+    "from-code",
+    "from-svg",
+    "from-lottie",
+    "materialize",
+    "publish",
+    "asset",
+];
+
+/// A list of verbs as a sentence reads it: `a, b or c`.
+///
+/// The one place that turns a table into prose, so a refusal cannot disagree with the table it
+/// describes — which is what happened when the two were written out by hand.
+fn join_actions(actions: &[&str]) -> String {
+    match actions {
+        [] => String::new(),
+        [only] => (*only).to_owned(),
+        [first, second] => format!("{first} or {second}"),
+        _ => {
+            let (last, rest) = actions
+                .split_last()
+                .expect("a list with three or more entries");
+            format!("{} or {last}", rest.join(", "))
+        }
+    }
+}
+
 fn run_motion(args: &[OsString], json: bool) -> Result<String, CliError> {
     let Some(action) = args.first().and_then(|value| value.to_str()) else {
         return Err(CliError::usage(
             json,
-            "expected motion validate or motion inspect",
+            format!("expected motion {}", join_actions(&MOTION_ACTIONS)),
         ));
     };
     match action {
@@ -600,7 +640,10 @@ fn run_motion(args: &[OsString], json: bool) -> Result<String, CliError> {
         "asset" => run_motion_asset(&args[1..], json),
         _ => Err(CliError::usage(
             json,
-            "unknown motion action; expected validate, inspect, evaluate, layout, audit, render, from-code, from-svg, from-lottie, materialize, publish or asset",
+            format!(
+                "unknown motion action; expected {}",
+                join_actions(&MOTION_ACTIONS)
+            ),
         )),
     }
 }
@@ -3921,11 +3964,21 @@ fn run_assets_verify(args: &[OsString], json: bool) -> Result<String, CliError> 
     ))
 }
 
+/// Every verb `or effects` accepts.
+const EFFECTS_ACTIONS: [&str; 6] = [
+    "list",
+    "preview",
+    "presets",
+    "transitions",
+    "check-shader",
+    "render-shader",
+];
+
 fn run_effects(args: &[OsString], json: bool) -> Result<String, CliError> {
     let Some(action) = args.first().and_then(|value| value.to_str()) else {
         return Err(CliError::usage(
             json,
-            "expected effects list or effects preview",
+            format!("expected effects {}", join_actions(&EFFECTS_ACTIONS)),
         ));
     };
     match action {
@@ -3937,7 +3990,10 @@ fn run_effects(args: &[OsString], json: bool) -> Result<String, CliError> {
         "render-shader" => run_effects_render_shader(&args[1..], json),
         _ => Err(CliError::usage(
             json,
-            "unknown effects action; expected list, preview, presets, transitions, check-shader or render-shader",
+            format!(
+                "unknown effects action; expected {}",
+                join_actions(&EFFECTS_ACTIONS)
+            ),
         )),
     }
 }
