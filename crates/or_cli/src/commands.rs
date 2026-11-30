@@ -28,6 +28,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
+    process::Command,
     thread,
     time::{Duration, Instant},
 };
@@ -2496,11 +2497,26 @@ fn run_lut(args: &[OsString], json: bool) -> Result<String, CliError> {
 /// materialize` produces bytes once; this answers "is what is on the timeline still
 /// what the source says", which is the question a person asks a day later and cannot
 /// answer today at all.
+/// Every verb `or composition` accepts.
+const COMPOSITION_ACTIONS: [&str; 8] = [
+    "list",
+    "status",
+    "watch",
+    "dependencies",
+    "record",
+    "refresh",
+    "serve",
+    "remove",
+];
+
 fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
     let Some(action) = args.first().and_then(|value| value.to_str()) else {
         return Err(CliError::usage(
             json,
-            "expected composition list, status, dependencies, record, refresh or remove",
+            format!(
+                "expected composition {}",
+                join_actions(&COMPOSITION_ACTIONS)
+            ),
         ));
     };
     let action_args = &args[1..];
@@ -2862,6 +2878,7 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
             }
         }
         "refresh" => run_composition_refresh(action_args, json),
+        "serve" => run_composition_serve(action_args, json),
         "remove" => {
             let options = Options::parse(action_args, &["--project", "--id"], &[], json)?;
             let project = required_path(&options, "--project", json)?;
@@ -2884,7 +2901,10 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
         }
         _ => Err(CliError::usage(
             json,
-            "unknown composition action; expected list, status, watch, dependencies, record, refresh or remove",
+            format!(
+                "unknown composition action; expected {}",
+                join_actions(&COMPOSITION_ACTIONS)
+            ),
         )),
     }
 }
@@ -2904,6 +2924,132 @@ fn run_composition(args: &[OsString], json: bool) -> Result<String, CliError> {
 /// bring back (the render would land nowhere), and a `current` link has nothing to
 /// render — re-rendering it would rewrite a file with identical content and report a
 /// change that did not happen.
+/// Watches a project's composition ledger and renders what its own flag asks for.
+///
+/// Row 183's last gap was that nothing re-rendered unless a person was looking: the GESTURE a
+/// render can carry (`CompositionLink.auto_refresh`) existed and the sweep acted on it, but the
+/// sweep has to be run. This verb is that runner, and it is a CLI process on purpose — the
+/// window's two-second poll must never begin an encode, because a writer nobody is watching is
+/// worse than a stale row, while a process someone STARTED is a process they can stop.
+///
+/// It renders through the same `refresh --auto` door, by re-entering this binary, because the
+/// render needs the attached application (only it links the encoder) and a second copy of that
+/// handshake here would be a second way to get it wrong.
+///
+/// `--once` exists for a timer: a cron entry or a systemd unit wants ONE sweep and an exit code,
+/// not a loop of its own. Without it the process repeats until interrupted, which is what a
+/// person leaving it in a terminal expects.
+fn run_composition_serve(args: &[OsString], json: bool) -> Result<String, CliError> {
+    let options = Options::parse(
+        args,
+        &["--project", "--attach", "--interval"],
+        &["--once"],
+        json,
+    )?;
+    let project = required_path(&options, "--project", json)?;
+    let attach = required_path(&options, "--attach", json)?;
+    let interval = match options.value("--interval") {
+        Some(value) => {
+            let seconds: u64 = value.to_string_lossy().parse().map_err(|_| {
+                CliError::usage(json, "--interval must be a whole number of seconds")
+            })?;
+            if seconds == 0 {
+                return Err(CliError::usage(
+                    json,
+                    "--interval must be at least one second",
+                ));
+            }
+            Duration::from_secs(seconds)
+        }
+        // Two seconds is the window's own cadence, and matching it means a person who watched
+        // a row flip to stale in the app sees the file change in about the same time.
+        None => Duration::from_secs(2),
+    };
+    let once = options.flag("--once");
+
+    let mut sweeps = 0_u64;
+    let mut rendered = 0_u64;
+    loop {
+        sweeps += 1;
+        // Each sweep is a FRESH process reading a FRESH ledger: a link recorded while this
+        // process was sleeping must be visible to the next sweep without a restart, and an
+        // in-memory copy would also be a copy that disagrees with the file after any outside
+        // edit — which is precisely the situation this verb exists for.
+        let output = Command::new(std::env::current_exe().map_err(|error| {
+            CliError::usage(json, format!("this program could not find itself: {error}"))
+        })?)
+        .args([
+            "composition",
+            "refresh",
+            "--project",
+            &project.to_string_lossy(),
+            "--attach",
+            &attach.to_string_lossy(),
+            "--auto",
+            "--json",
+        ])
+        .output()
+        .map_err(|error| CliError::usage(json, format!("a sweep could not start: {error}")))?;
+        // A sweep that FAILED is not a sweep that found nothing. The first version parsed
+        // whatever came back and read a missing `refreshed` as zero, so a bogus `--attach`
+        // reported "No watched render needed one" — the daemon quietly doing nothing while the
+        // person believed it was watching. The child's own sentence is passed through instead.
+        if !output.status.success() {
+            let said = String::from_utf8_lossy(&output.stdout);
+            let detail: serde_json::Value =
+                serde_json::from_slice(&output.stdout).unwrap_or(serde_json::Value::Null);
+            let message = detail["error"]["message"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| said.trim().to_owned());
+            return Err(CliError::usage(
+                json,
+                format!("a sweep failed on pass {sweeps} after {rendered} render(s): {message}"),
+            ));
+        }
+        let answer: serde_json::Value =
+            serde_json::from_slice(&output.stdout).unwrap_or(serde_json::Value::Null);
+        let fired = answer["refreshed"].as_array().map_or(0, Vec::len) as u64;
+        rendered += fired;
+        if fired > 0 {
+            // A sweep that rendered is the only one worth narrating: a daemon that printed a
+            // line every two seconds would be a daemon nobody leaves running.
+            let ids: Vec<&str> = answer["refreshed"]
+                .as_array()
+                .map(|rows| {
+                    rows.iter()
+                        .filter_map(|row| row["id"].as_str())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            eprintln!(
+                "Rendered {} ({})",
+                ids.join(", "),
+                if ids.len() == 1 {
+                    "one link"
+                } else {
+                    "several"
+                }
+            );
+        }
+        if once {
+            if json {
+                return Ok(json_string(json!({
+                    "sweeps": sweeps,
+                    "rendered": rendered,
+                    "interval_seconds": interval.as_secs(),
+                })));
+            }
+            return Ok(if rendered == 0 {
+                "No watched render needed one.".to_owned()
+            } else {
+                format!("Rendered {rendered} watched render(s).")
+            });
+        }
+        std::thread::sleep(interval);
+    }
+}
+
 fn run_composition_refresh(args: &[OsString], json: bool) -> Result<String, CliError> {
     let options = Options::parse(
         args,

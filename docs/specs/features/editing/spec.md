@@ -512,6 +512,23 @@ shutter — MUST be settable wherever the sequence can be opened.
   divided by a hundred called a 180 degree shutter "50", which is the kind of wrong that reads
   as a broken field rather than as a unit mistake.
 
+**R16z.** A render that keeps itself current MUST be driven by a process a person starts, never by a
+timer inside the window.
+
+* The window's poll re-reads the ledger and never begins an encode: a writer nobody is watching is
+  worse than a stale row. That refusal is correct and stays.
+* It does not cover a process someone STARTED, which they can see, stop and schedule. `or composition
+  serve --project P --attach D [--interval N] [--once]` runs the SAME `refresh --auto` sweep on a
+  cadence and re-enters this binary so the render goes through the one handshake that has the
+  attached encoder.
+* Each sweep MUST read a fresh ledger. An in-memory copy would miss a link recorded while the
+  watcher slept AND would disagree with the file after any outside edit — the exact situation the
+  verb exists for.
+* `--once` MUST exist for a scheduler: a cron entry wants one sweep and an exit code, not a loop.
+* A sweep that FAILED MUST be reported, never read as a sweep that found nothing. Reading a missing
+  `refreshed` as zero made a bogus `--attach` answer "No watched render needed one" — a watcher
+  quietly doing nothing while the person believed it was watching.
+
 **R16y.** A verb MUST NOT demand a precondition it has not yet needed.
 
 * `or composition refresh` required `--attach` before it read the ledger, so the commonest use of
@@ -638,6 +655,7 @@ governs a name at creation.
 | R16u | `the_marker_control_follows_what_the_level_can_do`; `a_sequence_carries_its_own_markers_and_no_buses`; `a_marker_added_from_a_drill_in_lands_in_the_sequence` |
 | R16u (caption door) | `a_caption_inserted_inside_a_sequence_lands_on_its_caption_track`; `a caption track offers a caption and not only a title`; `a sequence with no caption track offers no caption button` |
 | R16y2 | `crates/or_cli/tests/commands.rs::every_dispatchable_verb_is_documented` (per verb: the noun names it, it answers its own help, and the no-action sentence names it; **proven red** by deleting `publish`'s line → `or motion publish is dispatchable but undocumented`) | integration |
+| R16z | `crates/or_cli/tests/commands.rs::a_watcher_runs_a_sweep_and_reports_one_that_could_not_run` (a bad attach REFUSES and says `a sweep failed`, does not say `No watched render needed one`, and leaves the link stale and still watched) | integration |
 | R16y | `crates/or_cli/tests/commands.rs::a_composition_sweep_needs_the_app_only_when_a_render_is_due` (a sweep of current renders answers without `--attach`; a sweep with a stale render refuses and names `--attach`; **proven red** by restoring the eager demand → `a sweep of current renders refused: … "code": "INVALID_ARGUMENTS"`) | integration |
 | R16x | `apps/or_app/test/timeline_menu_rule_test.dart` (four lanes: a sequence offers title, caption, marker and every track kind; the two that cannot be scoped are root only; no handler means no item at either level; the dividers follow the items) | widget |
 | R16w | `crates/or_app_bridge/src/api/timeline.rs::sequence_verb_tests::a_sequence_output_stage_can_be_stated_from_the_window` (all three land; one value at a time is the same door; asking for none is not an edit; a half-stated canvas is `INVALID_ARGUMENTS`; **proven red** by skipping the shutter write → `left: 0, right: 5000`); `apps/or_app/test/sequence_output_dialog_test.dart` (four lanes: the fields open on what the sequence is, a shutter asked for in degrees is answered in basis points, half a canvas cannot be submitted, a rate that is not `NUM/DEN` is refused in the field) | unit + widget |

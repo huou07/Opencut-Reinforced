@@ -254,7 +254,7 @@ fn every_noun_help_and_refusal_name_the_same_surface() {
 #[test]
 fn every_dispatchable_verb_is_documented() {
     // `(noun, verbs)`, verbatim from the dispatch tables.
-    let surfaces: [(&str, &[&str]); 8] = [
+    let surfaces: [(&str, &[&str]); 9] = [
         (
             "project",
             &["create", "audit", "receipt", "summary", "rename", "save"],
@@ -277,6 +277,19 @@ fn every_dispatchable_verb_is_documented() {
             &["inspect", "scan", "group", "session", "add", "fork"],
         ),
         ("export", &["start", "status", "cancel", "formats"]),
+        (
+            "composition",
+            &[
+                "list",
+                "status",
+                "watch",
+                "dependencies",
+                "record",
+                "refresh",
+                "serve",
+                "remove",
+            ],
+        ),
         (
             "assets",
             &["list", "get", "credits", "render", "verify", "user"],
@@ -3246,6 +3259,116 @@ fn a_text_track_cannot_feed_an_audio_bus() {
 /// script both read it, and because the default (`--unwatch` never asked for) is what a
 /// mutation test gets wrong.
 #[test]
+/// A watcher that runs the sweep, and says when the sweep could not run.
+///
+/// Row 183's last gap was that nothing re-rendered unless a person was looking: the GESTURE
+/// existed (`CompositionLink.auto_refresh`) and `refresh --auto` acted on it, but the sweep has to
+/// be run. `composition serve` is that runner, and it is a CLI process on purpose — the window's
+/// two-second poll must never begin an encode, because a writer nobody is watching is worse than a
+/// stale row, while a process someone STARTED is a process they can stop.
+///
+/// Two halves, and the second is the one that cost a defect: a sweep that FAILED is not a sweep
+/// that found nothing. The first version of `--once` parsed whatever came back and read a missing
+/// `refreshed` as zero, so a bogus `--attach` reported "No watched render needed one" while the
+/// person believed the watcher was watching.
+fn a_watcher_runs_a_sweep_and_reports_one_that_could_not_run() {
+    let project = AuditScratch::new("composition-serve");
+    let root = &project.0;
+    std::fs::create_dir_all(root.join("motion")).expect("motion directory");
+    std::fs::create_dir_all(root.join("out")).expect("out directory");
+    let file = root.join("episode.orproj");
+    let created = spawn(&[
+        "project",
+        "create",
+        "--file",
+        file.to_str().unwrap(),
+        "--name",
+        "Watched",
+        "--json",
+    ]);
+    assert!(created.status.success());
+    let source = root.join("motion/scene.js");
+    let output = root.join("out/scene.mp4");
+    std::fs::write(&source, b"draw(1);\n").expect("write the source");
+    std::fs::write(&output, b"rendered").expect("write the render");
+    let wav = root.join("render.wav");
+    write_audit_wav(&wav, 1);
+    let imported = json(&[
+        "media",
+        "add",
+        "--project",
+        file.to_str().unwrap(),
+        "--source",
+        wav.to_str().unwrap(),
+        "--json",
+    ]);
+    let media = imported["media"]["media_id"]
+        .as_str()
+        .or_else(|| imported["media"]["id"].as_str())
+        .expect("the import answers the item it created")
+        .to_owned();
+    let recorded = spawn(&[
+        "composition",
+        "record",
+        "--project",
+        file.to_str().unwrap(),
+        "--source",
+        source.to_str().unwrap(),
+        "--kind",
+        "code",
+        "--media",
+        media.as_str(),
+        "--output",
+        output.to_str().unwrap(),
+        "--watch",
+        "--json",
+    ]);
+    assert!(recorded.status.success(), "the record refused");
+    let written: Value = serde_json::from_slice(&recorded.stdout).expect("valid JSON");
+    let link = written["id"].as_str().expect("the record answers its id");
+
+    // A watcher whose sweep cannot run must SAY so. Nothing is watched until the source moves,
+    // so this is the same command that would answer "nothing to do" once a render is due.
+    std::fs::write(&source, b"draw(2);\n").expect("edit the source");
+    let unusable = spawn(&[
+        "composition",
+        "serve",
+        "--project",
+        file.to_str().unwrap(),
+        "--attach",
+        root.join("nowhere.json").to_str().unwrap(),
+        "--once",
+        "--json",
+    ]);
+    assert!(
+        !unusable.status.success(),
+        "a watcher that cannot render must not report success"
+    );
+    let said = String::from_utf8_lossy(&unusable.stdout);
+    assert!(
+        said.contains("a sweep failed"),
+        "the refusal must say the sweep failed: {said}"
+    );
+    assert!(
+        !said.contains("No watched render needed one"),
+        "a failed sweep is not a sweep that found nothing: {said}"
+    );
+    // The link is still stale and still watched: a failed sweep must not have moved anything.
+    let listed = json(&[
+        "composition",
+        "list",
+        "--project",
+        file.to_str().unwrap(),
+        "--json",
+    ]);
+    let rows = listed["compositions"].as_array().expect("the list");
+    let row = rows
+        .iter()
+        .find(|row| row["id"].as_str() == Some(link))
+        .expect("the link is still listed");
+    assert_eq!(row["state"], "stale");
+}
+
 /// The sweep answers "is anything stale?" without an attached app.
 ///
 /// `refresh` demanded `--attach` BEFORE it read the ledger, so the commonest use of the verb —
