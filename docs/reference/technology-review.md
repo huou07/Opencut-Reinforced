@@ -76,6 +76,7 @@ before any code lands.
 | `pmndrs/drei` | 10.7.9 | MIT wrapper; Apache-2.0 `hls.js` and `@mediapipe/tasks-vision` inside | Do not use | Inherits the browser constraint and fetches remote HDRIs and fonts at runtime, which breaks offline determinism and adds notices. |
 | `pmndrs/react-three-rapier` | 2.2.0 (2025-11-03) | MIT repo; Apache-2.0 WASM core | Do not use | Physics belongs in the Rust core (`rapier3d`); the React wrapper needs r3f and a DOM. |
 | `pmndrs/react-postprocessing` | 3.2.2 | MIT wrapper over Zlib `postprocessing` | Do not use | Effect stacks belong in OR's wgpu compositor; a browser effect composer adds a second pipeline. |
+| `bevyengine/bevy` | 0.15 (2026-11) | MIT OR Apache-2.0 | Do not use | A Rust application FRAMEWORK, not a renderer you point at a file: a scene is a program you write and compile against it. An adapter would put a game engine inside `or_core` as a build dependency, which is the boundary this review exists to hold. Blender and Manim are the contrast — applications you launch with a file, which is why both have adapters (`docs/evidence/2026-11-30/blender-is-an-adapter-too.md`). |
 
 ### Audio and export
 
