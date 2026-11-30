@@ -168,6 +168,30 @@ fn composited_nv12_stage_cost() {
         planes.luma().len() + planes.chroma().len()
     });
 
+    // Two full-frame blended layers: does a run of them pay ONE copy or one per
+    // layer? The answer decides whether ping-ponging two targets could ever save the
+    // copy, because a run that covers the whole frame leaves no pixel to preserve.
+    measure("video_plus_two_blended_text", || {
+        let nv12 = Nv12VideoLayer::new(WIDTH, HEIGHT, &luma, &chroma).expect("a video layer");
+        let first = RgbaVideoLayer::new(WIDTH, HEIGHT, &rgba)
+            .expect("a text layer")
+            .with_blend(or_core::BlendMode::Multiply);
+        let second = RgbaVideoLayer::new(WIDTH, HEIGHT, &rgba)
+            .expect("a text layer")
+            .with_blend(or_core::BlendMode::Screen);
+        let planes = renderer
+            .composite_layers_nv12(
+                size,
+                &[
+                    CompositorLayer::Nv12(nv12),
+                    CompositorLayer::Rgba(first),
+                    CompositorLayer::Rgba(second),
+                ],
+            )
+            .expect("a two-blend composite");
+        planes.luma().len() + planes.chroma().len()
+    });
+
     measure("video_plus_masked_text", || {
         let nv12 = Nv12VideoLayer::new(WIDTH, HEIGHT, &luma, &chroma).expect("a video layer");
         let text = RgbaVideoLayer::new(WIDTH, HEIGHT, &rgba)
