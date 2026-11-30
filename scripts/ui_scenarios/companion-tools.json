@@ -82,6 +82,22 @@
    "key": "companion-tool-html-detail"
   },
   {
+   "op": "tap",
+   "key": "companion-tool-manim"
+  },
+  {
+   "op": "wait",
+   "text": "Install"
+  },
+  {
+   "op": "expect",
+   "key": "companion-tool-manim-state"
+  },
+  {
+   "op": "expect",
+   "key": "companion-tool-manim-detail"
+  },
+  {
    "op": "shot",
    "name": "companion-gltf-expanded"
   },

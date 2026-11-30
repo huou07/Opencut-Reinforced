@@ -210,6 +210,16 @@ pub const GLTF_RENDER_SCRIPT: &str = include_str!("../../../scripts/gltf-render/
 /// this project refuses both inside the product.
 pub const HTML_RENDER_SCRIPT: &str = include_str!("../../../scripts/html-render/render.js");
 
+/// The Manim renderer, embedded for the same reason as the others: the app and the fixture
+/// scripts run one implementation.
+///
+/// Manim is a scene ENGINE with its own CLI, and this script exists for the one thing that
+/// CLI will not do: name its output FILE. Manim derives a media directory from the scene
+/// name, so a caller cannot say where the result goes; the script runs Manim's own command
+/// and moves the result to the path OR asked for. Nothing is re-implemented — a scene is
+/// written in Manim's language and drawn by Manim's renderer.
+pub const MANIM_RENDER_SCRIPT: &str = include_str!("../../../scripts/manim-render/render.py");
+
 /// The build script for the Rive companion.
 ///
 /// Not a runtime script: the Rive helper is a compiled binary, because the official
@@ -810,6 +820,78 @@ pub const TOOLS: &[ToolDescriptor] = &[
         platforms: ALL,
         remove_hint: "Delete the renderer folder; it is installed per project and OR stores nothing else.",
         update_hint: "Run npm update inside the renderer folder.",
+    },
+    ToolDescriptor {
+        id: "manim",
+        name: "Manim renderer",
+        category: ToolCategory::Animation,
+        summary: "Draw a Manim scene — its own shapes, its own animations — with Manim's own renderer and save it as a video clip.",
+        benefit: "A mathematical animation written the way Manim's documentation shows becomes a clip, and the scene stays the source: OR runs no Python of its own and carries no Manim, and the file that produced the render is recorded beside it.",
+        license: "MIT (Manim Community)",
+        license_note: Some(
+            "Runs the Manim a person installed; OR bundles neither Python nor Manim, and the renderer is started exactly as its own documentation starts it.",
+        ),
+        homepage: "https://www.manim.community",
+        install_page: "https://docs.manim.community/en/stable/installation.html",
+        install_commands: &[
+            InstallCommand {
+                platform: Platform::MacOs,
+                command: "python3 -m pip install manim",
+                note: "Per machine; Manim needs cairo and pango, which Homebrew provides.",
+            },
+            InstallCommand {
+                platform: Platform::Windows,
+                command: "python -m pip install manim",
+                note: "Per machine; the installer fetches the cairo and pango wheels.",
+            },
+            InstallCommand {
+                platform: Platform::Linux,
+                command: "python3 -m pip install manim",
+                note: "Per machine; needs python3-dev plus the cairo and pango development packages.",
+            },
+        ],
+        size_hint: "about 200 MB with its dependencies",
+        runtime: "Python 3 and Manim Community",
+        gui_program: None,
+        requires_capabilities: &[],
+        describe: None,
+        // Manim's CLI is `manim --version`, and asking it is the cheapest true answer to
+        // "is the renderer this build expects actually installed".
+        probe: CommandSpec::new("manim", &["--version"]),
+        // It DOES have a command line, but the run OR offers must write to a path the
+        // caller names, which `manim` alone cannot do — so the script is the program and
+        // `manim` is what it drives. Same shape as the other companions: one entry point.
+        run: None,
+        package: None,
+        job: Some(ToolJob {
+            program: "python3",
+            args: &["{script}", "{input}", "{output}", "", "l"],
+            label: "Render a Manim scene to an MP4 clip",
+            extension: "mp4",
+            seconds_hint: 120,
+            input: Some(JobInput {
+                label: "Manim scene",
+                extensions: &["py"],
+            }),
+            sources: &[],
+            script: Some(ToolScript {
+                file: "render.py",
+                contents: MANIM_RENDER_SCRIPT,
+            }),
+            // A FILE, not a folder: Manim renders and muxes one video itself, so there is
+            // nothing to stitch and no `JobOutput::Folder` claim to make.
+            output: JobOutput::File,
+            stitch: None,
+        }),
+        outputs: &[OutputKind::Video],
+        // Installed per machine, exactly like the other companions: one Manim serves
+        // every project, and a per-project Python environment is a thing the person's
+        // own tooling decides.
+        project_scoped: false,
+        removable: true,
+        platforms: &[Platform::MacOs, Platform::Windows, Platform::Linux],
+        remove_hint: "Uninstall it with `python3 -m pip uninstall manim`.",
+        update_hint: "Upgrade it with `python3 -m pip install --upgrade manim`.",
     },
     ToolDescriptor {
         id: "rive",
@@ -1644,6 +1726,65 @@ mod tests {
             HTML_RENDER_SCRIPT.contains("ES MODULE"),
             "the shipped script must say which shape it reaches, so the next reader does not \
              assume a classic script is required"
+        );
+    }
+
+    #[test]
+    /// Manim is a scene engine reached through its own CLI, and the adapter adds one
+    /// thing that CLI will not do: name its output FILE.
+    ///
+    /// The claims here are the ones that decide whether the panel can drive it at all —
+    /// the program, the input it asks for, the file it promises, and the fact that it
+    /// claims no image sequence, because Manim muxes one video itself.
+    fn the_manim_adapter_drives_its_own_cli_to_one_file() {
+        let descriptor = tool("manim").expect("the catalog names the manim renderer");
+        assert_eq!(descriptor.name, "Manim renderer");
+        assert_eq!(descriptor.category, ToolCategory::Animation);
+        assert!(
+            !descriptor.project_scoped,
+            "one Manim serves every project; a per-project Python environment is the \
+             person's own tooling decision, not this catalog's"
+        );
+        assert_eq!(
+            descriptor.package, None,
+            "a pip package is a fact on PATH, not a manifest in OR's own folder"
+        );
+        // The CLI DOES exist, but the run OR offers must write where the caller says,
+        // which `manim` alone cannot do — so the script is the program it starts.
+        assert!(
+            descriptor.run.is_none(),
+            "the script owns the output path, so it is the entry point"
+        );
+        assert_eq!(
+            descriptor.probe.program, "manim",
+            "asking the renderer its own version is the cheapest true answer"
+        );
+        let job = descriptor.job.expect("the manim renderer has a job");
+        assert_eq!(job.program, "python3");
+        assert_eq!(job.extension, "mp4");
+        assert_eq!(
+            job.input.expect("a job takes one file").extensions,
+            &["py"],
+            "a Manim scene is a Python file and nothing else"
+        );
+        assert!(
+            job.script.is_some(),
+            "the job runs the script this build ships, not whatever `python3` finds"
+        );
+        assert_eq!(
+            job.output,
+            JobOutput::File,
+            "Manim muxes the video itself, so the job promises a file rather than a folder"
+        );
+        assert!(
+            job.stitch.is_none(),
+            "nothing stitches what the renderer already muxed"
+        );
+        assert_eq!(descriptor.outputs, &[OutputKind::Video]);
+        assert!(
+            !OutputKind::ImageSequence.is_structured()
+                || !descriptor.outputs.contains(&OutputKind::ImageSequence),
+            "Manim writes one video, so it must not claim to write frames"
         );
     }
 

@@ -162,6 +162,20 @@ broken install should say why instead of opening a window that dies.
   opens, and an output that is a flat render MUST NOT claim to be structured — the
   source file is what stays editable and it is recorded beside the output.
 
+- **R14b** A companion whose renderer muxes its own video MUST promise a FILE, and MUST NOT
+  claim an image sequence or a stitch.
+
+  Manim is the case: `manim -q l --format=mp4 scene.py` writes one muxed file. Promising
+  `JobOutput::Folder` would tell the panel to look for frames that never appear, and adding a
+  stitch would re-encode a file the renderer already made — twice the work for a worse result.
+  The reverse case is HTML, which genuinely writes `frame-0000.png` and genuinely needs the VP9
+  stitch. The claim is about what the program DOES, not about how the adapter is built.
+
+  The adapter that makes the promise true exists because Manim's CLI names an output
+  DIRECTORY derived from the scene name rather than a file: `scripts/manim-render/render.py`
+  runs Manim's own documented command and moves the result to the path OR asked for. Nothing
+  is re-implemented — the scene is Manim's language and the drawing is Manim's renderer.
+
 - **R14a** An engine whose runtime is a COMPILED LIBRARY MUST be reached the same way,
   through a helper the project builds from a PINNED runtime rather than through a script
   a package manager supplied. Four things follow, and each is checkable:
@@ -204,6 +218,7 @@ broken install should say why instead of opening a window that dies.
 
 ## Test mapping
 | R14 | `crates/or_core/src/external_tools.rs::tests::the_html_adapter_is_a_sidecar_that_writes_frames_and_stitches_them` — the HTML adapter as the catalog states it: project-scoped, probed through `puppeteer`'s own manifest, `run` None because there is nothing to launch directly, a `node` job whose input extensions are `html`/`htm`, a script the project owns, a FOLDER output and a stitch, and an output set that names Video while `OutputKind::Video::is_structured()` stays false. **Proven red** by giving the entry a `run` (`node`): the lane fails on `there is nothing to launch directly, only a job to start` | unit |
+| R14b | `crates/or_core/src/external_tools.rs::tests::the_manim_adapter_drives_its_own_cli_to_one_file` (the program is `python3`, the input is `py`, the output is `JobOutput::File`, there is no stitch, and the descriptor claims `Video` only; **proven red** by switching the output to `Folder` → `Manim muxes the video itself, so the job promises a file rather than a folder`) plus a real render: `or tools start manim --input scene.py` → 854×480 h264, 45 frames, 31 001 bytes, frame 0 and frame 44 differing | unit, integration |
 | R14a | `crates/or_core/src/external_tools.rs::tests::the_rive_adapter_draws_with_the_official_runtime_it_builds` — the Rive entry as R14a states it: project-scoped, `package` NONE because the helper is a compiled program, a job whose program is `rive-render` with `riv` input and a FOLDER output and a stitch, a build recipe the product embeds that carries the pinned tag and the runtime's own feature macros, and `--version` able to report that tag. **Proven red** by giving the entry `package: Some("rive")`: `the Rive helper is a compiled program, so there is no package to install` | unit |
 | R14a (staging) | `crates/or_tools/src/lib.rs::tests::{a_build_recipe_is_shipped_with_the_files_it_compiles, a_script_that_needs_nothing_else_ships_no_sources, a_setup_command_is_one_program_with_arguments}` — a build recipe ships its translation unit and headers, `main.cpp` includes each header so staging them is not decoration, the other three companions ship no sources, and the catalog's setup command is one program whose environment honours a checkout the person already has. **Proven red twice**: dropping `egl_context.hpp` (`left: ["main.cpp", "png_writer.hpp"]`) and restoring the `;`-chained form (`must not chain two commands: the setup runs ONE`) | unit |
 
