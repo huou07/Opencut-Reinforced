@@ -521,6 +521,7 @@ fn usage() -> &'static str {
   or timeline sequences --project PATH|--attach DESCRIPTOR [--json]
   or timeline add-sequence --project PATH|--attach DESCRIPTOR --name NAME [--rate NUM/DEN] [--canvas WIDTHxHEIGHT] [--id SEQUENCE_ID] [--json]
   or timeline remove-sequence --project PATH|--attach DESCRIPTOR --id SEQUENCE_ID [--json]
+  or timeline rename-sequence --project PATH|--attach DESCRIPTOR --id SEQUENCE_ID --name NAME [--json]
   or timeline shaders --project PATH|--attach DESCRIPTOR [--json]
   or timeline add-shader --project PATH|--attach DESCRIPTOR --name NAME --source PATH.wgsl [--id SHADER_ID] [--json]
   or timeline set-shader --project PATH|--attach DESCRIPTOR --id SHADER_ID --name NAME --source PATH.wgsl [--json]

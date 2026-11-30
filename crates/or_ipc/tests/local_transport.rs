@@ -153,6 +153,7 @@ fn real_local_transport_runs_semantic_requests_saves_and_shuts_down_cleanly() {
             "shader.add",
             "shader.update",
             "shader.remove",
+            "timeline.sequences.rename",
             "timeline.sequences.remove",
             "timeline.sequences.command",
             "timeline.clips.link",

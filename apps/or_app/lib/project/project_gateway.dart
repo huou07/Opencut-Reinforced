@@ -4847,6 +4847,17 @@ abstract interface class ProjectGateway {
     required int canvasHeight,
   });
 
+  /// Gives a sequence a different name.
+  ///
+  /// A name is what a person picks a shot by, and it is the one thing about a sequence that
+  /// has nothing to do with what it draws — so a first guess has to be changeable.
+  Future<ProjectActionResult> renameTimelineSequence(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String name,
+  });
+
   /// Removes a sequence the project holds.
   ///
   /// Refused while a compound clip still draws it, because a project that lost a

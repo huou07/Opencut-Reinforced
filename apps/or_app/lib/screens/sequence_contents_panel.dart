@@ -65,6 +65,7 @@ class SequenceContentsPanel extends StatelessWidget {
     this.onClose,
     this.onAddTrack,
     this.onRemoveClip,
+    this.onRename,
     this.onAskTitle,
     this.onAskCaption,
     this.onAskMove,
@@ -102,6 +103,13 @@ class SequenceContentsPanel extends StatelessWidget {
   /// removes it through `timeline.clip.delete`, so the undo entry, the validation and
   /// the capacity checks are the timeline's.
   final ValueChanged<ProjectTimelineClip>? onRemoveClip;
+
+  /// Renames this sequence.
+  ///
+  /// A name is what a person picks a shot by, and it is the one thing about a sequence that
+  /// has nothing to do with what it draws — so a first guess has to be changeable. Absent
+  /// rather than inert without a session, like every other edit here.
+  final VoidCallback? onRename;
 
   /// Asks for a title for this sequence, on the track it is given.
   ///
@@ -584,6 +592,13 @@ class SequenceContentsPanel extends StatelessWidget {
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (onRename != null)
+                IconButton(
+                  key: const ValueKey('sequence-contents-rename'),
+                  tooltip: 'Rename this sequence',
+                  onPressed: onRename,
+                  icon: const Icon(Icons.edit_outlined, size: 16),
+                ),
               if (onRefresh != null)
                 IconButton(
                   key: const ValueKey('sequence-contents-refresh'),

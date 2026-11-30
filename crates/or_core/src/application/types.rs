@@ -27,7 +27,7 @@ pub struct QueryDescriptor {
     pub schema_version: u64,
 }
 
-pub(super) const COMMANDS: [CommandDescriptor; 40] = [
+pub(super) const COMMANDS: [CommandDescriptor; 41] = [
     CommandDescriptor {
         id: PROJECT_RENAME_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
@@ -246,6 +246,12 @@ pub(super) const COMMANDS: [CommandDescriptor; 40] = [
     },
     CommandDescriptor {
         id: SHADER_REMOVE_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: TIMELINE_SEQUENCES_RENAME_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
         mutates_project: true,
         allowed_in_transaction: false,
@@ -1143,6 +1149,24 @@ impl CommandEnvelope {
             project_instance_id,
             expected_project_revision,
             arguments: serde_json::json!({ "sequence_id": sequence_id }),
+        }
+    }
+
+    /// Gives a held sequence a different name.
+    pub fn rename_timeline_sequence(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        sequence_id: crate::SequenceId,
+        name: String,
+    ) -> Self {
+        Self {
+            command_id: TIMELINE_SEQUENCES_RENAME_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({ "sequence_id": sequence_id, "name": name }),
         }
     }
 
@@ -3123,7 +3147,7 @@ impl fmt::Display for OperationError {
             OperationErrorCode::TimelineClipNotFound => "timeline clip was not found",
             OperationErrorCode::TimelineNothingToDuck => "no voice clip overlaps the music clip",
             OperationErrorCode::TimelineSequenceNotFound => {
-                "the sequence this clip names is not held by the project"
+                "the sequence this command names is not held by the project"
             }
             OperationErrorCode::TimelineSequenceTooDeep => {
                 "the sequence this clip names nests deeper than a sequence may"

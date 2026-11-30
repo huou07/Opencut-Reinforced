@@ -124,6 +124,8 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onInsertTimelineCompoundClip,
     this.onListProjectSequences,
     this.onCreateProjectSequence,
+    this.onRenameSequence,
+    this.onRenameOpenSequence,
     this.onReadSequenceTimeline,
     this.onAddSequenceTrack,
     this.onRemoveSequenceClip,
@@ -349,6 +351,19 @@ class EditorShellPreviewScreen extends StatefulWidget {
   /// command itself would be a second place that knows how a project edit is run.
   final Future<List<ProjectSequenceSummary>?> Function(String name)?
   onCreateProjectSequence;
+
+  /// Renames a held sequence, answering whether it landed.
+  ///
+  /// The name is asked for by the shell because the shell owns the sessions and the shell
+  /// is what draws dialogs; the screen only knows which sequence is on screen.
+  final Future<bool> Function(String sequenceId, String currentName)?
+  onRenameSequence;
+
+  /// Renames the sequence this panel is showing.
+  ///
+  /// A `ValueChanged` of the sequence rather than a plain callback, because a rename needs
+  /// the CURRENT name to open the field with, and the panel is the thing that holds it.
+  final ValueChanged<ProjectSequenceTimeline>? onRenameOpenSequence;
 
   /// Reads one held sequence's whole timeline, for the contents panel.
   ///
@@ -1903,6 +1918,15 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   ///
   /// The same door as a title's, and the same dialog: the person is answering WHAT, and the
   /// panel already decided which track and where.
+  /// Renames the open sequence, then re-reads it so the header shows the new name.
+  Future<void> _renameOpenSequence(ProjectSequenceTimeline read) async {
+    final rename = widget.onRenameSequence;
+    if (rename == null) return;
+    final landed = await rename(read.sequenceId, read.name);
+    if (!mounted || !landed) return;
+    await _reloadOpenSequence();
+  }
+
   Future<void> _addCaptionInsideOpenSequence(
     ProjectSequenceTitleTarget target,
   ) async {
@@ -2504,6 +2528,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   onTrimSequenceClip: _openSequence == null
                       ? null
                       : _trimClipInsideOpenSequence,
+                  onRenameOpenSequence: widget.onRenameSequence == null
+                      ? null
+                      : _renameOpenSequence,
                   onAskSequenceTitle:
                       widget.onAskTitleText == null || _openSequence == null
                       ? null
@@ -3182,6 +3209,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 onClose: _closeSequenceContents,
                 onAddTrack: _addTrackInsideOpenSequence,
                 onRemoveClip: _removeClipInsideOpenSequence,
+                onRename: widget.onRenameSequence == null || _openSequence == null
+                    ? null
+                    : () => _renameOpenSequence(_openSequence!),
                 onAskMove: _moveClipInsideOpenSequence,
                 onTrimClip: _trimClipInsideOpenSequence,
               ),
@@ -3757,6 +3787,7 @@ class _EditorToolPanel extends StatelessWidget {
     this.onCloseSequence,
     this.onAddSequenceTrack,
     this.onRemoveSequenceClip,
+    this.onRenameOpenSequence,
     this.onAskSequenceTitle,
     this.onAskSequenceCaption,
     this.onAskMoveSequenceClip,
@@ -3793,6 +3824,12 @@ class _EditorToolPanel extends StatelessWidget {
   final VoidCallback? onCloseSequence;
   final ValueChanged<ProjectTimelineTrackKind>? onAddSequenceTrack;
   final ValueChanged<ProjectTimelineClip>? onRemoveSequenceClip;
+
+  /// Asks the screen to rename the open sequence.
+  ///
+  /// The words are what only the person knows, so the screen asks for them; the panel only
+  /// knows WHICH sequence is on screen.
+  final ValueChanged<ProjectSequenceTimeline>? onRenameOpenSequence;
 
   /// Asks the screen to put a title on a track of the open sequence.
   ///
@@ -4008,6 +4045,9 @@ class _EditorToolPanel extends StatelessWidget {
         onClose: onCloseSequence,
         onAddTrack: onAddSequenceTrack,
         onRemoveClip: onRemoveSequenceClip,
+        onRename: onRenameOpenSequence == null || sequence == null
+            ? null
+            : () => onRenameOpenSequence!(sequence!),
         onAskTitle: onAskSequenceTitle,
         onAskCaption: onAskSequenceCaption,
         onAskMove: onAskMoveSequenceClip,

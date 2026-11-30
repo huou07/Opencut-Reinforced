@@ -36,6 +36,7 @@ import '../project/project_gateway.dart';
 import '../project/source_path.dart';
 import '../project/timeline_clip_clipboard.dart';
 import '../screens/sequence_contents_panel.dart';
+import '../screens/sequence_name_dialog.dart';
 import '../screens/title_text_dialog.dart';
 import '../production/audio_tool_flows.dart';
 import '../production/media_import_flow.dart';
@@ -1822,6 +1823,7 @@ class _AppShellState extends State<AppShell> {
               onInsertTimelineCompoundClip: _insertTimelineCompoundClip,
               onListProjectSequences: _listProjectSequences,
               onCreateProjectSequence: _createProjectSequence,
+              onRenameSequence: _renameProjectSequence,
               onReadSequenceTimeline: _readProjectSequenceTimeline,
               onAddSequenceTrack: _addSequenceTrack,
               onRemoveSequenceClip: _removeSequenceClip,
@@ -6367,6 +6369,41 @@ class _AppShellState extends State<AppShell> {
   /// The list is re-read rather than appended to locally: the engine trims the name and
   /// chooses the id, and a row the app invented would disagree with the one the project
   /// holds.
+  /// Renames a sequence from the contents panel.
+  ///
+  /// The panel knows WHICH sequence is on screen and the person knows WHAT it should be
+  /// called, so the shell asks with the same dialog creation uses — one rule about what a
+  /// name may be, in one widget. Answers whether the rename landed, so the panel can say
+  /// so; the list is re-read afterwards because the engine trims the name it was given.
+  Future<bool> _renameProjectSequence(
+    String sequenceId,
+    String currentName,
+  ) async {
+    final current = _activeProject;
+    if (current == null) return false;
+    final name = await showDialog<String>(
+      context: context,
+      builder: (_) => SequenceNameDialog(initialName: currentName),
+    );
+    if (!mounted || name == null) return false;
+    final session = _activeSession;
+    if (session == null) return false;
+    try {
+      // Asked directly rather than through `_runProjectActionAtSnapshot`: that helper
+      // answers the NEW read model, and a rename's caller needs only whether it landed —
+      // the panel re-reads the sequence itself, which is the answer that has to be true.
+      final result = await widget.projectGateway.renameTimelineSequence(
+        session,
+        current,
+        sequenceId: sequenceId,
+        name: name,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<List<ProjectSequenceSummary>?> _createProjectSequence(
     String name,
   ) async {

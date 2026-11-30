@@ -1954,6 +1954,35 @@ impl ProjectHostHandle {
         self.dispatch_command(envelope)
     }
 
+    /// Gives a sequence a different name.
+    ///
+    /// A name is what a person picks a shot by, so it has to be changeable: a project whose
+    /// first guess was wrong otherwise holds three shots called "Shot A" and no way to tell
+    /// them apart. Its own verb for the reason `create_timeline_sequence` has one — the name
+    /// rule belongs to the engine and this door only carries it.
+    pub fn rename_timeline_sequence(
+        &self,
+        sequence_id: String,
+        name: String,
+    ) -> ProjectActionResult {
+        let sequence_id = match or_core::SequenceId::from_str(&sequence_id) {
+            Ok(sequence_id) => sequence_id,
+            Err(error) => return invalid_timeline_id("INVALID_SEQUENCE_ID", error.to_string()),
+        };
+        let described = match self.host.describe() {
+            Ok(described) => described,
+            Err(error) => return action_error(host_error(error)),
+        };
+        let envelope = CommandEnvelope::rename_timeline_sequence(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+            described.summary.project_revision,
+            sequence_id,
+            name,
+        );
+        self.dispatch_command(envelope)
+    }
+
     /// Removes a sequence the project holds.
     ///
     /// The engine refuses while a compound clip still draws it, because a project that
@@ -2883,6 +2912,30 @@ mod sequence_verb_tests {
     /// not MAKE the sequence it draws, so every sequence in a real project had to be
     /// created from the terminal. The verb is the whole of that gap, and the list is
     /// what proves it reached the document rather than only the answer.
+    #[test]
+    fn a_sequence_the_window_makes_can_be_renamed() {
+        use crate::api::project::tests::{TestHostDirectory, handle_without_artifact_service};
+        let directory = TestHostDirectory::new();
+        let handle: ProjectHostHandle = handle_without_artifact_service(&directory);
+        handle.create_timeline_sequence("Shot A".to_owned(), 24, 1, 1920, 1080);
+        let sequence = handle.project_sequences().expect("the list").items[0]
+            .id
+            .clone();
+
+        let renamed =
+            handle.rename_timeline_sequence(sequence.clone(), "  Opening shot  ".to_owned());
+        assert!(renamed.succeeded, "the rename: {renamed:?}");
+        let list = handle.project_sequences().expect("the list");
+        assert_eq!(list.items[0].name, "Opening shot");
+        // The id did not move: a name is not an identity here, and a picker holds ids.
+        assert_eq!(list.items[0].id, sequence);
+
+        // A blank name answers the engine's own sentence rather than the shared one.
+        let refused = handle.rename_timeline_sequence(sequence, "   ".to_owned());
+        assert!(!refused.succeeded);
+        assert_eq!(refused.error_code, "TIMELINE_SEQUENCE_NAME_INVALID");
+    }
+
     #[test]
     fn a_sequence_the_window_makes_is_one_the_project_lists() {
         let directory = TestHostDirectory::new();

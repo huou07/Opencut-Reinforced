@@ -15251,6 +15251,9 @@ class _FakeProjectGateway implements ProjectGateway {
 
   int sequenceMarkerEdits = 0;
 
+  /// Every rename the window asked for, so a lane can assert WHICH sequence and WHAT name.
+  final List<(String, String)> renamedSequences = [];
+
   @override
   Future<ProjectActionResult> moveSequenceMarker(
     ProjectSessionHandle session,
@@ -15445,6 +15448,17 @@ class _FakeProjectGateway implements ProjectGateway {
     required int canvasWidth,
     required int canvasHeight,
   }) async => const ProjectActionResult(succeeded: true);
+
+  @override
+  Future<ProjectActionResult> renameTimelineSequence(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String name,
+  }) async {
+    renamedSequences.add((sequenceId, name));
+    return const ProjectActionResult(succeeded: true);
+  }
 
   @override
   Future<ProjectActionResult> removeTimelineSequence(

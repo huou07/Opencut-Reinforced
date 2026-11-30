@@ -840,6 +840,17 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String label,
   });
 
+  /// Gives a sequence a different name.
+  ///
+  /// A name is what a person picks a shot by, so it has to be changeable: a project whose
+  /// first guess was wrong otherwise holds three shots called "Shot A" and no way to tell
+  /// them apart. Its own verb for the reason `create_timeline_sequence` has one — the name
+  /// rule belongs to the engine and this door only carries it.
+  Future<ProjectActionResult> renameTimelineSequence({
+    required String sequenceId,
+    required String name,
+  });
+
   Future<MediaArtifactRequestView> requestMediaThumbnail({
     required String mediaId,
   });

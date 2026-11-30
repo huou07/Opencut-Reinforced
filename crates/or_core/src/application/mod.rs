@@ -49,6 +49,7 @@ const TIMELINE_SEQUENCE_SET_SHUTTER_ID: &str = "timeline.sequence.set_shutter";
 const TIMELINE_MASTER_SET_ID: &str = "timeline.master.set";
 const TIMELINE_BUSES_SET_ID: &str = "timeline.buses.set";
 const TIMELINE_SEQUENCES_CREATE_ID: &str = "timeline.sequences.create";
+const TIMELINE_SEQUENCES_RENAME_ID: &str = "timeline.sequences.rename";
 const TIMELINE_SEQUENCES_REMOVE_ID: &str = "timeline.sequences.remove";
 const TIMELINE_SEQUENCES_COMMAND_ID: &str = "timeline.sequences.command";
 const SHADER_ADD_ID: &str = "shader.add";
@@ -664,6 +665,7 @@ impl ProjectSession {
             TIMELINE_MASTER_SET_ID => self.apply_timeline_master_set(arguments)?,
             TIMELINE_BUSES_SET_ID => self.apply_timeline_buses_set(arguments)?,
             TIMELINE_SEQUENCES_CREATE_ID => self.apply_timeline_sequences_create(arguments)?,
+            TIMELINE_SEQUENCES_RENAME_ID => self.apply_timeline_sequences_rename(arguments)?,
             TIMELINE_SEQUENCES_REMOVE_ID => self.apply_timeline_sequences_remove(arguments)?,
             TIMELINE_SEQUENCES_COMMAND_ID => self.apply_timeline_sequences_command(arguments)?,
             SHADER_ADD_ID => self.apply_shader_add(arguments)?,

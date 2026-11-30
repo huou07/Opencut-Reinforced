@@ -2170,6 +2170,19 @@ class RustProjectGateway implements ProjectGateway {
   );
 
   @override
+  Future<ProjectActionResult> renameTimelineSequence(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String name,
+  }) async => _action(
+    await _host(session).renameTimelineSequence(
+      sequenceId: sequenceId,
+      name: name,
+    ),
+  );
+
+  @override
   Future<ProjectActionResult> removeTimelineSequence(
     ProjectSessionHandle session,
     ProjectReadModel current, {

@@ -5907,6 +5907,7 @@ const TIMELINE_ACTIONS: &[&str] = &[
     "sequences",
     "add-sequence",
     "remove-sequence",
+    "rename-sequence",
     "shaders",
     "add-shader",
     "set-shader",
@@ -8412,6 +8413,27 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
                 attached,
                 "timeline.sequences.remove",
                 json!({ "sequence_id": sequence_id }),
+                json,
+            )?;
+            Ok(render_timeline_command(&result, attached, json, None))
+        }
+        "rename-sequence" => {
+            let options = Options::parse(
+                action_args,
+                &["--project", "--attach", "--id", "--name"],
+                &[],
+                json,
+            )?;
+            let (path, attached) = media_project_path(&options, json)?;
+            let sequence_id = required_name(&options, "--id", json)?
+                .parse::<SequenceId>()
+                .map_err(|_| CliError::usage(json, "--id must be a sequence ID"))?;
+            let name = required_name(&options, "--name", json)?.to_owned();
+            let result = timeline_mutation(
+                &path,
+                attached,
+                "timeline.sequences.rename",
+                json!({ "sequence_id": sequence_id, "name": name }),
                 json,
             )?;
             Ok(render_timeline_command(&result, attached, json, None))

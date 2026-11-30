@@ -1274,6 +1274,18 @@ impl HeldSequence {
         &self.timeline
     }
 
+    /// The same sequence under a different name, keeping its id and timeline.
+    ///
+    /// A name is what a person picks a shot by in the picker, so it has to be changeable:
+    /// it is the one thing about a sequence that has nothing to do with what it draws.
+    pub(crate) fn with_name(&self, name: String) -> Self {
+        Self {
+            id: self.id,
+            name,
+            timeline: self.timeline.clone(),
+        }
+    }
+
     /// The same sequence with a replacement timeline, keeping its id and name.
     pub(crate) fn with_timeline(&self, timeline: ProjectTimeline) -> Self {
         Self {

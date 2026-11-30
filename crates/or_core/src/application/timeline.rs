@@ -2316,6 +2316,45 @@ impl ProjectSession {
         self.apply_sequence_registry_change(move |sequences| sequences.push(sequence))
     }
 
+    /// Gives a held sequence a different name.
+    ///
+    /// A name is the one thing about a sequence that has nothing to do with what it draws,
+    /// and it is what a person picks a shot by — so a project that could only ever hold the
+    /// name typed at creation is a picker full of "Shot A" copies the moment a first guess was
+    /// wrong. The rule is the SAME one creation applies (`TimelineSequenceNameInvalid`), read
+    /// from the same place, so a name that could be created can be renamed to and one that
+    /// could not is refused with the sentence that says why.
+    ///
+    /// Two sequences may share a name on purpose: a name is not an identifier here, and the
+    /// picker disambiguates by what a sequence HOLDS. An id may not be reused, which creation
+    /// already enforces.
+    pub(super) fn apply_timeline_sequences_rename(
+        &mut self,
+        arguments: Value,
+    ) -> Result<ChangeSet, OperationError> {
+        let arguments: TimelineSequencesRenameArguments = serde_json::from_value(arguments)
+            .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+        let name = arguments.name.trim().to_owned();
+        if name.is_empty() || name.len() > crate::MAX_SEQUENCE_NAME_BYTES {
+            return Err(OperationError::new(
+                OperationErrorCode::TimelineSequenceNameInvalid,
+            ));
+        }
+        if self.project.sequence(arguments.sequence_id).is_none() {
+            return Err(OperationError::new(
+                OperationErrorCode::TimelineSequenceNotFound,
+            ));
+        }
+        self.apply_sequence_registry_change(move |sequences| {
+            if let Some(index) = sequences
+                .iter()
+                .position(|held| held.id() == arguments.sequence_id)
+            {
+                sequences[index] = sequences[index].with_name(name);
+            }
+        })
+    }
+
     pub(super) fn apply_timeline_sequences_remove(
         &mut self,
         arguments: Value,
@@ -3166,6 +3205,13 @@ struct ShaderIdArguments {
 #[serde(deny_unknown_fields)]
 struct TimelineSequencesRemoveArguments {
     sequence_id: crate::SequenceId,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimelineSequencesRenameArguments {
+    sequence_id: crate::SequenceId,
+    name: String,
 }
 
 #[derive(Deserialize)]

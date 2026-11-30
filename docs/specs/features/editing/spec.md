@@ -493,6 +493,26 @@ MUST carry its own markers in the answer that describes it.
   the four legal pairs — and the panel lists both track kinds, so a level that can create a
   caption track and offer nothing to put on it is offering a track a person cannot use.
 
+**R16v.** A sequence's NAME MUST be changeable after it is created, by the same rule that
+governs a name at creation.
+
+* A name is what a person picks a shot by. A name typed once and never editable means a project
+  whose first guess was wrong holds "Shot A", "Shot A" and "Shot A", and a picker cannot tell
+  them apart — the sequence's id is unique but is never shown.
+* A name has nothing to do with what a sequence DRAWS, which is why it is the one property that
+  can change without touching the timeline, the registry's validity or anything the renderer
+  reads. It is therefore also the only sequence property with no scoped-editing question
+  attached: `timeline.sequences.rename` acts on the registry, not inside a timeline.
+* The refusal for a bad name MUST be the one creation already answers
+  (`TIMELINE_SEQUENCE_NAME_INVALID`), read from the same place, so a name that could be created
+  can be renamed to and one that could not is refused with the sentence that says what a name
+  has to be. A different sentence per verb would be two rules about one word.
+* A name MUST be trimmed, as it is at creation, so `"  Opening shot  "` and `"Opening shot"` are
+  one name rather than two that look alike in a list.
+* Two sequences MAY share a name. A name is not an identifier here, and treating it as one would
+  refuse a legitimate project; the picker disambiguates by what a sequence holds.
+* The rename MUST be one undo step that restores the previous name, like every other edit.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -544,6 +564,7 @@ MUST carry its own markers in the answer that describes it.
 | R16t | `apps/or_app/test/timeline_sequence_view_test.dart` (nine lanes) — the target rule from the one fact, two spellings of one scope comparing equal, and the reshaped sequence keeping each clip attached to its track; the panel's own 10 lanes in `sequence_contents_panel_test.dart` cover the hidden controls | widget |
 | R16u | `the_marker_control_follows_what_the_level_can_do`; `a_sequence_carries_its_own_markers_and_no_buses`; `a_marker_added_from_a_drill_in_lands_in_the_sequence` |
 | R16u (caption door) | `a_caption_inserted_inside_a_sequence_lands_on_its_caption_track`; `a caption track offers a caption and not only a title`; `a sequence with no caption track offers no caption button` |
+| R16v | `crates/or_core/src/application/tests/sequences.rs::a_sequence_can_be_renamed_after_it_is_created` (trimmed, the id unmoved, the timeline untouched, one undo step restoring the old name); `a_rename_a_creation_would_refuse_is_refused_the_same_way` (blank and oversized answer the name code, an unheld id answers the not-found code, and nothing lands); `crates/or_app_bridge/src/api/timeline.rs::sequence_verb_tests::a_sequence_the_window_makes_can_be_renamed`; `crates/or_cli/tests/semantic_cli.rs::timeline_a_sequence_can_be_renamed_after_it_is_created`; `apps/or_app/test/sequence_rename_test.dart` (three widget lanes: the field opens with the current name selected, a blank rename cannot be confirmed, a new sequence still opens empty and says Create) | unit + integration + widget |
 | R16t (spatial) | `crates/or_app_bridge/src/api/timeline.rs::sequence_edit_verb_tests::the_spatial_clip_edits_act_inside_the_shot` (slide moves the MIDDLE of three end-to-end clips, so the engine's neighbour requirement is satisfied rather than sidestepped; a set move gets its own track because a move on a packed track is refused for overlap; **proven red** by pointing the set move at an empty sequence id: `the set moved: "timeline ID must be a UUID"`) | unit |
 | R16t (duplicate) | `apps/or_app/test/duplicate_sequence_clip_test.dart` (four lanes over `duplicateRouteFor`, the pure decision that replaced a fallthrough; **proven red** by routing a compound clip to the text door: `Expected: DuplicateRoute:<DuplicateRoute.sequence>`). The first version of this file read `app_shell.dart` as text and stayed GREEN under that same sabotage — it proved the branch was written, not that it was taken | unit |
 | R16t (title words) | `crates/or_app_bridge/src/api/timeline.rs::sequence_edit_verb_tests::a_title_inside_a_shot_is_rewritten_without_losing_its_settings` (the words land, the clip does not move and is not retimed, because the settings come from the SEQUENCE rather than from the caller; **proven red** by routing the door at an empty sequence id: `the words changed: "timeline ID must be a UUID"`) | unit |

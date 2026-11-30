@@ -94,6 +94,65 @@ fn creating_and_removing_a_sequence_is_one_undo_step_each() {
     assert_eq!(session.project().sequences().len(), 2);
 }
 
+/// Renames through the one envelope the other lanes use.
+fn rename_sequence(
+    session: &mut ProjectSession,
+    sequence_id: &str,
+    name: &str,
+) -> Result<CommandResult, OperationError> {
+    execute(
+        session,
+        "timeline.sequences.rename",
+        json!({ "sequence_id": sequence_id, "name": name }),
+    )
+}
+
+#[test]
+fn a_sequence_can_be_renamed_after_it_is_created() {
+    let mut session = session_with_state("sequence-rename", 0);
+    create_sequence(&mut session, SEQUENCE_A, "Shot A").unwrap();
+    let result = rename_sequence(&mut session, SEQUENCE_A, "  Opening shot  ").unwrap();
+    assert_eq!(result.change_set.changes.len(), 1);
+    // Trimmed, and the id did not move: a name is not an identity here.
+    let held = session
+        .project()
+        .sequence(SequenceId::from_str(SEQUENCE_A).unwrap())
+        .unwrap();
+    assert_eq!(held.name(), "Opening shot");
+    // The timeline it draws is untouched — a rename is not an edit to a shot.
+    assert!(held.timeline().tracks().is_empty());
+    execute(&mut session, "history.undo", json!({})).unwrap();
+    let held = session
+        .project()
+        .sequence(SequenceId::from_str(SEQUENCE_A).unwrap())
+        .unwrap();
+    assert_eq!(held.name(), "Shot A");
+}
+
+#[test]
+fn a_rename_a_creation_would_refuse_is_refused_the_same_way() {
+    let mut session = session_with_state("sequence-rename-refused", 0);
+    create_sequence(&mut session, SEQUENCE_A, "Shot A").unwrap();
+    // Blank and oversized both answer the code whose sentence says what a name has to be, so a
+    // person reading the window gets the same sentence from either verb.
+    for bad in [
+        "   ".to_owned(),
+        "x".repeat(crate::MAX_SEQUENCE_NAME_BYTES + 1),
+    ] {
+        let error = rename_sequence(&mut session, SEQUENCE_A, &bad).unwrap_err();
+        assert_eq!(error.code, OperationErrorCode::TimelineSequenceNameInvalid);
+    }
+    // A sequence the project does not hold is a different answer, and is not a name problem.
+    let error = rename_sequence(&mut session, SEQUENCE_B, "Nowhere").unwrap_err();
+    assert_eq!(error.code, OperationErrorCode::TimelineSequenceNotFound);
+    // Nothing landed from any refusal.
+    let held = session
+        .project()
+        .sequence(SequenceId::from_str(SEQUENCE_A).unwrap())
+        .unwrap();
+    assert_eq!(held.name(), "Shot A");
+}
+
 #[test]
 fn a_sequence_a_compound_clip_draws_cannot_be_removed() {
     let mut session = session_with_state("sequence-in-use", 0);

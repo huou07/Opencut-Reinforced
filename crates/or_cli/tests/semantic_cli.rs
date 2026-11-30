@@ -8028,6 +8028,78 @@ fn timeline_sequences_are_created_listed_and_removed() {
     assert!(rows.is_empty());
 }
 
+/// A sequence's name is what a person picks a shot by, so it is changeable after creation.
+///
+/// The verb exists because a name typed once was permanent: a project with three attempts at
+/// the same shot held "Shot A", "Shot A" and "Shot A", and a picker cannot tell them apart.
+#[test]
+fn timeline_a_sequence_can_be_renamed_after_it_is_created() {
+    let directory = TestDirectory::new();
+    let path = directory.project_path();
+    create_project(&path, "Renamed");
+
+    let mut create_args = path_args(
+        &["timeline", "add-sequence"],
+        "--project",
+        &path,
+        &[
+            "--name",
+            "Shot A",
+            "--rate",
+            "24/1",
+            "--canvas",
+            "1920x1080",
+        ],
+    );
+    create_args.push("--json".into());
+    let (created, _) = json_success(create_args);
+    let sequence_id = created["sequence_id"]
+        .as_str()
+        .expect("the answer names the sequence")
+        .to_owned();
+
+    let mut rename_args = path_args(
+        &["timeline", "rename-sequence"],
+        "--project",
+        &path,
+        &["--id", &sequence_id, "--name", "  Opening shot  "],
+    );
+    rename_args.push("--json".into());
+    let (renamed, _) = json_success(rename_args);
+    assert_eq!(
+        renamed["command"]["command_id"],
+        "timeline.sequences.rename"
+    );
+
+    let mut list_args = path_args(&["timeline", "sequences"], "--project", &path, &[]);
+    list_args.push("--json".into());
+    let (listed, _) = json_success(list_args);
+    let rows = listed["project_sequences"]
+        .as_array()
+        .or_else(|| listed["sequences"].as_array())
+        .expect("a list of sequences");
+    // Trimmed, and the id did not move: a name is not an identity here.
+    assert_eq!(rows[0]["name"], "Opening shot");
+    assert_eq!(rows[0]["id"], sequence_id.as_str());
+
+    // A blank name answers the sentence that says what a name has to be, not the shared one.
+    let mut blank_args = path_args(
+        &["timeline", "rename-sequence"],
+        "--project",
+        &path,
+        &["--id", &sequence_id, "--name", "   "],
+    );
+    blank_args.push("--json".into());
+    let output = cli(blank_args);
+    assert!(!output.status.success());
+    assert!(output.stderr.is_empty());
+    let failure: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        failure["error"]["code"], "TIMELINE_SEQUENCE_NAME_INVALID",
+        "a blank rename: {failure}"
+    );
+}
+
 /// A WGSL shader a person writes is checked before it can reach a project.
 ///
 /// The check is a verb rather than a GUI-only path because the refusal has to be
