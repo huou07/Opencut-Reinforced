@@ -320,6 +320,15 @@ if ! python3 scripts/check_or_core_deps.py; then
   failed=1
 fi
 
+# A test lane that lost its `#[test]` attribute still compiles, still has a body, and
+# still asserts — it simply never runs, and `cargo test` reports every OTHER lane green.
+# Inserting a function above one by text is what does it, and that happened eleven times
+# in one session. Only `cargo clippy --all-targets` notices (`duplicated attribute`, then
+# `function … is never used`) and clippy is not what a person runs while iterating.
+if ! python3 scripts/check-lane-attributes.py; then
+  failed=1
+fi
+
 # The acceptance gate's own reporting has to be checkable without running it.
 # It once printed `PROJECT_ACCEPTANCE=FAIL — 0 check(s) failed:` while a lane had
 # just failed, because three hand-written arms set the flag without naming the

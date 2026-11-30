@@ -1844,7 +1844,6 @@ mod tests {
     /// claims no image sequence, because Manim muxes one video itself.
     /// Blender is an application reached headlessly, and the adapter adds the one thing
     /// a companion job must be able to say: where the frames go.
-    #[test]
     fn the_blender_adapter_renders_frames_headlessly_and_stitches_them() {
         let descriptor = tool("blender").expect("the catalog names the blender renderer");
         assert_eq!(descriptor.name, "Blender renderer");
@@ -1895,6 +1894,7 @@ mod tests {
         assert!(descriptor.outputs.contains(&OutputKind::ImageSequence));
     }
 
+    #[test]
     fn the_manim_adapter_drives_its_own_cli_to_one_file() {
         let descriptor = tool("manim").expect("the catalog names the manim renderer");
         assert_eq!(descriptor.name, "Manim renderer");
