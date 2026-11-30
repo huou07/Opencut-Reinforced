@@ -6985,6 +6985,32 @@ mod desktop {
     /// unreadable one, one written by another schema — because a reuse built on a
     /// guess is a delivery that silently differs from the project. The caller
     /// re-renders everything instead and says so.
+    /// The encoded FILE a previous delivery left, when it left one.
+    ///
+    /// A delivery is a folder of PNG frames for one profile and a single encoded file for
+    /// every other, so a caller naming "the previous delivery" may hand either. This
+    /// answers the file case, which is the one a packet copy can read.
+    fn previous_encoded_delivery(path: &std::path::Path) -> Option<std::path::PathBuf> {
+        if path.is_file() {
+            return Some(path.to_path_buf());
+        }
+        let entries = std::fs::read_dir(path).ok()?;
+        let mut paths: Vec<std::path::PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|entry| {
+                entry.extension().is_some_and(|extension| {
+                    extension.eq_ignore_ascii_case("mp4")
+                        || extension.eq_ignore_ascii_case("webm")
+                        || extension.eq_ignore_ascii_case("mkv")
+                        || extension.eq_ignore_ascii_case("mov")
+                })
+            })
+            .collect();
+        paths.sort();
+        paths.into_iter().next()
+    }
+
     fn previous_plan_for(reuse_from: &std::path::Path) -> Option<or_core::RenderPlan> {
         let path = plan_sidecar_path(reuse_from);
         let bytes = std::fs::read(&path).ok()?;
@@ -7018,6 +7044,13 @@ mod desktop {
 
     /// How many exports found their delivery already made, for a lane to read.
     static REUSED_DELIVERIES: std::sync::atomic::AtomicUsize =
+        std::sync::atomic::AtomicUsize::new(0);
+
+    /// How many frames an export COPIED as compressed packets from an earlier delivery.
+    ///
+    /// A counter rather than a log line, for the reason the delivery counters exist: a lane
+    /// that only compared bytes would pass whether the copy happened or not.
+    static COPIED_PREFIX_FRAMES: std::sync::atomic::AtomicUsize =
         std::sync::atomic::AtomicUsize::new(0);
 
     /// How many exports recorded what their bytes were this process, for a lane to read.
@@ -7239,6 +7272,52 @@ mod desktop {
                 delivered_path.display()
             ));
         }
+        // Frame-level reuse: the previous delivery's packets up to the keyframe before the
+        // first frame the plan calls dirty. Priced on this host at ~0.07 ms per copied frame
+        // against 6.995 ms to render and encode one, and — the reason it is a COPY rather
+        // than a decode — the copied bytes are the source's own rather than a second lossy
+        // generation.
+        //
+        // This runs BEFORE the first frame for the reason `copy_prefix_from` states: packet
+        // order in a stream is arrival order.
+        let mut copied_prefix = 0_u64;
+        if let (Some(plan), Some(source), Some(previous)) =
+            (plan, reuse_from, reuse_from.and_then(previous_plan_for))
+        {
+            {
+                let dirty: std::collections::HashSet<u64> =
+                    plan.dirty_frames(&previous).into_iter().collect();
+                // The cut is the first frame that must be RE-RENDERED. When no frame is
+                // dirty the whole delivery is reusable, and the cut is the end — a copy
+                // that stopped at the last dirty frame would copy nothing at all, which is
+                // what a probe printing `first_dirty=None dirty=0` showed the first
+                // version doing.
+                let first_dirty = (0..frame_count).find(|frame| dirty.contains(frame));
+                let cut = first_dirty.unwrap_or(frame_count);
+                {
+                    if let Some(encoded) = previous_encoded_delivery(source) {
+                        match writer.copy_prefix_from(&encoded, cut) {
+                            Ok(Some(frames)) => {
+                                copied_prefix = frames;
+                                COPIED_PREFIX_FRAMES.fetch_add(frames as usize, Ordering::SeqCst);
+                            }
+                            // No prefix is not an error: it means the earlier delivery
+                            // cannot be entered before the cut, so every frame is encoded.
+                            Ok(None) => {}
+                            Err(error) => {
+                                // A copy that fails must not fail the export: the frames it
+                                // would have covered are rendered instead, which is slower
+                                // and correct.
+                                job.report_detail(format!(
+                                    "The earlier delivery could not be copied ({error}), so \
+                                     every frame is being rendered."
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if let Some(plan) = writer.encoding_plan() {
             // The receipt names the encoder this job actually opened, not the
             // one the dialog previewed, so a fallback is visible after the fact.
@@ -7302,7 +7381,7 @@ mod desktop {
             scope.spawn(move || {
                 ACTIVE_EXPORT_TRACE.with(|slot| *slot.borrow_mut() = trace_for_render);
                 let render_loop_started = std::time::Instant::now();
-                for frame_index in 0..frame_count {
+                for frame_index in copied_prefix..frame_count {
                     if job.is_cancelled() || cancellation.is_cancelled() {
                         return;
                     }
@@ -7346,7 +7425,7 @@ mod desktop {
             });
 
             let writer_loop_started = std::time::Instant::now();
-            for frame_index in 0..frame_count {
+            for frame_index in copied_prefix..frame_count {
                 if job.is_cancelled() || cancellation.is_cancelled() {
                     return Err(ExportFailure::cancelled());
                 }
@@ -13894,6 +13973,21 @@ mod desktop {
 
         /// Exports one session to one destination through the shipping export door.
         fn export_session(session: &or_core::ProjectSession, destination: &std::path::Path) {
+            export_session_of(session, destination, 10);
+        }
+
+        /// The same export, with the length stated.
+        ///
+        /// Two exports of one project must be the SAME length for the plan to compare them,
+        /// and a splice needs a keyframe past the first frame — which a 10-frame delivery
+        /// does not have. The first version of the reuse lane changed only the second
+        /// export's length, so the plan's frame-count check reported every frame dirty and
+        /// the copy correctly answered "no prefix".
+        fn export_session_of(
+            session: &or_core::ProjectSession,
+            destination: &std::path::Path,
+            frame_count: u64,
+        ) {
             use std::sync::Arc;
             let program =
                 Arc::new(load_program_from_session(session, None).expect("the programme loads"));
@@ -13919,7 +14013,7 @@ mod desktop {
                     ExportQuality::Speed,
                     or_core::ExportPerformance::default(),
                     (320, 180),
-                    10,
+                    frame_count,
                     RationalRate::new(30, 1).expect("rate"),
                     resources,
                     job,
@@ -13942,6 +14036,168 @@ mod desktop {
             jobs.shutdown();
             result.expect("the export succeeded");
             assert!(destination.is_file(), "the export published a file");
+        }
+
+        /// An export that reuses an earlier delivery COPIES the unchanged frames as
+        /// packets rather than rendering them.
+        ///
+        /// Two halves, and both matter: the counter proves the copy ran (a lane comparing
+        /// only bytes would pass with reuse disabled), and the file proves the copied
+        /// frames are the source's own (a lane reading only the counter would pass with a
+        /// wrong picture).
+        #[test]
+        #[ignore = "encodes with the codec-enabled FFmpeg profile; run with the lane's helper"]
+        fn an_unchanged_prefix_is_copied_rather_than_rendered() {
+            let scratch = or_scratch::Scratch::new("encoded-prefix-copy");
+            let first = scratch.join("first.webm");
+            let second = scratch.join("second.webm");
+            let mut session = delivery_reuse_export_tests::session_drawing_a_sequence(
+                or_core::SequenceId::generate(),
+                "A title that does not move",
+            );
+            // A plan needs a rate on the timeline it plans.
+            session
+                .execute_command(or_core::CommandEnvelope::set_timeline_sequence_frame_rate(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    Some(or_core::RationalRate::new(30, 1).expect("a rate")),
+                ))
+                .expect("the root timeline takes a rate");
+            export_session_of(&session, &first, 90);
+            let plan = or_core::RenderPlan::of(session.project()).expect("a plan");
+            publish_render_plan(&plan_sidecar_path(&first), &plan).expect("the plan is written");
+            // The whole-file path answers before the splice does, and it is RIGHT to: an
+            // unchanged delivery is published as it stands. The splice is what a CHANGED
+            // project uses, so the lane removes the delivery record to reach it — an export
+            // whose record was never written is the state a partly-changed project is in.
+            let _ = std::fs::remove_file(or_core::delivery_sidecar_path(&first));
+
+            COPIED_PREFIX_FRAMES.store(0, Ordering::SeqCst);
+            // 90 frames at 30 fps: the writer's one-second GOP puts keyframes at 0, 30 and
+            // 60, and a splice needs one PAST zero — a 10-frame export has only frame 0,
+            // which is why the first version copied nothing and said so honestly.
+            export_session_reusing(&session, &second, &first, 90);
+
+            assert!(
+                COPIED_PREFIX_FRAMES.load(Ordering::SeqCst) > 0,
+                "an unchanged project must COPY its frames rather than render them; a lane \
+                 that only compared bytes would pass either way"
+            );
+            // The copied frames are the earlier delivery's own bytes, which is the claim a
+            // decode-and-re-encode cannot make.
+            let before = frames_in(&first);
+            let after = frames_in(&second);
+            assert!(
+                !after.is_empty(),
+                "the spliced export wrote no frames for ffmpeg to decode"
+            );
+            // BYTE IDENTICAL, not "close": these frames are the earlier delivery's own
+            // packets, so there is no codec generation between them. A decode-and-re-encode
+            // cannot make this claim — it was built, measured at worst delta 9, and refused.
+            let copied = COPIED_PREFIX_FRAMES.load(Ordering::SeqCst);
+            assert_eq!(
+                after.len(),
+                before.len(),
+                "a fully copied delivery holds the same number of frames"
+            );
+            for index in 0..copied.min(before.len()).min(after.len()) {
+                assert_eq!(
+                    after[index], before[index],
+                    "frame {index} inside the copied prefix must be the earlier delivery's \
+                     own bytes, not a re-encode of them"
+                );
+            }
+        }
+
+        /// Exports a session, naming an earlier delivery for the reuse decision.
+        ///
+        /// The same call the app makes, with the two reuse arguments `export_session`
+        /// passes as `None` — so a lane exercises the real decision rather than a parallel
+        /// one.
+        fn export_session_reusing(
+            session: &or_core::ProjectSession,
+            destination: &std::path::Path,
+            reuse_from: &std::path::Path,
+            frame_count: u64,
+        ) {
+            use std::sync::Arc;
+            let program =
+                Arc::new(load_program_from_session(session, None).expect("the programme loads"));
+            let resources = Arc::new(RenderResources {
+                budgets: RuntimeBudgets::new(
+                    BudgetLimits::new(4, 256 * 1024 * 1024).expect("render budget"),
+                    BudgetLimits::new(8, 32 * 1024 * 1024).expect("audio budget"),
+                    BudgetLimits::new(16, 256 * 1024 * 1024).expect("decode budget"),
+                ),
+                text_rasterizer: Mutex::new(TextRasterizer::new()),
+                video_sessions: Mutex::new(VecDeque::new()),
+            });
+            let plan = or_core::RenderPlan::of(session.project());
+            let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
+            let cancellation = CancellationToken::new();
+            let outcome: Arc<Mutex<Option<Result<(), ExportFailure>>>> = Arc::new(Mutex::new(None));
+            let slot = Arc::clone(&outcome);
+            let target = destination.to_path_buf();
+            let source = reuse_from.to_path_buf();
+            jobs.submit(JobKind::Export, move |job| {
+                let result = export_program(
+                    program,
+                    target,
+                    ExportProfile::WebmVp9Opus,
+                    ExportQuality::Speed,
+                    or_core::ExportPerformance::default(),
+                    (320, 180),
+                    frame_count,
+                    RationalRate::new(30, 1).expect("rate"),
+                    resources,
+                    job,
+                    &cancellation,
+                    None,
+                    false,
+                    plan.as_ref(),
+                    Some(source.as_path()),
+                );
+                *lock(&slot) = Some(result);
+                Ok(())
+            })
+            .expect("export job submits");
+            let deadline = Instant::now() + Duration::from_secs(120);
+            while lock(&outcome).is_none() {
+                assert!(Instant::now() < deadline, "the export did not finish");
+                thread::sleep(Duration::from_millis(10));
+            }
+            let result = lock(&outcome).take().expect("the export ran");
+            jobs.shutdown();
+            result.expect("the export succeeded");
+            assert!(destination.is_file(), "the export published a file");
+        }
+
+        /// Every frame of an encoded file, decoded to RGBA.
+        fn frames_in(path: &std::path::Path) -> Vec<Vec<u8>> {
+            use std::io::Read as _;
+            let mut child = std::process::Command::new(or_core::ffmpeg_executable())
+                .args(["-v", "error", "-i"])
+                .arg(path)
+                .args(["-f", "rawvideo", "-pix_fmt", "rgba", "-"])
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("ffmpeg starts");
+            let mut bytes = Vec::new();
+            child
+                .stdout
+                .take()
+                .expect("stdout")
+                .read_to_end(&mut bytes)
+                .expect("ffmpeg writes frames");
+            child.wait().expect("ffmpeg exits");
+            bytes
+                .as_chunks::<{ 320 * 180 * 4 }>()
+                .0
+                .iter()
+                .map(|frame| frame.to_vec())
+                .collect()
         }
 
         /// The first frame of an encoded file, decoded back to RGBA.

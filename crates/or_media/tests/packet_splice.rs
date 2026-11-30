@@ -227,3 +227,65 @@ fn a_cut_that_lands_between_keyframes_rounds_down_to_one() {
         "a cut at 65 rounds down to the keyframe at 60"
     );
 }
+
+/// What a splice saves, on this host, measured rather than argued.
+///
+/// `#[ignore]`d like the other measurement lanes: it writes two real exports and reports
+/// both, so the budget script or a person can read a number.
+#[test]
+#[ignore = "a measurement, not a gate"]
+fn a_spliced_export_costs_less_than_rendering_every_frame() {
+    let scratch = Scratch::new("cost");
+    let source = scratch.join("source.webm");
+    write_fixture(&scratch, &source, 300);
+
+    // Render-and-encode every frame.
+    let full = scratch.join("full.webm");
+    let started = std::time::Instant::now();
+    write_fixture(&scratch, &full, 300);
+    let full_elapsed = started.elapsed();
+
+    // Copy the prefix to keyframe 240, then encode only the last 60 frames.
+    let spliced = scratch.join("spliced.webm");
+    let started = std::time::Instant::now();
+    let mut writer = or_media::FfmpegExportWriter::create_with_options(
+        &spliced,
+        or_media::ExportWriterOptions {
+            profile: or_media::FfmpegExportProfile::WebmVp9Opus,
+            quality: or_core::ExportQuality::Speed,
+            performance: or_core::ExportPerformance::default().profile,
+            preferred_h264_encoder: None,
+            width: 320,
+            height: 180,
+            frame_rate_numerator: 30,
+            frame_rate_denominator: 1,
+        },
+    )
+    .expect("a writer opens");
+    let prefix = writer
+        .copy_prefix_from(&source, 240)
+        .expect("the prefix copies")
+        .expect("a keyframe at or before 240 exists");
+    for index in prefix..300 {
+        let value = (index % 256) as u8;
+        let flip = u8::try_from((300 - index) % 256).unwrap_or(0);
+        let pixel = [value, flip, value / 2, 255];
+        writer
+            .write_video_frame(&pixel.repeat(320 * 180), 320, 180, index)
+            .expect("a frame encodes");
+    }
+    writer.finish().expect("the file publishes");
+    let spliced_elapsed = started.elapsed();
+
+    let frames_written = frames(&spliced).len();
+    eprintln!(
+        "OR_SPLICE_COST full={}ms spliced={}ms prefix_frames={prefix} total_frames={frames_written} speedup={:.2}x",
+        full_elapsed.as_millis(),
+        spliced_elapsed.as_millis(),
+        full_elapsed.as_secs_f64() / spliced_elapsed.as_secs_f64().max(f64::EPSILON),
+    );
+    assert!(
+        frames_written >= 300,
+        "a spliced export still holds every frame: {frames_written}"
+    );
+}
