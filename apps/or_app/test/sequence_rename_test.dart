@@ -26,7 +26,10 @@ void main() {
     expect(find.text('Rename sequence'), findsOneWidget);
     expect(find.text('Shot A'), findsOneWidget);
     // Typing replaces the selection rather than appending to it.
-    await tester.enterText(find.byKey(const ValueKey('sequence-name-field')), 'Opening shot');
+    await tester.enterText(
+      find.byKey(const ValueKey('sequence-name-field')),
+      'Opening shot',
+    );
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('sequence-name-create')));
     await tester.pumpAndSettle();
@@ -35,19 +38,30 @@ void main() {
 
   testWidgets('renaming to nothing is refused in the dialog', (tester) async {
     await tester.pumpWidget(
-      const MaterialApp(home: Scaffold(body: SequenceNameDialog(initialName: 'Shot A'))),
+      const MaterialApp(
+        home: Scaffold(body: SequenceNameDialog(initialName: 'Shot A')),
+      ),
     );
     await tester.pump();
-    await tester.enterText(find.byKey(const ValueKey('sequence-name-field')), '   ');
+    await tester.enterText(
+      find.byKey(const ValueKey('sequence-name-field')),
+      '   ',
+    );
     await tester.pump();
     final button = tester.widget<FilledButton>(
       find.byKey(const ValueKey('sequence-name-create')),
     );
-    expect(button.onPressed, isNull, reason: 'a blank name cannot be confirmed');
+    expect(
+      button.onPressed,
+      isNull,
+      reason: 'a blank name cannot be confirmed',
+    );
     expect(find.text('Rename'), findsOneWidget);
   });
 
-  testWidgets('a new sequence still opens empty and says Create', (tester) async {
+  testWidgets('a new sequence still opens empty and says Create', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       const MaterialApp(home: Scaffold(body: SequenceNameDialog())),
     );

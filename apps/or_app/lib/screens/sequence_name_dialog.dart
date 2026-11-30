@@ -61,7 +61,9 @@ class _SequenceNameDialogState extends State<SequenceNameDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: Text(widget.initialName == null ? 'New sequence' : 'Rename sequence'),
+      title: Text(
+        widget.initialName == null ? 'New sequence' : 'Rename sequence',
+      ),
       content: TextField(
         key: const ValueKey('sequence-name-field'),
         controller: _controller,

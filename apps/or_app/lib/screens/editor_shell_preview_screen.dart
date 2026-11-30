@@ -3209,7 +3209,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 onClose: _closeSequenceContents,
                 onAddTrack: _addTrackInsideOpenSequence,
                 onRemoveClip: _removeClipInsideOpenSequence,
-                onRename: widget.onRenameSequence == null || _openSequence == null
+                onRename:
+                    widget.onRenameSequence == null || _openSequence == null
                     ? null
                     : () => _renameOpenSequence(_openSequence!),
                 onAskMove: _moveClipInsideOpenSequence,

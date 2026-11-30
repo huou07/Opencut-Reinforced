@@ -2176,10 +2176,8 @@ class RustProjectGateway implements ProjectGateway {
     required String sequenceId,
     required String name,
   }) async => _action(
-    await _host(session).renameTimelineSequence(
-      sequenceId: sequenceId,
-      name: name,
-    ),
+    await _host(session)
+        .renameTimelineSequence(sequenceId: sequenceId, name: name),
   );
 
   @override
