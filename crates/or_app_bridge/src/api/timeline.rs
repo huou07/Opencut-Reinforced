@@ -1358,6 +1358,7 @@ impl ProjectHostHandle {
     /// seven verbs a sequence may run — so the control was missing for a reason that did not
     /// exist, and a shot could not be marked at all while the same operation worked from the
     /// terminal. Found by walking the scoped verbs and asking which of them the panel offered.
+    #[allow(clippy::too_many_arguments)]
     pub fn add_sequence_marker(
         &self,
         project_id: String,
