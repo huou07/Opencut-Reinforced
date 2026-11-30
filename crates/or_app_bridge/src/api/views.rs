@@ -902,6 +902,14 @@ pub struct ProjectSequenceTimelineView {
     /// the question, and the comment excusing it named a type that does not exist in this tree.
     /// A sequence MAY be marked; the answer travels with the rest of it.
     pub markers: Vec<ProjectTimelineMarkerView>,
+    /// How long the sequence's own shutter stays open, in ten-thousandths of a frame.
+    ///
+    /// The renderer integrates this window when it draws a compound clip, so a shot authored
+    /// at 180 degrees really is motion-blurred. The window could not see or set it: the view
+    /// carried the rate and the canvas and not the third value the same nested programme
+    /// reads, so "a value a sequence holds MUST be a value the renderer applies" (R16a1) was
+    /// true of the engine and unstateable in the app.
+    pub shutter_basis_points: u16,
 }
 
 /// One track inside a held sequence.

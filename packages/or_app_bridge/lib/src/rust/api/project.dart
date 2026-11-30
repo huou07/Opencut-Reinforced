@@ -953,6 +953,29 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required bool watching,
   });
 
+  /// Sets a held sequence's own canvas, frame rate or shutter.
+  ///
+  /// Three values the RENDERER reads: the nested programme is built from the sequence's own
+  /// rate, canvas and shutter, so a sequence made from the window at a default 24/1 and
+  /// 1920x1080 could never be anything else — even though `timeline.sequence.set_canvas`,
+  /// `set_frame_rate` and `set_shutter` are all verbs a sequence may run. A value the
+  /// renderer applies but the window cannot reach is a value that exists in the terminal.
+  ///
+  /// `None` means "leave it alone" and stays distinct from "set it to nothing", which the
+  /// engine already spells as an outer `Some(None)` — so this door takes the same shape
+  /// rather than inventing a flag.
+  Future<ProjectActionResult> setSequenceOutput({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    int? canvasWidth,
+    int? canvasHeight,
+    int? frameRateNumerator,
+    int? frameRateDenominator,
+    int? shutterBasisPoints,
+  });
+
   /// Changes a track's state INSIDE a held sequence.
   ///
   /// The merge a partial view needs — "a fader write must not erase a grade" — is done by

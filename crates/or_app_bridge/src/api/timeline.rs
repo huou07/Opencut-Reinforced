@@ -2005,6 +2005,119 @@ impl ProjectHostHandle {
         self.dispatch_command(envelope)
     }
 
+    /// Sets a held sequence's own canvas, frame rate or shutter.
+    ///
+    /// Three values the RENDERER reads: the nested programme is built from the sequence's own
+    /// rate, canvas and shutter, so a sequence made from the window at a default 24/1 and
+    /// 1920x1080 could never be anything else — even though `timeline.sequence.set_canvas`,
+    /// `set_frame_rate` and `set_shutter` are all verbs a sequence may run. A value the
+    /// renderer applies but the window cannot reach is a value that exists in the terminal.
+    ///
+    /// `None` means "leave it alone" and stays distinct from "set it to nothing", which the
+    /// engine already spells as an outer `Some(None)` — so this door takes the same shape
+    /// rather than inventing a flag.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_sequence_output(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        sequence_id: String,
+        canvas_width: Option<u32>,
+        canvas_height: Option<u32>,
+        frame_rate_numerator: Option<u32>,
+        frame_rate_denominator: Option<u32>,
+        shutter_basis_points: Option<u16>,
+    ) -> ProjectActionResult {
+        // The canvas arrives as two numbers because a window has two fields; a HALF-stated
+        // canvas is refused rather than defaults to a square, since the other half would be a
+        // number nobody typed.
+        let canvas = match (canvas_width, canvas_height) {
+            (None, None) => None,
+            (Some(width), Some(height)) => match or_core::SequenceCanvas::new(width, height) {
+                Some(canvas) => Some(canvas),
+                None => return action_error(timeline_arguments_error()),
+            },
+            _ => return action_error(timeline_arguments_error()),
+        };
+        let frame_rate = match (frame_rate_numerator, frame_rate_denominator) {
+            (None, None) => None,
+            (Some(numerator), Some(denominator)) => {
+                match or_core::RationalRate::new(numerator, denominator) {
+                    Ok(rate) => Some(rate),
+                    Err(_) => return action_error(timeline_arguments_error()),
+                }
+            }
+            _ => return action_error(timeline_arguments_error()),
+        };
+        if let Some(canvas) = canvas {
+            let applied = self.run_sequence_command(
+                project_id.clone(),
+                project_instance_id.clone(),
+                expected_revision,
+                sequence_id.clone(),
+                "timeline.sequence.set_canvas".to_owned(),
+                serde_json::json!({ "sequence_canvas": canvas }).to_string(),
+            );
+            if !applied.succeeded {
+                return applied;
+            }
+        }
+        if let Some(rate) = frame_rate {
+            // The revision moved with the canvas above, and the caller's is now stale — so each
+            // write is asked against the revision the previous one reported rather than the one
+            // the caller held. A window that stated all three in one gesture is ONE edit to a
+            // person, even though the engine records a command per value.
+            let current = match self.host.describe() {
+                Ok(described) => described.summary.project_revision,
+                Err(error) => return action_error(host_error(error)),
+            };
+            let expected_revision = expected_revision.max(current.value());
+            let applied = self.run_sequence_command(
+                project_id.clone(),
+                project_instance_id.clone(),
+                expected_revision,
+                sequence_id.clone(),
+                "timeline.sequence.set_frame_rate".to_owned(),
+                serde_json::json!({ "sequence_frame_rate": rate }).to_string(),
+            );
+            if !applied.succeeded {
+                return applied;
+            }
+        }
+        if let Some(basis_points) = shutter_basis_points {
+            let current = match self.host.describe() {
+                Ok(described) => described.summary.project_revision,
+                Err(error) => return action_error(host_error(error)),
+            };
+            let expected_revision = expected_revision.max(current.value());
+            let applied = self.run_sequence_command(
+                project_id,
+                project_instance_id,
+                expected_revision,
+                sequence_id,
+                "timeline.sequence.set_shutter".to_owned(),
+                serde_json::json!({ "fraction_basis_points": basis_points }).to_string(),
+            );
+            if !applied.succeeded {
+                return applied;
+            }
+            return applied;
+        }
+        // Nothing was asked for at all is not an edit, so there is nothing to report — and an
+        // empty request is what a panel sends when nothing was touched. Answered as success
+        // through the same shape every other verb answers with, so a caller has one branch.
+        match self.project_view() {
+            Ok(view) => ProjectActionResult {
+                succeeded: true,
+                error_code: String::new(),
+                message: String::new(),
+                view: Some(view),
+            },
+            Err(error) => action_error(host_error(error)),
+        }
+    }
+
     /// Adds a track INSIDE a held sequence.
     ///
     /// Its own verb rather than a caller-supplied `timeline.track.add` argument object,
@@ -2912,6 +3025,92 @@ mod sequence_verb_tests {
     /// not MAKE the sequence it draws, so every sequence in a real project had to be
     /// created from the terminal. The verb is the whole of that gap, and the list is
     /// what proves it reached the document rather than only the answer.
+    /// The three values the renderer reads are the three the window can state.
+    ///
+    /// A sequence made from the window is created at 24/1 and 1920x1080, and those were the
+    /// values it kept for ever: `timeline.sequence.set_canvas`, `set_frame_rate` and
+    /// `set_shutter` are all verbs a sequence may run, and the window could reach none of
+    /// them. A value the renderer APPLIES but a person cannot state is a value that exists
+    /// only in the terminal.
+    /// The identity triple a verb takes, from the session that describes itself.
+    fn identity(handle: &ProjectHostHandle) -> (String, String, u64) {
+        let summary = handle.summary().expect("the session describes itself");
+        (
+            summary.project_id,
+            summary.project_instance_id,
+            summary.revision,
+        )
+    }
+
+    #[test]
+    fn a_sequence_output_stage_can_be_stated_from_the_window() {
+        use crate::api::project::tests::{TestHostDirectory, handle_without_artifact_service};
+        let directory = TestHostDirectory::new();
+        let handle: ProjectHostHandle = handle_without_artifact_service(&directory);
+        handle.create_timeline_sequence("Shot A".to_owned(), 24, 1, 1920, 1080);
+        let sequence = handle.project_sequences().expect("the list").items[0]
+            .id
+            .clone();
+        let (project, instance, revision) = identity(&handle);
+        let applied = handle.set_sequence_output(
+            project,
+            instance,
+            revision,
+            sequence.clone(),
+            Some(1280),
+            Some(720),
+            Some(30),
+            Some(1),
+            Some(5_000),
+        );
+        assert!(applied.succeeded, "the write: {applied:?}");
+
+        let read = handle
+            .sequence_timeline(sequence.clone())
+            .expect("the read");
+        let canvas = read.sequence_canvas.expect("a canvas");
+        assert_eq!((canvas.width, canvas.height), (1280, 720));
+        let rate = read.sequence_frame_rate.expect("a rate");
+        assert_eq!((rate.numerator, rate.denominator), (30, 1));
+        assert_eq!(read.shutter_basis_points, 5_000);
+
+        // One value at a time is the same door, and asking for NONE of them is not an edit.
+        let (project, instance, revision) = identity(&handle);
+        let noop = handle.set_sequence_output(
+            project,
+            instance,
+            revision,
+            sequence.clone(),
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+        assert!(noop.succeeded, "an empty request: {noop:?}");
+        let unchanged = handle
+            .sequence_timeline(sequence.clone())
+            .expect("the read");
+        assert_eq!(unchanged.shutter_basis_points, 5_000);
+
+        // A HALF-stated canvas is refused rather than defaulted: the other half would be a
+        // number nobody typed.
+        let (project, instance, revision) = identity(&handle);
+        let half = handle.set_sequence_output(
+            project,
+            instance,
+            revision,
+            sequence,
+            Some(640),
+            None,
+            None,
+            None,
+            None,
+        );
+        assert!(!half.succeeded, "a half canvas: {half:?}");
+        assert_eq!(half.error_code, "INVALID_ARGUMENTS");
+    }
+
     #[test]
     fn a_sequence_the_window_makes_can_be_renamed() {
         use crate::api::project::tests::{TestHostDirectory, handle_without_artifact_service};

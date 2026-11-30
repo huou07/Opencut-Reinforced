@@ -1244,6 +1244,7 @@ impl ProjectHostHandle {
                 width: canvas.width(),
                 height: canvas.height(),
             }),
+            shutter_basis_points: view.shutter.fraction_basis_points(),
             tracks: view
                 .tracks
                 .iter()

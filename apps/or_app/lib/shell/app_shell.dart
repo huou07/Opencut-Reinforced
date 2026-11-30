@@ -37,6 +37,7 @@ import '../project/source_path.dart';
 import '../project/timeline_clip_clipboard.dart';
 import '../screens/sequence_contents_panel.dart';
 import '../screens/sequence_name_dialog.dart';
+import '../screens/sequence_output_dialog.dart';
 import '../screens/title_text_dialog.dart';
 import '../production/audio_tool_flows.dart';
 import '../production/media_import_flow.dart';
@@ -1824,6 +1825,7 @@ class _AppShellState extends State<AppShell> {
               onListProjectSequences: _listProjectSequences,
               onCreateProjectSequence: _createProjectSequence,
               onRenameSequence: _renameProjectSequence,
+              onSetSequenceOutput: _setProjectSequenceOutput,
               onReadSequenceTimeline: _readProjectSequenceTimeline,
               onAddSequenceTrack: _addSequenceTrack,
               onRemoveSequenceClip: _removeSequenceClip,
@@ -6375,6 +6377,37 @@ class _AppShellState extends State<AppShell> {
   /// called, so the shell asks with the same dialog creation uses — one rule about what a
   /// name may be, in one widget. Answers whether the rename landed, so the panel can say
   /// so; the list is re-read afterwards because the engine trims the name it was given.
+  /// States a sequence's own canvas, frame rate and shutter.
+  ///
+  /// One call for three values because they are ONE answer to "what is this shot?", and
+  /// because the engine records a command per value: sending three from a panel would leave a
+  /// person undoing one gesture three times.
+  Future<bool> _setProjectSequenceOutput(
+    String sequenceId,
+    ProjectSequenceTimeline read,
+    SequenceOutputAnswer answer,
+  ) async {
+    if (answer.isEmpty) return true;
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.setSequenceOutput(
+        session,
+        current,
+        sequenceId: sequenceId,
+        canvasWidth: answer.width,
+        canvasHeight: answer.height,
+        frameRateNumerator: answer.rateNumerator,
+        frameRateDenominator: answer.rateDenominator,
+        shutterBasisPoints: answer.shutterBasisPoints,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<bool> _renameProjectSequence(
     String sequenceId,
     String currentName,

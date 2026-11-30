@@ -66,6 +66,7 @@ class SequenceContentsPanel extends StatelessWidget {
     this.onAddTrack,
     this.onRemoveClip,
     this.onRename,
+    this.onEditOutput,
     this.onAskTitle,
     this.onAskCaption,
     this.onAskMove,
@@ -103,6 +104,13 @@ class SequenceContentsPanel extends StatelessWidget {
   /// removes it through `timeline.clip.delete`, so the undo entry, the validation and
   /// the capacity checks are the timeline's.
   final ValueChanged<ProjectTimelineClip>? onRemoveClip;
+
+  /// Asks the screen for this sequence's own canvas, frame rate and shutter.
+  ///
+  /// The three values the nested programme reads. Opening one makes the restate reachable
+  /// from the panel a person is already looking at, rather than from a dialog they would
+  /// have to know about.
+  final VoidCallback? onEditOutput;
 
   /// Renames this sequence.
   ///
@@ -592,6 +600,13 @@ class SequenceContentsPanel extends StatelessWidget {
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (onEditOutput != null)
+                IconButton(
+                  key: const ValueKey('sequence-contents-output'),
+                  tooltip: 'This sequence\'s rate, shape and shutter',
+                  onPressed: onEditOutput,
+                  icon: const Icon(Icons.aspect_ratio, size: 16),
+                ),
               if (onRename != null)
                 IconButton(
                   key: const ValueKey('sequence-contents-rename'),
@@ -620,7 +635,10 @@ class SequenceContentsPanel extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: OrSpacing.x4),
             child: Text(
-              '${read.tracks.length} track(s) · ${read.clipCount} clip(s)',
+              '${read.tracks.length} track(s) · ${read.clipCount} clip(s) · '
+              '${read.sequenceCanvas == null ? "no canvas" : "${read.sequenceCanvas!.width}x${read.sequenceCanvas!.height}"} · '
+              '${read.sequenceFrameRate == null ? "no rate" : "${read.sequenceFrameRate!.numerator}/${read.sequenceFrameRate!.denominator} fps"} · '
+              '${read.shutterBasisPoints == 0 ? "closed shutter" : "${read.shutterBasisPoints / 100}° shutter"}',
               key: const ValueKey('sequence-contents-counts'),
               style: TextStyle(
                 color: OrColors.textMuted,

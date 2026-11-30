@@ -248,7 +248,6 @@ class RustProjectGateway implements ProjectGateway {
         sequenceCanvas: canvas == null
             ? null
             : ProjectSequenceCanvas(canvas.width, canvas.height),
-        shutterBasisPoints: settings.shutterBasisPoints,
         masterGainMillidecibels: settings.masterGainMillidecibels,
         masterCeilingMillidecibels: settings.masterCeilingMillidecibels,
       );
@@ -1768,6 +1767,7 @@ class RustProjectGateway implements ProjectGateway {
               view.sequenceCanvas!.width,
               view.sequenceCanvas!.height,
             ),
+      shutterBasisPoints: view.shutterBasisPoints,
       tracks: view.tracks
           .map(
             (track) => ProjectSequenceTrack(
@@ -2166,6 +2166,30 @@ class RustProjectGateway implements ProjectGateway {
       frameRateDenominator: frameRateDenominator,
       canvasWidth: canvasWidth,
       canvasHeight: canvasHeight,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> setSequenceOutput(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    int? canvasWidth,
+    int? canvasHeight,
+    int? frameRateNumerator,
+    int? frameRateDenominator,
+    int? shutterBasisPoints,
+  }) async => _action(
+    await _host(session).setSequenceOutput(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      canvasWidth: canvasWidth,
+      canvasHeight: canvasHeight,
+      frameRateNumerator: frameRateNumerator,
+      frameRateDenominator: frameRateDenominator,
+      shutterBasisPoints: shutterBasisPoints,
     ),
   );
 

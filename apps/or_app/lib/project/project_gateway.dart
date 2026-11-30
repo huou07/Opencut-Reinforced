@@ -1996,6 +1996,7 @@ class ProjectSequenceTimeline {
     this.markers = const [],
     this.sequenceFrameRate,
     this.sequenceCanvas,
+    this.shutterBasisPoints = 0,
   });
 
   final String projectId;
@@ -2013,6 +2014,13 @@ class ProjectSequenceTimeline {
   final List<ProjectTimelineMarker> markers;
   final ProjectRationalRate? sequenceFrameRate;
   final ProjectSequenceCanvas? sequenceCanvas;
+
+  /// How long the sequence's own shutter stays open, in ten-thousandths of a frame.
+  ///
+  /// The third of the three values the nested programme reads. Zero is a CLOSED shutter —
+  /// one sample per frame, no motion blur — which is what a sequence starts at, and the
+  /// window could neither see nor set it while the renderer was already integrating it.
+  final int shutterBasisPoints;
 
   /// Every clip in the sequence, across its tracks.
   int get clipCount =>
@@ -4845,6 +4853,21 @@ abstract interface class ProjectGateway {
     required int frameRateDenominator,
     required int canvasWidth,
     required int canvasHeight,
+  });
+
+  /// Sets a sequence's own canvas, frame rate or shutter.
+  ///
+  /// A null half means "leave it alone"; a half-stated canvas or rate is refused by the
+  /// engine rather than defaulted, because the other half would be a number nobody typed.
+  Future<ProjectActionResult> setSequenceOutput(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    int? canvasWidth,
+    int? canvasHeight,
+    int? frameRateNumerator,
+    int? frameRateDenominator,
+    int? shutterBasisPoints,
   });
 
   /// Gives a sequence a different name.

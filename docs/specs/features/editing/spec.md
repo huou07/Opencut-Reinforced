@@ -493,6 +493,25 @@ MUST carry its own markers in the answer that describes it.
   the four legal pairs — and the panel lists both track kinds, so a level that can create a
   caption track and offer nothing to put on it is offering a track a person cannot use.
 
+**R16w.** The three values a held sequence states about its own OUTPUT — canvas, frame rate and
+shutter — MUST be settable wherever the sequence can be opened.
+
+* All three are read by the nested programme the renderer builds, so all three are values the
+  renderer APPLIES; R16a1 says a value a sequence holds must be one the renderer applies, and
+  this is the other half of that rule: a value it applies must be one a person can state.
+* Before this, a sequence made from the window was created at 24/1 and 1920×1080 and could never
+  be anything else, and its shutter could only be set from the terminal. A window that can make a
+  sequence and cannot say what shape it is makes one kind of sequence.
+* The three are asked for TOGETHER, because they answer one question — "what is this shot?" — and
+  a person who came to change the shutter must not have to restate a rate to keep it.
+* A half-stated canvas or rate is REFUSED rather than defaulted: the other half would be a number
+  nobody typed. A value left blank means "leave it alone", which the engine already spells as an
+  absent key.
+* The shutter is stated in DEGREES and converted once, at the door: 360 degrees is one frame
+  interval, so 180 degrees is 5 000 ten-thousandths. A dialog that showed the engine's number
+  divided by a hundred called a 180 degree shutter "50", which is the kind of wrong that reads
+  as a broken field rather than as a unit mistake.
+
 **R16v.** A sequence's NAME MUST be changeable after it is created, by the same rule that
 governs a name at creation.
 
@@ -564,6 +583,7 @@ governs a name at creation.
 | R16t | `apps/or_app/test/timeline_sequence_view_test.dart` (nine lanes) — the target rule from the one fact, two spellings of one scope comparing equal, and the reshaped sequence keeping each clip attached to its track; the panel's own 10 lanes in `sequence_contents_panel_test.dart` cover the hidden controls | widget |
 | R16u | `the_marker_control_follows_what_the_level_can_do`; `a_sequence_carries_its_own_markers_and_no_buses`; `a_marker_added_from_a_drill_in_lands_in_the_sequence` |
 | R16u (caption door) | `a_caption_inserted_inside_a_sequence_lands_on_its_caption_track`; `a caption track offers a caption and not only a title`; `a sequence with no caption track offers no caption button` |
+| R16w | `crates/or_app_bridge/src/api/timeline.rs::sequence_verb_tests::a_sequence_output_stage_can_be_stated_from_the_window` (all three land; one value at a time is the same door; asking for none is not an edit; a half-stated canvas is `INVALID_ARGUMENTS`; **proven red** by skipping the shutter write → `left: 0, right: 5000`); `apps/or_app/test/sequence_output_dialog_test.dart` (four lanes: the fields open on what the sequence is, a shutter asked for in degrees is answered in basis points, half a canvas cannot be submitted, a rate that is not `NUM/DEN` is refused in the field) | unit + widget |
 | R16v | `crates/or_core/src/application/tests/sequences.rs::a_sequence_can_be_renamed_after_it_is_created` (trimmed, the id unmoved, the timeline untouched, one undo step restoring the old name); `a_rename_a_creation_would_refuse_is_refused_the_same_way` (blank and oversized answer the name code, an unheld id answers the not-found code, and nothing lands); `crates/or_app_bridge/src/api/timeline.rs::sequence_verb_tests::a_sequence_the_window_makes_can_be_renamed`; `crates/or_cli/tests/semantic_cli.rs::timeline_a_sequence_can_be_renamed_after_it_is_created`; `apps/or_app/test/sequence_rename_test.dart` (three widget lanes: the field opens with the current name selected, a blank rename cannot be confirmed, a new sequence still opens empty and says Create) | unit + integration + widget |
 | R16t (spatial) | `crates/or_app_bridge/src/api/timeline.rs::sequence_edit_verb_tests::the_spatial_clip_edits_act_inside_the_shot` (slide moves the MIDDLE of three end-to-end clips, so the engine's neighbour requirement is satisfied rather than sidestepped; a set move gets its own track because a move on a packed track is refused for overlap; **proven red** by pointing the set move at an empty sequence id: `the set moved: "timeline ID must be a UUID"`) | unit |
 | R16t (duplicate) | `apps/or_app/test/duplicate_sequence_clip_test.dart` (four lanes over `duplicateRouteFor`, the pure decision that replaced a fallthrough; **proven red** by routing a compound clip to the text door: `Expected: DuplicateRoute:<DuplicateRoute.sequence>`). The first version of this file read `app_shell.dart` as text and stayed GREEN under that same sabotage — it proved the branch was written, not that it was taken | unit |

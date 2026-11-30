@@ -1373,6 +1373,15 @@ class ProjectSequenceTimelineView {
   /// A sequence MAY be marked; the answer travels with the rest of it.
   final List<ProjectTimelineMarkerView> markers;
 
+  /// How long the sequence's own shutter stays open, in ten-thousandths of a frame.
+  ///
+  /// The renderer integrates this window when it draws a compound clip, so a shot authored
+  /// at 180 degrees really is motion-blurred. The window could not see or set it: the view
+  /// carried the rate and the canvas and not the third value the same nested programme
+  /// reads, so "a value a sequence holds MUST be a value the renderer applies" (R16a1) was
+  /// true of the engine and unstateable in the app.
+  final int shutterBasisPoints;
+
   const ProjectSequenceTimelineView({
     required this.projectId,
     required this.projectInstanceId,
@@ -1383,6 +1392,7 @@ class ProjectSequenceTimelineView {
     this.sequenceCanvas,
     required this.tracks,
     required this.markers,
+    required this.shutterBasisPoints,
   });
 
   @override
@@ -1395,7 +1405,8 @@ class ProjectSequenceTimelineView {
       sequenceFrameRate.hashCode ^
       sequenceCanvas.hashCode ^
       tracks.hashCode ^
-      markers.hashCode;
+      markers.hashCode ^
+      shutterBasisPoints.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1410,7 +1421,8 @@ class ProjectSequenceTimelineView {
           sequenceFrameRate == other.sequenceFrameRate &&
           sequenceCanvas == other.sequenceCanvas &&
           tracks == other.tracks &&
-          markers == other.markers;
+          markers == other.markers &&
+          shutterBasisPoints == other.shutterBasisPoints;
 }
 
 /// One track inside a held sequence.

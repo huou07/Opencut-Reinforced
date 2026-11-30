@@ -15449,6 +15449,31 @@ class _FakeProjectGateway implements ProjectGateway {
     required int canvasHeight,
   }) async => const ProjectActionResult(succeeded: true);
 
+  /// Every output that was stated, so a lane can assert WHAT was asked for.
+  final List<(String, int?, int?, int?, int?, int?)> sequenceOutputs = [];
+
+  @override
+  Future<ProjectActionResult> setSequenceOutput(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    int? canvasWidth,
+    int? canvasHeight,
+    int? frameRateNumerator,
+    int? frameRateDenominator,
+    int? shutterBasisPoints,
+  }) async {
+    sequenceOutputs.add((
+      sequenceId,
+      canvasWidth,
+      canvasHeight,
+      frameRateNumerator,
+      frameRateDenominator,
+      shutterBasisPoints,
+    ));
+    return const ProjectActionResult(succeeded: true);
+  }
+
   @override
   Future<ProjectActionResult> renameTimelineSequence(
     ProjectSessionHandle session,

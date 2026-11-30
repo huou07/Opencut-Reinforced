@@ -140,7 +140,14 @@ void main() {
       ),
     );
     expect(find.text('Title shot'), findsOneWidget);
-    expect(find.text('2 track(s) · 3 clip(s)'), findsOneWidget);
+    // The counts line also states what the sequence IS now, because the three values the
+    // renderer reads are settable and a person reading "holds 3 clips" still cannot tell a
+    // 1080p shot from a 320x180 one.
+    expect(
+      find.textContaining('2 track(s) · 3 clip(s)'),
+      findsOneWidget,
+      reason: 'the counts are still the first thing the line says',
+    );
   });
 
   testWidgets('a failed read names the reason instead of looking empty', (

@@ -25,6 +25,7 @@ import 'editor_timeline_panel.dart';
 import 'composition_panel.dart';
 import 'sequence_contents_panel.dart';
 import 'sequence_name_dialog.dart';
+import 'sequence_output_dialog.dart';
 import 'meter_panel.dart';
 import 'scopes_panel.dart';
 import 'editor_tool_actions.dart';
@@ -125,6 +126,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onListProjectSequences,
     this.onCreateProjectSequence,
     this.onRenameSequence,
+    this.onSetSequenceOutput,
     this.onRenameOpenSequence,
     this.onReadSequenceTimeline,
     this.onAddSequenceTrack,
@@ -358,6 +360,17 @@ class EditorShellPreviewScreen extends StatefulWidget {
   /// is what draws dialogs; the screen only knows which sequence is on screen.
   final Future<bool> Function(String sequenceId, String currentName)?
   onRenameSequence;
+
+  /// States a held sequence's own canvas, frame rate and shutter.
+  ///
+  /// The three values the renderer reads when it draws a compound clip, carried as a callback
+  /// for the same reason a rename is: the shell owns the sessions and the dialogs.
+  final Future<bool> Function(
+    String sequenceId,
+    ProjectSequenceTimeline read,
+    SequenceOutputAnswer answer,
+  )?
+  onSetSequenceOutput;
 
   /// Renames the sequence this panel is showing.
   ///
@@ -1918,6 +1931,30 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   ///
   /// The same door as a title's, and the same dialog: the person is answering WHAT, and the
   /// panel already decided which track and where.
+  /// Asks for the open sequence's rate, shape and shutter, then applies what was stated.
+  Future<void> _editOpenSequenceOutput(ProjectSequenceTimeline read) async {
+    final apply = widget.onSetSequenceOutput;
+    if (apply == null) return;
+    final answer = await showDialog<SequenceOutputAnswer>(
+      context: context,
+      builder: (_) => SequenceOutputDialog(
+        width: read.sequenceCanvas?.width,
+        height: read.sequenceCanvas?.height,
+        rateNumerator: read.sequenceFrameRate?.numerator,
+        rateDenominator: read.sequenceFrameRate?.denominator,
+        shutterBasisPoints: read.shutterBasisPoints,
+      ),
+    );
+    if (!mounted || answer == null) return;
+    final landed = await apply(read.sequenceId, read, answer);
+    if (!mounted) return;
+    if (!landed) {
+      _showTimelineEditError('That sequence output could not be set.');
+      return;
+    }
+    await _reloadOpenSequence();
+  }
+
   /// Renames the open sequence, then re-reads it so the header shows the new name.
   Future<void> _renameOpenSequence(ProjectSequenceTimeline read) async {
     final rename = widget.onRenameSequence;
@@ -3213,6 +3250,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                     widget.onRenameSequence == null || _openSequence == null
                     ? null
                     : () => _renameOpenSequence(_openSequence!),
+                onEditOutput:
+                    widget.onSetSequenceOutput == null || _openSequence == null
+                    ? null
+                    : () => _editOpenSequenceOutput(_openSequence!),
                 onAskMove: _moveClipInsideOpenSequence,
                 onTrimClip: _trimClipInsideOpenSequence,
               ),
