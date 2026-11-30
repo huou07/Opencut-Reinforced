@@ -9,6 +9,26 @@ import 'package:or_app/screens/composition_panel.dart';
 /// Wraps the panel the way the Levels tool mounts it: a scroll view inside a
 /// raised column, so an overflow is a real failure rather than a widget the test
 /// gave more room than the product does.
+/// A job that has already finished, which is what a fake render answers now.
+///
+/// The panel watches a JOB rather than awaiting a blocking call, so a fake that returns
+/// `ProjectCompositionRefresh` no longer compiles — and the interesting cases here are
+/// what the row SAYS when a render ends, which a finished job carries in `detail`.
+ProjectExportJob _finished({
+  String state = 'succeeded',
+  String detail = '',
+  String message = '',
+  String failureMessage = '',
+}) => ProjectExportJob(
+  succeeded: true,
+  errorCode: '',
+  message: message,
+  jobId: 'job-1',
+  state: state,
+  detail: detail.isEmpty ? null : detail,
+  failureMessage: failureMessage.isEmpty ? null : failureMessage,
+);
+
 Widget _host(Widget child) => MaterialApp(
   home: Scaffold(
     backgroundColor: OrColors.background,
@@ -503,13 +523,10 @@ void main() {
           onRefresh: () {},
           onRender: (id) async {
             asked.add(id);
-            return ProjectCompositionRefresh(
-              id: id,
-              rendered: true,
-              state: 'current',
-              frameCount: 30,
-            );
+            return _finished(detail: 'wrote 30 frame(s)');
           },
+          onRenderStatus: (jobId) async =>
+              _finished(detail: 'wrote 30 frame(s)'),
         ),
       ),
     );
@@ -530,8 +547,7 @@ void main() {
           CompositionPanel(
             compositions: [_link(id: 'link-$state', state: state)],
             onRefresh: () {},
-            onRender: (id) async =>
-                ProjectCompositionRefresh(id: id, rendered: true),
+            onRender: (id) async => _finished(),
           ),
         ),
       );
@@ -556,8 +572,21 @@ void main() {
           onRender: (id) async {
             calls += 1;
             await gate.future;
-            return ProjectCompositionRefresh(id: id, rendered: true);
+            return _finished(detail: 'wrote 12 frame(s)');
           },
+          // The row stays "in flight" while the gate is shut and settles once it opens.
+          // A status that NEVER settles would leave the watcher polling for ever, and
+          // `pumpAndSettle` would time out — which is a lane that hangs rather than one
+          // that fails, and it hid the once-only claim behind a timeout.
+          onRenderStatus: (jobId) async => gate.isCompleted
+              ? _finished(detail: 'wrote 12 frame(s)')
+              : const ProjectExportJob(
+                  succeeded: true,
+                  errorCode: '',
+                  message: '',
+                  jobId: 'job-1',
+                  state: 'running',
+                ),
         ),
       ),
     );
@@ -650,6 +679,96 @@ void main() {
     );
   });
 
+  testWidgets(
+    'a running render says how far it has got and offers its own stop',
+    (tester) async {
+      // The row's gap was that a render was a call with no percentage and no cancel. A job
+      // makes both possible, and this is what a person sees: the count climbing and a stop
+      // beside the spinner.
+      final cancelled = <String>[];
+      final shutdown = Completer<void>();
+      await tester.pumpWidget(
+        _host(
+          CompositionPanel(
+            compositions: [_link(id: 'link-progress', state: 'stale')],
+            onRefresh: () {},
+            onRender: (id) async => const ProjectExportJob(
+              succeeded: true,
+              errorCode: '',
+              message: 'Render queued.',
+              jobId: 'job-9',
+              state: 'queued',
+            ),
+            onRenderStatus: (jobId) async => shutdown.isCompleted
+                ? _finished(state: 'cancelled')
+                : ProjectExportJob(
+                    succeeded: true,
+                    errorCode: '',
+                    message: 'Render status.',
+                    jobId: 'job-9',
+                    state: 'running',
+                    progressCompleted: BigInt.from(74),
+                    progressTotal: BigInt.from(96),
+                  ),
+            onCancelRender: (jobId) async {
+              cancelled.add(jobId);
+              shutdown.complete();
+              return _finished(state: 'cancelled');
+            },
+          ),
+        ),
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('composition-render-link-progress')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        find.textContaining('74 of 96'),
+        findsOneWidget,
+        reason: 'a running render must say how far it has got',
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('composition-stop-link-progress')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(cancelled, [
+        'job-9',
+      ], reason: 'the stop must reach the job it names');
+      expect(
+        find.textContaining('Stopped'),
+        findsOneWidget,
+        reason: 'a stopped render must say it was stopped',
+      );
+      // The stop control is gone once nothing is running: a control that is always drawn is
+      // usually a lie.
+      expect(
+        find.byKey(const ValueKey('composition-stop-link-progress')),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets('a row with no render running offers no stop', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        CompositionPanel(
+          compositions: [_link(id: 'link-idle', state: 'stale')],
+          onRefresh: () {},
+          onRender: (id) async => _finished(),
+          onRenderStatus: (jobId) async => _finished(),
+          onCancelRender: (jobId) async => _finished(state: 'cancelled'),
+        ),
+      ),
+    );
+    expect(
+      find.byKey(const ValueKey('composition-stop-link-idle')),
+      findsNothing,
+      reason: 'a stop with nothing to stop is a button that does nothing',
+    );
+  });
+
   testWidgets('a render with nothing to do says so on the row', (tester) async {
     // The other answer that changes no ledger state: the link is stale by digest but
     // the render declines. `ProjectCompositionRefresh.label` already carries the
@@ -659,11 +778,11 @@ void main() {
         CompositionPanel(
           compositions: [_link(id: 'link-current', state: 'stale')],
           onRefresh: () {},
-          onRender: (id) async => ProjectCompositionRefresh(
-            id: id,
-            rendered: false,
-            refusal: 'it has moved on',
-          ),
+          onRender: (id) async => _finished(),
+          // The engine's own sentence for a declined render, carried on the job: the
+          // refusal is what the row must say, not a generic "done".
+          onRenderStatus: (jobId) async =>
+              _finished(detail: 'Left alone — it has moved on.'),
         ),
       ),
     );

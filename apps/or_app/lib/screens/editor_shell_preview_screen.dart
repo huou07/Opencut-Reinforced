@@ -1361,15 +1361,56 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     return answer;
   }
 
-  Future<ProjectCompositionRefresh> _renderComposition(String id) async {
+  /// Queues one render, and reloads the list once it finishes.
+  ///
+  /// The reload is what makes the row agree with the FILE: the ledger is rewritten by the
+  /// render itself, so the list on screen is stale the moment a render lands.
+  Future<ProjectExportJob> _renderComposition(String id) async {
     final gateway = widget.projectGateway;
     final session = widget.projectSession;
     if (gateway == null || session == null) {
-      return ProjectCompositionRefresh(id: id, rendered: false);
+      return const ProjectExportJob(
+        succeeded: false,
+        errorCode: 'NO_SESSION',
+        message: 'This window has no project open.',
+        jobId: '',
+        state: 'failed',
+      );
     }
-    final answer = await gateway.refreshComposition(session, id);
-    await _loadCompositions();
-    return answer;
+    // No reload here: the job has only been QUEUED, and the ledger has not been written
+    // yet. Reloading now reads the file the render has not reached and leaves the row
+    // stale for ever. The panel reloads when the job settles.
+    return gateway.renderComposition(session, id);
+  }
+
+  Future<ProjectExportJob> _compositionRenderStatus(String jobId) async {
+    final gateway = widget.projectGateway;
+    final session = widget.projectSession;
+    if (gateway == null || session == null) {
+      return const ProjectExportJob(
+        succeeded: false,
+        errorCode: 'NO_SESSION',
+        message: 'This window has no project open.',
+        jobId: '',
+        state: 'failed',
+      );
+    }
+    return gateway.compositionRenderStatus(session, jobId);
+  }
+
+  Future<ProjectExportJob> _cancelCompositionRender(String jobId) async {
+    final gateway = widget.projectGateway;
+    final session = widget.projectSession;
+    if (gateway == null || session == null) {
+      return const ProjectExportJob(
+        succeeded: false,
+        errorCode: 'NO_SESSION',
+        message: 'This window has no project open.',
+        jobId: '',
+        state: 'failed',
+      );
+    }
+    return gateway.cancelCompositionRender(session, jobId);
   }
 
   /// Opens the clip a render went into.
@@ -2601,6 +2642,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   onOpenCompositionClip: _openCompositionClip,
                   onLoadCompositionDependencies: _loadCompositionDependencies,
                   onRenderComposition: _renderComposition,
+                  onCompositionRenderStatus: _compositionRenderStatus,
+                  onCancelCompositionRender: _cancelCompositionRender,
+                  onCompositionRenderFinished: () =>
+                      unawaited(_loadCompositions()),
                   onToggleCompositionWatch: _toggleCompositionWatch,
                   sequence: _openSequence,
                   sequenceLoading: _openSequenceLoading,
@@ -3902,6 +3947,9 @@ class _EditorToolPanel extends StatelessWidget {
     this.onOpenCompositionClip,
     this.onLoadCompositionDependencies,
     this.onRenderComposition,
+    this.onCompositionRenderStatus,
+    this.onCancelCompositionRender,
+    this.onCompositionRenderFinished,
     this.onToggleCompositionWatch,
     this.masterGainMillidecibels,
     this.masterCeilingMillidecibels,
@@ -3961,11 +4009,22 @@ class _EditorToolPanel extends StatelessWidget {
   final Future<List<ProjectCompositionDependency>> Function(String id)?
   onLoadCompositionDependencies;
 
-  /// Renders one link again, on request.
+  /// Queues one link's render, on request.
   ///
-  /// Absent rather than inert without a session, the same rule the files button follows.
-  final Future<ProjectCompositionRefresh> Function(String id)?
-  onRenderComposition;
+  /// The job form, absent rather than inert without a session, the same rule the files
+  /// button follows.
+  final Future<ProjectExportJob> Function(String id)? onRenderComposition;
+
+  /// What a queued render is doing.
+  final Future<ProjectExportJob> Function(String jobId)?
+  onCompositionRenderStatus;
+
+  /// Stops a queued render between frames.
+  final Future<ProjectExportJob> Function(String jobId)?
+  onCancelCompositionRender;
+
+  /// Told once a queued render settles, so the list can be re-read.
+  final VoidCallback? onCompositionRenderFinished;
 
   /// Asks one render to keep itself current, or stops asking.
   ///
@@ -4231,6 +4290,9 @@ class _EditorToolPanel extends StatelessWidget {
                       onSelect: onOpenCompositionClip,
                       onLoadDependencies: onLoadCompositionDependencies,
                       onRender: onRenderComposition,
+                      onRenderStatus: onCompositionRenderStatus,
+                      onCancelRender: onCancelCompositionRender,
+                      onRenderFinished: onCompositionRenderFinished,
                       onToggleWatch: onToggleCompositionWatch,
                     ),
                     MeterPanel(

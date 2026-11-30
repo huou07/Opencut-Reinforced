@@ -95,3 +95,40 @@ a render still in progress when its cancel was accepted must end cancelled, not 
   in that nobody has yet watched a scene render's bar.
 - `MotionSequenceError::Cancelled` is not mapped to a distinct job failure code; a cancelled job
   ends `Cancelled` through the manager, which is the answer that matters.
+
+## The window, and the failure it produced on the way
+
+The bridge verbs existed and nothing called them. Wiring the panel turned up the defect this
+row has produced once before, in a different place:
+
+**The first version reloaded the list when the render was QUEUED.** The ledger is rewritten by the
+render itself, so a reload at queue time reads a file the render has not reached — and the row
+keeps saying "stale" about a render that has just happened. That is *"looks like it works and never
+settles"*, which is the same sentence the row already carries from the day the panel was drawn from
+the ledger rather than from the answer.
+
+The reload moved to the moment the job SETTLES. `onRenderFinished` and `onRenderSettled` are the
+same rule: nothing on screen may disagree with the file.
+
+Three smaller things the wiring taught:
+
+- **A fake gateway that never recorded the render could not tell a shell that re-reads the ledger
+  from one that assumed the answer.** `_FakeProjectGateway.renderComposition` now mutates its own
+  list, exactly as the engine does, because the lane's claim is "the row settles" and a fake that
+  never moved would make that claim unfalsifiable.
+- **`pumpAndSettle` returns before the first poll.** The row asks again every 250 ms; a lane that
+  only waited for "settled" would pass on a panel that never polled at all. The lane pumps the
+  interval explicitly.
+- **The fake's status had to be able to reach a terminal state.** The first version returned a
+  never-completing `Completer`, so `pumpAndSettle` timed out — a lane that HANGS rather than one
+  that fails, which hid the once-only claim behind a timeout.
+
+## Proven red
+
+- Disconnecting the stop control: `a running render must say how far it has got` failed with
+  `Found 0 widgets with text containing 74 of 96`.
+- Returning the message instead of the count: same assertion, same sentence — the percentage is the
+  claim, not the presence of a status line.
+
+Rust **2287 passed / 0 failed**; Flutter **1121 passed / 6 skipped**; clippy 0; `check-repo.sh`
+1718 tracked files. Row 183 → **EXISTING_GOOD**, tally **103 EXISTING_GOOD / 4 PARTIAL / 1 BLOCKED**.

@@ -1025,14 +1025,23 @@ void main() {
     await tester.ensureVisible(button);
     await tester.pumpAndSettle();
     await tester.tap(button);
+    // A render is a JOB now, so the row asks again every quarter second until it settles.
+    // `pumpAndSettle` alone returns before the first poll, which is why this pumps the
+    // interval explicitly: a lane that waited for "settled" would pass on a panel that
+    // never polled at all.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
 
     // The BUTTON is only half of it: the shell has to reach the gateway, and the list
     // has to be re-read afterwards. A button wired to a callback nobody supplied looks
     // exactly like a working one until it is pressed.
-    expect(gateway.refreshedLinks, [
+    // The row queues a JOB now rather than awaiting a blocking refresh, so this asks about
+    // the job: a shell that still called the old verb would leave this list empty, which is
+    // exactly what happened when the panel moved and this lane did not.
+    expect(gateway.renderedLinksAsJobs, [
       'link-renderable',
-    ], reason: 'the shell must ask the engine to render the row it drew');
+    ], reason: 'the shell must queue a render for the row it drew');
     // And the row SETTLES: the panel is drawn from the ledger, so a shell that rendered
     // without re-reading would leave a row saying stale about a render that just
     // happened — "looks like it works and never settles", in the panel this time.
@@ -16873,6 +16882,87 @@ class _FakeProjectGateway implements ProjectGateway {
   /// Every id a refresh was asked about, in order, so a lane can prove the button asked
   /// once rather than on every rebuild.
   final List<String> refreshedLinks = [];
+
+  /// The job triple a render row uses now.
+  ///
+  /// The fake answers a FINISHED job on the first poll, which is what a shell that
+  /// watches a render sees when the render was quick: the point of these three here is
+  /// that the row asks for a job at all, not to simulate a slow encode.
+  final List<String> renderedLinksAsJobs = [];
+  final List<String> cancelledRenderJobs = [];
+
+  @override
+  Future<ProjectExportJob> renderComposition(
+    ProjectSessionHandle handle,
+    String id,
+  ) async {
+    renderedLinksAsJobs.add(id);
+    // The ENGINE writes the ledger while the render runs, so by the time the job settles
+    // the row's state has already moved. The fake keeps that contract: a fake whose list
+    // never moved could not tell a shell that re-reads the ledger from one that assumed
+    // the answer, and "the row settles" is the claim this lane makes.
+    final answer =
+        refreshesByLink[id] ??
+        ProjectCompositionRefresh(
+          id: id,
+          rendered: true,
+          state: 'current',
+          frameCount: 30,
+        );
+    if (answer.rendered) {
+      compositions = [
+        for (final row in compositions)
+          if (row.id == id)
+            ProjectComposition(
+              id: row.id,
+              mediaId: row.mediaId,
+              sourceKind: row.sourceKind,
+              source: row.source,
+              output: row.output,
+              state: answer.state,
+              detail: row.detail,
+              dependencies: row.dependencies,
+            )
+          else
+            row,
+      ];
+    }
+    return const ProjectExportJob(
+      succeeded: true,
+      errorCode: '',
+      message: 'Render queued.',
+      jobId: 'job-fake',
+      state: 'queued',
+    );
+  }
+
+  @override
+  Future<ProjectExportJob> compositionRenderStatus(
+    ProjectSessionHandle handle,
+    String jobId,
+  ) async => const ProjectExportJob(
+    succeeded: true,
+    errorCode: '',
+    message: 'Render status.',
+    jobId: 'job-fake',
+    state: 'succeeded',
+    detail: 'wrote 30 frame(s)',
+  );
+
+  @override
+  Future<ProjectExportJob> cancelCompositionRender(
+    ProjectSessionHandle handle,
+    String jobId,
+  ) async {
+    cancelledRenderJobs.add(jobId);
+    return const ProjectExportJob(
+      succeeded: true,
+      errorCode: '',
+      message: 'Render cancelled.',
+      jobId: 'job-fake',
+      state: 'cancelled',
+    );
+  }
 
   @override
   Future<ProjectCompositionRefresh> refreshComposition(

@@ -4538,6 +4538,28 @@ abstract interface class ProjectGateway {
     String id,
   );
 
+  /// Starts rendering one link as a job, and answers the job it queued.
+  ///
+  /// The job form rather than [refreshComposition], because a render can be long: a
+  /// caller that awaited a blocking call froze for its whole length and had no way to
+  /// stop it. This returns as soon as the work is queued, and the row polls.
+  Future<ProjectExportJob> renderComposition(
+    ProjectSessionHandle session,
+    String id,
+  );
+
+  /// What a render started by [renderComposition] is doing.
+  Future<ProjectExportJob> compositionRenderStatus(
+    ProjectSessionHandle session,
+    String jobId,
+  );
+
+  /// Stops a render between frames.
+  Future<ProjectExportJob> cancelCompositionRender(
+    ProjectSessionHandle session,
+    String jobId,
+  );
+
   /// Asks one render to keep itself current, or stops asking.
   ///
   /// Answers what the ledger now says rather than what was asked for, because the write

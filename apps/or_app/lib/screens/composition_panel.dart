@@ -26,6 +26,9 @@ class CompositionPanel extends StatelessWidget {
     this.onSelect,
     this.onLoadDependencies,
     this.onRender,
+    this.onRenderStatus,
+    this.onCancelRender,
+    this.onRenderFinished,
     this.onToggleWatch,
   });
 
@@ -49,13 +52,29 @@ class CompositionPanel extends StatelessWidget {
   final Future<List<ProjectCompositionDependency>> Function(String id)?
   onLoadDependencies;
 
-  /// Asks the engine to render one link again, and answers what came of it.
+  /// Queues one link's render and answers the job that will run it.
   ///
-  /// Absent rather than inert without a session, the same rule Refresh follows. It is
-  /// only offered on a [ProjectComposition.isStale] row: a render is a job the app runs,
-  /// and running one for a link that needs no render is the failure mode the verb itself
-  /// refuses (`R22`).
-  final Future<ProjectCompositionRefresh> Function(String id)? onRender;
+  /// The JOB form rather than a blocking call that answers when the file is written: a
+  /// render can run for minutes, and a panel that awaited it froze for their length and
+  /// offered no way out. Absent rather than inert without a session, the same rule Refresh
+  /// follows, and only offered on a [ProjectComposition.isStale] row because running a
+  /// render for a link that needs none is the failure the verb itself refuses (R22).
+  final Future<ProjectExportJob> Function(String id)? onRender;
+
+  /// What a queued render is doing, and how far it has got.
+  final Future<ProjectExportJob> Function(String jobId)? onRenderStatus;
+
+  /// Stops a render between frames.
+  final Future<ProjectExportJob> Function(String jobId)? onCancelRender;
+
+  /// Told once a queued render reaches a terminal state.
+  ///
+  /// The panel is drawn from the LEDGER, and the ledger is rewritten by the render
+  /// itself — so a row keeps saying "stale" about a render that has just happened unless
+  /// somebody re-reads the file. Reloading when the job is QUEUED (which is what the
+  /// first version did) reads a ledger the render has not reached yet, and the row stays
+  /// stale for ever: "looks like it works and never settles".
+  final VoidCallback? onRenderFinished;
 
   /// Asks this render to keep itself current, or stops asking.
   ///
@@ -131,6 +150,9 @@ class CompositionPanel extends StatelessWidget {
                   onRender: onRender == null || !row.isStale
                       ? null
                       : () => onRender!(row.id),
+                  onRenderStatus: onRenderStatus,
+                  onCancelRender: onCancelRender,
+                  onRenderFinished: onRenderFinished,
                   onToggleWatch: onToggleWatch == null
                       ? null
                       : (watching) =>
@@ -151,14 +173,26 @@ class _CompositionRow extends StatefulWidget {
     this.onSelect,
     this.onLoadDependencies,
     this.onRender,
+    this.onRenderStatus,
+    this.onCancelRender,
+    this.onRenderFinished,
     this.onToggleWatch,
   });
 
   final ProjectComposition composition;
   final VoidCallback? onSelect;
 
-  /// Renders this link again. Present only on a stale row.
-  final Future<ProjectCompositionRefresh> Function()? onRender;
+  /// Queues this link's render. Present only on a stale row.
+  final Future<ProjectExportJob> Function()? onRender;
+
+  /// What the queued render is doing.
+  final Future<ProjectExportJob> Function(String jobId)? onRenderStatus;
+
+  /// Stops the queued render between frames.
+  final Future<ProjectExportJob> Function(String jobId)? onCancelRender;
+
+  /// Told once this row's render settles.
+  final VoidCallback? onRenderFinished;
 
   /// Asks this render to keep itself current, or stops asking. Present only with a
   /// session.
@@ -189,6 +223,9 @@ class _CompositionRowState extends State<_CompositionRow> {
   /// True while a render is running, so the button cannot be pressed twice and the row
   /// says what is happening instead of looking inert.
   bool _rendering = false;
+
+  /// The job a press queued, so the stop control knows what to stop.
+  String? _jobId;
 
   /// True while the bell is being written, so a second press cannot race the first.
   bool _toggling = false;
@@ -227,8 +264,21 @@ class _CompositionRowState extends State<_CompositionRow> {
     if (render == null) return;
     setState(() => _rendering = true);
     try {
-      final answer = await render();
-      if (mounted) setState(() => _answer = answer.label);
+      // The job form: queue it, then WATCH it. A blocking call would have frozen the
+      // panel for the whole render, which for a long scene is minutes of a window that
+      // answers nothing — and no way to stop it.
+      final started = await render();
+      _jobId = started.jobId;
+      if (!started.succeeded) {
+        if (mounted) {
+          setState(
+            () => _answer = 'The render could not start: ${started.message}',
+          );
+        }
+        return;
+      }
+      await _watchRender(started.jobId);
+      return;
     } on ProjectGatewayException catch (error) {
       // The engine's own message is where the reason lives, so it is read here rather
       // than dropped: a spinner that stops with the row unchanged is indistinguishable
@@ -245,6 +295,79 @@ class _CompositionRowState extends State<_CompositionRow> {
     } finally {
       if (mounted) setState(() => _rendering = false);
     }
+  }
+
+  /// Follows a queued render to its end, saying how far it has got.
+  ///
+  /// A poll rather than a stream because the engine answers on demand: the job's own
+  /// record is the truth, and asking it every quarter second is one IPC round trip
+  /// against a render that draws thousands of frames.
+  Future<void> _watchRender(String jobId) async {
+    final status = widget.onRenderStatus;
+    if (status == null) {
+      if (mounted) setState(() => _rendering = false);
+      return;
+    }
+    var last = '';
+    while (mounted) {
+      final job = await status(jobId);
+      final progress =
+          job.progressTotal == null || job.progressTotal == BigInt.zero
+          ? job.message
+          : '${job.progressCompleted ?? BigInt.zero} of ${job.progressTotal} frame(s)';
+      if (progress != last) {
+        last = progress;
+        if (mounted) setState(() => _answer = progress);
+      }
+      if (job.state == 'succeeded') {
+        if (mounted) {
+          setState(() {
+            // The detail is the JOB's own sentence: a render that wrote a file names the
+            // frames, and one that declined names what it found. A generic "Rendered."
+            // for both would repeat the defect this row already fixed once.
+            _answer = job.detail ?? 'Rendered again.';
+            _rendering = false;
+            _jobId = null;
+          });
+          // The ledger was rewritten while the render ran, so the LIST on screen is now
+          // out of date. Without this the row keeps saying "stale" about a render that
+          // has just happened: "looks like it works and never settles."
+          widget.onRenderFinished?.call();
+        }
+        return;
+      }
+      if (job.state == 'failed' || job.state == 'cancelled') {
+        if (mounted) {
+          setState(() {
+            _answer = job.state == 'cancelled'
+                ? 'Stopped.'
+                : (job.failureMessage ?? job.message);
+            _rendering = false;
+            _jobId = null;
+          });
+          // A cancelled render still wrote nothing, but the LEDGER may have moved for
+          // another reason (a sweep, another window), so the row re-reads rather than
+          // assuming either way.
+          widget.onRenderFinished?.call();
+        }
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+  }
+
+  /// Asks the running render to stop between frames.
+  Future<void> _stopRender() async {
+    final cancel = widget.onCancelRender;
+    final jobId = _jobId;
+    if (cancel == null || jobId == null) return;
+    try {
+      await cancel(jobId);
+    } on ProjectGatewayException catch (error) {
+      if (mounted) setState(() => _answer = projectErrorMessage(error));
+    }
+    // The watcher sees `cancelled` on its next poll and clears `_rendering`, so nothing
+    // is unwound here: one place decides when a render is over.
   }
 
   Future<void> _expand() async {
@@ -356,6 +479,26 @@ class _CompositionRowState extends State<_CompositionRow> {
                             size: 12,
                             color: OrColors.warning,
                           ),
+                  ),
+                // The stop control exists only while there is something to stop. A stop
+                // that is always drawn is a button that is usually a lie.
+                if (_rendering &&
+                    _jobId != null &&
+                    widget.onCancelRender != null)
+                  IconButton(
+                    key: ValueKey('composition-stop-${composition.id}'),
+                    tooltip: 'Stop this render after the frame it is drawing',
+                    onPressed: _stopRender,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 24,
+                      height: 24,
+                    ),
+                    icon: const Icon(
+                      Icons.stop_circle_outlined,
+                      size: 12,
+                      color: OrColors.warning,
+                    ),
                   ),
                 if (widget.onToggleWatch != null)
                   IconButton(

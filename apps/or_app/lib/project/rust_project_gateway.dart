@@ -1491,6 +1491,54 @@ class RustProjectGateway implements ProjectGateway {
       (await _host(session).compositionFingerprint()).toInt();
 
   @override
+  Future<ProjectExportJob> renderComposition(
+    ProjectSessionHandle session,
+    String id,
+  ) async {
+    // The identity comes from the session's own describe(), not from a read model the
+    // form happened to hold: a render is submitted to the runtime that owns the project,
+    // and a stale read model would name a revision the host has already moved past.
+    final identity = _readModel(await _host(session).summary());
+    return _exportJob(
+      await _host(session).renderComposition(
+        projectId: identity.projectId,
+        projectInstanceId: identity.projectInstanceId,
+        linkId: id,
+      ),
+    );
+  }
+
+  @override
+  Future<ProjectExportJob> compositionRenderStatus(
+    ProjectSessionHandle session,
+    String jobId,
+  ) async {
+    final identity = _readModel(await _host(session).summary());
+    return _exportJob(
+      await _host(session).compositionRenderStatus(
+        projectId: identity.projectId,
+        projectInstanceId: identity.projectInstanceId,
+        jobId: jobId,
+      ),
+    );
+  }
+
+  @override
+  Future<ProjectExportJob> cancelCompositionRender(
+    ProjectSessionHandle session,
+    String jobId,
+  ) async {
+    final identity = _readModel(await _host(session).summary());
+    return _exportJob(
+      await _host(session).cancelCompositionRender(
+        projectId: identity.projectId,
+        projectInstanceId: identity.projectInstanceId,
+        jobId: jobId,
+      ),
+    );
+  }
+
+  @override
   Future<ProjectCompositionRefresh> refreshComposition(
     ProjectSessionHandle session,
     String id,
