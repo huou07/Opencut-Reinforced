@@ -2492,6 +2492,59 @@ class RustProjectGateway implements ProjectGateway {
   );
 
   @override
+  Future<ProjectActionResult> moveSequenceMarker(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String markerId,
+    required ProjectRationalTime timelineTime,
+  }) async => _action(
+    await _host(session).moveSequenceMarker(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      markerId: markerId,
+      timelineTimeNumerator: timelineTime.numerator.toInt(),
+      timelineTimeDenominator: timelineTime.denominator,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> renameSequenceMarker(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String markerId,
+    required String label,
+  }) async => _action(
+    await _host(session).renameSequenceMarker(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      markerId: markerId,
+      label: label,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> deleteSequenceMarker(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String markerId,
+  }) async => _action(
+    await _host(session).deleteSequenceMarker(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      markerId: markerId,
+    ),
+  );
+
+  @override
   Future<ProjectActionResult> moveTimelineMarker(
     ProjectSessionHandle session,
     ProjectReadModel current, {

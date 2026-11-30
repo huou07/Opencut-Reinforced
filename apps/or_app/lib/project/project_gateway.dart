@@ -5004,6 +5004,33 @@ abstract interface class ProjectGateway {
     required ProjectRationalTime timelineTime,
     required String label,
   });
+
+  /// Moves a marker inside the sequence a drill-in is showing.
+  Future<ProjectActionResult> moveSequenceMarker(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String markerId,
+    required ProjectRationalTime timelineTime,
+  });
+
+  /// Renames a marker inside the sequence a drill-in is showing.
+  Future<ProjectActionResult> renameSequenceMarker(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String markerId,
+    required String label,
+  });
+
+  /// Deletes a marker inside the sequence a drill-in is showing.
+  Future<ProjectActionResult> deleteSequenceMarker(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String markerId,
+  });
+
   Future<ProjectActionResult> moveTimelineMarker(
     ProjectSessionHandle session,
     ProjectReadModel current, {

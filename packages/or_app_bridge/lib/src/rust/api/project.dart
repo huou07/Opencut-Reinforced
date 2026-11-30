@@ -200,6 +200,15 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required int canvasHeight,
   });
 
+  /// Deletes a marker inside the SEQUENCE a drill-in is showing.
+  Future<ProjectActionResult> deleteSequenceMarker({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String markerId,
+  });
+
   Future<ProjectActionResult> deleteTimelineClip({
     required String projectId,
     required String projectInstanceId,
@@ -500,6 +509,28 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required int deltaDenominator,
   });
 
+  /// Moves, renames or deletes a marker inside the SEQUENCE a drill-in is showing.
+  ///
+  /// The ruler draws a sequence's markers now, and each one's own menu offered only the ROOT
+  /// verbs: pressing Delete on a shot's marker asked the project's own timeline for a marker
+  /// with that id — which either deleted an unrelated root marker that happened to share the
+  /// id or refused as not-found, and either way the marker on screen stayed. One verb per
+  /// action, each routed through the one scoped door, because the engine already allows all
+  /// three (`timeline.marker.move|rename|delete` are scoped verbs).
+  ///
+  /// `time`, `label` and the marker are all optional and exactly one action is named: a verb
+  /// that carried all three would let a caller ask for a move and a rename at once, and the
+  /// engine has separate commands for a reason (each is one undo step).
+  Future<ProjectActionResult> moveSequenceMarker({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String markerId,
+    required PlatformInt64 timelineTimeNumerator,
+    required int timelineTimeDenominator,
+  });
+
   /// Moves a track INSIDE a held sequence to a new position.
   Future<ProjectActionResult> moveSequenceTrack({
     required String projectId,
@@ -789,6 +820,16 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String projectInstanceId,
     required BigInt expectedRevision,
     required String name,
+  });
+
+  /// Renames a marker inside the SEQUENCE a drill-in is showing.
+  Future<ProjectActionResult> renameSequenceMarker({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String markerId,
+    required String label,
   });
 
   Future<ProjectActionResult> renameTimelineMarker({

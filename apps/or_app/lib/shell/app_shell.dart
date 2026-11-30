@@ -1827,6 +1827,7 @@ class _AppShellState extends State<AppShell> {
               onRemoveSequenceClip: _removeSequenceClip,
               onInsertSequenceTitle: _insertSequenceTitle,
               onInsertSequenceCaption: _insertSequenceCaption,
+              onEditSequenceMarker: _editSequenceMarker,
               onAskMoveSequenceClip: _moveSequenceClip,
               onTrimSequenceClip: _trimSequenceClip,
               onUpdateSequenceTextClip: _updateSequenceTextClip,
@@ -6460,6 +6461,51 @@ class _AppShellState extends State<AppShell> {
   /// The gap this closes: the window could make a sequence, add a track and take a clip
   /// out, but had no way to put one in — so every sequence made here stayed empty and the
   /// compound clip drawing it was transparent.
+  /// Moves, renames or deletes a marker of a held sequence, answering whether it landed.
+  ///
+  /// Which verb runs comes from WHICH argument arrived — a time moves, a label renames, neither
+  /// deletes — because the engine has one command per action and each is one undo step.
+  Future<bool> _editSequenceMarker(
+    String sequenceId,
+    String markerId, {
+    ProjectRationalTime? timelineTime,
+    String? label,
+  }) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final ProjectActionResult result;
+      if (timelineTime != null) {
+        result = await widget.projectGateway.moveSequenceMarker(
+          session,
+          current,
+          sequenceId: sequenceId,
+          markerId: markerId,
+          timelineTime: timelineTime,
+        );
+      } else if (label != null) {
+        result = await widget.projectGateway.renameSequenceMarker(
+          session,
+          current,
+          sequenceId: sequenceId,
+          markerId: markerId,
+          label: label,
+        );
+      } else {
+        result = await widget.projectGateway.deleteSequenceMarker(
+          session,
+          current,
+          sequenceId: sequenceId,
+          markerId: markerId,
+        );
+      }
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Puts a caption inside a held sequence, answering whether it landed.
   ///
   /// The same shape as the title's, and a different verb: the engine refuses a title on a

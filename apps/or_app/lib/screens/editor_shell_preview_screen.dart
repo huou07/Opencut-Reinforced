@@ -143,6 +143,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onRippleDeleteSequenceClip,
     this.onAskTitleText,
     this.onInsertSequenceCaption,
+    this.onEditSequenceMarker,
     this.onUpdateTimelineTextClip,
     this.onMoveTimelineClip,
     this.onMoveTimelineClips,
@@ -487,6 +488,20 @@ class EditorShellPreviewScreen extends StatefulWidget {
     String text,
   )?
   onInsertSequenceCaption;
+
+  /// Moves, renames or deletes a marker inside a held sequence, answering whether it landed.
+  ///
+  /// The ruler draws a sequence's markers now, and each one's own menu reached the ROOT verbs:
+  /// pressing Delete on a shot's marker asked the project's own timeline for a marker with that
+  /// id, which either found nothing or found an unrelated root marker — and the marker on screen
+  /// stayed either way.
+  final Future<bool> Function(
+    String sequenceId,
+    String markerId, {
+    ProjectRationalTime? timelineTime,
+    String? label,
+  })?
+  onEditSequenceMarker;
 
   final Future<void> Function(
     ProjectReadModel,
@@ -1853,6 +1868,37 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     await _reloadOpenSequence();
   }
 
+  /// Moves, renames or deletes a marker of the open sequence.
+  ///
+  /// One handler rather than three: the panel's three callbacks differ only in which argument
+  /// they carry, and the door below picks the verb from that. The engine keeps them separate
+  /// commands because each is one undo step; the window does not have to repeat the split three
+  /// times to honour it.
+  Future<void> _editSequenceMarker(
+    ProjectReadModel expected,
+    ProjectTimelineMarker marker, {
+    ProjectRationalTime? timelineTime,
+    String? label,
+  }) async {
+    final edit = widget.onEditSequenceMarker;
+    final open = _openSequence;
+    if (edit == null || open == null) return;
+    final landed = await edit(
+      open.sequenceId,
+      marker.markerId,
+      timelineTime: timelineTime,
+      label: label,
+    );
+    if (!mounted) return;
+    if (!landed) {
+      _showTimelineEditError(
+        'That marker could not be changed inside the sequence.',
+      );
+      return;
+    }
+    await _reloadOpenSequence();
+  }
+
   /// Asks for a caption's words and puts them on the open sequence's caption track.
   ///
   /// The same door as a title's, and the same dialog: the person is answering WHAT, and the
@@ -2816,9 +2862,20 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                         ),
                         'Those words could not be changed inside the sequence.',
                       ),
-            onMoveMarker: widget.onMoveTimelineMarker,
-            onRenameMarker: widget.onRenameTimelineMarker,
-            onDeleteMarker: widget.onDeleteTimelineMarker,
+            // Inside a drill-in these three act on the SEQUENCE's marker. They used to reach
+            // the root verbs, and the ruler draws the shot's markers: the delete either found
+            // nothing or found an unrelated root marker, and the row on screen stayed.
+            onMoveMarker: _openSequence == null
+                ? widget.onMoveTimelineMarker
+                : (project, marker, time) =>
+                      _editSequenceMarker(project, marker, timelineTime: time),
+            onRenameMarker: _openSequence == null
+                ? widget.onRenameTimelineMarker
+                : (project, marker, label) =>
+                      _editSequenceMarker(project, marker, label: label),
+            onDeleteMarker: _openSequence == null
+                ? widget.onDeleteTimelineMarker
+                : (project, marker) => _editSequenceMarker(project, marker),
             snapEnabled: _snapEnabled,
             onSnapChanged: widget.isProjectWorkspace
                 ? (value) => setState(() => _snapEnabled = value)
@@ -3047,9 +3104,20 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                         ),
                         'Those words could not be changed inside the sequence.',
                       ),
-            onMoveMarker: widget.onMoveTimelineMarker,
-            onRenameMarker: widget.onRenameTimelineMarker,
-            onDeleteMarker: widget.onDeleteTimelineMarker,
+            // Inside a drill-in these three act on the SEQUENCE's marker. They used to reach
+            // the root verbs, and the ruler draws the shot's markers: the delete either found
+            // nothing or found an unrelated root marker, and the row on screen stayed.
+            onMoveMarker: _openSequence == null
+                ? widget.onMoveTimelineMarker
+                : (project, marker, time) =>
+                      _editSequenceMarker(project, marker, timelineTime: time),
+            onRenameMarker: _openSequence == null
+                ? widget.onRenameTimelineMarker
+                : (project, marker, label) =>
+                      _editSequenceMarker(project, marker, label: label),
+            onDeleteMarker: _openSequence == null
+                ? widget.onDeleteTimelineMarker
+                : (project, marker) => _editSequenceMarker(project, marker),
             snapEnabled: _snapEnabled,
             onSnapChanged: widget.isProjectWorkspace
                 ? (value) => setState(() => _snapEnabled = value)

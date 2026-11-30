@@ -1250,6 +1250,106 @@ impl ProjectHostHandle {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Moves, renames or deletes a marker inside the SEQUENCE a drill-in is showing.
+    ///
+    /// The ruler draws a sequence's markers now, and each one's own menu offered only the ROOT
+    /// verbs: pressing Delete on a shot's marker asked the project's own timeline for a marker
+    /// with that id — which either deleted an unrelated root marker that happened to share the
+    /// id or refused as not-found, and either way the marker on screen stayed. One verb per
+    /// action, each routed through the one scoped door, because the engine already allows all
+    /// three (`timeline.marker.move|rename|delete` are scoped verbs).
+    ///
+    /// `time`, `label` and the marker are all optional and exactly one action is named: a verb
+    /// that carried all three would let a caller ask for a move and a rename at once, and the
+    /// engine has separate commands for a reason (each is one undo step).
+    #[allow(clippy::too_many_arguments)]
+    pub fn move_sequence_marker(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        sequence_id: String,
+        marker_id: String,
+        timeline_time_numerator: i64,
+        timeline_time_denominator: u32,
+    ) -> ProjectActionResult {
+        let marker_id = match or_core::MarkerId::from_str(&marker_id) {
+            Ok(marker_id) => marker_id,
+            Err(error) => return invalid_timeline_id("INVALID_MARKER_ID", error.to_string()),
+        };
+        let timeline_time =
+            match RationalTime::new(timeline_time_numerator, timeline_time_denominator) {
+                Ok(time) => time,
+                Err(_) => return action_error(timeline_arguments_error()),
+            };
+        let arguments = serde_json::json!({
+            "marker_id": marker_id,
+            "timeline_time": timeline_time,
+        });
+        self.run_sequence_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            sequence_id,
+            "timeline.marker.move".to_owned(),
+            arguments.to_string(),
+        )
+    }
+
+    /// Renames a marker inside the SEQUENCE a drill-in is showing.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rename_sequence_marker(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        sequence_id: String,
+        marker_id: String,
+        label: String,
+    ) -> ProjectActionResult {
+        let marker_id = match or_core::MarkerId::from_str(&marker_id) {
+            Ok(marker_id) => marker_id,
+            Err(error) => return invalid_timeline_id("INVALID_MARKER_ID", error.to_string()),
+        };
+        let arguments = serde_json::json!({
+            "marker_id": marker_id,
+            "label": label,
+        });
+        self.run_sequence_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            sequence_id,
+            "timeline.marker.rename".to_owned(),
+            arguments.to_string(),
+        )
+    }
+
+    /// Deletes a marker inside the SEQUENCE a drill-in is showing.
+    #[allow(clippy::too_many_arguments)]
+    pub fn delete_sequence_marker(
+        &self,
+        project_id: String,
+        project_instance_id: String,
+        expected_revision: u64,
+        sequence_id: String,
+        marker_id: String,
+    ) -> ProjectActionResult {
+        let marker_id = match or_core::MarkerId::from_str(&marker_id) {
+            Ok(marker_id) => marker_id,
+            Err(error) => return invalid_timeline_id("INVALID_MARKER_ID", error.to_string()),
+        };
+        let arguments = serde_json::json!({ "marker_id": marker_id });
+        self.run_sequence_command(
+            project_id,
+            project_instance_id,
+            expected_revision,
+            sequence_id,
+            "timeline.marker.delete".to_owned(),
+            arguments.to_string(),
+        )
+    }
+
     /// Adds a marker to the SEQUENCE a drill-in is showing.
     ///
     /// The panel hides **Add marker at playhead** inside a sequence, and its own comment says
@@ -3452,6 +3552,99 @@ mod sequence_edit_verb_tests {
         // timeline, which is the failure the scoped verb's swap exists to prevent.
         let root = handle.list_timeline_tracks().expect("the root");
         assert!(root.items.is_empty(), "the root timeline gained a track");
+    }
+
+    /// A marker's own menu acts on the shot's marker, not on one the root happens to share.
+    ///
+    /// The ruler draws a sequence's markers, and each one's menu reached the ROOT verbs. A
+    /// marker id is a UUID so a collision is unlikely, which is exactly why the defect would
+    /// have surfaced as "the delete did nothing" rather than as the wrong row disappearing —
+    /// and the marker on screen would have stayed either way.
+    #[test]
+    fn a_marker_inside_a_shot_can_be_moved_renamed_and_deleted_there() {
+        use crate::api::project::tests::{TestHostDirectory, handle_without_artifact_service};
+        let directory = TestHostDirectory::new();
+        let handle: ProjectHostHandle = handle_without_artifact_service(&directory);
+        handle.create_timeline_sequence("Shot".to_owned(), 24, 1, 1920, 1080);
+        let sequence = handle.project_sequences().expect("the list").items[0]
+            .id
+            .clone();
+        let (project, instance, revision) = identity(&handle);
+        assert!(
+            handle
+                .add_sequence_marker(
+                    project,
+                    instance,
+                    revision,
+                    sequence.clone(),
+                    3,
+                    1,
+                    "Beat".to_owned(),
+                )
+                .succeeded
+        );
+        let marker = handle
+            .sequence_timeline(sequence.clone())
+            .expect("the read")
+            .markers[0]
+            .marker_id
+            .clone();
+
+        let (project, instance, revision) = identity(&handle);
+        assert!(
+            handle
+                .rename_sequence_marker(
+                    project,
+                    instance,
+                    revision,
+                    sequence.clone(),
+                    marker.clone(),
+                    "Downbeat".to_owned(),
+                )
+                .succeeded
+        );
+        let (project, instance, revision) = identity(&handle);
+        assert!(
+            handle
+                .move_sequence_marker(
+                    project,
+                    instance,
+                    revision,
+                    sequence.clone(),
+                    marker.clone(),
+                    5,
+                    1,
+                )
+                .succeeded
+        );
+        let read = handle
+            .sequence_timeline(sequence.clone())
+            .expect("the read");
+        assert_eq!(read.markers.len(), 1);
+        assert_eq!(read.markers[0].label, "Downbeat");
+        assert_eq!(read.markers[0].timeline_time.numerator, 5);
+
+        let (project, instance, revision) = identity(&handle);
+        assert!(
+            handle
+                .delete_sequence_marker(project, instance, revision, sequence.clone(), marker,)
+                .succeeded
+        );
+        assert!(
+            handle
+                .sequence_timeline(sequence)
+                .expect("the read")
+                .markers
+                .is_empty()
+        );
+        // And the root never held any of it.
+        assert!(
+            handle
+                .list_timeline_markers(0, 64)
+                .expect("the root markers")
+                .items
+                .is_empty()
+        );
     }
 
     /// A caption can be put inside a shot, on the caption track the panel offers.

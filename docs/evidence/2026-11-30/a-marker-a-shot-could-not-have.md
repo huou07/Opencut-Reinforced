@@ -71,3 +71,18 @@ the claim was believed. A lane can hold a mistake in place as firmly as it holds
   coverage the old lane had.
 * **The shell still decides the session, the screen decides the sequence.** The handler takes the
   id rather than reading it; the shell has no business knowing what the timeline panel draws.
+
+## The marker's own menu, which still reached the root
+
+Drawing a sequence's markers exposed the next half. The ruler's marker menu calls `onMoveMarker`,
+`onRenameMarker` and `onDeleteMarker`, and all three were wired to the ROOT verbs. A marker id is
+a UUID, so a collision with a root marker is unlikely — which is precisely why this would have
+read as "the delete did nothing": the root had no such marker, the verb refused, and the row on
+screen stayed.
+
+Three scoped doors (`move_sequence_marker`, `rename_sequence_marker`,
+`delete_sequence_marker`), each through the one scoped entry point, and the screen routes the
+three callbacks by scope: outside a drill-in they are the root verbs unchanged.
+
+One lane runs the whole set inside a shot — add, rename, move, delete — and asserts the ROOT
+marker list is empty afterwards, which is the half that fails if any door reached the wrong table.
