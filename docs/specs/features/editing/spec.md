@@ -488,6 +488,10 @@ MUST carry its own markers in the answer that describes it.
 * An empty marker list is a real ANSWER ("this sequence holds none") and MUST NOT be confused
   with a level that cannot carry markers — a `null` page would hide the control the level just
   gained.
+* Every clip KIND the level offers a track for MUST have a door that can put one on it. A
+  sequence can hold a title and a caption — `(Text, Text)` and `(Caption, Caption)` are two of
+  the four legal pairs — and the panel lists both track kinds, so a level that can create a
+  caption track and offer nothing to put on it is offering a track a person cannot use.
 
 ## Test mapping
 
@@ -539,6 +543,7 @@ MUST carry its own markers in the answer that describes it.
 | R16n | same lane — the refusal is `REVISION_CONFLICT`, which the window turns into "refresh before trying again", and the lane also asserts the refused edit changed nothing | unit |
 | R16t | `apps/or_app/test/timeline_sequence_view_test.dart` (nine lanes) — the target rule from the one fact, two spellings of one scope comparing equal, and the reshaped sequence keeping each clip attached to its track; the panel's own 10 lanes in `sequence_contents_panel_test.dart` cover the hidden controls | widget |
 | R16u | `the_marker_control_follows_what_the_level_can_do`; `a_sequence_carries_its_own_markers_and_no_buses`; `a_marker_added_from_a_drill_in_lands_in_the_sequence` |
+| R16u (caption door) | `a_caption_inserted_inside_a_sequence_lands_on_its_caption_track`; `a caption track offers a caption and not only a title`; `a sequence with no caption track offers no caption button` |
 | R16t (spatial) | `crates/or_app_bridge/src/api/timeline.rs::sequence_edit_verb_tests::the_spatial_clip_edits_act_inside_the_shot` (slide moves the MIDDLE of three end-to-end clips, so the engine's neighbour requirement is satisfied rather than sidestepped; a set move gets its own track because a move on a packed track is refused for overlap; **proven red** by pointing the set move at an empty sequence id: `the set moved: "timeline ID must be a UUID"`) | unit |
 | R16t (duplicate) | `apps/or_app/test/duplicate_sequence_clip_test.dart` (four lanes over `duplicateRouteFor`, the pure decision that replaced a fallthrough; **proven red** by routing a compound clip to the text door: `Expected: DuplicateRoute:<DuplicateRoute.sequence>`). The first version of this file read `app_shell.dart` as text and stayed GREEN under that same sabotage — it proved the branch was written, not that it was taken | unit |
 | R16t (title words) | `crates/or_app_bridge/src/api/timeline.rs::sequence_edit_verb_tests::a_title_inside_a_shot_is_rewritten_without_losing_its_settings` (the words land, the clip does not move and is not retimed, because the settings come from the SEQUENCE rather than from the caller; **proven red** by routing the door at an empty sequence id: `the words changed: "timeline ID must be a UUID"`) | unit |
