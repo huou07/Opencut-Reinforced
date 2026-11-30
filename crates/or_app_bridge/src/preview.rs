@@ -14092,6 +14092,18 @@ mod desktop {
                 !after.is_empty(),
                 "the spliced export wrote no frames for ffmpeg to decode"
             );
+            // The sound of the frames the copy skipped is still written, because the
+            // audio is driven by the SAME loop: `audio_cursor` starts at zero and the
+            // first iteration's `audio_until` is the frame time of the first RENDERED
+            // frame, so the whole head is mixed in one block before any of it is needed.
+            // A splice that started the loop at the copy boundary and the audio at the
+            // same place would have dropped the prefix's sound, which is why this is
+            // asserted rather than argued.
+            assert_eq!(
+                audio_frames_of(&second),
+                audio_frames_of(&first),
+                "a spliced delivery keeps the sound of the frames it copied"
+            );
             // BYTE IDENTICAL, not "close": these frames are the earlier delivery's own
             // packets, so there is no codec generation between them. A decode-and-re-encode
             // cannot make this claim — it was built, measured at worst delta 9, and refused.
@@ -14171,6 +14183,32 @@ mod desktop {
             jobs.shutdown();
             result.expect("the export succeeded");
             assert!(destination.is_file(), "the export published a file");
+        }
+
+        /// How many audio samples an encoded file holds, summed over its audio streams.
+        ///
+        /// A duration read through `ffprobe` would answer the container's idea of the
+        /// stream; the sample count is what the encoder actually wrote.
+        fn audio_frames_of(path: &std::path::Path) -> u64 {
+            let output = std::process::Command::new(or_core::ffprobe_executable())
+                .args([
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "a",
+                    "-count_frames",
+                    "-show_entries",
+                    "stream=nb_read_frames",
+                    "-of",
+                    "csv=p=0",
+                ])
+                .arg(path)
+                .output()
+                .expect("ffprobe starts");
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .filter_map(|line| line.trim().trim_end_matches(',').parse::<u64>().ok())
+                .sum()
         }
 
         /// Every frame of an encoded file, decoded to RGBA.
