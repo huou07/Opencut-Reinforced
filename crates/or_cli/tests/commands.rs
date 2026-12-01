@@ -253,159 +253,48 @@ fn every_noun_help_and_refusal_name_the_same_surface() {
 /// deleted arm, never an edit to this array to match the code.
 #[test]
 fn every_dispatchable_verb_is_documented() {
-    // `(noun, verbs)`, verbatim from the dispatch tables.
-    let surfaces: [(&str, &[&str]); 14] = [
-        (
-            "project",
-            &["create", "audit", "receipt", "summary", "rename", "save"],
-        ),
-        (
-            "media",
-            &[
-                "probe",
-                "list",
-                "add",
-                "relink",
-                "missing",
-                "get",
-                "remove",
-                "clean-audio",
-            ],
-        ),
-        (
-            "workspace",
-            &["inspect", "scan", "group", "session", "add", "fork"],
-        ),
-        ("export", &["start", "status", "cancel", "formats"]),
-        (
-            "composition",
-            &[
-                "list",
-                "status",
-                "watch",
-                "dependencies",
-                "record",
-                "refresh",
-                "serve",
-                "remove",
-            ],
-        ),
-        (
-            "assets",
-            &["list", "get", "credits", "render", "verify", "user"],
-        ),
-        ("captions", &["transcribe", "export"]),
-        (
-            "motion",
-            &[
-                "validate",
-                "inspect",
-                "evaluate",
-                "layout",
-                "audit",
-                "render",
-                "from-code",
-                "from-svg",
-                "from-lottie",
-                "materialize",
-                "publish",
-                "asset",
-            ],
-        ),
-        (
-            "effects",
-            &[
-                "list",
-                "preview",
-                "presets",
-                "transitions",
-                "check-shader",
-                "render-shader",
-            ],
-        ),
-        // The ninth noun was missing from this table, which is why `or timeline` with no
-        // action said "expected a timeline action" with no list while every sibling named
-        // its verbs: the noun was never in the surface list to be checked.
-        ("lut", &["list", "import", "remove"]),
-        ("history", &["undo", "redo"]),
-        ("recovery", &["status", "apply", "discard"]),
-        ("session", &["serve", "describe", "shutdown"]),
-        (
-            "timeline",
-            &[
-                "tracks",
-                "link",
-                "clips",
-                "markers",
-                "settings",
-                "set-frame-rate",
-                "clear-frame-rate",
-                "set-shutter",
-                "set-canvas",
-                "loudness-target",
-                "set-master",
-                "snap",
-                "add-marker",
-                "move-marker",
-                "rename-marker",
-                "delete-marker",
-                "add-track",
-                "set-track-state",
-                "buses",
-                "plan",
-                "add-bus",
-                "set-bus",
-                "remove-bus",
-                "sequences",
-                "add-sequence",
-                "remove-sequence",
-                "rename-sequence",
-                "shaders",
-                "add-shader",
-                "set-shader",
-                "remove-shader",
-                "insert-compound",
-                "in-sequence",
-                "remove-track",
-                "move-track",
-                "insert-clip",
-                "insert-text",
-                "insert-caption",
-                "set-text",
-                "import-captions",
-                "set-clip-visual",
-                "set-clip-audio",
-                "enhance-audio",
-                "set-clip-playback",
-                "add-keyframe",
-                "clear-animation",
-                "move-clip",
-                "move-clips",
-                "trim-clip",
-                "split-clip",
-                "slip-clip",
-                "roll-clip",
-                "slide-clip",
-                "duck-clip",
-                "delete-clip",
-                "ripple-delete-clip",
-                "follow-motion",
-                "steady-shot",
-            ],
-        ),
-    ];
-    for (noun, verbs) in surfaces {
+    // READ FROM THE SOURCE, not from a table copied by hand.
+    //
+    // This lane used to hold its own `(noun, verbs)` list, "verbatim from the dispatch
+    // tables". Verbatim means copied, and a copy drifts: the list held nine nouns while the
+    // binary dispatched fourteen, so `or lut --help` answered `no help for \`or lut\`` with
+    // nothing failing; and its `composition` entry listed eight verbs while the table had
+    // eleven, so `composition render`, `render-status` and `cancel-render` were never checked.
+    //
+    // The noun list and every verb list ARE constants in `commands.rs` and `main.rs`. Reading
+    // them is the same question — is every dispatched verb documented — asked of the file
+    // rather than of a copy of it, which is why the sentence-table gates next door do the same.
+    let commands = read_source("../src/commands.rs");
+    let main = read_source("../src/main.rs");
+    // `commands` and `queries` are in the same list but they are LISTS, not nouns with verbs:
+    // they print the catalogs and take no action word. Excluding them by name rather than by
+    // "has a verb table" keeps a MISSING table for a real noun a failure.
+    let nouns: Vec<String> = semantic_nouns(&main)
+        .into_iter()
+        .filter(|noun| noun != "commands" && noun != "queries")
+        .collect();
+    assert!(
+        nouns.len() >= 14,
+        "the nouns must still be found; got {nouns:?}"
+    );
+    for noun in &nouns {
+        let verbs = action_constant(&commands, noun);
+        assert!(
+            !verbs.is_empty(),
+            "or {noun} is dispatched and no {noun}'s verb table was found; \
+             if the noun is new, give it an `*_ACTIONS` constant the way its siblings have one"
+        );
         let help = run(&[noun, "--help"]);
         assert!(help.status.success(), "or {noun} --help must answer");
         let text = String::from_utf8_lossy(&help.stdout);
-        for verb in verbs {
+        for verb in &verbs {
             assert!(
-                text.contains(*verb),
+                text.contains(verb.as_str()),
                 "or {noun} {verb} is dispatchable but undocumented; the help block omits it\n{text}"
             );
             // And the verb answers help about ITSELF, which is the half that failed for
             // `publish`: the noun's block did not name it, and asking directly said so.
-            let scoped = run(&[noun, verb, "--help"]);
+            let scoped = run(&[noun.as_str(), verb.as_str(), "--help"]);
             assert!(
                 scoped.status.success(),
                 "or {noun} {verb} is dispatchable but answers no help"
@@ -413,20 +302,65 @@ fn every_dispatchable_verb_is_documented() {
         }
         // The no-action sentence names the same surface, because it is the answer a person
         // gets after typing the two words that are hardest to get wrong.
-        let bare = spawn(&[noun]);
+        let bare = spawn(&[noun.as_str()]);
         assert!(!bare.status.success());
         let said = format!(
             "{}{}",
             String::from_utf8_lossy(&bare.stdout),
             String::from_utf8_lossy(&bare.stderr)
         );
-        for verb in verbs {
+        for verb in &verbs {
             assert!(
-                said.contains(verb),
+                said.contains(verb.as_str()),
                 "or {noun}'s no-action sentence omits {verb}\n{said}"
             );
         }
     }
+}
+
+/// A sibling source file, read as text.
+fn read_source(relative: &str) -> String {
+    std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src")
+            .join(relative.trim_start_matches("../src/")),
+    )
+    .expect("the CLI's source is readable")
+}
+
+/// The nouns `main.rs` treats as semantic commands, in the order it lists them.
+fn semantic_nouns(main: &str) -> Vec<String> {
+    let start = main
+        .find("fn is_semantic_command")
+        .expect("the noun list is in main.rs");
+    let body = &main[start..];
+    let end = body.find("\n}").expect("the function is closed");
+    body[..end]
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            line.strip_prefix('"')
+                .and_then(|rest| rest.split('"').next())
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+/// The verbs `noun` dispatches, from its `*_ACTIONS` constant.
+fn action_constant(commands: &str, noun: &str) -> Vec<String> {
+    let name = format!("const {}_ACTIONS", noun.to_uppercase().replace('-', "_"));
+    let Some(start) = commands.find(&name) else {
+        return Vec::new();
+    };
+    let body = &commands[start..];
+    let end = body.find("];").expect("the constant is closed");
+    body[..end]
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Every lane in this file still carries its `#[test]`.
