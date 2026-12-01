@@ -291,6 +291,59 @@ pub fn motion_asset_import_image(
     }
 }
 
+/// Imports a FOLDER of numbered frames as one asset.
+///
+/// The still importer above reads one file; this one reads a directory. Both end at the
+/// same place — a library entry whose scene draws a picture — because what a person wants
+/// from either is a picture in a scene, and the difference is whether it moves.
+#[allow(clippy::too_many_arguments)]
+pub fn motion_asset_import_sequence(
+    root: String,
+    source_path: String,
+    name: String,
+    tags: Vec<String>,
+    width: u32,
+    height: u32,
+    seconds: u32,
+    count: u32,
+    frame_rate_numerator: u32,
+    frame_rate_denominator: u32,
+    pattern: String,
+) -> MotionAssetView {
+    let library = match open_library(&root) {
+        Ok(library) => library,
+        Err(error) => return asset_failure(error.code(), error.to_string()),
+    };
+    let duration = match or_core::RationalTime::new(i64::from(seconds.max(1)), 1) {
+        Ok(duration) => duration,
+        Err(_) => return asset_failure("MOTION_INVALID_DURATION", "seconds must be positive"),
+    };
+    let frames = or_motion::MotionAssetFrames {
+        count,
+        frame_rate_numerator,
+        frame_rate_denominator,
+        pattern,
+    };
+    let document = match library.import_sequence(or_motion::MotionSequenceImport {
+        source: Path::new(&source_path),
+        name: &name,
+        tags,
+        canvas: MotionCanvas {
+            width: width.max(1),
+            height: height.max(1),
+        },
+        duration,
+        frames: &frames,
+    }) {
+        Ok(document) => document,
+        Err(error) => return asset_failure(error.code(), error.to_string()),
+    };
+    match load_view(&root, &document.asset_id) {
+        Ok(view) => view,
+        Err(error) => asset_failure(error.code(), error.to_string()),
+    }
+}
+
 /// Instantiates one asset into a scene, with its parameter values applied.
 pub fn motion_asset_scene(
     root: String,

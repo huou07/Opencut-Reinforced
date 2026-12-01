@@ -114,6 +114,55 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
     );
   }
 
+  /// Imports a FOLDER of numbered frames by picking any one of them.
+  ///
+  /// A folder dialog is one gesture fewer but a worse one here: the platform pickers
+  /// this app has ask for files, and the frames of a sequence are files. Picking one
+  /// frame and finding its siblings also states which naming pattern to use, which a
+  /// folder choice would have to ask for afterwards.
+  Future<void> _importSequence() async {
+    final pick = widget.pickImage;
+    if (pick == null) {
+      widget.onNotice('Importing a sequence is unavailable here.');
+      return;
+    }
+    final path = await pick();
+    if (path == null || path.isEmpty) return;
+    final separator = Platform.pathSeparator;
+    final folder = path.split(separator)..removeLast();
+    final name = folder.isEmpty ? path : folder.last;
+    // Behaviour is routed through a top-level function so a lane can test the derivation
+    // without building the panel: a widget lane proves the panel calls it, and a unit lane
+    // proves what it answers.
+    final siblings = siblingsOf(path, separator);
+    if (siblings == null) {
+      widget.onNotice(
+        'That file is not named like a frame. A sequence needs names such as '
+        'frame-0000.png so the frames can be counted.',
+      );
+      return;
+    }
+    final asset = await controller.importSequence(
+      folder.join(separator),
+      name: name,
+      count: siblings.count,
+      pattern: siblings.pattern,
+    );
+    if (!mounted) return;
+    widget.onNotice(
+      asset == null
+          ? (controller.error ?? 'The sequence could not be imported.')
+          : 'Imported ${asset.name} (${siblings.count} frames)',
+    );
+  }
+
+  /// The pattern and count implied by a chosen frame, or null when the name carries no
+  /// digits to count with.
+  ///
+  /// The digits are found rather than assumed: `frame-0007.png` is the seventh frame of
+  /// `frame-%04d.png`, and a camera that wrote `shot_7.png` names the same kind of thing
+  /// with a different width.
+
   /// Opens an untrusted `.ormotion.json` file into the editable canvas.
   Future<void> _importScene() async {
     final pick = widget.pickScene;
@@ -433,6 +482,13 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
               tooltip: 'Import PNG cutout',
               onPressed: controller.busy ? null : _importImage,
               icon: const Icon(Icons.add_photo_alternate_outlined),
+            ),
+            IconButton(
+              key: const ValueKey('motion-library-import-sequence'),
+              iconSize: 18,
+              tooltip: 'Import a folder of frames as an animation',
+              onPressed: controller.busy ? null : _importSequence,
+              icon: const Icon(Icons.animation_outlined),
             ),
             IconButton(
               key: const ValueKey('motion-library-refresh'),
@@ -1373,4 +1429,39 @@ Color _colorFrom(Object? value) {
     return Color.fromARGB(alpha, red, green, blue);
   }
   return const Color(0xFFF5F5F5);
+}
+
+/// The pattern and count implied by a chosen frame, or null when the name carries no
+/// digits to count with.
+///
+/// The digits are found rather than assumed: `frame-0007.png` is the seventh frame of
+/// `frame-%04d.png`, and a camera that wrote `shot_7.png` names the same kind of thing
+/// with a different width.
+///
+/// Top-level rather than a method so a lane can call it: what this answers is the
+/// question the import asks, and it has nothing to do with the widget it lives near.
+({String pattern, int count})? siblingsOf(String path, String separator) {
+  final parts = path.split(separator);
+  final file = parts.isEmpty ? path : parts.last;
+  final match = RegExp(r'^(\D*?)(\d+)(\D*)$').firstMatch(file);
+  if (match == null) return null;
+  final head = match.group(1) ?? '';
+  final digits = match.group(2) ?? '';
+  final tail = match.group(3) ?? '';
+  final width = digits.length;
+  final directory = parts.sublist(0, parts.length - 1).join(separator);
+  var count = 0;
+  for (var index = 0; ; index += 1) {
+    final padded = index.toString().padLeft(width, '0');
+    final candidate = File(
+      [
+        directory,
+        '$head$padded$tail',
+      ].where((part) => part.isNotEmpty).join(separator),
+    );
+    if (!candidate.existsSync()) break;
+    count += 1;
+  }
+  if (count == 0) return null;
+  return (pattern: '$head%0${width}d$tail', count: count);
 }

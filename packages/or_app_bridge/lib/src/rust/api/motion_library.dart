@@ -62,6 +62,37 @@ Future<MotionAssetView> motionAssetImportImage({
   seconds: seconds,
 );
 
+/// Imports a FOLDER of numbered frames as one asset.
+///
+/// The still importer above reads one file; this one reads a directory. Both end at the
+/// same place — a library entry whose scene draws a picture — because what a person wants
+/// from either is a picture in a scene, and the difference is whether it moves.
+Future<MotionAssetView> motionAssetImportSequence({
+  required String root,
+  required String sourcePath,
+  required String name,
+  required List<String> tags,
+  required int width,
+  required int height,
+  required int seconds,
+  required int count,
+  required int frameRateNumerator,
+  required int frameRateDenominator,
+  required String pattern,
+}) => RustLib.instance.api.crateApiMotionLibraryMotionAssetImportSequence(
+  root: root,
+  sourcePath: sourcePath,
+  name: name,
+  tags: tags,
+  width: width,
+  height: height,
+  seconds: seconds,
+  count: count,
+  frameRateNumerator: frameRateNumerator,
+  frameRateDenominator: frameRateDenominator,
+  pattern: pattern,
+);
+
 /// Instantiates one asset into a scene, with its parameter values applied.
 Future<MotionSceneView> motionAssetScene({
   required String root,

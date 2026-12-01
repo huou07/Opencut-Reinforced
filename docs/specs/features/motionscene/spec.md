@@ -100,7 +100,10 @@ exported — with no executable payload and no model call.
   aggregate decoded pixels of one sequence are bounded separately from a single
   frame's, because frames are decoded together. This is how an animation from a
   tool the product does not embed reaches a scene: the scene holds what the tool
-  PRODUCED, not the tool (ADR 0026).
+  PRODUCED, not the tool (ADR 0026). A FOLDER of such frames is imported as one
+  asset (`MotionLibrary::import_sequence`), and the panel derives the pattern and
+  the count from ANY frame the person picks (`siblingsOf`), because the digits in
+  the name already say both.
 - **R12** Any randomness is explicit and seeded from scene/source identity;
   otherwise evaluation is deterministic, and the same scene produces the same
   frames byte for byte at the same revision.

@@ -30,6 +30,25 @@ abstract class MotionLibraryGateway {
     required int height,
     required int seconds,
   });
+
+  /// Imports a FOLDER of numbered frames as one asset that moves.
+  ///
+  /// A separate door from [importImage] rather than an optional argument, because the
+  /// question a person answers differs: a still asks which FILE, a sequence asks which
+  /// FOLDER and how its frames are named.
+  Future<MotionAssetView> importSequence({
+    required String root,
+    required String sourcePath,
+    required String name,
+    required List<String> tags,
+    required int width,
+    required int height,
+    required int seconds,
+    required int count,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+    required String pattern,
+  });
   Future<MotionSceneView> assetScene({
     required String root,
     required String assetId,
@@ -147,6 +166,33 @@ class RustMotionLibraryGateway implements MotionLibraryGateway {
     width: width,
     height: height,
     seconds: seconds,
+  );
+
+  @override
+  Future<MotionAssetView> importSequence({
+    required String root,
+    required String sourcePath,
+    required String name,
+    required List<String> tags,
+    required int width,
+    required int height,
+    required int seconds,
+    required int count,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+    required String pattern,
+  }) => motionAssetImportSequence(
+    root: root,
+    sourcePath: sourcePath,
+    name: name,
+    tags: tags,
+    width: width,
+    height: height,
+    seconds: seconds,
+    count: count,
+    frameRateNumerator: frameRateNumerator,
+    frameRateDenominator: frameRateDenominator,
+    pattern: pattern,
   );
 
   @override
@@ -534,6 +580,49 @@ class MotionLibraryController extends ChangeNotifier {
         width: 1920,
         height: 1080,
         seconds: 5,
+      );
+      if (_disposed) return null;
+      if (!view.ok) {
+        _error = view.message.isEmpty ? view.code : view.message;
+        return null;
+      }
+      await refresh();
+      await selectEntryById(view.assetId);
+      return view;
+    } catch (error) {
+      _error = 'The image could not be imported: $error';
+      return null;
+    } finally {
+      _busy = false;
+      _notify();
+    }
+  }
+
+  Future<MotionAssetView?> importSequence(
+    String sourcePath, {
+    String name = '',
+    List<String> tags = const [],
+    int count = 0,
+    int frameRateNumerator = 30,
+    int frameRateDenominator = 1,
+    String pattern = 'frame-%04d.png',
+  }) async {
+    if (_root.isEmpty) return null;
+    _busy = true;
+    _notify();
+    try {
+      final view = await _gateway.importSequence(
+        root: _root,
+        sourcePath: sourcePath,
+        name: name,
+        tags: tags,
+        width: 1920,
+        height: 1080,
+        seconds: 5,
+        count: count,
+        frameRateNumerator: frameRateNumerator,
+        frameRateDenominator: frameRateDenominator,
+        pattern: pattern,
       );
       if (_disposed) return null;
       if (!view.ok) {

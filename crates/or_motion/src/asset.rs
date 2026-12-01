@@ -786,7 +786,22 @@ pub fn validate_motion_asset(asset: &MotionAssetDocument) -> MotionValidation {
                                 "/scene/assets",
                                 "the scene body must include the image asset_id",
                             )),
-                            Some(scene_asset) if scene_asset.path != image.file => {
+                            // A STILL's cover IS the asset's file, so the two paths are
+                            // equal. A SEQUENCE's scene asset names a FOLDER, and its
+                            // cover is one frame INSIDE that folder — refusing the cover
+                            // would make a sequence impossible to describe, and accepting
+                            // any file at all would let the cover point somewhere else.
+                            Some(scene_asset)
+                                if scene_asset.path != image.file
+                                    && !scene_asset.frames.as_ref().is_some_and(|frames| {
+                                        image.file
+                                            == format!(
+                                                "{}/{}",
+                                                scene_asset.path,
+                                                frames.file_name(0)
+                                            )
+                                    }) =>
+                            {
                                 errors.push(diagnostic(
                                     "MOTION_ASSET_IMAGE_PATH_MISMATCH",
                                     "/image/file",

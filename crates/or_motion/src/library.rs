@@ -532,6 +532,152 @@ impl MotionLibrary {
         Ok(document)
     }
 
+    /// Imports a FOLDER of numbered frames as one asset.
+    ///
+    /// This is the door an animation comes through: a tool the product does not embed
+    /// wrote the frames, and what the library keeps is what it produced. The still
+    /// importer reads one file; this one reads a directory, checks that the pattern names
+    /// the files that are actually there, and stores the frames under the asset's own
+    /// folder so a library copy is self-contained.
+    pub fn import_sequence(
+        &self,
+        import: MotionSequenceImport<'_>,
+    ) -> Result<MotionAssetDocument, MotionLibraryError> {
+        let mut frames = import.frames.clone();
+        frames.pattern = frames.pattern.trim().to_owned();
+        let scratch = MotionScene {
+            format: crate::MOTION_SCENE_FORMAT.to_owned(),
+            schema_version: crate::MOTION_SCENE_SCHEMA_VERSION,
+            scene_id: "00000000-0000-4000-8000-000000000000".to_owned(),
+            name: "sequence".to_owned(),
+            duration: import.duration,
+            canvas: import.canvas,
+            assets: vec![MotionAsset {
+                asset_id: "sequence".to_owned(),
+                sha256: None,
+                path: "sequence".to_owned(),
+                frames: Some(frames.clone()),
+            }],
+            nodes: vec![],
+            animations: vec![],
+            camera: None,
+        };
+        // The scene validator owns the rules about a sequence — count, rate, pattern —
+        // so an import asks it rather than repeating them. A second copy would be a
+        // second answer to "is this a sequence".
+        let validation = crate::validate_scene(&scratch);
+        if !validation.ok {
+            let first = validation
+                .errors
+                .first()
+                .map(|error| (error.code.to_owned(), error.message.clone()))
+                .unwrap_or_else(|| {
+                    (
+                        "MOTION_SCENE_INVALID".to_owned(),
+                        "invalid sequence".to_owned(),
+                    )
+                });
+            return Err(MotionLibraryError::InvalidImage(format!(
+                "{}: {}",
+                first.0, first.1
+            )));
+        }
+        let asset_id = new_motion_asset_id();
+        let folder = format!("sequences/{asset_id}");
+        let target = self.resolve_relative(&folder)?;
+        fs::create_dir_all(&target).map_err(|error| MotionLibraryError::Io(error.to_string()))?;
+        let mut first_frame: Option<Vec<u8>> = None;
+        for index in 0..frames.count {
+            let name = frames.file_name(index);
+            let source = import.source.join(&name);
+            let bytes = fs::read(&source).map_err(|_| {
+                MotionLibraryError::MissingImage(format!("{}/{}", import.source.display(), name))
+            })?;
+            if bytes.len() > MAX_MOTION_IMAGE_BYTES {
+                return Err(MotionLibraryError::ImageTooLarge);
+            }
+            if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+                return Err(MotionLibraryError::InvalidImage(name));
+            }
+            if first_frame.is_none() {
+                first_frame = Some(bytes.clone());
+            }
+            write_atomic(&target.join(&name), &bytes)?;
+        }
+        let cover = first_frame.unwrap_or_default();
+        let sha256 = sha256_hex(&cover);
+        // The entry carries a COVER: an asset of kind Image is validated as one, and the
+        // rule that it names a picture is true of a sequence too — the first frame is the
+        // picture a list shows. The sequence itself is the scene's asset, below.
+        let cover_file = format!("{folder}/{}", frames.file_name(0));
+        let preview = format!("previews/{asset_id}.png");
+        let preview_path = self.resolve_relative(&preview)?;
+        write_atomic(&preview_path, &cover)?;
+        let name = imported_asset_name(import.name, import.source);
+        let width = f64::from(import.canvas.width);
+        let height = f64::from(import.canvas.height);
+        let node = MotionNode {
+            node_id: "sequence".to_owned(),
+            kind: MotionNodeKind::Image,
+            children: None,
+            text: None,
+            position: Some(MotionPoint { x: 0.0, y: 0.0 }),
+            size: Some(MotionSize { width, height }),
+            end: None,
+            fill: None,
+            stroke: None,
+            stroke_width: None,
+            font_size: None,
+            asset_id: Some(asset_id.clone()),
+            opacity: Some(1.0),
+            rotation_degrees: Some(0.0),
+            font: None,
+            font_weight: None,
+            text_align: None,
+            line_height: None,
+            letter_spacing: None,
+            corner_radius: None,
+            gradient: None,
+            path: None,
+            spans: None,
+        };
+        let document = MotionAssetDocument {
+            format: crate::MOTION_ASSET_FORMAT.to_owned(),
+            schema_version: crate::MOTION_ASSET_SCHEMA_VERSION,
+            asset_id: asset_id.clone(),
+            name,
+            category: MotionAssetCategory::Object,
+            category_source: MotionAssetCategorySource::Default,
+            tags: import.tags.clone(),
+            kind: MotionAssetKind::Image,
+            canvas: import.canvas,
+            duration: import.duration,
+            parameters: vec![],
+            scene: Some(MotionAssetPayload {
+                assets: vec![MotionAsset {
+                    asset_id: asset_id.clone(),
+                    sha256: Some(sha256.clone()),
+                    path: folder,
+                    frames: Some(frames),
+                }],
+                nodes: vec![node],
+                animations: vec![],
+                camera: None,
+            }),
+            preset: None,
+            image: Some(MotionImage {
+                file: cover_file,
+                sha256: Some(sha256.clone()),
+            }),
+            preview: Some(preview),
+        };
+        if let Err(error) = self.save(&document, None) {
+            let _ = fs::remove_dir_all(&target);
+            return Err(error);
+        }
+        Ok(document)
+    }
+
     /// Writes a generated preview for an asset and returns its library-relative
     /// path. The caller owns the PNG bytes; this only bounds and stores them.
     pub fn write_preview(&self, asset_id: &str, png: &[u8]) -> Result<String, MotionLibraryError> {
@@ -710,6 +856,17 @@ impl From<&MotionAssetDocument> for MotionLibraryEntry {
 }
 
 /// One image import request.
+/// One sequence import request: a FOLDER of pictures.
+pub struct MotionSequenceImport<'a> {
+    pub source: &'a Path,
+    /// Empty falls back to the folder's own name.
+    pub name: &'a str,
+    pub tags: Vec<String>,
+    pub canvas: MotionCanvas,
+    pub duration: RationalTime,
+    pub frames: &'a crate::MotionAssetFrames,
+}
+
 pub struct MotionImageImport<'a> {
     pub source: &'a Path,
     /// Empty falls back to the file stem.
@@ -781,6 +938,113 @@ mod tests {
     /// has them in a folder of their choosing, and the renderer reads them from a
     /// generated one. A branch that treated the folder as an image would fail with "the
     /// image is missing" while the folder was right there.
+    /// A folder of frames becomes one asset whose scene draws them.
+    ///
+    /// The import door is where a persona crosses from "I have a rendered animation" to
+    /// "my project has a sequence", so the lane drives it and then asks the SCENE it
+    /// produced whether the frames are there.
+    #[test]
+    fn a_folder_of_frames_imports_as_one_asset_that_draws_them() {
+        let scratch = or_scratch::Scratch::new("motion-seq-import");
+        let root = scratch.path().to_path_buf();
+        let source = root.join("rendered");
+        std::fs::create_dir_all(&source).expect("the source folder is made");
+        let png: &[u8] = &[
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, b'I', b'H', b'D', b'R',
+            0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0x0a, b'I',
+            b'D', b'A', b'T', 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d,
+            0x0a, 0x2d, 0xb4, 0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+        ];
+        for index in 0..4 {
+            std::fs::write(source.join(format!("frame-{index:04}.png")), png)
+                .expect("the frame is written");
+        }
+        let library = MotionLibrary::open(&root).expect("the library opens");
+        let frames = crate::MotionAssetFrames {
+            count: 4,
+            frame_rate_numerator: 30,
+            frame_rate_denominator: 1,
+            pattern: "frame-%04d.png".to_owned(),
+        };
+        let document = library
+            .import_sequence(MotionSequenceImport {
+                source: &source,
+                name: "Rendered",
+                tags: vec!["rive".to_owned()],
+                canvas: crate::MotionCanvas {
+                    width: 64,
+                    height: 64,
+                },
+                duration: or_core::RationalTime::new(2, 1).expect("a duration"),
+                frames: &frames,
+            })
+            .expect("the folder imports");
+        assert_eq!(document.kind, MotionAssetKind::Image);
+        let scene = document.scene.as_ref().expect("the asset carries a scene");
+        let asset = scene.assets.first().expect("the scene names its frames");
+        assert_eq!(
+            asset.frames.as_ref().map(|frames| frames.count),
+            Some(4),
+            "the asset is a sequence of four"
+        );
+        assert_eq!(
+            scene.nodes.first().map(|node| node.kind),
+            Some(MotionNodeKind::Image),
+            "the scene draws a picture"
+        );
+        // The frames are inside the library, so the asset does not depend on where the
+        // person's folder is.
+        let stored = library
+            .resolve_relative(&asset.path)
+            .expect("the stored folder resolves");
+        for index in 0..4 {
+            assert!(
+                stored.join(frames.file_name(index)).is_file(),
+                "frame {index} was copied into the library"
+            );
+        }
+    }
+
+    /// A folder that is missing a frame it claims is refused at the import, not later.
+    #[test]
+    fn a_folder_missing_a_frame_it_claims_is_refused_at_the_import() {
+        let scratch = or_scratch::Scratch::new("motion-seq-import-gap");
+        let root = scratch.path().to_path_buf();
+        let source = root.join("rendered");
+        std::fs::create_dir_all(&source).expect("the source folder is made");
+        let png: &[u8] = &[
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, b'I', b'H', b'D', b'R',
+            0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0x0a, b'I',
+            b'D', b'A', b'T', 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d,
+            0x0a, 0x2d, 0xb4, 0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+        ];
+        std::fs::write(source.join("frame-0000.png"), png).expect("the one frame is written");
+        let library = MotionLibrary::open(&root).expect("the library opens");
+        let frames = crate::MotionAssetFrames {
+            count: 3,
+            frame_rate_numerator: 30,
+            frame_rate_denominator: 1,
+            pattern: "frame-%04d.png".to_owned(),
+        };
+        let error = library
+            .import_sequence(MotionSequenceImport {
+                source: &source,
+                name: "Rendered",
+                tags: vec![],
+                canvas: crate::MotionCanvas {
+                    width: 64,
+                    height: 64,
+                },
+                duration: or_core::RationalTime::new(2, 1).expect("a duration"),
+                frames: &frames,
+            })
+            .expect_err("a folder with two frames missing is refused");
+        assert!(
+            error.to_string().contains("frame-0001.png"),
+            "the refusal names the first frame it could not read: {error}"
+        );
+    }
+
     #[test]
     fn a_sequence_asset_is_staged_frame_by_frame() {
         // The workspace's own fixture guard, so a failed lane cannot leave a folder

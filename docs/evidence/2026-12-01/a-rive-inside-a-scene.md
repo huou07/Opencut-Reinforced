@@ -74,6 +74,31 @@ pub struct MotionAssetFrames {
 The empty-sequence rule is the sixth: it existed only after a sabotage of it stayed GREEN,
 which is how the missing `count == 0` lane was found.
 
+## The doors a person actually walks
+
+Two more doors were built after the first pass, and each found its own defect:
+
+- **Import.** `MotionLibrary::import_sequence` copies a folder into the library so an
+  asset does not depend on where the person's folder is. It asks the SCENE validator
+  whether the count, rate and pattern are legal rather than repeating those rules — a
+  second copy would be a second answer to "is this a sequence". Two defects came out of
+  running it: an asset of kind `Image` is validated as one and needs an `image:` cover
+  (`MOTION_ASSET_MISSING_PAYLOAD`), and the cover must MATCH the scene asset's path
+  (`MOTION_ASSET_IMAGE_PATH_MISMATCH`) — true of a still, where the path IS the file, and
+  false of a sequence, where the path names a folder and the cover is one frame inside it.
+  The rule now admits a cover equal to `<path>/<first frame>` and refuses anything else.
+- **The panel.** A sequence needs a folder, and the platform pickers this app has ask for
+  FILES. Picking one frame and finding its siblings is one gesture that also states the
+  naming pattern: `frame-0007.png` implies `frame-%04d.png` and the count on disk. The
+  derivation is a top-level `siblingsOf` so a unit lane can test it without building a
+  panel — and the widget lane then proves the panel CALLS it, which is the split that
+  caught a sibling-count sabotage (`Expected: <3> / Actual: <1>`).
+
+`scripts/smoke_motion_sequence.sh` drives the shipped CLI end to end: it writes three
+frames, writes a scene BESIDE them naming them relatively (an absolute path is refused,
+and the first run said so), then renders `0/1` and `2/30` through `or motion render` and
+requires the two stills to differ.
+
 ## What is still not claimed
 
 - **No layer or keyframe import.** What a scene holds is a rendered sequence, not Rive's

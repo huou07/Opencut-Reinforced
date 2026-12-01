@@ -93,6 +93,7 @@ export 'src/rust/api/motion_library.dart'
         MotionScenePreviewView,
         MotionSceneView,
         motionAssetImportImage,
+        motionAssetImportSequence,
         motionAssetLoad,
         motionAssetMaterialize,
         motionAssetRemove,
