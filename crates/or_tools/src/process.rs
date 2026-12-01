@@ -621,6 +621,23 @@ fn launch(
         Platform::Windows => {
             let mut process = Command::new("cmd.exe");
             process.arg("/C").arg(&script);
+            // A companion outlives the `or` that started it: the CLI exits at once and the
+            // app keeps its own event loop, which is exactly why the run is written to a
+            // record and reaped by a thread. On Windows that promise was not kept — the
+            // child inherited the launcher's console, so when the launcher went away
+            // Windows sent CTRL_CLOSE_EVENT to everything attached to it, and a renderer
+            // holding a GPU context died at frame one or two with no exit code at all.
+            //
+            // DETACHED_PROCESS gives the child no console to lose. CREATE_NEW_PROCESS_GROUP
+            // stops it receiving the launcher's CTRL_C_EVENT, so a stray interrupt in the
+            // terminal cannot reach a job somebody asked for.
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                const DETACHED_PROCESS: u32 = 0x0000_0008;
+                const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+                process.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+            }
             process
         }
         _ => {
