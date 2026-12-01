@@ -109,7 +109,10 @@ exported — with no executable payload and no model call.
   ONE — which `ffmpeg`'s own `frame-%04d.png` output is — imports as a scene
   numbered from zero: the model's first frame is `file_name(0)`, and renumbering
   at the import is what lets one convention be the model's while the other
-  remains the tool's.
+  remains the tool's. The count is the length of the CONTIGUOUS run from the
+  first index, and a folder with a gap MUST be refused by name before the
+  import, because an asset is `count` frames from `first` and the reader asks
+  for them one number at a time.
 - **R12** Any randomness is explicit and seeded from scene/source identity;
   otherwise evaluation is deterministic, and the same scene produces the same
   frames byte for byte at the same revision.

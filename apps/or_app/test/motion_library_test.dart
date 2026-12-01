@@ -813,6 +813,26 @@ void main() {
     expect(fromOne!.count, 4, reason: 'four frames exist, numbered 1 to 4');
     expect(fromOne.first, 1, reason: 'the folder starts at frame 1');
 
+    // A folder with a GAP: frames 0, 1, 2 and 5. The count is the contiguous run from
+    // the first index — three — not the size of the set, because an asset is `count`
+    // frames from `first` with no gaps. The orphan is reported so the panel can refuse by
+    // name instead of failing later on a file the person can see is there.
+    final gapped = await Directory.systemTemp.createTemp('or-frame-gap-');
+    addTearDown(() => gapped.delete(recursive: true));
+    for (final index in [0, 1, 2, 5]) {
+      await File(
+        '${gapped.path}${Platform.pathSeparator}frame-${index.toString().padLeft(4, '0')}.png',
+      ).writeAsBytes([0]);
+    }
+    final fromGap = siblingsOf(
+      '${gapped.path}${Platform.pathSeparator}frame-0001.png',
+      Platform.pathSeparator,
+    );
+    expect(fromGap, isNotNull);
+    expect(fromGap!.count, 3, reason: 'three frames sit next to each other');
+    expect(fromGap.first, 0);
+    expect(fromGap.orphaned, 1, reason: 'frame 5 is not next to frame 2');
+
     // A name with no digits cannot describe a sequence.
     expect(
       siblingsOf(

@@ -142,6 +142,15 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
       );
       return;
     }
+    if (siblings.orphaned > 0) {
+      widget.onNotice(
+        'That folder holds ${siblings.count} frame'
+        '${siblings.count == 1 ? '' : 's'} from ${siblings.first}, and '
+        '${siblings.orphaned} more that are not next to them. A sequence has to be '
+        'numbered without gaps.',
+      );
+      return;
+    }
     final asset = await controller.importSequence(
       folder.join(separator),
       name: name,
@@ -1442,7 +1451,7 @@ Color _colorFrom(Object? value) {
 ///
 /// Top-level rather than a method so a lane can call it: what this answers is the
 /// question the import asks, and it has nothing to do with the widget it lives near.
-({String pattern, int count, int first})? siblingsOf(
+({String pattern, int count, int first, int orphaned})? siblingsOf(
   String path,
   String separator,
 ) {
@@ -1479,12 +1488,21 @@ Color _colorFrom(Object? value) {
     return null;
   }
   if (indices.isEmpty) return null;
-  // The count is the SIZE of the set, because the asset's count means "how many frames
-  // exist" and the reader takes `frames.count` as the end of the range. The first index
-  // is what the panel reports so a person can see the sequence does not start at zero.
+  final first = indices.reduce((a, b) => a < b ? a : b);
+  // The count is the length of the CONTIGUOUS run that starts at the first index, not the
+  // size of the set. An asset is `count` frames from `first` with no gaps, because that is
+  // what the reader asks for one number at a time — so a folder holding 0, 1, 2 and 5 has
+  // three frames and one orphan, and the import would fail on frame 3 either way. Counting
+  // the set instead of the run is how a gap turns into a `MissingImage` that says a file
+  // the person can see is missing.
+  var count = 0;
+  while (indices.contains(first + count)) {
+    count += 1;
+  }
   return (
     pattern: '$head%0${width}d$tail',
-    count: indices.length,
-    first: indices.reduce((a, b) => a < b ? a : b),
+    count: count,
+    first: first,
+    orphaned: indices.length - count,
   );
 }

@@ -173,6 +173,19 @@ The change stands (the two halves should agree, and a future folder-backed asset
 depend on it) but it is recorded as consistency rather than as a defect fixed, because a
 green lane that cannot go red is the thing this project keeps warning itself about.
 
+## A gap in the numbering is not the same as a count
+
+Counting the contiguous run rather than the set exposed the third counting defect in the same
+function: a folder holding frames **0, 1, 2 and 5** has four files and three frames. The
+panel would have said `count: 4`, the import would have asked for `frame-0003.png`, and the
+refusal would have reported a file the person could SEE in the folder as missing.
+
+The count is now the length of the run that starts at the first index, and the panel refuses
+a gapped folder by name before the import runs: "That folder holds 3 frames from 0, and 1
+more that are not next to them. A sequence has to be numbered without gaps."
+
+Proven red by counting the set again: `Expected: <3> / Actual: <4>`.
+
 ## What is still not claimed
 
 - **No layer or keyframe import.** What a scene holds is a rendered sequence, not Rive's
