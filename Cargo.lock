@@ -1947,6 +1947,7 @@ dependencies = [
  "or_ipc",
  "or_motion",
  "or_render",
+ "or_scratch",
  "or_tools",
  "serde_json",
 ]

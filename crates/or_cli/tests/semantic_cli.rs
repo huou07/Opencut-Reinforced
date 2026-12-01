@@ -2875,6 +2875,29 @@ const LOGO_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" h
 /// under the library root — so writing the scene alone produced a document that could not
 /// render anywhere but inside the library, and `motion render` on it answered
 /// `MOTION_IMAGE_MISSING_ASSET` for a picture the person could see.
+/// `asset insert` stages its pictures in a temp folder and leaves nothing behind.
+///
+/// The folder must OUTLIVE the call that writes it — the command that follows reads the
+/// scene out of it — so it cannot be a plain path that a caller remembers to delete. Before
+/// the guard, every insert left `or-motion-asset-insert-<uuid>` in the temp directory with
+/// a FRESH UUID each time: a leak that grows with use and never collides.
+/// How many `or-scratch-motion-asset-insert-*` folders exist right now.
+fn staged_folder_count() -> usize {
+    let temp = std::env::temp_dir();
+    let Ok(entries) = std::fs::read_dir(&temp) else {
+        return 0;
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("or-scratch-motion-asset-insert-")
+        })
+        .count()
+}
+
 #[test]
 fn an_instantiated_scene_carries_the_pictures_it_names() {
     let directory = TestDirectory::new();
@@ -4148,6 +4171,13 @@ fn motion_publish_saves_an_asset_materialises_imports_and_inserts_in_one_call() 
     assert_eq!(clips["timeline_clip_page_v2"]["total_count"], 1);
 
     // The stored asset inserts again with one command, without a scene file.
+    //
+    // `insert` stages its pictures in a temp folder that must outlive the call that writes
+    // it, so it cannot be a plain path a caller remembers to delete. Before the guard every
+    // insert left `or-motion-asset-insert-<uuid>` behind with a FRESH UUID each time: a leak
+    // that grows with use and never collides. Asserted here because this lane already has the
+    // session, project and library the verb needs.
+    let staged_before = staged_folder_count();
     let second_output = directory.0.join("inserted-again.mkv");
     let mut insert_args = words(&["motion", "asset", "insert"]);
     insert_args.push("--attach".into());
@@ -4160,6 +4190,35 @@ fn motion_publish_saves_an_asset_materialises_imports_and_inserts_in_one_call() 
     let (inserted, _) = json_success(insert_args);
     assert_eq!(inserted["track_id"].as_str(), Some(track_id.as_str()));
     assert!(second_output.is_file());
+    assert_eq!(
+        staged_folder_count(),
+        staged_before,
+        "the insert left nothing in the temp directory after SUCCEEDING"
+    );
+    // And on a path that RETURNS EARLY. The happy path always had its own
+    // `remove_dir_all`; the nine early returns between staging and that line did not, and a
+    // relative `--output` is the cheapest of them to reach: it is refused AFTER the folder
+    // is made, with a fresh UUID, so every such mistake left one behind.
+    let mut refused = words(&["motion", "asset", "insert"]);
+    refused.push("--attach".into());
+    refused.push(pointer.as_os_str().to_owned());
+    refused.push("--library".into());
+    refused.push(library.as_os_str().to_owned());
+    refused.push("--asset-id".into());
+    refused.push(asset_id.into());
+    refused.push("--output".into());
+    refused.push("relative.mkv".into());
+    refused.push("--json".into());
+    let refused_output = cli(refused);
+    assert!(
+        !refused_output.status.success(),
+        "a relative --output is refused"
+    );
+    assert_eq!(
+        staged_folder_count(),
+        staged_before,
+        "a REFUSED insert left nothing behind either"
+    );
     let (clips, _) = json_success(path_args(
         &["timeline", "clips"],
         "--attach",

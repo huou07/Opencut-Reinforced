@@ -21,6 +21,10 @@ or_ipc = { path = "../or_ipc" }
 # "two answers to one question" defect this project has paid for repeatedly.
 or_app_bridge = { path = "../or_app_bridge" }
 serde_json = "1.0.151"
+# A scratch folder that removes itself. A PRODUCT dependency here, not a dev one: the CLI
+# stages `asset insert`'s pictures in a temp folder that must outlive the call that writes
+# it, and before this guard every insert left that folder behind with a fresh UUID.
+or_scratch = { path = "../or_scratch" }
 
 [lints]
 workspace = true

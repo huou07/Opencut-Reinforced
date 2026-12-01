@@ -1614,11 +1614,18 @@ fn run_motion_asset_insert(args: &[OsString], json: bool) -> Result<String, CliE
     let scene_id = or_motion::new_motion_asset_id();
     let scene = or_motion::instantiate_motion_asset(&asset, &values, &scene_id, &asset.name)
         .map_err(|error| CliError::motion_asset(error, json))?;
-    let scratch = std::env::temp_dir().join(format!("or-motion-asset-insert-{scene_id}"));
+    // A GUARD, not a path. This folder must live until the command that reads the scene
+    // returns, and the explicit `remove_dir_all` at the end of the happy path did that —
+    // but there are NINE early returns between here and there (a relative `--output`, a bad
+    // `--track`, a missing frame, a refused materialisation), and each one left
+    // `or-motion-asset-insert-<uuid>` in the temp directory with a FRESH UUID every time, so
+    // the pile only grows. `Scratch` removes itself in `Drop`, which runs on every path.
+    let scratch = or_scratch::Scratch::new("motion-asset-insert");
+    let scratch_path = scratch.path().to_path_buf();
     let prepared = library
-        .prepare_scene_assets(&scene, &scratch)
+        .prepare_scene_assets(&scene, &scratch_path)
         .map_err(|error| CliError::motion_library(error, json))?;
-    let scene_file = scratch.join("scene.ormotion.json");
+    let scene_file = scratch_path.join("scene.ormotion.json");
     let encoded = serde_json::to_vec_pretty(&prepared).map_err(|error| {
         CliError::usage(
             json,
@@ -1691,7 +1698,7 @@ fn run_motion_asset_insert(args: &[OsString], json: bool) -> Result<String, CliE
         provenance,
         json,
     )?;
-    let _ = std::fs::remove_dir_all(&scratch);
+    drop(scratch);
     if json {
         return Ok(json_string(result));
     }
