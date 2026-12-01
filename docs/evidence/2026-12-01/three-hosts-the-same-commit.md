@@ -13,7 +13,7 @@ running the crate that changed most this stretch.
 |---|---|---|
 | Debian (i5-13500T, 20 threads) | `cargo test --workspace` | **2 320 passed / 0 failed** |
 | macOS (M5, `~/Projects/or`) | `cargo build --workspace --locked` | exit 0, no errors |
-| macOS | `cargo test -p or_motion` | **160 passed / 0 failed** |
+| macOS | `cargo test -p or_motion` | **161 passed / 0 failed** |
 | Windows 11 (`C:\Users\hp\src\or-mission`) | `cargo test -p or_motion` | **160 passed / 0 failed** |
 
 `or_motion` is the crate the sequence-node, frame-import and counting work lives in, so it is
@@ -51,9 +51,9 @@ the field reached the bridge and the Dart controller:
 
 | host | command | result |
 |---|---|---|
-| Debian | `cargo test --workspace` | **2 322 passed / 0 failed** |
+| Debian | `cargo test --workspace` | **2 324 passed / 0 failed** |
 | macOS | `cargo test -p or_motion` | **160 passed / 0 failed** |
-| Windows 11 | `cargo test -p or_motion` | **160 passed / 0 failed** |
+| Windows 11 | `cargo test -p or_motion` | **161 passed / 0 failed** |
 
 Flutter on Debian: **1 123 passed / 6 skipped**.
 
@@ -64,6 +64,16 @@ had been suspended, and `timeout` counts wall-clock time, so a 280-second budget
 while the process was frozen. `test/widget_test.dart` alone passed in 58 s and the full suite
 in 75 s once re-run. **A timeout that fires across a suspend measures the machine, not the
 code.**
+
+## Re-verified again at `c3cf6372`
+
+After the staging-folder fix, the same three commands again:
+
+| host | command | result |
+|---|---|---|
+| Debian | `cargo test --workspace` | **2 324 passed / 0 failed** |
+| macOS | `cargo build --workspace` | **exit 0** |
+| Windows 11 | `cargo test -p or_motion` | **161 passed / 0 failed** |
 
 ## What this does NOT claim
 
