@@ -118,7 +118,10 @@ exported — with no executable payload and no model call.
   that branches on the kind would otherwise draw N frames as one. Both doors into
   the library MUST classify a name the same way: an entry imported as a still and
   one imported as a sequence, given the same name and tags, MUST answer the same
-  `category` and `category_source`.
+  `category` and `category_source`. Naming a frame the import EXPECTS TO EXIST MUST
+  NOT clamp the index to the last frame: a folder numbered from five with three
+  frames asks for 5, 6 and 7, and a clamp there reads the last frame repeatedly and
+  then reports a file the person can see as missing.
 - **R12** Any randomness is explicit and seeded from scene/source identity;
   otherwise evaluation is deterministic, and the same scene produces the same
   frames byte for byte at the same revision.

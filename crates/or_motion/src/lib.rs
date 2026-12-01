@@ -217,7 +217,21 @@ impl MotionAssetFrames {
 
     /// The file name for `index`, clamped into the sequence.
     pub fn file_name(&self, index: u32) -> String {
+        // Clamped on purpose: a scene time past the end draws the LAST frame, and this is
+        // the function the reader uses to name the file for that time. A caller naming a
+        // file that must EXIST — the import, staging `first_index + index` — needs
+        // `exact_file_name`, because clamping there reads the last frame repeatedly and
+        // reports a file the person can see as missing.
         let index = index.min(self.count.saturating_sub(1));
+        self.exact_file_name(index)
+    }
+
+    /// The name of the frame at exactly this index, with no clamping.
+    ///
+    /// For a caller naming a file it expects to exist. `count` is not consulted: a folder
+    /// numbered from five with three frames asks for 5, 6 and 7, and none of those is
+    /// `count - 1`.
+    pub fn exact_file_name(&self, index: u32) -> String {
         let Some(at) = self.pattern.find('%') else {
             return self.pattern.clone();
         };

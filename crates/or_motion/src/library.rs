@@ -613,8 +613,12 @@ impl MotionLibrary {
             // Read the frame the folder has and write it under the number the scene
             // expects, so a folder numbered from one imports as a scene numbered from
             // zero without the reader having to know which tool wrote it.
-            let source_name = frames.file_name(import.first_index + index);
-            let target_name = frames.file_name(index);
+            // EXACT names on both sides: the source index is `first_index + index`,
+            // which for a one-based folder is past `count - 1`, and a clamped name there
+            // reads the last frame over and over and then reports a file the person can
+            // see as missing.
+            let source_name = frames.exact_file_name(import.first_index + index);
+            let target_name = frames.exact_file_name(index);
             let source = import.source.join(&source_name);
             let bytes = fs::read(&source).map_err(|_| {
                 MotionLibraryError::MissingImage(format!(
@@ -1205,6 +1209,77 @@ mod tests {
         assert!(
             second_folder.is_dir(),
             "the asset nobody removed still has its frames"
+        );
+    }
+
+    /// A folder numbered from five imports, and the frames it stages are numbered from
+    /// zero — because the scene model is zero-based and `file_name` is ONE function used
+    /// on both sides of the copy.
+    ///
+    /// The staging loop reads `file_name(first_index + index)` and writes
+    /// `file_name(index)`, so the SAME pattern does both. A pattern whose width cannot
+    /// hold `first_index + count - 1` is refused rather than silently writing the wrong
+    /// file, which is what `MISSING_IMAGE` on a folder the person can see means.
+    #[test]
+    fn a_folder_numbered_from_five_imports_and_is_staged_from_zero() {
+        let scratch = or_scratch::Scratch::new("motion-sequence-first-frame");
+        let root = scratch.path().to_path_buf();
+        let source = root.join("rendered");
+        std::fs::create_dir_all(&source).expect("the source folder is made");
+        let png: &[u8] = &[
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, b'I', b'H', b'D', b'R',
+            0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0x0a, b'I',
+            b'D', b'A', b'T', 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d,
+            0x0a, 0x2d, 0xb4, 0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+        ];
+        for index in 5..8_u32 {
+            std::fs::write(source.join(format!("frame-{index:04}.png")), png)
+                .expect("the frame is written");
+        }
+        let library = MotionLibrary::open(&root).expect("the library opens");
+        let frames = crate::MotionAssetFrames {
+            count: 3,
+            frame_rate_numerator: 30,
+            frame_rate_denominator: 1,
+            pattern: "frame-%04d.png".to_owned(),
+        };
+        let document = library
+            .import_sequence(MotionSequenceImport {
+                source: &source,
+                name: "Shot",
+                category: None,
+                tags: vec![],
+                canvas: crate::MotionCanvas {
+                    width: 8,
+                    height: 8,
+                },
+                duration: or_core::RationalTime::new(1, 1).expect("a duration"),
+                frames: &frames,
+                first_index: 5,
+            })
+            .expect("a one-based folder imports");
+        let scene = document.scene.as_ref().expect("the asset carries a scene");
+        let folder = library
+            .resolve_relative(&scene.assets[0].path)
+            .expect("the folder resolves");
+        let staged: Vec<String> = std::fs::read_dir(&folder)
+            .expect("the folder was written")
+            .map(|entry| {
+                entry
+                    .expect("an entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(staged.len(), 3, "three frames were staged: {staged:?}");
+        assert!(
+            staged.contains(&"frame-0000.png".to_owned()),
+            "the first staged frame is numbered from zero: {staged:?}"
+        );
+        assert!(
+            !staged.contains(&"frame-0005.png".to_owned()),
+            "nothing keeps the folder's own numbering: {staged:?}"
         );
     }
 
