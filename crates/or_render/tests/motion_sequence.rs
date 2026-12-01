@@ -151,18 +151,37 @@ fn a_missing_frame_is_a_named_refusal_rather_than_a_hole() {
     );
 }
 
+/// The companion's OWN default output must be an animation a scene can hold.
+///
+/// This is the bound's reason for existing, and the reason it had to be raised: the
+/// helpers render 90 frames at 1280x720, which is 82.9 megapixels. A 64 megapixel bound
+/// refused the product's own default, which no test noticed because the fixture was small.
+#[test]
+fn the_companions_own_default_output_fits_the_bound() {
+    let frames = 90_u64;
+    let width = 1_280_u64;
+    let height = 720_u64;
+    let pixels = frames * width * height;
+    assert!(
+        pixels <= or_render::MAX_MOTION_SEQUENCE_PIXELS,
+        "{frames} frames at {width}x{height} is {} megapixels, over the {} megapixel bound",
+        pixels / 1_000_000,
+        or_render::MAX_MOTION_SEQUENCE_PIXELS / 1_000_000
+    );
+}
+
 #[test]
 fn a_sequence_whose_frames_together_are_too_big_is_refused_by_its_own_code() {
-    // 600 frames of 400x400 is 96 megapixels, past the 64 megapixel aggregate bound, and
+    // 600 frames of 600x600 is 216 megapixels, past the 192 megapixel aggregate bound, and
     // the loader stops part way rather than decoding all of them first.
     let scratch = Scratch::new("motion-sequence-bound");
     let directory = scratch.path().join("anim");
     std::fs::create_dir_all(&directory).expect("the folder is made");
-    let mut pixels = Vec::with_capacity(400 * 400 * 4);
-    for _ in 0..(400 * 400) {
+    let mut pixels = Vec::with_capacity(600 * 600 * 4);
+    for _ in 0..(600 * 600) {
         pixels.extend_from_slice(&[1, 2, 3, 255]);
     }
-    let png = encode_png(400, 400, &pixels).expect("the frame encodes");
+    let png = encode_png(600, 600, &pixels).expect("the frame encodes");
     for index in 0..600 {
         std::fs::write(directory.join(format!("frame-{index:04}.png")), &png)
             .expect("the frame is written");

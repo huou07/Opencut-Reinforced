@@ -23,11 +23,18 @@ pub const MAX_MOTION_IMAGE_PIXELS: u64 = 64 * 1024 * 1024;
 
 /// The most pixels every frame of one sequence may decode to, in total.
 ///
-/// 64 megapixels is a 4 096×4 096 picture once, or about a thousand 256×256 frames. It is
-/// an AGGREGATE bound rather than a per-frame one because the frames of a sequence are
-/// decoded together: bounding each frame at [`MAX_MOTION_IMAGE_PIXELS`] would let a scene
-/// name 600 frames and exhaust memory one legal frame at a time.
-pub const MAX_MOTION_SEQUENCE_PIXELS: u64 = 64 * 1024 * 1024;
+/// An AGGREGATE bound rather than a per-frame one, because the frames of a sequence are
+/// decoded together: bounding each frame separately would let a scene name 600 frames and
+/// exhaust memory one legal frame at a time.
+///
+/// **The number is set by the product's own default output.** The companions render 90
+/// frames at 1280×720, which is 82.9 megapixels — the first bound here was 64 megapixels,
+/// so the product refused the animation its own default produced. 192 megapixels admits
+/// that with room for a 4K sequence of about 23 frames and holds 8 640×4 800 pixels, which
+/// is the same ceiling [`MAX_MOTION_CANVAS_PIXELS`] puts on a scene's own canvas; the
+/// decoded cost at the limit is 768 MiB of RGBA, which is the price of holding an
+/// animation in memory and is why this is a bound at all.
+pub const MAX_MOTION_SEQUENCE_PIXELS: u64 = 192 * 1024 * 1024;
 
 /// A decoded image: straight-alpha RGBA, row-major, no padding.
 #[derive(Clone, Debug, PartialEq, Eq)]

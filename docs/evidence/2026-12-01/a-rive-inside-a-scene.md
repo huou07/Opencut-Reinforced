@@ -74,6 +74,32 @@ pub struct MotionAssetFrames {
 The empty-sequence rule is the sixth: it existed only after a sabotage of it stayed GREEN,
 which is how the missing `count == 0` lane was found.
 
+## The bound refused the product's own output
+
+The aggregate pixel bound was written as 64 megapixels — a 4 096×4 096 picture, or about a
+thousand 256×256 frames — and it was justified in a comment by exactly that reasoning. It
+was wrong by arithmetic nobody did:
+
+| the companions' own default | pixels |
+|---|---|
+| 90 frames at 1280×720 | 82.9 megapixels |
+| the bound as shipped | 64 megapixels |
+
+So a person could render an animation with the product's own helper and the product would
+refuse to put it in a scene. No test noticed, because every fixture was small: the bound
+lane wrote 400×400 frames and the picture lanes wrote 32×24 ones.
+
+The bound is now 192 megapixels, chosen FROM the default rather than from a round number:
+it admits 90 frames at 1280×720 with room for a 4K sequence of about 23 frames, and holds
+8 640×4 800 pixels, which is the same ceiling `MAX_MOTION_CANVAS_PIXELS` puts on a scene's
+own canvas. The decoded cost at the limit is 768 MiB of RGBA, which is the price of holding
+an animation in memory and is why a bound exists at all.
+
+The lane that holds this is stated as the CLAIM rather than as the number —
+`the_companions_own_default_output_fits_the_bound` writes 90 × 1280 × 720 and compares it
+against the constant, so raising the render default or lowering the bound fails it. Proven
+red by putting the bound back to 64 megapixels.
+
 ## The doors a person actually walks
 
 Two more doors were built after the first pass, and each found its own defect:

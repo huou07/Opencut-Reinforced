@@ -98,7 +98,9 @@ exported — with no executable payload and no model call.
   rasteriser, so a renderer never has to know what time it is. A time past the
   end holds the LAST frame; a missing frame is a refusal naming the file; the
   aggregate decoded pixels of one sequence are bounded separately from a single
-  frame's, because frames are decoded together. This is how an animation from a
+  frame's, because frames are decoded together — and that bound MUST admit the
+  companions' own default output, which is how it was found to be wrong: 90 frames at
+  1280×720 is 82.9 megapixels and the first bound was 64. This is how an animation from a
   tool the product does not embed reaches a scene: the scene holds what the tool
   PRODUCED, not the tool (ADR 0026). A FOLDER of such frames is imported as one
   asset (`MotionLibrary::import_sequence`), and the panel derives the pattern and
