@@ -321,10 +321,20 @@ impl MotionLibrary {
         // asset still names is kept, and a draft that was never saved references
         // only its own copies, so an unrelated removal cannot break it.
         self.write_catalog(&catalog)?;
+        let referenced = self.referenced_images()?;
         for relative in removed_images {
-            if !self.referenced_images()?.contains(&relative)
-                && let Ok(path) = self.resolve_relative(&relative)
-            {
+            if referenced.contains(&relative) {
+                continue;
+            }
+            let Ok(path) = self.resolve_relative(&relative) else {
+                continue;
+            };
+            // A file is removed as a file and a sequence as a TREE: `remove_file` on a
+            // directory fails with EISDIR, and swallowing that error is how the frames
+            // survived in the first place.
+            if path.is_dir() {
+                let _ = fs::remove_dir_all(path);
+            } else {
                 let _ = fs::remove_file(path);
             }
         }
@@ -345,8 +355,15 @@ impl MotionLibrary {
         scene
             .assets
             .into_iter()
+            // A SEQUENCE's asset names a folder under `sequences/`, and the shared-image
+            // rule below only ever knew about `images/` — so removing an imported
+            // animation deleted its catalog entry, its document and its preview, and left
+            // every frame of it on disk. Both prefixes are this asset's own copies, and
+            // both are checked against what the rest of the catalog still names.
+            .filter(|asset| {
+                asset.path.starts_with("images/") || asset.path.starts_with("sequences/")
+            })
             .map(|asset| asset.path)
-            .filter(|path| path.starts_with("images/"))
             .collect()
     }
 
@@ -1019,6 +1036,65 @@ mod tests {
                 "frame {index} was copied into the library"
             );
         }
+    }
+
+    /// Removing an imported sequence deletes its frames, and removing a still still does.
+    ///
+    /// The shared-image rule knew only about `images/`, so an imported animation left every
+    /// frame on disk after its catalog entry, document and preview were removed: the kind
+    /// of leak that never shows up in a test and always shows up in somebody's home folder.
+    #[test]
+    fn removing_an_imported_sequence_deletes_its_frames() {
+        let scratch = or_scratch::Scratch::new("motion-seq-remove");
+        let root = scratch.path().to_path_buf();
+        let source = root.join("rendered");
+        std::fs::create_dir_all(&source).expect("the source folder is made");
+        let png: &[u8] = &[
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, b'I', b'H', b'D', b'R',
+            0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0x0a, b'I',
+            b'D', b'A', b'T', 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d,
+            0x0a, 0x2d, 0xb4, 0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+        ];
+        for index in 0..2 {
+            std::fs::write(source.join(format!("frame-{index:04}.png")), png)
+                .expect("the frame is written");
+        }
+        let library = MotionLibrary::open(&root).expect("the library opens");
+        let frames = crate::MotionAssetFrames {
+            count: 2,
+            frame_rate_numerator: 30,
+            frame_rate_denominator: 1,
+            pattern: "frame-%04d.png".to_owned(),
+        };
+        let document = library
+            .import_sequence(MotionSequenceImport {
+                source: &source,
+                name: "Rendered",
+                tags: vec![],
+                canvas: crate::MotionCanvas {
+                    width: 64,
+                    height: 64,
+                },
+                duration: or_core::RationalTime::new(2, 1).expect("a duration"),
+                frames: &frames,
+                first_index: 0,
+            })
+            .expect("the folder imports");
+        let scene = document.scene.as_ref().expect("the asset carries a scene");
+        let folder = library
+            .resolve_relative(&scene.assets[0].path)
+            .expect("the stored folder resolves");
+        assert!(folder.is_dir(), "the frames are in the library");
+        assert!(
+            library
+                .remove(&document.asset_id)
+                .expect("the asset is removed")
+        );
+        assert!(
+            !folder.exists(),
+            "removing the asset removed the frames too: {}",
+            folder.display()
+        );
     }
 
     /// A folder numbered from ONE imports as a scene numbered from zero.

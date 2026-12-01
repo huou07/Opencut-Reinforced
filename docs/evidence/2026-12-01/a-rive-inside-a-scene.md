@@ -145,6 +145,24 @@ tool keeps its own, and the conversion happens once at the door.
 Both are proven red: the count sabotage reads `Expected: <3> / Actual: <0>`, and ignoring
 `first_index` fails the import with `MissingImage("…/frame-0000.png")`.
 
+## The frames that outlived the asset
+
+Importing a sequence writes its frames to `sequences/<asset-id>/`. Removing the asset
+deleted its catalog entry, its document and its preview — and left every frame, because the
+cleanup path filtered candidates to `images/` and a directory is not a file anyway. The
+`remove_file` on a directory failed with EISDIR and the error was swallowed by a `let _ =`,
+so nothing anywhere said a leak had happened.
+
+Two changes: the candidate filter admits `sequences/` as well as `images/`, and a path that
+is a directory is removed as a TREE rather than as a file. The lane
+`removing_an_imported_sequence_deletes_its_frames` asserts the folder is gone; **proven
+red** by restoring the `images/`-only filter, which leaves
+`…/sequences/827c355d-…` behind.
+
+This is the second leak of the same family found this session — the first was 22 385
+leftover fixture directories in `/tmp` — and both were invisible because the code that
+failed was a `let _ =` on a filesystem call.
+
 ## What is still not claimed
 
 - **No layer or keyframe import.** What a scene holds is a rendered sequence, not Rive's
