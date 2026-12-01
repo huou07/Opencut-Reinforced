@@ -189,8 +189,14 @@ if command -v flutter >/dev/null 2>&1; then
   printf '\n== Flutter widget tests (fake gateway) ==\n'
   out=$(mktemp)
   rc=0
+  # `--concurrency` is pinned because the DEFAULT is one engine per core, and each engine
+  # is a whole Flutter runner: on a 20-core host with 15 GB that is 20 JVMs against a
+  # suite whose working set does not fit, and the run HANGS rather than failing — the tool
+  # sat in `futex_do_wait` with a `flutter_tester` that never started, and three such runs
+  # from two days earlier were still holding the cache lock when I found them. Eight
+  # completes the same 1 123 lanes in 78 s against 152 s at one, so the pin costs nothing.
   timeout --signal=TERM --kill-after=30 "${CHECK_TIMEOUT}s" \
-    bash -c 'cd apps/or_app && flutter test --no-pub' >"$out" 2>&1 || rc=$?
+    bash -c 'cd apps/or_app && flutter test --no-pub --concurrency=8' >"$out" 2>&1 || rc=$?
   host_gap=''
   if ! grep -qE '^[0-9]{2}:[0-9]{2} \+[0-9]+' "$out"; then
     if grep -qE 'Building native assets failed|component download failed' "$out"; then
