@@ -5405,6 +5405,7 @@ fn run_motion_asset_import(args: &[OsString], json: bool) -> Result<String, CliE
             .import_sequence(or_motion::MotionSequenceImport {
                 source: &source,
                 name: &name,
+                category: None,
                 tags,
                 canvas: or_motion::MotionCanvas { width, height },
                 duration,

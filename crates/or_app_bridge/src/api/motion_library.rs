@@ -328,6 +328,7 @@ pub fn motion_asset_import_sequence(
     let document = match library.import_sequence(or_motion::MotionSequenceImport {
         source: Path::new(&source_path),
         name: &name,
+        category: None,
         tags,
         canvas: MotionCanvas {
             width: width.max(1),

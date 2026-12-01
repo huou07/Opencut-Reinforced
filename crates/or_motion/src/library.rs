@@ -671,7 +671,7 @@ impl MotionLibrary {
             path: None,
             spans: None,
         };
-        let document = MotionAssetDocument {
+        let mut document = MotionAssetDocument {
             format: crate::MOTION_ASSET_FORMAT.to_owned(),
             schema_version: crate::MOTION_ASSET_SCHEMA_VERSION,
             asset_id: asset_id.clone(),
@@ -702,6 +702,20 @@ impl MotionLibrary {
             }),
             preview: Some(preview),
         };
+        // The SAME classification the still door applies. Without it a folder called
+        // `logo_background/` was filed as an object while the single PNG of the same name
+        // was filed as a background: two doors to one library, two answers about one name.
+        // The SAME classification the still door applies. Without it a folder called
+        // `logo_background/` was filed as an object while the single PNG of the same name
+        // was filed as a background: two doors to one library, two answers about one name.
+        let classification = classify_motion_asset(
+            &document.name,
+            &document.tags,
+            MotionAssetKind::Sequence,
+            import.category,
+        );
+        document.category = classification.category;
+        document.category_source = classification.source;
         if let Err(error) = self.save(&document, None) {
             let _ = fs::remove_dir_all(&target);
             return Err(error);
@@ -892,6 +906,11 @@ pub struct MotionSequenceImport<'a> {
     pub source: &'a Path,
     /// Empty falls back to the folder's own name.
     pub name: &'a str,
+    /// An explicit category, or `None` to classify from the name and tags.
+    ///
+    /// The still door has taken one since it shipped; without it a sequence could only ever
+    /// be filed as an object, whatever it was called.
+    pub category: Option<crate::MotionAssetCategory>,
     pub tags: Vec<String>,
     pub canvas: MotionCanvas,
     pub duration: RationalTime,
@@ -1013,6 +1032,7 @@ mod tests {
             .import_sequence(MotionSequenceImport {
                 source: &source,
                 name: "Rendered",
+                category: None,
                 tags: vec!["rive".to_owned()],
                 canvas: crate::MotionCanvas {
                     width: 64,
@@ -1089,6 +1109,7 @@ mod tests {
             .import_sequence(MotionSequenceImport {
                 source: &source,
                 name: "Rendered",
+                category: None,
                 tags: vec![],
                 canvas: crate::MotionCanvas {
                     width: 64,
@@ -1149,6 +1170,7 @@ mod tests {
                 .import_sequence(MotionSequenceImport {
                     source: &source,
                     name: "Rendered",
+                    category: None,
                     tags: vec![],
                     canvas: crate::MotionCanvas {
                         width: 64,
@@ -1186,6 +1208,69 @@ mod tests {
         );
     }
 
+    /// The two doors into the library classify a name the same way.
+    ///
+    /// A still and a sequence of the same name used to disagree: the image door ran
+    /// `classify_motion_asset` and the sequence door did not, so `logo_background.png` was a
+    /// background and `logo_background/` was an object. Two doors, two answers about one
+    /// name, and the second was the one nobody could see.
+    #[test]
+    fn a_still_and_a_sequence_of_one_name_are_classified_the_same() {
+        let scratch = or_scratch::Scratch::new("motion-classify-doors");
+        let root = scratch.path().to_path_buf();
+        let source = root.join("rendered");
+        std::fs::create_dir_all(&source).expect("the source folder is made");
+        let png: &[u8] = &[
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, b'I', b'H', b'D', b'R',
+            0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0x0a, b'I',
+            b'D', b'A', b'T', 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d,
+            0x0a, 0x2d, 0xb4, 0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+        ];
+        std::fs::write(source.join("frame-0000.png"), png).expect("the frame is written");
+        let still_path = root.join("logo_background.png");
+        std::fs::write(&still_path, png).expect("the still is written");
+        let library = MotionLibrary::open(&root).expect("the library opens");
+        let still = library
+            .import_image(MotionImageImport {
+                source: &still_path,
+                name: "logo_background",
+                category: None,
+                tags: vec![],
+                canvas: crate::MotionCanvas {
+                    width: 8,
+                    height: 8,
+                },
+                duration: or_core::RationalTime::new(1, 1).expect("a duration"),
+            })
+            .expect("the still imports");
+        let frames = crate::MotionAssetFrames {
+            count: 1,
+            frame_rate_numerator: 30,
+            frame_rate_denominator: 1,
+            pattern: "frame-%04d.png".to_owned(),
+        };
+        let sequence = library
+            .import_sequence(MotionSequenceImport {
+                source: &source,
+                name: "logo_background",
+                category: None,
+                tags: vec![],
+                canvas: crate::MotionCanvas {
+                    width: 8,
+                    height: 8,
+                },
+                duration: or_core::RationalTime::new(1, 1).expect("a duration"),
+                frames: &frames,
+                first_index: 0,
+            })
+            .expect("the sequence imports");
+        assert_eq!(
+            still.category, sequence.category,
+            "one name, two doors, one category"
+        );
+        assert_eq!(still.category_source, sequence.category_source);
+    }
+
     /// A folder numbered from ONE imports as a scene numbered from zero.
     ///
     /// `ffmpeg -i frame-%04d.png` numbers from 1 by default, and the scene model's first
@@ -1219,6 +1304,7 @@ mod tests {
             .import_sequence(MotionSequenceImport {
                 source: &source,
                 name: "Rendered",
+                category: None,
                 tags: vec![],
                 canvas: crate::MotionCanvas {
                     width: 64,
@@ -1267,6 +1353,7 @@ mod tests {
             .import_sequence(MotionSequenceImport {
                 source: &source,
                 name: "Rendered",
+                category: None,
                 tags: vec![],
                 canvas: crate::MotionCanvas {
                     width: 64,

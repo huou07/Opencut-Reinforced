@@ -115,7 +115,10 @@ exported — with no executable payload and no model call.
   for them one number at a time. An imported animation is an asset of kind
   `sequence`, not `image`: a still is one picture however long it is on
   screen, and a sequence is a different picture at each moment, so a consumer
-  that branches on the kind would otherwise draw N frames as one.
+  that branches on the kind would otherwise draw N frames as one. Both doors into
+  the library MUST classify a name the same way: an entry imported as a still and
+  one imported as a sequence, given the same name and tags, MUST answer the same
+  `category` and `category_source`.
 - **R12** Any randomness is explicit and seeded from scene/source identity;
   otherwise evaluation is deterministic, and the same scene produces the same
   frames byte for byte at the same revision.
