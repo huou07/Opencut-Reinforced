@@ -6378,7 +6378,14 @@ const TIMELINE_ACTIONS: &[&str] = &[
 
 fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
     let Some(action) = args.first().and_then(|value| value.to_str()) else {
-        return Err(CliError::usage(json, "expected a timeline action"));
+        // The list, like every sibling noun. Without it a person who typed `or timeline` was
+        // told there IS a timeline action and given no way to find one — and the sibling
+        // refusals in this file are built from their own tables precisely so a refusal cannot
+        // disagree with the verbs it describes.
+        return Err(CliError::usage(
+            json,
+            format!("expected timeline {}", join_actions(TIMELINE_ACTIONS)),
+        ));
     };
     let action_args = &args[1..];
     match action {
