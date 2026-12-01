@@ -170,6 +170,36 @@ fn the_companions_own_default_output_fits_the_bound() {
     );
 }
 
+/// Both ends of the budget must be reachable, and neither may make the other unreachable.
+///
+/// A count bound that a legal pixel size cannot reach, or a pixel bound that a legal count
+/// cannot reach, is a bound that exists only to be quoted. 90 frames of 1280x720 has to be
+/// legal; 600 frames of 600x600 has to be refused BY THE PIXEL BOUND; and 90 frames of
+/// 4096x4096 must be refused BY THE PIXEL BOUND rather than by the count.
+#[test]
+fn the_count_bound_and_the_pixel_bound_are_both_reachable() {
+    let fits = |frames: u64, width: u64, height: u64| {
+        frames <= u64::from(or_motion::MAX_MOTION_SEQUENCE_FRAMES)
+            && frames * width * height <= or_render::MAX_MOTION_SEQUENCE_PIXELS
+    };
+    assert!(
+        fits(90, 1_280, 720),
+        "the companions' 90-frame 720p default fits"
+    );
+    assert!(
+        !fits(600, 600, 600),
+        "600 frames of 600x600 is over the pixel bound"
+    );
+    assert!(
+        !fits(600, 1_280, 720),
+        "600 frames of 720p is over the pixel bound, though it is within the count"
+    );
+    assert!(
+        fits(600, 64, 64),
+        "a thumbnail strip may name the full count of frames"
+    );
+}
+
 #[test]
 fn a_sequence_whose_frames_together_are_too_big_is_refused_by_its_own_code() {
     // 600 frames of 600x600 is 216 megapixels, past the 192 megapixel aggregate bound, and

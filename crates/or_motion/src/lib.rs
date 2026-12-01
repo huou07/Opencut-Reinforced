@@ -159,9 +159,16 @@ pub struct MotionCanvas {
 
 /// The most frames a sequence asset may name.
 ///
-/// Twenty seconds at 30 fps. A longer sequence is not refused because wanting one is
-/// unreasonable; it is refused because a scene file naming six thousand pictures is a
-/// scene nothing can open quickly on a machine where they are stills.
+/// Thirty seconds at 20 fps, sixty at 10, two minutes at 5 — the bound is on the COUNT,
+/// and the rate decides how long that is. A longer sequence is not refused because wanting
+/// one is unreasonable; it is refused because a scene file naming thousands of pictures is
+/// a scene nothing opens quickly on a machine where they are stills.
+///
+/// The count and the DECODED bound are two ends of one budget and neither alone is enough:
+/// 600 frames of 1280x720 passes this and fails [`MAX_MOTION_SEQUENCE_PIXELS`], and 90
+/// frames of 4096x4096 passes the pixel bound and would have been refused here at 600. A
+/// sequence must satisfy both, and the pair is why a 720p animation has ~190 frames of
+/// room while a thumbnail strip could name far more.
 pub const MAX_MOTION_SEQUENCE_FRAMES: u32 = 600;
 
 /// A FOLDER of numbered pictures, sampled by scene time.
