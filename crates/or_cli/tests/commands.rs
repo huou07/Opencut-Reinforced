@@ -254,7 +254,7 @@ fn every_noun_help_and_refusal_name_the_same_surface() {
 #[test]
 fn every_dispatchable_verb_is_documented() {
     // `(noun, verbs)`, verbatim from the dispatch tables.
-    let surfaces: [(&str, &[&str]); 10] = [
+    let surfaces: [(&str, &[&str]); 14] = [
         (
             "project",
             &["create", "audit", "receipt", "summary", "rename", "save"],
@@ -326,6 +326,10 @@ fn every_dispatchable_verb_is_documented() {
         // The ninth noun was missing from this table, which is why `or timeline` with no
         // action said "expected a timeline action" with no list while every sibling named
         // its verbs: the noun was never in the surface list to be checked.
+        ("lut", &["list", "import", "remove"]),
+        ("history", &["undo", "redo"]),
+        ("recovery", &["status", "apply", "discard"]),
+        ("session", &["serve", "describe", "shutdown"]),
         (
             "timeline",
             &[

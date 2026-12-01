@@ -2381,7 +2381,10 @@ fn run_motion_render(args: &[OsString], json: bool) -> Result<String, CliError> 
 /// The lookup tables a project can apply.
 fn run_lut(args: &[OsString], json: bool) -> Result<String, CliError> {
     let Some(action) = args.first().and_then(|value| value.to_str()) else {
-        return Err(CliError::usage(json, "expected lut list, import or remove"));
+        return Err(CliError::usage(
+            json,
+            format!("expected {} {}", "lut", join_actions(LUT_ACTIONS)),
+        ));
     };
     match action {
         "list" => {
@@ -6315,6 +6318,11 @@ fn format_caption_time(milliseconds: u64) -> String {
 /// agreed while four verbs — `plan`, `add-keyframe`, `clear-animation` and
 /// `loudness-target` — were in the help and the dispatch and missing from this
 /// list, so an agent that learned the surface by guessing never saw them.
+const LUT_ACTIONS: &[&str] = &["list", "import", "remove"];
+const HISTORY_ACTIONS: &[&str] = &["undo", "redo"];
+const RECOVERY_ACTIONS: &[&str] = &["status", "apply", "discard"];
+const SESSION_ACTIONS: &[&str] = &["serve", "describe", "shutdown"];
+
 const TIMELINE_ACTIONS: &[&str] = &[
     "tracks",
     "link",
@@ -12486,7 +12494,10 @@ fn format_rational_time(time: or_core::RationalTime) -> String {
 
 fn run_history(args: &[OsString], json: bool) -> Result<String, CliError> {
     let Some(action) = args.first().and_then(|value| value.to_str()) else {
-        return Err(CliError::usage(json, "expected history undo or redo"));
+        return Err(CliError::usage(
+            json,
+            format!("expected {} {}", "history", join_actions(HISTORY_ACTIONS)),
+        ));
     };
     if !matches!(action, "undo" | "redo") {
         return Err(CliError::usage(
@@ -12534,7 +12545,7 @@ fn run_recovery(args: &[OsString], json: bool) -> Result<String, CliError> {
     let Some(action) = args.first().and_then(|value| value.to_str()) else {
         return Err(CliError::usage(
             json,
-            "expected recovery status, apply, or discard",
+            format!("expected {} {}", "recovery", join_actions(RECOVERY_ACTIONS)),
         ));
     };
     if !matches!(action, "status" | "apply" | "discard") {
@@ -13241,7 +13252,7 @@ fn run_session(args: &[OsString], json: bool) -> Result<CommandOutput, CliError>
     let Some(action) = args.first().and_then(|value| value.to_str()) else {
         return Err(CliError::usage(
             json,
-            "expected session serve, describe, or shutdown",
+            format!("expected {} {}", "session", join_actions(SESSION_ACTIONS)),
         ));
     };
     match action {
