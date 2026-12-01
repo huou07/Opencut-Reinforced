@@ -89,14 +89,37 @@ wrote 6 frame(s) at 128x96 into C:\Users\hp\rvframes
 | 5 | `0b2c63ca…` | — | — |
 
 Six frames, six md5s, and the same run repeated gives the same six hashes — the render is
-deterministic. Linux reports 9 216 opaque pixels and 80 distinct colours for the same
-artboard, so the two backends agree on the geometry exactly and differ only in how they
-dither a gradient, which is what R14a's per-frame rule asks for and no more.
+deterministic.
+
+## The same artboard on all three hosts, the same day
+
+| host | backend | frame 1 md5 | opaque | distinct colours |
+|---|---|---|---|---|
+| debian | `opengl` (EGL surfaceless) | not captured (see below) | 9 216 | 80 |
+| macOS (M5) | `metal` | `df20cdce…` | 9 216 | 45 |
+| Windows 11 | `opengl` (WGL pbuffer) | `6583cca6…` | 9 216 | 77 |
+
+**Frame 0 is byte-identical on Windows and macOS** (`1431565f…` on both), which is what a
+first frame with nothing yet animated should be: both backends clear the same artboard and
+draw the same geometry before the state machine has advanced. Frames 1–5 diverge, as the
+two renderers' gradient dithering does.
+
+The Linux md5s are not in this table because that run predates this page and its files are
+gone; what it recorded at the time was the frame-1 pixel census — 9 216 opaque, 80 distinct
+colours — which is the number the comparison is about. Re-measuring on this host today would
+need the runtime rebuilt, since no `librive.a` exists here any more.
+
+Every host agrees on 9 216 opaque pixels — the artboard's own geometry — and differs only
+in how many distinct colours it used to fill it. That is exactly the distinction R14a asks
+for: two backends of one runtime do not have to agree byte for byte, but they do have to
+agree on whether they drew the artboard.
 
 ## What this does NOT claim
 
-- No byte-identical comparison between the two backends. They draw the same artboard; the
-  gradient dithering is the platform's.
+- No byte-identical comparison between the GL and Metal backends. They draw the same
+  artboard and agree on its opaque area exactly; the gradient dithering is the platform's,
+  and only the FIRST frame happens to coincide, which is a fact about an unanimated frame
+  rather than a promise about the renderer.
 - No `or tools start rive` end-to-end on Windows. The host's `or.exe` is version 0.1.4 and
   predates the whole companion catalog, so the product verb was not driven there; the helper
   it would launch is what was built and measured.
