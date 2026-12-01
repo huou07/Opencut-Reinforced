@@ -135,8 +135,36 @@ difference between the two is that OR spawns `cmd.exe /C run.cmd` with `stdin`, 
 stalls the GL render; the candidate is that the context loses the session it was created in
 once the detached parent's console is gone, but that is a hypothesis, not a measurement.
 
-Until it is measured, the row says what is true: the helper draws on Windows, and the
-product's own job door on Windows is known not to finish. The host's `or.exe` is version 0.1.4 and
+### What was ruled out, and what was not
+
+Two hypotheses were tested and BOTH were wrong. Recorded because the next attempt should
+not repeat them:
+
+1. **"The child inherits the launcher's console and gets CTRL_CLOSE_EVENT when it goes."**
+   Plausible, and it explains the symptom exactly. Fixed with `DETACHED_PROCESS |
+   CREATE_NEW_PROCESS_GROUP` (`97ce6ace`), rebuilt on the host, re-run: **still 2 frames.**
+2. **"The spawn shape is wrong — `cmd /C` with all three stdio at NUL loses something."**
+   Disproved by running that exact shape by hand from a parent that STAYS ALIVE: 90 frames,
+   `OR_EXIT=0`. The spawn shape is fine.
+
+What the isolation DOES show is that the trouble is not Rive and not GL: a **plain batch
+file** with no graphics at all, started detached from a launcher that then exits, also stops
+after its first line (`slow.log` holds `start` and nothing more). So on this host something
+tears down a detached child when the process that started it goes away, whatever the child
+does.
+
+The most likely remaining explanation is the test harness rather than the product: an
+OpenSSH session on Windows runs inside a Job Object, and a job can be configured to kill
+every process in it when the job closes — which a `ssh … bat` invocation does the moment the
+command returns, whether or not the child asked to be detached. If that is it, the product
+is fine on a real desktop session and the defect is unreachable outside this harness.
+
+**That is a hypothesis, not a measurement**, and this project does not promote one to a
+finding. The measurement that would settle it — a real interactive session on that host, or
+`ssh` followed by a process that is not the launcher — has not been made. Until it is, the
+row says what is true: the helper draws on Windows, the product's job door on Windows is
+known not to finish under this harness, and the cause is narrowed to "a detached child does
+not outlive its launcher here" without being explained. The host's `or.exe` is version 0.1.4 and
   predates the whole companion catalog, so the product verb was not driven there; the helper
   it would launch is what was built and measured.
 - The MotionScene Rive node is still absent, which is the row's other stated gap and stays
