@@ -43,5 +43,9 @@ leaves nothing behind.
 - No lane enforces this. A future edit that replaces the guard with an explicit remove would
   pass every test and start leaking again. The honest defence is the shared guard and the
   `docs/reference/testing.md` rule that says to use it, not a test.
-- Only the two files this lane writes were converted. Other lanes in `or_ipc` that build their
-  own temp paths were not re-audited.
+- The two DIRECTORIES this lane makes were converted too, and by a hand-written
+  `RemoveOnDrop` rather than by `Scratch`: the sweep's rule is that an entry is named
+  `or-ipc-<uuid>`, so a `Scratch` name (`or-scratch-…`) would not be swept and the lane would
+  be testing a directory the product ignores. Proved the same way — with the sweep disconnected
+  the lane fails, and `leftovers after FAILING run: 0`.
+- Other lanes in `or_ipc` that build their own temp paths were not re-audited.

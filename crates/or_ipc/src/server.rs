@@ -905,8 +905,18 @@ mod tests {
     fn a_runtime_directory_whose_server_is_gone_is_collected_at_the_next_start() {
         // A directory shaped like a dead server's: the name the sweep looks for, a socket
         // path that does not answer, and no server behind it.
+        // The name has to look exactly like a server's, so this one cannot be a `Scratch`
+        // (which prefixes `or-scratch-`). It is removed in the happy path BY THE SWEEP, and
+        // by a guard on the failing path -- the lane's own files must survive neither.
         let id = Uuid::new_v4();
         let dead = std::env::temp_dir().join(format!("or-ipc-{id}"));
+        struct RemoveOnDrop(PathBuf);
+        impl Drop for RemoveOnDrop {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _dead_guard = RemoveOnDrop(dead.clone());
         fs::create_dir_all(&dead).expect("the stale directory is made");
         fs::write(dead.join("s"), b"not a socket").expect("the stale socket is written");
         fs::write(dead.join("endpoint.json"), b"{}").expect("the stale descriptor is written");
@@ -938,6 +948,7 @@ mod tests {
             use std::os::unix::net::UnixListener;
             let id = Uuid::new_v4();
             let live = std::env::temp_dir().join(format!("or-ipc-{id}"));
+            let _live_guard = RemoveOnDrop(live.clone());
             fs::create_dir_all(&live).expect("the live directory is made");
             let _listener =
                 UnixListener::bind(live.join("s")).expect("a listening socket is bound");
@@ -955,7 +966,6 @@ mod tests {
                 "a directory whose socket still accepts is left alone"
             );
             drop(server);
-            let _ = fs::remove_dir_all(&live);
         }
     }
     use or_core::{ProjectDocument, save_project_file_atomic};
