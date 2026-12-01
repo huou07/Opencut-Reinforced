@@ -163,6 +163,16 @@ This is the second leak of the same family found this session — the first was 
 leftover fixture directories in `/tmp` — and both were invisible because the code that
 failed was a `let _ =` on a filesystem call.
 
+**A sabotage of the OTHER half stayed green, and that is worth recording rather than
+hiding.** The cleanup rule has two halves: what an asset owns, and what the rest of the
+catalog still names. I made both admit `sequences/` — and removing that from the second
+half failed no lane, because each imported sequence owns `sequences/<its-own-id>/`, so a
+removed asset's path can never equal a live asset's. The retention half is unreachable for
+sequences BY CONSTRUCTION; it earns its keep for `images/`, which several assets can share.
+The change stands (the two halves should agree, and a future folder-backed asset kind will
+depend on it) but it is recorded as consistency rather than as a defect fixed, because a
+green lane that cannot go red is the thing this project keeps warning itself about.
+
 ## What is still not claimed
 
 - **No layer or keyframe import.** What a scene holds is a rendered sequence, not Rive's

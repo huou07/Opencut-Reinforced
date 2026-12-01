@@ -376,7 +376,12 @@ impl MotionLibrary {
                 && let Some(scene) = document.scene
             {
                 for asset in scene.assets {
-                    if asset.path.starts_with("images/") {
+                    // The same two prefixes `images_named_by` collects. These are TWO
+                    // HALVES OF ONE RULE — what an asset owns, and what the rest of the
+                    // catalog still names — and they diverged once already, which is how
+                    // an imported sequence's frames outlived it. A future asset kind that
+                    // stores a folder must be added to BOTH.
+                    if asset.path.starts_with("images/") || asset.path.starts_with("sequences/") {
                         referenced.insert(asset.path);
                     }
                 }
@@ -1094,6 +1099,76 @@ mod tests {
             !folder.exists(),
             "removing the asset removed the frames too: {}",
             folder.display()
+        );
+    }
+
+    /// Two assets importing the SAME folder keep independent copies.
+    ///
+    /// `sequences/<id>` is per asset, so the shared-image rule's "another asset still names
+    /// it" half must not be able to delete a live asset's frames — and it must not RETAIN a
+    /// dead one's. This pins the pair: removing the first leaves the second's frames alone.
+    #[test]
+    fn removing_one_sequence_leaves_another_sequences_frames_alone() {
+        let scratch = or_scratch::Scratch::new("motion-seq-two");
+        let root = scratch.path().to_path_buf();
+        let source = root.join("rendered");
+        std::fs::create_dir_all(&source).expect("the source folder is made");
+        let png: &[u8] = &[
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, b'I', b'H', b'D', b'R',
+            0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0x0a, b'I',
+            b'D', b'A', b'T', 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d,
+            0x0a, 0x2d, 0xb4, 0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+        ];
+        for index in 0..2 {
+            std::fs::write(source.join(format!("frame-{index:04}.png")), png)
+                .expect("the frame is written");
+        }
+        let library = MotionLibrary::open(&root).expect("the library opens");
+        let frames = crate::MotionAssetFrames {
+            count: 2,
+            frame_rate_numerator: 30,
+            frame_rate_denominator: 1,
+            pattern: "frame-%04d.png".to_owned(),
+        };
+        let import = || {
+            library
+                .import_sequence(MotionSequenceImport {
+                    source: &source,
+                    name: "Rendered",
+                    tags: vec![],
+                    canvas: crate::MotionCanvas {
+                        width: 64,
+                        height: 64,
+                    },
+                    duration: or_core::RationalTime::new(2, 1).expect("a duration"),
+                    frames: &frames,
+                    first_index: 0,
+                })
+                .expect("the folder imports")
+        };
+        let first = import();
+        let second = import();
+        let folder_of = |document: &MotionAssetDocument| {
+            let scene = document.scene.as_ref().expect("the asset carries a scene");
+            library
+                .resolve_relative(&scene.assets[0].path)
+                .expect("the stored folder resolves")
+        };
+        let first_folder = folder_of(&first);
+        let second_folder = folder_of(&second);
+        assert_ne!(first_folder, second_folder, "each asset owns its own copy");
+        assert!(
+            library
+                .remove(&first.asset_id)
+                .expect("the first is removed")
+        );
+        assert!(
+            !first_folder.exists(),
+            "the removed asset's frames are gone"
+        );
+        assert!(
+            second_folder.is_dir(),
+            "the asset nobody removed still has its frames"
         );
     }
 
