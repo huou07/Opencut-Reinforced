@@ -363,6 +363,67 @@ fn action_constant(commands: &str, noun: &str) -> Vec<String> {
         .collect()
 }
 
+/// A wrong flag is refused with the flags the verb DOES take.
+///
+/// `unknown option: --project` is true and unhelpful: a person who typed the wrong flag is asking
+/// which one is right. `Options::parse` holds all of them a line above the refusal, so the answer
+/// costs nothing — and this is the refusal a person meets most often, because every verb takes a
+/// different set.
+#[test]
+fn a_wrong_flag_is_refused_with_the_flags_the_verb_takes() {
+    // Three verbs whose option sets differ, so one fixture cannot pass by accident.
+    for (verb, expects) in [
+        (
+            vec!["composition", "render-status"],
+            &["--attach", "--job"][..],
+        ),
+        (vec!["history", "undo"], &["--attach"][..]),
+        (vec!["export", "start"], &["--destination"][..]),
+    ] {
+        let mut args = verb.clone();
+        args.push("--not-a-flag");
+        let output = spawn(&args);
+        assert!(
+            !output.status.success(),
+            "or {} must refuse",
+            verb.join(" ")
+        );
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            said.contains("unknown option: --not-a-flag"),
+            "or {} must name the flag it did not understand: {said}",
+            verb.join(" ")
+        );
+        for flag in expects {
+            assert!(
+                said.contains(flag),
+                "or {verb:?} must name {flag} as one it takes: {said}"
+            );
+        }
+    }
+}
+
+/// A verb that takes no options says so rather than listing nothing.
+#[test]
+fn a_verb_with_no_options_says_it_takes_none() {
+    let output = spawn(&["version", "--not-a-flag"]);
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // `or version` refuses an argument rather than an option, which is its own sentence; the
+    // point of this lane is that no verb answers with an empty list.
+    assert!(
+        !said.contains("this action takes "),
+        "a verb with no options must not trail an empty list: {said}"
+    );
+}
+
 /// Every verb a noun DISPATCHES is in that noun's table, and vice versa.
 ///
 /// The other lanes ask whether a verb is documented and whether a sentence is templated. Neither

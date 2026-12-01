@@ -14169,9 +14169,27 @@ impl Options {
                 index += 2;
                 continue;
             }
+            // Name what the verb DOES take. "unknown option: --project" is true and
+            // unhelpful: a person who typed the wrong flag is asking which one is right, and
+            // the answers were all in hand a line above. This is the refusal a person meets
+            // most often, because every verb takes a different set.
+            let mut accepted: Vec<&str> = Vec::new();
+            accepted.extend(value_flags.iter().copied());
+            accepted.extend(repeated_flags.iter().copied());
+            accepted.extend(boolean_flags.iter().copied());
+            accepted.sort_unstable();
+            accepted.dedup();
+            let given = args[index].to_string_lossy();
             return Err(CliError::usage(
                 json,
-                format!("unknown option: {}", args[index].to_string_lossy()),
+                if accepted.is_empty() {
+                    format!("unknown option: {given}; this action takes no options")
+                } else {
+                    format!(
+                        "unknown option: {given}; this action takes {}",
+                        accepted.join(", ")
+                    )
+                },
             ));
         }
         Ok(options)
