@@ -120,7 +120,23 @@ agree on whether they drew the artboard.
   artboard and agree on its opaque area exactly; the gradient dithering is the platform's,
   and only the FIRST frame happens to coincide, which is a fact about an unanimated frame
   rather than a promise about the renderer.
-- No `or tools start rive` end-to-end on Windows. The host's `or.exe` is version 0.1.4 and
+- **And then the part that does not work.** Driving the REAL product on Windows — a full
+`or.exe` build at `6a4ac092`, `or tools check rive` answering `ready 0.1.830`, `or tools
+start rive --input …` launching the job — the run stalls after ONE or TWO frames:
+
+    drew 1 frame, then: "Ended after 14s without reporting an exit code; the process was killed."
+    drew 2 frames, with the session kept alive 60s, then the same sentence.
+
+The same helper, the same file and the same arguments run directly — or through the very
+`run.cmd` OR wrote — finish all **90 frames at 1280×720 and a 14 685-byte WebM with
+`OR_EXIT=0`**. So the helper is right on Windows and the product's JOB PATH is not. The
+difference between the two is that OR spawns `cmd.exe /C run.cmd` with `stdin`, `stdout` and
+`stderr` all at `Stdio::null()` and a `current_dir`. What has not been shown is WHY that
+stalls the GL render; the candidate is that the context loses the session it was created in
+once the detached parent's console is gone, but that is a hypothesis, not a measurement.
+
+Until it is measured, the row says what is true: the helper draws on Windows, and the
+product's own job door on Windows is known not to finish. The host's `or.exe` is version 0.1.4 and
   predates the whole companion catalog, so the product verb was not driven there; the helper
   it would launch is what was built and measured.
 - The MotionScene Rive node is still absent, which is the row's other stated gap and stays
