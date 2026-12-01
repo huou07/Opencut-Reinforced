@@ -160,6 +160,7 @@ impl LocalIpcServer {
             auth_token_uuid = Uuid::new_v4();
         }
         let auth_token = auth_token_uuid.to_string();
+        sweep_dead_runtime_directories();
         let runtime_dir = create_runtime_directory()?;
         let descriptor_path = descriptor_path
             .map(Path::to_path_buf)
@@ -343,6 +344,71 @@ struct RequestEnvelope {
     request_id: Uuid,
     auth_token: String,
     request: IpcRequest,
+}
+
+/// Removes the runtime directories of servers that are no longer running.
+///
+/// The guard that owns a live server's directory removes it in `Drop`, which covers a clean
+/// `session shutdown` and covers a panic. It does NOT cover `SIGTERM`, `SIGKILL` or a host
+/// that powered off: the process is gone and `Drop` never ran, so `<tmp>/or-ipc-<uuid>` and
+/// the descriptor beside it stay forever. Measured on this host: a `kill -TERM` on
+/// `or session serve` left both, and every later `--attach` answered only "local IPC endpoint
+/// is unavailable" — a sentence that does not say the app it names is gone.
+///
+/// So a server sweeps at START rather than trying to run code at its own death. A directory
+/// is stale when its socket cannot be CONNECTED to: a live server's socket accepts, and a
+/// dead one refuses. Connecting does not disturb the server, because the connection is
+/// dropped without writing a frame.
+///
+/// Bounded on purpose: only entries named `or-ipc-<uuid>` in the temp directory are
+/// considered, an entry that is not a directory is skipped, and a failure to remove one is
+/// ignored — a sweep that could itself abort a start would be worse than the litter.
+fn sweep_dead_runtime_directories() {
+    let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let Some(id) = name.strip_prefix("or-ipc-") else {
+            continue;
+        };
+        if Uuid::parse_str(id).is_err() || !path.is_dir() {
+            continue;
+        }
+        let socket = path.join("s");
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let alive = {
+            use std::os::unix::net::UnixStream;
+            match UnixStream::connect(&socket) {
+                Ok(stream) => {
+                    drop(stream);
+                    true
+                }
+                Err(error) => error.kind() == std::io::ErrorKind::PermissionDenied,
+            }
+        };
+        // On Windows the endpoint is a named pipe, not a file in this directory, so a
+        // directory here is checked by its age rather than by connecting.
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let alive = {
+            let _ = &socket;
+            path.metadata()
+                .and_then(|meta| meta.modified())
+                .map(|modified| {
+                    modified
+                        .elapsed()
+                        .map(|age| age.as_secs() < 60 * 60)
+                        .unwrap_or(true)
+                })
+                .unwrap_or(true)
+        };
+        if !alive {
+            let _ = fs::remove_dir_all(&path);
+        }
+    }
 }
 
 fn create_runtime_directory() -> Result<PathBuf, IpcProtocolError> {
@@ -827,6 +893,68 @@ fn wake_server(descriptor: &EndpointDescriptor) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A server that dies without `Drop` leaves its directory; the next start collects it.
+    ///
+    /// `SIGTERM`, `SIGKILL` and a host that powered off all skip `Drop`, so a runtime
+    /// directory outlives the process that owned it. Measured on this host: `kill -TERM` on
+    /// `or session serve` left `<tmp>/or-ipc-<uuid>` and its descriptor, and every later
+    /// `--attach` answered only "local IPC endpoint is unavailable". The sweep runs at START
+    /// and removes a directory whose socket cannot be connected to.
+    #[test]
+    fn a_runtime_directory_whose_server_is_gone_is_collected_at_the_next_start() {
+        // A directory shaped like a dead server's: the name the sweep looks for, a socket
+        // path that does not answer, and no server behind it.
+        let id = Uuid::new_v4();
+        let dead = std::env::temp_dir().join(format!("or-ipc-{id}"));
+        fs::create_dir_all(&dead).expect("the stale directory is made");
+        fs::write(dead.join("s"), b"not a socket").expect("the stale socket is written");
+        fs::write(dead.join("endpoint.json"), b"{}").expect("the stale descriptor is written");
+
+        // STARTING a server collects it — not calling the sweep by hand. A lane that calls
+        // the helper proves the helper works; only a real start proves the SERVER sweeps,
+        // and the difference is exactly the defect this lane exists for.
+        let path = std::env::temp_dir().join(format!("or-ipc-sweep-{}.orproj", Uuid::new_v4()));
+        let _ = &path;
+        save_project_file_atomic(&path, &ProjectDocument::new("A"))
+            .expect("the project is written");
+        let session = ProjectFileSession::open(&path).expect("the session opens");
+        let server = LocalIpcServer::start_with_handlers(session, None, None, None)
+            .expect("the server starts");
+
+        assert!(
+            !dead.exists(),
+            "a directory whose server is gone is removed when a server starts"
+        );
+        drop(server);
+        let _ = fs::remove_file(&path);
+
+        // A LIVE directory is left alone. This one holds a real listening socket.
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            use std::os::unix::net::UnixListener;
+            let id = Uuid::new_v4();
+            let live = std::env::temp_dir().join(format!("or-ipc-{id}"));
+            fs::create_dir_all(&live).expect("the live directory is made");
+            let _listener =
+                UnixListener::bind(live.join("s")).expect("a listening socket is bound");
+
+            let path = std::env::temp_dir().join(format!("or-ipc-live-{}.orproj", Uuid::new_v4()));
+            save_project_file_atomic(&path, &ProjectDocument::new("A"))
+                .expect("the project is written");
+            let session = ProjectFileSession::open(&path).expect("the session opens");
+            let server = LocalIpcServer::start_with_handlers(session, None, None, None)
+                .expect("the server starts");
+
+            assert!(
+                live.exists(),
+                "a directory whose socket still accepts is left alone"
+            );
+            drop(server);
+            let _ = fs::remove_file(&path);
+            let _ = fs::remove_dir_all(&live);
+        }
+    }
     use or_core::{ProjectDocument, save_project_file_atomic};
     use std::{
         fs,
