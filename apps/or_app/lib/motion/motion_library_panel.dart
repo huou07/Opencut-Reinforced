@@ -1462,7 +1462,13 @@ Color _colorFrom(Object? value) {
   final head = match.group(1) ?? '';
   final digits = match.group(2) ?? '';
   final tail = match.group(3) ?? '';
-  final width = digits.length;
+  // The width comes from the frame at the FIRST index of the contiguous run, not from the
+  // file the person happened to click. `first` and `count` are computed over the whole
+  // folder, so a width taken from the clicked name can name files that are not there:
+  // clicking `f10.png` in a folder of f0..f2, f10, f11 derives `first: 0` and then
+  // `f%02d.png`, which asks for `f00.png`. The frame AT `first` is the one whose digits
+  // describe the run, and with a zero-padded folder every frame at that width agrees.
+  var width = digits.length;
   final directory = parts.sublist(0, parts.length - 1).join(separator);
   // ONE directory read, not one `existsSync` per frame. The counting form asked the file
   // system up to 600 times on the UI isolate for an animation of a few seconds — a stall
@@ -1473,20 +1479,23 @@ Color _colorFrom(Object? value) {
   final framed = RegExp(
     '^${RegExp.escape(head)}(\\d+)${RegExp.escape(tail)}\$',
   );
-  Set<int> indices;
+  Map<int, String> byIndex;
   try {
-    indices = Directory(directory.isEmpty ? '.' : directory)
-        .listSync()
-        .whereType<File>()
-        .map((file) => file.uri.pathSegments.last)
-        .map(framed.firstMatch)
-        .whereType<RegExpMatch>()
-        .map((match) => int.tryParse(match.group(1) ?? ''))
-        .whereType<int>()
-        .toSet();
+    byIndex = {
+      for (final entry
+          in Directory(directory.isEmpty ? '.' : directory)
+              .listSync()
+              .whereType<File>()
+              .map((file) => file.uri.pathSegments.last)
+              .map(framed.firstMatch)
+              .whereType<RegExpMatch>())
+        if (int.tryParse(entry.group(1) ?? '') case final int index)
+          index: entry.group(1) ?? '',
+    };
   } on FileSystemException {
     return null;
   }
+  final indices = byIndex.keys.toSet();
   if (indices.isEmpty) return null;
   final first = indices.reduce((a, b) => a < b ? a : b);
   // The count is the length of the CONTIGUOUS run that starts at the first index, not the
@@ -1499,6 +1508,7 @@ Color _colorFrom(Object? value) {
   while (indices.contains(first + count)) {
     count += 1;
   }
+  width = byIndex[first]?.length ?? width;
   return (
     pattern: '$head%0${width}d$tail',
     count: count,

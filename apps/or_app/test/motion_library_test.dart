@@ -846,6 +846,31 @@ void main() {
     expect(fromGap.first, 0);
     expect(fromGap.orphaned, 1, reason: 'frame 5 is not next to frame 2');
 
+    // A MIXED-width folder: f0, f1, f2, f10, f11. Clicking a two-digit frame must not
+    // decide the pattern's width, because `first` and `count` are computed over the whole
+    // folder — clicking `f10.png` used to derive `f%02d.png` with `first: 0`, which asks
+    // the import for `f00.png`, a file that is not there. The width comes from the frame
+    // AT the first index of the run.
+    final mixed = await Directory.systemTemp.createTemp('or-frame-mixed-');
+    addTearDown(() => mixed.delete(recursive: true));
+    for (final name in ['f0', 'f1', 'f2', 'f10', 'f11']) {
+      await File('${mixed.path}${Platform.pathSeparator}$name.png')
+          .writeAsBytes([0]);
+    }
+    final pickedWide = siblingsOf(
+      '${mixed.path}${Platform.pathSeparator}f10.png',
+      Platform.pathSeparator,
+    );
+    expect(pickedWide, isNotNull);
+    expect(
+      pickedWide!.pattern,
+      'f%01d.png',
+      reason: 'the frame at the first index of the run decides the width',
+    );
+    expect(pickedWide.count, 3, reason: 'f0, f1, f2 sit next to each other');
+    expect(pickedWide.first, 0);
+    expect(pickedWide.orphaned, 2, reason: 'f10 and f11 are not next to f2');
+
     // A name with no digits cannot describe a sequence.
     expect(
       siblingsOf(
