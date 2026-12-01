@@ -1,7 +1,7 @@
 # Three hosts, the same commit
 
 **Date:** 2026-12-01
-**Commit verified:** `60c9e68c`
+**Commit first verified:** `60c9e68c`; **re-verified after the category fix:** `145d5f3b`
 
 The two remote hosts had been at `a1608674` all session — 1 400-plus commits behind — so
 every Linux result was a result about one machine. This records bringing them to HEAD and
@@ -43,6 +43,27 @@ tree and keeps both hosts at a provable commit rather than a copy of one.
 - **Windows needs the FFmpeg prefix on `LIB`**, not just on `PATH`: the `.lib` import
   libraries sit beside the `.dll`s in this host's build, and `LNK1181: cannot open input file
   'avutil.lib'` is what a `PATH`-only setup produces.
+
+## Re-verified after the category work
+
+The same three commands at `145d5f3b`, after the sequence import learned to classify and after
+the field reached the bridge and the Dart controller:
+
+| host | command | result |
+|---|---|---|
+| Debian | `cargo test --workspace` | **2 322 passed / 0 failed** |
+| macOS | `cargo test -p or_motion` | **160 passed / 0 failed** |
+| Windows 11 | `cargo test -p or_motion` | **160 passed / 0 failed** |
+
+Flutter on Debian: **1 123 passed / 6 skipped**.
+
+### A harness fact worth recording
+
+One `flutter test` run sat at `+930` for over two hours. The suite was not stuck: the machine
+had been suspended, and `timeout` counts wall-clock time, so a 280-second budget expired
+while the process was frozen. `test/widget_test.dart` alone passed in 58 s and the full suite
+in 75 s once re-run. **A timeout that fires across a suspend measures the machine, not the
+code.**
 
 ## What this does NOT claim
 
