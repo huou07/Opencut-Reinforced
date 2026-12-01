@@ -4648,8 +4648,17 @@ pub(super) fn validate_clip_state(
     track_kind: TrackKind,
     clip: &TimelineClipState,
 ) -> Result<RationalTime, OperationError> {
-    if clip.timeline_start.is_negative() || !clip.timeline_duration.is_positive() {
-        return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+    // Two different mistakes, two sentences. `InvalidArguments` names no field, and both of
+    // these are numbers a person typed.
+    if clip.timeline_start.is_negative() {
+        return Err(OperationError::new(
+            OperationErrorCode::TimelineClipStartInvalid,
+        ));
+    }
+    if !clip.timeline_duration.is_positive() {
+        return Err(OperationError::new(
+            OperationErrorCode::TimelineClipDurationInvalid,
+        ));
     }
     // A settings block that cannot be valid for its OWN track kind is a bad argument, not a
     // misplaced clip: the two are different mistakes and two lanes assert this one is reported

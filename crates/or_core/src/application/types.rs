@@ -3037,6 +3037,15 @@ pub enum OperationErrorCode {
     /// two marker inputs and did not say what would be accepted: found by running `timeline
     /// add-marker --at -1/1`.
     TimelineMarkerTimeInvalid,
+    /// A clip cannot begin before the timeline does.
+    ///
+    /// Distinct from `InvalidArguments` because the two send a person to different places:
+    /// "operation arguments are invalid" names no field, and a negative start is a number
+    /// they typed. The marker and split verbs were given their own codes for the same
+    /// reason; this is the clip-start half of that set.
+    TimelineClipStartInvalid,
+    /// A clip has to last some time: a zero-length clip draws nothing and overlaps nothing.
+    TimelineClipDurationInvalid,
     /// A cut has to land strictly INSIDE the clip: at either edge one half would be empty.
     ///
     /// Its own code because the shared "operation arguments are invalid" did not say that the
@@ -3193,6 +3202,12 @@ impl fmt::Display for OperationError {
             OperationErrorCode::TimelineMarkerNotFound => "timeline marker was not found",
             OperationErrorCode::TimelineMarkerTimeInvalid => {
                 "a marker cannot sit before the start of the timeline"
+            }
+            OperationErrorCode::TimelineClipStartInvalid => {
+                "a clip cannot start before the timeline does"
+            }
+            OperationErrorCode::TimelineClipDurationInvalid => {
+                "a clip needs a duration greater than zero"
             }
             OperationErrorCode::TimelineMarkerLabelInvalid => {
                 "a marker needs a label of 1 to 256 bytes"

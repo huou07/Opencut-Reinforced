@@ -2205,12 +2205,47 @@ fn timeline_arguments_are_strict_and_invalid_times_never_mutate() {
         invalids.push(invalid);
     }
 
+    // Each fixture names the code it should answer. Two of them are about a NUMBER a person
+    // TYPED — a start before the timeline and a duration of nothing — and those are worth a
+    // sentence of their own, because "operation arguments are invalid" sends a reader looking
+    // through nine fields. The rest stay `InvalidArguments`: they are malformed envelopes
+    // (a bad id, a denominator of zero, an unknown key), which is what that code is for.
+    // Each fixture names the code it should answer, derived from the ENVELOPE rather than
+    // from its position, so inserting one above another does not shift every expectation.
+    //
+    // Exactly one of them is about a clip TIME: a start before the timeline. A negative
+    // SOURCE start stays `InvalidArguments` on purpose -- it is a seek before the picture
+    // begins, which the media arm refuses as a malformed range before any clip time is
+    // looked at, and a lane that expected otherwise was asserting my guess, not the product.
+    // Each fixture names the code it should answer, derived from the ENVELOPE rather than
+    // from its position, so inserting a fixture above these does not shift every expectation.
+    //
+    // Two of them are about a clip TIME and earn a sentence of their own; the rest are
+    // malformed envelopes, which is what `InvalidArguments` is for.
+    //
+    // The asymmetry is the product's, and it is real: a `source_range.duration` of ZERO
+    // derives a zero-length clip, so `TimelineClipDurationInvalid` names it; a NEGATIVE
+    // duration is refused one arm earlier as a malformed range (`InvalidArguments`), because
+    // a negative range is not a short clip — it is not a range. A lane that expected the same
+    // code for both would be asserting a symmetry the code does not have.
+    let expected: Vec<OperationErrorCode> = invalids
+        .iter()
+        .map(|arguments| {
+            if arguments["timeline_start"]["numerator"].as_i64() == Some(-1) {
+                return OperationErrorCode::TimelineClipStartInvalid;
+            }
+            if arguments["source_range"]["duration"]["numerator"].as_i64() == Some(0) {
+                return OperationErrorCode::TimelineClipDurationInvalid;
+            }
+            OperationErrorCode::InvalidArguments
+        })
+        .collect();
     let before = session.project().clone();
     let undo = session.history.undo.clone();
-    for arguments in invalids {
+    for (arguments, wanted) in invalids.into_iter().zip(expected) {
         assert_eq!(
             code(&execute(&mut session, "timeline.clip.insert", arguments)),
-            OperationErrorCode::InvalidArguments
+            wanted
         );
         assert_eq!(session.project(), &before);
         assert_eq!(session.history.undo, undo);

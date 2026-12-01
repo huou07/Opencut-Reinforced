@@ -80,6 +80,10 @@ String projectErrorMessage(
     'A clip with that ID is already on the timeline. Try the edit again.',
   'TIMELINE_MARKER_NOT_FOUND' => 'That marker is no longer in this project. Refresh the project to see its markers.',
   'TIMELINE_MARKER_TIME_INVALID' => 'A marker cannot sit before the start of the timeline. Move it to a time inside the project.',
+  'TIMELINE_CLIP_START_INVALID' =>
+    'A clip cannot start before the timeline does. Move it to a positive time.',
+  'TIMELINE_CLIP_DURATION_INVALID' =>
+    'A clip needs a length. Drag either edge so it lasts longer than nothing.',
   'TIMELINE_MARKER_LABEL_INVALID' =>
     'A marker needs a label of 1 to 256 bytes.',
   'TIMELINE_SPLIT_POINT_OUTSIDE_CLIP' =>
