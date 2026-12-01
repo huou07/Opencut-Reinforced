@@ -297,7 +297,6 @@ pub fn motion_asset_import_image(
 /// same place — a library entry whose scene draws a picture — because what a person wants
 /// from either is a picture in a scene, and the difference is whether it moves.
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 pub fn motion_asset_import_sequence(
     root: String,
     source_path: String,
