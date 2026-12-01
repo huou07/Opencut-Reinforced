@@ -112,7 +112,10 @@ exported — with no executable payload and no model call.
   remains the tool's. The count is the length of the CONTIGUOUS run from the
   first index, and a folder with a gap MUST be refused by name before the
   import, because an asset is `count` frames from `first` and the reader asks
-  for them one number at a time.
+  for them one number at a time. An imported animation is an asset of kind
+  `sequence`, not `image`: a still is one picture however long it is on
+  screen, and a sequence is a different picture at each moment, so a consumer
+  that branches on the kind would otherwise draw N frames as one.
 - **R12** Any randomness is explicit and seeded from scene/source identity;
   otherwise evaluation is deterministic, and the same scene produces the same
   frames byte for byte at the same revision.

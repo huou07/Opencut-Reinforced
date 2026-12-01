@@ -2864,6 +2864,48 @@ const LOGO_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" h
   <circle cx="90" cy="30" r="26" fill="#e0a020"/>
 </svg>"##;
 
+/// A folder of frames becomes a SEQUENCE asset, which is the shape a companion produces.
+///
+/// The terminal had no way to say "this is a folder of frames": `import` took a single
+/// picture and the window had the sequence door. The two differ only in what the source IS,
+/// so `--frames N` turns the same verb into the sequence import.
+#[test]
+fn motion_asset_import_takes_a_folder_of_frames_as_a_sequence() {
+    let directory = TestDirectory::new();
+    let frames = directory.0.join("frames");
+    std::fs::create_dir_all(&frames).unwrap();
+    for index in 0..3_u32 {
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.extend_from_slice(&[40 * index as u8, 60, 200]);
+        std::fs::write(frames.join(format!("frame-{index:04}.png")), bytes).unwrap();
+    }
+    let library = directory.0.join("lib");
+    let (imported, _) = json_success(motion_asset_args(
+        &["motion", "asset", "import"],
+        &[("--library", &library), ("--source", &frames)],
+        &[
+            "--name",
+            "Shot",
+            "--frames",
+            "3",
+            "--width",
+            "8",
+            "--height",
+            "8",
+            "--seconds",
+            "1",
+            "--json",
+        ],
+    ));
+    assert_eq!(imported["frames"], 3);
+    assert_eq!(
+        imported["motion_asset"]["kind"], "sequence",
+        "an imported animation is a sequence, not a still"
+    );
+    let staged = fs::read_dir(library.join("sequences")).unwrap().count();
+    assert_eq!(staged, 1, "one sequence folder was written");
+}
+
 #[test]
 fn motion_from_svg_writes_a_scene_of_editable_geometry() {
     let directory = TestDirectory::new();

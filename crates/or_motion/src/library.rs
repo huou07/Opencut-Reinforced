@@ -679,7 +679,8 @@ impl MotionLibrary {
             category: MotionAssetCategory::Object,
             category_source: MotionAssetCategorySource::Default,
             tags: import.tags.clone(),
-            kind: MotionAssetKind::Image,
+            // A sequence is its own kind: the entry that names 90 frames is not a still.
+            kind: MotionAssetKind::Sequence,
             canvas: import.canvas,
             duration: import.duration,
             parameters: vec![],
@@ -967,6 +968,11 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), MotionLibraryError> {
 
 #[cfg(test)]
 mod tests {
+    /// The library's own validator, reached through the public entry point.
+    fn or_motion_kind_is_valid(document: &crate::MotionAssetDocument) -> bool {
+        crate::validate_motion_asset(document).ok
+    }
+
     use super::*;
 
     /// A folder of PNGs is staged frame by frame, not read as one file.
@@ -1017,7 +1023,15 @@ mod tests {
                 first_index: 0,
             })
             .expect("the folder imports");
-        assert_eq!(document.kind, MotionAssetKind::Image);
+        assert_eq!(
+            document.kind,
+            MotionAssetKind::Sequence,
+            "an imported animation is a sequence, not a still: a consumer branches on this"
+        );
+        assert!(
+            or_motion_kind_is_valid(&document),
+            "the sequence passes its own validator"
+        );
         let scene = document.scene.as_ref().expect("the asset carries a scene");
         let asset = scene.assets.first().expect("the scene names its frames");
         assert_eq!(

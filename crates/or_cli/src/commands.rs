@@ -5346,12 +5346,21 @@ fn run_motion_asset_import(args: &[OsString], json: bool) -> Result<String, CliE
             "--width",
             "--height",
             "--seconds",
+            "--frames",
+            "--pattern",
+            "--frame-rate",
+            "--first-frame",
         ],
         &[],
         json,
     )?;
     let library = open_motion_library(&options, json)?;
     let source = required_path(&options, "--source", json)?;
+    let width = parse_positive_u32(&options, "--width", json)?.unwrap_or(1920);
+    let height = parse_positive_u32(&options, "--height", json)?.unwrap_or(1080);
+    let seconds = parse_positive_u32(&options, "--seconds", json)?.unwrap_or(5);
+    let duration = RationalTime::new(i64::from(seconds), 1)
+        .map_err(|_| CliError::usage(json, "--seconds is not a valid duration"))?;
     let name = options
         .value("--name")
         .map(|value| value.to_string_lossy().into_owned())
@@ -5372,11 +5381,60 @@ fn run_motion_asset_import(args: &[OsString], json: bool) -> Result<String, CliE
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let width = parse_positive_u32(&options, "--width", json)?.unwrap_or(1920);
-    let height = parse_positive_u32(&options, "--height", json)?.unwrap_or(1080);
-    let seconds = parse_positive_u32(&options, "--seconds", json)?.unwrap_or(5);
-    let duration = RationalTime::new(i64::from(seconds), 1)
-        .map_err(|_| CliError::usage(json, "--seconds is not a valid duration"))?;
+    // `--frames N` turns the verb from "one picture" into "a sequence", because the two
+    // differ only in what the source IS: a file becomes an image, a folder of numbered
+    // files becomes an animation, and the person already knows which they have. Requiring a
+    // separate verb would make them choose between two words for one decision.
+    if let Some(frames) = parse_positive_u32(&options, "--frames", json)? {
+        let pattern = options
+            .value("--pattern")
+            .map(|value| value.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "frame-%04d.png".to_owned());
+        let rate = options
+            .value("--frame-rate")
+            .map(|value| {
+                let text = value
+                    .to_str()
+                    .ok_or_else(|| CliError::usage(json, "--frame-rate must be valid UTF-8"))?;
+                parse_cli_rate(text, "--frame-rate", json)
+            })
+            .transpose()?
+            .unwrap_or_else(|| RationalRate::new(30, 1).expect("30/1 is a rate"));
+        let first_index = parse_positive_u32(&options, "--first-frame", json)?.unwrap_or(0);
+        let document = library
+            .import_sequence(or_motion::MotionSequenceImport {
+                source: &source,
+                name: &name,
+                tags,
+                canvas: or_motion::MotionCanvas { width, height },
+                duration,
+                frames: &or_motion::MotionAssetFrames {
+                    count: frames,
+                    frame_rate_numerator: rate.numerator(),
+                    frame_rate_denominator: rate.denominator(),
+                    pattern,
+                },
+                first_index,
+            })
+            .map_err(|error| CliError::motion_library(error, json))?;
+        let entry = or_motion::MotionLibraryEntry::from(&document);
+        if json {
+            return Ok(json_string(json!({
+                "library": library.root().display().to_string(),
+                "motion_asset": entry,
+                "frames": frames,
+            })));
+        }
+        return Ok(format!(
+            "Imported {} frames from {} as {} ({} {}) into {}",
+            frames,
+            source.display(),
+            entry.name,
+            entry.category.as_str(),
+            entry.kind.as_str(),
+            library.root().display()
+        ));
+    }
     let asset = library
         .import_image(or_motion::MotionImageImport {
             source: &source,
