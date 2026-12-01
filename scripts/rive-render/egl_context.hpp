@@ -198,6 +198,24 @@ public:
 #endif
     }
 
+#if defined(_WIN32)
+    /// The two-step Windows lookup, in the order the platform documents: the driver
+    /// first, and then the DLL that ships the 1.1 functions.
+    static void* open_gl_symbol(const char* name)
+    {
+        void* symbol = reinterpret_cast<void*>(wglGetProcAddress(name));
+        // The driver answers a small set of non-NULL sentinels (1, 2, 3, -1) for a name
+        // it does not implement, so a plain non-NULL test would accept a bad pointer.
+        const auto as_int = reinterpret_cast<intptr_t>(symbol);
+        if (symbol != nullptr && as_int != 1 && as_int != 2 && as_int != 3 && as_int != -1)
+            return symbol;
+        static HMODULE opengl = LoadLibraryA("opengl32.dll");
+        if (opengl == nullptr)
+            return nullptr;
+        return reinterpret_cast<void*>(GetProcAddress(opengl, name));
+    }
+#endif
+
     /// The platform's own entry-point lookup, for glad.
     static void* (*loader())(const char*)
     {
@@ -209,8 +227,13 @@ public:
         // exports, and the reason a CGL context alone is not enough.
         return &open_gl_symbol;
 #elif defined(_WIN32)
-        return reinterpret_cast<void* (*)(const char*)>(
-            wglGetProcAddress);
+        // `wglGetProcAddress` answers NULL for every function OpenGL 1.1 exports, because
+        // those live in opengl32.dll rather than in the driver's extension mechanism.
+        // glad does not test the pointer before calling it, so a NULL there is a crash
+        // before the first frame — which is what this program did until the fallback
+        // below was added. Windows' own `GetProcAddress` on the already-loaded module is
+        // the documented second half of the lookup.
+        return &open_gl_symbol;
 #else
         return reinterpret_cast<void* (*)(const char*)>(eglGetProcAddress);
 #endif

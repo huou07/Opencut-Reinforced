@@ -77,12 +77,19 @@ inline bool make_directory(const std::string& path)
         if (!at_end)
             walked.push_back(path[i]);
     }
+#if defined(_WIN32)
+    // `_stat` takes an `_stat64i32`, not a POSIX `struct stat`: MSVC's own header
+    // declares both names and they are unrelated types, so the buffer has to be the
+    // CRT's. Asking the Win32 API instead would be a third spelling of "is this a
+    // directory" on a platform that already has one.
+    struct _stat64i32 info
+    {
+    };
+    return _stat(path.c_str(), &info) == 0;
+#else
     struct stat info
     {
     };
-#if defined(_WIN32)
-    return _stat(path.c_str(), &info) == 0;
-#else
     return stat(path.c_str(), &info) == 0 && S_ISDIR(info.st_mode);
 #endif
 }

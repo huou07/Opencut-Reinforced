@@ -1026,7 +1026,7 @@ pub const TOOLS: &[ToolDescriptor] = &[
                 // expects it too. Naming the program by its full path is what makes this
                 // command work on a machine where `bash` alone answers "not recognized".
                 command: "\"%ProgramFiles%\\Git\\bin\\bash.exe\" -lc \"RIVE_RUNTIME_SRC=${RIVE_RUNTIME_SRC:-$USERPROFILE/rive-runtime} bash build_rive_companion.sh\"",
-                note: "Needs Git for Windows (its bash is named by full path because Windows keeps it off PATH) and the C++ Clang Compiler for Windows component the runtime's own build requires.",
+                note: "Needs Git for Windows (its bash is named by full path because Windows keeps it off PATH) and Visual Studio Build Tools with the C++ workload; the script finds Visual Studio itself and builds the runtime with the MSVC toolset.",
             },
             InstallCommand {
                 platform: Platform::Linux,

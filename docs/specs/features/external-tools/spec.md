@@ -218,6 +218,18 @@ broken install should say why instead of opening a window that dies.
     `options: <words>` and `ToolDescriptor.requires_capabilities` lists the words this build
     needs; a helper missing one is `failed` with a sentence naming it and telling the person
     to rebuild, never `ready`;
+  - the toolchain MUST be the one the runtime's archives were built with, and the recipe
+    MUST find it rather than require a shell somebody has already prepared. A Windows
+    runtime built with MSVC is COFF and cannot be linked by clang, so the archive that is
+    present decides the compiler; and because `cl` exists only inside a developer
+    environment, the recipe asks `vswhere` where Visual Studio is and re-executes itself
+    inside that environment. A recipe that said "run this from a Developer Command
+    Prompt" is a recipe that fails on the button the panel offers;
+  - an entry-point lookup MUST fall back to the library that ships the first version of
+    them. Windows' `wglGetProcAddress` answers NULL for every OpenGL 1.1 function because
+    those live in `opengl32.dll`, and a loader that only asked the driver crashes before
+    the first frame — `GetProcAddress` on the already-loaded module is the documented
+    second half;
   - a backend the platform cannot provide MUST be replaced by one it can, and the
     replacement MUST be named by the failure that made it necessary. macOS limits Core
     OpenGL to 4.1 while the GL backend needs 4.2, so Apple draws through Metal; a message
