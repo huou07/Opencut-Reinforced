@@ -10,6 +10,15 @@ so a scene needs no runtime in the process). The BLOCKED one, row 198 (Plugin sy
 scope by the owner on 2026-11-29 — no Plugin Manager, API, WASM sandbox, native loader or marketplace —
 which ADR 0023 records.
 
+**Reading a row:** the classification counts what a row DELIVERS, and its note names what
+remains. Four `EXISTING_GOOD` rows therefore end with a "Still missing" or "Not built"
+sentence — stylize's fixed-grid pixelate, buses' dB sends and bus-to-bus routing, LUFS's mix
+normalisation, the spectrum analyser's per-track view — and that is the intended shape, not a
+contradiction to be tidied away. A row is only a contradiction if the note withdraws the
+capability the row is named for; these name an edge the capability does not reach. Recorded
+because I audited this list twice this session, found no real contradiction, and the audit
+itself would otherwise have to be repeated by the next reader.
+
 Current tally: **107 EXISTING_GOOD, 0 PARTIAL, 0 MISSING, 1 BLOCKED** of 108 rows. Each row names the piece it lacks, or the measurement that says the piece would not pay.
 
 That is a different end from the one this file was written against. It began with eleven rows that
