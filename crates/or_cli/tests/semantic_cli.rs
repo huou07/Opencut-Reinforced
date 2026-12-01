@@ -4073,10 +4073,29 @@ impl MotionMaterializeHandler for FixtureMaterializer {
         _identity: ProjectSessionIdentity,
         request: MotionMaterializeRequest,
     ) -> MotionMaterializeResponse {
-        let destination = match request {
-            MotionMaterializeRequest::FromCode { destination, .. }
-            | MotionMaterializeRequest::FromScene { destination, .. } => destination,
+        // The scene must be READABLE here, which is the whole point of the request: a
+        // fixture that ignores its input cannot catch a defect where the input was already
+        // deleted, and that is exactly the defect this stand-in was hiding. `FromCode`
+        // carries the CODE, not a scene, so only `FromScene` names a file.
+        let (destination, scene_path) = match request {
+            MotionMaterializeRequest::FromCode {
+                destination,
+                source_path,
+                ..
+            } => (destination, Some(source_path)),
+            MotionMaterializeRequest::FromScene {
+                destination,
+                scene_path,
+                ..
+            } => (destination, Some(scene_path)),
         };
+        if let Some(scene_path) = scene_path.as_deref() {
+            let scene = fs::read(scene_path).expect("read the file the request names");
+            assert!(
+                !scene.is_empty(),
+                "the file the request names is the one that was written"
+            );
+        }
         let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../or_media/tests/fixtures/tiny_h264_aac.mp4");
         let bytes = fs::read(&fixture).expect("read the MP4 fixture");
@@ -4097,6 +4116,89 @@ impl MotionMaterializeHandler for FixtureMaterializer {
             bytes_written: bytes.len() as u64,
         }
     }
+}
+
+/// `motion publish --source` writes the generated scene to a scratch folder, reads it, and
+/// takes the folder away again.
+///
+/// The guard has to live at FUNCTION scope. Held inside the match arm that builds the path,
+/// it is dropped immediately — the scene is deleted before the materialiser opens it, and
+/// the command answers "The scene could not be read" for a file it had just written. There
+/// was also no removal at all, so every call left `or-motion-publish-<uuid>` behind with a
+/// fresh id, which is a pile that only grows.
+#[test]
+fn motion_publish_from_source_reads_what_it_wrote_and_takes_it_away() {
+    let directory = TestDirectory::new();
+    let project_path = directory.project_path();
+    create_project(&project_path, "Publish source");
+    let descriptor = directory.0.join("endpoint.json");
+    let session = ProjectFileSession::open(&project_path).unwrap();
+    let _host = LiveProjectHost::start_with_handlers(
+        session,
+        Some(&descriptor),
+        None,
+        Some(Arc::new(FixtureMaterializer)),
+    )
+    .unwrap();
+    let source = directory.0.join("scene.js");
+    std::fs::write(
+        &source,
+        "const s = new Scene({ duration: 2 });\nconst r = new Rect({ width: 32, height: 18 });\ns.add(r);\n",
+    )
+    .unwrap();
+    let library = directory.0.join("motion-library");
+    let output = directory.0.join("published.mkv");
+    let pointer = directory.0.join("project.json");
+    fs::write(
+        &pointer,
+        serde_json::to_vec(&serde_json::json!({
+            "version": 1,
+            "descriptor_path": descriptor.display().to_string(),
+            "project_path": project_path.display().to_string(),
+            "motion_library_path": library.display().to_string(),
+            "app_support_path": directory.0.display().to_string(),
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let staged_before = publish_scratch_count();
+    let (published, _) = json_success(motion_asset_args(
+        &["motion", "publish"],
+        &[
+            ("--source", &source),
+            ("--attach", &pointer),
+            ("--output", &output),
+        ],
+        &["--no-library", "--json"],
+    ));
+    assert_eq!(
+        published["output_path"].as_str(),
+        Some(output.display().to_string().as_str()),
+        "the scene was read back and materialised: {published}"
+    );
+    assert!(output.is_file(), "the delivery was written");
+    assert_eq!(
+        publish_scratch_count(),
+        staged_before,
+        "the generated scene's folder was taken away"
+    );
+}
+
+/// How many `or-scratch-motion-publish-*` folders exist right now.
+fn publish_scratch_count() -> usize {
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+        return 0;
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("or-scratch-motion-publish-")
+        })
+        .count()
 }
 
 #[test]

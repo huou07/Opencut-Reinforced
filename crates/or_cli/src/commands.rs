@@ -1462,19 +1462,23 @@ fn run_motion_publish(args: &[OsString], json: bool) -> Result<String, CliError>
 
     // The materialiser reads the scene from a file. A generated code scene has no
     // original file, so it is written into a bounded scratch directory first.
+    // A GUARD, held at FUNCTION scope so the folder outlives the command that reads the
+    // scene: a generated scene has no file of its own, so it is written into a scratch
+    // folder first, and that folder must go when this function returns. Held inside the
+    // match arm it was dropped immediately — the scene was deleted before the materialiser
+    // opened it, and `publish --source` answered "The scene could not be read". There was
+    // also no removal at all on either path, so every call left a folder behind for good.
+    let publish_scratch = original_path
+        .is_none()
+        .then(|| or_scratch::Scratch::new("motion-publish"));
     let scene_file = match original_path {
         Some(path) => path,
         None => {
-            let directory = std::env::temp_dir().join(format!(
-                "or-motion-publish-{}",
-                or_motion::new_motion_asset_id()
-            ));
-            std::fs::create_dir_all(&directory).map_err(|error| {
-                CliError::usage(
-                    json,
-                    format!("the scratch directory could not be created: {error}"),
-                )
-            })?;
+            let directory = publish_scratch
+                .as_ref()
+                .map(or_scratch::Scratch::path)
+                .expect("the scratch exists when the scene has no file")
+                .to_path_buf();
             let file = directory.join("scene.ormotion.json");
             let encoded = serde_json::to_vec_pretty(&scene).map_err(|error| {
                 CliError::usage(json, format!("the scene could not be encoded: {error}"))
