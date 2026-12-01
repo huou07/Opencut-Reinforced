@@ -52,7 +52,7 @@ pub const MOTION_SCENE_FORMAT: &str = "opencut-reinforced-motion-scene";
 /// the segment rather than on the track, so without this an imported animation
 /// would have to flatten every segment to one curve. The keys are additive: a
 /// version 1-5 document parses unchanged and renders exactly as before.
-pub const MOTION_SCENE_SCHEMA_VERSION: u32 = 6;
+pub const MOTION_SCENE_SCHEMA_VERSION: u32 = 7;
 /// The oldest schema this crate still reads.
 pub const MIN_MOTION_SCENE_SCHEMA_VERSION: u32 = 1;
 /// The largest scene this accepts. A scene is authored text, not media, so this is
@@ -157,6 +157,105 @@ pub struct MotionCanvas {
     pub height: u32,
 }
 
+/// The most frames a sequence asset may name.
+///
+/// Twenty seconds at 30 fps. A longer sequence is not refused because wanting one is
+/// unreasonable; it is refused because a scene file naming six thousand pictures is a
+/// scene nothing can open quickly on a machine where they are stills.
+pub const MAX_MOTION_SEQUENCE_FRAMES: u32 = 600;
+
+/// A FOLDER of numbered pictures, sampled by scene time.
+///
+/// This is how an animation reaches a scene. A scene is a document of typed nodes that
+/// rasterises on the CPU, and the product refuses a second renderer (ADR 0020, 0025), so
+/// what a scene can hold from such a tool is the frames it produced — not a player.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MotionAssetFrames {
+    /// How many frames the folder holds. The first frame is `0`.
+    pub count: u32,
+    pub frame_rate_numerator: u32,
+    pub frame_rate_denominator: u32,
+    /// One `printf`-style conversion of the width a person's own exporter used, for
+    /// example `frame-%04d.png`. Exactly one `%0Nd` is permitted: anything richer is a
+    /// pattern language nobody needs to learn to render a folder, and a second
+    /// conversion would make "the frame at time t" ambiguous.
+    pub pattern: String,
+}
+
+impl MotionAssetFrames {
+    /// Whether `pattern` names exactly one zero-padded integer.
+    pub fn pattern_is_one_conversion(pattern: &str) -> bool {
+        let mut seen = 0_usize;
+        let mut rest = pattern;
+        while let Some(at) = rest.find('%') {
+            let after = &rest[at + 1..];
+            // A `%%` is a literal percent sign, not a conversion.
+            if let Some(stripped) = after.strip_prefix('%') {
+                rest = stripped;
+                continue;
+            }
+            let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
+            if digits.is_empty() || !after[digits.len()..].starts_with('d') {
+                return false;
+            }
+            seen += 1;
+            if seen > 1 {
+                return false;
+            }
+            rest = &after[digits.len() + 1..];
+        }
+        seen == 1
+    }
+
+    /// The file name for `index`, clamped into the sequence.
+    pub fn file_name(&self, index: u32) -> String {
+        let index = index.min(self.count.saturating_sub(1));
+        let Some(at) = self.pattern.find('%') else {
+            return self.pattern.clone();
+        };
+        let after = &self.pattern[at + 1..];
+        let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
+        if digits.is_empty() {
+            return self.pattern.clone();
+        }
+        let width: usize = digits.parse().unwrap_or(0);
+        let mut name = String::with_capacity(self.pattern.len() + width);
+        name.push_str(&self.pattern[..at]);
+        name.push_str(&format!("{index:0width$}"));
+        name.push_str(&after[digits.len() + 1..]);
+        name
+    }
+
+    /// Which frame a scene time selects, clamped to the last frame.
+    pub fn index_at(&self, time: RationalTime) -> u32 {
+        if self.count == 0 || self.frame_rate_numerator == 0 || self.frame_rate_denominator == 0 {
+            return 0;
+        }
+        // Seconds as a rational, then frames: this keeps the arithmetic in integers so
+        // two runs of the same scene pick the same frame.
+        //
+        // (num/den) seconds × (rate_num/rate_den) frames per second = num·rate_num /
+        // (den·rate_den) frames. The two products are kept apart because a rate whose
+        // numerator and denominator are swapped is the same kind of mistake as a time
+        // base read upside down, and it reads as one when the terms are named.
+        let frames_numerator = i128::from(time.numerator()) * i128::from(self.frame_rate_numerator);
+        let frames_denominator =
+            i128::from(time.denominator()) * i128::from(self.frame_rate_denominator);
+        if frames_denominator == 0 {
+            return 0;
+        }
+        let index = frames_numerator / frames_denominator;
+        if index <= 0 {
+            0
+        } else if index >= i128::from(self.count) {
+            self.count - 1
+        } else {
+            index as u32
+        }
+    }
+}
+
 /// A scene-local asset reference. It is an identity, never a URL: rendering must
 /// not require the network, and a missing asset is a diagnostic rather than a
 /// fetch.
@@ -168,8 +267,13 @@ pub struct MotionAsset {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
     /// A scene-local or project-relative path. Absolute URLs are refused by
-    /// validation, because they would make rendering depend on a network.
+    /// validation, because they would make rendering depend on a network. When
+    /// `frames` is present this names the FOLDER the frames live in.
     pub path: String,
+    /// Present when this asset is a numbered SEQUENCE rather than one still. A scene
+    /// holds what a tool produced, not the tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frames: Option<MotionAssetFrames>,
 }
 
 /// A point in canvas pixels.
@@ -714,6 +818,36 @@ pub fn validate_scene(scene: &MotionScene) -> MotionValidation {
                 format!("{path}/path"),
                 "assets must be scene-local or project-relative, never a remote URL",
             ));
+        }
+        if let Some(frames) = &asset.frames {
+            let frames_path = format!("{path}/frames");
+            if frames.count == 0 {
+                errors.push(MotionDiagnostic::new(
+                    "MOTION_INVALID_SEQUENCE_COUNT",
+                    format!("{frames_path}/count"),
+                    "a sequence needs at least one frame",
+                ));
+            } else if frames.count > MAX_MOTION_SEQUENCE_FRAMES {
+                errors.push(MotionDiagnostic::new(
+                    "MOTION_SEQUENCE_TOO_LONG",
+                    format!("{frames_path}/count"),
+                    format!("a sequence may hold at most {MAX_MOTION_SEQUENCE_FRAMES} frames"),
+                ));
+            }
+            if frames.frame_rate_numerator == 0 || frames.frame_rate_denominator == 0 {
+                errors.push(MotionDiagnostic::new(
+                    "MOTION_INVALID_SEQUENCE_RATE",
+                    format!("{frames_path}/frame_rate_numerator"),
+                    "a sequence needs a frame rate greater than zero",
+                ));
+            }
+            if !MotionAssetFrames::pattern_is_one_conversion(&frames.pattern) {
+                errors.push(MotionDiagnostic::new(
+                    "MOTION_INVALID_SEQUENCE_PATTERN",
+                    format!("{frames_path}/pattern"),
+                    "a sequence pattern needs exactly one %0Nd conversion, such as frame-%04d.png",
+                ));
+            }
         }
     }
 
@@ -1461,6 +1595,7 @@ mod tests {
                 asset_id: "diagram".to_owned(),
                 sha256: Some("a".repeat(64)),
                 path: "assets/diagram.png".to_owned(),
+                frames: None,
             }],
             nodes: vec![
                 MotionNode {
@@ -2602,6 +2737,13 @@ pub struct MotionInstruction {
     /// The geometry of a path instruction, already resolved from the node.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<MotionPath>,
+    /// Which frame of a SEQUENCE asset this instruction draws.
+    ///
+    /// Resolved here rather than in the rasteriser so the rasteriser stays a function of
+    /// the instruction: a renderer that had to consult the scene clock and the asset's
+    /// rate would be a second place the same frame number is decided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_index: Option<u32>,
 }
 
 /// Everything a renderer draws for one exact time.
@@ -2905,6 +3047,16 @@ fn resolve_node(
     // shape's geometry, so the property does not silently do nothing on text.
     let font_size = node.font_size.map(|size| size * scale);
 
+    // Which frame of a sequence this node draws. Resolved HERE, from the scene time and
+    // the asset's own rate, so the rasteriser never has to know what time it is.
+    let frame_index = node.asset_id.as_ref().and_then(|asset_id| {
+        let asset = scene
+            .assets
+            .iter()
+            .find(|asset| &asset.asset_id == asset_id)?;
+        asset.frames.as_ref().map(|frames| frames.index_at(time))
+    });
+
     MotionInstruction {
         node_id: node.node_id.clone(),
         kind: node.kind,
@@ -2930,6 +3082,7 @@ fn resolve_node(
         corner_radius: node.corner_radius,
         gradient: node.gradient,
         path: node.path.clone(),
+        frame_index,
     }
 }
 
@@ -3065,5 +3218,301 @@ pub fn ease(easing: MotionEasing, progress: f64) -> f64 {
                 N1 * shifted * shifted + 0.984_375
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod sequence_asset_tests {
+    use super::*;
+
+    /// A minimal image node: `MotionNode` has no `Default`, deliberately — every field
+    /// has a meaning for some kind and a default would invite writing one that means
+    /// nothing.
+    fn image_node() -> MotionNode {
+        MotionNode {
+            node_id: "pic".to_owned(),
+            kind: MotionNodeKind::Image,
+            children: None,
+            text: None,
+            position: None,
+            size: Some(MotionSize {
+                width: 64.0,
+                height: 64.0,
+            }),
+            end: None,
+            fill: None,
+            stroke: None,
+            stroke_width: None,
+            font_size: None,
+            asset_id: None,
+            opacity: None,
+            rotation_degrees: None,
+            spans: None,
+            font: None,
+            font_weight: None,
+            text_align: None,
+            line_height: None,
+            letter_spacing: None,
+            corner_radius: None,
+            gradient: None,
+            path: None,
+        }
+    }
+
+    fn frames() -> MotionAssetFrames {
+        MotionAssetFrames {
+            count: 6,
+            frame_rate_numerator: 30,
+            frame_rate_denominator: 1,
+            pattern: "frame-%04d.png".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_pattern_needs_exactly_one_conversion() {
+        assert!(MotionAssetFrames::pattern_is_one_conversion(
+            "frame-%04d.png"
+        ));
+        assert!(
+            !MotionAssetFrames::pattern_is_one_conversion("%d.png"),
+            "a conversion with no width would make frame 0 and frame 00 the same name, \
+             so the pattern must state how wide the index is"
+        );
+        assert!(MotionAssetFrames::pattern_is_one_conversion("%01d.png"));
+        assert!(!MotionAssetFrames::pattern_is_one_conversion("frame.png"));
+        assert!(
+            !MotionAssetFrames::pattern_is_one_conversion("%04d-%04d.png"),
+            "two conversions make the frame at a time ambiguous"
+        );
+        assert!(
+            !MotionAssetFrames::pattern_is_one_conversion("%04x.png"),
+            "only a decimal conversion names a frame"
+        );
+        assert!(
+            MotionAssetFrames::pattern_is_one_conversion("100%%-%02d.png"),
+            "an escaped percent is a literal, not a conversion"
+        );
+    }
+
+    #[test]
+    fn a_frame_name_has_the_width_the_pattern_asked_for() {
+        assert_eq!(frames().file_name(0), "frame-0000.png");
+        assert_eq!(frames().file_name(5), "frame-0005.png");
+    }
+
+    #[test]
+    fn an_index_past_the_end_holds_the_last_frame() {
+        // Clamped rather than refused: a scene may be longer than the animation it
+        // embeds, and a tail that draws nothing is worse than a tail that holds.
+        assert_eq!(frames().file_name(99), "frame-0005.png");
+    }
+
+    #[test]
+    fn a_time_selects_the_frame_its_rate_implies() {
+        let frames = frames();
+        assert_eq!(frames.index_at(RationalTime::new(0, 1).unwrap()), 0);
+        // 1/30 s is frame 1 at 30 fps.
+        assert_eq!(frames.index_at(RationalTime::new(1, 30).unwrap()), 1);
+        assert_eq!(frames.index_at(RationalTime::new(5, 30).unwrap()), 5);
+        // Past the end stays on the last frame.
+        assert_eq!(frames.index_at(RationalTime::new(10, 1).unwrap()), 5);
+        // A negative time is the first frame, never an underflow.
+        assert_eq!(frames.index_at(RationalTime::new(-1, 30).unwrap()), 0);
+    }
+
+    #[test]
+    fn a_sequence_with_no_frames_is_refused() {
+        // A sequence of zero frames would make `file_name` clamp to a negative index and
+        // `index_at` answer 0 for a folder that holds nothing, so the refusal has to
+        // happen before either can be asked.
+        let mut scene = MotionScene {
+            format: MOTION_SCENE_FORMAT.to_owned(),
+            schema_version: MOTION_SCENE_SCHEMA_VERSION,
+            scene_id: "6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f".to_owned(),
+            name: "Sequence".to_owned(),
+            duration: RationalTime::new(4, 1).unwrap(),
+            canvas: MotionCanvas {
+                width: 1920,
+                height: 1080,
+            },
+            assets: Vec::new(),
+            nodes: Vec::new(),
+            animations: Vec::new(),
+            camera: None,
+        };
+        scene.assets.push(MotionAsset {
+            asset_id: "anim".to_owned(),
+            sha256: None,
+            path: "frames".to_owned(),
+            frames: Some(MotionAssetFrames {
+                count: 0,
+                ..frames()
+            }),
+        });
+        let validation = validate_scene(&scene);
+        assert!(
+            validation
+                .errors
+                .iter()
+                .any(|error| error.code == "MOTION_INVALID_SEQUENCE_COUNT"),
+            "an empty sequence is refused: {:?}",
+            validation.errors
+        );
+    }
+
+    #[test]
+    fn a_scene_that_names_six_hundred_and_one_frames_is_refused() {
+        let mut scene = MotionScene {
+            format: MOTION_SCENE_FORMAT.to_owned(),
+            schema_version: MOTION_SCENE_SCHEMA_VERSION,
+            scene_id: "6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f".to_owned(),
+            name: "Sequence".to_owned(),
+            duration: RationalTime::new(4, 1).unwrap(),
+            canvas: MotionCanvas {
+                width: 1920,
+                height: 1080,
+            },
+            assets: Vec::new(),
+            nodes: Vec::new(),
+            animations: Vec::new(),
+            camera: None,
+        };
+        scene.assets.push(MotionAsset {
+            asset_id: "anim".to_owned(),
+            sha256: None,
+            path: "frames".to_owned(),
+            frames: Some(MotionAssetFrames {
+                count: MAX_MOTION_SEQUENCE_FRAMES + 1,
+                ..frames()
+            }),
+        });
+        let validation = validate_scene(&scene);
+        assert!(
+            validation
+                .errors
+                .iter()
+                .any(|error| error.code == "MOTION_SEQUENCE_TOO_LONG"),
+            "a sequence past the bound is refused: {:?}",
+            validation.errors
+        );
+    }
+
+    #[test]
+    fn a_pattern_a_renderer_could_not_read_is_refused() {
+        let mut scene = MotionScene {
+            format: MOTION_SCENE_FORMAT.to_owned(),
+            schema_version: MOTION_SCENE_SCHEMA_VERSION,
+            scene_id: "6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f".to_owned(),
+            name: "Sequence".to_owned(),
+            duration: RationalTime::new(4, 1).unwrap(),
+            canvas: MotionCanvas {
+                width: 1920,
+                height: 1080,
+            },
+            assets: Vec::new(),
+            nodes: Vec::new(),
+            animations: Vec::new(),
+            camera: None,
+        };
+        scene.assets.push(MotionAsset {
+            asset_id: "anim".to_owned(),
+            sha256: None,
+            path: "frames".to_owned(),
+            frames: Some(MotionAssetFrames {
+                pattern: "frame.png".to_owned(),
+                ..frames()
+            }),
+        });
+        let validation = validate_scene(&scene);
+        assert!(
+            validation
+                .errors
+                .iter()
+                .any(|error| error.code == "MOTION_INVALID_SEQUENCE_PATTERN"),
+            "a pattern with no conversion is refused: {:?}",
+            validation.errors
+        );
+    }
+
+    #[test]
+    fn a_frame_index_reaches_the_instruction_the_rasteriser_reads() {
+        let mut scene = MotionScene {
+            format: MOTION_SCENE_FORMAT.to_owned(),
+            schema_version: MOTION_SCENE_SCHEMA_VERSION,
+            scene_id: "6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f".to_owned(),
+            name: "Sequence".to_owned(),
+            duration: RationalTime::new(4, 1).unwrap(),
+            canvas: MotionCanvas {
+                width: 1920,
+                height: 1080,
+            },
+            assets: Vec::new(),
+            nodes: Vec::new(),
+            animations: Vec::new(),
+            camera: None,
+        };
+        scene.assets.push(MotionAsset {
+            asset_id: "anim".to_owned(),
+            sha256: None,
+            path: "frames".to_owned(),
+            frames: Some(frames()),
+        });
+        scene.nodes.push(crate::MotionNode {
+            node_id: "pic".to_owned(),
+            kind: MotionNodeKind::Image,
+            asset_id: Some("anim".to_owned()),
+            ..image_node()
+        });
+        let frame =
+            evaluate_scene(&scene, RationalTime::new(2, 30).unwrap()).expect("the scene evaluates");
+        let instruction = frame
+            .instructions
+            .iter()
+            .find(|instruction| instruction.node_id == "pic")
+            .expect("the image node is drawn");
+        assert_eq!(
+            instruction.frame_index,
+            Some(2),
+            "2/30 s at 30 fps is frame 2, resolved here rather than by the rasteriser"
+        );
+    }
+
+    #[test]
+    fn a_still_asset_carries_no_frame_index() {
+        let mut scene = MotionScene {
+            format: MOTION_SCENE_FORMAT.to_owned(),
+            schema_version: MOTION_SCENE_SCHEMA_VERSION,
+            scene_id: "6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f".to_owned(),
+            name: "Still".to_owned(),
+            duration: RationalTime::new(4, 1).unwrap(),
+            canvas: MotionCanvas {
+                width: 1920,
+                height: 1080,
+            },
+            assets: Vec::new(),
+            nodes: Vec::new(),
+            animations: Vec::new(),
+            camera: None,
+        };
+        scene.assets.push(MotionAsset {
+            asset_id: "still".to_owned(),
+            sha256: None,
+            path: "logo.png".to_owned(),
+            frames: None,
+        });
+        scene.nodes.push(crate::MotionNode {
+            node_id: "pic".to_owned(),
+            kind: MotionNodeKind::Image,
+            asset_id: Some("still".to_owned()),
+            ..image_node()
+        });
+        let frame =
+            evaluate_scene(&scene, RationalTime::new(2, 30).unwrap()).expect("the scene evaluates");
+        let instruction = frame
+            .instructions
+            .iter()
+            .find(|instruction| instruction.node_id == "pic")
+            .expect("the image node is drawn");
+        assert_eq!(instruction.frame_index, None, "a still has no frame index");
     }
 }

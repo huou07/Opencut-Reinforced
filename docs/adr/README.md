@@ -31,6 +31,7 @@ the machine execution plan; they do not replace `docs/archive/execution/PLAN.jso
 - [0023 — Two rows are BLOCKED, not missing](0023-two-rows-blocked-on-a-decision.md) (Accepted 2026-11-29: Rive and the native plugin host were declined in writing rather than left unfinished, so both rows are BLOCKED with the reason and the reopening condition recorded)
 - [0024 — A sequence is edited through the timeline's own verbs](0024-a-sequence-is-edited-through-the-timelines-own-verbs.md) (Accepted 2026-11-29: one scoped verb runs the timeline's own commands against a held sequence, so the rules are never copied)
 - [0025 — Rive arrives through the official runtime, as an optional companion](0025-rive-through-the-official-runtime-as-a-companion.md) (Accepted 2026-11-29: the owner took the decision ADR 0023 was waiting for; `rive-runtime` is MIT and builds on Debian, and Rive stays a companion so OR starts without it)
+- [0026 — A Rive in a scene is a frame sequence, not a player](0026-a-rive-in-a-scene-is-a-frame-sequence.md) (Accepted 2026-12-01: the companion's frames are sampled by scene time, so a scene needs no runtime and OR still starts without Rive; a new node kind was rejected because a sequence draws a picture, not a different kind of thing)
 
 All records are architecture intent. A later implementation checkpoint must
 provide its own dependency, platform, licensing, test, and migration evidence.

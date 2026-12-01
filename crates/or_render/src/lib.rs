@@ -13596,8 +13596,9 @@ pub use motion::{
     rasterize_motion_frame_with_text,
 };
 pub use motion_image::{
-    MAX_MOTION_IMAGE_BYTES, MAX_MOTION_IMAGE_PIXELS, MotionImage, MotionImageError,
-    decode_motion_image, load_motion_scene_images,
+    MAX_MOTION_IMAGE_BYTES, MAX_MOTION_IMAGE_PIXELS, MAX_MOTION_SEQUENCE_PIXELS, MotionImage,
+    MotionImageError, SEQUENCE_KEY_SEPARATOR, decode_motion_image, load_motion_scene_images,
+    sequence_frame_key,
 };
 pub use text::{
     MissingGlyph, RenderScale, TextInkBounds, TextRasterError, TextRasterizer, TextRasterizerStats,

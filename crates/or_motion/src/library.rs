@@ -503,6 +503,7 @@ impl MotionLibrary {
                     asset_id: scene_asset_id,
                     sha256: Some(sha256.clone()),
                     path: file.clone(),
+                    frames: None,
                 }],
                 nodes: vec![node],
                 animations: vec![],
@@ -568,6 +569,32 @@ impl MotionLibrary {
                 return Err(MotionLibraryError::UnsafePath(asset.path.clone()));
             }
             let source = self.resolve_relative(&asset.path)?;
+            if let Some(frames) = asset.frames.clone() {
+                // A sequence is a FOLDER of pictures: every frame is staged under the
+                // same generated folder, and the scene's path becomes that folder's name.
+                // Reading the folder as if it were one file is the failure this branch
+                // exists to avoid, and staging only some frames would make a scene that
+                // renders on the author's machine and not on the next one.
+                let staged = format!("{index}");
+                let target = directory.join(&staged);
+                fs::create_dir_all(&target)
+                    .map_err(|error| MotionLibraryError::Io(error.to_string()))?;
+                for frame in 0..frames.count {
+                    let name = frames.file_name(frame);
+                    let frame_source = source.join(&name);
+                    let bytes = fs::read(&frame_source)
+                        .map_err(|_| MotionLibraryError::MissingImage(asset.path.clone()))?;
+                    if bytes.len() > MAX_MOTION_IMAGE_BYTES {
+                        return Err(MotionLibraryError::ImageTooLarge);
+                    }
+                    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+                        return Err(MotionLibraryError::InvalidImage(asset.path.clone()));
+                    }
+                    write_atomic(&target.join(&name), &bytes)?;
+                }
+                asset.path = staged;
+                continue;
+            }
             let bytes = fs::read(&source)
                 .map_err(|_| MotionLibraryError::MissingImage(asset.path.clone()))?;
             if bytes.len() > MAX_MOTION_IMAGE_BYTES {
@@ -747,6 +774,83 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), MotionLibraryError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder of PNGs is staged frame by frame, not read as one file.
+    ///
+    /// This is the seam between a scene and the pictures it names: the author's machine
+    /// has them in a folder of their choosing, and the renderer reads them from a
+    /// generated one. A branch that treated the folder as an image would fail with "the
+    /// image is missing" while the folder was right there.
+    #[test]
+    fn a_sequence_asset_is_staged_frame_by_frame() {
+        // The workspace's own fixture guard, so a failed lane cannot leave a folder
+        // behind (docs/reference/testing.md).
+        let scratch = or_scratch::Scratch::new("motion-seq-stage");
+        let root = scratch.path().to_path_buf();
+        let source = root.join("author");
+        std::fs::create_dir_all(&source).expect("the author's folder is made");
+        // A 1x1 PNG, which is the smallest thing the encoder-free path can write.
+        // A 1x1 RGBA PNG. Written as bytes rather than built through an encoder because
+        // `or_motion` has no PNG writer — the renderer owns that — and a lane in this
+        // crate must not depend on it just to make a fixture.
+        let png: &[u8] = &[
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, b'I', b'H', b'D', b'R',
+            0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0x0a, b'I',
+            b'D', b'A', b'T', 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d,
+            0x0a, 0x2d, 0xb4, 0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+        ];
+        for index in 0..3 {
+            std::fs::write(source.join(format!("frame-{index:04}.png")), png)
+                .expect("the frame is written");
+        }
+        let library = MotionLibrary::open(&root).expect("the library opens");
+        let scene = MotionScene {
+            format: crate::MOTION_SCENE_FORMAT.to_owned(),
+            schema_version: crate::MOTION_SCENE_SCHEMA_VERSION,
+            scene_id: "6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f".to_owned(),
+            name: "Sequence".to_owned(),
+            duration: or_core::RationalTime::new(4, 1).expect("a duration"),
+            canvas: crate::MotionCanvas {
+                width: 64,
+                height: 64,
+            },
+            assets: vec![crate::MotionAsset {
+                asset_id: "anim".to_owned(),
+                sha256: None,
+                path: "author".to_owned(),
+                frames: Some(crate::MotionAssetFrames {
+                    count: 3,
+                    frame_rate_numerator: 30,
+                    frame_rate_denominator: 1,
+                    pattern: "frame-%04d.png".to_owned(),
+                }),
+            }],
+            nodes: Vec::new(),
+            animations: Vec::new(),
+            camera: None,
+        };
+        let staged = root.join("staged");
+        let prepared = library
+            .prepare_scene_assets(&scene, &staged)
+            .expect("the sequence stages");
+        let frames = prepared.assets[0]
+            .frames
+            .as_ref()
+            .expect("the staged asset is still a sequence");
+        assert_eq!(frames.count, 3);
+        let folder = staged.join(&prepared.assets[0].path);
+        assert!(
+            folder.is_dir(),
+            "the staged path is a FOLDER: {}",
+            prepared.assets[0].path
+        );
+        for index in 0..3 {
+            assert!(
+                folder.join(frames.file_name(index)).is_file(),
+                "frame {index} was staged"
+            );
+        }
+    }
     use crate::{MAX_MOTION_ASSET_BYTES, MOTION_ASSET_SCHEMA_VERSION};
     use serde_json::json;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -867,6 +971,7 @@ mod tests {
                 asset_id: "logo".to_owned(),
                 sha256: None,
                 path: "art/logo.png".to_owned(),
+                frames: None,
             }],
             nodes: Vec::new(),
             animations: Vec::new(),
@@ -900,6 +1005,7 @@ mod tests {
                 asset_id: "logo".to_owned(),
                 sha256: None,
                 path: "../outside.png".to_owned(),
+                frames: None,
             }],
             nodes: Vec::new(),
             animations: Vec::new(),
@@ -981,6 +1087,7 @@ mod tests {
                     asset_id: "logo".to_owned(),
                     sha256: None,
                     path: image.clone(),
+                    frames: None,
                 }],
                 nodes: vec![MotionNode {
                     node_id: "logo".to_owned(),

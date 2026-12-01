@@ -645,11 +645,17 @@ fn draw_instruction(
             }
         }
         MotionNodeKind::Image => {
-            if let Some(image) = instruction
-                .asset_id
-                .as_ref()
-                .and_then(|asset_id| images.get(asset_id))
-            {
+            // A sequence frame is keyed `<asset_id>#<index>`, and the index was resolved
+            // when the instruction was built. A still is keyed by its bare asset id, so
+            // the two searches are one lookup with a different key rather than two
+            // branches that could disagree about what a missing frame means.
+            let key = instruction.asset_id.as_ref().map(|asset_id| {
+                instruction
+                    .frame_index
+                    .map(|index| crate::motion_image::sequence_frame_key(asset_id, index))
+                    .unwrap_or_else(|| asset_id.clone())
+            });
+            if let Some(image) = key.as_ref().and_then(|key| images.get(key)) {
                 return draw_motion_image(canvas, instruction, image);
             }
             // No decoded asset for this identity: a bordered box with a cross, so a

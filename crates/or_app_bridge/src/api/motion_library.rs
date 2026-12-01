@@ -1289,6 +1289,91 @@ fn materialize_failure(
 
 #[cfg(test)]
 mod tests {
+    /// A scene that names a FOLDER of frames previews at a different picture per time.
+    ///
+    /// This is the seam a person actually crosses: the panel hands the bridge a scene and
+    /// a millisecond, and the bridge has to stage the folder, decode the frames and pick
+    /// one. Every one of those steps is somebody else's code, so the lane's job is to
+    /// prove they compose.
+    #[test]
+    fn a_scene_with_a_frame_sequence_previews_a_different_picture_per_time() {
+        let scratch = or_scratch::Scratch::new("motion-seq-preview");
+        let root = scratch.path().to_string_lossy().into_owned();
+        std::fs::create_dir_all(scratch.path().join("anim")).expect("the frames folder is made");
+        // Three 8x6 frames whose red channel is the frame number times 60, written by the
+        // renderer's own encoder so the fixture is a real PNG.
+        for index in 0..3_u8 {
+            let mut pixels = Vec::new();
+            for _ in 0..(8 * 6) {
+                pixels.extend_from_slice(&[index * 60, 0, 0, 255]);
+            }
+            let png = or_render::encode_png(8, 6, &pixels).expect("the frame encodes");
+            std::fs::write(
+                scratch
+                    .path()
+                    .join("anim")
+                    .join(format!("frame-{index:04}.png")),
+                png,
+            )
+            .expect("the frame is written");
+        }
+        let scene = serde_json::json!({
+            "format": or_motion::MOTION_SCENE_FORMAT,
+            "schema_version": or_motion::MOTION_SCENE_SCHEMA_VERSION,
+            "scene_id": "6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f",
+            "name": "Sequence",
+            "duration": { "numerator": 4, "denominator": 1 },
+            "canvas": { "width": 8, "height": 6 },
+            "assets": [{
+                "asset_id": "anim",
+                "path": "anim",
+                "frames": {
+                    "count": 3,
+                    "frame_rate_numerator": 30,
+                    "frame_rate_denominator": 1,
+                    "pattern": "frame-%04d.png"
+                }
+            }],
+            "nodes": [{
+                "node_id": "pic",
+                "kind": "image",
+                "asset_id": "anim",
+                "size": { "width": 8.0, "height": 6.0 }
+            }],
+            "animations": []
+        });
+        let scene_json = serde_json::to_string(&scene).expect("the scene encodes");
+        let first = motion_scene_preview(root.clone(), scene_json.clone(), 0);
+        assert!(
+            first.ok,
+            "the first preview renders: {} {}",
+            first.code, first.message
+        );
+        // 40 ms is frame 1 at 30 fps — 1.2 frames, floored. 33 ms would be frame 0, which
+        // is the closest a millisecond clock gets to 1/30 s and is NOT frame 1; a lane
+        // written against 33 would have compared frame 0 with itself and passed.
+        let second = motion_scene_preview(root.clone(), scene_json.clone(), 40);
+        assert!(
+            second.ok,
+            "the second preview renders: {} {}",
+            second.code, second.message
+        );
+        let third = motion_scene_preview(root, scene_json, 2_000);
+        assert!(
+            third.ok,
+            "the tail preview renders: {} {}",
+            third.code, third.message
+        );
+        assert_ne!(
+            first.png, second.png,
+            "40 ms into the scene draws a different frame from 0"
+        );
+        assert_ne!(
+            second.png, third.png,
+            "the tail draws a different frame again"
+        );
+    }
+
     use super::*;
     use or_core::MediaSourceRef;
     use or_media::SoftwareMediaDecoder;

@@ -1996,6 +1996,7 @@ version = "0.1.31"
 dependencies = [
  "flate2",
  "or_core",
+ "or_scratch",
  "serde",
  "serde_json",
  "sha2",
@@ -2012,6 +2013,7 @@ dependencies = [
  "or_core",
  "or_motion",
  "or_runtime",
+ "or_scratch",
  "png 0.17.16",
  "serde_json",
  "wgpu",
