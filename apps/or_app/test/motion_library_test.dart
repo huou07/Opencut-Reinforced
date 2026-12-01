@@ -440,7 +440,7 @@ class _FakeMotionGateway implements MotionLibraryGateway {
 
   /// What the panel asked for, so a lane can prove the COUNT and PATTERN it derived
   /// from the frames on disk reached the gateway.
-  ({int count, String pattern})? lastSequenceImport;
+  ({int count, int first, String pattern})? lastSequenceImport;
 
   @override
   Future<MotionAssetView> importSequence({
@@ -452,11 +452,12 @@ class _FakeMotionGateway implements MotionLibraryGateway {
     required int height,
     required int seconds,
     required int count,
+    required int firstIndex,
     required int frameRateNumerator,
     required int frameRateDenominator,
     required String pattern,
   }) async {
-    lastSequenceImport = (count: count, pattern: pattern);
+    lastSequenceImport = (count: count, first: firstIndex, pattern: pattern);
     return _asset('7a1b2c3d-4e5f-4a6b-8c9d-0e1f2a3b4c5d', name, 'background');
   }
 
@@ -792,6 +793,26 @@ void main() {
       'shot_%02d.png',
       reason: 'the width comes from the name, not from a constant',
     );
+    // A folder numbered from ONE: `ffmpeg`'s own default. The count is the number of
+    // frames that EXIST rather than one past the highest, which the counting form got
+    // wrong by exactly one.
+    final oneBased = await Directory.systemTemp.createTemp(
+      'or-frame-one-based-',
+    );
+    addTearDown(() => oneBased.delete(recursive: true));
+    for (var index = 1; index <= 4; index += 1) {
+      await File(
+        '${oneBased.path}${Platform.pathSeparator}frame-${index.toString().padLeft(4, '0')}.png',
+      ).writeAsBytes([0]);
+    }
+    final fromOne = siblingsOf(
+      '${oneBased.path}${Platform.pathSeparator}frame-0002.png',
+      Platform.pathSeparator,
+    );
+    expect(fromOne, isNotNull);
+    expect(fromOne!.count, 4, reason: 'four frames exist, numbered 1 to 4');
+    expect(fromOne.first, 1, reason: 'the folder starts at frame 1');
+
     // A name with no digits cannot describe a sequence.
     expect(
       siblingsOf(

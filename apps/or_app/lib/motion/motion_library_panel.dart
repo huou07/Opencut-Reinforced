@@ -146,13 +146,15 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
       folder.join(separator),
       name: name,
       count: siblings.count,
+      firstIndex: siblings.first,
       pattern: siblings.pattern,
     );
     if (!mounted) return;
     widget.onNotice(
       asset == null
           ? (controller.error ?? 'The sequence could not be imported.')
-          : 'Imported ${asset.name} (${siblings.count} frames)',
+          : 'Imported ${asset.name} (${siblings.count} frames'
+                '${siblings.first == 0 ? '' : ', numbered from ${siblings.first}'})',
     );
   }
 
@@ -1440,7 +1442,10 @@ Color _colorFrom(Object? value) {
 ///
 /// Top-level rather than a method so a lane can call it: what this answers is the
 /// question the import asks, and it has nothing to do with the widget it lives near.
-({String pattern, int count})? siblingsOf(String path, String separator) {
+({String pattern, int count, int first})? siblingsOf(
+  String path,
+  String separator,
+) {
   final parts = path.split(separator);
   final file = parts.isEmpty ? path : parts.last;
   final match = RegExp(r'^(\D*?)(\d+)(\D*)$').firstMatch(file);
@@ -1450,18 +1455,36 @@ Color _colorFrom(Object? value) {
   final tail = match.group(3) ?? '';
   final width = digits.length;
   final directory = parts.sublist(0, parts.length - 1).join(separator);
-  var count = 0;
-  for (var index = 0; ; index += 1) {
-    final padded = index.toString().padLeft(width, '0');
-    final candidate = File(
-      [
-        directory,
-        '$head$padded$tail',
-      ].where((part) => part.isNotEmpty).join(separator),
-    );
-    if (!candidate.existsSync()) break;
-    count += 1;
+  // ONE directory read, not one `existsSync` per frame. The counting form asked the file
+  // system up to 600 times on the UI isolate for an animation of a few seconds — a stall
+  // proportional to the length of the thing being imported, which is the wrong shape for
+  // a tap handler. A listing answers the same question in one call, and it also counts
+  // the frames correctly when they are NOT numbered from zero: a folder that starts at
+  // `frame-0001.png` has ten frames, and the counting form answered nine.
+  final framed = RegExp(
+    '^${RegExp.escape(head)}(\\d+)${RegExp.escape(tail)}\$',
+  );
+  Set<int> indices;
+  try {
+    indices = Directory(directory.isEmpty ? '.' : directory)
+        .listSync()
+        .whereType<File>()
+        .map((file) => file.uri.pathSegments.last)
+        .map(framed.firstMatch)
+        .whereType<RegExpMatch>()
+        .map((match) => int.tryParse(match.group(1) ?? ''))
+        .whereType<int>()
+        .toSet();
+  } on FileSystemException {
+    return null;
   }
-  if (count == 0) return null;
-  return (pattern: '$head%0${width}d$tail', count: count);
+  if (indices.isEmpty) return null;
+  // The count is the SIZE of the set, because the asset's count means "how many frames
+  // exist" and the reader takes `frames.count` as the end of the range. The first index
+  // is what the panel reports so a person can see the sequence does not start at zero.
+  return (
+    pattern: '$head%0${width}d$tail',
+    count: indices.length,
+    first: indices.reduce((a, b) => a < b ? a : b),
+  );
 }

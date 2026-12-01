@@ -9711,6 +9711,7 @@ fn wire__crate__api__motion_library__motion_asset_import_sequence_impl(
             let api_height = <u32>::sse_decode(&mut deserializer);
             let api_seconds = <u32>::sse_decode(&mut deserializer);
             let api_count = <u32>::sse_decode(&mut deserializer);
+            let api_first_index = <u32>::sse_decode(&mut deserializer);
             let api_frame_rate_numerator = <u32>::sse_decode(&mut deserializer);
             let api_frame_rate_denominator = <u32>::sse_decode(&mut deserializer);
             let api_pattern = <String>::sse_decode(&mut deserializer);
@@ -9727,6 +9728,7 @@ fn wire__crate__api__motion_library__motion_asset_import_sequence_impl(
                             api_height,
                             api_seconds,
                             api_count,
+                            api_first_index,
                             api_frame_rate_numerator,
                             api_frame_rate_denominator,
                             api_pattern,

@@ -125,6 +125,26 @@ frames, writes a scene BESIDE them naming them relatively (an absolute path is r
 and the first run said so), then renders `0/1` and `2/30` through `or motion render` and
 requires the two stills to differ.
 
+## Two more defects, both in the counting
+
+The panel's first derivation counted frames by calling `existsSync` in a loop until a file
+was missing. Two things were wrong with that and only one was obvious:
+
+1. **It cost one file-system call per frame**, up to 600 of them, on the UI isolate, inside
+   a tap handler — a stall proportional to the length of the thing being imported.
+2. **It answered one too few for a folder numbered from ONE**, which is exactly what
+   `ffmpeg -i frame-%04d.png` writes by default: ten files numbered 1..10 counted as nine,
+   and the tenth frame would have been silently dropped from the sequence.
+
+A single directory listing fixes both, and it exposed a THIRD defect the counting bug had
+been hiding: the scene model asks for `file_name(0)` first, so a one-based folder would
+have failed to import at all. `MotionSequenceImport.first_index` now carries the number on
+the first frame, and the import RENUMBERS onto zero — the model keeps one convention, the
+tool keeps its own, and the conversion happens once at the door.
+
+Both are proven red: the count sabotage reads `Expected: <3> / Actual: <0>`, and ignoring
+`first_index` fails the import with `MissingImage("…/frame-0000.png")`.
+
 ## What is still not claimed
 
 - **No layer or keyframe import.** What a scene holds is a rendered sequence, not Rive's

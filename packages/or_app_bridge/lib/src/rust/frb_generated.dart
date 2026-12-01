@@ -1471,6 +1471,7 @@ abstract class RustLibApi extends BaseApi {
     required int height,
     required int seconds,
     required int count,
+    required int firstIndex,
     required int frameRateNumerator,
     required int frameRateDenominator,
     required String pattern,
@@ -10707,6 +10708,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required int height,
     required int seconds,
     required int count,
+    required int firstIndex,
     required int frameRateNumerator,
     required int frameRateDenominator,
     required String pattern,
@@ -10723,6 +10725,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_u_32(height, serializer);
           sse_encode_u_32(seconds, serializer);
           sse_encode_u_32(count, serializer);
+          sse_encode_u_32(firstIndex, serializer);
           sse_encode_u_32(frameRateNumerator, serializer);
           sse_encode_u_32(frameRateDenominator, serializer);
           sse_encode_String(pattern, serializer);
@@ -10747,6 +10750,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           height,
           seconds,
           count,
+          firstIndex,
           frameRateNumerator,
           frameRateDenominator,
           pattern,
@@ -10768,6 +10772,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "height",
           "seconds",
           "count",
+          "firstIndex",
           "frameRateNumerator",
           "frameRateDenominator",
           "pattern",

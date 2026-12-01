@@ -104,8 +104,12 @@ exported — with no executable payload and no model call.
   tool the product does not embed reaches a scene: the scene holds what the tool
   PRODUCED, not the tool (ADR 0026). A FOLDER of such frames is imported as one
   asset (`MotionLibrary::import_sequence`), and the panel derives the pattern and
-  the count from ANY frame the person picks (`siblingsOf`), because the digits in
-  the name already say both.
+  the count from ANY frame the person picks (`siblingsOf`) with ONE directory
+  read, because the digits in the name already say both. A folder numbered from
+  ONE — which `ffmpeg`'s own `frame-%04d.png` output is — imports as a scene
+  numbered from zero: the model's first frame is `file_name(0)`, and renumbering
+  at the import is what lets one convention be the model's while the other
+  remains the tool's.
 - **R12** Any randomness is explicit and seeded from scene/source identity;
   otherwise evaluation is deterministic, and the same scene produces the same
   frames byte for byte at the same revision.

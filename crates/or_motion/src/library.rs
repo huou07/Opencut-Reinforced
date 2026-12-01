@@ -588,21 +588,29 @@ impl MotionLibrary {
         fs::create_dir_all(&target).map_err(|error| MotionLibraryError::Io(error.to_string()))?;
         let mut first_frame: Option<Vec<u8>> = None;
         for index in 0..frames.count {
-            let name = frames.file_name(index);
-            let source = import.source.join(&name);
+            // Read the frame the folder has and write it under the number the scene
+            // expects, so a folder numbered from one imports as a scene numbered from
+            // zero without the reader having to know which tool wrote it.
+            let source_name = frames.file_name(import.first_index + index);
+            let target_name = frames.file_name(index);
+            let source = import.source.join(&source_name);
             let bytes = fs::read(&source).map_err(|_| {
-                MotionLibraryError::MissingImage(format!("{}/{}", import.source.display(), name))
+                MotionLibraryError::MissingImage(format!(
+                    "{}/{}",
+                    import.source.display(),
+                    source_name
+                ))
             })?;
             if bytes.len() > MAX_MOTION_IMAGE_BYTES {
                 return Err(MotionLibraryError::ImageTooLarge);
             }
             if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-                return Err(MotionLibraryError::InvalidImage(name));
+                return Err(MotionLibraryError::InvalidImage(source_name));
             }
             if first_frame.is_none() {
                 first_frame = Some(bytes.clone());
             }
-            write_atomic(&target.join(&name), &bytes)?;
+            write_atomic(&target.join(&target_name), &bytes)?;
         }
         let cover = first_frame.unwrap_or_default();
         let sha256 = sha256_hex(&cover);
@@ -865,6 +873,13 @@ pub struct MotionSequenceImport<'a> {
     pub canvas: MotionCanvas,
     pub duration: RationalTime,
     pub frames: &'a crate::MotionAssetFrames,
+    /// The number on the FIRST frame in the folder.
+    ///
+    /// Zero for most renderers and ONE for `ffmpeg -i frame-%04d.png`, which numbers from
+    /// one by default. The scene model is zero-based — `file_name(0)` is the first frame
+    /// the reader asks for — so the import RENUMBERS onto zero rather than teaching the
+    /// reader two conventions.
+    pub first_index: u32,
 }
 
 pub struct MotionImageImport<'a> {
@@ -977,6 +992,7 @@ mod tests {
                 },
                 duration: or_core::RationalTime::new(2, 1).expect("a duration"),
                 frames: &frames,
+                first_index: 0,
             })
             .expect("the folder imports");
         assert_eq!(document.kind, MotionAssetKind::Image);
@@ -1001,6 +1017,62 @@ mod tests {
             assert!(
                 stored.join(frames.file_name(index)).is_file(),
                 "frame {index} was copied into the library"
+            );
+        }
+    }
+
+    /// A folder numbered from ONE imports as a scene numbered from zero.
+    ///
+    /// `ffmpeg -i frame-%04d.png` numbers from 1 by default, and the scene model's first
+    /// frame is `file_name(0)`. Renumbering at the import is what lets both be true; the
+    /// alternative is teaching the reader two conventions, which would mean the same
+    /// scene behaving differently depending on which tool produced its folder.
+    #[test]
+    fn a_folder_numbered_from_one_imports_as_a_scene_numbered_from_zero() {
+        let scratch = or_scratch::Scratch::new("motion-seq-from-one");
+        let root = scratch.path().to_path_buf();
+        let source = root.join("rendered");
+        std::fs::create_dir_all(&source).expect("the source folder is made");
+        let png: &[u8] = &[
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, b'I', b'H', b'D', b'R',
+            0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0x0a, b'I',
+            b'D', b'A', b'T', 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d,
+            0x0a, 0x2d, 0xb4, 0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+        ];
+        for index in 1..=3 {
+            std::fs::write(source.join(format!("frame-{index:04}.png")), png)
+                .expect("the frame is written");
+        }
+        let library = MotionLibrary::open(&root).expect("the library opens");
+        let frames = crate::MotionAssetFrames {
+            count: 3,
+            frame_rate_numerator: 30,
+            frame_rate_denominator: 1,
+            pattern: "frame-%04d.png".to_owned(),
+        };
+        let document = library
+            .import_sequence(MotionSequenceImport {
+                source: &source,
+                name: "Rendered",
+                tags: vec![],
+                canvas: crate::MotionCanvas {
+                    width: 64,
+                    height: 64,
+                },
+                duration: or_core::RationalTime::new(2, 1).expect("a duration"),
+                frames: &frames,
+                first_index: 1,
+            })
+            .expect("a folder numbered from one imports");
+        let scene = document.scene.as_ref().expect("the asset carries a scene");
+        let asset = scene.assets.first().expect("the scene names its frames");
+        let stored = library
+            .resolve_relative(&asset.path)
+            .expect("the stored folder resolves");
+        for index in 0..3 {
+            assert!(
+                stored.join(frames.file_name(index)).is_file(),
+                "frame {index} is present in the library, numbered from zero"
             );
         }
     }
@@ -1037,6 +1109,7 @@ mod tests {
                 },
                 duration: or_core::RationalTime::new(2, 1).expect("a duration"),
                 frames: &frames,
+                first_index: 0,
             })
             .expect_err("a folder with two frames missing is refused");
         assert!(

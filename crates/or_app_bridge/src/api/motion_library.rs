@@ -306,6 +306,7 @@ pub fn motion_asset_import_sequence(
     height: u32,
     seconds: u32,
     count: u32,
+    first_index: u32,
     frame_rate_numerator: u32,
     frame_rate_denominator: u32,
     pattern: String,
@@ -334,6 +335,7 @@ pub fn motion_asset_import_sequence(
         },
         duration,
         frames: &frames,
+        first_index,
     }) {
         Ok(document) => document,
         Err(error) => return asset_failure(error.code(), error.to_string()),
