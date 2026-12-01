@@ -8,6 +8,27 @@ import 'project_gateway.dart';
 String projectErrorMessage(
   ProjectGatewayException error,
 ) => switch (error.code) {
+  // The commonest refusal in the engine, and the one nobody could read. It has no sentence
+  // because it is the FALLBACK for a malformed envelope: the code is right for what it
+  // describes and useless to a person, who sees "operation arguments are invalid" and is told
+  // nothing about which of nine fields is wrong. Where a refusal CAN name its field it gets
+  // its own code (a marker time, a clip start, a split point); this sentence is for the rest,
+  // and it says the honest thing instead of borrowing the engine's phrasing.
+  // The engine's own sentence is "expected project revision is stale", which names a
+  // concept and not a cause. What a person needs to know is that the window and the project
+  // have disagreed about how many edits have happened — which means something else saved
+  // first — and that nothing they did was lost.
+  // The engine's own sentence is "expected project revision is stale", which names a
+  // concept and not a cause. What a person needs to know is that the window and the project
+  // have disagreed about how many edits have happened — which means something else saved
+  // first — and that nothing they did was lost.
+  'REVISION_CONFLICT' =>
+    'Something else changed this project while you were editing, so this change was not '
+        'applied and nothing was lost. The window has refreshed; make the change again.',
+
+  'INVALID_ARGUMENTS' =>
+    'OR could not read that request. Nothing was changed. If it happens again, the editor '
+        'is probably holding a stale view — reopen the panel and try once more.',
   'DESTINATION_EXISTS' => 'A file already exists at that location. Choose another name or use Open Project.',
   // The longer of the two sentences this code used to have. The inline branch in
   // `_runProjectActionAtSnapshot` said "…to protect those changes" and this one

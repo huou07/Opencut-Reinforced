@@ -29,12 +29,25 @@ fn command_refusal_variants() -> Vec<String> {
         .lines()
         .filter_map(|line| line.strip_prefix("    "))
         .filter_map(|line| line.split([' ', '(', ',']).next())
+        // Doc comments and attributes live at the same indent as the variants, and the
+        // prefix filter below used to exclude them only by accident: `///` and `#[…]` do
+        // not start with any variant prefix. Now that the filter accepts every code, they
+        // must be excluded on purpose — the first widened run reported fifty-four "missing
+        // codes" that were all `///`.
+        .filter(|name| !name.starts_with("//") && !name.starts_with('#') && !name.is_empty())
         .filter(|name| {
-            name.starts_with("Timeline")
-                || name.starts_with("Media")
-                    // `MediaDecodeFailed` is a DECODE refusal raised by the preview, not a
-                    // command code, and the preview banner table owns it.
-                    && *name != "MediaDecodeFailed"
+            // EVERY code a command can return, not only the timeline and media ones. The
+            // filter used to name those two prefixes, which was true of the codes that
+            // existed when it was written and stopped being true as commands grew: shader
+            // add/update/remove, bus edits, sequence edits, recoverable storage failures and
+            // `InvalidArguments` itself all reach a person through the same table.
+            //
+            // `InvalidArguments` is the one that mattered most. It is the FALLBACK for a
+            // malformed envelope and the commonest refusal in the engine, and it had no
+            // sentence: a person read "operation arguments are invalid" and was told nothing
+            // about which of nine fields was wrong. Two exclusions are real and are named
+            // below rather than filtered silently.
+            *name != "MediaDecodeFailed"
         })
         .map(str::to_owned)
         .collect()
@@ -123,8 +136,8 @@ fn every_command_refusal_code_has_a_sentence_in_the_app_table() {
     // reader of this file cannot break the enum's parse (a renamed variant, a moved
     // enum) and get a lane that passes because it found nothing to check.
     assert!(
-        variants.len() >= 20,
-        "the enum's timeline and media refusals must still be found; got {variants:?}"
+        variants.len() >= 45,
+        "the enum's command refusals must still be found; got {variants:?}"
     );
     let sentences = app_sentences();
     let missing: Vec<String> = variants

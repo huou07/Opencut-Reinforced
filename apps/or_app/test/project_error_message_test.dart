@@ -37,6 +37,8 @@ void main() {
     // fact about the project they asked to change, so the engine's fragment ("clips
     // overlap") is not an answer: the sentence has to name the move.
     const codes = <String, String>{
+      'REVISION_CONFLICT': 'changed this project while you were editing',
+      'INVALID_ARGUMENTS': 'could not read that request',
       'TIMELINE_TRACK_LOCKED': 'it is locked',
       'TIMELINE_OVERLAP': 'overlaps another clip',
       'TIMELINE_MEDIA_INCOMPATIBLE': 'no stream this track can show',
