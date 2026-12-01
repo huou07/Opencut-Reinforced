@@ -1,3 +1,17 @@
+//! The app's sentence tables, and the gate that reads each one.
+//!
+//! There are FOUR places a code becomes a sentence, and before this note existed nothing
+//! said so in one place — which is how the banner table went eleven months without a gate
+//! and how a page came to claim the export table was ungated when it had been gated all
+//! along:
+//!
+//! | Surface | File | Gate |
+//! |---|---|---|
+//! | a command refusal | `project_error_message.dart` `projectErrorMessage` | this file |
+//! | a frame the engine could not draw | `project_error_message.dart` `previewErrorMessage` | this file |
+//! | a failed export | `export_flow.dart` `exportRefusalSentence` | `export_refusal_sentences.rs` |
+//! | a project host refusing a command | `project_error_message.dart` | `project_refusal_sentences.rs` |
+//!
 //! Every timeline or media refusal a command can return has a sentence.
 //!
 //! The window turns a refusal code into a sentence in ONE table

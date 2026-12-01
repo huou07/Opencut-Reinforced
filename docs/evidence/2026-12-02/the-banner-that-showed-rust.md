@@ -58,8 +58,13 @@ With `SHUTTER_NESTING_TOO_COSTLY` renamed out of the banner table:
 
 ## What this does NOT claim
 
-- The EXPORT_* table in `export_flow.dart` is still ungated. It is a third table and the same
-  argument applies to it; this change did not touch it.
+- **Corrected the same day:** this page first said the EXPORT_* table in `export_flow.dart` was
+  ungated. That was wrong. `crates/or_app_bridge/tests/export_refusal_sentences.rs` has gated it
+  since before this change, and `crates/or_app_bridge/tests/project_refusal_sentences.rs` gates
+  the project host's six codes too. So the app has FOUR sentence surfaces and four gates, and
+  the banner was the one that had none. Writing "still ungated" without running
+  `ls crates/or_app_bridge/tests/` is the same mistake as the gate itself: a claim about a file
+  made without reading the file.
 - The sentences are written from the codes and their engine messages, not from watching each
   failure happen. Three of them (the audio trio) describe states I have not reproduced on this
   host.
