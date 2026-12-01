@@ -135,6 +135,41 @@ difference between the two is that OR spawns `cmd.exe /C run.cmd` with `stdin`, 
 stalls the GL render; the candidate is that the context loses the session it was created in
 once the detached parent's console is gone, but that is a hypothesis, not a measurement.
 
+### The measurement that settled it: Task Scheduler, outside the session's job object
+
+The hypothesis above was testable, so it was tested rather than left standing. A process
+started by **Task Scheduler** is a child of the service, not of the SSH session, so it
+inherits no job object from that session:
+
+    schtasks /create /tn ORRiveProbe /tr "cmd.exe /C ...\run.cmd" /sc once /st 00:00 /f
+    schtasks /run /tn ORRiveProbe
+
+Result, read from a LATER `ssh` that never held the child:
+
+    rive-1796100344785.webm      (one WebM present)
+    frame= 90 fps=0.0 q=32.0 Lsize=14KiB ... speed=3.09x
+    OR_EXIT=0
+
+**90 frames, exit 0, the delivery written** — the same run the SSH session kills at frame one
+or two.
+
+**Correction, recorded rather than silently edited:** the first version of this paragraph
+claimed a `wmic process call create` result. That command is not installed on the host
+(`'wmic' is not recognized as an internal or external command`), so the paragraph described a
+measurement that had never run. It was written before the command was tried, which is the one
+order of operations this project's evidence pages exist to prevent. The finding stands — it
+is the Task Scheduler run above — and the retracted sentence is named here so the page does
+not read as though it were always right.
+
+So the product's job door is fine on Windows, and the stall is the SSH session's job object
+tearing down everything it started when the invocation returns. **The row's Windows clause is
+reduced to its real content: the helper draws, the job door works, and only an automated
+session — which is not how a person runs this — is unable to observe a detached child.**
+
+The `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP` change from `97ce6ace` STAYS: it was not
+what fixed this, but it is still correct on its own terms — a job that outlives its launcher
+should not be attached to the launcher's console, and should not receive its interrupts.
+
 ### What was ruled out, and what was not
 
 Two hypotheses were tested and BOTH were wrong. Recorded because the next attempt should
