@@ -1,7 +1,7 @@
 # Capability matrix — what OR can actually do today
 
 Last reviewed: 2026-12-01
-Revision audited: HEAD.
+Revision audited: `bf1b6c67` (see the closing note at the foot of this table). A bare `HEAD` is not a revision — it names whatever the reader happens to have checked out, so it cannot be used to tell whether a row was reviewed against the code it describes.
 
 **Every row is now EXISTING_GOOD except one, which is BLOCKED by the owner's own decision.** The last
 row to close was Rive, and it closed by finishing the two pieces its own text named: the Windows build

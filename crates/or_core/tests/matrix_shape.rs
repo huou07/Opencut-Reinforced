@@ -155,3 +155,36 @@ fn the_tally_line_agrees_with_the_rows() {
         "the tally line does not state {total} rows: {tally}"
     );
 }
+
+#[test]
+fn the_audited_revision_is_a_commit_rather_than_the_word_head() {
+    // A row is a claim about behaviour at a revision. `Revision audited: HEAD.` claims nothing:
+    // HEAD is whatever the reader has checked out, so no reader can tell whether a row was
+    // reviewed against the code it describes. The file also carries a pinned revision in its
+    // closing note, and the two disagreed until this lane existed.
+    let text = matrix();
+    let header = text
+        .lines()
+        .find(|line| line.starts_with("Revision audited:"))
+        .expect("the matrix states the revision it was audited at");
+    assert!(
+        !header.contains("audited: HEAD"),
+        "the audited revision must name a commit, not `HEAD`: {header}"
+    );
+    // A short SHA: at least seven hex characters, in backticks or bare.
+    let pinned = header
+        .split("audited:")
+        .nth(1)
+        .expect("the line names a revision")
+        .trim_start();
+    let hex: String = pinned
+        .chars()
+        .skip_while(|c| !c.is_ascii_hexdigit())
+        .take_while(|c| c.is_ascii_hexdigit())
+        .collect();
+    assert!(
+        hex.len() >= 7,
+        "the audited revision must be a commit sha of at least seven characters; got {hex:?} from \
+         {header}"
+    );
+}
