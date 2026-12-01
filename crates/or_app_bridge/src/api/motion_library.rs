@@ -297,6 +297,7 @@ pub fn motion_asset_import_image(
 /// same place — a library entry whose scene draws a picture — because what a person wants
 /// from either is a picture in a scene, and the difference is whether it moves.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 pub fn motion_asset_import_sequence(
     root: String,
     source_path: String,
@@ -310,10 +311,18 @@ pub fn motion_asset_import_sequence(
     frame_rate_numerator: u32,
     frame_rate_denominator: u32,
     pattern: String,
+    // The still door has taken an explicit category since it shipped; a sequence could only
+    // ever be classified from its name, so a person importing an animation had no way to
+    // say what it was.
+    category: Option<String>,
 ) -> MotionAssetView {
     let library = match open_library(&root) {
         Ok(library) => library,
         Err(error) => return asset_failure(error.code(), error.to_string()),
+    };
+    let category = match parse_category(category.as_deref()) {
+        Ok(category) => category,
+        Err(message) => return asset_failure("MOTION_LIBRARY_INVALID_CATEGORY", message),
     };
     let duration = match or_core::RationalTime::new(i64::from(seconds.max(1)), 1) {
         Ok(duration) => duration,
@@ -328,7 +337,7 @@ pub fn motion_asset_import_sequence(
     let document = match library.import_sequence(or_motion::MotionSequenceImport {
         source: Path::new(&source_path),
         name: &name,
-        category: None,
+        category,
         tags,
         canvas: MotionCanvas {
             width: width.max(1),

@@ -49,6 +49,7 @@ abstract class MotionLibraryGateway {
     required int frameRateNumerator,
     required int frameRateDenominator,
     required String pattern,
+    String? category,
   });
   Future<MotionSceneView> assetScene({
     required String root,
@@ -183,6 +184,10 @@ class RustMotionLibraryGateway implements MotionLibraryGateway {
     required int frameRateNumerator,
     required int frameRateDenominator,
     required String pattern,
+
+    /// An explicit category, or null to classify from the name and tags — the same
+    /// choice the still import offers.
+    String? category,
   }) => motionAssetImportSequence(
     root: root,
     sourcePath: sourcePath,
@@ -196,6 +201,7 @@ class RustMotionLibraryGateway implements MotionLibraryGateway {
     frameRateNumerator: frameRateNumerator,
     frameRateDenominator: frameRateDenominator,
     pattern: pattern,
+    category: category,
   );
 
   @override
@@ -610,6 +616,7 @@ class MotionLibraryController extends ChangeNotifier {
     int frameRateNumerator = 30,
     int frameRateDenominator = 1,
     String pattern = 'frame-%04d.png',
+    String? category,
   }) async {
     if (_root.isEmpty) return null;
     _busy = true;
@@ -628,6 +635,7 @@ class MotionLibraryController extends ChangeNotifier {
         frameRateNumerator: frameRateNumerator,
         frameRateDenominator: frameRateDenominator,
         pattern: pattern,
+        category: category,
       );
       if (_disposed) return null;
       if (!view.ok) {

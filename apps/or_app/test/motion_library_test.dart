@@ -440,7 +440,8 @@ class _FakeMotionGateway implements MotionLibraryGateway {
 
   /// What the panel asked for, so a lane can prove the COUNT and PATTERN it derived
   /// from the frames on disk reached the gateway.
-  ({int count, int first, String pattern})? lastSequenceImport;
+  ({int count, int first, String pattern, String? category})?
+  lastSequenceImport;
 
   @override
   Future<MotionAssetView> importSequence({
@@ -456,9 +457,21 @@ class _FakeMotionGateway implements MotionLibraryGateway {
     required int frameRateNumerator,
     required int frameRateDenominator,
     required String pattern,
+    String? category,
   }) async {
-    lastSequenceImport = (count: count, first: firstIndex, pattern: pattern);
-    return _asset('7a1b2c3d-4e5f-4a6b-8c9d-0e1f2a3b4c5d', name, 'background');
+    lastSequenceImport = (
+      count: count,
+      first: firstIndex,
+      pattern: pattern,
+      category: category,
+    );
+    // The fake answers the category the door was GIVEN, so a lane can tell a controller
+    // that passes one from a controller that drops it.
+    return _asset(
+      '7a1b2c3d-4e5f-4a6b-8c9d-0e1f2a3b4c5d',
+      name,
+      category ?? 'background',
+    );
   }
 
   @override
@@ -906,6 +919,13 @@ void main() {
       reason: 'the width of the digits in the name is the pattern width',
     );
     expect(notices.join(' '), contains('4 frames'));
+    // The panel does not choose a category, so it MUST pass null and let the library
+    // classify — a controller that invented one would override the name rule.
+    expect(
+      gateway.lastSequenceImport!.category,
+      isNull,
+      reason: 'no explicit category means "classify me", the same as the still door',
+    );
   });
 
   testWidgets('an empty composition offers the bundled starters', (

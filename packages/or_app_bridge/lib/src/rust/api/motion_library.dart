@@ -80,6 +80,7 @@ Future<MotionAssetView> motionAssetImportSequence({
   required int frameRateNumerator,
   required int frameRateDenominator,
   required String pattern,
+  String? category,
 }) => RustLib.instance.api.crateApiMotionLibraryMotionAssetImportSequence(
   root: root,
   sourcePath: sourcePath,
@@ -93,6 +94,7 @@ Future<MotionAssetView> motionAssetImportSequence({
   frameRateNumerator: frameRateNumerator,
   frameRateDenominator: frameRateDenominator,
   pattern: pattern,
+  category: category,
 );
 
 /// Instantiates one asset into a scene, with its parameter values applied.

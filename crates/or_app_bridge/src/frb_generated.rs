@@ -9715,6 +9715,7 @@ fn wire__crate__api__motion_library__motion_asset_import_sequence_impl(
             let api_frame_rate_numerator = <u32>::sse_decode(&mut deserializer);
             let api_frame_rate_denominator = <u32>::sse_decode(&mut deserializer);
             let api_pattern = <String>::sse_decode(&mut deserializer);
+            let api_category = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, ()>((move || {
@@ -9732,6 +9733,7 @@ fn wire__crate__api__motion_library__motion_asset_import_sequence_impl(
                             api_frame_rate_numerator,
                             api_frame_rate_denominator,
                             api_pattern,
+                            api_category,
                         ))?;
                     std::result::Result::Ok(output_ok)
                 })())

@@ -1475,6 +1475,7 @@ abstract class RustLibApi extends BaseApi {
     required int frameRateNumerator,
     required int frameRateDenominator,
     required String pattern,
+    String? category,
   });
 
   Future<MotionAssetView> crateApiMotionLibraryMotionAssetLoad({
@@ -10712,6 +10713,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required int frameRateNumerator,
     required int frameRateDenominator,
     required String pattern,
+    String? category,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -10729,6 +10731,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_u_32(frameRateNumerator, serializer);
           sse_encode_u_32(frameRateDenominator, serializer);
           sse_encode_String(pattern, serializer);
+          sse_encode_opt_String(category, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -10754,6 +10757,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           frameRateNumerator,
           frameRateDenominator,
           pattern,
+          category,
         ],
         apiImpl: this,
       ),
@@ -10776,6 +10780,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "frameRateNumerator",
           "frameRateDenominator",
           "pattern",
+          "category",
         ],
       );
 
