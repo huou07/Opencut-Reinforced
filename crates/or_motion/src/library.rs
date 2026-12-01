@@ -96,6 +96,14 @@ pub enum MotionLibraryError {
     ImageTooLarge,
     /// An imported file is not a PNG.
     InvalidImage(String),
+    /// A scene that describes a sequence does not validate as one.
+    ///
+    /// Distinct from [`Self::InvalidImage`] because the two send a person to different
+    /// places: a bad PNG is about a FILE they chose, and this is about the sequence they
+    /// DESCRIBED — a pattern with no `%0Nd`, a zero frame rate, more frames than a sequence
+    /// may hold. Reporting the second as "the image is not a PNG this version imports"
+    /// sends them to inspect a picture that is perfectly fine.
+    InvalidSequence(String),
     /// A scene names an image file that is not in the library.
     MissingImage(String),
 }
@@ -114,6 +122,7 @@ impl MotionLibraryError {
             Self::UnsafePath(_) => "MOTION_LIBRARY_UNSAFE_PATH",
             Self::ImageTooLarge => "MOTION_LIBRARY_IMAGE_TOO_LARGE",
             Self::InvalidImage(_) => "MOTION_LIBRARY_INVALID_IMAGE",
+            Self::InvalidSequence(_) => "MOTION_LIBRARY_INVALID_SEQUENCE",
             Self::MissingImage(_) => "MOTION_LIBRARY_MISSING_IMAGE",
         }
     }
@@ -152,6 +161,12 @@ impl fmt::Display for MotionLibraryError {
                 write!(
                     formatter,
                     "the image is not a PNG this version imports: {message}"
+                )
+            }
+            Self::InvalidSequence(message) => {
+                write!(
+                    formatter,
+                    "the sequence does not describe itself: {message}"
                 )
             }
             Self::MissingImage(path) => {
@@ -599,7 +614,7 @@ impl MotionLibrary {
                         "invalid sequence".to_owned(),
                     )
                 });
-            return Err(MotionLibraryError::InvalidImage(format!(
+            return Err(MotionLibraryError::InvalidSequence(format!(
                 "{}: {}",
                 first.0, first.1
             )));
@@ -1209,6 +1224,66 @@ mod tests {
         assert!(
             second_folder.is_dir(),
             "the asset nobody removed still has its frames"
+        );
+    }
+
+    /// A sequence that does not describe itself is refused by ITS OWN code, not as a
+    /// corrupt image.
+    ///
+    /// The pattern check, the frame-rate check and the frame-count check all run on a scene
+    /// this function CONSTRUCTED, and every one of them used to surface as
+    /// `MOTION_LIBRARY_INVALID_IMAGE` — "the image is not a PNG this version imports". That
+    /// sentence sends a person to inspect a picture that is perfectly fine. The two send a
+    /// reader to different places, so they are two codes.
+    #[test]
+    fn a_sequence_that_does_not_describe_itself_is_refused_by_its_own_code() {
+        let scratch = or_scratch::Scratch::new("motion-sequence-pattern");
+        let root = scratch.path().to_path_buf();
+        let source = root.join("rendered");
+        std::fs::create_dir_all(&source).expect("the source folder is made");
+        let png: &[u8] = &[
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, b'I', b'H', b'D', b'R',
+            0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0x0a, b'I',
+            b'D', b'A', b'T', 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d,
+            0x0a, 0x2d, 0xb4, 0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+        ];
+        std::fs::write(source.join("static.png"), png).expect("the frame is written");
+        let library = MotionLibrary::open(&root).expect("the library opens");
+        let frames = crate::MotionAssetFrames {
+            count: 1,
+            frame_rate_numerator: 30,
+            frame_rate_denominator: 1,
+            // No conversion: the same name for every frame is not a sequence.
+            pattern: "static.png".to_owned(),
+        };
+        let error = library
+            .import_sequence(MotionSequenceImport {
+                source: &source,
+                name: "Still",
+                category: None,
+                tags: vec![],
+                canvas: crate::MotionCanvas {
+                    width: 8,
+                    height: 8,
+                },
+                duration: or_core::RationalTime::new(1, 1).expect("a duration"),
+                frames: &frames,
+                first_index: 0,
+            })
+            .expect_err("a pattern with no conversion is not a sequence");
+        assert_eq!(
+            error.code(),
+            "MOTION_LIBRARY_INVALID_SEQUENCE",
+            "the refusal is about the SEQUENCE, not about a PNG: {error}"
+        );
+        let sentence = error.to_string();
+        assert!(
+            sentence.contains("pattern") || sentence.contains("MOTION_INVALID_SEQUENCE_PATTERN"),
+            "the sentence names the pattern: {sentence}"
+        );
+        assert!(
+            !sentence.contains("not a PNG"),
+            "the sentence does not blame the picture: {sentence}"
         );
     }
 
