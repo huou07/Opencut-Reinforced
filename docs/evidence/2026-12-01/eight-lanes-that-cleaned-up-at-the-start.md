@@ -40,6 +40,37 @@ All eight use `scratch_directory(...)`. The six trailing `let _ = fs::remove_dir
 lines were then deleted rather than kept: with a guard they are redundant, and being placed after
 the assertions they are exactly the ones a panic skips. One cleanup rule, one place.
 
+## And then the fix was wrong in its own way
+
+Twelve `or-scratch-process-*` directories were still in `/tmp` after the commit. They are the
+very lanes I had just converted, so `Scratch` was not removing them — which means the fix did
+not fix the problem, and the gate could not say so.
+
+The shape I wrote was
+
+    let root = scratch_directory("process-run").path().to_path_buf();
+
+`scratch_directory` returns a `Scratch`, and `.path()` borrows it. The temporary guard is
+dropped at the END OF THE STATEMENT, so the folder was created and removed **before the lane
+did anything** — and then `start_in` recreated it, unguarded, and nothing removed that.
+
+`or_scratch` deliberately does not implement `Deref` so that a caller cannot move the path out
+past the guard's life. `.path().to_path_buf()` walks around that on purpose-built legs: it takes
+a COPY of the path, which is exactly the thing the type exists to prevent. The type cannot stop
+it, because a copy is always available.
+
+The correct shape binds the guard:
+
+    let root_guard = scratch_directory("process-run");
+    let root = root_guard.path().to_path_buf();
+
+Measured after: `leftovers after a real run: 0`, where it had been twelve.
+
+**The lesson is the one this session keeps relearning in new clothes:** a fix verified by
+reading it, a green gate, and a passing lane all agreed that the work was done, and the temp
+directory disagreed. Nothing in the test suite can see this class of defect — a folder that
+appears after the guard is gone looks like any other folder.
+
 ## What this does NOT claim
 
 - No lane enforces this, the same limit as the IPC lane: a future edit that hand-builds

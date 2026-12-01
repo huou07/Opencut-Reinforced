@@ -1543,7 +1543,11 @@ mod tests {
         if probe(tool("ffmpeg").expect("ffmpeg is in the catalog")).state != ToolState::Ready {
             return;
         }
-        let root = scratch_directory("process-run").path().to_path_buf();
+        // The GUARD must be bound, not just its path: `scratch_directory(..).path()
+        // .to_path_buf()` takes the path from a temporary that dies at the end of
+        // the statement, so the folder is created and removed before the lane runs.
+        let root_guard = scratch_directory("process-run");
+        let root = root_guard.path().to_path_buf();
         let run = start_in(&root, "ffmpeg", &["-version".to_owned()]).expect("started");
         // Not `assert!(run.running)`: on Windows liveness is a `tasklist` spawn,
         // which can take longer than `ffmpeg -version` runs, so a command that
@@ -1593,7 +1597,11 @@ mod tests {
         // catalogue job whose runtime depends on the host's encoder speed.
         // The real path — a job started from the panel and stopped with the
         // button — is the journey's job.
-        let root = scratch_directory("process-stop").path().to_path_buf();
+        // The GUARD must be bound, not just its path: `scratch_directory(..).path()
+        // .to_path_buf()` takes the path from a temporary that dies at the end of
+        // the statement, so the folder is created and removed before the lane runs.
+        let root_guard = scratch_directory("process-stop");
+        let root = root_guard.path().to_path_buf();
         let directory = root.join("ffmpeg");
         fs::create_dir_all(&directory).expect("scratch folder");
         let log = directory.join("run.log");
@@ -1634,7 +1642,11 @@ mod tests {
 
     #[test]
     fn a_finished_run_reports_its_exit_code_and_last_line() {
-        let root = scratch_directory("process-finished").path().to_path_buf();
+        // The GUARD must be bound, not just its path: `scratch_directory(..).path()
+        // .to_path_buf()` takes the path from a temporary that dies at the end of
+        // the statement, so the folder is created and removed before the lane runs.
+        let root_guard = scratch_directory("process-finished");
+        let root = root_guard.path().to_path_buf();
         let directory = root.join("ffmpeg");
         fs::create_dir_all(&directory).expect("scratch folder");
         let log = directory.join("run.log");
@@ -1669,7 +1681,11 @@ mod tests {
 
     #[test]
     fn a_finished_run_keeps_the_duration_it_ended_with() {
-        let root = scratch_directory("process-frozen").path().to_path_buf();
+        // The GUARD must be bound, not just its path: `scratch_directory(..).path()
+        // .to_path_buf()` takes the path from a temporary that dies at the end of
+        // the statement, so the folder is created and removed before the lane runs.
+        let root_guard = scratch_directory("process-frozen");
+        let root = root_guard.path().to_path_buf();
         let directory = root.join("ffmpeg");
         fs::create_dir_all(&directory).expect("scratch folder");
         let log = directory.join("run.log");
@@ -1700,7 +1716,11 @@ mod tests {
 
     #[test]
     fn a_run_or_stopped_is_not_reported_as_a_failure() {
-        let root = scratch_directory("process-requested").path().to_path_buf();
+        // The GUARD must be bound, not just its path: `scratch_directory(..).path()
+        // .to_path_buf()` takes the path from a temporary that dies at the end of
+        // the statement, so the folder is created and removed before the lane runs.
+        let root_guard = scratch_directory("process-requested");
+        let root = root_guard.path().to_path_buf();
         let directory = root.join("ffmpeg");
         fs::create_dir_all(&directory).expect("scratch folder");
         let log = directory.join("run.log");
@@ -1731,7 +1751,11 @@ mod tests {
 
     #[test]
     fn a_killed_run_says_so_instead_of_claiming_success() {
-        let root = scratch_directory("process-killed").path().to_path_buf();
+        // The GUARD must be bound, not just its path: `scratch_directory(..).path()
+        // .to_path_buf()` takes the path from a temporary that dies at the end of
+        // the statement, so the folder is created and removed before the lane runs.
+        let root_guard = scratch_directory("process-killed");
+        let root = root_guard.path().to_path_buf();
         let directory = root.join("ffmpeg");
         fs::create_dir_all(&directory).expect("scratch folder");
         let log = directory.join("run.log");
