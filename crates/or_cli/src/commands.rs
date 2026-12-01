@@ -5289,6 +5289,20 @@ fn run_motion_asset_instantiate(args: &[OsString], json: bool) -> Result<String,
     let output = required_path(&options, "--output", json)?;
     let scene = or_motion::instantiate_motion_asset(&asset, &overrides, &scene_id, &name)
         .map_err(|error| CliError::motion_asset(error, json))?;
+    // The instantiated scene names its pictures RELATIVE TO ITSELF, and the library's
+    // copies live under the library root. Writing the scene alone produced a document
+    // that could not render anywhere but inside the library: every `motion render` on it
+    // answered `MOTION_IMAGE_MISSING_ASSET` for a picture the person could see in the
+    // library. `prepare_scene_assets` is the door that stages them — including a
+    // sequence's whole folder — so the scene is portable the moment it is written.
+    let directory = output
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let scene = library
+        .prepare_scene_assets(&scene, &directory)
+        .map_err(|error| CliError::motion_library(error, json))?;
     let mut encoded = serde_json::to_vec_pretty(&scene).map_err(|error| {
         CliError::usage(json, format!("the scene could not be encoded: {error}"))
     })?;

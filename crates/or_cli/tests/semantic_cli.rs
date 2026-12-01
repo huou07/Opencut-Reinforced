@@ -2869,6 +2869,75 @@ const LOGO_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" h
 /// The terminal had no way to say "this is a folder of frames": `import` took a single
 /// picture and the window had the sequence door. The two differ only in what the source IS,
 /// so `--frames N` turns the same verb into the sequence import.
+/// An instantiated scene renders WITHOUT anyone copying its pictures first.
+///
+/// `instantiate` names its pictures relative to the scene, and the library's copies live
+/// under the library root — so writing the scene alone produced a document that could not
+/// render anywhere but inside the library, and `motion render` on it answered
+/// `MOTION_IMAGE_MISSING_ASSET` for a picture the person could see.
+#[test]
+fn an_instantiated_scene_carries_the_pictures_it_names() {
+    let directory = TestDirectory::new();
+    let frames = directory.0.join("frames");
+    std::fs::create_dir_all(&frames).unwrap();
+    // A REAL PNG: `motion render` decodes what it is handed, so a file that only begins
+    // with the signature is refused as MOTION_IMAGE_INVALID_PNG. The import door checks the
+    // signature alone, which is why the shallow fixture passed there and failed here.
+    for index in 0..2_u32 {
+        let pixels = vec![40 * index as u8; 8 * 8 * 4];
+        let bytes = or_render::encode_png(8, 8, &pixels).expect("a PNG is encoded");
+        std::fs::write(frames.join(format!("frame-{index:04}.png")), bytes).unwrap();
+    }
+    let library = directory.0.join("lib");
+    let (imported, _) = json_success(motion_asset_args(
+        &["motion", "asset", "import"],
+        &[("--library", &library), ("--source", &frames)],
+        &[
+            "--name",
+            "Shot",
+            "--frames",
+            "2",
+            "--width",
+            "8",
+            "--height",
+            "8",
+            "--seconds",
+            "1",
+            "--json",
+        ],
+    ));
+    let asset_id = imported["motion_asset"]["asset_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let scene = directory.0.join("out").join("shot.ormotion.json");
+    std::fs::create_dir_all(scene.parent().unwrap()).unwrap();
+    json_success(motion_asset_args(
+        &["motion", "asset", "instantiate"],
+        &[("--library", &library), ("--output", &scene)],
+        &["--id", &asset_id, "--json"],
+    ));
+    // The folder the scene points at is beside the scene, not inside the library.
+    let staged = scene.parent().unwrap().join("0");
+    assert!(
+        staged.join("frame-0000.png").is_file(),
+        "the first frame was staged beside the scene"
+    );
+    assert!(
+        staged.join("frame-0001.png").is_file(),
+        "the second frame was staged beside the scene"
+    );
+    // And a render of the written scene reaches the frames, which is the claim that the
+    // scene is PORTABLE rather than merely well-formed.
+    let first = directory.0.join("first.png");
+    let (rendered, _) = json_success(motion_asset_args(
+        &["motion", "render"],
+        &[("--file", &scene), ("--output", &first)],
+        &["--at", "0/1", "--json"],
+    ));
+    assert!(rendered["output"].is_string());
+}
+
 #[test]
 fn motion_asset_import_takes_a_folder_of_frames_as_a_sequence() {
     let directory = TestDirectory::new();
