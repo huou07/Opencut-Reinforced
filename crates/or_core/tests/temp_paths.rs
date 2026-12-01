@@ -1,0 +1,126 @@
+//! Every temp path the shipping code builds is one of a small, named set.
+//!
+//! `docs/reference/testing.md` says a fixture must use `or_scratch::Scratch`, and three
+//! separate leaks in one week were found by LOOKING at `/tmp` rather than by a gate: a lane
+//! that removed its folder only on success, eight lanes that removed it before creating it,
+//! and a publish path that never mentioned its folder again. Each was fixed, and after each
+//! fix the next question was the same one — "how many OTHER places build a temp path?"
+//!
+//! Answering it by hand took four attempts. A plain `grep` found 89 uses and could not tell a
+//! fixture from a product path; a line-range guess counted `tests/` files as shipping code; a
+//! brace-aware pass recognised only `#[cfg(test)]` and missed nine modules gated with
+//! `#[cfg(all(test, unix))]`; and one more pass still missed attributes wrapped over several
+//! lines. This lane is that measurement, made repeatable.
+//!
+//! It does not forbid temp paths — a product genuinely needs some, and the IPC runtime
+//! directory is one. It forbids UNREVIEWED ones: the set below is the whole list, and adding a
+//! path means adding a line here with the reason it is not a fixture and who removes it.
+
+use std::{fs, path::Path};
+
+/// `(file, what the path is for)`. A file appears once however many paths it builds.
+const REVIEWED: &[(&str, &str)] = &[
+    (
+        "crates/or_app_bridge/src/api/motion_library.rs",
+        "TransientDirectory: a Drop guard removes it on every path, including a panic",
+    ),
+    (
+        "crates/or_core/src/audio_cleanup.rs",
+        "a decoded WAV beside ffmpeg's statistics pass, removed on every return including \
+         the timeout and the spawn failure",
+    ),
+    (
+        "crates/or_ipc/src/server.rs",
+        "the runtime directory itself: the endpoint a client attaches to. Removed by \
+         EndpointResources on a clean exit, and swept by the next server start after a signal",
+    ),
+    (
+        "crates/or_scratch/src/lib.rs",
+        "Scratch, the guard the rest of the tree uses",
+    ),
+];
+
+#[test]
+fn every_temp_path_in_shipping_code_is_one_of_the_reviewed_places() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut found: Vec<String> = Vec::new();
+    for entry in walk(&root.join("crates")) {
+        let path = entry.to_string_lossy().to_string();
+        if !path.ends_with(".rs") || path.contains("/tests/") || path.ends_with("/build.rs") {
+            continue;
+        }
+        let source = fs::read_to_string(&entry).expect("a source file is readable");
+        if !source.contains("std::env::temp_dir()") {
+            continue;
+        }
+        for line in shipping_lines(&source) {
+            if line.contains("std::env::temp_dir()") && !line.trim_start().starts_with("//") {
+                let relative = path
+                    .rsplit_once("/crates/")
+                    .map(|(_, rest)| format!("crates/{rest}"))
+                    .unwrap_or(path.clone());
+                found.push(relative);
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    let reviewed: Vec<String> = REVIEWED.iter().map(|(f, _)| (*f).to_owned()).collect();
+    assert_eq!(
+        found, reviewed,
+        "a temp path was added or removed in shipping code; \
+         add it to REVIEWED with the reason it is not a fixture and who removes it, \
+         or use or_scratch::Scratch"
+    );
+}
+
+/// The lines that build into the shipped binary: outside every `#[cfg(test)]` / `#[test]`
+/// item, counting attributes that wrap over several lines.
+fn shipping_lines(source: &str) -> Vec<&str> {
+    let mut lines = Vec::new();
+    let mut stack: Vec<bool> = Vec::new();
+    let mut attribute: Vec<String> = Vec::new();
+    let mut in_attribute = false;
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if in_attribute {
+            attribute.push(trimmed.to_owned());
+            if trimmed.ends_with(")]") {
+                in_attribute = false;
+            }
+        } else if trimmed.starts_with("#[") {
+            attribute = vec![trimmed.to_owned()];
+            if trimmed.matches('(').count() > trimmed.matches(')').count() {
+                in_attribute = true;
+            }
+        }
+        let test_scoped = attribute.iter().any(|part| part.contains("test"));
+        if !stack.iter().any(|flag| *flag) && !test_scoped {
+            lines.push(line);
+        }
+        for _ in 0..line.matches('{').count() {
+            stack.push(test_scoped);
+            attribute.clear();
+        }
+        for _ in 0..line.matches('}').count() {
+            stack.pop();
+        }
+    }
+    lines
+}
+
+fn walk(directory: &Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    let Ok(entries) = fs::read_dir(directory) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            out.extend(walk(&path));
+        } else {
+            out.push(path);
+        }
+    }
+    out
+}
