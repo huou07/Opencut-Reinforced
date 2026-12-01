@@ -164,7 +164,16 @@ fn the_app_table_holds_no_command_code_the_enum_does_not() {
         .filter(|code| {
             (code.starts_with("TIMELINE_") || code.starts_with("MEDIA_")) && !known.contains(code)
         })
-        .filter(|code| code != "MEDIA_SOURCE_MISSING" && code != "MEDIA_DECODE_FAILED")
+        // These three answer PREVIEW codes that happen to share the MEDIA_ prefix, and the
+        // banner table — not this one — is where they belong. The staleness check is about
+        // the COMMAND table, so the preview's names must be excluded by name rather than by
+        // prefix: `MEDIA_SOURCE_BUDGET_EXCEEDED` is a frame the engine refused to decode, not
+        // a command a person ran.
+        .filter(|code| {
+            code != "MEDIA_SOURCE_MISSING"
+                && code != "MEDIA_DECODE_FAILED"
+                && code != "MEDIA_SOURCE_BUDGET_EXCEEDED"
+        })
         .collect();
     assert!(
         stale.is_empty(),
@@ -184,5 +193,70 @@ fn the_serialised_names_are_the_names_serde_writes() {
     assert_eq!(
         serialised_code("TimelineOverwriteSplitRequiresClipId"),
         "TIMELINE_OVERWRITE_SPLIT_REQUIRES_CLIP_ID"
+    );
+}
+
+/// The viewer banner's own table, against the codes the preview can hand it.
+///
+/// `project_error_message.dart` holds TWO tables. The first answers a command refusal; the
+/// second answers a frame the engine could not draw, and until this lane existed nothing
+/// checked it at all. Its fallback is the engine's own message, so a code with no sentence is
+/// not a missing translation — it is a Rust debug line shown in a banner over the picture:
+/// `negative time`, `clock overflow`, `preview request was superseded`.
+///
+/// The EXPORT_* codes are excluded on purpose: they are answered by the export panel
+/// (`export_flow.dart`) and never reach the viewer banner.
+#[test]
+fn every_preview_code_has_a_sentence_in_the_banner_table() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/or_app_bridge/src/preview.rs");
+    let source = fs::read_to_string(&path).expect("the preview's source is readable");
+    let mut codes: Vec<String> = Vec::new();
+    // WHOLE FILE, not line by line. `PreviewError::new(` and its code sit on different lines
+    // wherever rustfmt wraps them, and a per-line reader misses every one of those — which is
+    // how the shutter and nested-sequence codes escaped this lane on the first attempt.
+    for needle in ["PreviewError::new(", "code: ", "=> "] {
+        let mut rest: &str = &source;
+        while let Some(at) = rest.find(needle) {
+            let after = rest[at + needle.len()..].trim_start();
+            if let Some(body) = after.strip_prefix('"')
+                && let Some(end) = body.find('"')
+            {
+                {
+                    let code = &body[..end];
+                    if !code.is_empty()
+                        && code.starts_with(|c: char| c.is_ascii_uppercase())
+                        && code
+                            .chars()
+                            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+                        && !code.starts_with("EXPORT_")
+                    {
+                        codes.push(code.to_owned());
+                    }
+                }
+            }
+            rest = &rest[at + needle.len()..];
+        }
+    }
+    codes.sort();
+    codes.dedup();
+    assert!(
+        codes.len() >= 30,
+        "the preview's codes must still be found; got {codes:?}"
+    );
+    let dart = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/or_app/lib/project/project_error_message.dart");
+    let table = fs::read_to_string(&dart).expect("the app's sentences are readable");
+    let banner = &table[table
+        .find("String? previewErrorMessage")
+        .expect("the banner table is in that file")..];
+    let missing: Vec<&String> = codes
+        .iter()
+        .filter(|code| !banner.contains(&format!("'{code}'")))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "the viewer banner would show the engine's own words for {missing:?}; \
+         add them to previewErrorMessage in apps/or_app/lib/project/project_error_message.dart"
     );
 }

@@ -197,6 +197,35 @@ String? previewErrorMessage(String? code, String? message) {
     'VISUAL_PROCESS_LIMIT' =>
       'The effects on this frame need more memory than the renderer allows.',
     'RENDER_UNAVAILABLE' => 'The picture could not be drawn on this device.',
+    // The picture could not be drawn for a reason the VIEWER can act on. The engine's own
+    // message for most of these is a Rust debug line — `negative time`, `clock overflow` —
+    // which is why the banner's fallback (the engine's prose) is the wrong answer here: a
+    // person dragging the playhead was shown sentences about clocks and generations.
+    'NEGATIVE_PREVIEW_TIME' =>
+      'The playhead is before the start of this sequence. Move it forward.',
+    'INVALID_PREVIEW_TIME' => 'The picture cannot be drawn at that time. Move the playhead and try again.',
+    'SEQUENCE_FRAME_RATE_REQUIRED' => 'This sequence has no frame rate, so a time cannot be turned into a frame. Set one in the sequence settings.',
+    'PREVIEW_GENERATION_OVERFLOW' || 'PREVIEW_CLOCK_OVERFLOW' => 'The preview lost track of its own position. Reopen the project to reset it.',
+    'INVALID_RENDER_SIZE' =>
+      'The preview window is too small to draw into. Resize the panel.',
+    'INVALID_SOURCE_TIME' => 'That part of the clip is not in the file. Trim the clip or relink its source.',
+    'INVALID_TIMELINE_TIME' => 'The edit lands outside the timeline. Move it to a time inside the project.',
+    'PREVIEW_QUERY_FAILED' => 'The project could not be read for this frame. Refresh the project and try again.',
+    'SHUTTER_NESTING_TOO_COSTLY' =>
+      'This frame needs a motion blur inside a motion blur, which is more work than the '
+          'preview allows. Close one of the two shutters, or narrow one.',
+    'SHUTTER_SAMPLES_EMPTY' || 'SHUTTER_SAMPLE_SIZE_MISMATCH' => 'The shutter produced no frame to draw. Close the shutter or move the playhead.',
+    'MEDIA_SOURCE_BUDGET_EXCEEDED' => 'This project asks for more decoded video at once than the preview allows. Close some clips or lower the preview size.',
+    'PREVIEW_SEQUENCE_TOO_DEEP' => 'A sequence inside a sequence nests deeper than this build draws. Open the inner sequence and place it one level up.',
+    'INVALID_TRANSITION_DURATION' => 'That transition is longer than the clips it joins. Shorten it or lengthen a clip.',
+    'STALE_PREVIEW_SNAPSHOT' => 'The picture on screen is out of date. It will refresh on the next change.',
+    'PREVIEW_UNAVAILABLE' =>
+      'The preview is not available on this device. Export to see the picture.',
+    'RENDER_FAILED' => 'The picture could not be drawn. If it keeps happening, close the project and open it again.',
+    'VISUAL_PROCESS_FAILED' => 'An effect on this frame could not be applied. Try removing the effects one at a time.',
+    'TEXT_RENDER_FAILED' => 'The text on this frame could not be drawn. Shorten it or change the font.',
+    'AUDIO_CLOCK_FAILED' || 'AUDIO_PLAYBACK_FAILED' => 'The audio lost the picture and stopped. Press play again to restart it in step.',
+    'AUDIO_SYNC_FAILED' || 'AUDIO_WORKER_FAILED' => 'The audio engine stopped. Press play again; if it keeps stopping, choose another output device.',
     // Ordinary during a drag: the request was replaced by a newer one.
     'PREVIEW_CANCELLED' ||
     'PREVIEW_GENERATION_STALE' ||
