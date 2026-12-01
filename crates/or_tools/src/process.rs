@@ -1543,8 +1543,7 @@ mod tests {
         if probe(tool("ffmpeg").expect("ffmpeg is in the catalog")).state != ToolState::Ready {
             return;
         }
-        let root = std::env::temp_dir().join(format!("or-process-{}-run", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let root = scratch_directory("process-run").path().to_path_buf();
         let run = start_in(&root, "ffmpeg", &["-version".to_owned()]).expect("started");
         // Not `assert!(run.running)`: on Windows liveness is a `tasklist` spawn,
         // which can take longer than `ffmpeg -version` runs, so a command that
@@ -1579,7 +1578,6 @@ mod tests {
             "{}",
             &log[..log.len().min(400)]
         );
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1595,8 +1593,7 @@ mod tests {
         // catalogue job whose runtime depends on the host's encoder speed.
         // The real path — a job started from the panel and stopped with the
         // button — is the journey's job.
-        let root = std::env::temp_dir().join(format!("or-process-{}-stop", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let root = scratch_directory("process-stop").path().to_path_buf();
         let directory = root.join("ffmpeg");
         fs::create_dir_all(&directory).expect("scratch folder");
         let log = directory.join("run.log");
@@ -1633,12 +1630,11 @@ mod tests {
             "{}",
             stopped.detail
         );
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn a_finished_run_reports_its_exit_code_and_last_line() {
-        let root = std::env::temp_dir().join(format!("or-process-{}-finished", std::process::id()));
+        let root = scratch_directory("process-finished").path().to_path_buf();
         let directory = root.join("ffmpeg");
         fs::create_dir_all(&directory).expect("scratch folder");
         let log = directory.join("run.log");
@@ -1669,12 +1665,11 @@ mod tests {
             "{}",
             run.detail
         );
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn a_finished_run_keeps_the_duration_it_ended_with() {
-        let root = std::env::temp_dir().join(format!("or-process-{}-frozen", std::process::id()));
+        let root = scratch_directory("process-frozen").path().to_path_buf();
         let directory = root.join("ffmpeg");
         fs::create_dir_all(&directory).expect("scratch folder");
         let log = directory.join("run.log");
@@ -1701,13 +1696,11 @@ mod tests {
         // kept counting would claim a minute, and a person would believe it.
         assert_eq!(run.elapsed_seconds, 5, "{run:?}");
         assert_eq!(run.detail, "Finished successfully after 5s.");
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn a_run_or_stopped_is_not_reported_as_a_failure() {
-        let root =
-            std::env::temp_dir().join(format!("or-process-{}-requested", std::process::id()));
+        let root = scratch_directory("process-requested").path().to_path_buf();
         let directory = root.join("ffmpeg");
         fs::create_dir_all(&directory).expect("scratch folder");
         let log = directory.join("run.log");
@@ -1734,12 +1727,11 @@ mod tests {
             .expect("a record");
         assert_eq!(run.exit_code, Some(255));
         assert_eq!(run.detail, "Stopped after 4s.");
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn a_killed_run_says_so_instead_of_claiming_success() {
-        let root = std::env::temp_dir().join(format!("or-process-{}-killed", std::process::id()));
+        let root = scratch_directory("process-killed").path().to_path_buf();
         let directory = root.join("ffmpeg");
         fs::create_dir_all(&directory).expect("scratch folder");
         let log = directory.join("run.log");
@@ -1767,6 +1759,5 @@ mod tests {
             "{}",
             run.detail
         );
-        let _ = fs::remove_dir_all(&root);
     }
 }
