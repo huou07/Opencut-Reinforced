@@ -363,6 +363,149 @@ fn action_constant(commands: &str, noun: &str) -> Vec<String> {
         .collect()
 }
 
+/// Every verb a noun DISPATCHES is in that noun's table, and vice versa.
+///
+/// The other lanes ask whether a verb is documented and whether a sentence is templated. Neither
+/// asks the question underneath them: does the table a noun's sentence, help and documentation are
+/// built from actually match the arms that RUN? `history` dispatches from a `matches!` guard rather
+/// than a `match`, so a lane that only read `match` arms would have skipped it silently; and the
+/// answer this lane produced the first time it ran — seventeen tables, all agreeing — is worth
+/// having on record as a measurement rather than as an assumption.
+///
+/// The arm reader is alternation-aware and depth-aware: `"a" | "b" =>` spans lines, and a nested
+/// `match` inside an arm contributes verbs that are not actions (`or effects transitions in` was
+/// nearly published as a verb that way). Only depth 1 inside the noun's own `match action` counts.
+#[test]
+fn every_noun_table_matches_the_arms_that_dispatch_it() {
+    let commands = read_source("../src/commands.rs");
+    let mut checked = 0;
+    for (function, noun) in [
+        ("run_project", "project"),
+        ("run_media", "media"),
+        ("run_motion", "motion"),
+        ("run_lut", "lut"),
+        ("run_composition", "composition"),
+        ("run_assets", "assets"),
+        ("run_effects", "effects"),
+        ("run_captions", "captions"),
+        ("run_timeline", "timeline"),
+        ("run_export", "export"),
+        ("run_recovery", "recovery"),
+        ("run_workspace", "workspace"),
+        ("run_session", "session"),
+        ("run_assets_user", "assets_user"),
+        ("run_effects_presets", "effects_presets"),
+        ("run_transition_presets", "effects_transitions"),
+        ("run_motion_asset", "motion_asset"),
+    ] {
+        let arms = dispatched_verbs(&commands, function);
+        let table = action_constant(&commands, noun);
+        assert!(
+            !arms.is_empty(),
+            "{function} dispatches nothing this lane can read; if its shape changed, teach the \
+             reader rather than deleting the check"
+        );
+        assert!(
+            !table.is_empty(),
+            "{noun}'s table was not found; the table a noun's sentences are built from must exist"
+        );
+        let arm_only: Vec<&String> = arms.iter().filter(|v| !table.contains(v)).collect();
+        let table_only: Vec<&String> = table.iter().filter(|v| !arms.contains(v)).collect();
+        assert!(
+            arm_only.is_empty() && table_only.is_empty(),
+            "{function} and {noun}'s table disagree: dispatched but not in the table {arm_only:?}, \
+             in the table but not dispatched {table_only:?}"
+        );
+        checked += 1;
+    }
+    assert!(
+        checked >= 17,
+        "the noun list shrank to {checked}; a noun removed from this table stops being checked"
+    );
+}
+
+/// The verbs a noun's own `match action` arms on, at depth 1 only.
+fn dispatched_verbs(commands: &str, function: &str) -> Vec<String> {
+    let start = commands
+        .find(&format!("fn {function}("))
+        .unwrap_or_else(|| panic!("{function} is in commands.rs"));
+    // Bound the slice to THIS function. An unbounded slice finds the next function's `matches!`
+    // guard and reports one noun's verbs as another's — which is exactly what it did on the first
+    // run, claiming `run_project` dispatched `undo` and `redo`.
+    let body = &commands[start..];
+    let mut depth = 0_i32;
+    let mut end = body.len();
+    for (index, line) in body.lines().enumerate() {
+        let _ = index;
+        depth += line.matches('{').count() as i32 - line.matches('}').count() as i32;
+        if depth <= 0 && index > 0 {
+            end = body
+                .lines()
+                .take(index + 1)
+                .map(|line| line.len() + 1)
+                .sum::<usize>()
+                .min(body.len());
+            break;
+        }
+    }
+    let body = &body[..end];
+    // `history` and friends guard with `matches!` instead of a `match`; read those too.
+    if let Some(at) = body.find("matches!(action, ") {
+        let rest = &body[at + "matches!(action, ".len()..];
+        let end = rest.find(')').expect("the guard is closed");
+        return rest[..end]
+            .split('"')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_owned)
+            .collect();
+    }
+    let at = match body.find("match action {") {
+        Some(at) => at,
+        None => return Vec::new(),
+    };
+    let rest = &body[at..];
+    let mut verbs = Vec::new();
+    let mut depth = 0_i32;
+    for line in rest.lines() {
+        if depth == 1 {
+            for verb in quoted_actions(line) {
+                verbs.push(verb);
+            }
+        }
+        depth += line.matches('{').count() as i32 - line.matches('}').count() as i32;
+        if depth <= 0 && !verbs.is_empty() {
+            break;
+        }
+    }
+    verbs
+}
+
+/// The quoted action words on an arm's left-hand side.
+fn quoted_actions(line: &str) -> Vec<String> {
+    let trimmed = line.trim();
+    if trimmed.starts_with("//") || !trimmed.contains("=>") && !trimmed.trim_end().ends_with('|') {
+        return Vec::new();
+    }
+    trimmed
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .filter(|word| {
+            // An OPTION is not an action. `match action` has arms whose left side tests the
+            // arguments rather than the action word — `write|watch`'s variant does exactly that
+            // with `--on`/`--off` — and reading those as verbs would report a noun dispatching
+            // flags.
+            !word.is_empty()
+                && !word.starts_with("--")
+                && word
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
 /// No noun spells its verb list twice.
 ///
 /// A noun's verbs live in one `*_ACTIONS` constant, and the constant is used for three things:
