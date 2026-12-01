@@ -363,6 +363,52 @@ fn action_constant(commands: &str, noun: &str) -> Vec<String> {
         .collect()
 }
 
+/// No noun spells its verb list twice.
+///
+/// A noun's verbs live in one `*_ACTIONS` constant, and the constant is used for three things:
+/// the dispatch match, the no-action sentence, and the unknown-action sentence. The last two
+/// used to be written out by hand, which is how `expected one of: tracks, link, …` and
+/// `expected create, audit, … or save` could disagree with the table in the same file — and how
+/// `or timeline` once named no verbs at all.
+///
+/// Reading the source is the only way to ask this: the sentences are string literals, and a
+/// literal that HAPPENS to be right today is exactly the thing that drifts. So a sentence that
+/// spells a verb list without going through `join_actions` is the failure, whether or not its
+/// words are currently correct.
+#[test]
+fn no_noun_sentence_spells_a_verb_list_of_its_own() {
+    let commands = read_source("../src/commands.rs");
+    // `expected <something>` inside a quoted string, where <something> is prose rather than a
+    // `{}` placeholder, is a hand-written list. `expected {}` is the templated form.
+    let mut offenders: Vec<String> = Vec::new();
+    for line in commands.lines() {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed.strip_prefix('"') else {
+            continue;
+        };
+        let Some(body) = rest.split('"').next() else {
+            continue;
+        };
+        // The noun is the first word of the sentence; a refusal names the surface it is about.
+        if !body.starts_with("unknown ") || !body.contains(" action; expected ") {
+            continue;
+        }
+        let after = body
+            .split(" action; expected ")
+            .nth(1)
+            .unwrap_or_default()
+            .trim();
+        // A templated sentence ends at the placeholder; a hand-written one names words.
+        if after != "{}" && !after.is_empty() {
+            offenders.push(body.to_owned());
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "these refusals spell a verb list instead of using join_actions(&*_ACTIONS): {offenders:?}"
+    );
+}
+
 /// Every lane in this file still carries its `#[test]`.
 ///
 /// A text edit that inserts a function by anchoring on `}\n\nfn <name>(` consumes the attribute

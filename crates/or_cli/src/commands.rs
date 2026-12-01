@@ -483,7 +483,10 @@ fn run_project(args: &[OsString], json: bool) -> Result<String, CliError> {
         }
         _ => Err(CliError::usage(
             json,
-            "unknown project action; expected create, audit, receipt, summary, rename, or save",
+            format!(
+                "unknown project action; expected {}",
+                join_actions(&PROJECT_ACTIONS)
+            ),
         )),
     }
 }
@@ -517,7 +520,10 @@ fn run_media(args: &[OsString], json: bool) -> Result<String, CliError> {
         "clean-audio" => run_media_clean_audio(&args[1..], json),
         _ => Err(CliError::usage(
             json,
-            "unknown media action; expected probe, list, get, add, relink, missing, remove, or clean-audio",
+            format!(
+                "unknown media action; expected {}",
+                join_actions(&MEDIA_ACTIONS)
+            ),
         )),
     }
 }
@@ -2498,7 +2504,7 @@ fn run_lut(args: &[OsString], json: bool) -> Result<String, CliError> {
         }
         _ => Err(CliError::usage(
             json,
-            "unknown lut action; expected list, import or remove",
+            format!("unknown lut action; expected {}", join_actions(LUT_ACTIONS)),
         )),
     }
 }
@@ -3640,7 +3646,10 @@ fn run_assets(args: &[OsString], json: bool) -> Result<String, CliError> {
         "user" => run_assets_user(&args[1..], json),
         _ => Err(CliError::usage(
             json,
-            "unknown assets action; expected list, get, credits, render, verify or user",
+            format!(
+                "unknown assets action; expected {}",
+                join_actions(&ASSETS_ACTIONS)
+            ),
         )),
     }
 }
@@ -3935,7 +3944,10 @@ fn run_assets_user(args: &[OsString], json: bool) -> Result<String, CliError> {
         "credits" => run_assets_user_credits(&args[1..], json),
         _ => Err(CliError::usage(
             json,
-            "unknown assets user action; expected list, add, remove, verify or credits",
+            format!(
+                "unknown assets user action; expected {}",
+                join_actions(ASSETS_USER_ACTIONS)
+            ),
         )),
     }
 }
@@ -4449,7 +4461,10 @@ fn run_effects_presets(args: &[OsString], json: bool) -> Result<String, CliError
         }
         _ => Err(CliError::usage(
             json,
-            "unknown effects presets action; expected list, save or delete",
+            format!(
+                "unknown effects presets action; expected {}",
+                join_actions(EFFECTS_PRESETS_ACTIONS)
+            ),
         )),
     }
 }
@@ -4694,7 +4709,10 @@ fn run_transition_presets(args: &[OsString], json: bool) -> Result<String, CliEr
         }
         _ => Err(CliError::usage(
             json,
-            "unknown effects transitions action; expected list, get, save or delete",
+            format!(
+                "unknown effects transitions action; expected {}",
+                join_actions(EFFECTS_TRANSITIONS_ACTIONS)
+            ),
         )),
     }
 }
@@ -5077,7 +5095,10 @@ fn run_motion_asset(args: &[OsString], json: bool) -> Result<String, CliError> {
         "insert" => run_motion_asset_insert(&args[1..], json),
         _ => Err(CliError::usage(
             json,
-            "unknown motion asset action; expected list, validate, save, instantiate, insert, remove or import",
+            format!(
+                "unknown motion asset action; expected {}",
+                join_actions(MOTION_ASSET_ACTIONS)
+            ),
         )),
     }
 }
@@ -6097,7 +6118,10 @@ fn run_captions(args: &[OsString], json: bool) -> Result<String, CliError> {
         "export" => run_captions_export(&args[1..], json),
         _ => Err(CliError::usage(
             json,
-            "unknown captions action; expected transcribe or export",
+            format!(
+                "unknown captions action; expected {}",
+                join_actions(&CAPTIONS_ACTIONS)
+            ),
         )),
     }
 }
@@ -6322,6 +6346,19 @@ const LUT_ACTIONS: &[&str] = &["list", "import", "remove"];
 const HISTORY_ACTIONS: &[&str] = &["undo", "redo"];
 const RECOVERY_ACTIONS: &[&str] = &["status", "apply", "discard"];
 const SESSION_ACTIONS: &[&str] = &["serve", "describe", "shutdown"];
+
+const ASSETS_USER_ACTIONS: &[&str] = &["list", "add", "remove", "verify", "credits"];
+const EFFECTS_TRANSITIONS_ACTIONS: &[&str] = &["list", "get", "save", "delete"];
+const EFFECTS_PRESETS_ACTIONS: &[&str] = &["list", "save", "delete"];
+const MOTION_ASSET_ACTIONS: &[&str] = &[
+    "list",
+    "validate",
+    "save",
+    "instantiate",
+    "remove",
+    "import",
+    "insert",
+];
 
 const TIMELINE_ACTIONS: &[&str] = &[
     "tracks",
@@ -9791,8 +9828,8 @@ fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliError> {
         _ => Err(CliError::usage(
             json,
             format!(
-                "unknown timeline action; expected one of: {}",
-                TIMELINE_ACTIONS.join(", ")
+                "unknown timeline action; expected {}",
+                join_actions(TIMELINE_ACTIONS)
             ),
         )),
     }
@@ -11199,7 +11236,10 @@ fn run_export(args: &[OsString], json: bool) -> Result<String, CliError> {
         "formats" => run_export_formats(&args[1..], json),
         _ => Err(CliError::usage(
             json,
-            "unknown export action; expected start, status, cancel, or formats",
+            format!(
+                "unknown export action; expected {}",
+                join_actions(&EXPORT_ACTIONS)
+            ),
         )),
     }
 }
@@ -12502,7 +12542,10 @@ fn run_history(args: &[OsString], json: bool) -> Result<String, CliError> {
     if !matches!(action, "undo" | "redo") {
         return Err(CliError::usage(
             json,
-            "unknown history action; expected undo or redo",
+            format!(
+                "unknown history action; expected {}",
+                join_actions(HISTORY_ACTIONS)
+            ),
         ));
     }
     let options = Options::parse(&args[1..], &["--attach"], &[], json)?;
@@ -12551,7 +12594,10 @@ fn run_recovery(args: &[OsString], json: bool) -> Result<String, CliError> {
     if !matches!(action, "status" | "apply" | "discard") {
         return Err(CliError::usage(
             json,
-            "unknown recovery action; expected status, apply, or discard",
+            format!(
+                "unknown recovery action; expected {}",
+                join_actions(RECOVERY_ACTIONS)
+            ),
         ));
     }
     let options = Options::parse(&args[1..], &["--file"], &[], json)?;
@@ -12669,7 +12715,10 @@ fn run_workspace(args: &[OsString], json: bool) -> Result<String, CliError> {
         "fork" => run_workspace_fork(&args[1..], json),
         _ => Err(CliError::usage(
             json,
-            "unknown workspace action; expected inspect, scan, group, add, fork or session",
+            format!(
+                "unknown workspace action; expected {}",
+                join_actions(&WORKSPACE_ACTIONS)
+            ),
         )),
     }
 }
@@ -13330,7 +13379,10 @@ fn run_session(args: &[OsString], json: bool) -> Result<CommandOutput, CliError>
         }
         _ => Err(CliError::usage(
             json,
-            "unknown session action; expected serve, describe, or shutdown",
+            format!(
+                "unknown session action; expected {}",
+                join_actions(SESSION_ACTIONS)
+            ),
         )),
     }
 }
