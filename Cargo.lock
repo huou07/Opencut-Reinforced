@@ -1972,6 +1972,7 @@ name = "or_ipc"
 version = "0.1.31"
 dependencies = [
  "or_core",
+ "or_scratch",
  "serde",
  "serde_json",
  "uuid",

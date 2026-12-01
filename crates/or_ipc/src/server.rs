@@ -914,8 +914,12 @@ mod tests {
         // STARTING a server collects it — not calling the sweep by hand. A lane that calls
         // the helper proves the helper works; only a real start proves the SERVER sweeps,
         // and the difference is exactly the defect this lane exists for.
-        let path = std::env::temp_dir().join(format!("or-ipc-sweep-{}.orproj", Uuid::new_v4()));
-        let _ = &path;
+        // A GUARD, so a FAILING run cleans up too. An explicit remove placed after the
+        // assertion leaks exactly when the lane is doing its job, because the panic skips
+        // it — the first version of this lane left `or-ipc-sweep-<uuid>.orproj` behind,
+        // which is the same defect the lane exists to catch, one level down.
+        let project_home = or_scratch::Scratch::new("ipc-sweep");
+        let path = project_home.join("project.orproj");
         save_project_file_atomic(&path, &ProjectDocument::new("A"))
             .expect("the project is written");
         let session = ProjectFileSession::open(&path).expect("the session opens");
@@ -927,7 +931,6 @@ mod tests {
             "a directory whose server is gone is removed when a server starts"
         );
         drop(server);
-        let _ = fs::remove_file(&path);
 
         // A LIVE directory is left alone. This one holds a real listening socket.
         #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -939,7 +942,8 @@ mod tests {
             let _listener =
                 UnixListener::bind(live.join("s")).expect("a listening socket is bound");
 
-            let path = std::env::temp_dir().join(format!("or-ipc-live-{}.orproj", Uuid::new_v4()));
+            let project_home = or_scratch::Scratch::new("ipc-live");
+            let path = project_home.join("project.orproj");
             save_project_file_atomic(&path, &ProjectDocument::new("A"))
                 .expect("the project is written");
             let session = ProjectFileSession::open(&path).expect("the session opens");
@@ -951,7 +955,6 @@ mod tests {
                 "a directory whose socket still accepts is left alone"
             );
             drop(server);
-            let _ = fs::remove_file(&path);
             let _ = fs::remove_dir_all(&live);
         }
     }
