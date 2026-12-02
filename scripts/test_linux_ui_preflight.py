@@ -323,6 +323,16 @@ class InterruptSafetyTests(unittest.TestCase):
             preflight, "REQUIRED_TOOLS", required_tools
         ), patch.object(
             preflight, "flutter_root_from", return_value=flutter_root or app
+        ), patch.object(
+            # The FFmpeg install the bridge links against is a host property like
+            # the tools and the SDK above, and it is the one this list used to miss:
+            # the hygiene runner has no `~/.cargo/config.toml` naming a prefix and no
+            # `/home/<runner>/or-build`, so `media_runtime_prefix` answered None, the
+            # plan blocked, and `test_plan_reports_ready_on_a_clean_tree` failed with
+            # `3 != 0` on CI while passing on a workstation that has both. The lane
+            # that says "a clean tree is ready" must not depend on the machine
+            # agreeing about a media runtime.
+            preflight, "media_runtime_prefix", return_value=Path("/opt/ffmpeg-fixture")
         ), contextlib.redirect_stdout(out):
             code = preflight.main(["--plan"])
         return code, out.getvalue(), app
