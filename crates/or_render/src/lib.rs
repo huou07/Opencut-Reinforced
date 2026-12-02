@@ -1411,6 +1411,16 @@ struct Effects {
     rows: array<vec4<f32>, 48>,
 }
 
+/// The BT.709 luma of a colour, as a NAMED dot product.
+///
+/// `a * 0.2126 + b * 0.7152 + c * 0.0722` written inline is an expression a driver may
+/// reassociate or contract; `dot` against a literal vector is what the language defines,
+/// and the host multiplies and adds in the same order. Both sides of the identity lanes
+/// then perform the same operations rather than two that happen to agree.
+fn bt709_luma_here(rgb: vec3<f32>) -> f32 {
+    return dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+}
+
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var<uniform> fx: Effects;
 
@@ -1449,11 +1459,20 @@ fn graded(rgb_in: vec3<f32>) -> vec3<f32> {
                 round_half_away(clamp255(fma(c.b - 128.0, row.x, 128.0))));
         } else if (kind == 2u) {
             // saturation: row.x is the gain.
-            let luma = c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
+            //
+            // `luma + (value - luma) * gain` is a two-rounding expression on the host and
+            // a driver may CONTRACT the multiply-and-add into one, exactly the defect
+            // `kind == 1` (contrast) carried until it was found: `Saturation { 900 }`
+            // differed in 3 bytes by 1 code value on a Mesa/LLVM driver and matched on the
+            // Intel driver the effects were written against. Both sides now NAME `fma`, so
+            // IEEE-754 correct rounding makes them equal by construction instead of by
+            // luck. `bt709_luma` is the same named form for the dot product, because
+            // `a*b + c*d + e*f` has the same freedom.
+            let luma = bt709_luma_here(c);
             c = vec3<f32>(
-                round_half_away(clamp255(luma + (c.r - luma) * row.x)),
-                round_half_away(clamp255(luma + (c.g - luma) * row.x)),
-                round_half_away(clamp255(luma + (c.b - luma) * row.x)));
+                round_half_away(clamp255(fma(c.r - luma, row.x, luma))),
+                round_half_away(clamp255(fma(c.g - luma, row.x, luma))),
+                round_half_away(clamp255(fma(c.b - luma, row.x, luma))));
         } else if (kind == 3u) {
             // exposure: row.x is `2^stops` derived in Rust, never `pow` here.
             c = vec3<f32>(
@@ -1481,11 +1500,11 @@ fn graded(rgb_in: vec3<f32>) -> vec3<f32> {
                 current = (maximum - minimum) / maximum;
             }
             let factor = 1.0 + row.x * (1.0 - current);
-            let luma = c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
+            let luma = bt709_luma_here(c);
             c = vec3<f32>(
-                round_half_away(clamp255(luma + (c.r - luma) * factor)),
-                round_half_away(clamp255(luma + (c.g - luma) * factor)),
-                round_half_away(clamp255(luma + (c.b - luma) * factor)));
+                round_half_away(clamp255(fma(c.r - luma, factor, luma))),
+                round_half_away(clamp255(fma(c.g - luma, factor, luma))),
+                round_half_away(clamp255(fma(c.b - luma, factor, luma))));
         } else if (kind == 7u) {
             // posterize: row.x is the step.
             c = vec3<f32>(
@@ -8133,6 +8152,14 @@ fn grade_uniform(effects: &[EffectReference], bypassed: u32) -> Option<Vec<u8>> 
     }
     Some(bytes)
 }
+/// The BT.709 luma of a colour, in the order the shader performs it.
+///
+/// Plain multiplies and adds like the shader's `dot`, and the compiler is free to contract
+/// them the same way — which is why the CALLERS name `mul_add` for the surrounding
+/// expression rather than relying on both sides agreeing about a two-rounding sum.
+fn bt709_luma(red: f32, green: f32, blue: f32) -> f32 {
+    red * 0.2126 + green * 0.7152 + blue * 0.0722
+}
 
 /// One pointwise effect over a slice of pixels.
 ///
@@ -8176,9 +8203,17 @@ fn pointwise_pass(pixels: &mut [[u8; 4]], effect: &EffectReference) {
                 let red = f32::from(pixel[0]);
                 let green = f32::from(pixel[1]);
                 let blue = f32::from(pixel[2]);
-                let luma = red * 0.2126 + green * 0.7152 + blue * 0.0722;
+                let luma = bt709_luma(red, green, blue);
+                // `mul_add`, not `luma + (value - luma) * factor`: the shader names `fma`
+                // for the same expression, because a driver may contract two roundings
+                // into one and the two results differ exactly where the value lands on
+                // .5. Measured on a Mesa/LLVM driver at `Saturation { 900 }`: 3 bytes,
+                // one code value, against an Intel driver that matched.
                 for (channel, value) in pixel[..3].iter_mut().zip([red, green, blue]) {
-                    *channel = (luma + (value - luma) * factor).round().clamp(0.0, 255.0) as u8;
+                    *channel = (value - luma)
+                        .mul_add(factor, luma)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
                 }
             }
         }
@@ -8223,9 +8258,12 @@ fn pointwise_pass(pixels: &mut [[u8; 4]], effect: &EffectReference) {
                     (maximum - minimum) / maximum
                 };
                 let factor = 1.0 + amount * (1.0 - current);
-                let luma = red * 0.2126 + green * 0.7152 + blue * 0.0722;
+                let luma = bt709_luma(red, green, blue);
                 for (channel, value) in pixel[..3].iter_mut().zip([red, green, blue]) {
-                    *channel = (luma + (value - luma) * factor).round().clamp(0.0, 255.0) as u8;
+                    *channel = (value - luma)
+                        .mul_add(factor, luma)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
                 }
             }
         }

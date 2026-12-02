@@ -14,6 +14,7 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 | a runner with no graphics driver | CI reports 18 render lanes unable to find a wgpu adapter | `docs/evidence/2026-12-03/a-runner-with-no-graphics-driver.md` |
 | a warning that explained half its cases | `export formats` says why on `path` and not on `override` | `docs/evidence/2026-12-03/a-warning-that-explained-half-its-cases.md` |
 | a build that could not write a WAV | the CI link build enables the wav demuxer and not the muxer | `docs/evidence/2026-12-03/a-build-that-could-not-write-a-wav.md` |
+| a saturation that only some drivers drew | GPU/CPU identity, 3 bytes by 1 on a Mesa driver | `docs/evidence/2026-12-03/a-saturation-that-only-some-drivers-drew.md` |
 
 ## 2026-12-02
 
