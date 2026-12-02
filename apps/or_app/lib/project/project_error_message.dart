@@ -109,6 +109,9 @@ String projectErrorMessage(
     'A marker needs a label of 1 to 256 bytes.',
   'TIMELINE_SPLIT_POINT_OUTSIDE_CLIP' =>
     'A split has to land inside the clip, after its start and before its end.',
+  'TIMELINE_SOURCE_RANGE_OUTSIDE_MEDIA' =>
+    'The clip asks for more of its file than the file holds. Shorten it, or '
+        'start it later in the recording.',
 
   // History and concurrency. These are the codes the shell already handles in its own
   // branches, and the table answers them too because a code path that reaches the banner

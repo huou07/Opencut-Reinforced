@@ -3054,6 +3054,13 @@ pub enum OperationErrorCode {
     TimelineSplitPointOutsideClip,
     /// A marker needs words, within `MAX_TIMELINE_MARKER_LABEL_BYTES`.
     TimelineMarkerLabelInvalid,
+    /// A clip asks for more of its source than the source has.
+    ///
+    /// Its own code because the shared "operation arguments are invalid" named no field at all,
+    /// and the field it was really about is not one a person types: a 1 s clip of a 0.5 s
+    /// recording is refused, correctly, with a sentence that described none of the four numbers
+    /// involved. Found by building a 2000-clip project against a half-second fixture.
+    TimelineSourceRangeOutsideMedia,
     /// No voice clip on the selected track overlaps the music clip.
     TimelineNothingToDuck,
     /// A compound clip names a sequence the document does not hold.
@@ -3214,6 +3221,9 @@ impl fmt::Display for OperationError {
             }
             OperationErrorCode::TimelineSplitPointOutsideClip => {
                 "a split has to land inside the clip, after its start and before its end"
+            }
+            OperationErrorCode::TimelineSourceRangeOutsideMedia => {
+                "a clip cannot use more of its source than the source has"
             }
         };
 

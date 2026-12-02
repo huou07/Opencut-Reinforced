@@ -4708,7 +4708,13 @@ pub(super) fn validate_clip_state(
                 .or(media.metadata().duration())
                 .is_some_and(|duration| source_end > duration)
             {
-                return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+                // The ONE case here where the caller is asking for media that does not exist:
+                // `source_end` is past the end of what was recorded, so the clip would hold a
+                // freeze nobody asked for. Every other refusal in this block is a malformed
+                // argument.
+                return Err(OperationError::new(
+                    OperationErrorCode::TimelineSourceRangeOutsideMedia,
+                ));
             }
         }
         (ClipContent::Text { text, formatting }, TrackKind::Text)

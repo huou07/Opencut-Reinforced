@@ -554,6 +554,10 @@ fn timeline_clip_validation_uses_compatible_stream_and_known_duration_bounds() {
         assert_eq!(error.code, OperationErrorCode::TimelineMediaIncompatible);
     }
 
+    // A clip longer than its source is the ONE refusal in this block that is about media that
+    // does not exist rather than a malformed argument. It answered the shared
+    // `InvalidArguments`, which named no field of the four numbers involved; driving a
+    // 2000-clip build against a half-second fixture is what surfaced it.
     let stream_overrun = insert_clip(
         &mut session,
         CLIP_A,
@@ -564,8 +568,13 @@ fn timeline_clip_validation_uses_compatible_stream_and_known_duration_bounds() {
         (6, 1),
     )
     .unwrap_err();
-    assert_eq!(stream_overrun.code, OperationErrorCode::InvalidArguments);
+    assert_eq!(
+        stream_overrun.code,
+        OperationErrorCode::TimelineSourceRangeOutsideMedia
+    );
 
+    // The CONTAINER's duration is the fallback when the matching stream states none, so a clip
+    // that runs past the container is the same refusal by the other input.
     let container_overrun = insert_clip(
         &mut session,
         CLIP_A,
@@ -576,7 +585,10 @@ fn timeline_clip_validation_uses_compatible_stream_and_known_duration_bounds() {
         (2, 1),
     )
     .unwrap_err();
-    assert_eq!(container_overrun.code, OperationErrorCode::InvalidArguments);
+    assert_eq!(
+        container_overrun.code,
+        OperationErrorCode::TimelineSourceRangeOutsideMedia
+    );
 
     insert_clip(
         &mut session,
@@ -902,7 +914,13 @@ fn timeline_clip_trim_allows_exact_earlier_extension_and_enforces_source_bounds(
         }),
     )
     .unwrap_err();
-    assert_eq!(overrun.code, OperationErrorCode::InvalidArguments);
+    // Trimming the END later asks the source for more than it has, which is the one refusal in
+    // that block about media that does not exist rather than a malformed argument — the same
+    // answer `timeline.clip.insert` gives for an overrun, reached through a different verb.
+    assert_eq!(
+        overrun.code,
+        OperationErrorCode::TimelineSourceRangeOutsideMedia
+    );
     assert_eq!(session.project(), &before);
     assert_eq!(session.history, before_history);
 }

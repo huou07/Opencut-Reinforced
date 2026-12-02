@@ -4551,6 +4551,9 @@ fn operation_error_code(code: OperationErrorCode) -> &'static str {
         OperationErrorCode::TimelineClipStartInvalid => "TIMELINE_CLIP_START_INVALID",
         OperationErrorCode::TimelineClipDurationInvalid => "TIMELINE_CLIP_DURATION_INVALID",
         OperationErrorCode::TimelineSplitPointOutsideClip => "TIMELINE_SPLIT_POINT_OUTSIDE_CLIP",
+        OperationErrorCode::TimelineSourceRangeOutsideMedia => {
+            "TIMELINE_SOURCE_RANGE_OUTSIDE_MEDIA"
+        }
         OperationErrorCode::TimelineMarkerLabelInvalid => "TIMELINE_MARKER_LABEL_INVALID",
         OperationErrorCode::TimelineSequenceNotFound => "TIMELINE_SEQUENCE_NOT_FOUND",
         OperationErrorCode::TimelineSequenceTooDeep => "TIMELINE_SEQUENCE_TOO_DEEP",

@@ -55,6 +55,8 @@ void main() {
       'TIMELINE_CLIP_DURATION_INVALID': 'needs a length',
       'TIMELINE_MARKER_LABEL_INVALID': '1 to 256 bytes',
       'TIMELINE_SPLIT_POINT_OUTSIDE_CLIP': 'inside the clip',
+      'TIMELINE_SOURCE_RANGE_OUTSIDE_MEDIA':
+          'more of its file than the file holds',
       'TIMELINE_MARKER_ID_ALREADY_EXISTS': 'already in this project',
       'TIMELINE_BUS_NOT_FOUND': 'no longer in this project',
       'TIMELINE_BUS_IN_USE': 'still has tracks feeding it',
