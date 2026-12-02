@@ -1418,7 +1418,12 @@ struct Effects {
 /// and the host multiplies and adds in the same order. Both sides of the identity lanes
 /// then perform the same operations rather than two that happen to agree.
 fn bt709_luma_here(rgb: vec3<f32>) -> f32 {
-    return dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    // A nested `fma` chain, NOT `dot`: the language does not fix the order `dot` sums in,
+    // and a driver may fuse its multiply-adds differently from the host's. `Saturation {
+    // 900 }` still differed in ONE byte after the outer expression was named, and this is
+    // the remaining freedom. The host calls `mul_add` in the same nesting, so both compute
+    // one exact product-sum and round once.
+    return fma(rgb.r, 0.2126, fma(rgb.g, 0.7152, rgb.b * 0.0722));
 }
 
 @group(0) @binding(0) var source: texture_2d<f32>;
@@ -1516,9 +1521,9 @@ fn graded(rgb_in: vec3<f32>) -> vec3<f32> {
             let g1 = fx.rows[base + 1u];
             let b1 = fx.rows[base + 2u];
             let mixed = vec3<f32>(
-                c.r * row.x + c.g * row.y + c.b * row.z,
-                c.r * g1.x + c.g * g1.y + c.b * g1.z,
-                c.r * b1.x + c.g * b1.y + c.b * b1.z);
+                fma(c.r, row.x, fma(c.g, row.y, c.b * row.z)),
+                fma(c.r, g1.x, fma(c.g, g1.y, c.b * g1.z)),
+                fma(c.r, b1.x, fma(c.g, b1.y, c.b * b1.z)));
             c = vec3<f32>(
                 round_half_away(clamp255(mixed.r)),
                 round_half_away(clamp255(mixed.g)),
@@ -8158,7 +8163,7 @@ fn grade_uniform(effects: &[EffectReference], bypassed: u32) -> Option<Vec<u8>> 
 /// them the same way — which is why the CALLERS name `mul_add` for the surrounding
 /// expression rather than relying on both sides agreeing about a two-rounding sum.
 fn bt709_luma(red: f32, green: f32, blue: f32) -> f32 {
-    red * 0.2126 + green * 0.7152 + blue * 0.0722
+    red.mul_add(0.2126, green.mul_add(0.7152, blue * 0.0722))
 }
 
 /// One pointwise effect over a slice of pixels.
@@ -8288,7 +8293,9 @@ fn pointwise_pass(pixels: &mut [[u8; 4]], effect: &EffectReference) {
                     f32::from(pixel[2]),
                 ];
                 for (channel, row) in pixel[..3].iter_mut().zip(weights.as_chunks::<3>().0) {
-                    let value = row[0] * rgb[0] + row[1] * rgb[1] + row[2] * rgb[2];
+                    // The same nesting the shader's `fma` chain uses, for the same reason:
+                    // `a*x + b*y + c*z` is free to contract differently on either side.
+                    let value = row[0].mul_add(rgb[0], row[1].mul_add(rgb[1], row[2] * rgb[2]));
                     *channel = value.round().clamp(0.0, 255.0) as u8;
                 }
             }

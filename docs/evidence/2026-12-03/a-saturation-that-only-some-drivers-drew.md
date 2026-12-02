@@ -71,3 +71,36 @@ computes a 3×3 product where every term is a multiply and an add, and it is hel
 identity by the same lanes, which pass on both devices today. A driver that contracts
 differently could still separate them; the durable rule is the one written down for
 contrast, and it now covers three kinds rather than one.
+
+
+## The byte that survived the first fix
+
+After naming `fma` around the outer expression, CI still failed:
+
+```
+Saturation { amount_milli: 900 } differed in 1 bytes, worst 1
+```
+
+Three bytes became one, which is the shape of a remaining FREEDOM rather than a wrong
+formula. It was `dot`: the WGSL specification does not fix the order `dot` multiplies and
+adds in, and a driver may fuse its terms differently from the host's plain sum. Naming the
+outer `fma` did not constrain the inner product.
+
+So the luma became an explicitly NESTED `fma` chain on both sides:
+
+```
+WGSL   fma(rgb.r, 0.2126, fma(rgb.g, 0.7152, rgb.b * 0.0722))
+host   red.mul_add(0.2126, green.mul_add(0.7152, blue * 0.0722))
+```
+
+and `hue_rotate`'s 3x3 product got the same treatment (`row[0].mul_add(x, row[1].mul_add(y,
+row[2] * z))`) even though no lane has failed there yet — it is the same expression shape
+and the same freedom.
+
+**The lesson worth keeping:** "name the operation" is not one edit. A named multiply-add
+around an unnamed sum leaves the sum free, and a lane that reports 3 differing bytes and
+then 1 is telling you it found two freedoms in the same line, not that it is flaky.
+
+Verified again on both devices after the second fix: 12 identity lanes green, `or_render`
+348 passed with the software ICD and with the hardware device, workspace 2361 / 0, clippy
+clean.
