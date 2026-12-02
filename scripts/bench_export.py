@@ -276,7 +276,13 @@ def main() -> int:
     # literal `/tmp` this used to default to is a drive-relative path with no
     # drive: ffmpeg wrote the fixture, but to `\\tmp\\...`, which the Rust side
     # could not turn into a file URI, so every row reported NOT MEASURED.
-    parser.add_argument("--work", default=str(Path(tempfile.gettempdir()) / "or-export-bench"))
+    # Its OWN directory, so the fixture it caches is never confused with the Rust benchmark's
+    # output. They shared `/tmp/or-export-bench` and a leftover `project.mkv` from that half sat
+    # in this one's cache folder; nothing corrupted, but two programs writing into one directory
+    # is the same coincidence `OR_EXPORT_BENCH_DIR` was introduced to remove on the other side.
+    parser.add_argument(
+        "--work", default=str(Path(tempfile.gettempdir()) / "or-bench-export-fixture")
+    )
     arguments = parser.parse_args()
 
     prefix = _configured_prefix()
