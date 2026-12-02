@@ -111,7 +111,9 @@ fn write_fixture(scratch: &Scratch, destination: &Path, frames_wanted: u64) {
 #[test]
 fn a_copied_prefix_is_the_same_frames_the_source_held() {
     if !carries_vp9() {
-        eprintln!("skipping: this build carries no VP9 encoder, so the WebM profile cannot be exercised here");
+        eprintln!(
+            "skipping: this build carries no VP9 encoder, so the WebM profile cannot be exercised here"
+        );
         return;
     }
     let scratch = Scratch::new("prefix");
@@ -154,7 +156,9 @@ fn a_copied_prefix_is_the_same_frames_the_source_held() {
 #[test]
 fn a_writer_that_copied_a_prefix_and_encoded_the_rest_matches_a_straight_export() {
     if !carries_vp9() {
-        eprintln!("skipping: this build carries no VP9 encoder, so the WebM profile cannot be exercised here");
+        eprintln!(
+            "skipping: this build carries no VP9 encoder, so the WebM profile cannot be exercised here"
+        );
         return;
     }
     let scratch = Scratch::new("splice");
@@ -215,7 +219,9 @@ fn a_writer_that_copied_a_prefix_and_encoded_the_rest_matches_a_straight_export(
 #[test]
 fn a_cut_at_zero_copies_nothing_and_says_so() {
     if !carries_vp9() {
-        eprintln!("skipping: this build carries no VP9 encoder, so the WebM profile cannot be exercised here");
+        eprintln!(
+            "skipping: this build carries no VP9 encoder, so the WebM profile cannot be exercised here"
+        );
         return;
     }
     let scratch = Scratch::new("zero");
@@ -233,7 +239,9 @@ fn a_cut_at_zero_copies_nothing_and_says_so() {
 #[test]
 fn a_cut_that_lands_between_keyframes_rounds_down_to_one() {
     if !carries_vp9() {
-        eprintln!("skipping: this build carries no VP9 encoder, so the WebM profile cannot be exercised here");
+        eprintln!(
+            "skipping: this build carries no VP9 encoder, so the WebM profile cannot be exercised here"
+        );
         return;
     }
     let scratch = Scratch::new("round down");
@@ -267,7 +275,9 @@ fn a_cut_that_lands_between_keyframes_rounds_down_to_one() {
 #[ignore = "a measurement, not a gate"]
 fn a_spliced_export_costs_less_than_rendering_every_frame() {
     if !carries_vp9() {
-        eprintln!("skipping: this build carries no VP9 encoder, so the WebM profile cannot be exercised here");
+        eprintln!(
+            "skipping: this build carries no VP9 encoder, so the WebM profile cannot be exercised here"
+        );
         return;
     }
     let scratch = Scratch::new("cost");
