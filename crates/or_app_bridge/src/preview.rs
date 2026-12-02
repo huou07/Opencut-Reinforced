@@ -2235,10 +2235,15 @@ mod desktop {
                             return Err(PreviewError::new("PREVIEW_CANCELLED", error.to_string()));
                         }
                         Err(error) if fail_on_decode_error => {
-                            return Err(PreviewError::new(
-                                "EXPORT_MEDIA_DECODE_FAILED",
-                                error.to_string(),
-                            ));
+                            // A memory refusal is not a decode failure: the clip was
+                            // never read, so "relink or replace that clip" sends a person
+                            // to repair a file that is fine.
+                            let code = if error.is_budget() {
+                                "EXPORT_MEMORY_BUDGET_EXCEEDED"
+                            } else {
+                                "EXPORT_MEDIA_DECODE_FAILED"
+                            };
+                            return Err(PreviewError::new(code, error.to_string()));
                         }
                         Ok(Some(_)) | Ok(None) | Err(_) => {}
                     }
@@ -2336,10 +2341,15 @@ mod desktop {
                             return Err(PreviewError::new("PREVIEW_CANCELLED", error.to_string()));
                         }
                         Err(error) if fail_on_decode_error => {
-                            return Err(PreviewError::new(
-                                "EXPORT_MEDIA_DECODE_FAILED",
-                                error.to_string(),
-                            ));
+                            // A memory refusal is not a decode failure: the clip was
+                            // never read, so "relink or replace that clip" sends a person
+                            // to repair a file that is fine.
+                            let code = if error.is_budget() {
+                                "EXPORT_MEMORY_BUDGET_EXCEEDED"
+                            } else {
+                                "EXPORT_MEDIA_DECODE_FAILED"
+                            };
+                            return Err(PreviewError::new(code, error.to_string()));
                         }
                         Ok(Some(_)) | Ok(None) | Err(_) => {}
                     }

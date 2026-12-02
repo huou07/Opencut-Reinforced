@@ -2597,6 +2597,20 @@ impl Error for DecodeError {
     }
 }
 
+impl DecodeError {
+    /// Whether this refusal is about MEMORY, not about the media.
+    ///
+    /// A surface that answers every decode failure with "relink or replace that clip"
+    /// sends a person to repair a file that is fine when the real cause is the runtime
+    /// budget: a 4 600-pixel short side asked for roughly 8 280 x 4 660 and the export
+    /// refused it with `runtime byte budget exceeded (limit 268435456, request
+    /// 56428200)`, which reached the person as `EXPORT_MEDIA_DECODE_FAILED` and the
+    /// advice "Relink or replace that clip". The clip was never read.
+    pub const fn is_budget(&self) -> bool {
+        matches!(self, Self::Budget(_))
+    }
+}
+
 impl From<FrameDescriptorError> for DecodeError {
     fn from(error: FrameDescriptorError) -> Self {
         Self::FrameDescriptor(error)
@@ -2633,6 +2647,35 @@ pub fn probe_decoders() -> Vec<or_core::DecoderCandidate> {
             present: codec::decoder::find_by_name(name).is_some(),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod budget_classification_tests {
+    use super::*;
+
+    #[test]
+    fn a_budget_refusal_is_not_a_decode_failure() {
+        // The export path answers every decode error with "A clip could not be decoded …
+        // Relink or replace that clip". A memory refusal is not that: the clip was never
+        // read. Driven on this host -- a 4 600-pixel short side asked for roughly
+        // 8 280 x 4 660 and was refused with `runtime byte budget exceeded (limit
+        // 268435456, request 56428200)`, reported as EXPORT_MEDIA_DECODE_FAILED.
+        let limits = or_runtime::BudgetLimits::new(1, 16).expect("a usable limit");
+        let budgets = or_runtime::RuntimeBudgets::new(limits, limits, limits);
+        let held = budgets.decode().try_acquire(16).expect("the first fits");
+        let refused = budgets
+            .decode()
+            .try_acquire(1)
+            .expect_err("the budget is full");
+        let error = DecodeError::Budget(refused);
+        assert!(error.is_budget(), "a budget refusal must say so");
+        // And the other kinds must NOT claim it, or the branch above is no branch: a
+        // corrupt frame would then tell a person to shrink their delivery.
+        assert!(!DecodeError::MissingVideoStream.is_budget());
+        assert!(!DecodeError::SourceMissing.is_budget());
+        assert!(!DecodeError::SourceUri(or_core::MediaSourceUriError::Invalid).is_budget());
+        drop(held);
+    }
 }
 
 #[cfg(test)]
