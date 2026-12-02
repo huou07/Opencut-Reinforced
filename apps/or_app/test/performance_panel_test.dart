@@ -240,13 +240,12 @@ class _FakeGateway implements CoreGateway {
   List<String> planNotes = const [];
 
   @override
-  Future<AppInfo> appInfo() async =>
-      const AppInfo(
-        name: 'Fixture',
-        version: '0',
-        coreApiVersion: 1,
-        license: 'GPL-3.0-or-later',
-      );
+  Future<AppInfo> appInfo() async => const AppInfo(
+    name: 'Fixture',
+    version: '0',
+    coreApiVersion: 1,
+    license: 'GPL-3.0-or-later',
+  );
 
   @override
   Future<HealthStatus> health() async => const HealthStatus(status: 'ok');

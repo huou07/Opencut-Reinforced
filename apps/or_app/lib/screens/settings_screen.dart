@@ -795,10 +795,7 @@ class _DiagnosticsView extends StatelessWidget {
         // The licence is a fact a person may need to READ OFF THE APP, not only off the
         // repository: GPLv3 obligations belong to whoever redistributes this build, and
         // they are not in a position to answer that from the About text otherwise.
-        _DiagnosticRow(
-          label: 'Licence',
-          value: diagnostics.appInfo.license,
-        ),
+        _DiagnosticRow(label: 'Licence', value: diagnostics.appInfo.license),
         _DiagnosticRow(label: 'Health', value: diagnostics.health.status),
         const Padding(
           padding: EdgeInsets.only(top: OrSpacing.x3, bottom: OrSpacing.x2),
