@@ -1,6 +1,6 @@
 # Release and Distribution
 
-Last reviewed: 2026-11-09
+Last reviewed: 2026-12-03
 
 Scope: what is published today, how each desktop release is built and verified,
 and what remains for a broader platform matrix.
@@ -15,6 +15,16 @@ track as silence instead. 0.1.27 was the first public build since 0.1.21;
 0.1.28 made an unwritable export destination readable; 0.1.24–0.1.26 were local
 iterations that were never tagged. What each build carries is in
 `CHANGELOG.md`; the install steps are in [install.md](install.md).
+
+**`Cargo.toml` and `pubspec.yaml` say 0.1.32, and 0.1.29 is still the published
+line.** Those are different facts and the gap is deliberate: 0.1.30, 0.1.31 and
+0.1.32 are version BUMPS — the number moves so a build can be told apart from the
+one it replaces — and none of them was tagged or published. A bump is not a
+release, and a release is not something a bump implies: publishing 0.1.32 means
+building all five assets, installing each on the machine it targets, and recording
+their SHA-256 here, exactly as 0.1.29 did. Until that happens, a person who reads
+this page should expect to install 0.1.29 and should not infer anything from the
+version a development build reports.
 
 Five assets are published per release:
 

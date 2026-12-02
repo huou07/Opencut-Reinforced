@@ -1,9 +1,10 @@
 # Opencut Reinforced — Agent Guide
 
-Last reviewed: 2026-12-02
+Last reviewed: 2026-12-03
 
-OR is a GPLv3-or-later, local-first video editor with one Rust-owned project core
-shared by the Flutter UI, the `or` CLI and agents.
+OR is a local-first video editor with one Rust-owned project core shared by the
+Flutter UI, the `or` CLI and agents. It is **GPL-3.0-or-later from commit
+`f887a00f` (2026-12-02)**; everything before that commit is MIT and stays MIT.
 
 Use this page to choose the one domain your task needs, then open the document
 that domain's index names. Two levels: this page, then one index, then the page.

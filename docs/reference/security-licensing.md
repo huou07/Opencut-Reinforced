@@ -11,10 +11,33 @@ build options, assets and model artifacts before any distribution.
 
 ## Repository licence
 
-**GPL-3.0-or-later**, from 2026-12-02. Before that date the repository was MIT;
-code carried over from before the change is relicensed under the new terms by
-the copyright holder. Third-party dependencies, media, fonts, templates, plugins
-and model artifacts keep their own terms and need individual review.
+**GPL-3.0-or-later from commit `f887a00f` (2026-12-02) onward. Everything before
+it is MIT, and it stays MIT.**
+
+The boundary is a decision, not an oversight. A licence attaches to the version it
+shipped with, so a snapshot of `main` from before that commit is MIT and can be used
+under MIT's terms forever; nothing in the history was retroactively relicensed and no
+earlier grant is withdrawn. Someone who needs the old terms can check out the parent
+of `f887a00f` and have exactly what MIT promised them.
+
+The 0.1.29 release predates the change and is MIT. **0.1.32 is the first version
+distributed under GPLv3**; 0.1.30 and 0.1.31 were unpublished version bumps.
+
+Every commit up to and including `f887a00f` was written by one human — the owner —
+working through agent tooling he runs himself, plus GitHub dependabot. Every one of
+the 19 pull requests ever merged came from `huou07/*`; no contribution from another
+person exists in the history. That is what makes a single-party licence change
+possible, and it is recorded here because it is the kind of claim a later reader should
+be able to re-check rather than take on trust:
+
+```
+git log --all --merges --format='%s' | grep -oE "from [^ ]+" | cut -d/ -f1 | sort -u
+# -> huou07
+git log --format='%an' | sort -u     # owner, his agents, dependabot[bot]
+```
+
+Third-party dependencies, media, fonts, templates, plugins and model artifacts keep
+their own terms and need individual review.
 
 GPLv3 is a strong copyleft licence: a distributed modified version must carry
 the same licence and offer its corresponding source. That is a deliberate

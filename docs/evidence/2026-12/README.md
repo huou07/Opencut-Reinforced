@@ -6,6 +6,12 @@ Scope: every dated receipt written in 2026-12, newest day first. The index for t
 whole tree is [../README.md](../README.md); the reporting vocabulary is in
 [../../operations/verification.md](../../operations/verification.md).
 
+## 2026-12-03
+
+| Receipt | Read it when | Filepath |
+|---|---|---|
+| the boundary the owner chose, and 0.1.32 | you are asking when the licence changed, who holds copyright, or what the version number means | `docs/evidence/2026-12-03/the-boundary-and-0-1-32.md` |
+
 ## 2026-12-02
 
 | Receipt | Read it when | Filepath |

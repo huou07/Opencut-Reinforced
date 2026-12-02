@@ -7,6 +7,37 @@ packages (`dev-<sha>`) are debug builds produced from `main`, expire after a
 short window, and are not production installers. Nothing below is a stability
 or compatibility promise.
 
+## 2026-12-03 — 0.1.32, and the end of MIT
+
+**The repository is GPL-3.0-or-later from 2026-12-02 onward. Everything before it is
+MIT.** The owner chose that boundary deliberately: the licence on a commit is the one
+that applied when it was written, so no earlier snapshot is retroactively relicensed
+and nothing in the history is withdrawn. GPLv3 terms apply to this version and every
+later one.
+
+The copyright check behind it: the history's commit identities are the owner, the DSH
+ACP workers and agents he ran on his own machines, and GitHub's dependabot — no pull
+request from another person was ever merged (every one of the 19 merge sources is
+`huou07/*`), so the owner is the only human copyright holder and can make the change.
+
+**Version 0.1.32.** 0.1.30 and 0.1.31 were version bumps that were never tagged or
+published; 0.1.29 remains the published line. See
+`docs/reference/release.md`, which now says that in as many words rather than leaving a
+reader to infer it from the tag list.
+
+Also in this stretch, and unrelated to the licence:
+
+- **`or version` reports the licence** it is distributed under, as an SPDX string, so a
+  script or a support exchange does not have to open the repository to answer it.
+- **The documentation tree is two routing levels instead of four.** Platforms are one
+  page per OS; evidence is written by the day and read by MONTH
+  (`docs/evidence/YYYY-MM/README.md`), and `docs/evidence/README.md` went from 140 KB to
+  1.3 KB. The reason was not size: **55 December receipts were reachable from no index**
+  while the routing gate reported PASS, because evidence pages are exempt from the
+  must-route rule — an exemption that is right about the receipts and was wrong about the
+  index to them. `scripts/check_doc_routing.py` now fails a dated folder with no month
+  index, and a receipt its month index does not list.
+
 ## 2026-12-02 — licence change
 
 **The repository is now GPL-3.0-or-later.** It was MIT up to and including

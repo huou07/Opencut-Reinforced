@@ -83,9 +83,15 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the contributor path, and
 
 ## License
 
-GPLv3 or later. See [LICENSE](LICENSE).
+**GPLv3 or later from 2026-12-02 onward; MIT for everything before it.** See
+[LICENSE](LICENSE), and [docs/reference/security-licensing.md](docs/reference/security-licensing.md)
+for the exact boundary and the reasoning.
 
-That is a strong copyleft licence: you may use, study, share and modify OR,
-and a distributed modified version has to carry the same licence. The
-dependencies, media, fonts, models and companion engines OR can use keep
-their own terms — see [docs/reference/security-licensing.md](docs/reference/security-licensing.md).
+GPLv3 is a strong copyleft licence: you may use, study, share and modify OR, and a
+distributed modified version has to carry the same licence and offer its source. The
+dependencies, media, fonts, models and companion engines OR can use keep their own
+terms.
+
+Nothing that was published under MIT is withdrawn. The last MIT release is 0.1.29; a
+snapshot of any earlier commit is MIT and stays usable under MIT's terms. If MIT is what
+you need, take the parent of `f887a00f` and you have exactly what was promised.

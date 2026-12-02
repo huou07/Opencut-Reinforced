@@ -1896,7 +1896,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "or_ai"
-version = "0.1.31"
+version = "0.1.32"
 dependencies = [
  "serde",
  "serde_json",
@@ -1906,7 +1906,7 @@ dependencies = [
 
 [[package]]
 name = "or_app_bridge"
-version = "0.1.31"
+version = "0.1.32"
 dependencies = [
  "flutter_rust_bridge",
  "jni",
@@ -1930,7 +1930,7 @@ dependencies = [
 
 [[package]]
 name = "or_audio"
-version = "0.1.31"
+version = "0.1.32"
 dependencies = [
  "cpal",
  "or_core",
@@ -1940,7 +1940,7 @@ dependencies = [
 
 [[package]]
 name = "or_cli"
-version = "0.1.31"
+version = "0.1.32"
 dependencies = [
  "or_app_bridge",
  "or_core",
@@ -1954,7 +1954,7 @@ dependencies = [
 
 [[package]]
 name = "or_core"
-version = "0.1.31"
+version = "0.1.32"
 dependencies = [
  "or_scratch",
  "rusqlite",
@@ -1969,7 +1969,7 @@ dependencies = [
 
 [[package]]
 name = "or_ipc"
-version = "0.1.31"
+version = "0.1.32"
 dependencies = [
  "or_core",
  "or_scratch",
@@ -1994,7 +1994,7 @@ dependencies = [
 
 [[package]]
 name = "or_motion"
-version = "0.1.31"
+version = "0.1.32"
 dependencies = [
  "flate2",
  "or_core",
@@ -2009,7 +2009,7 @@ dependencies = [
 
 [[package]]
 name = "or_render"
-version = "0.1.31"
+version = "0.1.32"
 dependencies = [
  "cosmic-text",
  "or_core",
@@ -2023,18 +2023,18 @@ dependencies = [
 
 [[package]]
 name = "or_runtime"
-version = "0.1.31"
+version = "0.1.32"
 dependencies = [
  "or_core",
 ]
 
 [[package]]
 name = "or_scratch"
-version = "0.1.31"
+version = "0.1.32"
 
 [[package]]
 name = "or_tools"
-version = "0.1.31"
+version = "0.1.32"
 dependencies = [
  "or_core",
  "or_scratch",
@@ -2044,14 +2044,14 @@ dependencies = [
 
 [[package]]
 name = "or_track"
-version = "0.1.31"
+version = "0.1.32"
 dependencies = [
  "or_core",
 ]
 
 [[package]]
 name = "or_whisper_provider"
-version = "0.1.31"
+version = "0.1.32"
 dependencies = [
  "or_ai",
  "serde_json",
