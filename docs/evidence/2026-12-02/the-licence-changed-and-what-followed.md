@@ -58,6 +58,36 @@ x264 is GPL-2.0-**or-later**, which is exactly what makes it compatible with GPL
   "MIT, same as the app" twice and now names the product's licence.
 - `bash -n` on all three changed packaging scripts.
 
+## One thing the repository could not check, and it matters
+
+A relicence needs the agreement of **every copyright holder**, and the history has
+**twelve distinct commit identities**:
+
+```
+huou07 <161343093+huou07@users.noreply.github.com>   huou07 <huou07@debian.an3tocom.space>
+huou07 <nguyen.tntl88@gmail.com>                     OR maintainer <or@localhost>
+OR Mission <or@local>                                OR implementation agent <or-agent@aeh.local>
+Agent Workbench <agents-worker@localhost>            Isolated DSH ACP worker <agents-worker@debian.…>
+agents-worker <agents-worker@localhost>              meomeo <meomeo@local>
+opencode <opencode@local>                            AEH reorganization <aeh@localhost>
+```
+
+They look like the owner plus agent workers running on the owner's own hosts, which
+is what makes "one holder can relicence it" plausible. **"Plausible" is not
+"verified", and the repository cannot verify it** — it sees author strings, not
+employment, assignment or a CLA. Two consequences worth writing down rather than
+discovering later:
+
+- If every one of those is the owner acting through his own tooling, the relicence
+  is the owner's to make and nothing further is needed.
+- If any commit carries a third party's copyright, that contribution is still MIT
+  and the GPLv3 claim on it is one the owner has to resolve — either by their
+  agreement, or by the GPLv3 grant being made for a version that does not contain
+  it.
+
+This is recorded as an OPEN question, not as a defect: no code change can settle it,
+and shipping the licence text does not make it settled.
+
 ## What this does NOT claim
 
 - **No legal review.** This is an engineering change: the text shipped is the
