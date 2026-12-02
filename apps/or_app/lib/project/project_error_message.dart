@@ -211,7 +211,7 @@ String? previewErrorMessage(String? code, String? message) {
     'PREVIEW_GENERATION_OVERFLOW' || 'PREVIEW_CLOCK_OVERFLOW' => 'The preview lost track of its own position. Reopen the project to reset it.',
     'INVALID_RENDER_SIZE' =>
       'The preview window is too small to draw into. Resize the panel.',
-    'INVALID_SOURCE_TIME' => 'That part of the clip is not in the file. Trim the clip or relink its source.',
+    'INVALID_TIMELINE_NUMBER' => 'One of the numbers this edit runs on cannot be computed: a rate or a span of zero, or a time too large to hold. Check the clip rate and the times you entered.',
     'INVALID_TIMELINE_TIME' => 'The edit lands outside the timeline. Move it to a time inside the project.',
     'PREVIEW_QUERY_FAILED' => 'The project could not be read for this frame. Refresh the project and try again.',
     'SHUTTER_NESTING_TOO_COSTLY' =>

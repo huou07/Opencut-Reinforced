@@ -3314,8 +3314,15 @@ mod desktop {
         reversed: bool,
         frozen: bool,
     ) -> Result<RationalTime, PreviewError> {
-        let invalid =
-            |error: or_core::TimeError| PreviewError::new("INVALID_SOURCE_TIME", error.to_string());
+        // The six `TimeError`s are all ARITHMETIC: a zero denominator, a negative
+        // span, an overflow. None of them means "that part of the clip is not in the
+        // file", which is what the app's sentence for this code says — and its advice
+        // ("Trim the clip or relink its source") cannot help with any of them. A zero
+        // rate denominator reaches here from a rate field a person can type; the answer
+        // must name the rate, not the clip.
+        let invalid = |error: or_core::TimeError| {
+            PreviewError::new("INVALID_TIMELINE_NUMBER", error.to_string())
+        };
         if frozen {
             // A frozen clip shows the frame at its source start for the whole duration.
             return Ok(source_start);
@@ -19010,6 +19017,36 @@ mod source_time_tests {
 
     fn seconds(value: i64) -> RationalTime {
         RationalTime::new(value, 1).expect("valid time")
+    }
+
+    #[test]
+    fn an_arithmetic_refusal_does_not_blame_the_clip() {
+        // INVALID_SOURCE_TIME's sentence is "That part of the clip is not in the file. Trim
+        // the clip or relink its source." Every TimeError reaching here is ARITHMETIC -- a
+        // zero rate denominator, a negative span, an overflow -- and none of them can be
+        // fixed by trimming the clip or relinking its source.
+        // The reachable arithmetic failure is an OVERFLOW, not a zero rate: a rate or a
+        // denominator is validated where it is constructed, so the value that reaches this
+        // mapping is a time whose scaling leaves the supported range.
+        // A single factor is not enough: scaling one second by a huge rate is still a
+        // representable time. The overflow needs a large OFFSET and a large rate together,
+        // which is exactly the shape a long timeline at a high rate has.
+        let huge = RationalRate::new(u32::MAX, 1).expect("a large rate is constructible");
+        let far = RationalTime::new(i64::MAX / 2, 1).expect("a large time is constructible");
+        let error = mapped_source_time(far, far, huge, far, false, false)
+            .expect_err("this many seconds at this rate cannot be represented");
+        assert_eq!(
+            error.code, "INVALID_TIMELINE_NUMBER",
+            "an arithmetic refusal must not be reported as a source-time one: {error:?}"
+        );
+        // The message still says which arithmetic failed, because that is the thing to fix.
+        assert!(
+            error.message.contains("outside the supported range")
+                || error.message.contains("denominator")
+                || error.message.contains("numerator"),
+            "the sentence must name the number that is wrong: {}",
+            error.message
+        );
     }
 
     #[test]
