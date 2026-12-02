@@ -14992,8 +14992,7 @@ mod desktop {
                     "png" => ExportProfile::PngSequence,
                     _ => ExportProfile::Mp4H264Aac,
                 };
-                let destination = std::env::temp_dir()
-                    .join("or-export-bench")
+                let destination = export_bench_directory()
                     .join(format!("encode-row.{}", export_profile.extension()));
                 std::fs::create_dir_all(destination.parent().expect("parent")).expect("scratch");
                 let _ = std::fs::remove_file(&destination);
@@ -15145,7 +15144,7 @@ mod desktop {
                 text_rasterizer: Mutex::new(TextRasterizer::new()),
                 video_sessions: Mutex::new(VecDeque::new()),
             });
-            let directory = std::env::temp_dir().join("or-export-bench");
+            let directory = export_bench_directory();
             std::fs::create_dir_all(&directory).expect("scratch directory");
             let extension = match profile.as_str() {
                 "webm" => "webm",
@@ -15279,6 +15278,19 @@ mod desktop {
             );
         }
 
+        /// The scratch directory both benchmark halves write into.
+        ///
+        /// The shell half (`scripts/acceptance_audio_export.sh`) and this one must agree on ONE
+        /// path, and they used to agree by both spelling the literal `or-export-bench` — so giving
+        /// the shell a unique directory (to stop it leaking) pointed it at nothing and the copy
+        /// failed with `cannot stat .../project.mkv`. The variable is the agreement now; the
+        /// literal is only the default.
+        fn export_bench_directory() -> std::path::PathBuf {
+            std::env::var_os("OR_EXPORT_BENCH_DIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| std::env::temp_dir().join("or-export-bench"))
+        }
+
         /// Exports one real `.orproj` through the path the Export dialog starts:
         /// the same program load from the session, the same output-size
         /// resolution, and the same render/encode pipeline.
@@ -15357,7 +15369,7 @@ mod desktop {
                 _ => ExportQuality::Quality,
             };
             let extension = profile.extension();
-            let directory = std::env::temp_dir().join("or-export-bench");
+            let directory = export_bench_directory();
             std::fs::create_dir_all(&directory).expect("scratch directory");
             if std::env::var("OR_PROJECT_BENCH_MODE").as_deref() == Ok("audio") {
                 // Times the pre-decode stage on its own, so the cache can be

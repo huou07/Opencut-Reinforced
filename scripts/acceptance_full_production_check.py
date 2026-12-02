@@ -126,7 +126,13 @@ def main(argv: list[str]) -> int:
         # Saturation 0 is the neutral value, and a neutral value removes the entry
         # rather than storing an effect that does nothing — so the check looks for
         # an entry that is nearly grey instead of exactly zero.
-        if any(effect["kind"] == "saturation" and effect["value"]["amount_milli"] < 50
+        # An effect's controls are a KEYED MAP since schema 14 (`b8a2add8`), not a
+        # per-kind struct: `{"kind": "saturation", "parameters": {"amount_milli": 0}}`.
+        # This checker still read `["value"]["amount_milli"]` and crashed with
+        # `KeyError: 'value'` on a real project — a script outside the gate, broken by
+        # a change the gate covered everywhere it looked.
+        if any(effect["kind"] == "saturation"
+               and effect.get("parameters", {}).get("amount_milli", 1000) < 50
                for effect in clip["settings"]["value"].get("effects") or [])
     ]
     if not desaturated:

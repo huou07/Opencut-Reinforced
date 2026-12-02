@@ -18,8 +18,34 @@ for candidate in "$root"/target/release/deps/or_app_bridge-*; do
 done
 [ -n "$binary" ] || { echo "FAIL: build the benchmark binary first" >&2; exit 1; }
 
-scratch="${TMPDIR:-/tmp}/or-export-bench"
-rm -f -- "$scratch"/project.* 2>/dev/null || true
+# A release binary OLDER than the newest source measures the tree as it was.
+# `acceptance_adjustment.py` has this guard and this script did not, so the
+# full-production run picked up a five-day-old binary that could not read a
+# version 17 project and reported "project schema version 17 is not supported" —
+# a real failure caused by the wrong binary rather than by the product.
+newest=0
+while IFS= read -r source; do
+  stamp=$(stat -c %Y "$source" 2>/dev/null || stat -f %m "$source" 2>/dev/null || echo 0)
+  [ "$stamp" -gt "$newest" ] && newest=$stamp
+done < <(find "$root/crates" -name '*.rs' -type f)
+if [ "$newest" -gt 0 ] && [ "$(stat -c %Y "$binary" 2>/dev/null || stat -f %m "$binary" 2>/dev/null || echo 0)" -lt "$newest" ]; then
+  echo "FAIL: the release or_app_bridge test binary is older than the newest source;" >&2
+  echo "      cargo test -p or_app_bridge --release --lib --no-run --locked" >&2
+  exit 1
+fi
+
+# A SHARED fixed scratch path, cleaned at the START. `docs/reference/testing.md`
+# names this exact shape: a remove before creating guards against a stale run and
+# does nothing about the one this run leaves behind, and two runs at once write
+# into one folder. Measured after a full-production pass: `/tmp/or-export-bench`
+# still held a `project.mp4`. A unique folder with a trap removes it on every exit
+# path, including a failed `grep` on the line below.
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/or-export-bench-XXXXXX")"
+trap 'rm -rf -- "$scratch"' EXIT
+# The benchmark binary must write where this script looks. The two halves used to agree by
+# both spelling the literal path, which is not an agreement — it is a coincidence that a
+# change on either side breaks silently. This variable is the agreement.
+export OR_EXPORT_BENCH_DIR="$scratch"
 DYLD_LIBRARY_PATH="$library" OR_PROJECT_BENCH="$project" OR_PROJECT_BENCH_PROFILE="$profile" \
   "$binary" export_project_benchmark --ignored --nocapture |
   grep '^OR_EXPORT_PROJECT' >/dev/null
