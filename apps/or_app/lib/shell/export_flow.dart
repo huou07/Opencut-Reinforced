@@ -418,6 +418,12 @@ String? exportRefusalSentence(String code) => switch (code) {
     'That performance setting is not one this build recognises.',
   'INVALID_EXPORT_DESTINATION' =>
     'That destination cannot be exported to. Choose a file name or a folder.',
+  // An export REPLACES its destination, so this refusal is the one that protects work: the file
+  // named is one the project is reading, and writing over it would leave a render where a source
+  // used to be. It says WHICH file, because the person can see that file in the library.
+  'EXPORT_DESTINATION_IS_A_SOURCE' =>
+    'That destination is a file this project uses, so exporting there would replace the original. '
+        'Choose another file name or folder.',
   'REVISION_CONFLICT' =>
     'The project changed while the export was starting, so it was stopped rather '
         'than exporting a mix of two versions. Start it again.',

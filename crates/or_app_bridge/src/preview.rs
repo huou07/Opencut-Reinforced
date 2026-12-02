@@ -554,6 +554,24 @@ mod desktop {
                             },
                         );
                     }
+                    // An export REPLACES its destination. If that path is a picture or a sound the
+                    // project is reading, the replacement succeeds and the project loses its source:
+                    // measured on this host by rendering onto the project's own clip, which came back
+                    // as an unrelated render and left every later frame decode failing.
+                    //
+                    // Compared by PATH after resolving `..` and symlinks where the file exists, and
+                    // reported as its own code because the destination is a perfectly good
+                    // destination — it is the SOURCE that is also this file.
+                    if let Some(matched) =
+                        source_named_by(session.project().media_items(), &destination)
+                    {
+                        return ExportResponse::failure(
+                            "EXPORT_DESTINATION_IS_A_SOURCE",
+                            format!(
+                                "the export would replace {matched}, which this project is reading; choose another destination"
+                            ),
+                        );
+                    }
                     // What background the frames composite over, decided by one
                     // function so the rule is assertable without a host.
                     let transparent = match background_choice(profile, transparent_background) {
@@ -7077,6 +7095,39 @@ mod desktop {
     /// where the caller asked for absence, which is exactly the defect the PNG
     /// sequence had before it asked for a transparent background. Filling the
     /// hole with black while reporting success is a worse answer than saying no.
+    /// The source a destination would REPLACE, if it is one.
+    ///
+    /// An export writes over its destination — staged and renamed, so a failure leaves the old file
+    /// alone, but a success is a replacement. When that path is also a picture or a sound the project
+    /// reads, the export succeeds and the project loses its source: measured by rendering onto the
+    /// project's own clip, which came back as an unrelated render and made every later decode of it
+    /// fail.
+    ///
+    /// Compared by PATH, not by string: `…/clip.webm` and `…/sub/../clip.webm` are one file, and on a
+    /// host with symlinks so are two spellings of one directory. `canonicalize` resolves both where the
+    /// file exists, which is the only case that can be replaced; a destination that does not exist yet
+    /// cannot be a source that the project is reading.
+    ///
+    /// Answers the path as the MEDIA ITEM spells it, because that is what a person recognises in the
+    /// refusal, and not the absolute form the comparison was made in.
+    fn source_named_by(
+        items: &[or_core::MediaItem],
+        destination: &std::path::Path,
+    ) -> Option<String> {
+        let destination =
+            std::fs::canonicalize(destination).unwrap_or_else(|_| destination.to_path_buf());
+        for item in items {
+            let Ok(path) = item.source().to_file_path() else {
+                continue;
+            };
+            let candidate = std::fs::canonicalize(&path).unwrap_or(path);
+            if candidate == destination {
+                return Some(candidate.display().to_string());
+            }
+        }
+        None
+    }
+
     pub(super) fn background_choice(
         profile: ExportProfile,
         requested: Option<bool>,
@@ -19059,6 +19110,163 @@ mod alpha_background_tests {
         assert!(
             !ExportProfile::WebmVp9Opus.stores_alpha(),
             "VP9 is a YUV format with no alpha plane in this build"
+        );
+    }
+}
+
+#[cfg(test)]
+mod export_destination_tests {
+    // A top-level module beside `export_gate_tests`, not inside `desktop`, so the runtime is named
+    // rather than reached through `super::*`: the gate tests that came before this one import it
+    // the same way, and `super::*` here would be the crate root's preview items, not desktop's.
+    use super::desktop::PreviewRuntime;
+
+    /// Builds a session whose media item points at `source`, which must already exist.
+    ///
+    /// Spelled as JSON because `MediaItem`'s probe constructors are `pub(crate)` to `or_core`; the
+    /// shape is the document's own, so a change to it breaks this lane rather than passing silently.
+    fn session_reading(source: &std::path::Path) -> or_core::ProjectSession {
+        let mut session = or_core::ProjectSession::open(or_core::ProjectDocument::new("dest"));
+        let uri = or_core::MediaSourceRef::from_file_path(source).unwrap();
+        let envelope = or_core::CommandEnvelope {
+            command_id: "media.add".to_owned(),
+            schema_version: or_core::CommandEnvelope::remove_timeline_sequence(
+                session.project_id(),
+                session.project_instance_id(),
+                session.project_revision(),
+                or_core::SequenceId::generate(),
+            )
+            .schema_version,
+            project_id: session.project_id(),
+            project_instance_id: session.project_instance_id(),
+            expected_project_revision: session.project_revision(),
+            arguments: serde_json::json!({
+                "item": {
+                    "id": or_core::MediaId::generate(),
+                    "source": { "kind": "local_file", "uri": uri.uri() },
+                    "metadata": {
+                        "format_names": ["webm"],
+                        "duration": null,
+                        "file_size_bytes": 1024,
+                        "streams": [],
+                    },
+                }
+            }),
+        };
+        session
+            .execute_command(envelope)
+            .expect("the media item is accepted");
+        session
+    }
+
+    fn destination(
+        session: &or_core::ProjectSession,
+        profile: or_core::ExportProfile,
+        path: std::path::PathBuf,
+    ) -> or_core::ExportRequest {
+        or_core::ExportRequest::Start {
+            project_id: session.project_id(),
+            project_instance_id: session.project_instance_id(),
+            expected_project_revision: session.project_revision(),
+            destination: path.to_string_lossy().into_owned(),
+            profile,
+            quality: or_core::ExportQuality::Speed,
+            short_side: None,
+            performance: or_core::ExportPerformance::default(),
+            transparent_background: None,
+            reuse_from: None,
+        }
+    }
+
+    #[test]
+    fn an_export_onto_the_source_it_reads_is_refused_by_name() {
+        // An export REPLACES its destination. Rendering onto the project's own clip succeeded and
+        // left a render where the source was, so every later frame of that clip failed to decode —
+        // measured before this lane existed. The destination is a perfectly good destination; it is
+        // the SOURCE that is also this file, and the refusal says so.
+        let scratch = or_scratch::Scratch::new("export-onto-source");
+        let source = scratch.path().join("clip.webm");
+        std::fs::write(&source, b"pretend this is a WebM").unwrap();
+        let mut session = session_reading(&source);
+
+        let request = or_core::ExportRequest::Start {
+            project_id: session.project_id(),
+            project_instance_id: session.project_instance_id(),
+            expected_project_revision: session.project_revision(),
+            destination: source.to_string_lossy().into_owned(),
+            profile: or_core::ExportProfile::WebmVp9Opus,
+            quality: or_core::ExportQuality::Speed,
+            short_side: None,
+            performance: or_core::ExportPerformance::default(),
+            transparent_background: None,
+            reuse_from: None,
+        };
+        let runtime = PreviewRuntime::default();
+        let response = runtime.submit_export_for_testing(&session, request);
+        match response {
+            or_core::ExportResponse {
+                succeeded: false,
+                error_code,
+                ..
+            } => {
+                assert_eq!(error_code, "EXPORT_DESTINATION_IS_A_SOURCE");
+                // The source is untouched, which is the whole point.
+                assert_eq!(std::fs::read(&source).unwrap(), b"pretend this is a WebM");
+            }
+            other => panic!("an export onto its own source must be refused, got {other:?}"),
+        }
+        let _ = &mut session;
+    }
+
+    #[test]
+    fn the_same_file_under_another_spelling_is_still_the_same_file() {
+        // `…/sub/../clip.webm` and `…/clip.webm` are one file. A string comparison would pass this
+        // and destroy the source, so the guard compares resolved paths.
+        let scratch = or_scratch::Scratch::new("export-onto-source-alias");
+        let source = scratch.path().join("clip.webm");
+        std::fs::write(&source, b"pretend this is a WebM").unwrap();
+        std::fs::create_dir(scratch.path().join("sub")).unwrap();
+        let aliased = scratch.path().join("sub").join("..").join("clip.webm");
+        assert_ne!(aliased, source, "the two spellings must differ as paths");
+        assert_eq!(
+            std::fs::canonicalize(&aliased).unwrap(),
+            std::fs::canonicalize(&source).unwrap(),
+            "but they name one file"
+        );
+
+        let session = session_reading(&source);
+        let runtime = PreviewRuntime::default();
+        let response = runtime.submit_export_for_testing(
+            &session,
+            destination(&session, or_core::ExportProfile::WebmVp9Opus, aliased),
+        );
+        // The CODE, not merely "refused": every gate ahead of this one can refuse too, and a lane
+        // that accepted any refusal would pass under a sabotage of the guard it exists to prove —
+        // which is exactly what happened on its first run (`SEQUENCE_FRAME_RATE_REQUIRED`).
+        assert_eq!(
+            response.error_code, "EXPORT_DESTINATION_IS_A_SOURCE",
+            "an export through an alias of its own source must be refused by name"
+        );
+    }
+
+    #[test]
+    fn an_export_to_a_path_nothing_reads_is_still_allowed() {
+        // The guard must not become "no export may write where a file exists": a destination that
+        // happens to exist but is NOT a source is ordinary and allowed.
+        let scratch = or_scratch::Scratch::new("export-elsewhere");
+        let source = scratch.path().join("clip.webm");
+        std::fs::write(&source, b"pretend this is a WebM").unwrap();
+        let elsewhere = scratch.path().join("out.webm");
+        std::fs::write(&elsewhere, b"an older delivery nobody reads").unwrap();
+        let session = session_reading(&source);
+        let runtime = PreviewRuntime::default();
+        let response = runtime.submit_export_for_testing(
+            &session,
+            destination(&session, or_core::ExportProfile::WebmVp9Opus, elsewhere),
+        );
+        assert_ne!(
+            response.error_code, "EXPORT_DESTINATION_IS_A_SOURCE",
+            "an unrelated existing file is not a source"
         );
     }
 }
