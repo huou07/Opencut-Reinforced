@@ -57,6 +57,12 @@ x264 is GPL-2.0-**or-later**, which is exactly what makes it compatible with GPL
   the app's own claim was the one in `content_credits.dart`, which said
   "MIT, same as the app" twice and now names the product's licence.
 - `bash -n` on all three changed packaging scripts.
+- **`scripts/test_linux_deb_install.sh` was asserting nothing.** Its licence check was
+  `test -s "$copyright_file"` — a non-empty file, which a one-line stub satisfies, and
+  which would have passed both before and after this change. It now greps for the GPLv3
+  heading and version line in `copyright` **and** for the source offer in `SOURCE.txt`,
+  which is the thing §6 actually requires. This is the second gate in this change that
+  was checking a name rather than a fact.
 
 ## One thing the repository could not check, and it matters
 

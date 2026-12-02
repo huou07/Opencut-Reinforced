@@ -16,6 +16,19 @@ launch_log="$(mktemp "$temp_root/or-deb-launch.XXXXXX")"
 upgrade_dir="$(mktemp -d "$temp_root/or-deb-upgrade.XXXXXX")"
 user_data_dir=""
 
+# The copyright file must be the licence, not a pointer to one. `test -s` accepted
+# anything from the day this test was written until the repository moved to
+# GPL-3.0-or-later on 2026-12-02, and a one-line stub would have passed both before
+# and after the move.
+test_gpl_notice() {
+  test -s "$copyright_file" || return 1
+  grep -Fq 'GNU GENERAL PUBLIC LICENSE' "$copyright_file" || return 1
+  grep -Fq 'Version 3, 29 June 2007' "$copyright_file" || return 1
+  # GPLv3 section 6: a binary distribution carries the offer of corresponding source.
+  test -s "/usr/share/doc/$package_name/SOURCE.txt" || return 1
+  grep -Fq 'GNU General Public License' "/usr/share/doc/$package_name/SOURCE.txt" || return 1
+}
+
 cleanup() {
   if [[ -n "$user_data_dir" ]]; then
     rm -rf -- "$user_data_dir"
@@ -61,7 +74,7 @@ test "$(dpkg-query -W -f='${Status}' "$package_name")" = "install ok installed"
 test "$(dpkg-query -W -f='${Version}' "$package_name")" = "$old_version"
 test -x "$app"
 test -s "$desktop"
-test -s "$copyright_file"
+test_gpl_notice
 grep -Fxq "Exec=$app" "$desktop"
 dpkg -L "$package_name" | grep -Fx "$desktop"
 dpkg -L "$package_name" | grep -Fx "$app"
@@ -72,7 +85,7 @@ test "$(dpkg-query -W -f='${Status}' "$package_name")" = "install ok installed"
 test "$(dpkg-query -W -f='${Version}' "$package_name")" = "$current_version"
 test -x "$app"
 test -s "$desktop"
-test -s "$copyright_file"
+test_gpl_notice
 test -s "$sentinel"
 grep -Fxq "Exec=$app" "$desktop"
 dpkg -L "$package_name" | grep -Fx "$desktop"
