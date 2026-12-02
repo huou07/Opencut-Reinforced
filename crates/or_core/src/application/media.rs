@@ -33,8 +33,7 @@ impl ProjectSession {
         // All validation, revision checks, and required storage allocations are complete.
         self.project
             .insert_media_for_command(arguments.item, index, after_revision);
-        self.history.undo.push(change_set.clone());
-        self.history.redo.clear();
+        self.history.push_undo(change_set.clone());
         Ok(change_set)
     }
 
@@ -69,8 +68,7 @@ impl ProjectSession {
         let change_set = ChangeSet::media_removed(item, index);
         // All validation, revision checks, and history allocation are complete.
         self.project.remove_media_for_command(index, after_revision);
-        self.history.undo.push(change_set.clone());
-        self.history.redo.clear();
+        self.history.push_undo(change_set.clone());
         Ok(change_set)
     }
 
@@ -133,8 +131,7 @@ impl ProjectSession {
         let change_set = ChangeSet::media_relinked(before, item.clone(), index)?;
         self.project
             .replace_media_for_command(index, item, after_revision);
-        self.history.undo.push(change_set.clone());
-        self.history.redo.clear();
+        self.history.push_undo(change_set.clone());
         Ok(change_set)
     }
 }

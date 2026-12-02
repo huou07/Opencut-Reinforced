@@ -113,8 +113,7 @@ impl ProjectSession {
         let track = TimelineTrack::empty_for_command(arguments.track_id, arguments.kind);
         self.project
             .insert_timeline_track_for_command(index, track, after_revision);
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -164,8 +163,7 @@ impl ProjectSession {
 
         self.project
             .remove_timeline_track_for_command(index, after_revision);
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -206,8 +204,7 @@ impl ProjectSession {
             arguments.state,
             after_revision,
         );
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -412,8 +409,7 @@ impl ProjectSession {
             .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
         self.project
             .replace_timeline_track_clips_for_command(track_index, clips, after_revision);
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         let (change_set, _) = timeline_change_sets(ProjectChange::TimelineClipsOverwritten {
             track_id,
             before,
@@ -469,8 +465,7 @@ impl ProjectSession {
             .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
         self.project
             .replace_timeline_track_clips_for_command(track_index, clips, after_revision);
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         let (change_set, _) = timeline_change_sets(ProjectChange::TimelineClipsRippleTrimmed {
             track_id,
             before: before_states,
@@ -523,8 +518,7 @@ impl ProjectSession {
             clip.into_domain(),
             after_revision,
         );
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -576,8 +570,7 @@ impl ProjectSession {
             arguments.to_index,
             after_revision,
         );
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -634,8 +627,7 @@ impl ProjectSession {
             after.into_domain(),
             after_revision,
         );
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -740,8 +732,7 @@ impl ProjectSession {
             .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
         self.project
             .replace_timeline_track_clips_for_command(track_index, clips, after_revision);
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         let (change_set, _) = timeline_change_sets(ProjectChange::TimelineClipsRolled {
             track_id,
             before,
@@ -849,8 +840,7 @@ impl ProjectSession {
             .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
         self.project
             .replace_timeline_track_clips_for_command(track_index, clips, after_revision);
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         let (change_set, _) = timeline_change_sets(ProjectChange::TimelineClipsSlid {
             track_id,
             before,
@@ -932,8 +922,7 @@ impl ProjectSession {
             after.into_domain(),
             after_revision,
         );
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -984,8 +973,7 @@ impl ProjectSession {
 
         self.project
             .remove_timeline_clip_for_command(track_index, index, after_revision);
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -1107,8 +1095,7 @@ impl ProjectSession {
             after.into_domain(),
             after_revision,
         );
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -1279,8 +1266,7 @@ impl ProjectSession {
             .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
         self.project
             .replace_timeline_track_clips_for_command(track_index, clips, after_revision);
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         let (change_set, _) = timeline_change_sets(ProjectChange::TimelineClipsOverwritten {
             track_id,
             before,
@@ -1382,8 +1368,7 @@ impl ProjectSession {
 
         self.project
             .replace_timeline_track_clips_for_command(track_index, clips, after_revision);
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -1448,8 +1433,7 @@ impl ProjectSession {
 
         self.project
             .replace_timeline_track_clips_for_command(track_index, clips, after_revision);
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -1515,8 +1499,7 @@ impl ProjectSession {
             .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
         self.project
             .replace_timeline_track_clips_for_command(track_index, clips, after_revision);
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -1615,8 +1598,7 @@ impl ProjectSession {
             moved.timeline_start,
             after_revision,
         );
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -1829,8 +1811,7 @@ impl ProjectSession {
                 after_revision,
             );
         }
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -1937,8 +1918,7 @@ impl ProjectSession {
                 after_revision,
             );
         }
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -2040,8 +2020,7 @@ impl ProjectSession {
                 after_revision,
             );
         }
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -2135,8 +2114,7 @@ impl ProjectSession {
                 after_revision,
             );
         }
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -2166,8 +2144,7 @@ impl ProjectSession {
 
         self.project
             .set_sequence_frame_rate_for_command(after, after_revision);
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -2201,8 +2178,7 @@ impl ProjectSession {
             .try_reserve(1)
             .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
         self.project.set_shutter_for_command(after, after_revision);
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -2232,8 +2208,7 @@ impl ProjectSession {
 
         self.project
             .set_sequence_canvas_for_command(after, after_revision);
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -2263,8 +2238,7 @@ impl ProjectSession {
             .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
 
         self.project.set_master_for_command(after, after_revision);
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -2425,8 +2399,7 @@ impl ProjectSession {
         let history_entry = change_set.clone();
         self.project
             .set_sequences_for_command(after, after_revision);
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -2598,8 +2571,7 @@ impl ProjectSession {
         let history_entry = change_set.clone();
         self.project
             .set_sequences_for_command(after, after_revision);
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -2685,8 +2657,7 @@ impl ProjectSession {
         let change_set = ChangeSet::shaders_changed(before_rows, after_rows)?;
         let history_entry = change_set.clone();
         self.project.set_shaders_for_command(after, after_revision);
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -2752,8 +2723,7 @@ impl ProjectSession {
             .try_reserve(1)
             .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
         self.project.set_buses_for_command(after, after_revision);
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -2805,8 +2775,7 @@ impl ProjectSession {
             marker.into_domain(),
             after_revision,
         );
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -2857,8 +2826,7 @@ impl ProjectSession {
             timeline_time,
             after_revision,
         );
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -2899,8 +2867,7 @@ impl ProjectSession {
             current.clone().with_label_for_command(arguments.label),
             after_revision,
         );
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -2929,8 +2896,7 @@ impl ProjectSession {
 
         self.project
             .remove_timeline_marker_for_command(index, after_revision);
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 
@@ -3020,8 +2986,7 @@ impl ProjectSession {
         );
         self.project
             .insert_timeline_track_for_command(index, track, after_revision);
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok(change_set)
     }
 }

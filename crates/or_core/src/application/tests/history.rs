@@ -586,3 +586,65 @@ fn reopening_a_document_starts_with_empty_session_history() {
         OperationErrorCode::NothingToRedo
     );
 }
+
+#[test]
+fn the_undo_stack_keeps_a_bounded_number_of_edits() {
+    let mut session = fixed_session();
+    // The verb is schema 2; `add_track` sends 1, which the engine refuses for this id.
+    session
+        .execute_command(CommandEnvelope {
+            command_id: "timeline.track.add".to_owned(),
+            schema_version: 2,
+            project_id: ProjectId::from_str(PROJECT_ID).unwrap(),
+            project_instance_id: ProjectInstanceId::from_str(INSTANCE_ID).unwrap(),
+            expected_project_revision: session.project_revision(),
+            arguments: json!({ "track_id": TRACK_A, "kind": "text" }),
+        })
+        .unwrap();
+    let renames = super::super::MAX_HISTORY_DEPTH + 25;
+
+    for index in 0..renames {
+        execute(
+            &mut session,
+            "project.rename",
+            json!({ "name": format!("T{index}") }),
+        )
+        .unwrap();
+    }
+
+    // The stack stops growing at the bound, and the OLDEST edits are the ones gone: the newest
+    // `MAX_HISTORY_DEPTH` renames are still undoable, which is what "bounded" has to mean.
+    assert_eq!(session.history.undo.len(), super::super::MAX_HISTORY_DEPTH);
+
+    let mut undone = 0;
+    while execute(&mut session, "history.undo", json!({})).is_ok() {
+        undone += 1;
+        assert!(undone <= renames, "undo must not loop forever");
+    }
+    assert_eq!(undone, super::super::MAX_HISTORY_DEPTH);
+    // 25 renames fell out of the window, so the earliest name reachable is not the first one.
+    let name = session.project().name().to_owned();
+    assert_eq!(name, "T24");
+}
+
+#[test]
+fn a_bounded_stack_still_undoes_the_edit_that_just_happened() {
+    // The bound must never eat the entry it just recorded: a person's last action is the one they
+    // are most likely to take back.
+    let mut session = fixed_session();
+    // The fixture's `add_track` sends schema 1 for a schema 2 verb; a rename needs no track at all,
+    // so this lane starts from an empty timeline on purpose.
+    for index in 0..super::super::MAX_HISTORY_DEPTH + 10 {
+        execute(
+            &mut session,
+            "project.rename",
+            json!({ "name": format!("N{index}") }),
+        )
+        .unwrap();
+    }
+    execute(&mut session, "history.undo", json!({})).unwrap();
+    assert_eq!(
+        session.project().name(),
+        format!("N{}", super::super::MAX_HISTORY_DEPTH + 8)
+    );
+}

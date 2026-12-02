@@ -231,7 +231,16 @@ impl ProjectSession {
             }
         }
         match direction {
-            HistoryDirection::Undo => self.history.redo.push(moved_entry),
+            HistoryDirection::Undo => {
+                if self.history.redo.len() >= super::MAX_HISTORY_DEPTH {
+                    self.history.redo.remove(0);
+                }
+                self.history.redo.push(moved_entry);
+            }
+            // NOT `push_undo`: that clears the redo stack, which is right for a NEW edit and
+            // wrong here — this entry is being redone, and everything still ahead of it is
+            // work the person asked for. A redo returns an entry the undo stack already held,
+            // so the depth cannot be exceeded.
             HistoryDirection::Redo => self.history.undo.push(moved_entry),
         }
         Ok((before_revision, after_revision, applied_change))
