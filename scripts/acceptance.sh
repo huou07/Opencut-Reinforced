@@ -186,6 +186,15 @@ if command -v flutter >/dev/null 2>&1; then
   run 'Dart formatting' \
     bash -c 'cd apps/or_app && dart format --output=none --set-exit-if-changed .'
 
+  # `flutter analyze` covers lib/, test/ AND integration_test/, which is exactly the set
+  # the hosted lane gates a merge on. Running it here costs ~2 s and catches what the
+  # tests cannot: a fake that stops being concrete. A fixture overriding 31 of 201 gateway
+  # members was left without `noSuchMethod` for three commits and only CI saw it, because
+  # this script had no analyze step at all and `flutter test` does not analyse
+  # integration_test/.
+  run 'Dart analysis (lib, test, integration_test)' \
+    bash -c 'cd apps/or_app && flutter analyze --no-pub'
+
   printf '\n== Flutter widget tests (fake gateway) ==\n'
   out=$(mktemp)
   rc=0
