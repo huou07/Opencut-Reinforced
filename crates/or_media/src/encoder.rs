@@ -367,18 +367,24 @@ fn pick_h264_encoder(plan: &or_core::ExportEncodingPlan) -> Result<H264Pick, Exp
     })
 }
 
-/// Turns an H.264 open failure into a sentence the choosing writer can act on.
+/// Turns an encoder open failure into a sentence the choosing writer can act on.
 ///
-/// A build that carries no usable H.264 encoder answers "Invalid argument" from
-/// the codec context. That string names neither the format nor the way out, and
+/// A build that carries no usable encoder for a profile answers "Invalid argument"
+/// from the codec context. That string names neither the format nor the way out, and
 /// the format choice is exactly what the person in front of the dialog owns.
-fn h264_open_error(encoder: &str, error: ffmpeg::Error) -> ExportEncodeError {
+///
+/// THE FORMAT IS A PARAMETER because this sentence used to be hard-coded to MP4 and
+/// was reached by EVERY non-FFV1 export: a WebM request that failed on an oversized
+/// frame answered "MP4 could not be encoded here … Export WebM or Matroska instead",
+/// telling a person to switch to the format they had already chosen. Driven on this
+/// host with `--profile webm --short-side 20000`.
+fn encoder_open_error(container: &str, encoder: &str, error: ffmpeg::Error) -> ExportEncodeError {
     ExportEncodeError(format!(
-        "MP4 could not be encoded here: the {encoder} encoder did not open \
+        "{container} could not be encoded here: the {encoder} encoder did not open \
          ({error}). The plan picked it, so this is the encoder failing at the \
          export's own size or settings, not a missing one; Settings -> \
-         Performance lists what this machine opened. Export WebM or Matroska \
-         instead if the file matters more than the format."
+         Performance lists what this machine opened. Choose a smaller delivery \
+         size, or another format, if the file matters more than the shape."
     ))
 }
 
@@ -426,6 +432,21 @@ pub enum FfmpegExportProfile {
     /// build carries on this host (VideoToolbox on macOS, Media Foundation on
     /// Windows, a vendor encoder when one is linked).
     Mp4H264Aac,
+}
+
+impl FfmpegExportProfile {
+    /// The container this profile writes, as a person reads it.
+    ///
+    /// Used where a refusal has to name the thing that failed. A sentence that
+    /// hard-codes one container is wrong for the other two, and this product has
+    /// three profiles.
+    pub const fn container_name(self) -> &'static str {
+        match self {
+            Self::MatroskaFfv1PcmS16le => "Matroska",
+            Self::WebmVp9Opus => "WebM",
+            Self::Mp4H264Aac => "MP4",
+        }
+    }
 }
 
 /// What this build can actually offer from the Export dialog.
@@ -1107,7 +1128,9 @@ impl FfmpegExportWriter {
             };
             video_context
                 .open_as_with(video_codec, options)
-                .map_err(|error| h264_open_error(video_codec.name(), error))
+                .map_err(|error| {
+                    encoder_open_error(profile.container_name(), video_codec.name(), error)
+                })
                 .map(|encoder| (encoder, hardware_frames))?
         } else {
             // FFV1 slices are independent, so the lossless profile can encode
@@ -1828,6 +1851,39 @@ pub fn keyframe_interval_frames(frame_rate_numerator: u32, frame_rate_denominato
         / f64::from(frame_rate_denominator))
     .round() as u32;
     frames.clamp(1, MAX)
+}
+
+#[cfg(test)]
+mod container_name_tests {
+    use super::FfmpegExportProfile;
+
+    #[test]
+    fn every_profile_names_its_own_container() {
+        // The refusal this feeds used to hard-code "MP4" and was reached by every
+        // non-FFV1 export: a WebM request failing on an oversized frame told a person
+        // to switch to WebM. Driven on this host with `--profile webm --short-side 20000`.
+        assert_eq!(FfmpegExportProfile::Mp4H264Aac.container_name(), "MP4");
+        assert_eq!(FfmpegExportProfile::WebmVp9Opus.container_name(), "WebM");
+        assert_eq!(
+            FfmpegExportProfile::MatroskaFfv1PcmS16le.container_name(),
+            "Matroska"
+        );
+        // Three profiles, three DISTINCT names: a copy-paste duplicate would pass a
+        // per-profile assertion and still name the wrong container for one of them.
+        let names = [
+            FfmpegExportProfile::Mp4H264Aac.container_name(),
+            FfmpegExportProfile::WebmVp9Opus.container_name(),
+            FfmpegExportProfile::MatroskaFfv1PcmS16le.container_name(),
+        ];
+        let mut sorted = names.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(
+            sorted.len(),
+            names.len(),
+            "two profiles share a name: {names:?}"
+        );
+    }
 }
 
 #[cfg(test)]
