@@ -94,6 +94,25 @@ discovering later:
 This is recorded as an OPEN question, not as a defect: no code change can settle it,
 and shipping the licence text does not make it settled.
 
+## The build now says what it is
+
+`or version` answered name, version and core API version and stopped, so a script or
+a support exchange could not learn the licence without opening the repository. `AppInfo`
+gained `license` (`"GPL-3.0-or-later"`, a constant in `or_core` beside `APP_NAME`
+because a binary's licence cannot change without the binary), the bridge forwards it,
+the generated FRB type carries it, and the settings diagnostics draw a **Licence** row
+beside the version.
+
+Lane `version_names_the_licence_it_is_distributed_under` asserts the JSON **and** that
+the workspace manifest says the same string — the claim is written twice and the second
+copy is the one that reaches a person, so something has to compare them. **Proven red**
+by pointing the constant at `"MIT"`: `assertion left == right failed / left:
+String("MIT")`.
+
+Two Dart fixtures needed the new required field (`performance_panel_test.dart:244`,
+`widget_test.dart:14898`); both were compile errors rather than silent passes, which is
+the outcome a required field should produce.
+
 ## What this does NOT claim
 
 - **No legal review.** This is an engineering change: the text shipped is the

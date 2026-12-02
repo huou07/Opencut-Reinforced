@@ -235,12 +235,18 @@ pub use workspace_session::{
 
 const APP_NAME: &str = "Opencut Reinforced";
 const CORE_API_VERSION: u32 = 1;
+/// The SPDX identifier of this build's licence, in step with `Cargo.toml`'s
+/// workspace `license`. It is a constant rather than a runtime read because a
+/// binary's licence cannot change without the binary changing.
+const APP_LICENSE: &str = "GPL-3.0-or-later";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AppInfo {
     pub name: String,
     pub version: String,
     pub core_api_version: u32,
+    /// The licence this build is distributed under, as an SPDX identifier.
+    pub license: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -259,6 +265,7 @@ pub fn app_info() -> AppInfo {
         name: APP_NAME.to_owned(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         core_api_version: CORE_API_VERSION,
+        license: APP_LICENSE.to_owned(),
     }
 }
 

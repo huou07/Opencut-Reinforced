@@ -11475,10 +11475,12 @@ impl SseDecode for crate::api::AppInfo {
         let mut var_name = <String>::sse_decode(deserializer);
         let mut var_version = <String>::sse_decode(deserializer);
         let mut var_coreApiVersion = <u32>::sse_decode(deserializer);
+        let mut var_license = <String>::sse_decode(deserializer);
         return crate::api::AppInfo {
             name: var_name,
             version: var_version,
             core_api_version: var_coreApiVersion,
+            license: var_license,
         };
     }
 }
@@ -16850,6 +16852,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::AppInfo {
             self.name.into_into_dart().into_dart(),
             self.version.into_into_dart().into_dart(),
             self.core_api_version.into_into_dart().into_dart(),
+            self.license.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -20302,6 +20305,7 @@ impl SseEncode for crate::api::AppInfo {
         <String>::sse_encode(self.name, serializer);
         <String>::sse_encode(self.version, serializer);
         <u32>::sse_encode(self.core_api_version, serializer);
+        <String>::sse_encode(self.license, serializer);
     }
 }
 

@@ -58,6 +58,26 @@ fn version_has_human_and_json_output() {
     assert_eq!(value["core_api_version"], 1);
 }
 
+/// `or version` is the only thing a build answers when somebody asks what it is. The
+/// licence is part of that answer: under GPLv3 the terms belong to whoever redistributes
+/// the binary, and the answer has to be readable without opening the repository.
+///
+/// It is a CONSTANT in `or_core`, so this lane is what stops the two from drifting — the
+/// SPDX string here and `Cargo.toml`'s workspace `license` are the same claim written
+/// twice, and the second copy is the one that reaches a person.
+#[test]
+fn version_names_the_licence_it_is_distributed_under() {
+    let value = json(&["version", "--json"]);
+    assert_eq!(value["license"], "GPL-3.0-or-later");
+
+    let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml");
+    let manifest = std::fs::read_to_string(manifest).expect("the workspace manifest is readable");
+    assert!(
+        manifest.contains("license = \"GPL-3.0-or-later\""),
+        "the workspace manifest's licence and the one this build reports must be one claim"
+    );
+}
+
 #[test]
 fn health_has_human_and_json_output() {
     let human = spawn(&["health"]);

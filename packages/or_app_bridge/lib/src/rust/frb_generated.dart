@@ -12449,12 +12449,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   AppInfo dco_decode_app_info(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return AppInfo(
       name: dco_decode_String(arr[0]),
       version: dco_decode_String(arr[1]),
       coreApiVersion: dco_decode_u_32(arr[2]),
+      license: dco_decode_String(arr[3]),
     );
   }
 
@@ -15603,10 +15604,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_name = sse_decode_String(deserializer);
     var var_version = sse_decode_String(deserializer);
     var var_coreApiVersion = sse_decode_u_32(deserializer);
+    var var_license = sse_decode_String(deserializer);
     return AppInfo(
       name: var_name,
       version: var_version,
       coreApiVersion: var_coreApiVersion,
+      license: var_license,
     );
   }
 
@@ -20021,6 +20024,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.name, serializer);
     sse_encode_String(self.version, serializer);
     sse_encode_u_32(self.coreApiVersion, serializer);
+    sse_encode_String(self.license, serializer);
   }
 
   @protected

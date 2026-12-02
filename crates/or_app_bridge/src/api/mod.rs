@@ -3,6 +3,7 @@ pub struct AppInfo {
     pub name: String,
     pub version: String,
     pub core_api_version: u32,
+    pub license: String,
 }
 
 #[derive(Clone, Debug)]
@@ -22,6 +23,7 @@ pub fn app_info() -> AppInfo {
         name: info.name,
         version: info.version,
         core_api_version: info.core_api_version,
+        license: info.license,
     }
 }
 

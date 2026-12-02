@@ -14899,6 +14899,7 @@ class _FakeCoreGateway implements CoreGateway {
     name: 'Fixture Core App',
     version: '9.8.7-test',
     coreApiVersion: 4,
+    license: 'GPL-3.0-or-later',
   );
 
   @override

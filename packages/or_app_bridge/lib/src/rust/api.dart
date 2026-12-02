@@ -20,16 +20,21 @@ class AppInfo {
   final String name;
   final String version;
   final int coreApiVersion;
+  final String license;
 
   const AppInfo({
     required this.name,
     required this.version,
     required this.coreApiVersion,
+    required this.license,
   });
 
   @override
   int get hashCode =>
-      name.hashCode ^ version.hashCode ^ coreApiVersion.hashCode;
+      name.hashCode ^
+      version.hashCode ^
+      coreApiVersion.hashCode ^
+      license.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -38,7 +43,8 @@ class AppInfo {
           runtimeType == other.runtimeType &&
           name == other.name &&
           version == other.version &&
-          coreApiVersion == other.coreApiVersion;
+          coreApiVersion == other.coreApiVersion &&
+          license == other.license;
 }
 
 class Capability {

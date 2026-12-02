@@ -241,7 +241,12 @@ class _FakeGateway implements CoreGateway {
 
   @override
   Future<AppInfo> appInfo() async =>
-      const AppInfo(name: 'Fixture', version: '0', coreApiVersion: 1);
+      const AppInfo(
+        name: 'Fixture',
+        version: '0',
+        coreApiVersion: 1,
+        license: 'GPL-3.0-or-later',
+      );
 
   @override
   Future<HealthStatus> health() async => const HealthStatus(status: 'ok');
