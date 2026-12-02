@@ -11493,10 +11493,12 @@ fn run_export_start(args: &[OsString], json: bool) -> Result<String, CliError> {
                 ));
             }
             if !path.is_dir() {
-                return Err(CliError::usage(
-                    json,
-                    "--reuse-from must name a folder a sequence was delivered to",
-                ));
+                // Two different mistakes, two different sentences: a folder that is not there and
+                // a path that is a FILE both used to answer "a folder a sequence was delivered
+                // to", which is true of neither and sends a person looking for a delivery that
+                // was never expected.
+                let message = reuse_from_refusal(&path, json);
+                return Err(CliError::usage(json, message));
             }
             Ok(path.to_string_lossy().into_owned())
         })
@@ -11801,6 +11803,25 @@ fn resolve_export_profile(
             json,
             "--destination must end in .mp4, .webm, .mkv, or .wav, or --profile must name the format; a sequence writes a folder, which needs --profile png",
         )),
+    }
+}
+
+/// What `--reuse-from` says about a path that is not a folder.
+///
+/// Two mistakes, two sentences: a folder that is not there and a path that is a FILE used to
+/// share "must name a folder a sequence was delivered to", which is true of neither and sends a
+/// person looking for a delivery nobody expected.
+fn reuse_from_refusal(path: &std::path::Path, _json: bool) -> String {
+    if path.exists() {
+        format!(
+            "--reuse-from names {}, which is not a folder; point it at the folder a PNG sequence was written to",
+            path.display()
+        )
+    } else {
+        format!(
+            "--reuse-from names {}, which does not exist; point it at the folder a PNG sequence was written to",
+            path.display()
+        )
     }
 }
 
@@ -14465,6 +14486,31 @@ mod export_profile_choice_tests {
     /// A folder destination is legal when the profile is named, which is the
     /// whole reason the sequence format was unreachable from the CLI: a folder
     /// called `episode-frames` has no extension to read.
+    #[test]
+    fn a_reuse_folder_that_is_missing_is_not_a_render_that_never_happened() {
+        // Both mistakes -- a folder that is not there and a path that IS a file -- answered
+        // "--reuse-from must name a folder a sequence was delivered to", which is true of
+        // neither and sends a person looking for a delivery nobody expected. Driven on this
+        // host with `--reuse-from /tmp/nope-nothing-here` and with `--reuse-from s.json`.
+        let missing = std::path::Path::new("/tmp/or-no-such-delivery-4b8");
+        assert!(!missing.exists());
+        let message = super::reuse_from_refusal(missing, false);
+        assert!(message.contains("does not exist"), "{message}");
+        assert!(
+            !message.contains("delivered to"),
+            "a missing folder must not be reported as a delivery that was never made: {message}"
+        );
+
+        // A path that IS there but is not a folder: a different mistake, a different sentence,
+        // and the sentence names the path so a person can see which one they gave.
+        let scratch = or_scratch::Scratch::new("reuse-refusal");
+        let file = scratch.path().join("a-file.png");
+        std::fs::write(&file, b"x").unwrap();
+        let message = super::reuse_from_refusal(&file, false);
+        assert!(message.contains("not a folder"), "{message}");
+        assert!(message.contains("a-file.png"), "{message}");
+    }
+
     #[test]
     fn a_container_is_spelled_the_way_the_product_spells_it() {
         // The export writes a .mkv file and calls the format "Matroska" in its own refusals, while
