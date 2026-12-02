@@ -6,6 +6,25 @@ Scope: the attributes OR holds itself to, how each is measured, and which gaps
 are known. The current runtime target is the local macOS app on the owner's M5
 MacBook Air; older Linux/hosted numbers are historical, not a current baseline.
 
+## A 2 000-clip project opens in 9.7 ms and a clip page costs 0.01 ms (2026-12-02)
+
+Measured on the Debian host at `51a5cb96`, release, median of five:
+`OR_PROJECT_OPEN clips=2000 bytes=4523790 decode=9.70ms page=0.01ms`. Decoding a 4.5 MB document
+is **9.70 ms**; answering the first page of 100 clips is **0.01 ms**, because paging slices a `Vec`
+it already holds. The same open through the CLI is 15.1 ms — decode plus process start and the file
+read.
+
+**The first measurement of this was wrong.** `target/debug/or` answered the same question with
+126 ms, and two different verbs answering identically is what identified the cost as the LOAD; the
+126 was the DEBUG build (the codec is a serde derive over a deeply nested document). Release is
+15.1 ms, a factor of nine. Nothing was optimised: 9.7 ms to open a project at this size is not a
+stutter, and the number that would have argued for work was an artefact of the binary.
+
+Not claimed: the fixture's clips are TEXT clips, so a document of 2 000 MEDIA clips — larger per
+clip — is unmeasured; and nothing here measures the window's widget tree, ruler or painter, which
+are Flutter costs. Lane: `crates/or_core/tests/project_open_cost.rs` (`#[ignore]`, release). Page:
+`docs/evidence/2026-12-02/what-a-big-project-costs.md`.
+
 ## A preview snapshot costs 20 µs with scopes and 0.09 µs without (2026-11-16)
 
 Measured on the M5 at `160e4058`, 2 000 calls after 50 warm-ups, building the whole
