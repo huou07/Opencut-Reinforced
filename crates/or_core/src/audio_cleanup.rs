@@ -28,10 +28,23 @@ const CLEANUP_TIMEOUT: Duration = Duration::from_secs(900);
 /// How often the bounded wait checks the child.
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
-/// The noisiest floor this accepts, and the quietest. The range is wide enough for
-/// real material and narrow enough that a typo is refused rather than run.
-const MIN_NOISE_FLOOR_DB: i32 = -120;
-const MAX_NOISE_FLOOR_DB: i32 = -1;
+/// The floor range THIS product accepts, and the range the filter does.
+///
+/// These were two different questions answered by one pair of numbers: the request validator
+/// admitted -120..=-1 while `afftdn` accepts -80..=-20, so a MEASURED floor outside the filter's
+/// range was valid input and a failed run. Driven on this host: a 440 Hz tone at -72 dB measured a
+/// floor below -80, the filter answered `Value … for parameter 'nf' out of range [-80 - -20]`, and
+/// the cleanup reported `CLEANUP_GENERATION_FAILED` on material that is merely quiet — not silent,
+/// which has its own refusal.
+///
+/// The request range is now the INTERSECTION: what this build can actually run. A caller asking for
+/// something the filter cannot do is a bad argument, not a failed render.
+const MIN_NOISE_FLOOR_DB: i32 = FILTER_MIN_NOISE_FLOOR_DB;
+const MAX_NOISE_FLOOR_DB: i32 = FILTER_MAX_NOISE_FLOOR_DB;
+
+/// The floor range FFmpeg's `afftdn` accepts, checked against the SHIPPED binary by running it.
+const FILTER_MIN_NOISE_FLOOR_DB: i32 = -80;
+const FILTER_MAX_NOISE_FLOOR_DB: i32 = -20;
 
 /// FFmpeg's own reduction range for `afftdn`.
 const MAX_REDUCTION_DB: u32 = 97;
@@ -203,9 +216,35 @@ pub fn clean_audio(request: &AudioCleanupRequest) -> Result<AudioCleanupResult, 
         ));
     }
 
+    // THE FILTER WRITES TO A STAGING FILE, not to the destination.
+    //
+    // The failure paths below delete the destination, which is right for a file this run half-wrote
+    // and wrong for one that was already there: a cleanup that fails used to destroy the previous
+    // result. Measured before this change — a destination holding a good 88 kB WAV became
+    // `CLEANUP_GENERATION_FAILED` AND the good result was gone.
+    //
+    // Staged beside the destination (same directory, so a rename is atomic on one filesystem) and
+    // published only on success. `.or-cleanup-` keeps it out of the way of a person's own files, and
+    // it carries the pid so two cleanups into one folder cannot collide.
+    let staging = request.destination.with_file_name(format!(
+        // NO trailing `.part`: ffmpeg infers the output container from the extension, so a staging
+        // name ending in `.part` made every run fail with `GenerationFailed` — the first version of
+        // this fix did exactly that. The leading dot and the pid keep it out of the way instead.
+        ".or-cleanup-{}-{}",
+        std::process::id(),
+        request
+            .destination
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    ));
+    let staged_request = AudioCleanupRequest {
+        destination: staging.clone(),
+        ..request.clone()
+    };
     let executable = ffmpeg_executable();
     let mut child = Command::new(&executable)
-        .args(audio_cleanup_arguments(request))
+        .args(audio_cleanup_arguments(&staged_request))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -217,7 +256,9 @@ pub fn clean_audio(request: &AudioCleanupRequest) -> Result<AudioCleanupResult, 
         match child.try_wait() {
             Ok(Some(status)) => {
                 if !status.success() {
-                    let _ = std::fs::remove_file(&request.destination);
+                    // The STAGING file, never the destination: whatever was there before this run
+                    // is not this run's to delete.
+                    let _ = std::fs::remove_file(&staging);
                     return Err(AudioCleanupError::new(
                         AudioCleanupErrorCode::GenerationFailed,
                     ));
@@ -228,14 +269,14 @@ pub fn clean_audio(request: &AudioCleanupRequest) -> Result<AudioCleanupResult, 
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
-                    let _ = std::fs::remove_file(&request.destination);
+                    let _ = std::fs::remove_file(&staging);
                     return Err(AudioCleanupError::new(AudioCleanupErrorCode::TimedOut));
                 }
                 std::thread::sleep(POLL_INTERVAL);
             }
             Err(_) => {
                 let _ = child.kill();
-                let _ = std::fs::remove_file(&request.destination);
+                let _ = std::fs::remove_file(&staging);
                 return Err(AudioCleanupError::new(
                     AudioCleanupErrorCode::GenerationFailed,
                 ));
@@ -243,15 +284,18 @@ pub fn clean_audio(request: &AudioCleanupRequest) -> Result<AudioCleanupResult, 
         }
     }
 
-    let bytes_written = std::fs::metadata(&request.destination)
+    let bytes_written = std::fs::metadata(&staging)
         .map(|metadata| metadata.len())
         .unwrap_or(0);
     if bytes_written == 0 {
-        let _ = std::fs::remove_file(&request.destination);
+        let _ = std::fs::remove_file(&staging);
         return Err(AudioCleanupError::new(
             AudioCleanupErrorCode::GenerationFailed,
         ));
     }
+    // Published only now, so a failure leaves the previous result exactly as it was.
+    std::fs::rename(&staging, &request.destination)
+        .map_err(|_| AudioCleanupError::new(AudioCleanupErrorCode::GenerationFailed))?;
 
     Ok(AudioCleanupResult {
         destination: request.destination.clone(),
@@ -749,6 +793,67 @@ mod tests {
         })
         .unwrap_err();
         assert_eq!(error.code(), AudioCleanupErrorCode::InvalidArguments);
+    }
+
+    #[test]
+    fn the_accepted_floor_range_is_the_one_the_filter_accepts() {
+        // The validator admitted -120..=-1 while `afftdn` accepts -80..=-20, so a MEASURED floor
+        // outside the filter's range was valid input and a failed run. Driven on this host: a
+        // 440 Hz tone at -72 dB measured below -80, the filter answered `Value … for parameter 'nf'
+        // out of range [-80 - -20]`, and the cleanup reported GENERATION_FAILED on material that was
+        // merely quiet.
+        assert_eq!(MIN_NOISE_FLOOR_DB, FILTER_MIN_NOISE_FLOOR_DB);
+        assert_eq!(MAX_NOISE_FLOOR_DB, FILTER_MAX_NOISE_FLOOR_DB);
+        // Both ends, because a range that is right at one end and wrong at the other is the shape
+        // this defect had.
+        for out_of_range in [FILTER_MIN_NOISE_FLOOR_DB - 1, FILTER_MAX_NOISE_FLOOR_DB + 1] {
+            let error = clean_audio(&AudioCleanupRequest {
+                noise_floor_db: out_of_range,
+                ..request()
+            })
+            .unwrap_err();
+            assert_eq!(
+                error.code(),
+                AudioCleanupErrorCode::InvalidArguments,
+                "a floor the filter cannot run must be a bad argument, not a failed render"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cleanup_never_removes_the_destination_it_was_given() {
+        // The failure paths used `remove_file(&request.destination)`, which is right for a file this
+        // run half-wrote and wrong for one that was already there. Measured: a destination holding a
+        // good 88 kB WAV became GENERATION_FAILED and the good result was gone.
+        //
+        // The permanent rule is checked in the SOURCE, because a fixture cannot reach it
+        // deterministically: ffmpeg opens its OUTPUT last, so a bad INPUT leaves the destination
+        // untouched and a lane built on one stays green under the old code. This is the same move
+        // the render-pool lane makes — the property belongs to the file, and the file is readable.
+        let source =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/audio_cleanup.rs"))
+                .expect("the crate's own source");
+        let body_start = source
+            .find("pub fn clean_audio(")
+            .expect("clean_audio exists");
+        let body = &source[body_start..];
+        let body_end = body.find("\n}\n").expect("clean_audio ends");
+        let body = &body[..body_end];
+        assert!(
+            !body.contains("remove_file(&request.destination)"),
+            "clean_audio must never delete the destination it was given: a failed run has no claim \
+             on a file that was already there"
+        );
+        assert!(
+            body.contains("remove_file(&staging)"),
+            "clean_audio must clean up its own staging file"
+        );
+        // And the staging name must keep the extension, or ffmpeg cannot infer its container — the
+        // first version of this fix staged as `.part` and every run failed.
+        assert!(
+            body.contains(r#".or-cleanup-{}-{}"#),
+            "the staging name must not add a suffix of its own"
+        );
     }
 
     #[test]
