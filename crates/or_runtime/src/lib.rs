@@ -1079,6 +1079,7 @@ impl ResourceBudget {
             return Err(BudgetAcquireError::ByteLimit {
                 limit: self.limits.max_bytes,
                 requested_bytes: bytes,
+                in_use: state.bytes,
             });
         }
         let projected = state.bytes + bytes;
@@ -1126,8 +1127,17 @@ impl Drop for BudgetLease {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BudgetAcquireError {
-    InFlightLimit { limit: usize },
-    ByteLimit { limit: u64, requested_bytes: u64 },
+    InFlightLimit {
+        limit: usize,
+    },
+    ByteLimit {
+        limit: u64,
+        requested_bytes: u64,
+        /// What other work already holds, which is the number that explains the
+        /// refusal: `requested_bytes` can be well UNDER `limit` and still be rejected
+        /// because the rest is in use.
+        in_use: u64,
+    },
 }
 
 impl fmt::Display for BudgetAcquireError {
@@ -1142,9 +1152,12 @@ impl fmt::Display for BudgetAcquireError {
             Self::ByteLimit {
                 limit,
                 requested_bytes,
+                in_use,
             } => write!(
                 formatter,
-                "runtime byte budget exceeded (limit {limit}, request {requested_bytes})"
+                "runtime byte budget exceeded (limit {limit}, in use {in_use}, request \
+                 {requested_bytes}, short by {})",
+                (in_use + requested_bytes).saturating_sub(*limit)
             ),
         }
     }
@@ -1560,6 +1573,46 @@ impl fmt::Display for CapabilitySelectionError {
 impl Error for CapabilitySelectionError {}
 
 #[cfg(test)]
+mod byte_limit_tests {
+    use super::{BudgetAcquireError, BudgetLimits, RuntimeBudgets};
+
+    #[test]
+    fn a_refusal_names_what_is_already_in_use() {
+        // A person saw `runtime byte budget exceeded (limit 268435456, request 56428200)`
+        // and could not tell why a 56 MB request was refused against a 256 MiB limit:
+        // the number that explains it — what other work already holds — was not in the
+        // sentence. It is now, along with how much the request overshoots by.
+        let limits = BudgetLimits::new(4, 1_000).expect("a usable limit");
+        let budgets = RuntimeBudgets::new(limits, limits, limits);
+        let first = budgets.decode().try_acquire(800).expect("the first fits");
+        match budgets.decode().try_acquire(300) {
+            Err(BudgetAcquireError::ByteLimit {
+                limit,
+                requested_bytes,
+                in_use,
+            }) => {
+                assert_eq!(limit, 1_000);
+                assert_eq!(requested_bytes, 300, "the request was UNDER the limit");
+                assert_eq!(
+                    in_use, 800,
+                    "and the sentence must say what is holding the rest"
+                );
+                let message = BudgetAcquireError::ByteLimit {
+                    limit,
+                    requested_bytes,
+                    in_use,
+                }
+                .to_string();
+                assert!(message.contains("in use 800"), "{message}");
+                assert!(message.contains("short by 100"), "{message}");
+            }
+            other => panic!("expected a byte-limit refusal, got {other:?}"),
+        }
+        drop(first);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::{
@@ -1897,6 +1950,7 @@ mod tests {
             Err(BudgetAcquireError::ByteLimit {
                 limit: 10,
                 requested_bytes: 11,
+                in_use: 0,
             })
         ));
     }
@@ -1927,6 +1981,7 @@ mod tests {
             Err(BudgetAcquireError::ByteLimit {
                 limit: 10,
                 requested_bytes: 11,
+                in_use: 0,
             })
         ));
         assert_eq!(
