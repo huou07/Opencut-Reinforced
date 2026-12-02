@@ -626,6 +626,10 @@ mod desktop {
                             );
                         }
                     };
+                    let short_side = match checked_short_side(short_side) {
+                        Ok(short_side) => short_side,
+                        Err((code, message)) => return ExportResponse::failure(code, message),
+                    };
                     let output_size = export_size(
                         program.canvas,
                         short_side,
@@ -7112,6 +7116,75 @@ mod desktop {
     /// where the caller asked for absence, which is exactly the defect the PNG
     /// sequence had before it asked for a transparent background. Filling the
     /// hole with black while reporting success is a worse answer than saying no.
+    pub(super) fn background_choice(
+        profile: ExportProfile,
+        requested: Option<bool>,
+    ) -> Result<bool, (&'static str, String)> {
+        let transparent = requested.unwrap_or_else(|| profile.default_transparent_background());
+        if transparent && !profile.stores_alpha() {
+            return Err((
+                "ALPHA_NOT_SUPPORTED",
+                format!(
+                    "the {} profile stores no alpha channel, so its frames cannot be composited \
+                     over transparency; choose the PNG sequence or the lossless Matroska profile, \
+                     or ask for an opaque background",
+                    profile.extension()
+                ),
+            ));
+        }
+        Ok(transparent)
+    }
+
+    /// Whether a requested delivery short side is one this build will honour.
+    ///
+    /// It would be simpler to clamp, and `even_dimension` did: every value from 0 to 17 was
+    /// accepted and every one produced **28 x 16**, silently. A person asking for a 15-pixel short
+    /// side is asking for something nonsensical, but they are not asking for 16, and a delivery
+    /// whose size was chosen for them without a word is the kind of result this product is not
+    /// supposed to produce.
+    ///
+    /// The bounds are the canvas's own, because that is the range the rest of the product already
+    /// agrees is a real picture: below `SequenceCanvas::MIN_SIDE` no canvas exists, and above
+    /// `SequenceCanvas::MAX_SIDE` no canvas exists either.
+    ///
+    /// NOT a claim about what the ENCODER accepts. Measured on this host: a 7680 short side (8K
+    /// UHD) fails to open both libvpx-vp9 and libx264 while 4320 succeeds, and that ceiling is a
+    /// property of the runtime and the machine, not of the timeline. Refusing here would refuse
+    /// sizes a better-encoder host can deliver.
+    pub(super) fn checked_short_side(
+        short_side: Option<u32>,
+    ) -> Result<Option<u32>, (&'static str, String)> {
+        let Some(short_side) = short_side else {
+            return Ok(None);
+        };
+        let lowest = or_core::SequenceCanvas::MIN_SIDE;
+        let highest = or_core::SequenceCanvas::MAX_SIDE;
+        if !(lowest..=highest).contains(&short_side) {
+            return Err((
+                "EXPORT_SHORT_SIDE_OUT_OF_RANGE",
+                format!(
+                    "a {short_side}-pixel short side is outside the range this build can deliver; \
+                 choose between {lowest} and {highest}"
+                ),
+            ));
+        }
+        // EVEN, because a video frame's dimensions must be: `even_dimension` rounds down, so an odd
+        // request would come back as a size nobody asked for. The range check alone did not catch
+        // this -- 17 is inside 16..=7680 and still became 16 in the size computation.
+        if short_side % 2 != 0 {
+            return Err((
+                "EXPORT_SHORT_SIDE_NOT_EVEN",
+                format!(
+                    "a {short_side}-pixel short side cannot be delivered; video frames need even \
+                 dimensions, so choose {} or {}",
+                    short_side - 1,
+                    short_side + 1
+                ),
+            ));
+        }
+        Ok(Some(short_side))
+    }
+
     /// The source a destination would REPLACE, if it is one.
     ///
     /// An export writes over its destination — staged and renamed, so a failure leaves the old file
@@ -7143,25 +7216,6 @@ mod desktop {
             }
         }
         None
-    }
-
-    pub(super) fn background_choice(
-        profile: ExportProfile,
-        requested: Option<bool>,
-    ) -> Result<bool, (&'static str, String)> {
-        let transparent = requested.unwrap_or_else(|| profile.default_transparent_background());
-        if transparent && !profile.stores_alpha() {
-            return Err((
-                "ALPHA_NOT_SUPPORTED",
-                format!(
-                    "the {} profile stores no alpha channel, so its frames cannot be composited \
-                     over transparency; choose the PNG sequence or the lossless Matroska profile, \
-                     or ask for an opaque background",
-                    profile.extension()
-                ),
-            ));
-        }
-        Ok(transparent)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -19158,6 +19212,57 @@ mod alpha_background_tests {
             !ExportProfile::WebmVp9Opus.stores_alpha(),
             "VP9 is a YUV format with no alpha plane in this build"
         );
+    }
+}
+
+#[cfg(test)]
+mod short_side_tests {
+    use super::desktop::checked_short_side;
+
+    #[test]
+    fn a_delivery_size_this_build_cannot_honour_is_refused_rather_than_quietly_changed() {
+        // Measured on this host: --short-side 0, 1, 8, 15 and 17 were every one ACCEPTED, and
+        // every one produced 28x16. `even_dimension` clamps to the canvas MIN_SIDE and rounds
+        // down, so the request was rewritten to a size the person never asked for, silently.
+        for refused in [0, 1, 8, 15] {
+            match checked_short_side(Some(refused)) {
+                Ok(Some(answer)) => panic!(
+                    "a {refused}-pixel short side was accepted and would be drawn at {answer}"
+                ),
+                Ok(None) => panic!("a stated short side must not answer nothing"),
+                Err((code, message)) => {
+                    assert_eq!(code, "EXPORT_SHORT_SIDE_OUT_OF_RANGE");
+                    assert!(
+                        message.contains("16") && message.contains("7680"),
+                        "{message}"
+                    );
+                }
+            }
+        }
+        // Inside the range but ODD. The range check alone let 17 through and the size
+        // computation drew it at 16 -- the same silent rewrite, one boundary over.
+        for odd in [17, 721] {
+            match checked_short_side(Some(odd)) {
+                Ok(Some(answer)) => {
+                    panic!("a {odd}-pixel short side was accepted and would be drawn at {answer}")
+                }
+                Ok(None) => panic!("a stated short side must not answer nothing"),
+                Err((code, message)) => {
+                    assert_eq!(code, "EXPORT_SHORT_SIDE_NOT_EVEN");
+                    assert!(message.contains(&(odd - 1).to_string()), "{message}");
+                    assert!(message.contains(&(odd + 1).to_string()), "{message}");
+                }
+            }
+        }
+        // Above the ceiling, because a range wrong at one end is a shape this project has
+        // shipped before.
+        assert!(checked_short_side(Some(8_000)).is_err());
+        // And a deliverable size must pass through UNCHANGED: the refusal exists to stop silent
+        // rewriting, not to start rewriting in the other direction.
+        for honest in [16, 720, 1_080, 4_320] {
+            assert_eq!(checked_short_side(Some(honest)), Ok(Some(honest)));
+        }
+        assert_eq!(checked_short_side(None), Ok(None));
     }
 }
 

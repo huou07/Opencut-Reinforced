@@ -446,6 +446,8 @@ String? exportRefusalSentence(String code) => switch (code) {
   'EXPORT_CANCELLED' =>
     'That export was cancelled before it finished, so nothing new was written.',
   'EXPORT_MEDIA_DECODE_FAILED' => 'A clip could not be decoded, so the export stopped. Relink or replace that clip, then export again.',
+  'EXPORT_SHORT_SIDE_NOT_EVEN' => 'A video frame needs even dimensions, so that delivery height cannot be used. Choose the even size beside it.',
+  'EXPORT_SHORT_SIDE_OUT_OF_RANGE' => 'That delivery size is outside the range OR can render. Choose a short side between 16 and 7680 pixels.',
   'EXPORT_MEMORY_BUDGET_EXCEEDED' => 'This delivery needs more memory than OR is allowed to hold, so the export stopped before reading any clip. Choose a smaller delivery size, or close another project, then export again.',
   'EXPORT_ENCODE_FAILED' => 'The encoder stopped while writing this delivery. Try a different profile, or export again.',
   'EXPORT_PUBLISH_FAILED' => 'The file was written but could not be moved into place. Choose another destination folder and export again.',
