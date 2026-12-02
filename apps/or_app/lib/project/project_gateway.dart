@@ -661,6 +661,7 @@ class ProjectPreviewState {
     this.presentedTime,
     this.sequenceFrameRate,
     this.contentEnd,
+    this.carriesSound = true,
     this.errorCode,
     this.errorMessage,
     this.scopes,
@@ -676,6 +677,12 @@ class ProjectPreviewState {
   final ProjectRationalTime? presentedTime;
   final ProjectRationalRate? sequenceFrameRate;
   final ProjectRationalTime? contentEnd;
+
+  /// Whether anything in the loaded programme makes a sound.
+  ///
+  /// Defaults to TRUE, because a dialog that hid the audio option on the strength of a guess would
+  /// remove a working export. Only the engine's own answer clears it.
+  final bool carriesSound;
   final bool playing;
   final BigInt generation;
   final BigInt frameSequence;

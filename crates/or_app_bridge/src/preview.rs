@@ -14,6 +14,12 @@ pub(crate) struct PreviewSnapshot {
     /// snapshot crosses the bridge, and a renderer type that leaked into it made
     /// the code generator bind an opaque handle nobody can construct.
     pub scopes: Option<crate::api::views::PreviewScopesView>,
+    /// Whether anything in the loaded programme makes a sound.
+    ///
+    /// A view-level fact rather than a track kind: a video track with an audio-bearing clip makes
+    /// sound, and so does a compound clip whose sequence does. The export gate uses the same
+    /// answer to refuse a WAV of nothing; a dialog uses it to say so BEFORE the person picks.
+    pub carries_sound: bool,
     /// The held levels of every audio track, in track order.
     ///
     /// Carried as a view for the same reason the scopes are: a renderer or audio
@@ -1494,6 +1500,7 @@ mod desktop {
                 // un-soloed: a row that disappears when a track is muted leaves a
                 // person unable to tell "muted" from "gone".
                 state.track_order = program.audio_tracks.clone();
+                state.carries_sound = !program.audio_clips.is_empty();
                 state.width = 0;
                 state.height = 0;
                 state.error_code = None;
@@ -3113,6 +3120,16 @@ mod desktop {
         /// The tracks the meters should be reported for, in timeline order, so
         /// the panel can draw a row per track even before it has carried audio.
         track_order: Vec<or_core::TrackId>,
+        /// Whether anything in the loaded programme makes a sound.
+        ///
+        /// The same question the export gate asks before it refuses a sound-only delivery, kept
+        /// here so a DIALOG can ask it before a person picks a WAV: the gate refuses after the
+        /// fact, and "Export audio" was offered for a project with no audio without a word.
+        ///
+        /// Taken from the resolved programme rather than from the track list, because a VIDEO
+        /// track can carry a clip with sound and a compound clip's sound comes from inside its
+        /// sequence -- neither is visible in a track kind.
+        carries_sound: bool,
         /// The meter for the summed output: what the device plays and what the
         /// encoder writes, rather than what any one track contributed.
         master_meter: Arc<std::sync::Mutex<Meter>>,
@@ -3149,6 +3166,7 @@ mod desktop {
                 scopes: None,
                 track_meters: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
                 track_order: Vec::new(),
+                carries_sound: false,
                 master_meter: Arc::new(std::sync::Mutex::new(Meter::new())),
                 bus_meters: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
                 bus_order: Vec::new(),
@@ -3176,6 +3194,7 @@ mod desktop {
                     .clone()
                     .or_else(|| self.audio_error.as_ref().map(AudioFailure::message)),
                 scopes: self.scopes.clone(),
+                carries_sound: self.carries_sound,
                 track_levels: {
                     let meters = lock(&self.track_meters);
                     self.track_order

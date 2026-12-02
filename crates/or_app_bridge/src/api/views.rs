@@ -382,6 +382,13 @@ pub struct ProjectPreviewStateView {
     pub error_message: Option<String>,
     /// The scopes of the presented frame, or `None` before any frame is shown.
     pub scopes: Option<PreviewScopesView>,
+    /// Whether anything in the loaded programme makes a sound.
+    ///
+    /// The same answer the export gate uses to refuse a sound-only delivery of nothing, exposed so
+    /// a dialog can say it BEFORE a person picks "Export audio" for a project that has none.
+    /// Deliberately not derived from the track list: a video track with an audio-bearing clip makes
+    /// sound, and a compound clip's sound comes from inside its sequence.
+    pub carries_sound: bool,
     /// The held levels of every audio track, in track order.
     ///
     /// Empty until the first block has been mixed, which is the honest state: a

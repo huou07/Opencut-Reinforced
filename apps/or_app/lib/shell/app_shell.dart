@@ -641,11 +641,19 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  /// Whether the last preview read found any sound in the programme.
+  ///
+  /// A field rather than a return value because [_previewContentEnd] already returns the one thing
+  /// every caller wants; the dialog asks the same read for a second fact rather than making a
+  /// second round trip for it.
+  bool _previewCarriesSound = true;
+
   Future<ProjectRationalTime?> _previewContentEnd(
     ProjectSessionHandle session,
   ) async {
     try {
       final state = await widget.projectGateway.previewState(session);
+      _previewCarriesSound = state.carriesSound;
       return state.contentEnd;
     } catch (_) {
       return null;
@@ -5817,6 +5825,17 @@ class _AppShellState extends State<AppShell> {
                 // replaced by the one fact the file will carry.
                 if (!selected.writesVideo) ...[
                   const ExportDialogSection('Audio'),
+                  if (!_previewCarriesSound)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Text(
+                        'Nothing on this timeline makes a sound, so there would be '
+                        'nothing in this file. Add an audio clip, or export a picture '
+                        'instead.',
+                        key: const ValueKey('export-silent-project-note'),
+                        style: TextStyle(color: OrColors.warning),
+                      ),
+                    ),
                   Text(
                     '48 kHz stereo, 16-bit PCM. No picture is rendered, so this '
                     'finishes far sooner than a video export of the same timeline.',
@@ -5905,7 +5924,9 @@ class _AppShellState extends State<AppShell> {
               // when a stem was a new choice, which reads as a promise the
               // dialog is about to break.
               title: Text(
-                selected.writesVideo ? 'Export video' : 'Export audio',
+                selected.writesVideo || _previewCarriesSound
+                    ? (selected.writesVideo ? 'Export video' : 'Export audio')
+                    : 'Nothing to export as audio',
               ),
               content: SizedBox(
                 width: OrDialogSizes.width(context, 420),
@@ -6156,23 +6177,29 @@ class _AppShellState extends State<AppShell> {
                   child: const Text('Cancel'),
                 ),
                 FilledButton(
-                  onPressed: () => Navigator.of(context).pop((
-                    profile: selected,
-                    quality: quality,
-                    shortSide: shortSide,
-                    performanceProfile: settings.performanceProfile,
-                    preferredH264Encoder: settings.preferredH264Encoder,
-                    // Only a profile whose encoder has an alpha plane can be
-                    // asked; naming it for one that cannot would be a request
-                    // the host refuses.
-                    transparentBackground: selected.storesAlpha
-                        ? transparent
-                        : null,
-                    // Only a sequence can reuse a delivery: an MP4 is one
-                    // inter-frame stream. The engine checks the folder itself,
-                    // so a stale answer costs a full render, never a wrong file.
-                    reuseFrom: reuseFor(selected),
-                  )),
+                  // A disabled button rather than a confirmation followed by a refusal: the
+                  // engine refuses this request (EXPORT_NO_AUDIO) and it is right to, but a
+                  // person who has already chosen a destination should learn it here, where
+                  // the choice is, not after the dialog closes.
+                  onPressed: !selected.writesVideo && !_previewCarriesSound
+                      ? null
+                      : () => Navigator.of(context).pop((
+                          profile: selected,
+                          quality: quality,
+                          shortSide: shortSide,
+                          performanceProfile: settings.performanceProfile,
+                          preferredH264Encoder: settings.preferredH264Encoder,
+                          // Only a profile whose encoder has an alpha plane can be
+                          // asked; naming it for one that cannot would be a request
+                          // the host refuses.
+                          transparentBackground: selected.storesAlpha
+                              ? transparent
+                              : null,
+                          // Only a sequence can reuse a delivery: an MP4 is one
+                          // inter-frame stream. The engine checks the folder itself,
+                          // so a stale answer costs a full render, never a wrong file.
+                          reuseFrom: reuseFor(selected),
+                        )),
                   child: const Text('Continue'),
                 ),
               ],

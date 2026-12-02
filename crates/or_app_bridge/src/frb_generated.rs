@@ -14034,6 +14034,7 @@ impl SseDecode for crate::api::views::ProjectPreviewStateView {
         let mut var_errorMessage = <Option<String>>::sse_decode(deserializer);
         let mut var_scopes =
             <Option<crate::api::views::PreviewScopesView>>::sse_decode(deserializer);
+        let mut var_carriesSound = <bool>::sse_decode(deserializer);
         let mut var_trackLevels =
             <Vec<crate::api::views::TrackLevelView>>::sse_decode(deserializer);
         let mut var_masterLevels =
@@ -14055,6 +14056,7 @@ impl SseDecode for crate::api::views::ProjectPreviewStateView {
             error_code: var_errorCode,
             error_message: var_errorMessage,
             scopes: var_scopes,
+            carries_sound: var_carriesSound,
             track_levels: var_trackLevels,
             master_levels: var_masterLevels,
             bus_levels: var_busLevels,
@@ -18631,6 +18633,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectPreviewStateVie
             self.error_code.into_into_dart().into_dart(),
             self.error_message.into_into_dart().into_dart(),
             self.scopes.into_into_dart().into_dart(),
+            self.carries_sound.into_into_dart().into_dart(),
             self.track_levels.into_into_dart().into_dart(),
             self.master_levels.into_into_dart().into_dart(),
             self.bus_levels.into_into_dart().into_dart(),
@@ -22117,6 +22120,7 @@ impl SseEncode for crate::api::views::ProjectPreviewStateView {
         <Option<String>>::sse_encode(self.error_code, serializer);
         <Option<String>>::sse_encode(self.error_message, serializer);
         <Option<crate::api::views::PreviewScopesView>>::sse_encode(self.scopes, serializer);
+        <bool>::sse_encode(self.carries_sound, serializer);
         <Vec<crate::api::views::TrackLevelView>>::sse_encode(self.track_levels, serializer);
         <Option<crate::api::views::TrackLevelView>>::sse_encode(self.master_levels, serializer);
         <Vec<crate::api::views::TrackLevelView>>::sse_encode(self.bus_levels, serializer);

@@ -3313,6 +3313,7 @@ class RustProjectGateway implements ProjectGateway {
                 value.sequenceFrameRate!.numerator,
                 value.sequenceFrameRate!.denominator,
               ),
+        carriesSound: value.carriesSound,
         contentEnd: value.contentEnd == null
             ? null
             : _projectRationalTime(value.contentEnd!),

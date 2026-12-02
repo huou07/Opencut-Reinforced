@@ -14429,8 +14429,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectPreviewStateView dco_decode_project_preview_state_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 18)
-      throw Exception('unexpected arr length: expect 18 but see ${arr.length}');
+    if (arr.length != 19)
+      throw Exception('unexpected arr length: expect 19 but see ${arr.length}');
     return ProjectPreviewStateView(
       position: dco_decode_rational_time_view(arr[0]),
       presentedTime: dco_decode_opt_box_autoadd_rational_time_view(arr[1]),
@@ -14444,12 +14444,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       errorCode: dco_decode_opt_String(arr[9]),
       errorMessage: dco_decode_opt_String(arr[10]),
       scopes: dco_decode_opt_box_autoadd_preview_scopes_view(arr[11]),
-      trackLevels: dco_decode_list_track_level_view(arr[12]),
-      masterLevels: dco_decode_opt_box_autoadd_track_level_view(arr[13]),
-      busLevels: dco_decode_list_track_level_view(arr[14]),
-      loudness: dco_decode_opt_box_autoadd_loudness_view(arr[15]),
-      spectrumDb: dco_decode_list_prim_f_32_strict(arr[16]),
-      spectrumEdgesHz: dco_decode_list_prim_f_32_strict(arr[17]),
+      carriesSound: dco_decode_bool(arr[12]),
+      trackLevels: dco_decode_list_track_level_view(arr[13]),
+      masterLevels: dco_decode_opt_box_autoadd_track_level_view(arr[14]),
+      busLevels: dco_decode_list_track_level_view(arr[15]),
+      loudness: dco_decode_opt_box_autoadd_loudness_view(arr[16]),
+      spectrumDb: dco_decode_list_prim_f_32_strict(arr[17]),
+      spectrumEdgesHz: dco_decode_list_prim_f_32_strict(arr[18]),
     );
   }
 
@@ -18400,6 +18401,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_scopes = sse_decode_opt_box_autoadd_preview_scopes_view(
       deserializer,
     );
+    var var_carriesSound = sse_decode_bool(deserializer);
     var var_trackLevels = sse_decode_list_track_level_view(deserializer);
     var var_masterLevels = sse_decode_opt_box_autoadd_track_level_view(
       deserializer,
@@ -18421,6 +18423,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       errorCode: var_errorCode,
       errorMessage: var_errorMessage,
       scopes: var_scopes,
+      carriesSound: var_carriesSound,
       trackLevels: var_trackLevels,
       masterLevels: var_masterLevels,
       busLevels: var_busLevels,
@@ -22289,6 +22292,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.errorCode, serializer);
     sse_encode_opt_String(self.errorMessage, serializer);
     sse_encode_opt_box_autoadd_preview_scopes_view(self.scopes, serializer);
+    sse_encode_bool(self.carriesSound, serializer);
     sse_encode_list_track_level_view(self.trackLevels, serializer);
     sse_encode_opt_box_autoadd_track_level_view(self.masterLevels, serializer);
     sse_encode_list_track_level_view(self.busLevels, serializer);

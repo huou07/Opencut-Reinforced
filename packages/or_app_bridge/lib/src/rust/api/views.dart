@@ -1209,6 +1209,14 @@ class ProjectPreviewStateView {
   /// The scopes of the presented frame, or `None` before any frame is shown.
   final PreviewScopesView? scopes;
 
+  /// Whether anything in the loaded programme makes a sound.
+  ///
+  /// The same answer the export gate uses to refuse a sound-only delivery of nothing, exposed so
+  /// a dialog can say it BEFORE a person picks "Export audio" for a project that has none.
+  /// Deliberately not derived from the track list: a video track with an audio-bearing clip makes
+  /// sound, and a compound clip's sound comes from inside its sequence.
+  final bool carriesSound;
+
   /// The held levels of every audio track, in track order.
   ///
   /// Empty until the first block has been mixed, which is the honest state: a
@@ -1266,6 +1274,7 @@ class ProjectPreviewStateView {
     this.errorCode,
     this.errorMessage,
     this.scopes,
+    required this.carriesSound,
     required this.trackLevels,
     this.masterLevels,
     required this.busLevels,
@@ -1288,6 +1297,7 @@ class ProjectPreviewStateView {
       errorCode.hashCode ^
       errorMessage.hashCode ^
       scopes.hashCode ^
+      carriesSound.hashCode ^
       trackLevels.hashCode ^
       masterLevels.hashCode ^
       busLevels.hashCode ^
@@ -1312,6 +1322,7 @@ class ProjectPreviewStateView {
           errorCode == other.errorCode &&
           errorMessage == other.errorMessage &&
           scopes == other.scopes &&
+          carriesSound == other.carriesSound &&
           trackLevels == other.trackLevels &&
           masterLevels == other.masterLevels &&
           busLevels == other.busLevels &&

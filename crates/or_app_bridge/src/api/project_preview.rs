@@ -419,6 +419,7 @@ fn preview_state_view(snapshot: PreviewSnapshot) -> ProjectPreviewStateView {
         error_code: snapshot.error_code,
         error_message: snapshot.error_message,
         scopes: snapshot.scopes,
+        carries_sound: snapshot.carries_sound,
         track_levels: snapshot.track_levels,
         bus_levels: snapshot.bus_levels,
         master_levels: snapshot.master_levels,
@@ -540,6 +541,7 @@ mod snapshot_cost_tests {
                     &or_render::scopes::Scopes::empty(),
                 )
             }),
+            carries_sound: true,
             track_levels: Vec::new(),
             bus_levels: Vec::new(),
             master_levels: None,
@@ -554,6 +556,22 @@ mod snapshot_cost_tests {
     /// This is the number that decides whether carrying the scopes on every tick
     /// matters. It prints rather than asserts a threshold: a wall-clock assertion
     /// on a shared machine is a flaky test, while the printed figure is evidence.
+    #[test]
+    fn the_state_view_carries_whether_the_programme_makes_any_sound() {
+        // The export gate refuses a sound-only delivery of nothing (EXPORT_NO_AUDIO), and that
+        // refusal arrives AFTER a person has picked a destination. `carries_sound` exists so the
+        // dialog can say it while the choice is still open.
+        //
+        // The field must reach the VIEW, not just the snapshot: a fact recorded where nothing
+        // reads it is the failure this project keeps finding.
+        let mut quiet = snapshot_with(false);
+        quiet.carries_sound = false;
+        assert!(!preview_state_view(quiet).carries_sound);
+        let mut loud = snapshot_with(false);
+        loud.carries_sound = true;
+        assert!(preview_state_view(loud).carries_sound);
+    }
+
     #[test]
     fn building_a_snapshot_prints_its_cost_with_and_without_scopes() {
         let rounds = 2_000;
