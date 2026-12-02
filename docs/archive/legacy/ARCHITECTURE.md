@@ -242,7 +242,7 @@ data or the default renderer.
 ledger and its supervisor — was paused on 2026-10-14 and is preserved for
 traceability only. Nothing in it selects current work: active priorities are
 [PRODUCT_ROADMAP.md](PRODUCT_ROADMAP.md). The preserved text is
-[README.md](archive/execution/README.md), the immutable checkpoint graph is
+[README.md](archive/execution/overview.md), the immutable checkpoint graph is
 [PLAN.json](archive/execution/PLAN.json), and the frozen progress snapshot is
 [STATE.json](archive/execution/STATE.json).
 

@@ -56,6 +56,10 @@ MUST_ROUTE = [
     "docs/adr/README.md",
     "docs/evidence/README.md",
     "docs/evidence/claims/README.md",
+    # The month indexes are the only route to 400+ dated receipts, so a month that
+    # exists without one is a month an agent cannot find. `audit_evidence_months`
+    # below enforces the pairing.
+    "docs/evidence/2026-*/README.md",
     "docs/archive/README.md",
     "README.md",
 ]
@@ -297,9 +301,55 @@ def walk(root: Path) -> tuple[dict[Path, list[tuple[str, str, str]]], set[Path],
     return routed, reachable, errors
 
 
+def audit_evidence_months(root: Path) -> list[str]:
+    """Every dated evidence folder must be reachable through a month index.
+
+    A receipt is written on a day and read months later, so the route to it is the
+    month page and not this repository's memory. The tree broke in exactly that way:
+    `docs/evidence/README.md` was one 140 KB table covering November only, so 55
+    December receipts — the whole of the newest work — were reachable from nowhere
+    while the routing gate passed, because evidence pages are exempt from
+    `MUST_ROUTE`. An exemption that is right about dated RECEIPTS is wrong about the
+    INDEX to them, which is why the pairing is checked here instead.
+    """
+    problems: list[str] = []
+    months = sorted(
+        path for path in (root / "docs/evidence").glob("20??-??") if path.is_dir()
+    )
+    for month in months:
+        index = month / "README.md"
+        if not index.exists():
+            problems.append(
+                f"{month.relative_to(root)} holds dated receipts but has no README.md; "
+                f"nothing routes to the receipts inside it"
+            )
+            continue
+        listed = set(re.findall(r"`(docs/evidence/[^`]+)`", index.read_text()))
+        # `month` IS `docs/evidence/2026-12`, so a day folder is a sibling of it and not a
+        # child. The first version globbed `month/"20??-??-??/*.md"`, matched nothing, and
+        # reported no problems — a guard that cannot fail, which is why it was run against a
+        # tree with a row deliberately removed before it was trusted.
+        for receipt in sorted((root / "docs/evidence").glob(f"{month.name}-??/*.md")):
+            rel = str(receipt.relative_to(root))
+            if rel not in listed and receipt.name != "README.md":
+                problems.append(
+                    f"{rel} is not listed in {index.relative_to(root)}, so no route reaches it"
+                )
+    for date_folder in sorted((root / "docs/evidence").glob("20??-??-??")):
+        month_index = root / "docs/evidence" / date_folder.name[:7] / "README.md"
+        if not month_index.exists():
+            problems.append(
+                f"{date_folder.relative_to(root)} has no month index at "
+                f"{month_index.relative_to(root)}"
+            )
+    return problems
+
+
 def check(root: Path, list_tree: bool = False) -> int:
     routed, reachable, errors = walk(root)
     reachable_rel = {p.relative_to(root) for p in reachable}
+    errors.extend(audit_evidence_months(root))
+
     for pattern in MUST_ROUTE:
         for doc in sorted(root.glob(pattern)):
             rel = doc.relative_to(root)

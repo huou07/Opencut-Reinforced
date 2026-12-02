@@ -169,7 +169,7 @@ two versions of the code.
 The Windows host came back mid-session and was measured at the same revision as
 the other two, in the interactive desktop session through `schtasks /IT` — a
 session-0 run over SSH is demoted by Power Throttling and reads about 25 % low, as
-[the Windows profiling page](../../platforms/windows/performance/profiling.md)
+[the Windows profiling page](../../platforms/windows.md#profiling)
 records.
 
 Encode-only, 300 synthetic 1080p frames, five interleaved rounds, ABCA/ABBA order,

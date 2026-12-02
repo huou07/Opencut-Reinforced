@@ -109,12 +109,9 @@ required_files=(
   docs/design/README.md
   docs/evidence/README.md
   docs/platforms/README.md
-  docs/platforms/macos/README.md
-  docs/platforms/macos/performance/profiling.md
-  docs/platforms/linux/README.md
-  docs/platforms/linux/performance/profiling.md
-  docs/platforms/windows/README.md
-  docs/platforms/windows/performance/profiling.md
+  docs/platforms/macos.md
+  docs/platforms/linux.md
+  docs/platforms/windows.md
   docs/evidence/claims/README.md
   scripts/stage_codec_licences.sh
   scripts/run_local_lane.sh

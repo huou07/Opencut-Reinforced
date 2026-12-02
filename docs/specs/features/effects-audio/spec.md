@@ -1229,7 +1229,7 @@ CLI without a second code path.
   identical audibility on Debian and Windows is **UNVERIFIED**. Debian's audio
   device path itself is now verified (device, clock, callback deadline, bit-exact
   loopback signal) and a recovered-xrun false alarm was fixed as a result — see
-  [linux README](../../../platforms/linux/README.md) — but that host has no
+  [linux README](../../../platforms/linux.md) — but that host has no
   transducer on its selected output route, so audibility stays unproven there for
   a reason unrelated to this component.
 - Hardware effects are out of scope; a software fallback must produce the same

@@ -21,7 +21,7 @@ workflows. Labels describe intended capability depth:
 Where a product area spans stages, each group of capabilities is labeled separately.
 
 The legacy checkpoint graph and evidence remain in
-[docs/archive/execution/README.md](archive/execution/README.md). They preserve requirement
+[docs/archive/execution/overview.md](archive/execution/overview.md). They preserve requirement
 traceability; after the authorized 2026 product pivot they do not select the
 next implementation task.
 

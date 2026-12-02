@@ -1,12 +1,14 @@
 # Opencut Reinforced — Agent Guide
 
-Last reviewed: 2026-11-11
+Last reviewed: 2026-12-02
 
 OR is an MIT-licensed, local-first video editor with one Rust-owned project core
 shared by the Flutter UI, the `or` CLI and agents.
 
-Use this page to choose the one domain index your task needs, then follow that
-index to the document. Do not read a domain your task does not touch.
+Use this page to choose the one domain your task needs, then open the document
+that domain's index names. Two levels: this page, then one index, then the page.
+Do not read a domain your task does not touch, and do not open an index to decide
+something you have already decided.
 
 | Name and purpose | When to read | Filepath |
 |---|---|---|

@@ -1,6 +1,6 @@
 # Documentation Maintenance
 
-Last reviewed: 2026-11-26
+Last reviewed: 2026-12-02
 
 Scope: the shape of this documentation set, the routing template, the spec system
 and the rules for changing any of it. This is the only place that defines them;
@@ -42,18 +42,41 @@ Rules:
 
 ## Routing
 
-Routing has three levels, each answering "what do I read next, and what may I
-skip?" Do not add a level that does not shorten the path.
+Routing has **two levels**, each answering "what do I read next, and what may I
+skip?"
 
 | Level | Files | Answers |
 |---|---|---|
-| 1 | `AGENTS.md` | which domain index does this task belong to? |
-| 2 | `README.md` in each routed directory | which document inside this domain, and under what condition? |
-| 3 | a nested `README.md` (`docs/platforms/<os>/`) | which document for this OS sub-task? |
+| 1 | `AGENTS.md` | which domain does this task belong to? |
+| 2 | `README.md` in that domain | which document inside it, and under what condition? |
 
-Progressive disclosure is the point: start at `AGENTS.md`, open only the index your
-task needs, then open the document that index names. Do not read a whole domain to
-find one page, and do not read the tree before starting.
+Then the document itself. **Two levels exactly**: `AGENTS.md` → one domain index →
+the page. There is no third.
+
+### Why two and not three
+
+This tree had three, and in one place four (`AGENTS.md` → `platforms/` →
+`platforms/<os>/` → `platforms/<os>/performance/profiling.md`). The cost was not the
+line count, it was that **a level is a decision an agent has to make without the
+information to make it**: the third index asks "which OS sub-task?" of a reader who
+opened the OS page precisely because they had already answered that. Measured on a
+platform performance task: four reads and three jumps to reach one page, and the
+second and third reads each carried routing rows about pages the task never opened.
+
+The rule that keeps this honest: **a domain is one level, and a page is one page.**
+When a sub-topic outgrows its page, it becomes its own document in the SAME domain
+directory (`docs/platforms/linux.md` and a sibling), not a new directory with an
+index. A directory under `docs/<domain>/` is a grouping, never a fifth index —
+`docs/specs/features/<feature>/spec.md` needs no index of its own because the domain
+index names each spec.
+
+Two consequences that are checked, not asked for:
+
+- `scripts/check_doc_routing.py` fails a domain whose only route is a nested
+  `README.md` that nothing routes, and it fails a dated evidence folder with no
+  month index (see below).
+- A page that would need a third index is a sign the page is too broad. Split the
+  PAGE, keep the directory flat.
 
 ### Routing entry template
 
@@ -108,6 +131,28 @@ not as a copy of the procedure:
 Any task that writes a reply, a commit message or a user-facing string reads
 [Language](#language) before its first output; that section is the canonical
 statement and nothing else restates it.
+
+### Evidence: written by the day, read by the month
+
+A receipt is written on the day it is earned, so it lives in
+`docs/evidence/YYYY-MM-DD/`. It is READ months later, which is why the route to it
+is a month index — `docs/evidence/YYYY-MM/README.md` — and the domain index routes
+the months, not the 400+ receipts.
+
+This was broken and the gate passed: `docs/evidence/README.md` was one 140 KB table
+of 273 rows covering November only, so **55 December receipts — the whole of the
+newest work — were reachable from nowhere**. Evidence pages are exempt from
+`MUST_ROUTE` on purpose (there are too many, and a receipt is not current truth), and
+that exemption was right about the receipts and wrong about the index to them.
+`scripts/check_doc_routing.py::audit_evidence_months` now enforces the pairing: a
+dated folder without a month index fails, and a receipt the month index does not
+list fails.
+
+A month index is a MAP, not a summary. A row carries the receipt's name and the
+situation that makes it the right page to open — nothing about what it found. The
+old rows restated whole receipts (median 374 characters, longest 2 122), which is
+the duplication the two-level rule exists to prevent: the answer belongs on the page,
+and the index says only when to open it.
 
 ## Specifications
 

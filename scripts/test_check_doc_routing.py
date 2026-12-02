@@ -29,6 +29,7 @@ One line of intro.
 | Specifications — the contracts | Before changing behaviour | `docs/specs/README.md` |
 | Overview — the product summary | You need what OR is | `README.md` |
 | Architecture — how it is built | You are changing a subsystem | `docs/architecture/README.md` |
+| Evidence — dated receipts | You need the observation behind a row | `docs/evidence/README.md` |
 
 One rule: follow `docs/operations/docs-maintenance.md`.
 """
@@ -40,6 +41,15 @@ Last reviewed: 2026-11-11
 | Name and purpose | When to read | Filepath |
 |---|---|---|
 | Editing specification — the timeline contract | Before changing editing | `docs/specs/editing/spec.md` |
+"""
+
+EVIDENCE = """# Evidence
+
+Last reviewed: 2026-11-11
+
+| Name and purpose | When to read | Filepath |
+|---|---|---|
+| 2026-12 receipts | You need a December observation | `docs/evidence/2026-12/README.md` |
 """
 
 ARCH = """# Architecture
@@ -59,6 +69,8 @@ def build(root: Path) -> None:
         "docs/specs/README.md": SPECS,
         "docs/specs/editing/spec.md": "# Editing spec\n\nLast reviewed: 2026-11-11\n",
         "docs/architecture/README.md": ARCH,
+        "docs/evidence/README.md": EVIDENCE,
+        "docs/evidence/2026-12/README.md": "# Evidence — 2026-12\n",
         "docs/architecture/system-overview.md": "# System overview\n\nLast reviewed: 2026-11-11\n",
     }
     for name, body in files.items():
@@ -289,6 +301,52 @@ class RoutingCheckTest(unittest.TestCase):
             header = "\n| Name and purpose | When to read | Filepath |\n|---|---|---|\n"
             agents = agents.replace("\nOne rule:", header + row + "\nOne rule:")
             (root / "AGENTS.md").write_text(agents)
+
+        self.assertEqual(self.run_check(mutate), 0)
+
+
+    def test_an_evidence_receipt_with_no_month_index_fails(self):
+        # The tree that motivated this guard: a receipt folder with no route. The real
+        # repository had 55 such receipts and the gate passed, because evidence pages are
+        # exempt from MUST_ROUTE — right about the receipts, wrong about the index to them.
+        def mutate(root):
+            day = root / "docs/evidence/2026-12-02"
+            day.mkdir(parents=True)
+            (day / "a-receipt.md").write_text("# A receipt\n")
+            month = root / "docs/evidence/2026-12"
+            month.mkdir(exist_ok=True)
+            (month / "README.md").write_text(
+                "# Evidence — 2026-12\n\n| Receipt | Read it when | Filepath |\n"
+                "|---|---|---|\n| another receipt | you need it | "
+                "`docs/evidence/2026-12-01/another.md` |\n"
+            )
+            (root / "docs/evidence/2026-12-01").mkdir()
+            (root / "docs/evidence/2026-12-01/another.md").write_text("# Another\n")
+
+        self.assertEqual(self.run_check(mutate), 1)
+
+    def test_an_evidence_month_that_does_not_exist_fails_a_dated_folder(self):
+        def mutate(root):
+            day = root / "docs/evidence/2026-12-02"
+            day.mkdir(parents=True)
+            (day / "a-receipt.md").write_text("# A receipt\n")
+
+        self.assertEqual(self.run_check(mutate), 1)
+
+    def test_a_matching_evidence_month_passes(self):
+        def mutate(root):
+            for date, name in (("2026-12-01", "a"), ("2026-12-02", "b")):
+                day = root / "docs/evidence" / date
+                day.mkdir(parents=True)
+                (day / f"{name}.md").write_text(f"# {name}\n")
+            month = root / "docs/evidence/2026-12"
+            month.mkdir(exist_ok=True)
+            (month / "README.md").write_text(
+                "# Evidence — 2026-12\n\n| Receipt | Read it when | Filepath |\n"
+                "|---|---|---|\n"
+                "| a | you need it | `docs/evidence/2026-12-01/a.md` |\n"
+                "| b | you need it | `docs/evidence/2026-12-02/b.md` |\n"
+            )
 
         self.assertEqual(self.run_check(mutate), 0)
 

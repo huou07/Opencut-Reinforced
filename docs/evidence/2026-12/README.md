@@ -1,0 +1,72 @@
+# Evidence — 2026-12
+
+Last reviewed: 2026-12-02
+
+Scope: every dated receipt written in 2026-12, newest day first. The index for the
+whole tree is [../README.md](../README.md); the reporting vocabulary is in
+[../../operations/verification.md](../../operations/verification.md).
+
+## 2026-12-02
+
+| Receipt | Read it when | Filepath |
+|---|---|---|
+| a budget refusal that explained nothing | runtime byte budget exceeded (limit 268435456, request 56428200)… | `docs/evidence/2026-12-02/a-budget-refusal-that-explained-nothing.md` |
+| a choice that could only write silence | the export dialog offered Export audio for a project that makes no sound, said nothing about it… | `docs/evidence/2026-12-02/a-choice-that-could-only-write-silence.md` |
+| a clip longer than its file | a clip that asks for more of its source than the source holds was refused with operation arguments are… | `docs/evidence/2026-12-02/a-clip-longer-than-its-file.md` |
+| a clip time that named nothing | a negative clip start and a zero-length clip were both refused as INVALIDARGUMENTS… | `docs/evidence/2026-12-02/a-clip-time-that-named-nothing.md` |
+| a delivery size chosen for you | --short-side accepted any value and silently replaced the ones it did not like. | `docs/evidence/2026-12-02/a-delivery-size-chosen-for-you.md` |
+| a delivery that was only silence | a WAV export of a timeline with no sound wrote 192 000 bytes of zeroes and reported STARTED. | `docs/evidence/2026-12-02/a-delivery-that-was-only-silence.md` |
+| a floor the filter could not run | I was fixing a guard that compared path SPELLINGS instead of files… | `docs/evidence/2026-12-02/a-floor-the-filter-could-not-run.md` |
+| a folder that was never a delivery | two different mistakes about --reuse-from shared one sentence, and that sentence described neither. | `docs/evidence/2026-12-02/a-folder-that-was-never-a-delivery.md` |
+| a frame sequence that survives materialise | Six frames of known colour were written by hand (frame-0000 = blue 00, frame-0001 = 28, …, frame-0005 = c8)… | `docs/evidence/2026-12-02/a-frame-sequence-that-survives-materialise.md` |
+| a guard that compared spellings | cleanaudio refused a destination that EQUALS its source, by comparing two Paths. | `docs/evidence/2026-12-02/a-guard-that-compared-spellings.md` |
+| a memory refusal that blamed the clip | a runtime memory-budget refusal reached a person as EXPORTMEDIADECODEFAILED… | `docs/evidence/2026-12-02/a-memory-refusal-that-blamed-the-clip.md` |
+| a real 1080p export through the session | or project create --file p.orproj --name R2 or media add --project p.orproj --source… | `docs/evidence/2026-12-02/a-real-1080p-export-through-the-session.md` |
+| a refusal that named the format you chose | every non-FFV1 export that failed to open its encoder answered with a sentence hard-coded to MP4… | `docs/evidence/2026-12-02/a-refusal-that-named-the-format-you-chose.md` |
+| a rive shot that reaches the file | or tools check rive rive: ready 0.1.830 — Rive renderer is installed in OR's companion folder: ... | `docs/evidence/2026-12-02/a-rive-shot-that-reaches-the-file.md` |
+| a sequence through a recovery | A scratch project in /tmp, a session, a sequence named "Shot" with a text track inside it… | `docs/evidence/2026-12-02/a-sequence-through-a-recovery.md` |
+| a session that could not keep its work | two sessions on one project, the second loses the race… | `docs/evidence/2026-12-02/a-session-that-could-not-keep-its-work.md` |
+| a time error that blamed the file | every orcore::TimeError reaching mappedsourcetime was reported as INVALIDSOURCETIME… | `docs/evidence/2026-12-02/a-time-error-that-blamed-the-file.md` |
+| a water mark that looked like a leak | One session, one 6-second 1080p clip, exports of 180 frames each: | `docs/evidence/2026-12-02/a-water-mark-that-looked-like-a-leak.md` |
+| an export that ate its own source | an export REPLACES its destination. | `docs/evidence/2026-12-02/an-export-that-ate-its-own-source.md` |
+| an undo stack that never stopped growing | a session's undo history had no bound. | `docs/evidence/2026-12-02/an-undo-stack-that-never-stopped-growing.md` |
+| one list per noun | eighteen nouns spelled their own verb lists in the "unknown action" refusal… | `docs/evidence/2026-12-02/one-list-per-noun.md` |
+| the audit i kept deferring | 1. | `docs/evidence/2026-12-02/the-audit-i-kept-deferring.md` |
+| the banner that showed rust | 14 of the preview's 21 error codes had no sentence, and the banner's fallback is the engine's own message… | `docs/evidence/2026-12-02/the-banner-that-showed-rust.md` |
+| the binary that measured last week | scripts/acceptancefullproduction.sh — the end-to-end builder named in docs/reference/tooling.md as proving… | `docs/evidence/2026-12-02/the-binary-that-measured-last-week.md` |
+| the builder that asked a person to come back | the staleness guard added the same morning REFUSED to run instead of rebuilding. | `docs/evidence/2026-12-02/the-builder-that-asked-a-person-to-come-back.md` |
+| the direction nothing checked | Nothing today — and that is the point of writing it down. | `docs/evidence/2026-12-02/the-direction-nothing-checked.md` |
+| the flag that was right next to it | a wrong flag was refused with unknown option: --project and nothing else… | `docs/evidence/2026-12-02/the-flag-that-was-right-next-to-it.md` |
+| the gate that only watched half the enum | REVISIONCONFLICT had no sentence, and the gate that exists to catch exactly that could not see it. | `docs/evidence/2026-12-02/the-gate-that-only-watched-half-the-enum.md` |
+| the ninth noun | or timeline with no action said "expected a timeline action" and named none. | `docs/evidence/2026-12-02/the-ninth-noun.md` |
+| the nouns the lane never asked about | or lut --help answered no help for or lut — a noun with three dispatchable verbs and no documentation… | `docs/evidence/2026-12-02/the-nouns-the-lane-never-asked-about.md` |
+| the pool that forgot its own bound | Nv12ScratchPool::giveback kept every entry it was handed when the size matched… | `docs/evidence/2026-12-02/the-pool-that-forgot-its-own-bound.md` |
+| the revision that was head | the capability matrix's header said Revision audited: HEAD. | `docs/evidence/2026-12-02/the-revision-that-was-head.md` |
+| the table that was copied by hand | the lane that checks "every dispatchable verb is documented" held a COPY of the noun and verb tables… | `docs/evidence/2026-12-02/the-table-that-was-copied-by-hand.md` |
+| two words the cli refused | $ or export start --profile mkv ... | `docs/evidence/2026-12-02/two-words-the-cli-refused.md` |
+| what a big project costs | $ target/debug/or timeline clips --project big.orproj --track T --json 126 ms $ target/debug/or project… | `docs/evidence/2026-12-02/what-a-big-project-costs.md` |
+| what a drill in edit costs | crates/orcore/tests/sequenceeditcost.rs, release build, 40 rounds of timeline.clip.update — a text retype… | `docs/evidence/2026-12-02/what-a-drill-in-edit-costs.md` |
+
+## 2026-12-01
+
+| Receipt | Read it when | Filepath |
+|---|---|---|
+| a click that decided the width | clicking a two-digit frame in a mixed-width folder derived a pattern naming a file that is not there. | `docs/evidence/2026-12-01/a-click-that-decided-the-width.md` |
+| a first frame that clamped | --first-frame 5 on a folder of three frames reported a file that was there. | `docs/evidence/2026-12-01/a-first-frame-that-clamped.md` |
+| a gate that hung and a preflight that wavered | The acceptance gate stopped making progress in the widget lane and stayed there. | `docs/evidence/2026-12-01/a-gate-that-hung-and-a-preflight-that-wavered.md` |
+| a lane that leaked when it failed | the sweep lane I wrote the same day left /tmp/or-ipc-sweep-<uuid>.orproj behind. | `docs/evidence/2026-12-01/a-lane-that-leaked-when-it-failed.md` |
+| a pattern that blamed the picture | a sequence whose PATTERN was wrong was refused as a corrupt PNG. | `docs/evidence/2026-12-01/a-pattern-that-blamed-the-picture.md` |
+| a rive inside a scene | A scene node that draws a Rive artboard at a time has two possible routes, and only one of them is open: | `docs/evidence/2026-12-01/a-rive-inside-a-scene.md` |
+| a rive that draws on windows | The row said Windows "has not been built", and named the reason: the C++ toolchain was not found on that host. | `docs/evidence/2026-12-01/a-rive-that-draws-on-windows.md` |
+| a runtime directory that outlived its server | a server killed with SIGTERM left its runtime directory and descriptor behind for good. | `docs/evidence/2026-12-01/a-runtime-directory-that-outlived-its-server.md` |
+| a scene that could only render at home | motion asset instantiate wrote a scene that could not render anywhere but the library it came from. | `docs/evidence/2026-12-01/a-scene-that-could-only-render-at-home.md` |
+| a scratch folder that waited for the unhappy path | motion asset insert leaked its staging folder on every EARLY RETURN. | `docs/evidence/2026-12-01/a-scratch-folder-that-waited-for-the-unhappy-path.md` |
+| a scratch folder the publish path forgot | motion publish --source left or-motion-publish-<uuid> behind on EVERY call. | `docs/evidence/2026-12-01/a-scratch-folder-the-publish-path-forgot.md` |
+| a sequence the terminal could not import | The window could import a folder of frames into a motion scene… | `docs/evidence/2026-12-01/a-sequence-the-terminal-could-not-import.md` |
+| a spliced export that measures 3 55x | 1. | `docs/evidence/2026-12-01/a-spliced-export-that-measures-3-55x.md` |
+| a throughput number i did not cause | I had changed the export encoder the same day: R25e forces a keyframe every second (options.set("g"… | `docs/evidence/2026-12-01/a-throughput-number-i-did-not-cause.md` |
+| eight lanes that cleaned up at the start | eight ortools lanes created a temp folder and removed it only BEFORE creating it. | `docs/evidence/2026-12-01/eight-lanes-that-cleaned-up-at-the-start.md` |
+| packet splicing is the real reuse | The previous page refused frame-level reuse through decode-and-re-encode… | `docs/evidence/2026-12-01/packet-splicing-is-the-real-reuse.md` |
+| three hosts the same commit | \| host \| command \| result \| \|---\|---\|---\| \| Debian (i5-13500T… | `docs/evidence/2026-12-01/three-hosts-the-same-commit.md` |
+| two doors one name | an imported sequence was never classified. | `docs/evidence/2026-12-01/two-doors-one-name.md` |
+| two layers one pass and why it cannot be | Row 234 ended with a sentence I wrote the same day: merging two layers needs ONE pass that composites them in… | `docs/evidence/2026-12-01/two-layers-one-pass-and-why-it-cannot-be.md` |

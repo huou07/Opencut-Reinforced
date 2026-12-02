@@ -110,12 +110,9 @@ in_scope=(
   docs/design/README.md
   docs/evidence/README.md
   docs/platforms/README.md
-  docs/platforms/macos/README.md
-  docs/platforms/macos/performance/profiling.md
-  docs/platforms/linux/README.md
-  docs/platforms/linux/performance/profiling.md
-  docs/platforms/windows/README.md
-  docs/platforms/windows/performance/profiling.md
+  docs/platforms/macos.md
+  docs/platforms/linux.md
+  docs/platforms/windows.md
 )
 
 date_to_epoch() {

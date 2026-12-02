@@ -80,6 +80,6 @@ records missing their hosted identity, and requires each to fail.
 ## What this does not do
 
 It does not replace the [archived execution
-ledger](../../archive/execution/README.md), it does not run CI, and it does not
+ledger](../../archive/execution/overview.md), it does not run CI, and it does not
 decide whether a claim is *important* — only whether it is recorded honestly.
 A record proves a check ran, not that the product is ready to ship.

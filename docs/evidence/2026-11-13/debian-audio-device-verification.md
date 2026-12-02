@@ -85,7 +85,7 @@ runs of OR had `stream_errors=0` in 3 of 3, which pins the source to the dmix
 startup path rather than to the mixer. The fix classifies the error kind: an xrun
 counts, everything else latches, and the count is folded into the message a real
 stop eventually shows. See
-[linux README](../../platforms/linux/README.md#known-linux-limits) for the durable
+[linux README](../../platforms/linux.md#known-linux-limits) for the durable
 statement and `crates/or_audio/src/device.rs::only_an_xrun_counts_as_recoverable`
 for the test.
 
