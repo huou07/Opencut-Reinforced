@@ -28,10 +28,22 @@ while IFS= read -r source; do
   stamp=$(stat -c %Y "$source" 2>/dev/null || stat -f %m "$source" 2>/dev/null || echo 0)
   [ "$stamp" -gt "$newest" ] && newest=$stamp
 done < <(find "$root/crates" -name '*.rs' -type f)
+# Stale means REBUILD, not fail: a person running an end-to-end builder wants the answer,
+# and telling them to run cargo and come back turns one command into three. The rebuild is
+# the only way to get a number that describes this tree.
 if [ "$newest" -gt 0 ] && [ "$(stat -c %Y "$binary" 2>/dev/null || stat -f %m "$binary" 2>/dev/null || echo 0)" -lt "$newest" ]; then
-  echo "FAIL: the release or_app_bridge test binary is older than the newest source;" >&2
-  echo "      cargo test -p or_app_bridge --release --lib --no-run --locked" >&2
-  exit 1
+  echo "-- the benchmark binary is older than the newest source; rebuilding it" >&2
+  cargo test -p or_app_bridge --release --lib --no-run --locked --offline >/dev/null ||
+    { echo "FAIL: the release or_app_bridge test binary could not be built" >&2; exit 1; }
+  binary=""
+  for candidate in "$root"/target/release/deps/or_app_bridge-*; do
+    case "$candidate" in
+      *.d) continue ;;
+    esac
+    [ -f "$candidate" ] || continue
+    if [ -z "$binary" ] || [ "$candidate" -nt "$binary" ]; then binary="$candidate"; fi
+  done
+  [ -n "$binary" ] || { echo "FAIL: the rebuild produced no benchmark binary" >&2; exit 1; }
 fi
 
 # A SHARED fixed scratch path, cleaned at the START. `docs/reference/testing.md`
