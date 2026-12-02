@@ -17,6 +17,8 @@ import os
 import subprocess
 import sys
 import tempfile
+
+import atexit
 from pathlib import Path
 
 from bench_binary import bench_binary, newest_source
@@ -24,6 +26,20 @@ from bench_binary import bench_binary, newest_source
 ROOT = Path(__file__).resolve().parent.parent
 OR = ROOT / "target" / "debug" / "or"
 BASELINE = 40  # 0x282828, a flat grey that a one-stop exposure doubles
+
+
+def _transient_directory(prefix: str) -> Path:
+    """A directory that removes itself, whatever way the script leaves.
+
+    `tempfile.mkdtemp` in a builder is a leak by default: these scripts exit through `return`,
+    through `raise SystemExit`, and through an uncaught exception, and only the first is easy to
+    hook. Measured after five builders ran green: seven `or-export-bench-*` directories with
+    nothing in them, which is the same "cleaned up only on the happy path" shape the product's
+    own fixtures had.
+    """
+    directory = Path(tempfile.mkdtemp(prefix=prefix))
+    atexit.register(shutil.rmtree, directory, True)
+    return directory
 
 
 def ffmpeg_binary() -> str:
@@ -101,6 +117,11 @@ def main() -> int:
 
     environment = dict(os.environ)
     environment["OR_PROJECT_BENCH"] = str(project)
+    # The directory is chosen HERE and both halves name it: the exporter writes into it and this
+    # script reads out of it. Two literals would agree only until one of them stopped being the
+    # literal, which is what happened when the exporter was given a private directory.
+    bench_dir = _transient_directory("or-export-bench-")
+    environment["OR_EXPORT_BENCH_DIR"] = str(bench_dir)
     environment["OR_PROJECT_BENCH_PROFILE"] = "mkv"
     # The release test binary links FFmpeg through @rpath and the build leaves no
     # LC_RPATH for it, so the loader needs the staged prefix to find libav*.
@@ -121,7 +142,7 @@ def main() -> int:
     if exported.returncode != 0:
         raise SystemExit(f"export failed:\n{exported.stdout}\n{exported.stderr}")
 
-    output = Path(tempfile.gettempdir()) / "or-export-bench" / "project.mkv"
+    output = bench_dir / "project.mkv"
     frame = work / "frame.rgb"
     subprocess.run(
         [ffmpeg_binary(), "-v", "quiet", "-ss", "0.5", "-i", str(output), "-frames:v", "1",

@@ -18,6 +18,8 @@ import subprocess
 import sys
 import time
 import tempfile
+
+import atexit
 from pathlib import Path
 
 from bench_binary import bench_binary, newest_source
@@ -34,18 +36,28 @@ TOLERANCE = 6  # 8-bit steps: two codecs, two colour conversions, one composite
 
 
 
+def _transient_directory(prefix: str) -> Path:
+    """A directory that removes itself, whatever way the script leaves.
+
+    `tempfile.mkdtemp` in a builder is a leak by default: these scripts exit through `return`,
+    through `raise SystemExit`, and through an uncaught exception, and only the first is easy to
+    hook. Measured after five builders ran green: seven `or-export-bench-*` directories with
+    nothing in them, which is the same "cleaned up only on the happy path" shape the product's
+    own fixtures had.
+    """
+    directory = Path(tempfile.mkdtemp(prefix=prefix))
+    atexit.register(shutil.rmtree, directory, True)
+    return directory
+
+
 def export(project: Path, profile: str, library_path: str | None, keep: Path) -> tuple[Path, str]:
-    out_dir = Path(tempfile.gettempdir()) / "or-export-bench"
-    if out_dir.exists():
-        # A stale *directory* in this shared temp path used to abort the run with
-        # PermissionError: the sweep assumed every entry was a file. The path is
-        # shared between runs and hosts, so treat both kinds.
-        for stale in out_dir.iterdir():
-            if stale.is_dir() and not stale.is_symlink():
-                shutil.rmtree(stale)
-            else:
-                stale.unlink()
+    # ONE directory, chosen here and told to the exporter. It used to be the literal
+    # `/tmp/or-export-bench` on both sides, which is not an agreement: giving the exporter a
+    # private directory (to stop it leaking) left this half reading an empty shared one and
+    # reported "the exporter wrote no file" about a render that had succeeded.
+    out_dir = _transient_directory("or-export-bench-")
     environment = dict(os.environ)
+    environment["OR_EXPORT_BENCH_DIR"] = str(out_dir)
     environment["OR_PROJECT_BENCH"] = str(project)
     environment["OR_PROJECT_BENCH_PROFILE"] = profile
     if library_path:

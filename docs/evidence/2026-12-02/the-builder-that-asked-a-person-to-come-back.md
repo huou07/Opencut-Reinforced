@@ -82,3 +82,39 @@ After the fix all five builders run green end to end:
   `--lib --no-run` is what makes the binary exist at all.
 - Three copies of the staleness rule became one Python helper plus one shell block. The shell
   cannot import it, so there are still two, and nothing enforces that they agree.
+
+## The leak that moved
+
+Giving the benchmark a private directory removed one leak and created another. After all five
+builders ran green:
+
+    /tmp/or-export-bench-2lc7vh9e      (empty)
+    /tmp/or-export-bench-_0y2516b      (empty)
+    ...  seven in total
+
+`tempfile.mkdtemp` does not clean up. These scripts leave through `return`, through
+`raise SystemExit`, and through an uncaught exception, and only the first is easy to hook — the same
+"cleaned up only on the happy path" shape the product's own fixtures had before `or_scratch`.
+
+`acceptance_compositing.py` and `acceptance_adjustment.py` now take their directory from
+`_transient_directory(prefix)`, which registers `shutil.rmtree` with `atexit` — covering a normal
+return, `SystemExit` and an exception alike. After all five builders: **0** directories left.
+
+## Three wrong shapes of one fix, in order
+
+1. Two programs writing into one literal path (the original leak-and-collision).
+2. One half given a private directory while the other still read the literal — `FAIL: the exporter
+   wrote no file` about a render that had SUCCEEDED.
+3. A bulk edit that assigned `OR_EXPORT_BENCH_DIR` twice, to two different directories, so the
+   exporter wrote into one and the script read the other. The duplicate survived an edit that read
+   perfectly sensibly in the diff, because both lines were plausible on their own.
+
+Each was found by running the builder, not by reading the code. That is the argument for these
+scripts existing at all, and also the argument against trusting a diff of them.
+
+## What this does NOT claim
+
+- `atexit` does not run when a process is killed by a signal. A builder killed mid-run still leaves
+  its directory; the next run does not sweep it, because nothing sweeps `or-export-bench-*`. The
+  product's IPC endpoint has that sweep (`sweep_dead_runtime_directories`, verified: a new server
+  removes a dead one's directory, and a clean shutdown removes its own) — these builders do not.
