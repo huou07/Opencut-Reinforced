@@ -219,7 +219,24 @@ if [[ -n "$whisper_cli" || -n "$whisper_provider" ]]; then
     --runtime-dir "$helpers" --whisper-cli "$whisper_cli" \
     --provider "$whisper_provider" --or-cli "${OR_CLI_PATH:-}" \
     --require whisper,provider || fail "staging the transcription helpers failed"
-  notices="$app/Contents/Resources/ThirdPartyNotices/whisper.cpp"
+  # This bundle's own licence. GPLv3 §4/§6 require a distributed binary to carry
+# the licence and offer the corresponding source, and that is about THIS program,
+# not about its dependencies — so it goes here even though the comment at the top
+# of this script says third-party notices are omitted.
+mkdir -p "$app/Contents/Resources"
+install -m 644 "$repo_root/LICENSE" "$app/Contents/Resources/LICENSE"
+cat > "$app/Contents/Resources/SOURCE.txt" <<'EOF'
+OpenCut Reinforced is distributed under the GNU General Public License,
+version 3 or (at your option) any later version.
+
+The complete corresponding source for this build is the repository it was
+packaged from: https://github.com/huou07/Opencut-Reinforced
+
+The build input commit is recorded in the package's release notes. If you
+received this binary without a way to obtain that source, the offer in
+<https://www.gnu.org/licenses/gpl-3.0.html> section 6 applies.
+EOF
+notices="$app/Contents/Resources/ThirdPartyNotices/whisper.cpp"
   mkdir -p "$notices"
   if [[ -n "$whisper_license" && -f "$whisper_license" ]]; then
     cp "$whisper_license" "$notices/LICENSE"

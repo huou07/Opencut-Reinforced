@@ -86,6 +86,16 @@ cp -a "$bundle/." "$runtime/"
 rm -f "$runtime/ffmpeg-link-probe"
 install -m 644 "$repo_root/apps/or_app/linux/packaging/$desktop_entry" "$stage/usr/share/applications/$desktop_entry"
 install -m 644 "$repo_root/LICENSE" "$stage/usr/share/doc/$package_name/copyright"
+# GPLv3 §6: a binary distribution must be accompanied by the offer of its
+# corresponding source. Debian packaging keeps that in the same doc directory.
+cat > "$stage/usr/share/doc/$package_name/SOURCE.txt" <<'EOF'
+OpenCut Reinforced is distributed under the GNU General Public License,
+version 3 or (at your option) any later version.
+
+The complete corresponding source for this build is the repository it was
+packaged from: https://github.com/huou07/Opencut-Reinforced
+EOF
+chmod 644 "$stage/usr/share/doc/$package_name/SOURCE.txt"
 
 mkdir -p "$work/debian"
 cat > "$work/debian/control" <<'CONTROL'

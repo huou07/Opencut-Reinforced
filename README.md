@@ -83,4 +83,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the contributor path, and
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+GPLv3 or later. See [LICENSE](LICENSE).
+
+That is a strong copyleft licence: you may use, study, share and modify OR,
+and a distributed modified version has to carry the same licence. The
+dependencies, media, fonts, models and companion engines OR can use keep
+their own terms — see [docs/reference/security-licensing.md](docs/reference/security-licensing.md).

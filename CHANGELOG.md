@@ -7,6 +7,29 @@ packages (`dev-<sha>`) are debug builds produced from `main`, expire after a
 short window, and are not production installers. Nothing below is a stability
 or compatibility promise.
 
+## 2026-12-02 — licence change
+
+**The repository is now GPL-3.0-or-later.** It was MIT up to and including
+2026-12-01. Code from before the change is relicensed under the new terms by the
+copyright holder; there is no dual licence and no per-file relicensing work,
+because one holder owns the whole tree.
+
+What this means in practice:
+
+- Use, study, share and modify OR freely. A DISTRIBUTED modified version must
+  carry the same licence and offer its corresponding source.
+- The product's dependencies, media, fonts and companion engines keep their own
+  terms. Permissively licensed components remain compatible; GPL-2.0-only
+  components are not, and `src/tools` such as the Linux FFmpeg build are checked
+  against that rule — see `docs/reference/security-licensing.md`.
+- `scripts/licence_audit.py`'s permissive allowlist is unchanged and is now a
+  CONSERVATIVE FLOOR rather than the licence rule. A GPL-3.0 crate would fail it
+  while being compatible with the product; that change has to be deliberate.
+
+The `LICENSE` file now carries the full GNU GPL version 3 text (674 lines plus a
+copyright header naming the program and the year), and `scripts/check-repo.sh`
+checks for that text, not for the word "MIT".
+
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once stable
 releases exist. See [docs/reference/release.md](docs/reference/release.md) for how a release is

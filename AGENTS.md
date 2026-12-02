@@ -2,7 +2,7 @@
 
 Last reviewed: 2026-12-02
 
-OR is an MIT-licensed, local-first video editor with one Rust-owned project core
+OR is a GPLv3-or-later, local-first video editor with one Rust-owned project core
 shared by the Flutter UI, the `or` CLI and agents.
 
 Use this page to choose the one domain your task needs, then open the document

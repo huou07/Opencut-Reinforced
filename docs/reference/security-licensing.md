@@ -11,18 +11,47 @@ build options, assets and model artifacts before any distribution.
 
 ## Repository licence
 
-MIT. Third-party dependencies, media, fonts, templates, plugins and model
-artifacts keep their own terms and need individual review.
+**GPL-3.0-or-later**, from 2026-12-02. Before that date the repository was MIT;
+code carried over from before the change is relicensed under the new terms by
+the copyright holder. Third-party dependencies, media, fonts, templates, plugins
+and model artifacts keep their own terms and need individual review.
+
+GPLv3 is a strong copyleft licence: a distributed modified version must carry
+the same licence and offer its corresponding source. That is a deliberate
+choice — it is what keeps a fork of the editor open — and it has consequences
+for what may be linked in, which is why the adoption rules below changed at the
+same time as the repository licence rather than afterwards.
 
 ## Adoption rules
 
 Before adding a dependency or asset, inspect its source, maintenance, integration
-cost and licence. Do not introduce GPL, AGPL, SSPL, non-commercial or
-source-available-only components into the distributed product without explicit
-owner approval and a recorded licensing decision. One such decision is recorded:
-the Linux FFmpeg build links x264 (GPL-2.0-or-later) so MP4 delivery works there,
-and no other platform links it — see
-[ADR 0011](../adr/0011-linux-delivery-encoder.md).
+cost and licence.
+
+**The licence rule follows from the repository licence, so it is stated once:**
+every dependency, media file, font, template and companion engine that is
+DISTRIBUTED with a GPLv3 build must be compatible with GPLv3, because GPLv3
+propagates to the whole distributed work. In practice:
+
+- Permissive licences (MIT, BSD, Apache-2.0, ISC, Zlib, Unlicense) are
+  compatible and stay allowed. The audit's `ALLOWED` list is unchanged.
+- GPL-2.0-**only** and any GPL-2.0-only-linked component is NOT compatible with
+  GPLv3. `x264` is GPL-2.0-or-later, so the Linux delivery encoder is fine — see
+  [ADR 0011](../adr/0011-linux-delivery-encoder.md) — and the ADR now records the
+  reloaded reasoning rather than the old "GPL is a risk" framing.
+- GPL-3.0-or-later and AGPL-3.0 components are now *compatible* where they were
+  previously refused; they still need a recorded decision, because AGPL adds a
+  network-use obligation and a linked AGPL library would impose it on the whole
+  product.
+- SSPL, BUSL, Elastic, Commons-Clause, "personal use only" and other
+  source-available-only terms remain incompatible with a GPLv3 build.
+- A model weight with its own licence is not relicensed by this change. The
+  existing rule stands: do not bundle weights by default.
+
+`scripts/licence_audit.py` still checks the CRATE graph against the permissive
+allowlist. That list is now narrower than what the repository licence permits —
+it is a conservative floor, not the licence rule: a crate on `GPL-3.0-or-later`
+would fail it while being compatible with a GPLv3 product, and a maintainer has
+to make that change deliberately rather than have a dependency slip in.
 
 Do not bundle model weights by default; any future inclusion needs a size,
 licence and distribution strategy. Keep secrets, model weights, generated media,

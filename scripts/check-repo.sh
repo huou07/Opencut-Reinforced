@@ -143,8 +143,19 @@ for path in "${required_files[@]}"; do
   fi
 done
 
-if ! grep -Fq 'MIT License' LICENSE 2>/dev/null; then
-  fail 'LICENSE does not contain the expected MIT License text'
+# The licence gate names the licence the repository actually ships under. It was
+# `MIT License` until 2026-12-02; the check exists so that a LICENSE file replaced
+# by boilerplate, truncated, or left behind by a template is caught, so it has to
+# move whenever the repository licence moves.
+if ! grep -Fq 'GNU GENERAL PUBLIC LICENSE' LICENSE 2>/dev/null \
+  || ! grep -Fq 'Version 3, 29 June 2007' LICENSE 2>/dev/null; then
+  fail 'LICENSE does not contain the expected GNU GPL version 3 text'
+fi
+# The full text is 674 lines; a stub that only says "GPLv3" would satisfy a grep
+# and not a distributor's obligation to ship the licence.
+licence_lines="$(wc -l < LICENSE)"
+if [[ "$licence_lines" -lt 600 ]]; then
+  fail "LICENSE is $licence_lines lines; the GPLv3 text alone is 674, so this is not it"
 fi
 
 # The app and the crates ship as one product, and `or version` prints the

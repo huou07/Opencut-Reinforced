@@ -1,6 +1,6 @@
 # ADR 0011 — A Linux delivery encoder for MP4 export
 
-- Status: Accepted — implemented in the Linux desktop packages
+- Status: Accepted (updated 2026-12-02: licence context changed, decision unchanged) — implemented in the Linux desktop packages
 - Date: 2026-11-03
 - Number: kept at 0011 when the record of 2026-10-27 was renumbered to
   [0015](0015-export-frame-handoff-and-hardware-colour.md), so existing code and
@@ -70,3 +70,26 @@ and points at WebM instead of failing obscurely.
 - **OpenH264.** Its binary licensing terms require a Cisco-hosted binary and a
   separate patent arrangement, which is a heavier dependency than the source
   build used here.
+
+## Update — 2026-12-02, the repository licence moved to GPLv3-or-later
+
+The decision above was made when this repository was MIT, and its reasoning leaned
+on "x264 is GPL, so linking it makes that binary GPL and the rest of the tree
+stays permissive". That framing no longer describes anything: the repository is
+GPL-3.0-or-later, so a GPL-2.0-or-later binary is now the LEAST of the licence
+questions rather than the one worth a paragraph.
+
+What actually changed:
+
+- **x264 remains fine.** GPL-2.0-or-later is compatible with GPLv3 — the "or
+  later" is what permits the upgrade — so the Linux delivery encoder needs no
+  change and this ADR's technical content (which encoder, on which profile, on
+  which platform) stands unchanged.
+- **The reason to keep it Linux-only is different now.** It was licence
+  containment; it is now that the other platforms have hardware encoders that
+  are better and that a second GPL binary would be more bytes for no benefit.
+- **GPL-2.0-ONLY components become the new hazard.** They were previously just
+  "another copyleft"; under GPLv3 they are incompatible, which is a sharper rule
+  than the one this ADR was written under. `docs/reference/security-licensing.md`
+  states it once, and `scripts/licence_audit.py`'s allowlist stays permissive as a
+  conservative floor rather than being rewritten to match.

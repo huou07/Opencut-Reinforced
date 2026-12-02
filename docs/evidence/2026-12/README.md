@@ -10,6 +10,8 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 
 | Receipt | Read it when | Filepath |
 |---|---|---|
+| the licence changed, and what had to follow it | you are touching licensing, packaging or the dependency allowlist | `docs/evidence/2026-12-02/the-licence-changed-and-what-followed.md` |
+| a documentation tree that hid its newest work | you are changing routing, or wondering why a receipt is hard to find | `docs/evidence/2026-12-02/a-documentation-tree-that-hid-its-newest-work.md` |
 | a budget refusal that explained nothing | runtime byte budget exceeded (limit 268435456, request 56428200)… | `docs/evidence/2026-12-02/a-budget-refusal-that-explained-nothing.md` |
 | a choice that could only write silence | the export dialog offered Export audio for a project that makes no sound, said nothing about it… | `docs/evidence/2026-12-02/a-choice-that-could-only-write-silence.md` |
 | a clip longer than its file | a clip that asks for more of its source than the source holds was refused with operation arguments are… | `docs/evidence/2026-12-02/a-clip-longer-than-its-file.md` |
