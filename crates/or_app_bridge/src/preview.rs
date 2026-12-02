@@ -7486,7 +7486,10 @@ mod desktop {
             } else if let Some(note) = plan.notes.first() {
                 detail.push_str(&format!(" — {note}"));
             }
-            job.report_detail(format!("{detail}."));
+            // REPLACES, because the ETA line above claimed the slot first and this is the
+            // fact R13 says the finished job must carry: which encoder it opened, and why it
+            // is not the one that was asked for.
+            job.replace_detail(format!("{detail}."));
         }
         // A measured region still writes its audio from the head of the
         // timeline, so the writer keeps consecutive sample offsets; the region

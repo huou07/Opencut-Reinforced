@@ -129,6 +129,17 @@ impl JobContext {
     /// Records one human-readable fact about the running job, such as the
     /// encoder it opened. The first value wins, so the reason is not replaced by
     /// later progress notes, and a snapshot can read it while the job runs.
+    /// Records what the job is doing, or — for the LAST writer — what it did.
+    ///
+    /// FIRST WINS, deliberately, and the constraint is real: the first detail an export posts is
+    /// the one a progress bar can still be showing seconds later, and a job that rewrote it on
+    /// every frame would turn a stable line into a flicker. That is why an ETA line stays put.
+    ///
+    /// The cost is that a line written EARLIER keeps the slot forever, so anything that must be
+    /// true of the FINISHED job has to be written with [`Self::replace_detail`] rather than read
+    /// the first-wins rule as "the last word is the finished state". Measured: an export whose
+    /// requested encoder this build did not carry reported the ETA line and never the encoder
+    /// it actually opened, which R13 requires the detail to name.
     pub fn report_detail(&self, detail: impl Into<String>) {
         let mut current = self
             .detail
@@ -137,6 +148,19 @@ impl JobContext {
         if current.is_none() {
             *current = Some(detail.into());
         }
+    }
+
+    /// Replaces the job's detail, for a fact that is only known once the job is under way.
+    ///
+    /// The receipt line an export writes — which encoder it actually opened, and why it is not
+    /// the one that was asked for — is exactly such a fact: the fallback cannot be known before
+    /// the encoder is opened, and R13 requires the finished job's detail to name it.
+    pub fn replace_detail(&self, detail: impl Into<String>) {
+        let mut current = self
+            .detail
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *current = Some(detail.into());
     }
 
     /// Shares this job's cancellation state with bounded runtime work.
@@ -1052,6 +1076,32 @@ mod tests {
         );
         wait_until(|| state_of(&manager, id) == JobState::Cancelled);
         assert!(observed.load(Ordering::SeqCst));
+        manager.shutdown();
+    }
+
+    #[test]
+    fn a_detail_that_is_only_known_later_can_replace_the_first_line() {
+        // report_detail is FIRST-WINS so a progress line does not flicker. The cost is that a
+        // line written earlier keeps the slot forever: measured on a real export, a requested
+        // encoder this build did not carry reported the ETA line and never the encoder it
+        // opened, which R13 requires the finished job's detail to name.
+        let manager = JobManager::new(JobManagerConfig::new(1, 1, 10).unwrap());
+        let id = manager
+            .submit(JobKind::Export, |context| {
+                context.report_detail("Encoding 60 frames into out.mp4.");
+                // The fallback cannot be known before the encoder is opened, so it arrives after
+                // the line above has claimed the slot.
+                context.replace_detail("Encoding with libx264 (software) — no hardware encoder.");
+                Ok(())
+            })
+            .expect("a job is accepted");
+        wait_until(|| state_of(&manager, id) == JobState::Succeeded);
+        let snapshot = manager.snapshot(id).expect("the export is in the list");
+        assert_eq!(
+            snapshot.detail.as_deref(),
+            Some("Encoding with libx264 (software) — no hardware encoder."),
+            "the last word must be the one that names the encoder"
+        );
         manager.shutdown();
     }
 
