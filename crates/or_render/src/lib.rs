@@ -6573,6 +6573,18 @@ struct Nv12ScratchPool {
     entries: Mutex<Vec<Nv12Scratch>>,
 }
 
+/// Whether a scratch pool should keep the entry it is being handed back.
+///
+/// A free function because proving it needs no GPU: the pool's contents are textures, so a lane
+/// that built real entries would need a device and would then be skipped on a host without one.
+/// The rule is the thing worth pinning — the same bound the RGBA pool has, which the NV12 pool
+/// lacked. Nothing holds more than one pending plane today, so the unbounded version was
+/// UNREACHED rather than safe, and two pools that exist for the same reason disagreeing is the
+/// kind of thing a future caller trusts and should not.
+const fn holds_another(held: usize) -> bool {
+    held < CompositorPool::MAX_TARGETS
+}
+
 impl Nv12ScratchPool {
     fn lease(
         self: &std::sync::Arc<Self>,
@@ -6612,7 +6624,9 @@ impl Nv12ScratchPool {
             // serve this one, and keeping them would only hold GPU memory.
             entries.clear();
         }
-        entries.push(entry);
+        if holds_another(entries.len()) {
+            entries.push(entry);
+        }
     }
 }
 
@@ -14253,5 +14267,52 @@ mod effect_preview_tests {
         let centre = &preview[(32 * 96 + 48) * 4..(32 * 96 + 48) * 4 + 3];
         let corner = &preview[(2 * 96 + 2) * 4..(2 * 96 + 2) * 4 + 3];
         assert_ne!(centre, corner, "the reveal must not be uniform");
+    }
+    #[test]
+    fn a_scratch_pool_keeps_no_more_entries_than_its_rgba_sibling() {
+        // The rule is a pure function so it can be proved on a host with no GPU: building real
+        // scratch entries needs a device, and a lane that needs one is a lane that gets skipped.
+        assert_eq!(CompositorPool::MAX_TARGETS, 2);
+        assert!(holds_another(0), "an empty pool keeps what it is handed");
+        assert!(
+            holds_another(CompositorPool::MAX_TARGETS - 1),
+            "the last slot is still available"
+        );
+        assert!(
+            !holds_another(CompositorPool::MAX_TARGETS),
+            "a full pool must drop the entry, as the RGBA pool does"
+        );
+        assert!(!holds_another(CompositorPool::MAX_TARGETS + 7));
+    }
+
+    #[test]
+    fn every_scratch_pool_asks_the_rule_before_it_keeps_an_entry() {
+        // The lane above proves the RULE and would stay green if `give_back` stopped calling it:
+        // a sabotage that deleted the call passed every lane in this file. So the call site is
+        // checked in the SOURCE, which is a property of the file and cannot be faked by a device
+        // that is not there. It reads the two pools' `give_back` bodies and requires an
+        // entry-limit test in both.
+        let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lib.rs"))
+            .expect("the crate's own source");
+        for pool in ["RgbaReadbackPool", "Nv12ScratchPool"] {
+            let start = source
+                .find(&format!("impl {pool} {{"))
+                .unwrap_or_else(|| panic!("{pool} has an impl block"));
+            let body = &source[start..];
+            let give_back = body
+                .find("fn give_back")
+                .unwrap_or_else(|| panic!("{pool} hands entries back"));
+            let tail = &body[give_back..];
+            let ends = tail.find("\n    }\n").expect("give_back has an end");
+            let text = &tail[..ends];
+            // Either spelling counts: the RGBA pool compares against `MAX_TARGETS` inline, and the
+            // NV12 pool asks `holds_another`, which IS that comparison. A lane that demanded one
+            // spelling would fail a pool that is correct.
+            assert!(
+                text.contains("MAX_TARGETS") || text.contains("holds_another"),
+                "{pool}::give_back must bound the entries it keeps, or a caller holding several \
+                 pending planes of one size grows it without limit"
+            );
+        }
     }
 }
