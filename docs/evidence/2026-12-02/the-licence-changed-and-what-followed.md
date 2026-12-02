@@ -70,13 +70,16 @@ A relicence needs the agreement of **every copyright holder**, and the history h
 **twelve distinct commit identities**:
 
 ```
-huou07 <161343093+huou07@users.noreply.github.com>   huou07 <huou07@debian.an3tocom.space>
-huou07 <nguyen.tntl88@gmail.com>                     OR maintainer <or@localhost>
-OR Mission <or@local>                                OR implementation agent <or-agent@aeh.local>
-Agent Workbench <agents-worker@localhost>            Isolated DSH ACP worker <agents-worker@debian.…>
-agents-worker <agents-worker@localhost>              meomeo <meomeo@local>
-opencode <opencode@local>                            AEH reorganization <aeh@localhost>
+huou07 (three addresses, one of them the GitHub noreply identity — the full list is
+        in `git log --format='%an <%ae>'`, deliberately not copied here)
+OR maintainer · OR Mission · OR implementation agent
+Agent Workbench · Isolated DSH ACP worker · agents-worker
+meomeo · opencode · AEH reorganization
 ```
+
+The addresses are not reproduced in this page on purpose: this repository is PUBLIC and
+an evidence page is not a reason to publish an email that the commit metadata already
+carries.
 
 They look like the owner plus agent workers running on the owner's own hosts, which
 is what makes "one holder can relicence it" plausible. **"Plausible" is not
