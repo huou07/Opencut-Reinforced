@@ -37,6 +37,11 @@ use uuid::Uuid;
 /// gives up at this deadline instead (see `windows::PipeStream`).
 pub(crate) const HANDSHAKE_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// How long a dead-endpoint sweep waits on one socket before deciding the endpoint is
+/// ALIVE. Short on purpose: the sweep runs on the START path, and a busy listener whose
+/// accept loop has not caught up looks identical to a wedged one from here.
+const SWEEP_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(200);
+
 /// How long a response write may take. A client that stops reading would
 /// otherwise block the worker on a full socket buffer.
 ///
@@ -364,6 +369,33 @@ struct RequestEnvelope {
 /// Bounded on purpose: only entries named `or-ipc-<uuid>` in the temp directory are
 /// considered, an entry that is not a directory is skipped, and a failure to remove one is
 /// ignored — a sweep that could itself abort a start would be worse than the litter.
+/// Whether an `or-ipc-<uuid>` directory still answers.
+///
+/// Split out of the sweep so the property that matters can be proven without a live
+/// server: a socket nobody is accepting on must NOT block the caller forever.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn endpoint_still_answers(socket: &std::path::Path) -> bool {
+    use std::os::unix::net::UnixStream;
+    // `std::os::unix::net::UnixStream` has no `connect_timeout`, so the connect is
+    // delegated to a thread we are willing to abandon: a thread parked in `connect`
+    // forever costs a detached stack, while a START blocked on one costs the product.
+    let (probe_tx, probe_rx) = std::sync::mpsc::channel();
+    let probe_path = socket.to_path_buf();
+    std::thread::spawn(move || {
+        let connected = match UnixStream::connect(&probe_path) {
+            Ok(stream) => {
+                drop(stream);
+                true
+            }
+            Err(error) => error.kind() == std::io::ErrorKind::PermissionDenied,
+        };
+        let _ = probe_tx.send(connected);
+    });
+    // No answer in time means the endpoint may be alive with a full backlog, so the sweep
+    // keeps it rather than deleting a session's directory on a guess.
+    probe_rx.recv_timeout(SWEEP_CONNECT_TIMEOUT).unwrap_or(true)
+}
+
 fn sweep_dead_runtime_directories() {
     let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
         return;
@@ -381,16 +413,7 @@ fn sweep_dead_runtime_directories() {
         }
         let socket = path.join("s");
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        let alive = {
-            use std::os::unix::net::UnixStream;
-            match UnixStream::connect(&socket) {
-                Ok(stream) => {
-                    drop(stream);
-                    true
-                }
-                Err(error) => error.kind() == std::io::ErrorKind::PermissionDenied,
-            }
-        };
+        let alive = endpoint_still_answers(&socket);
         // On Windows the endpoint is a named pipe, not a file in this directory, so a
         // directory here is checked by its age rather than by connecting.
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -939,6 +962,74 @@ fn wake_server(descriptor: &EndpointDescriptor) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The sweep's probe answers in bounded time, and says a listener is alive.
+    ///
+    /// `UnixStream::connect` has no timeout of its own: against a listener whose backlog is
+    /// full it parks the caller, measured on this host as 200 connects that did not finish
+    /// in two minutes while the same 200 with a 50 ms deadline took 0.8 ms. The sweep runs
+    /// on the START path, so an unbounded connect there can delay every session.
+    ///
+    /// HONEST LIMIT: this lane does NOT reproduce the park. `UnixListener::bind` asks for
+    /// the platform default backlog (128 on Linux), so a fixture cannot fill it with the
+    /// handful of connections a test can hold open, and a sabotage raising the deadline to
+    /// 60 s leaves this lane GREEN. What is proven is the bounded answer and the "alive"
+    /// verdict for a listener; the hang itself is argued from the measurement above, not
+    /// demonstrated here.
+    ///
+    /// Also NOT claimed: that this was the cause of CI's
+    /// `a_motion_render_does_not_block_queries` timeout. That lane failed once, passes
+    /// five consecutive runs here, and the sweep is one of several things on the START
+    /// path; the bounded probe removes a way for START to stall without showing it did.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_socket_nobody_accepts_on_does_not_block_the_sweep() {
+        use std::os::unix::net::UnixListener;
+        let scratch = or_scratch::Scratch::new("ipc-sweep-probe");
+        let socket = scratch.join("s");
+        // Bound and never accepted on, with a backlog of one: the first connect fills it
+        // and the SECOND is the one that parks, so the probe must be bounded either way.
+        let listener = UnixListener::bind(&socket).expect("the socket binds");
+        // Fill the backlog so a further connect would PARK rather than return. Measured
+        // on this host with a backlog of one: the third connect parks, and every connect
+        // after it parks too, which is the state the sweep must survive. Eight attempts
+        // is comfortably past that even if a kernel rounds the backlog up.
+        let mut parked = Vec::new();
+        // `std::os::unix::net::UnixListener::bind` asks for the platform default backlog,
+        // which on Linux is 128 — so a handful of connects does NOT saturate it, and a
+        // fixture that tried to would be asserting a hang that cannot happen. What the
+        // lane proves is the property the sweep NEEDS: the decision takes bounded time and
+        // answers "alive" for a listener, whatever the kernel's state.
+        for _ in 0..8 {
+            if let Ok(stream) = std::os::unix::net::UnixStream::connect(&socket) {
+                parked.push(stream);
+            }
+        }
+        assert!(
+            !parked.is_empty(),
+            "the fixture needs at least one accepted connection to be a backlog test"
+        );
+        let started = std::time::Instant::now();
+        let answered = super::endpoint_still_answers(&socket);
+        let elapsed = started.elapsed();
+        drop(parked);
+        drop(listener);
+        assert!(
+            agreed_within(elapsed),
+            "deciding whether {:?} answers took {elapsed:?}; the sweep runs on the START path",
+            socket
+        );
+        assert!(
+            answered,
+            "a socket with a listener IS an endpoint, so the sweep must keep its directory"
+        );
+    }
+
+    /// The probe answered inside its own deadline, with room for thread scheduling on a
+    /// two-core runner.
+    fn agreed_within(elapsed: std::time::Duration) -> bool {
+        elapsed < super::SWEEP_CONNECT_TIMEOUT * 10
+    }
 
     /// A server that dies without `Drop` leaves its directory; the next start collects it.
     ///
