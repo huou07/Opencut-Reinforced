@@ -6,6 +6,23 @@ Scope: the attributes OR holds itself to, how each is measured, and which gaps
 are known. The current runtime target is the local macOS app on the owner's M5
 MacBook Air; older Linux/hosted numbers are historical, not a current baseline.
 
+## Real 1080p footage goes through a session and comes out intact (2026-12-02)
+
+Every end-to-end builder in this repository uses generated fixtures — colour bars, `testsrc2`, a
+16×16 probe file. They prove the pipeline; they do not prove it against footage with real motion and
+real compression. Driven by hand at `b9854fce`: a 12-second 1920×1080 H.264 file imported, placed as
+one clip at 30 fps, exported through a session.
+
+    out.mp4: codec_name=h264 width=1920 height=1080 nb_read_frames=360
+             audio codec_name=aac channels=2
+             frame 180 → cb547e64…   frame 181 → 37f2a874…
+
+Two ADJACENT frames hashing differently is the claim that matters: a still-image export passes a
+frame count and fails that. `export start` returned in 1.521 s with a 15 187 583-byte file — that is
+the submit, not the encode, and no speed is claimed.
+
+Page: `docs/evidence/2026-12-02/a-real-1080p-export-through-the-session.md`.
+
 ## A 2 000-clip project opens in 9.7 ms and a clip page costs 0.01 ms (2026-12-02)
 
 Measured on the Debian host at `51a5cb96`, release, median of five:
