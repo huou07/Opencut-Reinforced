@@ -40,3 +40,45 @@ predates the source. The difference is who runs the compiler.
   cannot tell "rebuilt from this tree" from "copied into place".
 - `scripts/acceptance_adjustment.py` has the same guard and still RAISES. It is one of five
   builders; the two now behave differently, and nothing enforces that they agree.
+
+## The guard that could never be satisfied
+
+Making it rebuild surfaced a second defect in the same check, and this one was mine from the
+morning:
+
+    FAIL: the rebuilt release or_app_bridge test binary is still older than the newest source;
+          the tree may have changed while cargo was running
+
+It had not. The staleness test walked **every** `.rs` under `crates/`, including
+`crates/or_core/tests/*`. `cargo test -p or_app_bridge --lib --no-run` builds the LIB target, and a
+change to a test file in another crate does not — and should not — produce a new binary. So the
+check demanded a rebuild, the rebuild correctly rebuilt nothing, and the check then reported a
+cause that was false.
+
+That is the worst shape a check can take: it fired, its prescribed remedy could not resolve it, and
+its message named a reason that was not the reason. Measured at the moment of failure — binary
+`07:36`, "newest source" `08:26` (a test file), newest **library** source `07:34`.
+
+Fixed by excluding `tests`, `benches` and `examples` from the walk while keeping `build.rs` (which
+runs at build time and can change the output), in both the Python helper and the shell half.
+
+After the fix all five builders run green end to end:
+
+| builder | result |
+|---|---|
+| compositing | `RESULT: acceptance A composites in both output layouts ...` |
+| cinematic | `RESULT: acceptance B cuts, ramps, freezes, transitions ...` |
+| audio | `RESULT: every cue is audible where it was placed ...` |
+| code-video | `RESULT: four code sources became scenes OR drew ...` |
+| full production | `RESULT: one project holds every pillar, survives a reopen ...` |
+
+## What this does NOT claim
+
+- Excluding `tests/` makes the check correct for a `--lib` target and WRONG for a lane that runs
+  the test binary's own `#[test]` functions — `export_project_benchmark` IS such a test. A change
+  to `crates/or_app_bridge/src/*` triggers a rebuild (it is library source); a change to an
+  `or_app_bridge` TEST file would not, and this guard would let a stale binary through. That hole
+  exists because the target that is built and the target that is run are not the same, and
+  `--lib --no-run` is what makes the binary exist at all.
+- Three copies of the staleness rule became one Python helper plus one shell block. The shell
+  cannot import it, so there are still two, and nothing enforces that they agree.

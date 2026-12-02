@@ -27,7 +27,8 @@ newest=0
 while IFS= read -r source; do
   stamp=$(stat -c %Y "$source" 2>/dev/null || stat -f %m "$source" 2>/dev/null || echo 0)
   [ "$stamp" -gt "$newest" ] && newest=$stamp
-done < <(find "$root/crates" -name '*.rs' -type f)
+done < <(find "$root/crates" -name '*.rs' -type f \
+  -not -path '*/tests/*' -not -path '*/benches/*' -not -path '*/examples/*')
 # Stale means REBUILD, not fail: a person running an end-to-end builder wants the answer,
 # and telling them to run cargo and come back turns one command into three. The rebuild is
 # the only way to get a number that describes this tree.

@@ -20,6 +20,8 @@ import time
 import tempfile
 from pathlib import Path
 
+from bench_binary import bench_binary, newest_source
+
 ROOT = Path(__file__).resolve().parent.parent
 OR = ROOT / "target" / "debug" / "or"
 FFMPEG = os.environ.get("FFMPEG", "ffmpeg")
@@ -30,42 +32,6 @@ PROFILES = {"mp4": "mp4", "mkv": "mkv"}
 TOLERANCE = 6  # 8-bit steps: two codecs, two colour conversions, one composite
 
 
-def newest_source() -> float:
-    """The newest mtime under `crates/`, which is what a binary must postdate."""
-    newest = 0.0
-    for crate in (ROOT / "crates").rglob("*.rs"):
-        try:
-            newest = max(newest, crate.stat().st_mtime)
-        except OSError:
-            continue
-    return newest
-
-
-def benchmark_binary() -> Path:
-    candidates = sorted(
-        (ROOT / "target" / "release" / "deps").glob("or_app_bridge-*"),
-        key=lambda path: path.stat().st_mtime,
-        reverse=True,
-    )
-    for candidate in candidates:
-        if candidate.is_file() and not candidate.name.endswith(".d"):
-            # A release binary older than the newest source measures the tree as
-            # it was, not as it is. That is not a hypothesis: this script read as
-            # PASSING against a binary from before a signed-coordinate fix, which
-            # is how a wrong `--y` in the project it builds survived. Cargo will
-            # not rebuild a `--tests` binary that nothing asked for, so the check
-            # belongs here rather than in the caller's memory.
-            source = newest_source()
-            if source and candidate.stat().st_mtime < source:
-                age = source - candidate.stat().st_mtime
-                raise SystemExit(
-                    "FAIL: the release or_app_bridge test binary is "
-                    f"{age / 60.0:.1f} min older than the newest source, so it "
-                    "would measure a tree that no longer exists. Rebuild it: "
-                    "cargo build --release -p or_app_bridge --tests"
-                )
-            return candidate
-    raise SystemExit("FAIL: no release or_app_bridge test binary; run cargo build --release -p or_app_bridge --tests")
 
 
 def export(project: Path, profile: str, library_path: str | None, keep: Path) -> tuple[Path, str]:
@@ -85,7 +51,7 @@ def export(project: Path, profile: str, library_path: str | None, keep: Path) ->
     if library_path:
         environment["DYLD_LIBRARY_PATH"] = library_path
     run = subprocess.run(
-        [str(benchmark_binary()), "export_project_benchmark", "--ignored", "--nocapture"],
+        [str(bench_binary()), "export_project_benchmark", "--ignored", "--nocapture"],
         capture_output=True,
         text=True,
         env=environment,
