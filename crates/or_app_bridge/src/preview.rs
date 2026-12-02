@@ -13428,6 +13428,31 @@ mod desktop {
                 .take()
                 .expect("the export ran");
             jobs.shutdown();
+            // This lane is about the NV12 path and the rotation, not about which H.264
+            // encoder the host happens to carry. A Linux FFmpeg build without the x264
+            // link has no encoder at all -- `or_media`'s software_export lane already
+            // skips that case by name rather than pretending to encode -- and the hygiene
+            // runner is exactly such a host.
+            //
+            // The skip is decided by ASKING whether any H.264 encoder opens, not by
+            // matching the failure's prose. A substring check would be satisfied by a
+            // REGRESSION that started refusing every export with that sentence, which is
+            // the failure this lane was written to catch. Every other failure, including
+            // every render failure, still panics below.
+            if or_core::plan_h264_encoding(
+                or_core::PerformanceProfile::Automatic,
+                None,
+                &or_media::probe_h264_encoders(),
+            )
+            .h264_encoder
+            .is_none()
+            {
+                eprintln!(
+                    "OR_ROTATED_EXPORT skipped: this build carries no usable H.264 encoder, \
+                     so the MP4 profile cannot be exercised here"
+                );
+                return;
+            }
             result.expect("a rotated source exports without a render failure");
             assert!(
                 std::fs::metadata(&destination)
