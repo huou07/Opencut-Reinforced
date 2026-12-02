@@ -3132,4 +3132,7 @@ class _ObservedRustProjectGateway implements ProjectGateway {
   @override
   Future<ProjectRecoveryActionResult> discardRecovery(String path) =>
       _gateway.discardRecovery(path);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
