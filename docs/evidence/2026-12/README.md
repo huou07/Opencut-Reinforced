@@ -12,6 +12,7 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 |---|---|---|
 | the boundary the owner chose, and 0.1.32 | you are asking when the licence changed, who holds copyright, or what the version number means | `docs/evidence/2026-12-03/the-boundary-and-0-1-32.md` |
 | a runner with no graphics driver | CI reports 18 render lanes unable to find a wgpu adapter | `docs/evidence/2026-12-03/a-runner-with-no-graphics-driver.md` |
+| a warning that explained half its cases | `export formats` says why on `path` and not on `override` | `docs/evidence/2026-12-03/a-warning-that-explained-half-its-cases.md` |
 
 ## 2026-12-02
 

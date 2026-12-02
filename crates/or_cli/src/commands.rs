@@ -11327,7 +11327,9 @@ fn run_export_formats(args: &[OsString], json: bool) -> Result<String, CliError>
         // than blessed.
         or_core::HelperProvenance::Override => Some(format!(
             "OR_FFMPEG_PATH named `{}`. These rows describe that program; whether it is the \
-             one a packaged release ships is not something this verb can check",
+             one a packaged release ships is not something this verb can check. The export \
+             writer links its OWN FFmpeg, so an override changes what this verb REPORTS \
+             without changing what this program can export",
             capability.executable.display()
         )),
         or_core::HelperProvenance::Packaged => None,
