@@ -48,6 +48,16 @@ single-frame door and the export door agree.
 
 Neither cost more than a correction, because both said what was wrong.
 
+## A Lottie file into the same door
+
+The same scene format is what `or motion from-lottie` writes, so the import half was checked the
+same way: a 64×36 Lottie drawing one rectangle filled `[0.1, 0.3, 0.8]` came through
+`or motion from-lottie` (`validation_ok: true`, 623 bytes), and `or motion render --at 5/30` drew a
+frame whose first pixel is `1a4dcc`.
+
+`0.1 · 255 = 25.5 → 0x1a`, `0.3 · 255 = 76.5 → 0x4d`, `0.8 · 255 = 204 → 0xcc`. The colour a person
+wrote in the Lottie file is the colour that reached the pixels, through two format conversions.
+
 ## What this does NOT claim
 
 - **No companion was involved.** These frames were written by hand so the test would be about the
