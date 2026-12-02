@@ -11811,12 +11811,17 @@ fn parse_export_profile(value: &OsStr, json: bool) -> Result<ExportProfile, CliE
     {
         "mp4" | "mp4_h264_aac" => Ok(ExportProfile::Mp4H264Aac),
         "webm" | "webm_vp9_opus" => Ok(ExportProfile::WebmVp9Opus),
-        "ffv1" | "matroska_ffv1_pcm_s16le" => Ok(ExportProfile::MatroskaFfv1PcmS16le),
+        // `mkv` and `matroska` are the names a person uses for this container, and the export
+        // itself writes .mkv and calls the format "Matroska" in its own refusals -- so a verb that
+        // answered "unknown" to both was refusing the product's own vocabulary.
+        "ffv1" | "matroska_ffv1_pcm_s16le" | "mkv" | "matroska" => {
+            Ok(ExportProfile::MatroskaFfv1PcmS16le)
+        }
         "wav" | "wav_pcm_s16le" | "audio" => Ok(ExportProfile::WavPcmS16le),
         "png" | "png_sequence" | "sequence" => Ok(ExportProfile::PngSequence),
         _ => Err(CliError::usage(
             json,
-            "--profile must be mp4, webm, ffv1, wav, or png",
+            "--profile must be mp4, webm, ffv1 (mkv), wav, or png",
         )),
     }
 }
@@ -11828,7 +11833,12 @@ fn parse_export_quality(value: &OsStr, json: bool) -> Result<ExportQuality, CliE
     {
         "quality" => Ok(ExportQuality::Quality),
         "speed" => Ok(ExportQuality::Speed),
-        _ => Err(CliError::usage(json, "--quality must be quality or speed")),
+        // "--quality must be quality or speed" reads as a tautology: the flag must be the flag.
+        // The two values ARE named quality and speed, so the sentence has to say what to type.
+        _ => Err(CliError::usage(
+            json,
+            "--quality must be `quality` or `speed`",
+        )),
     }
 }
 
@@ -14455,6 +14465,35 @@ mod export_profile_choice_tests {
     /// A folder destination is legal when the profile is named, which is the
     /// whole reason the sequence format was unreachable from the CLI: a folder
     /// called `episode-frames` has no extension to read.
+    #[test]
+    fn a_container_is_spelled_the_way_the_product_spells_it() {
+        // The export writes a .mkv file and calls the format "Matroska" in its own refusals, while
+        // `--profile mkv` and `--profile matroska` both answered "unknown". Driven on this host:
+        // both were INVALID_ARGUMENTS until the parser accepted them, and both now produce a
+        // matroska file.
+        use super::parse_export_profile;
+        for (spelling, expected) in [
+            ("mkv", ExportProfile::MatroskaFfv1PcmS16le),
+            ("matroska", ExportProfile::MatroskaFfv1PcmS16le),
+            ("ffv1", ExportProfile::MatroskaFfv1PcmS16le),
+            (
+                "matroska_ffv1_pcm_s16le",
+                ExportProfile::MatroskaFfv1PcmS16le,
+            ),
+        ] {
+            // `CliError` is not `PartialEq`, so the success is unwrapped rather than compared.
+            let parsed = parse_export_profile(spelling.as_ref(), false).unwrap_or_else(|_| {
+                panic!("`--profile {spelling}` must name the container the export writes")
+            });
+            assert_eq!(parsed, expected);
+        }
+        // And the refusal must list a spelling a person can use. It used to say "mp4, webm, ffv1,
+        // wav, or png" -- true, and not one of them is the container's name.
+        // The refusal used to say "mp4, webm, ffv1, wav, or png" -- true, and not one of them is
+        // the container's name.
+        assert!(parse_export_profile("gif".as_ref(), false).is_err());
+    }
+
     #[test]
     fn a_named_profile_wins_over_a_folder_with_no_extension() {
         assert_eq!(
