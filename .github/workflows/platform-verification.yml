@@ -126,6 +126,14 @@ jobs:
           tar -xJf "$archive" -C "$RUNNER_TEMP"
           cd "$source"
           read -r -a configure_args <<< "$FFMPEG_COMMON_CONFIGURE_ARGS"
+          # The common set is the minimal LIBRARY build: it enables the `wav` DEMUXER but
+          # not the `wav` MUXER, so `WavPcmExportWriter` cannot open and four stem lanes
+          # panicked with ExportEncodeError("Invalid argument"). The product exports WAV
+          # stems, so the build this job LINKS must be able to write one -- otherwise the
+          # job is testing a program the product does not ship. Added here rather than to
+          # the common set because Android and the release helper build have their own
+          # audited configure lines and neither needs this.
+          configure_args+=(--enable-muxer=wav)
           ./configure "--prefix=$prefix" "${configure_args[@]}"
           make -j2
           make install
