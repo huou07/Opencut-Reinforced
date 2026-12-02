@@ -113,7 +113,26 @@ pub enum IpcRequest {
     Describe,
     Application(ApplicationRequest),
     Save,
-    Shutdown { discard_unsaved: bool },
+    /// Writes the recovery sidecar without touching the project file.
+    ///
+    /// Its own request because it is a different promise from `Save`: a save replaces the file a
+    /// person asked for, a checkpoint writes the sibling a crash would read. The window has called
+    /// this since it gained autosave and there was no way for anything else to — so a headless
+    /// session that hit "the project file no longer matches this session's saved base" had a dirty
+    /// document, a save it could not perform, and no verb that would keep the work.
+    Checkpoint,
+    /// Writes the live document to a path the caller names, leaving the project file alone.
+    ///
+    /// The escape hatch for a session that holds edits it must not save. `Checkpoint` is not a
+    /// substitute: it refuses when the project file no longer matches the base the session opened,
+    /// because a checkpoint applied over somebody else's save would overwrite it — so a session
+    /// that lost that race had no way to keep its work.
+    Salvage {
+        destination: String,
+    },
+    Shutdown {
+        discard_unsaved: bool,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -167,6 +186,26 @@ pub struct SaveResponse {
     pub dirty: bool,
 }
 
+/// The answer to a checkpoint.
+///
+/// `written` is false when nothing needed writing — a project that matches the file on disk has
+/// nothing a recovery would restore, and saying so is different from saying a sidecar was made.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckpointResponse {
+    pub project_revision: ProjectRevision,
+    pub dirty: bool,
+    pub written: bool,
+}
+
+/// The answer to a salvage, naming where the document went.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SalvageResponse {
+    pub destination: String,
+    pub project_revision: ProjectRevision,
+}
+
 /// A successful answer to one request.
 ///
 /// `Application` carries every kind of application answer and is therefore much larger
@@ -186,6 +225,9 @@ pub enum IpcSuccess {
     Describe(DescribeResponse),
     Application(ApplicationSuccess),
     Save(SaveResponse),
+    /// Whether a checkpoint was written, and the revision it describes.
+    Checkpoint(CheckpointResponse),
+    Salvage(SalvageResponse),
     Shutdown,
 }
 

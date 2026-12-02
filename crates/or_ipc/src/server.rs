@@ -1,9 +1,10 @@
 use crate::live_host::{LiveProjectHostState, ProjectHostEventKind, shared_host_state};
 use crate::protocol::{
-    ApplicationSuccess, DescribeResponse, EndpointDescriptor, IpcCommandDescriptor, IpcErrorCode,
-    IpcProtocolError, IpcQueryDescriptor, IpcRequest, IpcResponse, IpcResponseResult, IpcSuccess,
-    IpcTransport, MAX_DESCRIPTOR_BYTES, OR_LOCAL_IPC_PROTOCOL_VERSION, SaveResponse, is_uuid_v4,
-    read_frame, write_frame,
+    ApplicationSuccess, CheckpointResponse, DescribeResponse, EndpointDescriptor,
+    IpcCommandDescriptor, IpcErrorCode, IpcProtocolError, IpcQueryDescriptor, IpcRequest,
+    IpcResponse, IpcResponseResult, IpcSuccess, IpcTransport, MAX_DESCRIPTOR_BYTES,
+    OR_LOCAL_IPC_PROTOCOL_VERSION, SalvageResponse, SaveResponse, is_uuid_v4, read_frame,
+    write_frame,
 };
 use or_core::{
     ApplicationRequest, ApplicationResponse, MotionMaterializeResponse, ProjectFileSession,
@@ -711,6 +712,51 @@ fn dispatch(session: &mut ProjectFileSession, request: IpcRequest) -> (IpcRespon
                 false,
             ),
         },
+        IpcRequest::Checkpoint => match session.autosave_checkpoint() {
+            Ok(written) => (
+                IpcResponseResult::Success(Box::new(IpcSuccess::Checkpoint(CheckpointResponse {
+                    project_revision: session.session().project_revision(),
+                    dirty: session.is_dirty(),
+                    written,
+                }))),
+                false,
+            ),
+            Err(error) => (
+                IpcResponseResult::Error(map_file_error(error.code())),
+                false,
+            ),
+        },
+        IpcRequest::Salvage { destination } => {
+            let destination = std::path::PathBuf::from(destination);
+            if !destination.is_absolute() {
+                (
+                    IpcResponseResult::Error(IpcErrorCode::InvalidRequest),
+                    false,
+                )
+            } else {
+                match session.salvage_to(&destination) {
+                    Ok(()) => (
+                        IpcResponseResult::Success(Box::new(IpcSuccess::Salvage(
+                            SalvageResponse {
+                                destination: destination.to_string_lossy().into_owned(),
+                                project_revision: session.session().project_revision(),
+                            },
+                        ))),
+                        false,
+                    ),
+                    Err(error) => {
+                        let detail = error.to_string();
+                        let code = if detail.contains("already exists") || detail.contains("Exists")
+                        {
+                            IpcErrorCode::DestinationExists
+                        } else {
+                            IpcErrorCode::StorageFailure
+                        };
+                        (IpcResponseResult::Error(code), false)
+                    }
+                }
+            }
+        }
         IpcRequest::Shutdown { discard_unsaved } => {
             if session.is_dirty() && !discard_unsaved {
                 (

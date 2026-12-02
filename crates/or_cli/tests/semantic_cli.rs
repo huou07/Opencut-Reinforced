@@ -1044,6 +1044,85 @@ fn attached_marker_cli_stays_dirty_until_explicit_save() {
 }
 
 #[test]
+fn a_session_keeps_work_it_cannot_save() {
+    // The case that motivated the verb: two sessions on one file, the second loses the race and
+    // cannot save. Before `session salvage` its edits died with the process, because the only
+    // other door — `session checkpoint` — refuses for the same reason a save does.
+    let directory = TestDirectory::new();
+    let project_path = directory.project_path();
+    let session = ProjectFileSession::create_new(&project_path, "Shared").unwrap();
+    // The second session opens the file FIRST, while it still holds the base the first session
+    // started from. Opening it after the save would give it a fresh base and nothing to refuse.
+    let second =
+        LiveProjectHost::start(ProjectFileSession::open(&project_path).unwrap(), None).unwrap();
+    let second_descriptor = second.descriptor_path().unwrap();
+
+    let first = LiveProjectHost::start(session, None).unwrap();
+    let first_descriptor = first.descriptor_path().unwrap();
+    json_success(attach_args(
+        &["timeline", "add-track"],
+        &first_descriptor,
+        &["--kind", "video", "--json"],
+    ));
+    json_success(attach_args(
+        &["project", "save"],
+        &first_descriptor,
+        &["--json"],
+    ));
+
+    json_success(attach_args(
+        &["timeline", "add-track"],
+        &second_descriptor,
+        &["--kind", "audio", "--json"],
+    ));
+
+    // Its save is refused, and so is a checkpoint: both would overwrite the other's work.
+    let save_refusal = cli(attach_args(
+        &["project", "save"],
+        &second_descriptor,
+        &["--json"],
+    ));
+    assert!(!save_refusal.status.success());
+    let checkpoint_refusal = cli(attach_args(
+        &["session", "checkpoint"],
+        &second_descriptor,
+        &["--json"],
+    ));
+    assert!(
+        !checkpoint_refusal.status.success(),
+        "a checkpoint over somebody else's save would overwrite it, so it must refuse"
+    );
+
+    // A salvage writes the second session's LIVE document somewhere it names.
+    let kept = directory.0.join("kept.orproj");
+    let salvaged = json_success(attach_args(
+        &["session", "salvage"],
+        &second_descriptor,
+        &["--destination", kept.to_str().unwrap(), "--json"],
+    ))
+    .0;
+    assert_eq!(
+        PathBuf::from(salvaged["destination"].as_str().unwrap()),
+        kept
+    );
+
+    // The kept file holds the SECOND session's track and the project file holds the first's:
+    // two tracks, two documents, neither overwritten.
+    let kept_document = load_project_file(&kept).unwrap();
+    let live_document = load_project_file(&project_path).unwrap();
+    let kinds = |document: &or_core::ProjectDocument| -> Vec<String> {
+        document
+            .timeline()
+            .tracks()
+            .iter()
+            .map(|track| format!("{:?}", track.kind()))
+            .collect()
+    };
+    assert_eq!(kinds(&kept_document), vec!["Audio".to_owned()]);
+    assert_eq!(kinds(&live_document), vec!["Video".to_owned()]);
+}
+
+#[test]
 fn attached_media_import_rejects_revision_change_during_probe_without_retry() {
     let directory = TestDirectory::new();
     let project_path = directory.project_path();

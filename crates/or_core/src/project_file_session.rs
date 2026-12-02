@@ -174,6 +174,20 @@ impl ProjectFileSession {
 
     /// Writes a recovery sidecar for dirty in-memory state without touching the canonical file.
     /// Returns whether a checkpoint was written.
+    /// Writes the live document to `destination`, leaving the project file untouched.
+    ///
+    /// The door a session needs when it holds edits it must not SAVE. `autosave_checkpoint`
+    /// deliberately refuses when the project file no longer matches the base this session opened
+    /// — a checkpoint applied over somebody else's save would overwrite it — so a session that
+    /// lost that race had a dirty document, a save it could not perform, and nowhere to put the
+    /// work; closing it lost the edits.
+    ///
+    /// A COPY rather than a checkpoint because a copy is what a person can act on: open it, diff
+    /// it, or keep it. Nothing is invented about lineage, and the destination is the caller's.
+    pub fn salvage_to(&self, destination: &Path) -> Result<(), ProjectFileSessionError> {
+        save_project_file_atomic(destination, self.session.project()).map_err(storage_error)
+    }
+
     pub fn autosave_checkpoint(&mut self) -> Result<bool, ProjectFileSessionError> {
         let current_project = self.session.project().clone();
         let inspection = inspect_project_recovery(&self.project_path)
@@ -802,6 +816,79 @@ mod tests {
             serde_json::Value::Null
         );
         assert!(!session.is_dirty());
+    }
+
+    #[test]
+    fn a_salvage_keeps_edits_the_file_no_longer_allows_saving() {
+        let directory = TestDirectory::new();
+        let path = directory.project_path();
+        let original = document("A", 4);
+        save_project_file_atomic(&path, &original).unwrap();
+        let mut session = ProjectFileSession::open(&path).unwrap();
+        session.handle_application_request(rename(session.session(), "MINE"));
+
+        // Somebody else replaces the file, which is what makes `save` refuse.
+        let external = document("THEIRS", 4);
+        save_project_file_atomic(&path, &external).unwrap();
+        let external_bytes = fs::read(&path).unwrap();
+        assert_eq!(
+            session.save().unwrap_err().code(),
+            ProjectFileSessionErrorCode::ProjectFileChanged
+        );
+
+        let kept = directory.0.join("kept.orproj");
+        session.salvage_to(&kept).unwrap();
+
+        // The work survives at a path the caller named...
+        let recovered = load_project_file(&kept).unwrap();
+        assert_eq!(recovered.name(), "MINE");
+        // ...and the other person's file is untouched, byte for byte.
+        assert_eq!(fs::read(&path).unwrap(), external_bytes);
+        assert_eq!(load_project_file(&path).unwrap(), external);
+        assert!(session.is_dirty(), "a salvage is not a save");
+    }
+
+    #[test]
+    fn a_salvage_into_a_read_only_folder_fails_without_touching_anything() {
+        let directory = TestDirectory::new();
+        let path = directory.project_path();
+        save_project_file_atomic(&path, &document("A", 4)).unwrap();
+        let mut session = ProjectFileSession::open(&path).unwrap();
+        session.handle_application_request(rename(session.session(), "B"));
+
+        let locked = directory.0.join("locked");
+        fs::create_dir(&locked).unwrap();
+        let mut permissions = fs::metadata(&locked).unwrap().permissions();
+        // Only the non-unix restore needs the original bit, and the unix arm below sets a mode.
+        #[cfg(not(unix))]
+        let readonly = permissions.readonly();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            permissions.set_mode(0o500);
+        }
+        #[cfg(not(unix))]
+        permissions.set_readonly(true);
+        fs::set_permissions(&locked, permissions).unwrap();
+
+        let destination = locked.join("kept.orproj");
+        let outcome = session.salvage_to(&destination);
+
+        // Restore before asserting so a failure cannot leave an unremovable folder behind.
+        let mut restore = fs::metadata(&locked).unwrap().permissions();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            restore.set_mode(0o700);
+        }
+        #[cfg(not(unix))]
+        restore.set_readonly(readonly);
+        fs::set_permissions(&locked, restore).unwrap();
+
+        assert!(outcome.is_err(), "a read-only folder cannot take a salvage");
+        assert!(!destination.exists());
+        assert_eq!(load_project_file(&path).unwrap().name(), "A");
+        assert!(session.is_dirty());
     }
 
     #[test]

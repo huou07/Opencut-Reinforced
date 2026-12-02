@@ -6345,7 +6345,7 @@ fn format_caption_time(milliseconds: u64) -> String {
 const LUT_ACTIONS: &[&str] = &["list", "import", "remove"];
 const HISTORY_ACTIONS: &[&str] = &["undo", "redo"];
 const RECOVERY_ACTIONS: &[&str] = &["status", "apply", "discard"];
-const SESSION_ACTIONS: &[&str] = &["serve", "describe", "shutdown"];
+const SESSION_ACTIONS: &[&str] = &["serve", "describe", "checkpoint", "salvage", "shutdown"];
 
 const ASSETS_USER_ACTIONS: &[&str] = &["list", "add", "remove", "verify", "credits"];
 const EFFECTS_TRANSITIONS_ACTIONS: &[&str] = &["list", "get", "save", "delete"];
@@ -13361,6 +13361,54 @@ fn run_session(args: &[OsString], json: bool) -> Result<CommandOutput, CliError>
                 )
             } else {
                 human_description(&description)
+            }))
+        }
+        "salvage" => {
+            // A session holding edits it must not SAVE — the project file moved under it, or the
+            // folder went read-only — can put them in a file the caller names, instead of losing
+            // them when it exits. A COPY, so nothing anyone else saved is overwritten.
+            let options = Options::parse(&args[1..], &["--attach", "--destination"], &[], json)?;
+            let path = required_path(&options, "--attach", json)?;
+            let destination = required_path(&options, "--destination", json)?;
+            if !destination.is_absolute() {
+                return Err(CliError::usage(
+                    json,
+                    "--destination must be an absolute path",
+                ));
+            }
+            let client = attached_client(path, json)?;
+            let salvaged = client
+                .salvage(&destination)
+                .map_err(|error| CliError::ipc(error, json))?;
+            Ok(CommandOutput::Immediate(if json {
+                json_string(serde_json::to_value(salvaged).expect("salvage is serializable"))
+            } else {
+                format!(
+                    "Kept at {} (revision {}).",
+                    salvaged.destination, salvaged.project_revision
+                )
+            }))
+        }
+        "checkpoint" => {
+            // Writes the recovery sidecar an interrupted session would be restored from, without
+            // touching the project file. The window has autosaved since it gained the verb; a
+            // headless session had no way to, so an edit it could not SAVE (the file moved under
+            // it, the folder went read-only) died with the process.
+            let options = Options::parse(&args[1..], &["--attach"], &[], json)?;
+            let path = required_path(&options, "--attach", json)?;
+            let client = attached_client(path, json)?;
+            let checked = client
+                .checkpoint()
+                .map_err(|error| CliError::ipc(error, json))?;
+            Ok(CommandOutput::Immediate(if json {
+                json_string(serde_json::to_value(checked).expect("checkpoint is serializable"))
+            } else if checked.written {
+                format!(
+                    "Checked in at revision {}; a recovery can restore it.",
+                    checked.project_revision
+                )
+            } else {
+                "Nothing to check in: the project matches the file on disk.".to_owned()
             }))
         }
         "shutdown" => {
