@@ -151,6 +151,21 @@ pub fn audio_cleanup_arguments(request: &AudioCleanupRequest) -> Vec<OsString> {
     .collect()
 }
 
+/// Whether two paths name one file on disk.
+///
+/// A plain `==` was here, and it is not the same question: `…/sub/../audio.wav` and `…/audio.wav`
+/// are two `Path`s and one file. Measured on this host — `--out sub/../audio.wav` with
+/// `--source audio.wav` passed the equality check, the filter opened its destination, truncated the
+/// source, and the source was GONE. Comparing resolved paths is the only spelling-independent
+/// answer; `canonicalize` needs both to exist, which they do here, and falls back to the literal
+/// comparison when they do not.
+fn names_the_same_file(left: &Path, right: &Path) -> bool {
+    match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => left == right,
+    }
+}
+
 /// Reduces noise in `request.source`, writing `request.destination`.
 ///
 /// The process is bounded: a helper that does not finish inside [`CLEANUP_TIMEOUT`]
@@ -164,7 +179,7 @@ pub fn clean_audio(request: &AudioCleanupRequest) -> Result<AudioCleanupResult, 
         ));
     }
     if request.destination.as_os_str().is_empty()
-        || request.destination == request.source
+        || names_the_same_file(&request.destination, &request.source)
         || request.destination.is_dir()
     {
         return Err(AudioCleanupError::new(
@@ -668,6 +683,62 @@ mod tests {
             rendered.last().map(String::as_str),
             Some("/tmp/or-cleanup-out.wav")
         );
+    }
+
+    #[test]
+    fn a_destination_that_is_the_source_under_another_spelling_is_refused() {
+        // The guard compared `Path`s, and two spellings of one file are two `Path`s. Measured on
+        // this host: `--out sub/../audio.wav` with `--source audio.wav` passed the equality check,
+        // the filter opened its DESTINATION (which is the source), truncated it, and the source was
+        // gone. The refusal has to be about the FILE, not the string.
+        let scratch = or_scratch::Scratch::new("cleanup-alias");
+        let source = scratch.path().join("audio.wav");
+        std::fs::write(&source, b"not really a wav, but it exists").unwrap();
+        std::fs::create_dir(scratch.path().join("sub")).unwrap();
+        let alias = scratch.path().join("sub").join("..").join("audio.wav");
+        assert_ne!(alias, source, "the two spellings must differ as paths");
+        assert_eq!(
+            std::fs::canonicalize(&alias).unwrap(),
+            std::fs::canonicalize(&source).unwrap(),
+            "but they name one file"
+        );
+
+        let error = clean_audio(&AudioCleanupRequest {
+            destination: alias,
+            ..AudioCleanupRequest {
+                source: source.clone(),
+                ..request()
+            }
+        })
+        .unwrap_err();
+        assert_eq!(error.code(), AudioCleanupErrorCode::InvalidArguments);
+        assert_eq!(
+            std::fs::read(&source).unwrap(),
+            b"not really a wav, but it exists",
+            "the source must be untouched"
+        );
+    }
+
+    #[test]
+    fn a_destination_that_is_a_different_file_is_still_allowed() {
+        // The guard must not become "no clean-up may write where a file exists": an existing
+        // destination that is NOT the source is ordinary.
+        let scratch = or_scratch::Scratch::new("cleanup-elsewhere");
+        let source = scratch.path().join("audio.wav");
+        std::fs::write(&source, b"source").unwrap();
+        let destination = scratch.path().join("out.wav");
+        std::fs::write(&destination, b"an older result").unwrap();
+        assert!(!names_the_same_file(&destination, &source));
+
+        // Refused for the missing helper rather than for the destination, which is the claim: the
+        // path check passed. This host may or may not have ffmpeg, so the code is not asserted.
+        let _ = clean_audio(&AudioCleanupRequest {
+            destination,
+            ..AudioCleanupRequest {
+                source,
+                ..request()
+            }
+        });
     }
 
     #[test]
