@@ -87,7 +87,24 @@ jobs:
           sudo apt-get update
           # nasm is required because the link-probe FFmpeg build keeps its x86
           # assembly paths; configure hard-fails without it on x86_64.
-          sudo apt-get install -y ffmpeg build-essential clang libclang-dev libasound2-dev nasm pkg-config xz-utils
+          # mesa-vulkan-drivers brings lavapipe, the software Vulkan ICD. Without it this
+          # runner has NO graphics adapter at all and wgpu answers
+          # "No suitable graphics adapter found; vulkan drivers/libraries could not be
+          # loaded, ... gl drivers/libraries could not be loaded", which turned 18 real
+          # render lanes in or_app_bridge into panics. The renderer spec already treats a
+          # software rasteriser as a legitimate, REPORTED path
+          # (docs/specs/components/renderer/spec.md), so the lane and the code were right
+          # and the runner was missing a driver. Installing it keeps the lanes strict
+          # instead of teaching them to skip whenever drawing is inconvenient.
+          sudo apt-get install -y ffmpeg build-essential clang libclang-dev libasound2-dev \
+            mesa-vulkan-drivers libvulkan1 nasm pkg-config xz-utils
+          # Fail here, in one line, rather than 18 lanes later: if lavapipe is absent the
+          # rest of this job is measuring nothing.
+          vulkaninfo --summary > /dev/null 2>&1 || sudo apt-get install -y vulkan-tools
+          vulkaninfo --summary | grep -qi "llvmpipe\|lavapipe" || {
+            echo "no software Vulkan device on this runner; render lanes cannot run here" >&2
+            exit 1
+          }
           ffmpeg -version
           ffprobe -version
 
@@ -625,7 +642,9 @@ jobs:
       - name: Install Flutter Linux build packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential clang cmake desktop-file-utils dpkg-dev libclang-dev libasound2-dev libva-dev libdrm-dev nasm ninja-build pkg-config patchelf xz-utils libgtk-3-dev liblzma-dev zlib1g-dev xvfb xauth
+          # mesa-vulkan-drivers (lavapipe) for the same reason the Rust job needs it:
+          # this runner has no graphics adapter, and the Linux journey draws real frames.
+          sudo apt-get install -y build-essential clang cmake desktop-file-utils dpkg-dev libclang-dev libasound2-dev libva-dev libdrm-dev mesa-vulkan-drivers libvulkan1 nasm ninja-build pkg-config patchelf xz-utils libgtk-3-dev liblzma-dev zlib1g-dev xvfb xauth
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # v1
