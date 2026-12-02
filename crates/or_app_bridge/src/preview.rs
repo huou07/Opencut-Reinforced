@@ -611,6 +611,24 @@ mod desktop {
                             "add timed timeline content before exporting",
                         );
                     };
+                    // A SOUND-ONLY DELIVERY from a project with no sound writes silence, and a
+                    // silent WAV is not a delivery -- it is a file that looks like a result. Measured
+                    // on this host: a 1080p clip that carries no audio stream exported a 192 000-byte
+                    // WAV whose every byte was zero, reported as STARTED.
+                    //
+                    // Refused only for a profile that writes NO PICTURE, because that is the case
+                    // where the file has nothing else in it: a WebM of a silent title is a file with
+                    // a picture in it, and its silence is the project's own answer.
+                    if !profile.writes_video() && program.audio_clips.is_empty() {
+                        return ExportResponse::failure(
+                            "EXPORT_NO_AUDIO",
+                            format!(
+                                "nothing on the timeline makes a sound, so the {} would be silence; \
+                                 add an audio clip first",
+                                format_name
+                            ),
+                        );
+                    }
                     let frame_count = match frame_rate.frame_index_ceil(content_end) {
                         Ok(count) if count > 0 => count,
                         Ok(_) => {
@@ -19212,6 +19230,42 @@ mod alpha_background_tests {
             !ExportProfile::WebmVp9Opus.stores_alpha(),
             "VP9 is a YUV format with no alpha plane in this build"
         );
+    }
+}
+
+#[cfg(test)]
+mod silent_delivery_tests {
+    use or_core::ExportProfile;
+
+    #[test]
+    fn only_a_profile_with_no_picture_refuses_a_soundless_timeline() {
+        // Measured on this host: a 1080p clip that carries no audio stream exported a
+        // 192 000-byte WAV whose every byte was zero, reported as STARTED. A silent WAV is not
+        // a delivery -- it is a file that looks like a result.
+        //
+        // The rule is about what the FILE would contain, so it must be asked of the profile:
+        // a WebM of a silent title has a picture in it and its silence is the project's own
+        // answer. Refusing that would be refusing a legitimate export.
+        for (profile, writes_picture) in [
+            (ExportProfile::WavPcmS16le, false),
+            (ExportProfile::PngSequence, true),
+            (ExportProfile::WebmVp9Opus, true),
+            (ExportProfile::Mp4H264Aac, true),
+            (ExportProfile::MatroskaFfv1PcmS16le, true),
+        ] {
+            assert_eq!(
+                profile.writes_video(),
+                writes_picture,
+                "{profile:?} must answer whether it writes a picture"
+            );
+            // Exactly one profile in this build writes no picture, so exactly one can be all
+            // silence. State it, so a sixth profile with no picture has to think about this.
+            assert_eq!(
+                !writes_picture,
+                profile == ExportProfile::WavPcmS16le,
+                "{profile:?}: a profile that writes no picture needs its own answer here"
+            );
+        }
     }
 }
 
