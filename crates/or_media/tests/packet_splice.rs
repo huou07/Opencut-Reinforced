@@ -64,6 +64,21 @@ fn frames(path: &Path) -> Vec<Vec<u8>> {
     frames
 }
 
+/// Whether this build can actually encode VP9, asked of the product.
+///
+/// The CI link probe builds FFmpeg with `--disable-everything --enable-encoder=ffv1,
+/// pcm_s16le`: it carries NO VP9 encoder, so every lane in this file panicked at
+/// `a writer opens: ExportEncodeError("linked FFmpeg has no libvpx VP9 encoder")`.
+///
+/// The skip is decided by ASKING the build rather than by catching that panic, for the
+/// same reason the rotated-export lane asks `plan_h264_encoding`: a `catch_unwind` around
+/// the writer would also swallow a real regression in the writer. `webm_available` is
+/// computed from `codec::encoder::find` on the linked libraries, which is exactly what
+/// the writer needs.
+fn carries_vp9() -> bool {
+    or_media::describe_export_capability().webm_available
+}
+
 /// A real WebM this build's writer made, so the lane reads the format the product writes.
 fn write_fixture(scratch: &Scratch, destination: &Path, frames_wanted: u64) {
     let mut writer = or_media::FfmpegExportWriter::create_with_options(
@@ -95,6 +110,10 @@ fn write_fixture(scratch: &Scratch, destination: &Path, frames_wanted: u64) {
 
 #[test]
 fn a_copied_prefix_is_the_same_frames_the_source_held() {
+    if !carries_vp9() {
+        eprintln!("skipping: this build carries no VP9 encoder, so the WebM profile cannot be exercised here");
+        return;
+    }
     let scratch = Scratch::new("prefix");
     let source = scratch.join("source.webm");
     let copy = scratch.join("copy.webm");
@@ -134,6 +153,10 @@ fn a_copied_prefix_is_the_same_frames_the_source_held() {
 
 #[test]
 fn a_writer_that_copied_a_prefix_and_encoded_the_rest_matches_a_straight_export() {
+    if !carries_vp9() {
+        eprintln!("skipping: this build carries no VP9 encoder, so the WebM profile cannot be exercised here");
+        return;
+    }
     let scratch = Scratch::new("splice");
     let source = scratch.join("source.webm");
     let spliced = scratch.join("spliced.webm");
@@ -191,6 +214,10 @@ fn a_writer_that_copied_a_prefix_and_encoded_the_rest_matches_a_straight_export(
 
 #[test]
 fn a_cut_at_zero_copies_nothing_and_says_so() {
+    if !carries_vp9() {
+        eprintln!("skipping: this build carries no VP9 encoder, so the WebM profile cannot be exercised here");
+        return;
+    }
     let scratch = Scratch::new("zero");
     let source = scratch.join("source.webm");
     let copy = scratch.join("copy.webm");
@@ -205,6 +232,10 @@ fn a_cut_at_zero_copies_nothing_and_says_so() {
 
 #[test]
 fn a_cut_that_lands_between_keyframes_rounds_down_to_one() {
+    if !carries_vp9() {
+        eprintln!("skipping: this build carries no VP9 encoder, so the WebM profile cannot be exercised here");
+        return;
+    }
     let scratch = Scratch::new("round down");
     let source = scratch.join("source.webm");
     let shallow = scratch.join("shallow.webm");
@@ -235,6 +266,10 @@ fn a_cut_that_lands_between_keyframes_rounds_down_to_one() {
 #[test]
 #[ignore = "a measurement, not a gate"]
 fn a_spliced_export_costs_less_than_rendering_every_frame() {
+    if !carries_vp9() {
+        eprintln!("skipping: this build carries no VP9 encoder, so the WebM profile cannot be exercised here");
+        return;
+    }
     let scratch = Scratch::new("cost");
     let source = scratch.join("source.webm");
     write_fixture(&scratch, &source, 300);
