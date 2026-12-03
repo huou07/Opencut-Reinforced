@@ -99,15 +99,25 @@ def identify_file(path: Path) -> str | None:
 
 
 def audit() -> dict[str, object]:
-    metadata = json.loads(
-        subprocess.run(
-            ["cargo", "metadata", "--format-version", "1", "--locked"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
+    # `cargo metadata` writes UTF-8 with the crate names' own bytes, and Python decodes a
+    # subprocess pipe with the LOCALE encoding unless told otherwise: on Windows that is
+    # cp1252, a byte fails to decode, the reader thread dies, and `stdout` arrives as
+    # `None` -- which raised `TypeError: the JSON object must be str, bytes or bytearray,
+    # not NoneType` from four lines away, after the gate had reported "a third-party crate
+    # is outside the licence allowlist".
+    #
+    # Reading BYTES and decoding explicitly is platform-independent and cannot be defeated
+    # by a locale, which is what a gate needs.
+    completed = subprocess.run(
+        ["cargo", "metadata", "--format-version", "1", "--locked"],
+        cwd=ROOT,
+        capture_output=True,
+        check=True,
     )
+    try:
+        metadata = json.loads(completed.stdout.decode("utf-8"))
+    except UnicodeDecodeError as error:
+        raise SystemExit(f"cargo metadata did not answer UTF-8: {error}") from error
     packages = {package["id"]: package for package in metadata["packages"]}
     workspace = set(metadata["workspace_members"])
     used = {node["id"] for node in metadata["resolve"]["nodes"]}

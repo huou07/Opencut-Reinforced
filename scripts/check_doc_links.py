@@ -51,12 +51,15 @@ def tracked_markdown() -> list[Path]:
     # 217 tracked documents were unlinted. Listing every file and matching the
     # extension in Python gives the same answer on every host and every git.
     try:
+        # Bytes, decoded here. `text=True` decodes a pipe with the LOCALE encoding, and on
+        # a Chinese or Western Windows install that is cp1252/cp936: one byte in a tracked
+        # file name fails, the reader thread dies, and `.stdout` arrives as None. A gate
+        # must not depend on the machine's code page.
         out = subprocess.run(
             ["git", "-C", str(REPO_ROOT), "ls-files", "-z"],
             capture_output=True,
-            text=True,
             check=True,
-        ).stdout
+        ).stdout.decode("utf-8", errors="replace")
     except (subprocess.CalledProcessError, FileNotFoundError):
         return []
     return [

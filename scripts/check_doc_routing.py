@@ -215,12 +215,13 @@ def tracked_markdown(root: Path) -> set[str] | None:
             # MSYS2's answers `*.md` with the root-level files only. That made
             # this gate count 152 reachable documents on Windows against 170
             # here, on one commit.
+            # Bytes, decoded here: `text=True` uses the machine's code page, and a tracked
+            # name with one byte outside it kills the reader thread and yields None.
             out = subprocess.run(
                 ["git", "-C", str(root), "ls-files", "-z"],
                 capture_output=True,
-                text=True,
                 check=True,
-            ).stdout
+            ).stdout.decode("utf-8", errors="replace")
         except (subprocess.CalledProcessError, FileNotFoundError):
             out = None
         TRACKED_CACHE[root] = (
