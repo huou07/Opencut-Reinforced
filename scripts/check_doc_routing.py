@@ -330,17 +330,20 @@ def audit_evidence_months(root: Path) -> list[str]:
         # reported no problems — a guard that cannot fail, which is why it was run against a
         # tree with a row deliberately removed before it was trusted.
         for receipt in sorted((root / "docs/evidence").glob(f"{month.name}-??/*.md")):
-            rel = str(receipt.relative_to(root))
+            # POSIX on every host. On Windows `relative_to` answers with backslashes, so the
+            # comparison against a Markdown table of forward-slash paths failed for 423
+            # receipts and this gate reported a routing problem that did not exist.
+            rel = receipt.relative_to(root).as_posix()
             if rel not in listed and receipt.name != "README.md":
                 problems.append(
-                    f"{rel} is not listed in {index.relative_to(root)}, so no route reaches it"
+                    f"{rel} is not listed in {index.relative_to(root).as_posix()}, so no route reaches it"
                 )
     for date_folder in sorted((root / "docs/evidence").glob("20??-??-??")):
         month_index = root / "docs/evidence" / date_folder.name[:7] / "README.md"
         if not month_index.exists():
             problems.append(
-                f"{date_folder.relative_to(root)} has no month index at "
-                f"{month_index.relative_to(root)}"
+                f"{date_folder.relative_to(root).as_posix()} has no month index at "
+                f"{month_index.relative_to(root).as_posix()}"
             )
     return problems
 
