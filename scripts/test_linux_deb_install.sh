@@ -20,13 +20,34 @@ user_data_dir=""
 # anything from the day this test was written until the repository moved to
 # GPL-3.0-or-later on 2026-12-02, and a one-line stub would have passed both before
 # and after the move.
+#
+# It used to be a chain of `|| return 1` under `set -e`, so a failure exited 1 and printed
+# NOTHING: the CI job showed an install log with no line saying which of five facts was
+# missing. It names the first missing one now, because a check that cannot say what it wanted
+# is indistinguishable from no check when it is the only signal.
 test_gpl_notice() {
-  test -s "$copyright_file" || return 1
-  grep -Fq 'GNU GENERAL PUBLIC LICENSE' "$copyright_file" || return 1
-  grep -Fq 'Version 3, 29 June 2007' "$copyright_file" || return 1
+  local source_file="/usr/share/doc/$package_name/SOURCE.txt"
+  if [[ ! -s "$copyright_file" ]]; then
+    echo "the installed package has no copyright file at $copyright_file" >&2
+    return 1
+  fi
+  if ! grep -Fq 'GNU GENERAL PUBLIC LICENSE' "$copyright_file"; then
+    echo "$copyright_file does not carry the GNU GPL text" >&2
+    return 1
+  fi
+  if ! grep -Fq 'Version 3, 29 June 2007' "$copyright_file"; then
+    echo "$copyright_file does not name GPL version 3" >&2
+    return 1
+  fi
   # GPLv3 section 6: a binary distribution carries the offer of corresponding source.
-  test -s "/usr/share/doc/$package_name/SOURCE.txt" || return 1
-  grep -Fq 'GNU General Public License' "/usr/share/doc/$package_name/SOURCE.txt" || return 1
+  if [[ ! -s "$source_file" ]]; then
+    echo "the installed package offers no source at $source_file" >&2
+    return 1
+  fi
+  if ! grep -Fq 'GNU General Public License' "$source_file"; then
+    echo "$source_file does not name the GNU General Public License" >&2
+    return 1
+  fi
 }
 
 cleanup() {
