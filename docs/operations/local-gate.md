@@ -23,7 +23,7 @@ and the file systems the product ships to. So:
 | `debian` (this host) | `scripts/local_gate.sh debian` — hygiene, the whole Rust workspace, clippy, format, Dart format and analyse, the Flutter suite | **The gate.** Nothing is pushed until this passes |
 | `ssh mac` | the same script with `macos` | The gate for what runs on macOS: the native bundle, the bridge smoke, `or_motion` |
 | `ssh win11` | the same script with `win11` | The gate for what runs on Windows |
-| GitHub Actions | the light journey, the matrix build, the descriptors, `release-gate` | **A mechanism check.** It answers "did the wiring break", not "is this fast enough" |
+| GitHub Actions | `install-smoke.yml` — the published `.deb`, `.flatpak` and Windows archive installed on clean machines and started; `repo-hygiene.yml`; `release-gate` | **A mechanism check.** It compiles nothing and downloads no media, so it answers "does the artefact a person downloads install and start", not "is this fast enough" |
 
 ## Running it
 
@@ -43,9 +43,23 @@ The **capacity** journey is opt-in because it downloads a pinned 22 MB clip and 
 OR_LOCAL_GATE_JOURNEY=1 bash scripts/local_gate.sh debian
 ```
 
-CI runs the same script with `OR_PACKAGED_JOURNEY_LIGHT=1` instead, which synthesises a
-two-second 320×180 clip with the packaged own `ffmpeg` and walks the identical code path —
-import, edit, save, restart, export, probe — in seconds.
+CI no longer builds the product at all. Three jobs exist:
+
+- `install-smoke.yml` downloads a **published** release and installs it on a clean machine:
+  the `.deb` through the same `scripts/test_linux_deb_install.sh` the release uses (which
+  also asserts the GPLv3 notice and the source offer), the `.flatpak` through
+  `flatpak install --user` plus a headless start, and the Windows archive through unzip and
+  a twenty-second start. Each checks the published `SHA256SUMS.txt` before trusting the file.
+- `platform-verification.yml` keeps the whole-workspace and Flutter lanes, which are cheap,
+  and the three native builds remain available for a release tag (`push: tags: v*`) and for
+  `workflow_dispatch`. On a pull request they are skipped unless
+  `OR_VERIFY_DESKTOP_ON_PULL_REQUEST` is set, which is now deliberately off.
+- `repo-hygiene.yml` and the aggregate `release-gate`.
+
+The packaged journey inside the matrix still exists and still supports
+`OR_PACKAGED_JOURNEY_LIGHT=1` — a two-second 320×180 clip synthesised by the packaged helper
+— so a tag build proves the mechanism in seconds rather than encoding 720 frames of 1080p on
+a shared runner.
 
 ## What CI still has to do
 
