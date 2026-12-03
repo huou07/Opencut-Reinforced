@@ -2297,11 +2297,28 @@ pub fn copy_packets_until(
             break;
         }
         packet.set_stream(output_index);
-        packet.rescale_ts(input_time_base, output_time_base);
         // The copied span starts at zero in the NEW file: a delivery that begins at a
         // keyframe is a file a player can start at frame zero.
-        packet.set_pts(packet.pts().map(|_| timestamp - first));
-        packet.set_dts(packet.dts().map(|_| timestamp - first));
+        //
+        // The subtraction happens BEFORE `rescale_ts` and the rescale happens ONCE. The
+        // earlier version rescaled first and then overwrote the timestamps with values in
+        // the INPUT time base — correct only when the two bases coincide, which they do on
+        // this host and did not on the CI runner, where the copy read back as a header with
+        // no frames.
+        packet.set_pts(packet.pts().map(|pts| pts - first));
+        packet.set_dts(packet.dts().map(|dts| dts - first));
+        packet.rescale_ts(input_time_base, output_time_base);
+        // A packet keeps the DURATION it was decoded with, in the OLD time base. The
+        // matroska and webm muxers use it to time the last frame of a cluster, and a
+        // packet whose duration is expressed in a base the output does not share is
+        // silently mistimed. `rescale_ts` above does not touch it.
+        if let Some(scaled) = packet
+            .duration()
+            .checked_mul(i64::from(output_time_base.0))
+            .and_then(|duration| duration.checked_div(i64::from(input_time_base.0)))
+        {
+            packet.set_duration(scaled);
+        }
         packet
             .write_interleaved(&mut output)
             .map_err(ExportEncodeError::from)?;

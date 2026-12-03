@@ -45,7 +45,7 @@ fn frames(path: &Path) -> Vec<Vec<u8>> {
         .arg(path)
         .args(["-f", "rawvideo", "-pix_fmt", "rgba", "-"])
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
         .spawn()
         .expect("ffmpeg starts");
     use std::io::Read as _;
@@ -56,7 +56,25 @@ fn frames(path: &Path) -> Vec<Vec<u8>> {
         .expect("stdout")
         .read_to_end(&mut bytes)
         .expect("ffmpeg writes frames");
-    child.wait().expect("ffmpeg exits");
+    // DIAGNOSTIC, and it is the point: this helper swallowed ffmpeg's exit status and its
+    // stderr, so a lane that read no frames could not say whether the file was empty, the
+    // codec was unsupported, or the decoder refused. Two rounds of CI failures were spent
+    // guessing at that. The message now carries the binary, the status and what it said.
+    let mut complaint = String::new();
+    child
+        .stderr
+        .take()
+        .expect("stderr")
+        .read_to_string(&mut complaint)
+        .expect("ffmpeg complains");
+    let status = child.wait().expect("ffmpeg exits");
+    assert!(
+        !bytes.is_empty() || status.success(),
+        "reading {} with {:?} wrote {} bytes and exited {status}; ffmpeg said: {complaint}",
+        path.display(),
+        or_core::ffmpeg_executable(),
+        bytes.len()
+    );
     // The fixture is 320x180 RGBA.
     for frame in bytes.as_chunks::<{ 320 * 180 * 4 }>().0 {
         frames.push(frame.to_vec());
@@ -132,6 +150,19 @@ fn a_copied_prefix_is_the_same_frames_the_source_held() {
         "a cut past the keyframe copies a real prefix"
     );
 
+    // The SIZE is asserted first, because "no frames" has two very different causes: a file
+    // with no packets, and a file with packets a decoder will not take. CI reported only the
+    // second, which is why two rounds were spent guessing.
+    let size = std::fs::metadata(&copy).expect("the copy exists").len();
+    assert!(
+        size > 0,
+        "the copy is {} bytes; the source is {} bytes and the copy claims {} frame(s)",
+        size,
+        std::fs::metadata(&source)
+            .map(|stats| stats.len())
+            .unwrap_or(0),
+        copied.frames
+    );
     let original = frames(&source);
     let reproduced = frames(&copy);
     assert!(
