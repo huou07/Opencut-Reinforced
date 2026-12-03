@@ -1552,9 +1552,17 @@ mod tests {
         {
             let directory = root.join("ffmpeg");
             let script = fs::read_to_string(directory.join("run.cmd")).unwrap_or_default();
+            let log_path = std::path::PathBuf::from(&run.log);
+            let exists = log_path.exists();
+            let bytes = fs::read(&log_path).unwrap_or_default();
+            let as_text = String::from_utf8_lossy(&bytes).to_string();
             let _ = fs::write(
                 "C:/Users/hp/probe-script.txt",
-                format!("SCRIPT:\n{script}\nDETAIL={:?}\n", run.detail),
+                format!(
+                    "SCRIPT:\n{script}\nDETAIL={:?}\nLOG exists={exists} len={} text={as_text:?}\n",
+                    run.detail,
+                    bytes.len()
+                ),
             );
         }
         // Not `assert!(run.running)`: on Windows liveness is a `tasklist` spawn,
