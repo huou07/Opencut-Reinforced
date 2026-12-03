@@ -848,6 +848,13 @@ mod tests {
         assert!(session.is_dirty(), "a salvage is not a save");
     }
 
+    // POSIX ONLY, and the reason is the mechanism: on Windows the read-only attribute on a
+    // DIRECTORY does not prevent creating files inside it (it is a property Windows itself
+    // does not enforce for directories), so the fixture cannot make the folder refuse a
+    // write the way `chmod 0o500` does. The Windows answer would need an ACL, which is a
+    // different test of a different thing. Measured: this lane passed 835 of 836 on the
+    // Windows host and failed on exactly the assertion that depends on that mechanism.
+    #[cfg(unix)]
     #[test]
     fn a_salvage_into_a_read_only_folder_fails_without_touching_anything() {
         let directory = TestDirectory::new();

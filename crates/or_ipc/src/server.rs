@@ -40,6 +40,12 @@ pub(crate) const HANDSHAKE_READ_TIMEOUT: std::time::Duration = std::time::Durati
 /// How long a dead-endpoint sweep waits on one socket before deciding the endpoint is
 /// ALIVE. Short on purpose: the sweep runs on the START path, and a busy listener whose
 /// accept loop has not caught up looks identical to a wedged one from here.
+///
+/// UNIX ONLY because only the Unix sweep connects: on Windows the endpoint is a named pipe
+/// and the sweep decides by DIRECTORY AGE, so nothing reads this. `#[cfg]` rather than an
+/// allow, because an unused constant on Windows is a claim about code that is not compiled
+/// there — and clippy treats it as an error in this repository.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 const SWEEP_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How long a response write may take. A client that stops reading would
@@ -1027,6 +1033,10 @@ mod tests {
 
     /// The probe answered inside its own deadline, with room for thread scheduling on a
     /// two-core runner.
+    ///
+    /// Unix only, with the helper it reads: on Windows neither the constant nor the probe
+    /// exists, and a test-only function nothing calls is a warning this repository refuses.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn agreed_within(elapsed: std::time::Duration) -> bool {
         elapsed < super::SWEEP_CONNECT_TIMEOUT * 10
     }
