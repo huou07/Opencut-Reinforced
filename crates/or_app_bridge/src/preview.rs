@@ -13359,10 +13359,20 @@ mod desktop {
             // libopus and aac, and the common library set carries ffv1 and pcm_s16le. The
             // lane then waited two minutes for an export that could only fail.
             //
-            // Asking the capability the same way the export dialog does is what a caller
-            // does; skipping is honest about the host rather than pretending the lane ran.
-            if !or_media::describe_export_capability().mp4_available {
-                println!("OR_ROTATED_EXPORT skipped: this build has no H.264 encoder");
+            // `describe_export_capability` is NOT the question: on the Windows CI job it
+            // answers `mp4_available: true` (Media Foundation is present) while
+            // `plan_h264_encoding` selects `h264_mf`, which opens and then never produces a
+            // frame. The planner is the choice the encoder actually makes, so a lane that
+            // wants to know whether this profile can run asks the planner.
+            if or_core::plan_h264_encoding(
+                or_core::PerformanceProfile::Automatic,
+                None,
+                &or_media::probe_h264_encoders(),
+            )
+            .h264_encoder
+            .is_none()
+            {
+                println!("OR_ROTATED_EXPORT skipped: this build has no usable H.264 encoder");
                 return;
             }
             let frames = 6_u64;
@@ -13480,20 +13490,6 @@ mod desktop {
             // REGRESSION that started refusing every export with that sentence, which is
             // the failure this lane was written to catch. Every other failure, including
             // every render failure, still panics below.
-            if or_core::plan_h264_encoding(
-                or_core::PerformanceProfile::Automatic,
-                None,
-                &or_media::probe_h264_encoders(),
-            )
-            .h264_encoder
-            .is_none()
-            {
-                eprintln!(
-                    "OR_ROTATED_EXPORT skipped: this build carries no usable H.264 encoder, \
-                     so the MP4 profile cannot be exercised here"
-                );
-                return;
-            }
             result.expect("a rotated source exports without a render failure");
             assert!(
                 std::fs::metadata(&destination)
@@ -14552,6 +14548,20 @@ mod desktop {
                     video_sessions: Mutex::new(VecDeque::new()),
                 });
 
+                // A build whose planner names no usable H.264 encoder cannot complete a trial,
+                // and a two-minute timeout is not the way to say so. The planner is the choice
+                // the encoder makes, so it is what this lane asks.
+                if or_core::plan_h264_encoding(
+                    or_core::PerformanceProfile::Automatic,
+                    None,
+                    &or_media::probe_h264_encoders(),
+                )
+                .h264_encoder
+                .is_none()
+                {
+                    println!("OR_EXPORT_CANCEL skipped: no usable H.264 encoder");
+                    return;
+                }
                 let jobs = JobManager::new(JobManagerConfig::new(1, 1, 8).expect("job manager"));
                 let cancellation = CancellationToken::new();
                 let outcome: Arc<Mutex<Option<Result<(), ExportFailure>>>> =
