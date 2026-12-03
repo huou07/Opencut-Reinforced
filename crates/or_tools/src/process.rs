@@ -634,9 +634,21 @@ fn launch(
             #[cfg(windows)]
             {
                 use std::os::windows::process::CommandExt;
-                const DETACHED_PROCESS: u32 = 0x0000_0008;
+                // CREATE_NO_WINDOW, NOT DETACHED_PROCESS, and the difference is a whole
+                // feature: a detached child has no standard handles, so cmd.exe cannot
+                // redirect the run's own output and EVERY log held only its header —
+                // measured on this host with the same script and the same binary,
+                // `"ffmpeg" "-version" >> run.log`: detached wrote 18 bytes, a plain
+                // process 2 283, and CREATE_NO_WINDOW 2 295.
+                //
+                // CREATE_NO_WINDOW still answers what DETACHED_PROCESS was for: the child
+                // gets a console of its OWN with no window, so the launcher's console
+                // closing cannot reach it with CTRL_CLOSE_EVENT. CREATE_NEW_PROCESS_GROUP
+                // still keeps a stray CTRL_C_EVENT from the terminal away from a job
+                // somebody asked for.
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
                 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-                process.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+                process.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
             }
             process
         }
@@ -1549,22 +1561,6 @@ mod tests {
         let root_guard = scratch_directory("process-run");
         let root = root_guard.path().to_path_buf();
         let run = start_in(&root, "ffmpeg", &["-version".to_owned()]).expect("started");
-        {
-            let directory = root.join("ffmpeg");
-            let script = fs::read_to_string(directory.join("run.cmd")).unwrap_or_default();
-            let log_path = std::path::PathBuf::from(&run.log);
-            let exists = log_path.exists();
-            let bytes = fs::read(&log_path).unwrap_or_default();
-            let as_text = String::from_utf8_lossy(&bytes).to_string();
-            let _ = fs::write(
-                "C:/Users/hp/probe-script.txt",
-                format!(
-                    "SCRIPT:\n{script}\nDETAIL={:?}\nLOG exists={exists} len={} text={as_text:?}\n",
-                    run.detail,
-                    bytes.len()
-                ),
-            );
-        }
         // Not `assert!(run.running)`: on Windows liveness is a `tasklist` spawn,
         // which can take longer than `ffmpeg -version` runs, so a command that
         // finished before the first status read is normal there. What must hold
@@ -1593,19 +1589,10 @@ mod tests {
         assert!(!run.last_line.is_empty(), "{run:?}");
         assert!(!run.last_line.starts_with(EXIT_MARKER), "{}", run.last_line);
         let log = fs::read_to_string(&run.log).expect("the log is readable");
-        let script = fs::read_to_string(run.log.replace("run.log", "run.cmd")).unwrap_or_default();
-        let resolved = std::process::Command::new("where")
-            .arg("ffmpeg")
-            .output()
-            .map(|out| String::from_utf8_lossy(&out.stdout).to_string())
-            .unwrap_or_default();
         assert!(
             log.contains("ffmpeg version"),
-            "PROBE len={} log={:?} where={:?} script={:?}",
-            log.len(),
-            &log[..log.len().min(400)],
-            resolved,
-            script
+            "{}",
+            &log[..log.len().min(400)]
         );
     }
 

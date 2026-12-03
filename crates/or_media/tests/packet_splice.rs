@@ -97,7 +97,9 @@ fn frames(path: &Path, scratch: &Scratch) -> Vec<Vec<u8>> {
         let rgba = match info.color_type {
             png::ColorType::Rgba => buffer,
             png::ColorType::Rgb => buffer
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .flat_map(|pixel| [pixel[0], pixel[1], pixel[2], u8::MAX])
                 .collect(),
             other => panic!("the extracted frame is {other:?}, which this lane cannot read"),
