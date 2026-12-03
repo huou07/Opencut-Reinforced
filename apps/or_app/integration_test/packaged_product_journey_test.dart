@@ -7,6 +7,7 @@ import 'package:flutter/material.dart'
     show
         AlertDialog,
         ButtonStyleButton,
+        Scaffold,
         IconButton,
         PopupMenuItem,
         PopupMenuButton,
@@ -359,7 +360,14 @@ Future<void> _reopenAndExport(
     diagnostic: () =>
         'recent_rows=${_keyPrefixCount(tester, 'recent-project-')} '
         'home=${find.byKey(const ValueKey('home-open-project')).evaluate().isNotEmpty} '
-        'project_file=${File(picker.projectPath).existsSync()}',
+        'project_file=${File(picker.projectPath).existsSync()} '
+        // The first observation said `home=false` AND `recent_rows=0`, which does not
+        // separate "the home screen is empty" from "the app never drew a screen". These
+        // three counts do: a scaffold means a screen exists, and a non-zero widget count
+        // means the tree was built at all.
+        'scaffolds=${tester.widgetList(find.byType(Scaffold)).length} '
+        'widgets=${tester.widgetList(find.byType(Widget)).length} '
+        'error=${tester.takeException() ?? "none"}',
   );
   await _openRecentProject(tester, recentProject);
   await _pumpUntil(
