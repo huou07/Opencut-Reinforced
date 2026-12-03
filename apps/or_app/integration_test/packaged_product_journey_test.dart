@@ -366,6 +366,15 @@ Future<void> _reopenAndExport(
         // `widgets=0` and told me nothing. What a person would do instead is read the
         // screen: the first few strings on it say which screen the app is on.
         'scaffolds=${tester.widgetList(find.byType(Scaffold)).length} '
+        // Which SCREEN, asked with the keys the shell hangs on its destinations rather
+        // than with a type count. `home-` is the start screen, `recent-project-` its
+        // list, `workspace-` a project view, `timeline-clip-` a timeline. The journey
+        // waited for home and got neither home nor rows, so the question is which of the
+        // others the app decided to restore instead.
+        'home_${_keyPrefixCount(tester, 'home-')} '
+        'recent_${_keyPrefixCount(tester, 'recent-project-')} '
+        'workspace_${_keyPrefixCount(tester, 'workspace-')} '
+        'timeline_${_keyPrefixCount(tester, 'timeline-clip-')} '
         'texts=${_visibleTexts(tester)}',
   );
   await _openRecentProject(tester, recentProject);
@@ -979,7 +988,7 @@ String _visibleTexts(WidgetTester tester) {
     if (value != null && value.trim().isNotEmpty) {
       seen.add(value.trim());
     }
-    if (seen.length == 6) break;
+    if (seen.length == 16) break;
   }
   return seen.isEmpty ? 'none' : seen.join(' / ');
 }
