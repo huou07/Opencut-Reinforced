@@ -31,13 +31,17 @@ for dpkg_config in /etc/dpkg/dpkg.cfg.d/* /etc/dpkg/dpkg.cfg; do
   #   path-include=/usr/share/doc/*/copyright
   # so commenting only the exclusion re-admits `copyright` and nothing else -- which is
   # exactly the pair this check saw: copyright present, SOURCE.txt absent, twice.
-  if [[ "$EUID" -eq 0 ]]; then
-    sed -i -E 's|^[[:space:]]*(path-exclude=/usr/share/doc|path-include=/usr/share/doc)|# \1|' \
-      "$dpkg_config"
-  else
-    sudo sed -i -E 's|^[[:space:]]*(path-exclude=/usr/share/doc|path-include=/usr/share/doc)|# \1|' \
-      "$dpkg_config"
-  fi
+  # Two expressions on ONE sed, in BRE: the previous version used -E with an alternation
+  # whose parentheses unbalanced the expression, and sed answered
+  #   sed: -e expression #1, char 73: Unmatched ( or \(
+  # which is how a fix becomes the next failure.
+  for prefix in path-exclude path-include; do
+    if [[ "$EUID" -eq 0 ]]; then
+      sed -i "s|^${prefix}=/usr/share/doc|# ${prefix}=/usr/share/doc|" "$dpkg_config"
+    else
+      sudo sed -i "s|^${prefix}=/usr/share/doc|# ${prefix}=/usr/share/doc|" "$dpkg_config"
+    fi
+  done
   # Verified rather than assumed: the last two attempts recorded "restoring it" and then
   # reported the same missing file, so the log now carries what the file actually says.
   echo "this image's documentation rule now reads:" >&2
