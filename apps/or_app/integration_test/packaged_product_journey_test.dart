@@ -295,10 +295,14 @@ Future<void> _createAndEdit(WidgetTester tester, _JourneyPicker picker) async {
     'project save control readiness',
   );
   await tester.tap(saveButton);
+  // A save that never settles is either a refused write or a control that never reported
+  // success, and the wait said neither. `_saveDiagnostic` already existed for exactly this
+  // and was not being passed.
   await _pumpUntil(
     tester,
     () => _projectSaved(tester, saveButton),
     'project save',
+    diagnostic: () => _saveDiagnostic(tester, saveButton),
   );
   await tester.tap(find.byKey(const ValueKey('workspace-close')));
   await _pumpUntil(
