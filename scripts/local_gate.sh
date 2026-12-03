@@ -30,13 +30,52 @@ first_failure=""
 # The FFmpeg the repository builds is not on the loader path, so every binary that links it
 # needs this. It is set here rather than in each step because forgetting it once produced
 # `libavutil.so.60: cannot open shared object file` and an exit 127 that looked like a crash.
-ffmpeg_prefix="${OR_FFMPEG_PREFIX:-$HOME/or-build/ffmpeg-8.1.3-install}"
-if [[ -d "$ffmpeg_prefix/lib" ]]; then
-  export LD_LIBRARY_PATH="$ffmpeg_prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-  export DYLD_LIBRARY_PATH="$ffmpeg_prefix/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
-  export PKG_CONFIG_PATH="$ffmpeg_prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-  export FFMPEG_DIR="$ffmpeg_prefix"
-fi
+#
+# Windows is listed separately because its prefix lives elsewhere and its linkage is
+# different: MSVC needs the .lib directory on `LIB`, and without it the link fails with
+# `LNK1181: cannot open input file 'avutil.lib'` -- a message about a file that IS there.
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    ffmpeg_prefix="${OR_FFMPEG_PREFIX:-/c/orb/tmp/ffmpeg-8.1.3-install}"
+    if [[ -d "$ffmpeg_prefix/lib" ]]; then
+      # NO `cygpath`: that is a Cygwin tool and Git for Windows does not ship it, so the
+      # first version produced an EMPTY FFMPEG_DIR and `ffmpeg-sys-the-third` fell through to
+      # pkg-config with the message "The file libavutil.pc needs to be installed". A missing
+      # tool became a missing library.
+      #
+      # rustc and the MSVC linker both want a Windows path, and the mapping from `/c/...` is
+      # mechanical. `sed` is on PATH in Git's bash; `${x//pattern/replacement}` is not enough
+      # here because the drive letter is a character, not a field.
+      win_prefix="$(printf '%s' "$ffmpeg_prefix" | sed -E 's#^/([a-zA-Z])/#\1:/#')"
+      # A path that did NOT convert is caught rather than trusted: an empty FFMPEG_DIR is
+      # exactly what made the crate fall through to pkg-config in the first place.
+      case "$win_prefix" in
+        [A-Za-z]:/*) ;;
+        *) echo "cannot convert $ffmpeg_prefix to a Windows path" >&2; exit 2 ;;
+      esac
+      export PATH="$ffmpeg_prefix/bin:$PATH"
+      export LIB="$win_prefix/lib;${LIB:-}"
+      export PKG_CONFIG_PATH="$win_prefix/lib/pkgconfig;${PKG_CONFIG_PATH:-}"
+      # FFMPEG_DIR is what the crate reads FIRST, before pkg-config, so this is the one that
+      # has to be right.
+      export FFMPEG_DIR="$win_prefix"
+    fi
+    # The documented Windows toolchain order: CPython and the MSVC tools before msys64, or a
+    # lane picks the msys python that cannot open a `C:\...` script path.
+    if [[ -d /c/orb/flutter/bin ]]; then
+      export PATH="/c/orb/flutter/bin:$PATH"
+    fi
+    ;;
+  *)
+    ffmpeg_prefix="${OR_FFMPEG_PREFIX:-$HOME/or-build/ffmpeg-8.1.3-install}"
+    if [[ -d "$ffmpeg_prefix/lib" ]]; then
+      export LD_LIBRARY_PATH="$ffmpeg_prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+      export DYLD_LIBRARY_PATH="$ffmpeg_prefix/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
+      export PKG_CONFIG_PATH="$ffmpeg_prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+      export FFMPEG_DIR="$ffmpeg_prefix"
+    fi
+    ;;
+esac
 
 run_lane() {
   local name="$1"
