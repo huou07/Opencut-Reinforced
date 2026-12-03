@@ -32,10 +32,25 @@ fine; the chain was "read frames to compare" and the build had `--enable-muxer=i
 list was written for the helpers a PERSON needs (waveform pictures, WAV stems, PNG stills).
 No user-facing verb writes a raw frame; a test does.
 
-## The fix
+## The fix, in two halves
 
-`--enable-muxer=rawvideo` in `FFMPEG_HELPER_CONFIGURE_ARGS`, in BOTH workflows that define
-it — `check-repo.sh` asserts the two copies are identical, and it caught me adding it to one.
+`--enable-muxer=rawvideo` and `--enable-encoder=rawvideo` in `FFMPEG_HELPER_CONFIGURE_ARGS`,
+in BOTH workflows that define it — `check-repo.sh` asserts the two copies are identical, and
+it caught me adding the first half to only one.
+
+**The muxer was half of it, and the next CI run said so in one line:**
+
+```
+Automatic encoder selection failed: Default encoder for format rawvideo (codec rawvideo) is
+probably disabled. Please choose an encoder manually.
+```
+
+A raw stream needs BOTH, and the two names differ only in the flag: `--enable-muxer=rawvideo`
+lets ffmpeg write the container, `--enable-encoder=rawvideo` lets it produce the frames. Under
+`--disable-everything` neither is implied by the other.
+
+That second message is the diagnostic working: it named the missing ENCODER, not the file, so
+the next edit was one line. The first two rounds had no such sentence to read.
 
 **A YAML trap worth recording:** the first version put the explanation INSIDE the folded
 scalar (`>-`), where `#` is a WORD rather than the start of a comment. The generated
