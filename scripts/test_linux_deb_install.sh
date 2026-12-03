@@ -85,6 +85,13 @@ test_gpl_notice() {
   # GPLv3 section 6: a binary distribution carries the offer of corresponding source.
   if [[ ! -s "$source_file" ]]; then
     echo "the installed package offers no source at $source_file" >&2
+    # WHAT the image installed, not what it should have: ubuntu:24.04 needed two dpkg
+    # directives commented before this file appeared, and debian:13-slim fails with no
+    # exclusion at all -- so the next question is which of the two the directory holds.
+    echo "the package's documentation directory holds:" >&2
+    ls -la "$(dirname -- "$source_file")" >&2 2>&1 || true
+    echo "the package's own file list says:" >&2
+    dpkg-query -L "$package_name" 2>/dev/null | grep -F 'usr/share/doc' >&2 || true
     return 1
   fi
   if ! grep -Fq 'GNU General Public License' "$source_file"; then
