@@ -7,7 +7,6 @@ import 'package:flutter/material.dart'
     show
         AlertDialog,
         ButtonStyleButton,
-        Scaffold,
         IconButton,
         PopupMenuItem,
         PopupMenuButton,
@@ -347,37 +346,32 @@ Future<void> _reopenAndExport(
   final recentProject = find.byKey(
     ValueKey('recent-project-${picker.projectPath}'),
   );
-  // A DIAGNOSTIC, because this is the one wait in the journey whose failure says nothing.
-  // On 2026-12-03 the Linux job timed out here after the packaged app had already passed
-  // one launch of this same test, and the log carried no clue: not the row count, not
-  // whether the home screen was up, not whether the project directory still existed. The
-  // same line now names all three, so the next failure is one grep away from its cause
-  // instead of one re-run.
+  // THE APP RESTORES ITS TABS. `fd3dc2df` gave the tab row a session model so the row
+  // survives the window closing, and a restart therefore reopens the project the window
+  // had open instead of showing the start screen — which is what the shell is FOR.
+  //
+  // This wait used to require a recent-project ROW, which only the start screen has, and
+  // it timed out on three platforms while the app sat on a perfectly good editor showing
+  // `Packaged Journey Edited` with `workspace_*6 timeline-clip-*4`. The diagnostic added
+  // to prove that is worth keeping: it is what turned "timed out" into a screen name.
   await _pumpUntil(
     tester,
-    () => recentProject.evaluate().isNotEmpty,
-    'project history after application restart',
+    () =>
+        recentProject.evaluate().isNotEmpty ||
+        _keyPrefixCount(tester, 'workspace-') > 0,
+    'the start screen or the restored workspace after a restart',
     diagnostic: () =>
-        'recent_rows=${_keyPrefixCount(tester, 'recent-project-')} '
-        'home=${find.byKey(const ValueKey('home-open-project')).evaluate().isNotEmpty} '
-        'project_file=${File(picker.projectPath).existsSync()} '
-        // `find.byType(Widget)` matches only a widget whose runtime type IS `Widget`,
-        // which nothing instantiates — so the first version of this line always printed
-        // `widgets=0` and told me nothing. What a person would do instead is read the
-        // screen: the first few strings on it say which screen the app is on.
-        'scaffolds=${tester.widgetList(find.byType(Scaffold)).length} '
-        // Which SCREEN, asked with the keys the shell hangs on its destinations rather
-        // than with a type count. `home-` is the start screen, `recent-project-` its
-        // list, `workspace-` a project view, `timeline-clip-` a timeline. The journey
-        // waited for home and got neither home nor rows, so the question is which of the
-        // others the app decided to restore instead.
         'home_${_keyPrefixCount(tester, 'home-')} '
         'recent_${_keyPrefixCount(tester, 'recent-project-')} '
         'workspace_${_keyPrefixCount(tester, 'workspace-')} '
         'timeline_${_keyPrefixCount(tester, 'timeline-clip-')} '
+        'project_file=${File(picker.projectPath).existsSync()} '
         'texts=${_visibleTexts(tester)}',
   );
-  await _openRecentProject(tester, recentProject);
+  // Only the start screen has a row to open; a restored workspace is already open.
+  if (recentProject.evaluate().isNotEmpty) {
+    await _openRecentProject(tester, recentProject);
+  }
   await _pumpUntil(
     tester,
     () =>
