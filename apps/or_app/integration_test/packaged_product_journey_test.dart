@@ -346,10 +346,20 @@ Future<void> _reopenAndExport(
   final recentProject = find.byKey(
     ValueKey('recent-project-${picker.projectPath}'),
   );
+  // A DIAGNOSTIC, because this is the one wait in the journey whose failure says nothing.
+  // On 2026-12-03 the Linux job timed out here after the packaged app had already passed
+  // one launch of this same test, and the log carried no clue: not the row count, not
+  // whether the home screen was up, not whether the project directory still existed. The
+  // same line now names all three, so the next failure is one grep away from its cause
+  // instead of one re-run.
   await _pumpUntil(
     tester,
     () => recentProject.evaluate().isNotEmpty,
     'project history after application restart',
+    diagnostic: () =>
+        'recent_rows=${_keyPrefixCount(tester, 'recent-project-')} '
+        'home=${find.byKey(const ValueKey('home-open-project')).evaluate().isNotEmpty} '
+        'project_file=${File(picker.projectPath).existsSync()}',
   );
   await _openRecentProject(tester, recentProject);
   await _pumpUntil(
@@ -950,6 +960,19 @@ Future<void> _openTitleEditor(WidgetTester tester, String clipId) async {
 /// scroll extent is only ~133 px, so the row is reachable — but gesture drags
 /// and `ensureVisible` both left it where it was. Scroll the page by its
 /// position and tap, the way the row would be reached by hand.
+/// How many widgets carry a key that starts with `prefix`.
+///
+/// `_pumpUntil`'s diagnostic hook takes a string, so a count is the cheapest fact that says
+/// whether the list was empty, short, or showing a different project.
+int _keyPrefixCount(WidgetTester tester, String prefix) => tester
+    .widgetList<Widget>(
+      find.byWidgetPredicate((widget) {
+        final key = widget.key;
+        return key is ValueKey<String> && key.value.startsWith(prefix);
+      }),
+    )
+    .length;
+
 Future<void> _openRecentProject(WidgetTester tester, Finder row) async {
   final scrollable = find.descendant(
     of: find.byKey(const ValueKey('home-scroll')),
