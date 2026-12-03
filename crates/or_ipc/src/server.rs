@@ -1038,6 +1038,14 @@ mod tests {
     /// `or session serve` left `<tmp>/or-ipc-<uuid>` and its descriptor, and every later
     /// `--attach` answered only "local IPC endpoint is unavailable". The sweep runs at START
     /// and removes a directory whose socket cannot be connected to.
+    ///
+    /// UNIX ONLY, and the reason is the sweep's own Windows rule: on Windows the endpoint is
+    /// a named pipe rather than a file in this directory, so the sweep decides by AGE (a
+    /// directory younger than an hour is kept). A lane cannot fabricate an old modification
+    /// time without a platform call, and a directory it creates is always "young", so this
+    /// lane would assert Unix behaviour on a platform that deliberately does not share it.
+    /// The Windows rule is documented beside the sweep and is NOT covered by a lane.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn a_runtime_directory_whose_server_is_gone_is_collected_at_the_next_start() {
         // A directory shaped like a dead server's: the name the sweep looks for, a socket

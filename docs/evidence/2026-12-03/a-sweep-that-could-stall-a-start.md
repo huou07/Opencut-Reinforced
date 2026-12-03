@@ -55,3 +55,25 @@ Because the honest form of "I made START bounded" is not "I fixed the CI timeout
 reader deciding whether this explanatory weight is warranted needs to know the difference
 between a measured hazard and a measured cause, and the sweep was a real hazard on the
 product's own start path regardless of which test noticed.
+
+
+## What the Windows build then said
+
+Running the sweep lane on `windows-latest` failed it, and the failure was correct:
+
+```
+server::tests::a_runtime_directory_whose_server_is_gone_is_collected_at_the_next_start
+test result: FAILED. 10 passed; 1 failed
+```
+
+The sweep does not behave the same way on Windows. Its endpoint is a **named pipe**, not a
+file in the runtime directory, so the sweep cannot ask a socket whether it answers; it
+decides by the directory's AGE and keeps anything younger than an hour. A lane cannot
+fabricate an old modification time without a platform call, and a directory a lane creates
+is always "young" — so on Windows the lane was asserting Unix behaviour on a platform that
+deliberately does not share it.
+
+The lane is now `#[cfg(any(target_os = "linux", target_os = "macos"))]` with that reason
+written above it. **The Windows rule is NOT covered by a lane**, and that is stated rather
+than implied: the honest options were a platform-specific age injection or no lane, and the
+second is smaller than it looks because the rule is one comparison beside a comment.
