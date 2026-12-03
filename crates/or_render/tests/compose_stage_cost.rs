@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+// the local waker helpers remain for the reason they were written; `support::device` replaced their one caller
 //! Stage breakdown of the composited NV12 path on this named host.
 //!
 //! `#[ignore]`d by default: this is a measurement lane, not a pass/fail test.
@@ -16,13 +18,15 @@
 //! as device performance.
 use or_core::EffectReference;
 use or_render::{
-    CompositorLayer, Nv12VideoLayer, RenderDevice, RenderSize, RgbaVideoLayer, TextRasterizer,
+    CompositorLayer, Nv12VideoLayer, RenderSize, RgbaVideoLayer, TextRasterizer,
     process_visual_rgba,
 };
 use std::future::Future;
 
 use std::task::{Context, Poll, Waker};
 use std::time::Instant;
+
+mod support;
 
 const WIDTH: u32 = 1920;
 const HEIGHT: u32 = 1080;
@@ -63,12 +67,9 @@ fn measure(label: &str, mut run: impl FnMut() -> usize) {
 #[test]
 #[ignore]
 fn composited_nv12_stage_cost() {
-    let renderer = match block_on(RenderDevice::new()) {
-        Ok(renderer) => renderer,
-        Err(error) => {
-            println!("COMPOSE_COST UNVERIFIED no usable wgpu adapter: {error}");
-            return;
-        }
+    let Ok((renderer, _paint)) = support::device() else {
+        eprintln!("skipping: this host offers no Vulkan device");
+        return;
     };
     let info = renderer.adapter_info();
     println!(

@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+// the local waker helpers remain for the reason they were written; `support::device` replaced their one caller
 //! The viewer and the encoder must show the same picture.
 //!
 //! Preview reads back packed RGBA for the viewer texture. An export that uses a
@@ -25,6 +27,8 @@ use or_render::{
     VisualTransition, process_visual_rgba,
 };
 use or_runtime::RenderSnapshot;
+
+mod support;
 use std::{
     future::Future,
     pin::Pin,
@@ -40,12 +44,9 @@ const LUMA_BLACK: f32 = 16.0;
 
 #[test]
 fn preview_rgba_and_export_nv12_agree_on_one_composition() {
-    let renderer = match block_on(RenderDevice::new()) {
-        Ok(renderer) => renderer,
-        Err(error) => {
-            eprintln!("skipping preview/export parity: no usable wgpu adapter: {error}");
-            return;
-        }
+    let Ok((renderer, _paint)) = support::device() else {
+        eprintln!("skipping: this host offers no Vulkan device");
+        return;
     };
 
     let layer = text_layer();
@@ -108,19 +109,16 @@ fn preview_rgba_and_export_nv12_agree_on_one_composition() {
 /// assertion, because the half canvas would hold the same absolute glyph size.
 #[test]
 fn a_half_size_canvas_draws_the_same_title_at_the_same_share_of_the_frame() {
-    let renderer = match block_on(RenderDevice::new()) {
-        Ok(renderer) => renderer,
-        Err(error) => {
-            eprintln!("skipping scaled-text parity: no usable wgpu adapter: {error}");
-            return;
-        }
+    let Ok((renderer, _paint)) = support::device() else {
+        eprintln!("skipping: this host offers no Vulkan device");
+        return;
     };
     let snapshot = snapshot();
     // The composition is the full canvas; the small canvas is a render of it at
     // half the width, exactly what a downscaled preview of a larger project is.
-    let full = measure_ink(&renderer, snapshot, WIDTH, HEIGHT, RenderScale::UNITY);
+    let full = measure_ink(renderer, snapshot, WIDTH, HEIGHT, RenderScale::UNITY);
     let half = measure_ink(
-        &renderer,
+        renderer,
         snapshot,
         WIDTH / 2,
         HEIGHT / 2,
@@ -369,12 +367,9 @@ fn block_on<F: Future>(future: F) -> F::Output {
 /// value the renderer reads, not a value this test invents.
 #[test]
 fn a_keyframed_layer_changes_the_picture_over_time_and_both_layouts_follow_it() {
-    let renderer = match block_on(RenderDevice::new()) {
-        Ok(renderer) => renderer,
-        Err(error) => {
-            eprintln!("skipping animation parity: no usable wgpu adapter: {error}");
-            return;
-        }
+    let Ok((renderer, _paint)) = support::device() else {
+        eprintln!("skipping: this host offers no Vulkan device");
+        return;
     };
     let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
     let snapshot = snapshot();
@@ -463,12 +458,9 @@ fn a_keyframed_layer_changes_the_picture_over_time_and_both_layouts_follow_it() 
 /// a missing transition at all.
 #[test]
 fn a_transitioned_layer_is_the_same_picture_in_both_output_layouts() {
-    let renderer = match block_on(RenderDevice::new()) {
-        Ok(renderer) => renderer,
-        Err(error) => {
-            eprintln!("skipping transition parity: no usable wgpu adapter: {error}");
-            return;
-        }
+    let Ok((renderer, _paint)) = support::device() else {
+        eprintln!("skipping: this host offers no Vulkan device");
+        return;
     };
     let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
     let snapshot = snapshot();
@@ -595,12 +587,9 @@ fn mean_luma(pixels: &[u8]) -> f64 {
 /// would make a graded composite look right in the viewer and wrong in the file.
 #[test]
 fn a_blended_layer_is_the_same_picture_in_both_output_layouts() {
-    let renderer = match block_on(RenderDevice::new()) {
-        Ok(renderer) => renderer,
-        Err(error) => {
-            eprintln!("skipping blend parity: no usable wgpu adapter: {error}");
-            return;
-        }
+    let Ok((renderer, _paint)) = support::device() else {
+        eprintln!("skipping: this host offers no Vulkan device");
+        return;
     };
     let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
     let snapshot = snapshot();

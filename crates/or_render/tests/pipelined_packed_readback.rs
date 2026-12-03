@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+// the local waker helpers remain for the reason they were written; `support::device` replaced their one caller
 //! A queued PACKED readback must hand back exactly what a waited one does, and
 //! waiting for it must not stop the renderer from starting the next frame.
 //!
@@ -16,7 +18,9 @@
 //! below is a stand-in for what the render thread does between frames; the export
 //! benchmark in `or_app_bridge` measures the real thing.
 
-use or_render::{CompositorLayer, PendingRgbaPixels, RenderDevice, RenderSize, RgbaVideoLayer};
+use or_render::{CompositorLayer, PendingRgbaPixels, RenderSize, RgbaVideoLayer};
+
+mod support;
 use std::{
     future::Future,
     pin::Pin,
@@ -40,12 +44,9 @@ const FRAMES: usize = 30;
 
 #[test]
 fn a_queued_packed_readback_is_the_picture_a_waited_one_returns() {
-    let renderer = match block_on(RenderDevice::new()) {
-        Ok(renderer) => renderer,
-        Err(error) => {
-            eprintln!("skipping queued/waited packed comparison: no usable wgpu adapter: {error}");
-            return;
-        }
+    let Ok((renderer, _paint)) = support::device() else {
+        eprintln!("skipping: this host offers no Vulkan device");
+        return;
     };
     for (width, height) in [(WIDTH, HEIGHT), (UNALIGNED_WIDTH, UNALIGNED_HEIGHT)] {
         let size = RenderSize::new(width, height).expect("size");
@@ -88,12 +89,9 @@ fn a_queued_packed_readback_is_the_picture_a_waited_one_returns() {
 
 #[test]
 fn an_abandoned_queued_readback_does_not_poison_the_next_frame() {
-    let renderer = match block_on(RenderDevice::new()) {
-        Ok(renderer) => renderer,
-        Err(error) => {
-            eprintln!("skipping abandoned readback lane: no usable wgpu adapter: {error}");
-            return;
-        }
+    let Ok((renderer, _paint)) = support::device() else {
+        eprintln!("skipping: this host offers no Vulkan device");
+        return;
     };
     // A cancelled export drops the frame the writer had already queued. The
     // dropped frame still owns a mapping in flight, and `Drop` waits for exactly
@@ -126,12 +124,9 @@ fn an_abandoned_queued_readback_does_not_poison_the_next_frame() {
 #[test]
 #[ignore = "measures the overlap on this host; run with --ignored"]
 fn a_queued_packed_readback_overlaps_the_next_frame() {
-    let renderer = match block_on(RenderDevice::new()) {
-        Ok(renderer) => renderer,
-        Err(error) => {
-            eprintln!("skipping pipelined packed probe: no usable wgpu adapter: {error}");
-            return;
-        }
+    let Ok((renderer, _paint)) = support::device() else {
+        eprintln!("skipping: this host offers no Vulkan device");
+        return;
     };
     let info = renderer.adapter_info();
     let size = RenderSize::new(WIDTH, HEIGHT).expect("size");

@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+// the local waker helpers remain for the reason they were written; `support::device` replaced their one caller
 //! Golden frames for effects and transitions, and the tolerance each one gets.
 //!
 //! The renderer's parity lane compares the two OUTPUT layouts of one composition.
@@ -29,10 +31,12 @@
 
 use or_core::{EffectReference, TransitionArrival, TransitionKind};
 use or_render::{
-    Nv12Planes, RenderDevice, RenderScale, RenderSize, RgbaVideoLayer, VisualTransition,
-    process_visual_rgba, process_visual_rgba_bypassed, process_visual_rgba_scaled,
+    Nv12Planes, RenderScale, RenderSize, RgbaVideoLayer, VisualTransition, process_visual_rgba,
+    process_visual_rgba_bypassed, process_visual_rgba_scaled,
 };
 use or_runtime::RenderSnapshot;
+
+mod support;
 use std::{
     future::Future,
     pin::Pin,
@@ -332,12 +336,9 @@ fn an_effected_frame_survives_both_output_layouts_within_the_layout_floor() {
     // two pictures must agree at the renderer spec's 30 dB floor. An effect that
     // depended on the output layout would fail here while every golden array above
     // still passed.
-    let renderer = match block_on(RenderDevice::new()) {
-        Ok(renderer) => renderer,
-        Err(error) => {
-            eprintln!("skipping effected-layout parity: no usable wgpu adapter: {error}");
-            return;
-        }
+    let Ok((renderer, _paint)) = support::device() else {
+        eprintln!("skipping: this host offers no Vulkan device");
+        return;
     };
     // Two rows of the same four colours: the compositor needs even dimensions for
     // NV12, and repeating the row keeps the expected picture obvious.
