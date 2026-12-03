@@ -6,6 +6,27 @@ if [[ "$#" -ne 1 ]]; then
   exit 2
 fi
 
+# The container images this script is run in (ubuntu:24.04, debian:13-slim) ship
+# /etc/dpkg/dpkg.cfg.d/docker with `path-exclude=/usr/share/doc/*`, so dpkg installs the
+# package WITHOUT its documentation and the licence check below fails for a package that
+# carries it. That is a property of the image, not of the package -- and it is the reason the
+# runner passed at 09:47 and the container failed at 09:49 on the same .deb.
+#
+# Reading the file list from dpkg-deb instead of the filesystem would hide a package that
+# genuinely forgot the file, so the exclusion is turned OFF for this install rather than
+# worked around: the check is what a person installing on a real host would get.
+container_dpkg_config="/etc/dpkg/dpkg.cfg.d/docker"
+if [[ -f "$container_dpkg_config" ]] && grep -q '^path-exclude=/usr/share/doc' "$container_dpkg_config" 2>/dev/null; then
+  echo "this image excludes /usr/share/doc from installation; restoring it for this check" >&2
+  # `apt_get` is declared below this block, so sudo is spelled out here rather than
+  # reordering a file whose check order is the point.
+  if [[ "$EUID" -eq 0 ]]; then
+    sed -i 's|^path-exclude=/usr/share/doc|# path-exclude=/usr/share/doc|' "$container_dpkg_config"
+  else
+    sudo sed -i 's|^path-exclude=/usr/share/doc|# path-exclude=/usr/share/doc|' "$container_dpkg_config"
+  fi
+fi
+
 deb="$(realpath -- "$1")"
 package_name="opencut-reinforced"
 app="/opt/opencut-reinforced/or_app"
