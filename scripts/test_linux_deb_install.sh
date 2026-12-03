@@ -15,17 +15,24 @@ fi
 # Reading the file list from dpkg-deb instead of the filesystem would hide a package that
 # genuinely forgot the file, so the exclusion is turned OFF for this install rather than
 # worked around: the check is what a person installing on a real host would get.
-container_dpkg_config="/etc/dpkg/dpkg.cfg.d/docker"
-if [[ -f "$container_dpkg_config" ]] && grep -q '^path-exclude=/usr/share/doc' "$container_dpkg_config" 2>/dev/null; then
-  echo "this image excludes /usr/share/doc from installation; restoring it for this check" >&2
+#
+# The file that carries it is named `docker` in some images and `excludes` in others, so
+# every drop-in is scanned rather than one guessed name: the first version looked only for
+# `docker`, found nothing in ubuntu:24.04, and the failure repeated unchanged.
+shopt -s nullglob
+for dpkg_config in /etc/dpkg/dpkg.cfg.d/* /etc/dpkg/dpkg.cfg; do
+  [[ -f "$dpkg_config" ]] || continue
+  grep -q '^path-exclude=/usr/share/doc' "$dpkg_config" 2>/dev/null || continue
+  echo "this image excludes /usr/share/doc from installation ($dpkg_config); restoring it" >&2
   # `apt_get` is declared below this block, so sudo is spelled out here rather than
   # reordering a file whose check order is the point.
   if [[ "$EUID" -eq 0 ]]; then
-    sed -i 's|^path-exclude=/usr/share/doc|# path-exclude=/usr/share/doc|' "$container_dpkg_config"
+    sed -i 's|^path-exclude=/usr/share/doc|# path-exclude=/usr/share/doc|' "$dpkg_config"
   else
-    sudo sed -i 's|^path-exclude=/usr/share/doc|# path-exclude=/usr/share/doc|' "$container_dpkg_config"
+    sudo sed -i 's|^path-exclude=/usr/share/doc|# path-exclude=/usr/share/doc|' "$dpkg_config"
   fi
-fi
+done
+shopt -u nullglob
 
 deb="$(realpath -- "$1")"
 package_name="opencut-reinforced"

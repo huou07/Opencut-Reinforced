@@ -13354,6 +13354,17 @@ mod desktop {
             let dimensions = (video.width(), video.height());
             let duration = video.duration().expect("video duration");
 
+            // A build without an H.264 encoder cannot write this profile at all, and the
+            // Windows CI job has none: its export configure line carries libvpx_vp9,
+            // libopus and aac, and the common library set carries ffv1 and pcm_s16le. The
+            // lane then waited two minutes for an export that could only fail.
+            //
+            // Asking the capability the same way the export dialog does is what a caller
+            // does; skipping is honest about the host rather than pretending the lane ran.
+            if !or_media::describe_export_capability().mp4_available {
+                println!("OR_ROTATED_EXPORT skipped: this build has no H.264 encoder");
+                return;
+            }
             let frames = 6_u64;
             let home = or_scratch::Scratch::new("rotated-export");
             let destination = home.join("rotated.mp4");
