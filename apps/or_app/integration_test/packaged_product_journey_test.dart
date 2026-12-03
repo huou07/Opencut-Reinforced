@@ -637,12 +637,18 @@ Future<void> _preserveProjectAcrossMissingProbe(
     await tester.pumpAndSettle();
   }
   await tester.tap(find.text('Continue'));
+  // The app renders the CODE's sentence, not the engine's message: `EXPORT_DESTINATION_NOT_WRITABLE`
+  // draws "That folder cannot be written to. Choose one inside your home folder, such as
+  // Videos." The lane looked for the engine's own words ("Export destination is a folder"),
+  // which is the text a person has not been shown since the sentence tables landed — so it
+  // waited for a string that could never appear while a perfectly correct refusal was on
+  // screen. This is the third lane in this journey to have outlived a message it asserts on.
+  final folderRefusal = 'That folder cannot be written to';
   await _pumpUntil(
     tester,
-    () => find
-        .textContaining('Export destination is a folder')
-        .evaluate()
-        .isNotEmpty,
+    () =>
+        find.textContaining(folderRefusal).evaluate().isNotEmpty ||
+        find.textContaining('cannot be replaced').evaluate().isNotEmpty,
     'failed replacement feedback',
     attempts: 1800,
     diagnostic: () => 'status="${_exportStatusText(tester)}"',
