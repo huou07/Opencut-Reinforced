@@ -629,6 +629,13 @@ Future<void> _preserveProjectAcrossMissingProbe(
     () => find.text('Export video').evaluate().isNotEmpty,
     'failed export profile selection',
   );
+  // The same platform-default problem as the first export: this phase's destination ends in
+  // `.webm`, and the dialog's default is MP4 wherever H.264 is available.
+  final failedSmaller = find.byKey(const ValueKey('export-intent-smaller'));
+  if (failedSmaller.evaluate().isNotEmpty) {
+    await tester.tap(failedSmaller);
+    await tester.pumpAndSettle();
+  }
   await tester.tap(find.text('Continue'));
   await _pumpUntil(
     tester,

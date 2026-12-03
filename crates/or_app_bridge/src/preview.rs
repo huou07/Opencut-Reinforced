@@ -6136,19 +6136,19 @@ mod desktop {
     /// fader on the track the person selected, and that is the track the level must
     /// describe.
     /// The placeholder a compound clip carries where a media clip carries a source.
-///
-/// Never decoded: a compound clip's picture is the sequence it names. It must still be a
-/// file URI the validator accepts, and a URI is only valid when its path is ABSOLUTE — which
-/// `/nested/sequence` is not on Windows.
-const fn compound_placeholder_source() -> &'static str {
-    if cfg!(windows) {
-        r"C:\nested\sequence"
-    } else {
-        "/nested/sequence"
+    ///
+    /// Never decoded: a compound clip's picture is the sequence it names. It must still be a
+    /// file URI the validator accepts, and a URI is only valid when its path is ABSOLUTE — which
+    /// `/nested/sequence` is not on Windows.
+    const fn compound_placeholder_source() -> &'static str {
+        if cfg!(windows) {
+            r"C:\nested\sequence"
+        } else {
+            "/nested/sequence"
+        }
     }
-}
 
-fn push_sequence_audio(
+    fn push_sequence_audio(
         output: &mut Vec<AudioClip>,
         nested: &PreviewProgram,
         compound: (or_core::ClipId, RationalTime, RationalTime),
