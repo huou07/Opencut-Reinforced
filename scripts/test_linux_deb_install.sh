@@ -26,11 +26,22 @@ for dpkg_config in /etc/dpkg/dpkg.cfg.d/* /etc/dpkg/dpkg.cfg; do
   echo "this image excludes /usr/share/doc from installation ($dpkg_config); restoring it" >&2
   # `apt_get` is declared below this block, so sudo is spelled out here rather than
   # reordering a file whose check order is the point.
+  # BOTH directives matter. Ubuntu's drop-in carries
+  #   path-exclude=/usr/share/doc/*
+  #   path-include=/usr/share/doc/*/copyright
+  # so commenting only the exclusion re-admits `copyright` and nothing else -- which is
+  # exactly the pair this check saw: copyright present, SOURCE.txt absent, twice.
   if [[ "$EUID" -eq 0 ]]; then
-    sed -i 's|^path-exclude=/usr/share/doc|# path-exclude=/usr/share/doc|' "$dpkg_config"
+    sed -i -E 's|^[[:space:]]*(path-exclude=/usr/share/doc|path-include=/usr/share/doc)|# \1|' \
+      "$dpkg_config"
   else
-    sudo sed -i 's|^path-exclude=/usr/share/doc|# path-exclude=/usr/share/doc|' "$dpkg_config"
+    sudo sed -i -E 's|^[[:space:]]*(path-exclude=/usr/share/doc|path-include=/usr/share/doc)|# \1|' \
+      "$dpkg_config"
   fi
+  # Verified rather than assumed: the last two attempts recorded "restoring it" and then
+  # reported the same missing file, so the log now carries what the file actually says.
+  echo "this image's documentation rule now reads:" >&2
+  grep -n 'path-exclude=/usr/share/doc\|path-include=/usr/share/doc' "$dpkg_config" >&2 || true
 done
 shopt -u nullglob
 
