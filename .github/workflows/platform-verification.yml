@@ -44,6 +44,11 @@ env:
   # see the 9B1 review in docs/reference/security-licensing.md. Android and the Rust link
   # probe keep the minimal library-only build. The Android export profile below
   # is enabled separately after its pinned static codecs are built.
+  # `rawvideo` is here because a test reads a frame as pixels rather than as a
+  # container: `packet_splice` decodes a copy with `<ffmpeg> -f rawvideo -pix_fmt rgba -`.
+  # Without the muxer the helper answers "Requested output format 'rawvideo' is not
+  # known" and the lane reports a file with no frames, which is how two CI rounds were
+  # spent on the wrong cause. A `#` INSIDE a folded scalar is a WORD, not a comment.
   FFMPEG_HELPER_CONFIGURE_ARGS: >-
     --enable-ffmpeg
     --enable-ffprobe
@@ -54,6 +59,7 @@ env:
     --enable-encoder=mpeg4
     --enable-muxer=image2
     --enable-muxer=image2pipe
+    --enable-muxer=rawvideo
     --enable-filter=scale
     --enable-filter=setpts
     --enable-filter=format

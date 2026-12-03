@@ -46,6 +46,7 @@ env:
     --enable-encoder=mpeg4
     --enable-muxer=image2
     --enable-muxer=image2pipe
+    --enable-muxer=rawvideo
     --enable-filter=scale
     --enable-filter=setpts
     --enable-filter=format
