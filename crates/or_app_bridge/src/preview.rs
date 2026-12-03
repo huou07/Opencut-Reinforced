@@ -5969,9 +5969,19 @@ mod desktop {
                         )
                     })?;
                     video_clips.push(VideoClip {
-                        source: MediaSourceRef::from_file_path("/nested/sequence").map_err(
-                            |error| PreviewError::new("PREVIEW_QUERY_FAILED", error.to_string()),
-                        )?,
+                        // A compound clip has no bytes of its own — its picture is the
+                        // sequence it names — so this is a PLACEHOLDER that is never
+                        // decoded. It still has to be a VALID reference, and
+                        // `/nested/sequence` is not an absolute path on Windows: the whole
+                        // programme failed there with `media source must be a valid local
+                        // file URI`, so no project containing a nested sequence could be
+                        // laid out on that platform at all. Fixed per platform rather than
+                        // through the temporary directory, because two loads of one project
+                        // must produce equal programmes.
+                        source: MediaSourceRef::from_file_path(compound_placeholder_source())
+                            .map_err(|error| {
+                                PreviewError::new("PREVIEW_QUERY_FAILED", error.to_string())
+                            })?,
                         // A compound clip's dimensions are the size its sequence is
                         // drawn at, which is a fact the sequence states. Leaving them
                         // `None` made the clip invisible to every reader that asks
@@ -6125,7 +6135,20 @@ mod desktop {
     /// OUTER compound clip's id, so a meter stays per outer track: the panel moves a
     /// fader on the track the person selected, and that is the track the level must
     /// describe.
-    fn push_sequence_audio(
+    /// The placeholder a compound clip carries where a media clip carries a source.
+///
+/// Never decoded: a compound clip's picture is the sequence it names. It must still be a
+/// file URI the validator accepts, and a URI is only valid when its path is ABSOLUTE — which
+/// `/nested/sequence` is not on Windows.
+const fn compound_placeholder_source() -> &'static str {
+    if cfg!(windows) {
+        r"C:\nested\sequence"
+    } else {
+        "/nested/sequence"
+    }
+}
+
+fn push_sequence_audio(
         output: &mut Vec<AudioClip>,
         nested: &PreviewProgram,
         compound: (or_core::ClipId, RationalTime, RationalTime),

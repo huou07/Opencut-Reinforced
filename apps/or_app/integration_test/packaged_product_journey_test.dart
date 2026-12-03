@@ -395,6 +395,23 @@ Future<void> _reopenAndExport(
     () => find.text('Export video').evaluate().isNotEmpty,
     'export profile selection',
   );
+  // ASK FOR WEBM, because the destination this journey exports to ends in `.webm`.
+  //
+  // The dialog starts on the PLATFORM DEFAULT, and the engine refuses a named profile whose
+  // extension contradicts the destination -- a correct refusal, since a correct container
+  // behind the wrong file name reads as corrupt to every program that opens by extension.
+  // On the Linux lane the default happened to agree with the extension and the journey
+  // passed; where H.264 is unavailable the default is WebM and it passed; a runner whose
+  // default is MP4 with a `.webm` destination got
+  // `INVALID_EXPORT_PROFILE` and waited ten minutes for a render that was refused at once.
+  //
+  // Picking the intent EXPLICITLY is what a person does when the default is not what they
+  // want, and it makes the journey independent of which encoder the runner has.
+  final smaller = find.byKey(const ValueKey('export-intent-smaller'));
+  if (smaller.evaluate().isNotEmpty) {
+    await tester.tap(smaller);
+    await tester.pumpAndSettle();
+  }
   final exportTimer = Stopwatch()..start();
   await tester.tap(find.text('Continue'));
   // 720 frames of 1080p VP9 encode in ~95 s on the Linux lane and in over
