@@ -1549,6 +1549,14 @@ mod tests {
         let root_guard = scratch_directory("process-run");
         let root = root_guard.path().to_path_buf();
         let run = start_in(&root, "ffmpeg", &["-version".to_owned()]).expect("started");
+        {
+            let directory = root.join("ffmpeg");
+            let script = fs::read_to_string(directory.join("run.cmd")).unwrap_or_default();
+            let _ = fs::write(
+                "C:/Users/hp/probe-script.txt",
+                format!("SCRIPT:\n{script}\nDETAIL={:?}\n", run.detail),
+            );
+        }
         // Not `assert!(run.running)`: on Windows liveness is a `tasklist` spawn,
         // which can take longer than `ffmpeg -version` runs, so a command that
         // finished before the first status read is normal there. What must hold
@@ -1577,10 +1585,19 @@ mod tests {
         assert!(!run.last_line.is_empty(), "{run:?}");
         assert!(!run.last_line.starts_with(EXIT_MARKER), "{}", run.last_line);
         let log = fs::read_to_string(&run.log).expect("the log is readable");
+        let script = fs::read_to_string(run.log.replace("run.log", "run.cmd")).unwrap_or_default();
+        let resolved = std::process::Command::new("where")
+            .arg("ffmpeg")
+            .output()
+            .map(|out| String::from_utf8_lossy(&out.stdout).to_string())
+            .unwrap_or_default();
         assert!(
             log.contains("ffmpeg version"),
-            "{}",
-            &log[..log.len().min(400)]
+            "PROBE len={} log={:?} where={:?} script={:?}",
+            log.len(),
+            &log[..log.len().min(400)],
+            resolved,
+            script
         );
     }
 
