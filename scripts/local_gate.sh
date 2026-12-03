@@ -99,11 +99,23 @@ run_lane clippy cargo clippy --workspace --all-targets --locked --offline -- -D 
 run_lane format cargo fmt --all -- --check
 
 if command -v flutter >/dev/null 2>&1; then
-  run_lane flutter-static bash -c "cd apps/or_app && dart format --output=none --set-exit-if-changed . && flutter analyze"
-  # `--concurrency=8` because the default is one engine per core and twenty do not fit this
-  # host: the tool sits in futex_do_wait while a flutter_tester never starts. Measured on the
-  # same 1123 lanes: concurrency 1 = 152 s, 8 = 78 s, default = hangs.
-  run_lane flutter-tests bash -c "cd apps/or_app && flutter test --concurrency=8"
+  run_lane flutter-static bash -c "cd apps/or_app && dart format --output=none --set-exit-if-changed ."
+  # `flutter analyze` and `flutter test` both run `pub get` first, which needs the network the
+  # first time and whenever the lock file changes. A host without one -- the Mac in this lab
+  # cannot resolve github.com -- then reports a pub failure, which is a fact about the host
+  # and not about the product, so it is stated rather than counted as a lane failure.
+  if [[ -d apps/or_app/.dart_tool ]]; then
+    run_lane flutter-analyze bash -c "cd apps/or_app && flutter analyze"
+    # `--concurrency=8` because the default is one engine per core and twenty do not fit this
+    # host: the tool sits in futex_do_wait while a flutter_tester never starts. Measured on
+    # the same 1123 lanes: concurrency 1 = 152 s, 8 = 78 s, default = hangs.
+    run_lane flutter-tests bash -c "cd apps/or_app && flutter test --concurrency=8"
+  else
+      {
+      echo "== flutter analyze and test skipped: apps/or_app/.dart_tool is absent, and both"
+      echo "   need a successful 'flutter pub get' first (network). Run it once, then re-run."
+    } >&2
+  fi
 else
   echo "== flutter lanes skipped: flutter is not on PATH"
 fi
