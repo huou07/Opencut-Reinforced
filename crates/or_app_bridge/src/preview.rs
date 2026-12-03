@@ -6472,7 +6472,14 @@ mod desktop {
         fn clip(start: i64, duration: i64, gain: i32, pan: i16) -> AudioClip {
             AudioClip {
                 id: format!("inner-{start}"),
-                source: MediaSourceRef::from_file_path("/fixture/nested.wav").expect("a source"),
+                // `/fixture/...` is not an ABSOLUTE path on Windows, and a file URI must be:
+                // the lane failed there with `a source: Invalid` while passing on Linux.
+                source: MediaSourceRef::from_file_path(if cfg!(windows) {
+                    r"C:\fixture\nested.wav"
+                } else {
+                    "/fixture/nested.wav"
+                })
+                .expect("a source"),
                 timeline_start: RationalTime::new(start, 1).expect("a start"),
                 source_start: RationalTime::ZERO,
                 duration: RationalTime::new(duration, 1).expect("a duration"),
@@ -17380,8 +17387,12 @@ mod desktop {
                     shader: None,
                     // Never opened: a compound clip has no source, and this lane
                     // would fail loudly if the renderer ever tried to decode one.
-                    source: MediaSourceRef::from_file_path("/fixture/nested-never-decoded.png")
-                        .expect("a source"),
+                    source: MediaSourceRef::from_file_path(if cfg!(windows) {
+                        r"C:\fixture\nested-never-decoded.png"
+                    } else {
+                        "/fixture/nested-never-decoded.png"
+                    })
+                    .expect("a source"),
                     source_dimensions: None,
                     packed_rgb: true,
                     timeline_start: RationalTime::ZERO,
@@ -18472,8 +18483,12 @@ mod desktop {
             let mut outer = inner_program(key, duration);
             outer.video_clips = vec![VideoClip {
                 shader: None,
-                source: MediaSourceRef::from_file_path("/fixture/nested-never-decoded.png")
-                    .expect("a source"),
+                source: MediaSourceRef::from_file_path(if cfg!(windows) {
+                    r"C:\fixture\nested-never-decoded.png"
+                } else {
+                    "/fixture/nested-never-decoded.png"
+                })
+                .expect("a source"),
                 source_dimensions: None,
                 packed_rgb: true,
                 timeline_start: RationalTime::ZERO,

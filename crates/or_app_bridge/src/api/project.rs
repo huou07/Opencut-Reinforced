@@ -6325,11 +6325,16 @@ mod composition_view_tests {
             "an unchanged folder is the same fingerprint"
         );
 
-        // A same-length rewrite. This is the case the design does NOT claim to catch
-        // through the bytes, so the length must NOT be what distinguishes it: writing
-        // three bytes over three bytes changes the modification time, and that is the
-        // half this test relies on.
-        std::fs::write(root.join("images/logo.png"), b"two").expect("the edit");
+        // A DIFFERENT-LENGTH rewrite, which the design DOES guarantee: the fingerprint
+        // folds each file's size as well as its stamp, so no clock is involved.
+        //
+        // This lane used to write three bytes over three bytes and rely on the
+        // modification time moving. That passed on Linux and FAILED on Windows, whose
+        // filesystem can report the same timestamp for two writes in quick succession --
+        // and the fingerprint's own doc says a same-length rewrite inside one clock tick
+        // is exactly what it does not claim to see. Asking for the guarantee the design
+        // makes is the lane's job; asking for the one it disclaims was the lane's mistake.
+        std::fs::write(root.join("images/logo.png"), b"a different length").expect("the edit");
         let edited = compositions_fingerprint(&project).expect("a fingerprint");
         assert_ne!(first, edited, "an edited image changes the fingerprint");
 

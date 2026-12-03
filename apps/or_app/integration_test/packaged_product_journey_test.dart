@@ -361,13 +361,12 @@ Future<void> _reopenAndExport(
         'recent_rows=${_keyPrefixCount(tester, 'recent-project-')} '
         'home=${find.byKey(const ValueKey('home-open-project')).evaluate().isNotEmpty} '
         'project_file=${File(picker.projectPath).existsSync()} '
-        // The first observation said `home=false` AND `recent_rows=0`, which does not
-        // separate "the home screen is empty" from "the app never drew a screen". These
-        // three counts do: a scaffold means a screen exists, and a non-zero widget count
-        // means the tree was built at all.
+        // `find.byType(Widget)` matches only a widget whose runtime type IS `Widget`,
+        // which nothing instantiates — so the first version of this line always printed
+        // `widgets=0` and told me nothing. What a person would do instead is read the
+        // screen: the first few strings on it say which screen the app is on.
         'scaffolds=${tester.widgetList(find.byType(Scaffold)).length} '
-        'widgets=${tester.widgetList(find.byType(Widget)).length} '
-        'error=${tester.takeException() ?? "none"}',
+        'texts=${_visibleTexts(tester)}',
   );
   await _openRecentProject(tester, recentProject);
   await _pumpUntil(
@@ -972,6 +971,19 @@ Future<void> _openTitleEditor(WidgetTester tester, String clipId) async {
 ///
 /// `_pumpUntil`'s diagnostic hook takes a string, so a count is the cheapest fact that says
 /// whether the list was empty, short, or showing a different project.
+/// The first few strings a person would read on the screen, which says WHICH screen.
+String _visibleTexts(WidgetTester tester) {
+  final seen = <String>[];
+  for (final text in tester.widgetList<Text>(find.byType(Text))) {
+    final value = text.data;
+    if (value != null && value.trim().isNotEmpty) {
+      seen.add(value.trim());
+    }
+    if (seen.length == 6) break;
+  }
+  return seen.isEmpty ? 'none' : seen.join(' / ');
+}
+
 int _keyPrefixCount(WidgetTester tester, String prefix) => tester
     .widgetList<Widget>(
       find.byWidgetPredicate((widget) {
