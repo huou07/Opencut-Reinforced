@@ -2147,6 +2147,7 @@ fn frames_between(from: i64, to: i64, time_base: ffmpeg::Rational, rate: ffmpeg:
 pub fn copy_packets_until(
     source: &Path,
     destination: &Path,
+    container: &str,
     cut_frames: u64,
 ) -> Result<Option<CopiedPrefix>, ExportEncodeError> {
     // Read the stream's shape ONCE, into values, so the packet passes below can hold the
@@ -2216,7 +2217,13 @@ pub fn copy_packets_until(
     let codec = ffmpeg::codec::decoder::find(parameters).ok_or_else(|| {
         ExportEncodeError("the earlier delivery names a codec this build cannot read".to_owned())
     })?;
-    let mut output = format::output(destination).map_err(ExportEncodeError::from)?;
+    // `format::output` guesses the container from the file's EXTENSION, and the guess is a
+    // muxer this build may not carry: the Linux link build enables `matroska,mov,mp4` for
+    // its libraries and `webm` only for its desktop helpers, so a `.webm` destination made
+    // an empty file while every encoder check passed. Naming the container explicitly ties
+    // the copy to the same muxer the writer that PRODUCED the source used, which the
+    // caller knows and the file name only hints at.
+    let mut output = format::output_as(destination, container).map_err(ExportEncodeError::from)?;
     // The stream is configured while the handle is held, then the handle is DROPPED
     // before the header is written: `output` may only be borrowed once at a time, and a
     // `StreamMut` borrows it for as long as it lives.

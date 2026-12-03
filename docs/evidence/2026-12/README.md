@@ -17,6 +17,7 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 | a saturation that only some drivers drew | GPU/CPU identity, 3 bytes by 1 on a Mesa driver | `docs/evidence/2026-12-03/a-saturation-that-only-some-drivers-drew.md` |
 | a sweep that could stall a start | the IPC dead-endpoint sweep connected without a timeout | `docs/evidence/2026-12-03/a-sweep-that-could-stall-a-start.md` |
 | a gain stage that had two answers | saturation/vibrance made integer so two drivers agree | `docs/evidence/2026-12-03/a-gain-stage-that-had-two-answers.md` |
+| a container guessed from a file name | packet copy wrote 0 bytes without the webm muxer | `docs/evidence/2026-12-03/a-container-guessed-from-a-file-name.md` |
 
 ## 2026-12-02
 

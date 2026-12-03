@@ -124,7 +124,7 @@ fn a_copied_prefix_is_the_same_frames_the_source_held() {
     // covers nothing — the lane must render past a keyframe it can splice AT.
     write_fixture(&scratch, &source, 90);
 
-    let copied = or_media::copy_packets_until(&source, &copy, 31)
+    let copied = or_media::copy_packets_until(&source, &copy, "webm", 31)
         .expect("a finished WebM can be copied")
         .expect("a keyframe at or before frame 31 exists");
     assert!(
@@ -228,7 +228,7 @@ fn a_cut_at_zero_copies_nothing_and_says_so() {
     let source = scratch.join("source.webm");
     let copy = scratch.join("copy.webm");
     write_fixture(&scratch, &source, 10);
-    let copied = or_media::copy_packets_until(&source, &copy, 0).expect("the call answers");
+    let copied = or_media::copy_packets_until(&source, &copy, "webm", 0).expect("the call answers");
     assert!(
         copied.is_none(),
         "a cut at the first frame has no prefix to copy, and inventing one would be a \
@@ -250,10 +250,10 @@ fn a_cut_that_lands_between_keyframes_rounds_down_to_one() {
     let deep = scratch.join("deep.webm");
     // 90 frames at 30 fps with the writer's one-second GOP: keyframes at 0, 30, 60.
     write_fixture(&scratch, &source, 90);
-    let shallow = or_media::copy_packets_until(&source, &shallow, 35)
+    let shallow = or_media::copy_packets_until(&source, &shallow, "webm", 35)
         .expect("the call answers")
         .expect("a prefix exists");
-    let deep = or_media::copy_packets_until(&source, &deep, 65)
+    let deep = or_media::copy_packets_until(&source, &deep, "webm", 65)
         .expect("the call answers")
         .expect("a prefix exists");
     assert_eq!(
