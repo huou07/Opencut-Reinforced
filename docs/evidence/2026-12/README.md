@@ -1,10 +1,16 @@
 # Evidence — 2026-12
 
-Last reviewed: 2026-12-02
+Last reviewed: 2026-12-04
 
 Scope: every dated receipt written in 2026-12, newest day first. The index for the
 whole tree is [../README.md](../README.md); the reporting vocabulary is in
 [../../operations/verification.md](../../operations/verification.md).
+
+## 2026-12-04
+
+| Receipt | Read it when | Filepath |
+|---|---|---|
+| all three hosts run the whole gate | you want to know whether the product passes on hardware other than the machine that wrote it | `docs/evidence/2026-12-04/three-hosts-run-the-gate.md` |
 
 ## 2026-12-03
 
@@ -90,3 +96,4 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 | three hosts the same commit | \| host \| command \| result \| \|---\|---\|---\| \| Debian (i5-13500T… | `docs/evidence/2026-12-01/three-hosts-the-same-commit.md` |
 | two doors one name | an imported sequence was never classified. | `docs/evidence/2026-12-01/two-doors-one-name.md` |
 | two layers one pass and why it cannot be | Row 234 ended with a sentence I wrote the same day: merging two layers needs ONE pass that composites them in… | `docs/evidence/2026-12-01/two-layers-one-pass-and-why-it-cannot-be.md` |
+| 2026-12-04 | all three hosts run the whole gate | Debian/Windows/macOS at one commit; the detached-child log defect and the hook's missing Windows branch |
