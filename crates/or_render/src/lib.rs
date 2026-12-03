@@ -1417,13 +1417,31 @@ struct Effects {
 /// reassociate or contract; `dot` against a literal vector is what the language defines,
 /// and the host multiplies and adds in the same order. Both sides of the identity lanes
 /// then perform the same operations rather than two that happen to agree.
-fn bt709_luma_here(rgb: vec3<f32>) -> f32 {
-    // A nested `fma` chain, NOT `dot`: the language does not fix the order `dot` sums in,
-    // and a driver may fuse its multiply-adds differently from the host's. `Saturation {
-    // 900 }` still differed in ONE byte after the outer expression was named, and this is
-    // the remaining freedom. The host calls `mul_add` in the same nesting, so both compute
-    // one exact product-sum and round once.
-    return fma(rgb.r, 0.2126, fma(rgb.g, 0.7152, rgb.b * 0.0722));
+/// BT.709 luma with sixteen fractional bits, as an INTEGER.
+///
+/// The host's `bt709_luma_65536` is the same function. A float luma cannot be compared
+/// byte for byte against a shader: a multiply and an add may be fused, in more than one
+/// order, and that freedom reached the output as one wrong code value at a texel of
+/// (195, 76, 58) for a gain of 0.9.
+fn bt709_luma_65536_here(rgb: vec3<f32>) -> i32 {
+    let r = i32(round_half_away(clamp255(rgb.r)));
+    let g = i32(round_half_away(clamp255(rgb.g)));
+    let b = i32(round_half_away(clamp255(rgb.b)));
+    return 13933 * r + 46886 * g + 4717 * b;
+}
+
+/// The host's `gain_stage`, in integers.
+///
+/// Ten fractional bits on the luma keeps the `i32` intermediate in range (a raw 16-bit
+/// luma times 1000 overflows) and still resolves every difference a 0..=255 result holds.
+fn gain_stage_here(luma_65536: i32, value: i32, gain_milli: i32) -> f32 {
+    let luma_1024 = luma_65536 / 64;
+    let numerator = luma_1024 * 1000 + (value * 1024 - luma_1024) * gain_milli;
+    let denominator = 1024000;
+    let rounded = select((numerator - denominator / 2) / denominator,
+                         (numerator + denominator / 2) / denominator,
+                         numerator >= 0);
+    return f32(clamp(rounded, 0, 255));
 }
 
 @group(0) @binding(0) var source: texture_2d<f32>;
@@ -1473,11 +1491,12 @@ fn graded(rgb_in: vec3<f32>) -> vec3<f32> {
             // IEEE-754 correct rounding makes them equal by construction instead of by
             // luck. `bt709_luma` is the same named form for the dot product, because
             // `a*b + c*d + e*f` has the same freedom.
-            let luma = bt709_luma_here(c);
+            let gain = i32(round_half_away(row.x));
+            let luma = bt709_luma_65536_here(c);
             c = vec3<f32>(
-                round_half_away(clamp255(fma(c.r - luma, row.x, luma))),
-                round_half_away(clamp255(fma(c.g - luma, row.x, luma))),
-                round_half_away(clamp255(fma(c.b - luma, row.x, luma))));
+                gain_stage_here(luma, i32(round_half_away(clamp255(c.r))), gain),
+                gain_stage_here(luma, i32(round_half_away(clamp255(c.g))), gain),
+                gain_stage_here(luma, i32(round_half_away(clamp255(c.b))), gain));
         } else if (kind == 3u) {
             // exposure: row.x is `2^stops` derived in Rust, never `pow` here.
             c = vec3<f32>(
@@ -1504,12 +1523,15 @@ fn graded(rgb_in: vec3<f32>) -> vec3<f32> {
             if (maximum > 0.0) {
                 current = (maximum - minimum) / maximum;
             }
-            let factor = 1.0 + row.x * (1.0 - current);
-            let luma = bt709_luma_here(c);
+            let peak = i32(round_half_away(clamp255(maximum)));
+            let floor = i32(round_half_away(clamp255(minimum)));
+            let current_milli = select(0, ((peak - floor) * 1000) / peak, peak > 0);
+            let factor_milli = 1000 + (i32(round_half_away(row.x)) * (1000 - current_milli)) / 1000;
+            let luma = bt709_luma_65536_here(c);
             c = vec3<f32>(
-                round_half_away(clamp255(fma(c.r - luma, factor, luma))),
-                round_half_away(clamp255(fma(c.g - luma, factor, luma))),
-                round_half_away(clamp255(fma(c.b - luma, factor, luma))));
+                gain_stage_here(luma, i32(round_half_away(clamp255(c.r))), factor_milli),
+                gain_stage_here(luma, i32(round_half_away(clamp255(c.g))), factor_milli),
+                gain_stage_here(luma, i32(round_half_away(clamp255(c.b))), factor_milli));
         } else if (kind == 7u) {
             // posterize: row.x is the step.
             c = vec3<f32>(
@@ -7997,7 +8019,8 @@ fn pointwise_rows(effect: &EffectReference) -> Option<[[f32; 4]; 3]> {
             rows[0] = [f32::from(amount_milli) / 1_000.0, 0.0, 0.0, 1.0];
         }
         EffectReference::Saturation { amount_milli } => {
-            rows[0] = [f32::from(amount_milli) / 1_000.0, 0.0, 0.0, 2.0];
+            // THOUSANDTHS: kind 2 is an integer gain stage and reads this as `i32`.
+            rows[0] = [f32::from(amount_milli), 0.0, 0.0, 2.0];
         }
         EffectReference::Exposure { stops_milli } => {
             rows[0] = [
@@ -8016,7 +8039,8 @@ fn pointwise_rows(effect: &EffectReference) -> Option<[[f32; 4]; 3]> {
             rows[0] = [1.0 - amount * 0.25, 1.0 + amount * 0.125, 0.0, 5.0];
         }
         EffectReference::Vibrance { amount_milli } => {
-            rows[0] = [f32::from(amount_milli) / 1_000.0, 0.0, 0.0, 6.0];
+            // THOUSANDTHS, as kind 2 explains.
+            rows[0] = [f32::from(amount_milli), 0.0, 0.0, 6.0];
         }
         EffectReference::Posterize { levels } => {
             let levels = u32::from(levels).max(2);
@@ -8157,13 +8181,41 @@ fn grade_uniform(effects: &[EffectReference], bypassed: u32) -> Option<Vec<u8>> 
     }
     Some(bytes)
 }
-/// The BT.709 luma of a colour, in the order the shader performs it.
+/// One gain stage in integers: `luma + (value - luma) * gain`, exactly.
 ///
-/// Plain multiplies and adds like the shader's `dot`, and the compiler is free to contract
-/// them the same way — which is why the CALLERS name `mul_add` for the surrounding
-/// expression rather than relying on both sides agreeing about a two-rounding sum.
-fn bt709_luma(red: f32, green: f32, blue: f32) -> f32 {
-    red.mul_add(0.2126, green.mul_add(0.7152, blue * 0.0722))
+/// `luma` carries SIXTEEN fractional bits and `gain_milli` is the parameter's own
+/// thousandths, so every product is exact and the single division rounds with a constant.
+///
+/// Why integers at all: this expression was written in `f32` and compared byte for byte
+/// against the shader. It cannot be. A multiply and an add may be fused, in more than one
+/// order, and the software Vulkan adapter this product's lanes run against produces ONE
+/// wrong code value out of 16 777 216 — naming `fma` on both sides reduced the count from
+/// 3 bytes to 1 and could not remove it, because `fma` on a driver without the instruction
+/// is itself two operations. Spelled in integers there is no operation left to fuse.
+///
+/// The luma is divided to ten fractional bits first, which still resolves every
+/// difference a 0..=255 result can hold and keeps the shader's `i32` intermediate from
+/// overflowing.
+#[must_use]
+pub fn gain_stage(luma_65536: i64, value: i64, gain_milli: i64) -> u8 {
+    let luma_1024 = luma_65536 / 64;
+    let numerator = luma_1024 * 1_000 + (value * 1_024 - luma_1024) * gain_milli;
+    let denominator = 1_024_000_i64;
+    let rounded = if numerator >= 0 {
+        (numerator + denominator / 2) / denominator
+    } else {
+        -((-numerator + denominator / 2) / denominator)
+    };
+    rounded.clamp(0, 255) as u8
+}
+
+/// BT.709 luma with sixteen fractional bits.
+///
+/// The coefficients are 0.2126 / 0.7152 / 0.0722 in 2^16 units and sum to 65 536 exactly,
+/// so a neutral grey keeps its luma and white stays white.
+#[must_use]
+pub fn bt709_luma_65536(red: i64, green: i64, blue: i64) -> i64 {
+    (13_933 * red + 46_886 * green + 4_717 * blue).clamp(0, 255 * 65_536)
 }
 
 /// One pointwise effect over a slice of pixels.
@@ -8203,22 +8255,14 @@ fn pointwise_pass(pixels: &mut [[u8; 4]], effect: &EffectReference) {
             }
         }
         EffectReference::Saturation { amount_milli } => {
-            let factor = f32::from(amount_milli) / 1_000.0;
             for pixel in pixels.iter_mut() {
-                let red = f32::from(pixel[0]);
-                let green = f32::from(pixel[1]);
-                let blue = f32::from(pixel[2]);
-                let luma = bt709_luma(red, green, blue);
-                // `mul_add`, not `luma + (value - luma) * factor`: the shader names `fma`
-                // for the same expression, because a driver may contract two roundings
-                // into one and the two results differ exactly where the value lands on
-                // .5. Measured on a Mesa/LLVM driver at `Saturation { 900 }`: 3 bytes,
-                // one code value, against an Intel driver that matched.
-                for (channel, value) in pixel[..3].iter_mut().zip([red, green, blue]) {
-                    *channel = (value - luma)
-                        .mul_add(factor, luma)
-                        .round()
-                        .clamp(0.0, 255.0) as u8;
+                let luma = bt709_luma_65536(
+                    i64::from(pixel[0]),
+                    i64::from(pixel[1]),
+                    i64::from(pixel[2]),
+                );
+                for channel in &mut pixel[..3] {
+                    *channel = gain_stage(luma, i64::from(*channel), i64::from(amount_milli));
                 }
             }
         }
@@ -8250,25 +8294,23 @@ fn pointwise_pass(pixels: &mut [[u8; 4]], effect: &EffectReference) {
             }
         }
         EffectReference::Vibrance { amount_milli } => {
-            let amount = f32::from(amount_milli) / 1_000.0;
             for pixel in pixels.iter_mut() {
-                let red = f32::from(pixel[0]);
-                let green = f32::from(pixel[1]);
-                let blue = f32::from(pixel[2]);
-                let maximum = red.max(green).max(blue);
-                let minimum = red.min(green).min(blue);
-                let current = if maximum <= 0.0 {
-                    0.0
+                let peak = i64::from(pixel[0].max(pixel[1]).max(pixel[2]));
+                let floor = i64::from(pixel[0].min(pixel[1]).min(pixel[2]));
+                let current_milli = if peak > 0 {
+                    ((peak - floor) * 1_000) / peak
                 } else {
-                    (maximum - minimum) / maximum
+                    0
                 };
-                let factor = 1.0 + amount * (1.0 - current);
-                let luma = bt709_luma(red, green, blue);
-                for (channel, value) in pixel[..3].iter_mut().zip([red, green, blue]) {
-                    *channel = (value - luma)
-                        .mul_add(factor, luma)
-                        .round()
-                        .clamp(0.0, 255.0) as u8;
+                let factor_milli =
+                    1_000 + (i64::from(amount_milli) * (1_000 - current_milli)) / 1_000;
+                let luma = bt709_luma_65536(
+                    i64::from(pixel[0]),
+                    i64::from(pixel[1]),
+                    i64::from(pixel[2]),
+                );
+                for channel in &mut pixel[..3] {
+                    *channel = gain_stage(luma, i64::from(*channel), factor_milli);
                 }
             }
         }
@@ -12807,9 +12849,15 @@ mod tests {
         // Captured from the shipped pipeline before the run was banded. The two
         // stacks are pinned separately because they take different code paths: one
         // pointwise effect is drawn alone, several are drawn as one fused run.
+        //
+        // The five-effect pin MOVED on 2026-12-03 when saturation's gain stage became
+        // integer (0x341C_3AE5_34E2_689D -> 0xB6EE_43E8_5892_6B35). That is a product
+        // change, recorded rather than slipped in: the float form disagreed with itself
+        // across drivers, and an integer definition changes 1.0317 % of channels by one
+        // code value in exchange for the same bytes everywhere.
         for (stack, expected) in [
             (&one[..], 0x1D36_28C1_31DC_F482_u64),
-            (&five[..], 0x341C_3AE5_34E2_689D_u64),
+            (&five[..], 0xB6EE_43E8_5892_6B35_u64),
         ] {
             let mut serial = source.clone();
             SHADOW_BAND_OVERRIDE.store(1, std::sync::atomic::Ordering::Relaxed);

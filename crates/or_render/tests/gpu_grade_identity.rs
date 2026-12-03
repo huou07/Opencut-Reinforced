@@ -104,6 +104,32 @@ fn got(
         .to_vec()
 }
 
+/// The first few bytes that disagree, with their pixel, channel and both values.
+///
+/// A count says how bad a mismatch is; it does not say WHERE, and a mismatch of one byte
+/// in 65 536 is impossible to reason about without the coordinate. This is what turned a
+/// driver-dependent float difference from a guess into a texel.
+fn first_differences(expected: &[u8], got: &[u8], mut limit: usize) -> String {
+    let mut shown = String::new();
+    for (index, (left, right)) in expected.iter().zip(got).enumerate() {
+        if left == right {
+            continue;
+        }
+        if limit == 0 {
+            break;
+        }
+        let pixel = index / 4;
+        let channel = ["red", "green", "blue", "alpha"][index % 4];
+        shown.push_str(&format!(
+            "\n  pixel ({}, {}) {channel}: host {left}, device {right}",
+            pixel % WIDTH as usize,
+            pixel / WIDTH as usize
+        ));
+        limit -= 1;
+    }
+    shown
+}
+
 fn differing(expected: &[u8], got: &[u8]) -> (usize, u8) {
     let count = expected
         .iter()
@@ -146,8 +172,10 @@ fn every_pointwise_kind_draws_the_same_bytes_as_the_cpu_pipeline() {
         let have = got(renderer, size, &source, &[effect], 0);
         let (count, worst) = differing(&want, &have);
         assert_eq!(
-            count, 0,
-            "{effect:?} differed in {count} bytes, worst {worst}"
+            count,
+            0,
+            "{effect:?} differed in {count} bytes, worst {worst}{}",
+            first_differences(&want, &have, 4)
         );
     }
 }
