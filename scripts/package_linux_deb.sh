@@ -152,7 +152,12 @@ mkdir -p "$(dirname -- "$output")"
 dpkg-deb --build --root-owner-group -Zxz -z6 "$stage" "$output"
 dpkg-deb --info "$output"
 package_entries="$(dpkg-deb --contents "$output")"
-for entry in "usr/share/applications/$desktop_entry" "usr/share/doc/$package_name/copyright" "opt/opencut-reinforced/or_app"; do
+# SOURCE.txt is on this list because the packaging step PROMISED it and nothing checked.
+# The CI container re-run on 2026-12-03 reported
+#   the installed package offers no source at /usr/share/doc/opencut-reinforced/SOURCE.txt
+# half an hour after the package was built, and this loop is the place that could have said
+# so at build time. A file this script writes and no step reads is a file nobody knows about.
+for entry in "usr/share/applications/$desktop_entry" "usr/share/doc/$package_name/copyright" "usr/share/doc/$package_name/SOURCE.txt" "opt/opencut-reinforced/or_app"; do
   grep -F "./$entry" <<< "$package_entries"
 done
 for notice in licenses/FFmpeg/COPYING.LGPLv2.1 licenses/FFmpeg/FFmpeg-NOTICE.txt licenses/Opus/COPYING licenses/libvpx/LICENSE licenses/libvpx/PATENTS; do
