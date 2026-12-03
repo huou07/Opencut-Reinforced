@@ -105,11 +105,17 @@ if command -v flutter >/dev/null 2>&1; then
   # cannot resolve github.com -- then reports a pub failure, which is a fact about the host
   # and not about the product, so it is stated rather than counted as a lane failure.
   if [[ -d apps/or_app/.dart_tool ]]; then
-    run_lane flutter-analyze bash -c "cd apps/or_app && flutter analyze"
+    # `--no-pub` on both, and the reason is measured: with the packages already resolved
+    # `flutter analyze --no-pub` answers in 3.6 s, while plain `flutter analyze` runs
+    # `pub get` first and BLOCKS on the Flutter tool's startup lock when the machine has no
+    # network -- "Waiting for another flutter command to release the startup lock" for
+    # eleven minutes on the Mac. The lock file is real; what it was waiting for was a
+    # `pub get` that could never finish.
+    run_lane flutter-analyze bash -c "cd apps/or_app && flutter analyze --no-pub"
     # `--concurrency=8` because the default is one engine per core and twenty do not fit this
     # host: the tool sits in futex_do_wait while a flutter_tester never starts. Measured on
     # the same 1123 lanes: concurrency 1 = 152 s, 8 = 78 s, default = hangs.
-    run_lane flutter-tests bash -c "cd apps/or_app && flutter test --concurrency=8"
+    run_lane flutter-tests bash -c "cd apps/or_app && flutter test --concurrency=8 --no-pub"
   else
       {
       echo "== flutter analyze and test skipped: apps/or_app/.dart_tool is absent, and both"
