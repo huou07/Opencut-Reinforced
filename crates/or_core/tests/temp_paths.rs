@@ -50,7 +50,11 @@ fn every_temp_path_in_shipping_code_is_one_of_the_reviewed_places() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut found: Vec<String> = Vec::new();
     for entry in walk(&root.join("crates")) {
-        let path = entry.to_string_lossy().to_string();
+        // POSIX separators on every host: the exclusion of `tests/` and the `crates/`
+        // prefix below are both spelled with `/`, so on Windows nothing was excluded and
+        // eighteen test files were reported as shipping code on a tree that had not
+        // changed. The gate was measuring the separator.
+        let path = entry.to_string_lossy().replace('\\', "/");
         if !path.ends_with(".rs") || path.contains("/tests/") || path.ends_with("/build.rs") {
             continue;
         }
