@@ -67,10 +67,27 @@ depends on which GPU a person happens to own — and the difference is invisible
 value) whereas the nondeterminism is not: it is what made a byte-identity lane fail on one
 driver and pass on another for a month.
 
-## Not claimed
+## The same fix, one effect later
 
-- `hue_rotate` still multiplies floats (a 3×3 product). It is byte-identical on both
-  devices today and is NOT covered by this reasoning.
+After the gain stage became integer, CI failed on the SAME lane with a different kind:
+
+```
+HueRotate { degrees_milli: 60000 } differed in 1 bytes, worst 1
+```
+
+`hue_rotate` is a 3×3 product of multiplies and adds — the same shape, the same freedom,
+and I had written "not covered by this reasoning" about it one commit earlier. It is now
+an integer product too: the nine weights are carried in 2^16 units (each below 2^24, so
+`f32` holds them exactly and both sides round to the same `i32`) and `shade_by` does one
+shift with a rounding constant.
+
+**The lesson that generalises:** an effect that is a polynomial in the pixel value has a
+compiler-visible freedom, and byte identity across drivers requires the polynomial to be
+integer. Contrast, exposure, temperature, tint, brightness and posterize are a single
+multiply or a single shift, which are correctly rounded by definition; everything else in
+that shader is now integer.
+
+## Not claimed
 - Nothing was changed for contrast, exposure, temperature or tint: their expressions are a
   single multiply or a single `fma`, which is correctly rounded by definition.
 - The instrument that found this (`first_differences`) is the durable part. Two rounds of

@@ -1430,6 +1430,14 @@ fn bt709_luma_65536_here(rgb: vec3<f32>) -> i32 {
     return 13933 * r + 46886 * g + 4717 * b;
 }
 
+/// A weighted sum of three code values, in 2^16 units, rounded once.
+///
+/// The host's `shade_by` is the same function.
+fn shade_by(r: i32, g: i32, b: i32, wr: i32, wg: i32, wb: i32) -> i32 {
+    let total = r * wr + g * wg + b * wb + 32768;
+    return clamp(total >> 16, 0, 255);
+}
+
 /// The host's `gain_stage`, in integers.
 ///
 /// Ten fractional bits on the luma keeps the `i32` intermediate in range (a raw 16-bit
@@ -1542,14 +1550,15 @@ fn graded(rgb_in: vec3<f32>) -> vec3<f32> {
             // hue rotate: the nine weights were built in Rust.
             let g1 = fx.rows[base + 1u];
             let b1 = fx.rows[base + 2u];
-            let mixed = vec3<f32>(
-                fma(c.r, row.x, fma(c.g, row.y, c.b * row.z)),
-                fma(c.r, g1.x, fma(c.g, g1.y, c.b * g1.z)),
-                fma(c.r, b1.x, fma(c.g, b1.y, c.b * b1.z)));
+            // INTEGER, in 2^16 units: a float sum of products may be fused in more than
+            // one order, and that freedom is what made this differ by one code value.
+            let ri = i32(round_half_away(clamp255(c.r)));
+            let gi = i32(round_half_away(clamp255(c.g)));
+            let bi = i32(round_half_away(clamp255(c.b)));
             c = vec3<f32>(
-                round_half_away(clamp255(mixed.r)),
-                round_half_away(clamp255(mixed.g)),
-                round_half_away(clamp255(mixed.b)));
+                f32(shade_by(ri, gi, bi, i32(round_half_away(row.x)), i32(round_half_away(row.y)), i32(round_half_away(row.z)))),
+                f32(shade_by(ri, gi, bi, i32(round_half_away(g1.x)), i32(round_half_away(g1.y)), i32(round_half_away(g1.z)))),
+                f32(shade_by(ri, gi, bi, i32(round_half_away(b1.x)), i32(round_half_away(b1.y)), i32(round_half_away(b1.z)))));
         }
     }
     return c;
@@ -8065,9 +8074,29 @@ fn pointwise_rows(effect: &EffectReference) -> Option<[[f32; 4]; 3]> {
                 0.715 - cos * 0.715 + sin * 0.715,
                 0.072 + cos * 0.928 + sin * 0.072,
             ];
-            rows[0] = [weights[0], weights[1], weights[2], 8.0];
-            rows[1] = [weights[3], weights[4], weights[5], 0.0];
-            rows[2] = [weights[6], weights[7], weights[8], 0.0];
+            // 2^16 units, so kind 8 is an INTEGER product. A float 3x3 has the same fusion
+            // freedom the gain stage had, and it reached CI as `HueRotate { 60000 }`
+            // differing by one code value. Every value is below 2^24, so `f32` carries the
+            // scaled weight exactly and both sides round it to the same `i32`.
+            let scaled = |value: f32| (value * 65_536.0).round();
+            rows[0] = [
+                scaled(weights[0]),
+                scaled(weights[1]),
+                scaled(weights[2]),
+                8.0,
+            ];
+            rows[1] = [
+                scaled(weights[3]),
+                scaled(weights[4]),
+                scaled(weights[5]),
+                0.0,
+            ];
+            rows[2] = [
+                scaled(weights[6]),
+                scaled(weights[7]),
+                scaled(weights[8]),
+                0.0,
+            ];
         }
         // A bypassed effect keeps its slot but is not drawn, and a non-pointwise
         // effect has no GPU form: either way there is no row to build here.
@@ -8209,6 +8238,16 @@ pub fn gain_stage(luma_65536: i64, value: i64, gain_milli: i64) -> u8 {
     rounded.clamp(0, 255) as u8
 }
 
+/// A weighted sum of three code values, in 2^16 units, rounded once.
+///
+/// The shader's `shade_by` is the same function; a float 3x3 product has the same
+/// fusion freedom the gain stage had.
+#[must_use]
+pub fn shade_by(red: i64, green: i64, blue: i64, wr: i64, wg: i64, wb: i64) -> u8 {
+    let total = red * wr + green * wg + blue * wb + 32_768;
+    (total >> 16).clamp(0, 255) as u8
+}
+
 /// BT.709 luma with sixteen fractional bits.
 ///
 /// The coefficients are 0.2126 / 0.7152 / 0.0722 in 2^16 units and sum to 65 536 exactly,
@@ -8334,11 +8373,21 @@ fn pointwise_pass(pixels: &mut [[u8; 4]], effect: &EffectReference) {
                     f32::from(pixel[1]),
                     f32::from(pixel[2]),
                 ];
+                let (red, green, blue) = (
+                    i64::from(pixel[0]),
+                    i64::from(pixel[1]),
+                    i64::from(pixel[2]),
+                );
+                let _ = rgb;
                 for (channel, row) in pixel[..3].iter_mut().zip(weights.as_chunks::<3>().0) {
-                    // The same nesting the shader's `fma` chain uses, for the same reason:
-                    // `a*x + b*y + c*z` is free to contract differently on either side.
-                    let value = row[0].mul_add(rgb[0], row[1].mul_add(rgb[1], row[2] * rgb[2]));
-                    *channel = value.round().clamp(0.0, 255.0) as u8;
+                    *channel = shade_by(
+                        red,
+                        green,
+                        blue,
+                        (row[0] * 65_536.0).round() as i64,
+                        (row[1] * 65_536.0).round() as i64,
+                        (row[2] * 65_536.0).round() as i64,
+                    );
                 }
             }
         }
