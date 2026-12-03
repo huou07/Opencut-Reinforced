@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# The gate that runs on the owner's three machines, and the one CI no longer replaces.
+#
+# Why this exists: CI used to be the place the whole product was exercised. That made every
+# push a twenty-minute round trip over hardware nobody chose, and it made a two-core shared
+# runner the authority on whether a 1080p export works. The owner's three hosts are the real
+# targets -- they have the GPU, the codecs, the fonts and the file systems the product ships
+# to -- so they run the full lane and CI runs a mechanism check.
+#
+# Usage, on each host:
+#   bash scripts/local_gate.sh <label>
+#
+# It writes one JSON line to docs/evidence/.local-gate/<label>.json so the three results can
+# be compared, and exits non-zero on the first lane that fails.
+set -euo pipefail
+
+label="${1:?usage: local_gate.sh <label> (for example debian, macos, win11)}"
+repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+
+evidence="docs/evidence/.local-gate"
+mkdir -p "$evidence"
+report="$evidence/$label.json"
+started="$(date +%s)"
+commit="$(git rev-parse HEAD)"
+branch="$(git rev-parse --abbrev-ref HEAD)"
+status="passed"
+first_failure=""
+
+# The FFmpeg the repository builds is not on the loader path, so every binary that links it
+# needs this. It is set here rather than in each step because forgetting it once produced
+# `libavutil.so.60: cannot open shared object file` and an exit 127 that looked like a crash.
+ffmpeg_prefix="${OR_FFMPEG_PREFIX:-$HOME/or-build/ffmpeg-8.1.3-install}"
+if [[ -d "$ffmpeg_prefix/lib" ]]; then
+  export LD_LIBRARY_PATH="$ffmpeg_prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  export DYLD_LIBRARY_PATH="$ffmpeg_prefix/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
+  export PKG_CONFIG_PATH="$ffmpeg_prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+  export FFMPEG_DIR="$ffmpeg_prefix"
+fi
+
+run_lane() {
+  local name="$1"
+  shift
+  echo "== $name"
+  if ! "$@" > "/tmp/or-local-gate-$label-$name.log" 2>&1; then
+    status="failed"
+    first_failure="${first_failure:-$name}"
+    echo "   FAILED (log: /tmp/or-local-gate-$label-$name.log)"
+    tail -20 "/tmp/or-local-gate-$label-$name.log" | sed 's/^/   /'
+  else
+    echo "   ok"
+  fi
+}
+
+# One lane per question. The order is by failure cost: a repository that cannot pass its own
+# hygiene checks should not spend twelve minutes building.
+run_lane hygiene bash scripts/check-repo.sh
+run_lane rust cargo test --workspace --offline
+run_lane clippy cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+run_lane format cargo fmt --all -- --check
+
+if command -v flutter >/dev/null 2>&1; then
+  run_lane flutter-static bash -c "cd apps/or_app && dart format --output=none --set-exit-if-changed . && flutter analyze"
+  # `--concurrency=8` because the default is one engine per core and twenty do not fit this
+  # host: the tool sits in futex_do_wait while a flutter_tester never starts. Measured on the
+  # same 1123 lanes: concurrency 1 = 152 s, 8 = 78 s, default = hangs.
+  run_lane flutter-tests bash -c "cd apps/or_app && flutter test --concurrency=8"
+else
+  echo "== flutter lanes skipped: flutter is not on PATH"
+fi
+
+if [[ "${OR_LOCAL_GATE_LIGHT:-0}" != "1" ]]; then
+  # The capacity run: this is the one CI no longer does, and the reason the light journey
+  # exists. It downloads a pinned 22 MB 1080p clip and encodes 720 frames, so it is opt-in
+  # per host through the environment rather than imposed by this script.
+  if [[ "${OR_LOCAL_GATE_JOURNEY:-0}" == "1" ]]; then
+    run_lane packaged-journey python3 scripts/run_packaged_desktop_journey.py
+  else
+    echo "== packaged journey skipped (set OR_LOCAL_GATE_JOURNEY=1 to run the 30-second capacity journey)"
+  fi
+fi
+
+finished="$(date +%s)"
+seconds=$((finished - started))
+cat > "$report" <<JSON
+{
+  "label": "$label",
+  "commit": "$commit",
+  "branch": "$branch",
+  "status": "$status",
+  "first_failure": "${first_failure:-null}",
+  "seconds": $seconds,
+  "host": "$(uname -srm 2>/dev/null || echo unknown)",
+  "finished": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+}
+JSON
+printf '%s\n' "{ \"label\": \"$label\", \"status\": \"$status\", \"commit\": \"${commit:0:8}\", \"seconds\": $seconds }"
+[[ "$status" == "passed" ]]

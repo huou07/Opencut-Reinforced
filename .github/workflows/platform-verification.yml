@@ -631,6 +631,12 @@ jobs:
           OR_PACKAGED_HELPERS_DIRECTORY: ${{ github.workspace }}/apps/or_app/build/macos/Build/Products/Debug/or_app.app/Contents/MacOS
           FFMPEG_DIR: ${{ env.FFMPEG_INSTALL_PREFIX }}
           PKG_CONFIG_PATH: ${{ env.FFMPEG_INSTALL_PREFIX }}/lib/pkgconfig
+          # LIGHT: a two-second clip the packaged helper synthesises itself, so this job
+          # proves the MECHANISM (import, edit, save, restart, export, probe) in seconds
+          # instead of pulling 22 MB and encoding 720 frames of 1080p. The capacity run --
+          # the same script without this variable -- belongs to the development hosts,
+          # which is where it is run before anything is pushed.
+          OR_PACKAGED_JOURNEY_LIGHT: "1"
         run: python3 scripts/run_packaged_desktop_journey.py
 
       - name: Verify macOS ZIP install, replacement, and removal
@@ -863,6 +869,8 @@ jobs:
           OR_PACKAGED_HELPERS_DIRECTORY: ${{ github.workspace }}/apps/or_app/build/linux/x64/debug/bundle
           FFMPEG_DIR: ${{ env.FFMPEG_INSTALL_PREFIX }}
           PKG_CONFIG_PATH: ${{ env.FFMPEG_INSTALL_PREFIX }}/lib/pkgconfig
+          # LIGHT: the mechanism only. See the macOS step for why.
+          OR_PACKAGED_JOURNEY_LIGHT: "1"
         run: python3 scripts/run_packaged_desktop_journey.py
 
       - name: Stage package notices after the Flutter journey build
@@ -1039,6 +1047,8 @@ jobs:
           OR_PACKAGED_HELPERS_DIRECTORY: ${{ github.workspace }}/apps/or_app/build/windows/x64/runner/Debug
           FFMPEG_DIR: ${{ env.FFMPEG_INSTALL_PREFIX }}
           PKG_CONFIG_PATH: ${{ env.FFMPEG_INSTALL_PREFIX }}/lib/pkgconfig
+          # LIGHT: the mechanism only. See the macOS step for why.
+          OR_PACKAGED_JOURNEY_LIGHT: "1"
         run: python scripts/run_packaged_desktop_journey.py
 
       - name: Verify Windows ZIP install, replacement, and removal

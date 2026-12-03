@@ -421,6 +421,11 @@ Future<void> _reopenAndExport(
   // 720 frames of 1080p VP9 encode in ~95 s on the Linux lane and in over
   // three minutes on a two-core Windows runner, so the bound has to cover the
   // slowest host we ship while still failing an export that stops advancing.
+  //
+  // The LIGHT journey exports 48 frames of 320x180 and finishes in seconds, but it keeps
+  // the same bound: the wait measures "has it stopped advancing", not "how fast is this
+  // machine", and a shorter bound on a shared runner would turn a slow machine into a
+  // failure. The cost of a generous bound is only paid when something is actually wrong.
   await _pumpUntil(
     tester,
     () => find.text('Export complete').evaluate().isNotEmpty,
