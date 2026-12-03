@@ -490,6 +490,37 @@ impl ExportCapability {
 /// with no NVIDIA driver. The picker therefore reports the first candidate that
 /// both exists and opened here, and `mp4_available` says no when none did, so
 /// the dialog hides a format whose export could only fail.
+/// Whether this build can WRITE `container`.
+///
+/// Not the same question as an encoder check, and the gap between them cost two failures in
+/// two days: the Linux link build enables `matroska,mov,mp4` for its libraries and `webm`
+/// only for its packaged desktop helpers, so `webm_available` said yes (libvpx-vp9 and
+/// libopus are there) while the muxer was absent and a copy wrote a zero-byte file.
+///
+/// The probe OPENS a real output and lets it drop. That is the same call the writer makes,
+/// so the dialog and the writer cannot disagree about whether a profile works.
+/// Whether this build can open `path` as `container`, for a caller that wants to know.
+///
+/// The lane that pins the availability flags asks the same question the probe asks; a lane
+/// holding its own copy of the call could pass while the product's copy was wrong.
+#[must_use]
+pub fn container_is_writable(path: &std::path::Path, container: &str) -> bool {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    format::output_as(path, container).is_ok()
+}
+
+fn can_write_container(container: &str) -> bool {
+    let path = std::env::temp_dir()
+        .join("or-muxer-probe")
+        .join(format!("probe-{}.{container}", std::process::id()));
+    let opened = container_is_writable(&path, container);
+    let _ = std::fs::remove_file(&path);
+    opened
+}
+
+/// `describe_export_capability`, with the same body.
 pub fn describe_export_capability() -> ExportCapability {
     let probes = probe_h264_encoders();
     let h264 = probes
@@ -501,15 +532,21 @@ pub fn describe_export_capability() -> ExportCapability {
         && codec::encoder::find_by_name("libopus").is_some();
     let lossless = codec::encoder::find(codec::Id::FFV1).is_some()
         && codec::encoder::find(codec::Id::PCM_S16LE).is_some();
+    // A profile is available when its ENCODERS and its MUXER are both here. The encoders
+    // alone said yes on a build that could not write the file, which is how a packet copy
+    // produced zero bytes while `webm_available` was true.
+    let mp4_muxer = can_write_container("mp4");
+    let webm_muxer = can_write_container("webm");
+    let matroska_muxer = can_write_container("matroska");
     ExportCapability {
         h264_encoder: h264.map(str::to_owned),
         h264_hardware: matches!(
             h264,
             Some("h264_videotoolbox" | "h264_nvenc" | "h264_mf" | "h264_vaapi")
         ),
-        mp4_available: h264.is_some() && aac,
-        webm_available: vp9,
-        lossless_available: lossless,
+        mp4_available: h264.is_some() && aac && mp4_muxer,
+        webm_available: vp9 && webm_muxer,
+        lossless_available: lossless && matroska_muxer,
     }
 }
 

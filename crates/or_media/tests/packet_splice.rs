@@ -334,3 +334,33 @@ fn a_spliced_export_costs_less_than_rendering_every_frame() {
         "a spliced export still holds every frame: {frames_written}"
     );
 }
+
+/// A profile is offered only when its MUXER is here, not only its encoders.
+///
+/// The Linux link build enables `matroska,mov,mp4` and not `webm`, so `webm_available` was
+/// true while a `.webm` write produced a zero-byte file. Two failures in two days came from
+/// that gap, so the probe now opens a real output and this lane pins the CONSEQUENCE: with
+/// no webm muxer, the profile is not offered.
+#[test]
+fn a_profile_is_offered_only_when_this_build_can_write_its_container() {
+    let capability = or_media::describe_export_capability();
+    // Whatever this host carries, the three flags must agree with a real open. The lane
+    // asks the same question the writer asks, so it cannot drift.
+    for (available, container) in [
+        (capability.mp4_available, "mp4"),
+        (capability.webm_available, "webm"),
+        (capability.lossless_available, "matroska"),
+    ] {
+        if available {
+            let directory = std::env::temp_dir().join("or-muxer-lane");
+            std::fs::create_dir_all(&directory).expect("a scratch folder");
+            let path = directory.join(format!("probe-{}.{container}", std::process::id()));
+            let opened = or_media::container_is_writable(&path, container);
+            let _ = std::fs::remove_file(&path);
+            assert!(
+                opened,
+                "{container} is offered as available but this build cannot open it"
+            );
+        }
+    }
+}

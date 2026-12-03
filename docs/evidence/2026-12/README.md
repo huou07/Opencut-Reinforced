@@ -18,6 +18,7 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 | a sweep that could stall a start | the IPC dead-endpoint sweep connected without a timeout | `docs/evidence/2026-12-03/a-sweep-that-could-stall-a-start.md` |
 | a gain stage that had two answers | saturation/vibrance made integer so two drivers agree | `docs/evidence/2026-12-03/a-gain-stage-that-had-two-answers.md` |
 | a container guessed from a file name | packet copy wrote 0 bytes without the webm muxer | `docs/evidence/2026-12-03/a-container-guessed-from-a-file-name.md` |
+| a licence the snapshot did not know | the bridge/CLI contract lane missed the new key | `docs/evidence/2026-12-03/a-licence-the-snapshot-did-not-know.md` |
 
 ## 2026-12-02
 

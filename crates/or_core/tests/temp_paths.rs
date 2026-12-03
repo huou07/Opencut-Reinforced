@@ -35,6 +35,11 @@ const REVIEWED: &[(&str, &str)] = &[
          EndpointResources on a clean exit, and swept by the next server start after a signal",
     ),
     (
+        "crates/or_media/src/encoder.rs",
+        "the muxer probe: it opens a real output to learn whether this build can write the \
+         container, and removes the file it wrote in the same function",
+    ),
+    (
         "crates/or_scratch/src/lib.rs",
         "Scratch, the guard the rest of the tree uses",
     ),

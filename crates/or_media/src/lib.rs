@@ -20,7 +20,7 @@ pub use decoder::{
 pub use encoder::{
     CopiedPrefix, ExportCapability, ExportEncodeError, ExportWriterOptions, FfmpegExportProfile,
     FfmpegExportWriter, FfmpegSoftwareExportWriter, MatroskaFfv1PcmS16leWriter,
-    SoftwareExportProfile, check_export_destination, copy_packets_until,
+    SoftwareExportProfile, check_export_destination, container_is_writable, copy_packets_until,
     describe_export_capability, keyframe_interval_frames, probe_h264_encoders,
 };
 pub use sequence_export::{
