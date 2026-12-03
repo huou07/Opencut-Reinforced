@@ -60,10 +60,25 @@ def run_runner(arguments: list[str], *, env: dict[str, str],
 
 
 def kill_session(process: subprocess.Popen[str]) -> None:
-    """Kill every process left in the runner's session, including orphans."""
+    """Kill every process left in the runner's session, including orphans.
+
+    Windows has no process groups in this sense: `os.killpg` does not exist there, so the
+    first version of this helper raised AttributeError and two of the three tests errored
+    with a traceback instead of asserting anything. `Popen` is started with
+    `start_new_session=True` on POSIX, but the kill has to branch on the platform that
+    actually provides the call.
+    """
+    if hasattr(os, "killpg"):
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        return
+    # Windows: terminate the child only. A grandchild is left to the stub process, which is
+    # what these tests run -- they never spawn a real Android toolchain.
     try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
+        process.kill()
+    except (ProcessLookupError, PermissionError, OSError):
         pass
 
 
