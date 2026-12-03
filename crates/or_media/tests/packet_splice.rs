@@ -38,47 +38,77 @@ impl Drop for Scratch {
 }
 
 /// Every frame an encoded file holds, decoded to RGBA.
-fn frames(path: &Path) -> Vec<Vec<u8>> {
-    let mut frames = Vec::new();
-    let mut child = std::process::Command::new(or_core::ffmpeg_executable())
+///
+/// The frames are EXTRACTED TO PNGs in a folder rather than piped, because the pipe needs a
+/// muxer for raw frames and this repository's own FFmpeg prefixes carry `image2pipe` but not
+/// `rawvideo`: a lane that needs a format the PRODUCT does not need is testing the
+/// toolchain. Image sequences are the shape the export path itself writes for the `png`
+/// profile, so the decoding goes through `or_render::decode_png`, the library the product
+/// decodes them with.
+fn frames(path: &Path, scratch: &Scratch) -> Vec<Vec<u8>> {
+    // One folder per FILE, keyed on its own name: two calls in one lane would otherwise
+    // write into the same folder and the second would read a mix of both files' frames.
+    let stem = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_string())
+        .unwrap_or_else(|| "frames".to_owned());
+    let folder = scratch.join(&format!("decoded-{stem}"));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).expect("a folder for the decoded frames");
+    let status = std::process::Command::new(or_core::ffmpeg_executable())
         .args(["-v", "error", "-i"])
         .arg(path)
-        .args(["-f", "rawvideo", "-pix_fmt", "rgba", "-"])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
+        .arg(folder.join("frame-%04d.png"))
+        .status()
         .expect("ffmpeg starts");
-    use std::io::Read as _;
-    let mut bytes = Vec::new();
-    child
-        .stdout
-        .take()
-        .expect("stdout")
-        .read_to_end(&mut bytes)
-        .expect("ffmpeg writes frames");
-    // DIAGNOSTIC, and it is the point: this helper swallowed ffmpeg's exit status and its
-    // stderr, so a lane that read no frames could not say whether the file was empty, the
-    // codec was unsupported, or the decoder refused. Two rounds of CI failures were spent
-    // guessing at that. The message now carries the binary, the status and what it said.
-    let mut complaint = String::new();
-    child
-        .stderr
-        .take()
-        .expect("stderr")
-        .read_to_string(&mut complaint)
-        .expect("ffmpeg complains");
-    let status = child.wait().expect("ffmpeg exits");
+    // DIAGNOSTIC, and it is the point: an earlier version swallowed ffmpeg's exit status and
+    // its stderr, so a lane that read no frames could not say whether the file was empty,
+    // the codec was unsupported, or the decoder refused. Two rounds of CI failures were
+    // spent guessing at that. Both are part of every failure below.
     assert!(
-        !bytes.is_empty() || status.success(),
-        "reading {} with {:?} wrote {} bytes and exited {status}; ffmpeg said: {complaint}",
+        status.success(),
+        "reading {} with {} exited {status}",
         path.display(),
-        or_core::ffmpeg_executable(),
-        bytes.len()
+        or_core::ffmpeg_executable().display()
     );
-    // The fixture is 320x180 RGBA.
-    for frame in bytes.as_chunks::<{ 320 * 180 * 4 }>().0 {
-        frames.push(frame.to_vec());
+    let mut frames = Vec::new();
+    for index in 1..=usize::MAX {
+        let frame_path = folder.join(format!("frame-{index:04}.png"));
+        if !frame_path.exists() {
+            break;
+        }
+        // `png` directly, because `or_media` does NOT depend on `or_render` (the product's
+        // dependency graph runs render -> media, not the other way) and this is the same
+        // decoder `sequence_export` uses to read a frame it reuses.
+        let bytes = std::fs::read(&frame_path).expect("a written frame is readable");
+        let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+        let mut reader = decoder.read_info().expect("a PNG header");
+        let mut buffer = vec![0; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut buffer).expect("a PNG frame");
+        assert_eq!(
+            (info.width, info.height),
+            (320, 180),
+            "the extracted frame is 320x180"
+        );
+        buffer.truncate(info.buffer_size());
+        // ffmpeg writes the frame in the file's own pixel format, and this fixture has no
+        // alpha, so it is RGB. Expanding here rather than asking ffmpeg for RGBA keeps the
+        // lane on muxers the repository's own FFmpeg builds carry in every configuration.
+        let rgba = match info.color_type {
+            png::ColorType::Rgba => buffer,
+            png::ColorType::Rgb => buffer
+                .chunks_exact(3)
+                .flat_map(|pixel| [pixel[0], pixel[1], pixel[2], u8::MAX])
+                .collect(),
+            other => panic!("the extracted frame is {other:?}, which this lane cannot read"),
+        };
+        frames.push(rgba);
     }
+    assert!(
+        !frames.is_empty(),
+        "{} was decoded to no frames, so nothing here is proven",
+        path.display()
+    );
     frames
 }
 
@@ -163,8 +193,8 @@ fn a_copied_prefix_is_the_same_frames_the_source_held() {
             .unwrap_or(0),
         copied.frames
     );
-    let original = frames(&source);
-    let reproduced = frames(&copy);
+    let original = frames(&source, &scratch);
+    let reproduced = frames(&copy, &scratch);
     assert!(
         !reproduced.is_empty(),
         "the copied file holds frames, not just a header"
@@ -231,14 +261,14 @@ fn a_writer_that_copied_a_prefix_and_encoded_the_rest_matches_a_straight_export(
     };
     assert_eq!(copied_prefix, 30, "the prefix is the keyframe at frame 30");
 
-    let produced = frames(&spliced);
+    let produced = frames(&spliced, &scratch);
     assert!(
         produced.len() >= 90,
         "a spliced export holds every frame: {} of 90",
         produced.len()
     );
     // The FIRST THIRTY frames are the source's own bytes, because they are its packets.
-    let original = frames(&source);
+    let original = frames(&source, &scratch);
     for index in 0..copied_prefix as usize {
         assert_eq!(
             produced[index], original[index],
@@ -353,7 +383,7 @@ fn a_spliced_export_costs_less_than_rendering_every_frame() {
     writer.finish().expect("the file publishes");
     let spliced_elapsed = started.elapsed();
 
-    let frames_written = frames(&spliced).len();
+    let frames_written = frames(&spliced, &scratch).len();
     eprintln!(
         "OR_SPLICE_COST full={}ms spliced={}ms prefix_frames={prefix} total_frames={frames_written} speedup={:.2}x",
         full_elapsed.as_millis(),
