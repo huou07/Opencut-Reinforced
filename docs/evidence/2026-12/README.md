@@ -22,6 +22,7 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 | rawvideo is a muxer | the CI helper could not encode the format a test reads | `docs/evidence/2026-12-03/rawvideo-is-a-muxer.md` |
 | the journey that said nothing | a restart timeout now reports what it saw | `docs/evidence/2026-12-03/the-journey-that-said-nothing.md` |
 | the device that seven files still built | a SIGSEGV the suite reported as `failed=0` | `docs/evidence/2026-12-03/the-device-that-seven-files-still-built.md` |
+| an allocation the machine charged | a process-wide allocator counter charged to the audio callback | `docs/evidence/2026-12-03/an-allocation-the-machine-charged.md` |
 
 ## 2026-12-02
 
