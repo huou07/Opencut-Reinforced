@@ -357,6 +357,28 @@ behaviour and the instrument's only effect is on a path no gate takes. Searching
 the commit wording ("temporary", "debug", "TRACE") is what found it; `TODO`/`FIXME`
 searching does not, since the author wrote neither.
 
+## 9. A file nothing imported, and what a graph scan can and cannot say
+
+`apps/or_app/lib/project/motion_scene_snapshot.dart` (42 lines) was written by
+`f16ba1ba` so "the editor can report [a render] after the dialog closes". Nothing
+ever imported it: `MotionSceneSnapshot` appeared only inside its own file, and the
+same commit's real path is `MotionMaterializationOutcome`
+(`apps/or_app/lib/project/project_gateway.dart:5231`) built by
+`rust_project_gateway.dart:2385` and consumed by
+`apps/or_app/lib/shell/motion_materialize_dialog.dart:38`. Deleted after a
+graph scan over `import`/`export`/`part` in every Dart file under `apps/or_app`
+reported it as the ONE lib file with no importer, and a name scan showed its class
+named nowhere else. `flutter analyze --no-pub` clean; 1 132 tests pass; the full gate
+green at `bf5aa514` + this file.
+
+What the scan cannot say, recorded because the distinction matters for the rest of
+the audit: 36 public classes are named in no other file, and 34 of them are used
+INSIDE their own file (private painters, `*State` widgets, records a single service
+returns — `StaggerPlan`, `VoiceoverRequest`, `MediaImportOutcome`). Class-name
+counting therefore cannot find dead Dart code; an import graph over whole files can,
+and it found exactly one. The Dart analyzer's `unreachable_from_main` would answer
+more precisely and is not available for a Flutter app.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
@@ -383,8 +405,9 @@ hosts, each with `"skipped": []`:
 | macOS 27.2 arm64 | `passed` | 140 s | `docs/evidence/.local-gate/macos.json` |
 | Windows 11 (MINGW64) | `passed` | 654 s | `docs/evidence/.local-gate/win11.json` |
 
-Section 8's removal was verified on Debian with `bash scripts/local_gate.sh debian`
-at `af1df7de` + that one file: seven lanes `ok`, 156 s, `"skipped": []`.
+Sections 8 and 9 were verified on Debian with `bash scripts/local_gate.sh debian`
+at `af1df7de` + section 8 (157 s) and at `bf5aa514` + section 9: seven lanes `ok`,
+`"skipped": []` in both, 1 132 Flutter lanes green.
 
 The same host reported 1 282 s on `63e0ad39` with the same tree: that run built the
 workspace from cold in a worktree that had never been compiled, and the second reused
