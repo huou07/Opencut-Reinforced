@@ -267,6 +267,88 @@ fn every_noun_help_and_refusal_name_the_same_surface() {
 /// no-action sentence named two, and `or motion publish` was dispatchable and documented
 /// NOWHERE — `or motion publish --help` answered "no help for" a verb the program accepts.
 ///
+/// The `or commands` text form says the same thing as `or commands --json`.
+///
+/// The text arm used to derive "transaction allowed" from
+/// `if command.id == "project.rename"` — a second copy of a field
+/// `CommandDescriptor` already carries. `project.rename` happens to be the only
+/// command with `allowed_in_transaction: true` today, so the copy agreed and the
+/// duplication was invisible; the moment one command's allowance changed, the
+/// text form would have gone on describing the old catalog while the JSON form,
+/// which serializes the descriptor, said the new one. Two answers to one question
+/// from one command.
+#[test]
+fn the_text_catalog_says_what_the_json_catalog_says() {
+    let json_catalog = {
+        let output = json(&["commands", "--json"]);
+        output.as_array().expect("a list of descriptors").clone()
+    };
+    let text = String::from_utf8_lossy(&run(&["commands"]).stdout).into_owned();
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    assert_eq!(
+        lines.len(),
+        json_catalog.len(),
+        "the text form must describe every command the JSON form lists\n{text}"
+    );
+    for (line, descriptor) in lines.iter().zip(json_catalog.iter()) {
+        let id = descriptor["id"].as_str().expect("an id");
+        let version = descriptor["schema_version"].as_u64().expect("a version");
+        let mutates = descriptor["mutates_project"].as_bool().expect("a flag");
+        let allowed = descriptor["allowed_in_transaction"]
+            .as_bool()
+            .expect("a flag");
+        let expected = match (mutates, allowed) {
+            (true, true) => format!("{id} v{version} (mutates, transaction allowed)"),
+            (true, false) => format!("{id} v{version} (mutates)"),
+            (false, true) => format!("{id} v{version} (reads, transaction allowed)"),
+            (false, false) => format!("{id} v{version} (reads)"),
+        };
+        assert_eq!(*line, expected, "the text form disagrees with the catalog");
+    }
+
+    // The comparison above cannot fail TODAY, and saying so is the point: the only
+    // command with `allowed_in_transaction: true` is `project.rename`, so a text arm
+    // that special-cases that id agrees with the catalog by coincidence. A lane whose
+    // sentence can only go red after somebody has already shipped the defect is not a
+    // guard, so this half reads the source and refuses the SHAPE — a catalog printer
+    // that names a command id.
+    let source = read_source("../src/commands.rs");
+    let printer = source
+        .split("\"commands\" =>")
+        .nth(1)
+        .expect("the `commands` arm must still exist");
+    let printer = printer
+        .split("\"queries\" =>")
+        .next()
+        .expect("the arm must end where `queries` begins");
+    let mut ids = Vec::new();
+    for descriptor in &json_catalog {
+        if let Some(id) = descriptor["id"].as_str() {
+            ids.push(id.to_owned());
+        }
+    }
+    // Comments are stripped first, and they have to be: an arm that EXPLAINS the
+    // copy it just stopped making names the id too, and a lane that forbade the
+    // explanation would push the reasoning out of the file that needs it.
+    let code: String = printer
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for id in &ids {
+        // `command.id` is the field; a bare quoted id is the copy.
+        let named = format!("\"{id}\"");
+        assert!(
+            !code.contains(&named),
+            "the `or commands` text arm names {named} instead of reading its descriptor; \
+             a field the catalog carries must not be re-derived from a name: {printer}"
+        );
+    }
+}
+
 /// The lane cannot ask the binary which verbs it dispatches, so it embeds the list. That is
 /// the right trade here: the list is the SPEC of the surface, and a verb added without a line
 /// of help is exactly what must fail. When this lane goes red the fix is a help line or a

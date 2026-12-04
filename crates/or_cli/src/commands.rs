@@ -379,11 +379,28 @@ pub(super) fn run(args: Vec<OsString>) -> Result<CommandOutput, CliError> {
                 command_catalog()
                     .iter()
                     .map(|command| {
-                        let behavior = if command.id == "project.rename" {
-                            "mutates, transaction allowed"
-                        } else {
-                            "mutates"
-                        };
+                        // Read OFF the descriptor, not off a name. This arm used to
+                        // spell `if command.id == "project.rename"`, which is a second
+                        // copy of a field the catalog already carries: a command that
+                        // became transaction-safe would have gone on printing
+                        // "mutates" here, and one that stopped being would have gone
+                        // on claiming the allowance. The JSON form was always right
+                        // because it serializes the descriptor directly, so the two
+                        // halves of one command answered differently.
+                        //
+                        // The two `reads` arms cannot be reached while all 41 catalog
+                        // entries are mutations, and they are kept rather than dropped
+                        // because the match is over the descriptor's own two flags: a
+                        // command that stopped mutating would otherwise have to edit
+                        // this file to compile, and printing "mutates" about it until
+                        // somebody did is the same defect in the other direction.
+                        let behavior =
+                            match (command.mutates_project, command.allowed_in_transaction) {
+                                (true, true) => "mutates, transaction allowed",
+                                (true, false) => "mutates",
+                                (false, true) => "reads, transaction allowed",
+                                (false, false) => "reads",
+                            };
                         format!("{} v{} ({behavior})", command.id, command.schema_version)
                     })
                     .collect::<Vec<_>>()
