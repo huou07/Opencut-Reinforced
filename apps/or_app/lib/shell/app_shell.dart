@@ -941,11 +941,6 @@ class _AppShellState extends State<AppShell> {
   late final DeliveryMemoryStore _deliveryMemory =
       widget.deliveryMemoryStore ?? DeliveryMemoryStore();
 
-  /// Reads the deliveries a previous launch recorded.
-  ///
-  /// A failure is not reported: the person loses a fast path they did not know
-  /// about, and an error line about a preferences file would be noise in front of
-  /// the work.
   /// The path of this project's last delivery of any profile, whose receipt sits
   /// beside it.
   ///
@@ -957,6 +952,11 @@ class _AppShellState extends State<AppShell> {
     return _lastReceipts[projectId];
   }
 
+  /// Reads the deliveries a previous launch recorded.
+  ///
+  /// A failure is not reported: the person loses a fast path they did not know
+  /// about, and an error line about a preferences file would be noise in front of
+  /// the work.
   Future<void> _loadDeliveryMemory() async {
     final memory = await _deliveryMemory.load();
     if (!mounted) return;

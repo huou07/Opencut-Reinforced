@@ -1315,13 +1315,6 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     }
   }
 
-  /// Started when the Levels panel opens, stopped when it closes or the screen does.
-  ///
-  /// The interval is slow on purpose. Nothing here is a preview: the read it guards
-  /// re-renders a panel, so a person needs to be told "an image moved" within a
-  /// breath, not within a frame — and a folder polled at 60 Hz would stat every image
-  /// of every render fifteen times a second to learn nothing.
-
   /// Reads the files one render read when it ran, and which moved since.
   ///
   /// Answered on demand rather than with the list: the row already carries how many

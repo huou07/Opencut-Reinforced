@@ -167,13 +167,6 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
     );
   }
 
-  /// The pattern and count implied by a chosen frame, or null when the name carries no
-  /// digits to count with.
-  ///
-  /// The digits are found rather than assumed: `frame-0007.png` is the seventh frame of
-  /// `frame-%04d.png`, and a camera that wrote `shot_7.png` names the same kind of thing
-  /// with a different width.
-
   /// Opens an untrusted `.ormotion.json` file into the editable canvas.
   Future<void> _importScene() async {
     final pick = widget.pickScene;
