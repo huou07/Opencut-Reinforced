@@ -1,5 +1,6 @@
 {
   "name": "production-voice-music",
+  "hosts": ["macos"],
   "harness": "or_ui",
   "description": "Create a project, generate an offline voiceover with exact captions, then generate a music bed ducked under the narration track, through the real Audio-tool dialogs.",
   "viewport": {

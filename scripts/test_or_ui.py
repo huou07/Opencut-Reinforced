@@ -142,6 +142,60 @@ class ScenarioContractCase(unittest.TestCase):
             self.assertIn(injected, source,
                           f"the runner inherits host state: {injected} is missing")
 
+    def test_a_scenario_that_names_one_platforms_hardware_declares_it(self) -> None:
+        # The sweep that ran all 139 shipped scenarios on Debian reported five
+        # FAILs that were not defects: `performance-profiles` waited 60 s for
+        # `h264_videotoolbox (hardware)` and `performance-profiles-windows` for
+        # `h264_mf (hardware)`, neither of which a Linux build can ever list
+        # (`H264_ENCODER_CANDIDATES` in `crates/or_media/src/encoder.rs` is
+        # per-`cfg(target_os)`); `performance-receipt` waited for
+        # `Encoding with h264_videotoolbox`; and `production-voice-music` waited
+        # for the installed macOS voice `Linh (vi_VN)`, which on Linux comes from
+        # `espeak-ng`. Each was a true statement about a Mac and a false one about
+        # the machine it ran on, and none of the five declared `hosts` -- the field
+        # `require_supported_host` exists to read.
+        #
+        # The token map is small on purpose. It lists the names a build literally
+        # cannot print on another system, not every word a journey happens to
+        # contain: a scenario that says "macOS" in prose about TCC state is not a
+        # macOS-only journey, and refusing it would teach people to delete the
+        # word rather than declare the fact.
+        platform_tokens = {
+            "macos": ("h264_videotoolbox", "VideoToolbox", "Linh (vi_VN)"),
+            "windows": ("h264_mf", "Media Foundation"),
+            "linux": ("h264_vaapi", "VAAPI"),
+        }
+
+        def strings_in(steps):
+            for step in steps:
+                for key in ("text", "label", "label_regex", "value"):
+                    value = step.get(key)
+                    if isinstance(value, str):
+                        yield value
+                nested = step.get("steps")
+                if isinstance(nested, list):
+                    yield from strings_in(nested)
+
+        offenders = []
+        for path, payload in self.shipped_scenarios():
+            declared = set(payload.get("hosts") or [])
+            blob = "\n".join(strings_in(payload["steps"]))
+            named = {
+                host
+                for host, tokens in platform_tokens.items()
+                if any(token in blob for token in tokens)
+            }
+            if named and declared != named:
+                offenders.append(
+                    f"{path.name} names {sorted(named)} hardware but declares "
+                    f"hosts={sorted(declared) or None}"
+                )
+        self.assertEqual(
+            offenders, [],
+            "a scenario that can only hold on one platform must declare it; "
+            "otherwise the sweep reports a Mac's answer as a Linux defect",
+        )
+
     def test_no_scenario_reads_an_effect_row_in_the_pre_14_spelling(self) -> None:
         # An effect row is written `{"kind": …, "parameters": {…}}` since project
         # schema 14 (`crates/or_core/src/timeline.rs`, `impl Serialize for

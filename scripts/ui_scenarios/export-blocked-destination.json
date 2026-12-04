@@ -116,12 +116,12 @@
   },
   {
    "op": "wait_label",
-   "label_regex": "did not allow this app to write",
+   "label_regex": "That folder cannot be written to",
    "budget_ms": 20000
   },
   {
    "op": "wait_label",
-   "label_regex": "Choose a folder inside your home folder, such as",
+   "label_regex": "Choose one inside your home folder, such as",
    "budget_ms": 10000
   },
   {

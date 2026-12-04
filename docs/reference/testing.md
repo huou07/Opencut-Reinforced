@@ -91,7 +91,11 @@ paths without a device run.
   `staged N FFmpeg dylibs into the debug bundle` on every macOS run.
 - A scenario that depends on HOST STATE declares it, and the harness refuses rather
   than fails. Two fields, both checked before anything launches:
-  `hosts` (`require_supported_host`, a scenario that cannot run on this OS at all) and
+  `hosts` (`require_supported_host`, a scenario that cannot run on this OS at all — five
+  journeys once lacked it and cost the Debian sweep four 60-second timeouts for
+  `h264_videotoolbox`, `h264_mf` and `Linh (vi_VN)`, none of which a Linux build can print;
+  `test_a_scenario_that_names_one_platforms_hardware_declares_it` in `scripts/test_or_ui.py`
+  now requires the declaration whenever a step names one platform's encoder or voice) and
   `requires.companion` — a map from companion tool to `ready` or `missing`, read from
   the built CLI's own `or tools list --json` (`require_companion_state`). The second
   exists because three shipped journeys assert the OPPOSITE of what a working machine

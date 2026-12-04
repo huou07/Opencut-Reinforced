@@ -1,5 +1,6 @@
 {
  "name": "performance-receipt",
+  "hosts": ["macos"],
  "viewport": {
   "width": 1440,
   "height": 900

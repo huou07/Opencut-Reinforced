@@ -958,6 +958,56 @@ doc never complained. Both now open with their own paragraph.
 Nothing here is a new crate, module tree or abstraction: it is one file becoming two, with one
 visibility change (`pub(super) fn run_timeline`).
 
+## 21. Five journeys that could only hold on one machine, and one that asserted a string the app stopped printing
+
+The 139-scenario sweep on Debian/Xvfb (`/tmp/sweep9.log`) ended with six FAILs. Two were the
+assistant journeys (the real DeepSeek Harness over ACP/MCP — an environment dependency). The
+other four were the same defect in four costumes, and a fifth of the same family sat beside them:
+
+| scenario | waited for | why it can never appear on Linux |
+|---|---|---|
+| `scripts/ui_scenarios/performance-profiles.json` | `h264_videotoolbox (hardware)` | `H264_ENCODER_CANDIDATES` is per-`cfg(target_os)` (`crates/or_media/src/encoder.rs:68-75`); a Linux build lists VAAPI/NVENC |
+| `scripts/ui_scenarios/performance-profiles-windows.json` | `h264_mf (hardware)` | Media Foundation exists only on the `windows` list |
+| `scripts/ui_scenarios/performance-receipt.json` | `Encoding with h264_videotoolbox` | the same list, read in the job's `detail` |
+| `scripts/ui_scenarios/production-voice-music.json` | `Linh (vi_VN)` | a voice installed in macOS `say`; Linux narration comes from `espeak-ng` (`apps/or_app/lib/production/voiceover_service.dart:98`) |
+| `scripts/ui_scenarios/export-blocked-destination.json` | `did not allow this app to write` | the ENGINE's text (`crates/or_media/src/encoder.rs:2430`); the app has printed its own sentence since the tables landed |
+
+The first four are a single missing field. `hosts` is checked by
+`require_supported_host` (`scripts/or_ui.py:270`), whose own doc comment records the last time
+this happened (`speech-runtime-install` hung four minutes on macOS). Four files simply did not
+carry it, so each declared nothing and ran everywhere:
+
+    "hosts": ["macos"]     performance-profiles, performance-receipt, production-voice-music
+    "hosts": ["windows"]   performance-profiles-windows
+    "hosts": ["linux"]     performance-profiles-linux
+
+The guard is a token map, not a word list: `h264_videotoolbox`, `VideoToolbox`, `Linh (vi_VN)`,
+`h264_mf`, `Media Foundation`, `h264_vaapi`, `VAAPI`, and the `hosts` a scenario declares must
+EQUAL the platforms whose names it prints. `test_a_scenario_that_names_one_platforms_hardware_declares_it`
+in `scripts/test_or_ui.py`, red-proven by deleting one line:
+
+    performance-profiles.json names ['macos'] hardware but declares hosts=None
+
+The prose exemption is deliberate and written into the lane: a journey that mentions macOS
+while explaining a TCC dialog is not a macOS-only journey, and a guard that refused it would
+teach people to delete the word instead of declaring the fact.
+
+The fifth is a different shape, and the one worth keeping: `export-blocked-destination` asserted
+the engine's sentence for a state the window has not shown since 2026-11-09 (`5bf96750` reworded
+the remedy per platform; `exportFlow` renders `exportRefusalSentence('EXPORT_DESTINATION_NOT_WRITABLE')`
+instead — `apps/or_app/lib/shell/export_flow.dart:408`). Nobody noticed because the scenario had
+never been driven on a host where the write actually fails. Re-pointed at both halves of what a
+person reads:
+
+    That folder cannot be written to
+    Choose one inside your home folder, such as
+
+Measured after the fix, Debian/Xvfb at 1440×900: `RESULT: OR_UI=PASS` (23 steps), with the tree
+captured at `tree-export-blocked-notice-21.json` holding the two sentences and no engine text.
+`performance-profiles-linux` re-ran `OR_UI=PASS` unchanged; the four platform-declared scenarios
+now answer `RESULT: OR_UI=BLOCKED` on Debian with the reason the declaration carries, instead of
+five 60-second timeouts dressed as product failures.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
