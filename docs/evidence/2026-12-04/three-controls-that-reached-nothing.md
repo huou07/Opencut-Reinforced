@@ -829,6 +829,34 @@ above, and this one fourth:
 | `libavutil/adler32.h:30:10: fatal error: 'stddef.h' file not found` | `LIBCLANG_PATH` names the DLL but clang reads headers from its directory | `PATH=/c/msys64/clang64/bin:$PATH` + `LIBCLANG_PATH` |
 | `37223 issues found`, `cannot run without a dependency on …` | `.dart_tool` exists for the FFmpeg prefix only | this section's guard |
 
+## 18. The scene editor said "no node with id title-2"
+
+The fifteen `MOTION_EDIT_*` refusals (`crates/or_motion/src/edit.rs:196 pub fn code(&self)`)
+and five of the `MOTION_ASSET_*` ones (`crates/or_motion/src/asset.rs:562`) reach a person
+through `_applyEdits` → `editScene` → `view.message`, and none of them had a sentence. What
+the scene editor showed for a drag that named a node the scene no longer held:
+
+    no node with id title-2
+
+True, and written for whoever composed the scene rather than for whoever is dragging it —
+`no node with id 4f2a…` is the same shape as section 16's UUID, one level down. The same
+absence produced `title-2 is not a text node`, `a Rotated node has no corners to round` and
+`one edit may name at most 64 nodes`.
+
+Twenty sentences added (fifteen `MOTION_EDIT_*`, five `MOTION_ASSET_*`), each naming the
+object or the move that resolves it — for the animated-size refusal the sentence is "Remove
+the size keyframes first, then resize it", because the engine's `its size is driven by the
+track` names the mechanism and not the next step.
+
+Held by the SAME mechanism as sections 15-16, extended rather than invented:
+`crates/or_app_bridge/tests/refusal_sentences.rs::every_scene_edit_refusal_has_a_sentence_in_the_app_table`
+reads the `=> "…"` arms of every `pub fn code(` in `crates/or_motion/src/edit.rs` and
+`crates/or_motion/src/asset.rs` (floor of 20 so a broken parse cannot pass by finding
+nothing). Proved red by renaming one arm in the table:
+
+    a person would read the engine's own words for ["MOTION_EDIT_UNKNOWN_NODE"]; add them
+    to apps/or_app/lib/project/project_error_message.dart
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

@@ -58,6 +58,53 @@ String projectErrorMessage(
   'ASSET_INVALID_FILE' => 'That file is not an asset this build can open.',
   'ASSET_UNKNOWN_KIND' =>
     'That asset is a kind this build does not know how to place.',
+  // The scene editor's own edits (`MotionSceneEditError` in
+  // `crates/or_motion/src/edit.rs`) and the saved-asset reader
+  // (`MotionAssetError` in `crates/or_motion/src/asset.rs`). The scene editor reaches
+  // fifteen of these through `_applyEdits`, so a drag that names a node the scene no
+  // longer has read "no node with id title-2" — true, and addressed to whoever wrote the
+  // scene rather than to whoever is dragging it.
+  'MOTION_EDIT_TOO_LARGE' => 'That edit carries more data than one step holds. Make the change in smaller steps.',
+  'MOTION_EDIT_INVALID_JSON' =>
+    'The editor asked for a change this build does not have. Reopen the scene and try '
+        'the change again.',
+  'MOTION_EDIT_UNKNOWN_NODE' =>
+    'That object is no longer in the scene, so the change was not applied. Reopen the '
+        'scene and select it again.',
+  'MOTION_EDIT_DUPLICATE_NODE' =>
+    'The scene already has an object with that id. Choose another id.',
+  'MOTION_EDIT_NOT_TEXT' => 'That object is not text, so it has no words to change. Select a text object.',
+  'MOTION_EDIT_NOT_DRAWABLE' =>
+    'That object draws nothing, so it has no fill or outline to change.',
+  'MOTION_EDIT_NOT_RESIZABLE' => 'That object has no box to resize. Select a shape, an image or a text object.',
+  'MOTION_EDIT_NOT_STROKEABLE' =>
+    'That object cannot carry an outline. Select a shape or an image.',
+  'MOTION_EDIT_NOT_SHAPE' =>
+    'That object has no corners to round. Select a rectangle or an image.',
+  'MOTION_EDIT_ANIMATED_SIZE' =>
+    'That object\'s size is animated, so the track decides it. Remove the size '
+        'keyframes first, then resize it.',
+  'MOTION_EDIT_EMPTY_SELECTION' => 'Nothing is selected, so there was nothing to change. Select an object first.',
+  'MOTION_EDIT_SELECTION_TOO_LARGE' => 'That change covers more objects than one step applies. Select fewer and repeat it.',
+  'MOTION_EDIT_INVALID_VALUE' =>
+    'One of those values is outside what the object allows. The reported field is the '
+        'one to fix.',
+  'MOTION_EDIT_INVALID_SCENE' =>
+    'That change would leave the scene in a state it does not accept, so it was not '
+        'applied. Undo the last step and try a smaller change.',
+  'MOTION_ASSET_TOO_LARGE' =>
+    'That saved look is larger than this build reads. Save it again from the scene it '
+        'came from.',
+  'MOTION_ASSET_INVALID' => 'That saved look does not pass its own rules. Reopen the library to see what is there.',
+  'MOTION_ASSET_UNSUPPORTED_FORMAT' =>
+    'That file is not a saved Motion look. Choose a .ormotion asset.',
+  'MOTION_ASSET_UNSUPPORTED_SCHEMA_VERSION' =>
+    'That saved look was written by a newer build than this one. Open it in the build '
+        'that wrote it.',
+  'MOTION_ASSET_NOT_INSTANTIABLE' => 'That saved look cannot become a scene as it stands — the reported part is what to fix.',
+  'MOTION_ASSET_UNKNOWN_PARAMETER' =>
+    'A value names a parameter that look does not have. Reopen the look and set its '
+        'values again.',
   'MOTION_ASSET_NOT_SCENE' => 'Only a saved scene can be opened in the scene editor, and that asset is not one.',
   'MOTION_ASSET_EMPTY_SCENE' =>
     'The saved scene has no scene document in it, so there is nothing to open.',

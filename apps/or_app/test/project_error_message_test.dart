@@ -175,6 +175,15 @@ void main() {
       'MOTION_ASSET_EMPTY_SCENE',
       'MOTION_ASSET_INVALID_JSON',
       'MOTION_ASSET_INVALID_VALUE',
+      // The scene editor's own edit refusals and the saved-asset reader's, added the day
+      // `motion_library_controller.dart` stopped preferring the engine's prose: a drag
+      // that named a node the scene no longer had read "no node with id title-2".
+      'MOTION_EDIT_UNKNOWN_NODE',
+      'MOTION_EDIT_NOT_RESIZABLE',
+      'MOTION_EDIT_ANIMATED_SIZE',
+      'MOTION_EDIT_EMPTY_SELECTION',
+      'MOTION_ASSET_INVALID',
+      'MOTION_ASSET_NOT_INSTANTIABLE',
     ];
     for (final code in codes) {
       final sentence = projectErrorMessage(_error(code, 'engine text'));

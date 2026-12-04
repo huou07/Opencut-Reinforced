@@ -419,3 +419,61 @@ fn every_preview_code_has_a_sentence_in_the_banner_table() {
          add them to previewErrorMessage in apps/or_app/lib/project/project_error_message.dart"
     );
 }
+
+/// Every code the scene editor and the saved-asset reader can answer, from their own matches.
+///
+/// The scene editor applies a closed set of edits (`MotionSceneEditError` in
+/// `crates/or_motion/src/edit.rs`) and hands each one back through
+/// `crates/or_app_bridge/src/api/motion_library.rs`, which copies `error.code()` into the view
+/// the panel shows. Twenty of those codes — the fifteen `MOTION_EDIT_*` arms and the five
+/// `MOTION_ASSET_*` ones from `crates/or_motion/src/asset.rs` — had no sentence in the window's
+/// table, so a drag that named a node the scene no longer had read
+///
+///     no node with id title-2
+///
+/// which is true, and addressed to whoever wrote the scene rather than to whoever is dragging
+/// it. The controller preferred `view.message` and fell back to `view.code`, because there was
+/// nothing else to print — the same shape as the twenty-eight illustration codes.
+///
+/// Read from the two `fn code()` matches rather than listed, so the next arm added to either
+/// fails here until the window can say it as a sentence.
+#[test]
+fn every_scene_edit_refusal_has_a_sentence_in_the_app_table() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut codes: Vec<String> = Vec::new();
+    for relative in [
+        "crates/or_motion/src/edit.rs",
+        "crates/or_motion/src/asset.rs",
+    ] {
+        let source = fs::read_to_string(root.join(relative)).expect("the crate is readable");
+        for (start, _) in source.match_indices("pub fn code(") {
+            let body = &source[start..];
+            let Some(end) = body.find("\n    }") else {
+                continue;
+            };
+            let mut rest = &body[..end];
+            while let Some(arrow) = rest.find("=> \"") {
+                let after = &rest[arrow + 4..];
+                let Some(close) = after.find('"') else { break };
+                codes.push(after[..close].to_owned());
+                rest = &after[close + 1..];
+            }
+        }
+    }
+    codes.sort();
+    codes.dedup();
+    assert!(
+        codes.len() >= 20,
+        "the scene editor's codes must still be found; got {codes:?}"
+    );
+    let sentences = app_sentences();
+    let missing: Vec<String> = codes
+        .into_iter()
+        .filter(|code| !sentences.contains(code))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "a person would read the engine's own words for {missing:?}; \
+         add them to apps/or_app/lib/project/project_error_message.dart"
+    );
+}
