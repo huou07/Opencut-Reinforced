@@ -1133,8 +1133,14 @@ Declared state, all read from the folders the app itself reads:
 needs, written by `_installManifest` (`apps/or_app/lib/updates/resource_center.dart:364`)
 — and `<app data>/Models/*.model`. `app_data_directory()` mirrors
 `HostPlatform.appDataDirectory` (`apps/or_app/lib/support/host_platform.dart:83`) rather
-than guessing, and a hermetic lane asserts the two agree in the one word that matters
-(`opencut-reinforced`).
+than guessing, and a hermetic lane asserts the two agree. That lane first asserted
+`opencut-reinforced` on every host and failed only on macOS, where the folder is
+`Library/Application Support/Opencut Reinforced` — product name, spaces and capitals —
+while Linux, by freedesktop convention, gets `~/.local/share/opencut-reinforced`:
+`AssertionError: 'opencut reinforced' != 'opencut-reinforced'`. The expected name now
+comes from `sys.platform` and BOTH spellings are asserted against
+`apps/or_app/lib/support/host_platform.dart`, so the harness and the app cannot drift
+apart in either direction.
 
 `requires.local_tts` is a one-second socket probe of `/health`, not a retry loop: either
 a server is up or the journey cannot start. `requires.provider` is opt-in by name
@@ -1230,6 +1236,28 @@ worktree does not inherit. The lesson section 7 states in the other direction ho
 a host precondition belongs in the gate, not in a shell one-liner somebody retypes —
 and section 13 is what it costs when the repair is documented but only fires on the
 next run.
+
+Sections 20-22 were verified on Debian (`bash scripts/local_gate.sh debian`: seven
+lanes `ok`, 155 s and 194 s, `"skipped": []`), on macOS at `ce3c51dd`
+(`{"status":"passed","seconds":144,"skipped":[]}` in `~/or-verify`) and on Windows at
+`7b7767a2` (`{"status":"passed","seconds":1070,"skipped":[]}`) — the Windows figure is
+a cold `target` directory plus a rebuilt `libsqlite3-sys` bindgen output, and the same
+commit took 413 s when that build script had failed.
+
+Section 23-24 were verified on Debian at `fc33cbb0`: seven lanes `ok`, 159 s,
+`"skipped": []`; the Dart suite 1 137 lanes; `python3 -m unittest scripts.test_or_ui`
+17 tests OK. `voiceover-local` re-ran to `OR_UI=PASS` with the committed stand-in
+answering, and the three declared-state refusals were read off the harness itself
+rather than assumed.
+
+## The sweep this page came from, in one line
+
+141 shipped scenarios driven on Debian/Xvfb at `7b7767a2`: **123 PASS, 6 FAIL,
+10 BLOCKED** — and after sections 21-24 the six FAILs are one product defect (section
+23), two now-declared host states, two live-provider journeys that are not regression
+checks, and one transient (`template-motion`, which re-ran `OR_UI=PASS` alone). The
+10 BLOCKED are the `hosts` and `requires` declarations doing their job instead of
+failing.
 
 ## One dead field removed
 

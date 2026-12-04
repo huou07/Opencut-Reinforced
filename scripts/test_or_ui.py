@@ -266,11 +266,22 @@ class ScenarioContractCase(unittest.TestCase):
         module = load()
         root = module.app_data_directory()
         self.assertIsNotNone(root)
-        self.assertEqual(root.name.lower(), "opencut-reinforced", str(root))
+        # The folder is spelled per platform and the spellings are NOT the same
+        # case-insensitively: macOS and Windows use "Opencut Reinforced" (the app's
+        # product name, spaces and all) and Linux uses "opencut-reinforced" (the
+        # freedesktop convention). Asserting one of them on every host is how this
+        # lane failed on macOS with `'opencut reinforced' != 'opencut-reinforced'`
+        # while passing on Debian.
+        expected = {
+            "darwin": "Opencut Reinforced",
+            "win32": "Opencut Reinforced",
+        }.get(sys.platform, "opencut-reinforced")
+        self.assertEqual(root.name, expected, str(root))
         source = (ROOT / "apps/or_app/lib/support/host_platform.dart").read_text(
             encoding="utf-8"
         )
-        self.assertIn("opencut-reinforced", source)
+        self.assertIn("'Opencut Reinforced'", source)
+        self.assertIn("'opencut-reinforced'", source)
         self.assertIn("speech-runtime", source)
 
     def test_a_speech_refusal_names_both_states_and_the_folder(self) -> None:
