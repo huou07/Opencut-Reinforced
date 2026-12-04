@@ -8,6 +8,6 @@
     "render": "node render.js"
   },
   "dependencies": {
-    "puppeteer": "13.7.0"
+    "puppeteer": "26.0.0"
   }
 }
