@@ -11,6 +11,21 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# How long the stub-driven runner may take before the test calls it hung.
+#
+# This bound is an assertion about the runner KILLING a stuck driver, not a
+# performance budget: its stubs hold `flutter drive` open for 60 s, so any bound
+# comfortably under a minute still fails a runner that waits for the driver
+# instead of stopping it. It was 20 s, which is where this went wrong — the same
+# run measures 15 s on Debian and 17-19 s on Windows (three consecutive Windows
+# runs: 19.16 s, 19.20 s, 19.26 s), so a host a little slower than the day it was
+# written crossed the bound and the failure read as
+# `subprocess.TimeoutExpired: Command ['bash', ... 'run-android-preview-check.sh',
+# 'saf', ...] timed out after 20 seconds` — a red hygiene lane that named the
+# stub script rather than anything wrong with the product. Measured, not assumed:
+# the same commit passed on Debian and failed in the Windows gate twice.
+STUB_RUNNER_TIMEOUT_SECONDS = 45
+
 
 def run_runner(arguments: list[str], *, env: dict[str, str],
                timeout: int) -> subprocess.CompletedProcess[str]:
@@ -120,7 +135,15 @@ class AndroidPreviewRunnerTests(unittest.TestCase):
                 "exit 0\n"
             )
             flutter = binaries / "flutter"
-            flutter.write_text(f"#!/usr/bin/env bash\necho flutter >> {events}\nexec sleep 60\n")
+            # `/bin/sleep`, not `sleep`: the stub directory holds a `sleep` that exits at
+            # once (it removes the settle waits the other cases would spend), so the
+            # relative spelling made this "stalled" driver finish instantly — and the
+            # stop this test exists to check was then never exercised. Proved: dropping
+            # `stop_process_tree "$drive_pid"` from the picker-failure branch left the
+            # lane GREEN, because the drive it was supposed to stop had already gone.
+            flutter.write_text(
+                f"#!/usr/bin/env bash\necho flutter >> {events}\nexec /bin/sleep 60\n"
+            )
             timeout = binaries / "timeout"
             timeout.write_text("#!/usr/bin/env bash\nshift\nexec \"$@\"\n")
             python = binaries / "python3"
@@ -156,7 +179,7 @@ class AndroidPreviewRunnerTests(unittest.TestCase):
                         "recovery.apk",
                     ],
                     env=env,
-                    timeout=20,
+                    timeout=STUB_RUNNER_TIMEOUT_SECONDS,
                 )
             except subprocess.TimeoutExpired as error:
                 self.fail(
@@ -246,7 +269,7 @@ class AndroidPreviewRunnerTests(unittest.TestCase):
                     "recovery.apk",
                 ],
                 env=env,
-                timeout=20,
+                timeout=STUB_RUNNER_TIMEOUT_SECONDS,
             )
             event_output = events.read_text() if events.exists() else "none"
             guest_output = (

@@ -379,6 +379,75 @@ counting therefore cannot find dead Dart code; an import graph over whole files 
 and it found exactly one. The Dart analyzer's `unreachable_from_main` would answer
 more precisely and is not available for a Flutter app.
 
+## 10. A lane that tested a drive it had already let finish
+
+`scripts/test_android_preview_runner.py` drives the real SAF runner with stub
+`adb`/`flutter` binaries so the control flow can be checked in seconds. One of its
+three cases, `test_picker_failure_stops_a_stalled_flutter_drive`, exists to prove
+the runner KILLS a driver that has stalled once the native picker has failed.
+
+Two defects, both found by attacking the lane rather than reading it:
+
+**It could not see the kill it was testing for.** The stub driver was written as
+`exec sleep 60`, and the stub directory places a `sleep` that exits immediately on
+`PATH` (the settle waits the other cases would otherwise spend). So the "stalled"
+driver finished at once, the runner waited on a process that had already gone, and
+the case passed whether or not the runner ever called
+`stop_process_tree "$drive_pid"`. Proved: deleting that call from the
+`picker_status != 0` branch left the lane GREEN. The stub now spells
+`exec /bin/sleep 60`, and deleting the same call makes the lane fail with
+
+    subprocess.TimeoutExpired: Command '['bash', '.../scripts/run-android-preview-check.sh',
+    'saf', 'integration_test.dart', 'driver.dart', 'fixture.apk', 'recovery.apk']
+    timed out after 45 seconds
+
+**Its bound was a performance budget nobody had measured.** The deadline was
+`timeout=20`. The same case measures 15 s on Debian and 17–19 s on this Windows host
+(three consecutive runs: 19.16 s, 19.20 s, 19.26 s), so a slow host crossed it and
+the Windows `hygiene` lane went red with a message naming the stub script rather
+than anything about the product — twice, on a commit that passed on Debian. The
+bound is an assertion about stopping a stuck driver, not about speed: the stubs
+hold the driver open for 60 s, so anything comfortably under a minute still fails a
+runner that waits. It is now `STUB_RUNNER_TIMEOUT_SECONDS = 45`, defined once with
+the measurements in its comment.
+
+## 11. One catalog, described two ways
+
+`or commands` answers in two forms. The JSON form serializes `CommandDescriptor`
+and was always right. The text form spelled
+
+```rust
+let behavior = if command.id == "project.rename" {
+    "mutates, transaction allowed"
+} else {
+    "mutates"
+};
+```
+
+— a second copy, inside the printer, of a field the descriptor already carries
+(`crates/or_core/src/application/types.rs:20 pub allowed_in_transaction: bool`). The
+copy is invisible because `project.rename` is the only one of the 41 catalog entries
+with `allowed_in_transaction: true`, so the two forms agree by coincidence. The
+moment one command's allowance changed, the text form would have gone on describing
+the old catalog while the JSON form said the new one.
+
+The arm now matches on `(mutates_project, allowed_in_transaction)`. The two `reads`
+arms are unreachable while every command mutates and are kept deliberately: the
+match is over the descriptor's own flags, so a command that stopped mutating would
+compile and print correctly instead of printing "mutates" until somebody noticed.
+
+The lane had to be built twice. The first version compared the text lines against
+the sentence each JSON descriptor implies — which cannot fail today for the reason
+above, so it was not a guard. The shipped version,
+`the_text_catalog_says_what_the_json_catalog_says`
+(`crates/or_cli/tests/commands.rs`), reads `crates/or_cli/src/commands.rs` and
+refuses the SHAPE: the printer's source may not contain a bare quoted command id.
+Comments are stripped first, so the arm may explain why it no longer names one.
+Reinstating the old line fails with
+
+    the `or commands` text arm names "project.rename" instead of reading its
+    descriptor; a field the catalog carries must not be re-derived from a name
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
@@ -413,6 +482,18 @@ The same host reported 1 282 s on `63e0ad39` with the same tree: that run built 
 workspace from cold in a worktree that had never been compiled, and the second reused
 the target directory. The cold number is the honest cost of a first run on Windows,
 and it is the reason the report carries `seconds` at all.
+
+Section 11 was verified on Debian at `3d072c9c`: `cargo test -p or_cli --test
+commands` 66 passed, `cargo fmt --all -- --check` clean, `cargo clippy --workspace
+--all-targets --locked -- -D warnings` clean, `bash scripts/check-repo.sh` passed,
+`editor-journey` `OR_UI=PASS` (53 steps). The macOS host at the same commit:
+`{"label": "macos", "status": "passed", "seconds": 226, "skipped": []}` — and the two
+failures before it were mine, not the product's: a `PATH` I had overridden dropped
+`/opt/homebrew/bin`, where `rustup` lives, so the native-assets hook could not
+resolve a toolchain, and an earlier run on a fresh worktree had no
+`apps/or_app/.dart_tool`, so the Flutter lanes were honestly `skipped`. The lesson
+is the one section 7 records in the other direction: a host precondition belongs in
+the gate, not in a shell one-liner somebody retypes.
 
 ## One dead field removed
 
