@@ -1206,7 +1206,9 @@ resolves it.
 
 Held by `crates/or_app_bridge/tests/refusal_sentences.rs::every_tracking_refusal_has_a_sentence_in_the_app_table`,
 which reads the codes out of the bridge (nine lanes in that file now, up from seven) and
-by three widget lanes in `apps/or_app/test/clip_tracking_panel_test.dart`:
+by three widget lanes in `apps/or_app/test/clip_tracking_panel_test.dart`. The capability
+matrix's motion-tracking row (`docs/reference/capability-matrix.md:67`) records the
+sentence contract beside the measurement it already carried:
 
 | lane | asserts |
 |---|---|
