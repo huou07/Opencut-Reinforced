@@ -1328,11 +1328,21 @@ hosts, each with `"skipped": []`:
 ## The sweep this page came from, in one line
 
 141 shipped scenarios driven on Debian/Xvfb at `7b7767a2`: **123 PASS, 6 FAIL,
-10 BLOCKED** — and after sections 21-24 the six FAILs are one product defect (section
-23), two now-declared host states, two live-provider journeys that are not regression
-checks, and one transient (`template-motion`, which re-ran `OR_UI=PASS` alone). The
-10 BLOCKED are the `hosts` and `requires` declarations doing their job instead of
-failing.
+10 BLOCKED**. Each of the six was then re-run individually at `3d5dd94b`:
+
+| scenario | at 7b7767a2 | at 3d5dd94b |
+|---|---|---|
+| `template-motion` | FAIL (runner crash) | `OR_UI=PASS` — transient |
+| `speech-model-manager` | FAIL (`remove-whisper-small-…`) | `OR_UI=PASS` |
+| `voiceover-local` | FAIL (`Connected`) | `OR_UI=PASS` — the product defect in section 23 |
+| `speech-runtime-install` | FAIL (`tools-speech-install`) | `OR_UI=BLOCKED` — declared state |
+| `assistant-edit` | FAIL (`Hello from AI`) | `OR_UI=BLOCKED` — live provider |
+| `assistant-motion` | FAIL (`demo-motion…mkv`) | `OR_UI=BLOCKED` — live provider |
+
+So **126 PASS, 0 FAIL, 15 BLOCKED** of 141, and every BLOCKED names a state the
+machine does not have plus the command that would settle it. Only one of the six was a
+product defect; the other five were the harness asserting things about a machine
+without saying so.
 
 ## One dead field removed
 
