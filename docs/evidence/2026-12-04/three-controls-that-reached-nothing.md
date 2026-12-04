@@ -1,8 +1,9 @@
 # Three controls that reached nothing
 
 **Date:** 2026-12-04
-**Host:** Debian 13, 20 cores, 15 GB RAM
-**Commit at the start:** `99d9bdf7` · **commit measured:** `949dd54c` + the working tree below
+**Hosts:** Debian 13 (20 cores, 15 GB RAM), macOS 27.2 arm64, Windows 11 (MINGW64)
+**Commit at the start:** `99d9bdf7` · **commits measured:** `63e0ad39` and the working
+tree below (the three-host gate table is in [Gate](#gate))
 **Baseline:** `bash scripts/local_gate.sh debian` on `99d9bdf7` → all seven lanes `ok`, 150 s
 
 ## Why this is the first increment
@@ -218,6 +219,114 @@ drawn → bin → confirm → the engine's own `TIMELINE_SEQUENCE_IN_USE` senten
 trees `tree-placed-shot-14.json`, `tree-after-refused-removal-26.json` are written
 under `apps/or_app/build/ui-harness/artifacts/` by each run.
 
+## 7. Two more hosts: a lane that hung, two toolchains that agreed on their version, and three preconditions
+
+Section 4 found that `scripts/local_gate.sh` printed a line for three skipped lanes
+and still wrote `"status": "passed"`. The fix added a `partial` verdict with a
+`skipped` array. The very next cross-host run found two more ways the same gate
+reported on work it had not done.
+
+**A lane with no bound does not fail, it waits.** The first macOS run of the gate
+reached `flutter-static` and sat there: `dart format --output=none
+--set-exit-if-changed .` at 0.0 % CPU and a 32 KiB resident set, for more than
+twenty-six minutes, until it was killed by hand. Nothing in the report would ever
+have said so, because the script had no per-lane timeout, so the honest description
+of its state was "still running". Every lane is now wrapped in
+`timeout "$lane_timeout"` (`OR_GATE_LANE_TIMEOUT`, default 3600 s), a lane killed
+that way is reported as `TIMED OUT after Ns` and recorded as
+`"first_failure": "<lane> (timed out)"`, and a host without `timeout(1)` prints one
+`WARN` and runs unbounded rather than silently losing the bound. Verified with
+`OR_GATE_LANE_TIMEOUT=4`: the report came back
+`"status": "failed", "first_failure": "hygiene (timed out)"`.
+
+Two defects in that fix were found by running it, not by reading it:
+- `if ! cmd; then local code=$?` reads the status of the NEGATION, so every failure
+  was recorded as exit 0 and a timeout could never be distinguished from a red lane.
+  The command now runs first with `|| code=$?`.
+- `first_failure` was assigned before the timeout branch, so a timed-out lane was
+  tagged as a plain failure — the one word the report exists to get right.
+
+**Two toolchains, one version string.** The same run failed `clippy` with
+
+```
+error[E0514]: found crate `serde` compiled by an incompatible version of rustc
+ --> crates/or_core/src/lib.rs:1:5
+   = note: the following crate versions were found:
+           crate `serde` compiled by rustc 1.98.0 (88d9e12ae 2026-08-18)
+   = help: please recompile that crate using this compiler (rustc 1.98.0 (88d9e12ae 2026-08-18) (Homebrew))
+```
+
+seven of them (`serde`, `serde_json`, `rusqlite`, `sha2`, `uuid`, `url`,
+`subtitler`). Both compilers print `1.98.0`, which is why the message reads like a
+corrupt target directory and not like a PATH problem. `cargo test` had run the
+rustup toolchain; `cargo clippy` had found `/opt/homebrew/bin/cargo-clippy` (a
+symlink into Homebrew's Cellar) because **the rustup `stable-<host>` toolchain on
+that host has `cargo` and no `cargo-clippy`**. The gate now resolves the toolchain
+`rust-toolchain.toml` pins, requires `cargo-clippy` beside `cargo` before accepting
+a directory, and puts it first; when the `cargo` on PATH is already the rustup shim
+in `CARGO_HOME/bin` it says nothing and changes nothing, because rustup honours the
+pin itself. Verified both ways on Debian: silent on the normal PATH, and with a
+1.90 `cargo` first on PATH it printed the banner and all lanes still passed.
+
+**A Dart binary that hangs instead of failing.** With the toolchain fixed, the
+Flutter lanes began and `flutter-static` hung again. The binary itself was the
+problem: `/opt/homebrew/share/flutter/bin/cache/dart-sdk/bin/dart` carried
+`com.apple.quarantine`, so every launch waited on a Gatekeeper assessment that never
+answered — same bytes copied to another directory ran in milliseconds, and a copy in
+the SAME directory under a different name ran too. `xattr -c` on the original did not
+help; what worked was keeping the bytes beside it and making the name a symlink
+(`cp dart real-dart && ln -s real-dart dart`). `spctl -a -vv` on the original said
+`rejected (the code is valid but does not seem to be an app)` while
+`codesign -v` was silent, which is exactly why this looked like a broken toolchain.
+Recorded in `docs/operations/local-macos.md` under "A Dart binary that hangs with no
+error".
+
+With both fixed, the same commit `63e0ad39` gives:
+`{"label": "macos", "status": "passed", "seconds": 221, "skipped": [], "host": "Darwin 27.2.0 arm64"}`
+— seven lanes, from a host that had reported `partial` an hour earlier.
+
+**A host precondition the report called a product failure.** Windows then failed
+`flutter-tests` with
+
+```
+error: failed to run custom build command for `ffmpeg-sys-the-third v6.0.0+ffmpeg-9.0`
+  called `Result::unwrap()` on an `Err` value: Could not run `PKG_CONFIG_ALLOW_SYSTEM_LIBS=1
+  PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --libs --cflags libavutil`
+  The pkg-config command could not be found.
+```
+
+and the rust, clippy, format, `flutter-static` and `flutter-analyze` lanes all green
+beside it. The prefix the hook wants is
+`apps/or_app/.dart_tool/windows-ffmpeg-install` (`apps/or_app/pubspec.yaml:28`,
+`windows_ffmpeg_install_root`), staged by `scripts/stage_windows_ffmpeg.ps1` from
+`C:\orb\tmp\ffmpeg-8.1.3-install`; that directory did not exist in a fresh
+`git worktree`, so the hook fell through to pkg-config, which is not installed on
+that host. Neither error names the directory or the script. The gate now stages it
+before the Flutter lanes when it is absent, because a fresh worktree is the normal
+way this gate runs and a lane that needs a staged prefix should stage it rather
+than ask a person to read a pkg-config message.
+
+**bindgen needs `LIBCLANG_PATH` and its directory on `PATH`.** With the prefix
+staged, Windows failed one lane further along:
+
+```
+C:\...\.dart_tool\windows-ffmpeg-install\include\libavutil/adler32.h:30:10:
+  fatal error: 'stddef.h' file not found
+Unable to generate bindings: ClangDiagnostic("... 'stddef.h' file not found\n")
+error: failed to run custom build command for `ffmpeg-sys-the-third v6.0.0+ffmpeg-9.0`
+```
+
+`docs/reference/testing.md:54` lists `set LIBCLANG_PATH=C:\msys64\clang64\bin\libclang.dll`
+as a prerequisite of the manual Windows run, and `scripts/run_windows_lane.ps1:44-50`
+shows why the DIRECTORY has to be on `PATH` too: clang loads its sibling DLLs from
+there, so naming the DLL alone leaves it unable to find its own compiler headers.
+The gate now does both when `libclang.dll` is present and `LIBCLANG_PATH` is not
+already set. Only the last of those three lines reaches the gate's `tail -20`, where
+it reads as a broken tree.
+
+With that, all seven lanes pass on Windows at the same commit:
+`{"label": "win11", "status": "passed", "seconds": 1282, "skipped": [], "host": "MINGW64_NT-10.0-26300 3.6.10-5a1665c8.x86_64 x86_64"}`.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
@@ -234,6 +343,18 @@ clippy, format, flutter-static, flutter-analyze, flutter-tests → all `ok`, 155
 `"skipped": []`. The new lanes run inside the existing `flutter-tests` lane; the two
 Rust lanes are untouched by the ceiling fix (`crates/or_app_bridge` compiles, its
 4 lanes pass).
+
+After the gate fixes in section 7, the same commit `63e0ad39` gives all seven lanes
+`ok` on all three hosts, each with `"skipped": []`:
+
+| host | verdict | wall clock | report |
+|---|---|---|---|
+| Debian 13 | `passed` | 156 s | `docs/evidence/.local-gate/debian.json` |
+| macOS 27.2 arm64 | `passed` | 143 s | `docs/evidence/.local-gate/macos.json` |
+| Windows 11 (MINGW64) | `passed` | 1 282 s | `docs/evidence/.local-gate/win11.json` |
+
+The Windows wall clock is eight times the Debian one because its rust lane builds the
+whole workspace from cold in that worktree; Debian and macOS reuse warm targets.
 
 ## One dead field removed
 

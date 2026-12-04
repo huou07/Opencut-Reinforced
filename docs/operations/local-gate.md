@@ -47,6 +47,20 @@ than from `PATH`, because this host has three and the wrong one fails only `flut
 with `Can't load Kernel binary: Invalid SDK hash.` and exit 253. The gate prints which SDK
 it chose; see [`local-lab.md`](local-lab.md#debian).
 
+Every lane is bounded (`OR_GATE_LANE_TIMEOUT`, default 3600 s) and a lane killed that way
+is reported as `TIMED OUT after Ns` with `"first_failure": "<lane> (timed out)"`. Before
+this existed, a hung `dart format` on the Mac sat at 0.0 % CPU for half an hour and the
+only honest description of the gate was "still running" — which is worse than a failure,
+because nothing ever says so.
+
+Before the Flutter lanes the gate also repairs two host preconditions that a fresh
+`git worktree` does not inherit and that fail in ways naming something else: on Windows it
+stages `apps/or_app/.dart_tool/windows-ffmpeg-install` (`scripts/stage_windows_ffmpeg.ps1`)
+when it is absent, and it exports `LIBCLANG_PATH` with `C:\msys64\clang64\bin` on `PATH`.
+Without the first, `ffmpeg-sys-the-third` falls through to pkg-config, which is not
+installed; without the second, bindgen cannot find `stddef.h`. Both surface as
+`Building native assets failed. See the logs for more details.`
+
 The **capacity** journey is opt-in because it downloads a pinned 22 MB clip and encodes
 720 frames:
 
@@ -91,7 +105,15 @@ ssh mac 'cd ~/Projects/or && git fetch ~/or.bundle main:refs/remotes/bundle/main
 rm /tmp/or.bundle
 ```
 
-Two traps, both found by failing: **macOS resolves `cargo` twice**, so `~/.cargo/bin` must
+Three traps, all found by failing: **macOS resolves `cargo` twice**, so `~/.cargo/bin` must
 come first or `cargo test` fails `could not execute process 'rustc -vV' (never executed)`;
+**macOS also resolves `cargo-clippy` twice**, and the first run on that host did exactly
+that — `cargo test` on this host carried the tree through, then `cargo clippy` found
+`/opt/homebrew/bin/cargo-clippy` and stopped with `error[E0514]: found crate 'url' compiled
+by an incompatible version of rustc ... (rustc 1.98.0 (Homebrew))`, a message that names a
+mismatch between two compilers reporting the same version. The gate now resolves the
+toolchain `rust-toolchain.toml` pins (`1.98.0`) by host triple and puts it first, on the same
+rule the Flutter lanes already used, and it requires `cargo-clippy` beside `cargo` because a
+toolchain with one and not the other is precisely what mixed them;
 **Windows needs the FFmpeg prefix on `LIB`**, not only `PATH`, or the linker answers
 `LNK1181: cannot open input file 'avutil.lib'`.

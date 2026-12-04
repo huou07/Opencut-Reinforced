@@ -66,6 +66,20 @@ case "$(uname -s)" in
       # has to be right.
       export FFMPEG_DIR="$win_prefix"
     fi
+    # bindgen opens libclang from `LIBCLANG_PATH`, and clang then loads its own sibling DLLs
+    # from that directory -- so the directory has to be on PATH as well as named. Without it
+    # every Rust build that runs bindgen dies with, in order,
+    #   C:\...\windows-ffmpeg-install\include\libavutil/adler32.h:30:10:
+    #     fatal error: 'stddef.h' file not found
+    #   Unable to generate bindings: ClangDiagnostic("... 'stddef.h' file not found\n")
+    #   error: failed to run custom build command for `ffmpeg-sys-the-third`
+    # and only the LAST line reaches the gate's tail, where it reads as a product failure.
+    # `docs/reference/testing.md` lists this as a prerequisite of the manual run; a gate that
+    # can state it itself should, because a fresh worktree on this host does not have it.
+    if [[ -z "${LIBCLANG_PATH:-}" && -f /c/msys64/clang64/bin/libclang.dll ]]; then
+      export LIBCLANG_PATH='C:\msys64\clang64\bin\libclang.dll'
+      export PATH="/c/msys64/clang64/bin:$PATH"
+    fi
     # The documented Windows toolchain order: CPython and the MSVC tools before msys64, or a
     # lane picks the msys python that cannot open a `C:\...` script path.
     if [[ -d /c/orb/flutter/bin ]]; then
@@ -83,14 +97,98 @@ case "$(uname -s)" in
     ;;
 esac
 
+# WHICH Rust, for the same reason as WHICH Flutter below, and found the same way: by a lane
+# that failed on macOS. Homebrew's `rust` formula ships its own `cargo`, `rustc`,
+# `cargo-clippy` and `clippy-driver` as symlinks into its Cellar, and they shadow the rustup
+# shims on PATH while reporting the SAME version as the pinned toolchain. `cargo test` then
+# runs one rustc and `cargo clippy` finds the other, and the build stops with
+#   error[E0514]: found crate `serde` compiled by an incompatible version of rustc
+#   ... please recompile that crate using this compiler (rustc 1.98.0 ... (Homebrew))
+# which names a mismatch between two compilers that both print 1.98.0. The other half of the
+# same trap: `~/.rustup/toolchains/stable-<host>/bin` here carries `cargo` and NO
+# `cargo-clippy`, while `~/.rustup/toolchains/1.98.0-<host>/bin` carries both -- so a
+# resolution that looks for `cargo` alone quietly hands the clippy lane to Homebrew.
+#
+# The rule is therefore about the pair, not about `cargo` in isolation: find the pinned
+# toolchain, require `cargo-clippy` beside `cargo`, and put that one directory first.
+rust_bin=""
+cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+if [[ "$(cd -- "$(dirname -- "$(command -v cargo)")" && pwd -P)" == "$(cd -- "$cargo_home/bin" 2>/dev/null && pwd -P)" ]]; then
+  # A `cargo` in CARGO_HOME/bin IS the rustup shim, which already resolves the pinned
+  # toolchain per directory -- and `cargo-clippy` from the same directory is the same shim,
+  # so there is nothing to fix and nothing to say.
+  :
+else
+  if command -v rustup >/dev/null 2>&1; then
+    rust_bin="$(dirname -- "$(rustup which cargo 2>/dev/null)")" || rust_bin=""
+  fi
+  if [[ ! -x "$rust_bin/cargo-clippy" && ! -x "$rust_bin/cargo-clippy.exe" ]]; then
+    pinned="$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' rust-toolchain.toml)"
+    # `|| true`: on a host with no rustc at all the substitution fails, and `set -e` would end
+    # the gate with no lane run and no report written.
+    host_triple="$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')" || true
+    rust_bin=""
+    if [[ -n "$pinned" && -n "$host_triple" ]]; then
+      for candidate in "$HOME/.rustup/toolchains/$pinned-$host_triple" \
+                       "$HOME/.rustup/toolchains/stable-$host_triple"; do
+        if [[ -x "$candidate/bin/cargo" && ( -x "$candidate/bin/cargo-clippy" || -x "$candidate/bin/cargo-clippy.exe" ) ]]; then
+          rust_bin="$candidate/bin"
+          break
+        fi
+      done
+    fi
+  fi
+  if [[ -n "$rust_bin" && -d "$rust_bin" ]]; then
+    resolved_rust="$(cd -- "$rust_bin" && pwd -P)"
+    cargo_bin="$(cd -- "$(dirname -- "$(command -v cargo)")" && pwd -P)"
+    echo "== using the Rust toolchain rust-toolchain.toml pins: $resolved_rust"
+    echo "   (cargo on PATH is $cargo_bin; mixing two rustc builds fails as E0514)"
+    export PATH="$resolved_rust:$PATH"
+  else
+    echo "WARN: could not resolve the pinned Rust toolchain; the clippy lane may mix two rustc builds"
+  fi
+fi
+
+# Every lane is bounded. A lane without a bound does not fail, it WAITS -- and a gate that
+# waits is indistinguishable from a gate that is working, which is how the first macOS run
+# of this script sat in `dart format` for half an hour at 0 % CPU and would have sat there
+# for the rest of the day. The cause that day was a quarantined Dart binary (Gatekeeper
+# assessment never returned); the cause does not matter, because the report has to say
+# something either way. `OR_GATE_LANE_TIMEOUT` raises or lowers it for one run.
+lane_timeout="${OR_GATE_LANE_TIMEOUT:-3600}"
+if ! command -v timeout >/dev/null 2>&1; then
+  # Said once, loudly, rather than per lane: a host without `timeout` gets the old
+  # unbounded behaviour and a person reading the report should know why.
+  echo "WARN: no timeout(1) on this host; lanes are unbounded and a hung tool will hang the gate"
+  lane_timeout=0
+fi
+
 run_lane() {
   local name="$1"
   shift
   echo "== $name"
-  if ! "$@" > "/tmp/or-local-gate-$label-$name.log" 2>&1; then
+  local -a bounded=("$@")
+  if (( lane_timeout > 0 )); then
+    bounded=(timeout "$lane_timeout" "$@")
+  fi
+  # `code=$?` as its own statement: inside `if ! cmd; then` the status is the negated one,
+  # so the first version of this reported every failure as exit 0 and could never tell a
+  # timeout from a red lane.
+  local code=0
+  "${bounded[@]}" > "/tmp/or-local-gate-$label-$name.log" 2>&1 || code=$?
+  if (( code != 0 )); then
     status="failed"
-    first_failure="${first_failure:-$name}"
-    echo "   FAILED (log: /tmp/or-local-gate-$label-$name.log)"
+    # 124 and 137 are `timeout`'s own codes (SIGTERM and SIGKILL), so a lane that sat still
+    # long enough to be killed is reported as such instead of as a mysterious failure. The
+    # `first_failure` is recorded INSIDE each branch: recording it before them tagged a
+    # timeout as a plain failure, which is the one word the report exists to get right.
+    if (( code == 124 || code == 137 )) && (( lane_timeout > 0 )); then
+      echo "   TIMED OUT after ${lane_timeout}s (log: /tmp/or-local-gate-$label-$name.log)"
+      first_failure="${first_failure:-$name (timed out)}"
+    else
+      echo "   FAILED (log: /tmp/or-local-gate-$label-$name.log)"
+      first_failure="${first_failure:-$name}"
+    fi
     tail -20 "/tmp/or-local-gate-$label-$name.log" | sed 's/^/   /'
   else
     echo "   ok"
@@ -138,6 +236,22 @@ RESOLVED
     fi
   fi
   run_lane flutter-static bash -c "cd apps/or_app && dart format --output=none --set-exit-if-changed ."
+  # The WINDOWS hook needs a staged FFmpeg prefix, and a host that has not staged one fails
+  # `flutter test` with `failed to run custom build command for ffmpeg-sys-the-third` followed
+  # by `The pkg-config command could not be found` -- neither of which names the missing
+  # directory or the script that stages it. Measured on the Windows host 2026-12-04: the whole
+  # gate went green on six lanes and stopped there, so the report read "one lane failed" for a
+  # host that had simply never run `scripts/stage_windows_ffmpeg.ps1` in this worktree.
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+      if [[ ! -d apps/or_app/.dart_tool/windows-ffmpeg-install/lib ]]; then
+        echo "== staging the Windows FFmpeg prefix the bridge hook looks for"
+        powershell -NoProfile -ExecutionPolicy Bypass \
+          -File scripts/stage_windows_ffmpeg.ps1 || \
+          echo "WARN: staging failed; the flutter-tests lane will fail on ffmpeg-sys-the-third"
+      fi
+      ;;
+  esac
   # `flutter analyze` and `flutter test` both run `pub get` first, which needs the network the
   # first time and whenever the lock file changes. A host without one -- the Mac in this lab
   # cannot resolve github.com -- then reports a pub failure, which is a fact about the host
@@ -186,8 +300,11 @@ seconds=$((finished - started))
 # The skipped list is a JSON array, built here rather than inline so an empty list is
 # still an array and a reader never has to tell "no lanes skipped" from "unknown".
 skipped_json=""
-for name in ${skipped[*]+"${skipped[@]}"}; do
-  skipped_json="${skipped_json:+$skipped_json, }\"$name\""
+# An index loop, not `for name in ${skipped[*]+...}`: that spelling is SC2048 and this
+# file is linted on the hosts that have shellcheck, so the one host without it (Debian
+# here) would have been the only place a shell defect could hide.
+for ((index = 0; index < ${#skipped[@]}; index++)); do
+  skipped_json="${skipped_json:+$skipped_json, }\"${skipped[index]}\""
 done
 cat > "$report" <<JSON
 {
