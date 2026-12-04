@@ -51,6 +51,14 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
   String? _error;
   int _generation = 0;
 
+  /// Whether a walk is running, and what the last one measured.
+  ///
+  /// Tracking is slower than a keyframe edit — it decodes the clip — so the two
+  /// buttons are disabled while it runs rather than left to queue a second walk
+  /// behind the first.
+  bool _tracking = false;
+  ProjectClipTracking? _tracked;
+
   @override
   void initState() {
     super.initState();
@@ -190,6 +198,44 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
     unawaited(_save(next));
   }
 
+  /// Measures the clip's picture and writes where it went.
+  ///
+  /// The result is not applied from here: the bridge dispatches the same
+  /// `timeline.clip.update` an inspector edit uses, so the host announces a new
+  /// revision, `didUpdateWidget` fires on the new project, and the keyframe list
+  /// below reloads from the project rather than from this widget's own idea of
+  /// what it just wrote.
+  Future<void> _track({required bool stabilise}) async {
+    if (_tracking || _saving) return;
+    setState(() {
+      _tracking = true;
+      _error = null;
+      _tracked = null;
+    });
+    try {
+      final result = await widget.gateway.trackTimelineClip(
+        widget.session,
+        widget.project,
+        trackId: widget.trackId,
+        clipId: widget.clipId,
+        stabilise: stabilise,
+      );
+      if (!mounted) return;
+      // A refused walk is not an error in the panel: the view carries the code
+      // and the sentence, and showing both here would say it twice.
+      setState(() {
+        _tracking = false;
+        _tracked = result;
+      });
+    } on ProjectGatewayException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _tracking = false;
+        _error = error.message;
+      });
+    }
+  }
+
   Future<void> _applyPreset(MotionPreset preset) async {
     final span = motionSpanFor(widget.clipDuration.secondsForDisplay);
     await _save(preset.build(_animation, span, 0));
@@ -197,7 +243,11 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final channels = _channelDefinitions;
+    final masked = widget.staticSettings?.mask != null;
+    final channels = [
+      for (final channel in _channelDefinitions)
+        if (!channel.needsMask || masked) channel,
+    ];
     final hasKeyframes = !_animation.isEmpty;
     return Column(
       key: const ValueKey('animation-section'),
@@ -301,6 +351,66 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
             fontSize: OrType.tinySize,
           ),
         ),
+        const SizedBox(height: OrSpacing.x2),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'FOLLOW THE PICTURE',
+                style: TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+        Text(
+          _tracking
+              ? 'Reading the clip frame by frame…'
+              : 'Measures how the picture moves and writes it as keyframes on '
+                    'position, replacing any this clip already has.',
+          key: const ValueKey('animation-track-description'),
+          style: TextStyle(
+            color: OrColors.textMuted,
+            fontSize: OrType.tinySize,
+          ),
+        ),
+        const SizedBox(height: OrSpacing.x1),
+        Wrap(
+          spacing: OrSpacing.x1,
+          runSpacing: OrSpacing.x1,
+          children: [
+            ActionChip(
+              key: const ValueKey('animation-track'),
+              label: const Text('Follow motion'),
+              onPressed: widget.enabled && !_tracking && !_saving
+                  ? () => unawaited(_track(stabilise: false))
+                  : null,
+            ),
+            ActionChip(
+              key: const ValueKey('animation-stabilise'),
+              label: const Text('Steady the shot'),
+              onPressed: widget.enabled && !_tracking && !_saving
+                  ? () => unawaited(_track(stabilise: true))
+                  : null,
+            ),
+          ],
+        ),
+        if (_tracked != null) ...[
+          const SizedBox(height: OrSpacing.x1),
+          Text(
+            _tracked!.summary,
+            key: const ValueKey('animation-track-result'),
+            style: TextStyle(
+              color: _tracked!.succeeded
+                  ? OrColors.textSecondary
+                  : OrColors.danger,
+              fontSize: OrType.tinySize,
+            ),
+          ),
+        ],
         if (_error != null) ...[
           const SizedBox(height: OrSpacing.x1),
           Text(
@@ -572,6 +682,7 @@ class _AnimationChannel {
     required this.toHuman,
     required this.fromHuman,
     required this.staticValue,
+    this.needsMask = false,
   });
 
   final String wire;
@@ -589,6 +700,11 @@ class _AnimationChannel {
   final double Function(int) toHuman;
   final int? Function(double) fromHuman;
   final int Function(ProjectTimelineVisualSettings?) staticValue;
+
+  /// A mask channel is only offered on a clip that has a mask: the channels
+  /// move a shape, they cannot create one, so an "Add" button beside a mask a
+  /// clip does not have would write keyframes that no frame reads.
+  final bool needsMask;
 
   int valueFromStatic(ProjectTimelineVisualSettings? settings) =>
       staticValue(settings);
@@ -700,6 +816,76 @@ const List<_AnimationChannel> _channelDefinitions = [
     fromHuman: _rotationCanonical,
     staticValue: _staticRotation,
   ),
+  _AnimationChannel(
+    wire: 'mask_centre_x',
+    label: 'Mask X',
+    unit: '%',
+    decimals: 1,
+    minimum: 0,
+    maximum: 10000,
+    read: _maskCentreXKeyframes,
+    write: _withMaskCentreXKeyframes,
+    toHuman: _percentHuman,
+    fromHuman: _percentCanonical,
+    staticValue: _staticMaskCentreX,
+    needsMask: true,
+  ),
+  _AnimationChannel(
+    wire: 'mask_centre_y',
+    label: 'Mask Y',
+    unit: '%',
+    decimals: 1,
+    minimum: 0,
+    maximum: 10000,
+    read: _maskCentreYKeyframes,
+    write: _withMaskCentreYKeyframes,
+    toHuman: _percentHuman,
+    fromHuman: _percentCanonical,
+    staticValue: _staticMaskCentreY,
+    needsMask: true,
+  ),
+  _AnimationChannel(
+    wire: 'mask_width',
+    label: 'Mask W',
+    unit: '%',
+    decimals: 1,
+    minimum: 1,
+    maximum: 20000,
+    read: _maskWidthKeyframes,
+    write: _withMaskWidthKeyframes,
+    toHuman: _percentHuman,
+    fromHuman: _percentCanonical,
+    staticValue: _staticMaskWidth,
+    needsMask: true,
+  ),
+  _AnimationChannel(
+    wire: 'mask_height',
+    label: 'Mask H',
+    unit: '%',
+    decimals: 1,
+    minimum: 1,
+    maximum: 20000,
+    read: _maskHeightKeyframes,
+    write: _withMaskHeightKeyframes,
+    toHuman: _percentHuman,
+    fromHuman: _percentCanonical,
+    staticValue: _staticMaskHeight,
+    needsMask: true,
+  ),
+  _AnimationChannel(
+    wire: 'mask_rotation',
+    label: 'Mask rotation',
+    unit: '°',
+    decimals: 1,
+    minimum: -360000,
+    maximum: 360000,
+    read: _maskRotationKeyframes,
+    write: _withMaskRotationKeyframes,
+    toHuman: _rotationHuman,
+    fromHuman: _rotationCanonical,
+    staticValue: _staticMaskRotation,
+    needsMask: true,
+  ),
 ];
 
 List<ProjectKeyframe> _opacityKeyframes(ProjectClipAnimation a) =>
@@ -744,3 +930,46 @@ int _staticScaleX(ProjectTimelineVisualSettings? s) => s?.scaleXMilli ?? 1000;
 int _staticScaleY(ProjectTimelineVisualSettings? s) => s?.scaleYMilli ?? 1000;
 int _staticRotation(ProjectTimelineVisualSettings? s) =>
     s?.rotationMilliDegrees ?? 0;
+
+List<ProjectKeyframe> _maskCentreXKeyframes(ProjectClipAnimation a) =>
+    a.maskCentreXBasisPoints;
+List<ProjectKeyframe> _maskCentreYKeyframes(ProjectClipAnimation a) =>
+    a.maskCentreYBasisPoints;
+List<ProjectKeyframe> _maskWidthKeyframes(ProjectClipAnimation a) =>
+    a.maskWidthBasisPoints;
+List<ProjectKeyframe> _maskHeightKeyframes(ProjectClipAnimation a) =>
+    a.maskHeightBasisPoints;
+List<ProjectKeyframe> _maskRotationKeyframes(ProjectClipAnimation a) =>
+    a.maskRotationMilliDegrees;
+
+ProjectClipAnimation _withMaskCentreXKeyframes(
+  ProjectClipAnimation a,
+  List<ProjectKeyframe> k,
+) => a.copyWith(maskCentreXBasisPoints: k);
+ProjectClipAnimation _withMaskCentreYKeyframes(
+  ProjectClipAnimation a,
+  List<ProjectKeyframe> k,
+) => a.copyWith(maskCentreYBasisPoints: k);
+ProjectClipAnimation _withMaskWidthKeyframes(
+  ProjectClipAnimation a,
+  List<ProjectKeyframe> k,
+) => a.copyWith(maskWidthBasisPoints: k);
+ProjectClipAnimation _withMaskHeightKeyframes(
+  ProjectClipAnimation a,
+  List<ProjectKeyframe> k,
+) => a.copyWith(maskHeightBasisPoints: k);
+ProjectClipAnimation _withMaskRotationKeyframes(
+  ProjectClipAnimation a,
+  List<ProjectKeyframe> k,
+) => a.copyWith(maskRotationMilliDegrees: k);
+
+int _staticMaskCentreX(ProjectTimelineVisualSettings? s) =>
+    s?.mask?.centreXBasisPoints ?? 5000;
+int _staticMaskCentreY(ProjectTimelineVisualSettings? s) =>
+    s?.mask?.centreYBasisPoints ?? 5000;
+int _staticMaskWidth(ProjectTimelineVisualSettings? s) =>
+    s?.mask?.widthBasisPoints ?? 10000;
+int _staticMaskHeight(ProjectTimelineVisualSettings? s) =>
+    s?.mask?.heightBasisPoints ?? 10000;
+int _staticMaskRotation(ProjectTimelineVisualSettings? s) =>
+    s?.mask?.rotationMilliDegrees ?? 0;

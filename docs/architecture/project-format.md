@@ -21,6 +21,27 @@ What is guaranteed today:
   "save as older version".
 - An unknown future `schema_version` is rejected rather than guessed at, because
   silently misreading a project risks data loss.
+- **The version must move whenever an added field would make an older build refuse
+  the file.** Clip settings are serialised with `deny_unknown_fields`, so a new
+  field is a new version even though the payload shape is otherwise unchanged.
+  Leaving the number behind means the older build answers "schema version N data
+  is invalid", which reads as a damaged file rather than an older build; moving it
+  makes the same build answer "schema version N+1 is not supported", which is true
+  and actionable. Version 12 exists for exactly this reason: the compositing
+  rounds added `blend`, `mask`, `chroma_key`, `curves`, `wheels`, `lut` and
+  `adjustment` while the envelope still said 11.
+- **An optional field can still need a version number, when keeping the number
+  would lose it.** Version 13's `asset_id` is `serde(default)` and an older build
+  would read the file without complaint — and then write it back without the field.
+  Silence is the failure mode here, not a refusal, which is why 13 exists despite
+  the field being optional. The two reasons are worth keeping apart: 12 moved
+  because an older build would have called the file damaged, 13 because it would
+  have quietly deleted a fact.
+- The version identifies **which build wrote the file**, not a different structure
+  to migrate between. Versions 12 and 13 have version 11's payload, because every
+  field those rounds added is `serde(default)` and therefore absent from files that
+  predate it. A future version that needs a real shape change adds a new payload
+  type beside `ProjectFileV13`, as the earlier versions already do.
 
 ## Envelope
 
@@ -29,7 +50,7 @@ UTF-8 JSON:
 ```json
 {
   "format": "opencut-reinforced-project",
-  "schema_version": 11,
+  "schema_version": 13,
   "project": {
     "id": "01234567-89ab-4def-8123-456789abcdef",
     "revision": 0,
@@ -41,7 +62,7 @@ UTF-8 JSON:
 | Field | Type | Meaning |
 |---|---|---|
 | `format` | string | Always `opencut-reinforced-project` |
-| `schema_version` | integer | Document layout version; current **11** |
+| `schema_version` | integer | Document layout version; current **13** |
 | `project` | object | Project identity and revision |
 
 The authoritative constant is `CURRENT_PROJECT_SCHEMA_VERSION` in
@@ -63,9 +84,21 @@ commit that changes it.
 | 9 | Optional sequence canvas (`width`/`height`) beside the sequence frame rate, so preview and export share one composition shape |
 | 10 | Optional `noise_reduction_decibels` on a clip's audio settings; absent means 0, so every version 9 file opens unchanged |
 | 11 | Optional `audio` block on a clip's visual settings, so a video clip's own soundtrack carries gain, pan, fades and noise reduction; absent means defaults, so every version 9 and 10 file opens unchanged |
+| 12 | `blend`, `mask`, `chroma_key`, `curves`, `wheels`, `lut` and `adjustment` on a clip's visual settings. Payload is version 11's — every added field is optional — and the number moved because `deny_unknown_fields` means an older build would otherwise report the file as damaged |
+| 13 | An optional `asset_id` on a media item, naming the bundled catalogue entry whose bytes the file is. Payload is version 11's; the number moved for a different reason from 12 — not `deny_unknown_fields` (the field is `serde(default)`) but **silent loss**: an older build would accept the file and drop the field at its first save, so the credit a licence requires would vanish with no message. `MediaItem::validate()` refuses an id this build cannot resolve, and `or assets credits --project` reads it |
 
 The codec and migration tests are the authority; if this table and those tests
 disagree, the tests are right.
+
+**A type change is not a version change.** Version 12's clip `settings` were typed
+as the live `ClipSettings`; they are now written through `DurableClipSettings`, a
+frozen mirror of it. The bytes are identical — that is what makes it safe to ship
+under the same version number — and
+`crates/or_core/tests/project_settings_roundtrip.rs` proves it against every real
+project on the host, not just a fixture. From here on, editing `DurableClipSettings`
+*is* editing the format and needs a version and a migration; editing `ClipSettings`
+is a domain change that the mirror's drift lane will refuse until somebody decides
+which of the two they meant.
 
 ## Invariants a reader must preserve
 
@@ -97,3 +130,76 @@ For scripted inspection, read the file and treat every field as untrusted.
 
 - [control-plane.md](control-plane.md) — the only valid write path
 - [system-overview.md](system-overview.md)
+
+## A workspace above the project
+
+A project file is one project. A **workspace** is the folder above it: a
+`workspace.json` manifest naming the groups, the project files and the branch
+lineage. The format is versioned (`CURRENT_WORKSPACE_SCHEMA_VERSION`) with its own
+`format` marker, exactly like the project envelope, so a newer file says "not
+supported" rather than "damaged".
+
+```text
+OR-Workspace/
+  workspace.json                     manifest: identity, groups, projects
+  groups/
+    geometry-series/
+      group.json                     optional group metadata
+      shared-assets/                 referenced by relative path
+      projects/
+        master/project.orproj
+        portrait/project.orproj      forked from master at revision 7
+      exports/
+```
+
+Four rules, each enforced in `crates/or_core/src/workspace.rs`:
+
+1. **Every stored path is relative to the manifest.** An absolute path or a `..`
+   component is refused when the workspace is written and again when it is read,
+   because a workspace whose meaning changed when it moved would not be portable.
+2. **A project may not be claimed twice.** Duplicate identities and duplicate
+   paths (compared case-insensitively, since macOS and Windows treat them so) are
+   refused, because one of the two would be unreachable.
+3. **A recorded identity is not a source of truth.** The manifest stores each
+   project's `ProjectId` so a workspace can be listed without opening every file.
+   `scan_workspace` re-reads the files and reports a recorded identity that
+   disagrees, a project that is missing, and a project that will not decode —
+   reporting all of them rather than stopping at the first.
+4. **A branch is a content fork, not a git branch.** `forked_from` records the
+   parent project and the revision the branch parted at. Two branches from one
+   master are two independent files; neither can write the other, and no merge
+   exists. Updating a shared asset never rewrites a project that referenced the
+   previous version — propagation is a decision, not a side effect.
+
+The manifest is written atomically through a temporary sibling
+(`save_workspace`), because it is the list of every project: a half-written one
+loses the workspace's memory of what it holds even when every project file is
+intact.
+
+Three CLI verbs make the structure, and each does the two things a manifest entry
+needs — the folder and the record — rather than only the record:
+
+```text
+or workspace group --root DIR --name NAME [--tags a,b]
+or workspace add   --root DIR --file PROJECT [--group NAME]
+or workspace fork  --root DIR --file PROJECT --to PATH [--name NAME] [--group NAME]
+```
+
+`group` derives the folder from the name (`Geometry Series` →
+`groups/geometry-series`) but stores the two separately, so renaming a group does
+not move its files. `add` reads the project file before recording it: an identity
+copied from a stale manifest is how a workspace ends up naming the wrong project,
+and `scan` would then report a disagreement it created itself. `fork` writes the
+branch with `save_project_file_atomic` and records `forked_from`, and it refuses a
+destination that already exists — the file there may be a branch somebody is
+working in, and a fork is an additive operation.
+
+**A fork is a new identity, not a copied file.** `ProjectDocument::forked_as`
+takes a fresh `ProjectId` and the initial revision while keeping the name it is
+given, the media library and the whole timeline. Two files sharing one identity
+would be a workspace with two projects claiming to be the same project, which the
+manifest refuses and which every revision check would then answer about the wrong
+file; a lane proves the refusal by copying the parent file over the destination
+and watching `scan` report both branches as an identity mismatch. The lineage
+lives in the manifest rather than in the project file, because a project has to
+stay openable on its own with no workspace around it.

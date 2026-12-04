@@ -662,6 +662,7 @@ fn measure_caption_import(session: &mut ProjectFileSession) -> Result<Vec<f64>, 
                     formatting: TextFormatting::DEFAULT,
                 },
                 settings: ClipSettings::Visual(VisualSettings::default()),
+                link: None,
             })
             .collect::<Vec<_>>();
         let response = session.handle_application_request(ApplicationRequest::Command(

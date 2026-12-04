@@ -158,6 +158,136 @@ pub fn apply_canvas_floor(candidates: &mut [EncoderCandidate], width: u32, heigh
 /// cannot be honoured the plan says why and falls back to the automatic
 /// choice, so an export still produces a file instead of failing on a
 /// preference.
+/// The video bitrate an export of `width` x `height` targets, at a quality.
+///
+/// In `or_core` rather than beside the encoder because TWO callers need the same
+/// answer: the encoder, which spends the bits, and the export dialog, which has
+/// to tell a person roughly how large the file will be before they choose it. A
+/// second rate table in the UI would be a different answer to one question, and
+/// the estimate would drift the first time the encoder changed.
+///
+/// The base rate stays inside the bounds the profiles always had; `Quality`
+/// spends half again as much on the picture without leaving those bounds.
+/// How large an export of this shape can be, for a dialog to put in front of a
+/// person before they choose it.
+///
+/// The word is BOUND, not size, and the distinction was measured rather than
+/// assumed. On `17.orproj` (1920x1080, 30 fps, mostly static frames, a text
+/// track and four audio tracks) the delivered files were:
+///
+/// | profile | bytes for 120 frames | bytes per frame | what the model said |
+/// |---|---|---|---|
+/// | MP4 Quality | 912 334 | 7 603 | 40 000 (a 9.33 Mbps target) |
+/// | MP4 Speed | 833 119 | 6 943 | 27 000 (a 6.22 Mbps target) |
+/// | WebM Quality | 364 024 | 3 034 | — |
+/// | FFV1/PCM | 8 058 353 | 67 153 | 8 294 400 (raw RGBA) |
+/// | PNG sequence | 23 860 620 | 198 838 | 6 220 800 (raw RGB) |
+///
+/// Two things follow. A rate-controlled encoder is given a TARGET and lands far
+/// below it when the picture is simple, so its bitrate is a ceiling and never a
+/// prediction — a dialog promising "about 680 MB" for a file that comes out at
+/// 194 MB has taught the person to distrust the number. A lossless encoder and
+/// a sequence have no target at all: their size follows how much detail the
+/// picture holds, and the raw frame size is only the upper end of a range whose
+/// lower end this content sat 30x below.
+///
+/// So the bound uses the bitrate for a rate-controlled profile (true ceiling)
+/// and a measured bytes-per-pixel figure for the two that write frames, marked
+/// as the rough middle of what this tree's own exports produced rather than as
+/// a limit. Nothing here claims to know a size.
+pub fn export_size_bound(
+    profile: crate::ExportProfile,
+    width: u32,
+    height: u32,
+    quality: ExportQuality,
+    frames: u64,
+    frame_rate_numerator: u64,
+    frame_rate_denominator: u64,
+) -> Option<u64> {
+    if frames == 0 || frame_rate_numerator == 0 || frame_rate_denominator == 0 {
+        return None;
+    }
+    let seconds = frames.saturating_mul(frame_rate_denominator) / frame_rate_numerator.max(1);
+    let seconds = seconds.max(1);
+    let pixels = u64::from(width) * u64::from(height);
+    match profile {
+        crate::ExportProfile::WavPcmS16le => {
+            // A stem's size is its duration at the PCM rate, exactly: no
+            // encoder choice and no picture changes it.
+            Some(audio_bitrate(profile).saturating_mul(seconds) / 8)
+        }
+        crate::ExportProfile::PngSequence => {
+            // Measured 198 838 bytes per 1080p frame on this tree's own export
+            // (0.096 bytes per pixel). Ten bytes per hundred pixels is that
+            // figure rounded up, so the bound is above the measurement rather
+            // than below it.
+            let per_frame = pixels.saturating_mul(1) / 10;
+            Some(per_frame.saturating_mul(frames))
+        }
+        crate::ExportProfile::MatroskaFfv1PcmS16le => {
+            // Measured 67 153 bytes per 1080p frame (0.032 bytes per pixel).
+            // Four hundredths of a byte per pixel sits about a quarter above
+            // that, which leaves room for a busier picture than this test
+            // project without turning the figure into a shrug.
+            let per_frame = pixels.saturating_mul(4) / 100;
+            Some(
+                per_frame
+                    .saturating_mul(frames)
+                    .saturating_add(audio_bitrate(profile).saturating_mul(seconds) / 8),
+            )
+        }
+        crate::ExportProfile::Mp4H264Aac | crate::ExportProfile::WebmVp9Opus => {
+            let video = video_bitrate(width, height, quality).saturating_mul(seconds) / 8;
+            let audio = audio_bitrate(profile).saturating_mul(seconds) / 8;
+            Some(video.saturating_add(audio))
+        }
+    }
+}
+
+/// The video bitrate an export of `width` x `height` targets, at a quality.
+///
+/// In `or_core` rather than beside the encoder because TWO callers need the same
+/// answer: the encoder, which spends the bits, and the export dialog, which has
+/// to tell a person roughly how large the file will be before they choose it. A
+/// second rate table in the UI would be a different answer to one question, and
+/// the estimate would drift the first time the encoder changed.
+///
+/// The base rate stays inside the bounds the profiles always had; `Quality`
+/// spends half again as much on the picture without leaving those bounds.
+///
+/// Measured on `17.orproj`, this target is a CEILING and not a prediction: the
+/// encoder was told 9.33 Mbps for a 1080p Quality export and delivered 1.82, so
+/// the export dialog's figure is a "at most" rather than an "about". See
+/// `export_size_bound` for the whole table.
+pub fn video_bitrate(width: u32, height: u32, quality: ExportQuality) -> u64 {
+    let base = (u64::from(width) * u64::from(height) * 3).clamp(500_000, 12_000_000);
+    match quality {
+        ExportQuality::Quality => (base + base / 2).clamp(500_000, 12_000_000),
+        ExportQuality::Speed => base,
+    }
+}
+
+/// The audio bitrate an export of `profile` targets.
+///
+/// No quality parameter, deliberately: the export quality control chooses how
+/// the PICTURE is spent and says nothing about the sound, so a parameter here
+/// would be one a caller passes and nothing reads — the shape that makes a
+/// reader believe the setting does something.
+///
+/// A lossless or uncompressed profile reports its PCM rate, which is a fact
+/// rather than a target: 48 kHz stereo S16LE is 1 536 000 bits per second.
+pub fn audio_bitrate(profile: crate::ExportProfile) -> u64 {
+    match profile {
+        crate::ExportProfile::MatroskaFfv1PcmS16le | crate::ExportProfile::WavPcmS16le => {
+            48_000 * 2 * 16
+        }
+        crate::ExportProfile::WebmVp9Opus => 128_000,
+        crate::ExportProfile::Mp4H264Aac => 192_000,
+        // A sequence writes no audio stream at all.
+        crate::ExportProfile::PngSequence => 0,
+    }
+}
+
 pub fn plan_h264_encoding(
     profile: PerformanceProfile,
     requested: Option<&str>,
@@ -233,6 +363,140 @@ pub fn plan_h264_encoding(
         software: !chosen.hardware,
         fallback,
         notes,
+    }
+}
+
+#[cfg(test)]
+mod estimate_tests {
+    use super::*;
+    use crate::ExportProfile;
+
+    /// MEASURED on `17.orproj` (1920x1080, 30 fps) at 120 frames, in the same
+    /// run that produced this table: the two profiles that write whole frames
+    /// must be bounded ABOVE what this tree actually produced, or the dialog
+    /// would undersell a lossless export by an order of magnitude.
+    const MEASURED_FFV1_120: u64 = 8_058_353;
+    const MEASURED_PNG_120: u64 = 23_860_620;
+    /// The rate-controlled measurement, which is a number the encoder was NOT
+    /// asked for: it was told 9.33 Mbps and delivered 1.82.
+    const MEASURED_MP4_120: u64 = 912_334;
+
+    fn bound(profile: ExportProfile, frames: u64) -> u64 {
+        export_size_bound(profile, 1920, 1080, ExportQuality::Quality, frames, 30, 1)
+            .expect("a duration is known")
+    }
+
+    /// A lossless export and a sequence must be bounded above what the tree
+    /// itself writes — the first draft of this slice used the RAW frame size,
+    /// which overshot the measurement by thirty times, and the second used a
+    /// per-pixel constant that undershot PNG.
+    #[test]
+    fn the_frame_writing_profiles_are_bounded_above_their_own_measurement() {
+        let ffv1 = bound(ExportProfile::MatroskaFfv1PcmS16le, 120);
+        let png = bound(ExportProfile::PngSequence, 120);
+        assert!(
+            ffv1 > MEASURED_FFV1_120,
+            "an FFV1 bound must not undersell the tree's own export: {ffv1} against {MEASURED_FFV1_120}"
+        );
+        assert!(
+            png > MEASURED_PNG_120,
+            "a PNG bound must not undersell the tree's own export: {png} against {MEASURED_PNG_120}"
+        );
+        // And they must not be absurd either: a bound twenty times the
+        // measurement is not a bound, it is a shrug.
+        assert!(
+            ffv1 < MEASURED_FFV1_120 * 20,
+            "an FFV1 bound of {ffv1} against a measured {MEASURED_FFV1_120} is not a bound"
+        );
+        assert!(
+            png < MEASURED_PNG_120 * 20,
+            "a PNG bound of {png} against a measured {MEASURED_PNG_120} is not a bound"
+        );
+    }
+
+    /// A rate-controlled profile is bounded by the TARGET the encoder is given,
+    /// which is deliberately above what it delivers: the encoder converges down
+    /// on a simple picture and cannot be predicted from the target alone.
+    #[test]
+    fn a_rate_controlled_bound_is_the_target_the_encoder_is_given() {
+        let mp4 = bound(ExportProfile::Mp4H264Aac, 120);
+        assert!(
+            mp4 > MEASURED_MP4_120,
+            "the bound must sit above a delivered file, not below it: {mp4} against {MEASURED_MP4_120}"
+        );
+        // 120 frames at 30 fps is 4 s; the target is 9.33 Mbps plus 192 kbps.
+        let expected = (9_331_200 + 192_000) * 4 / 8;
+        assert_eq!(mp4, expected, "the bound is the bitrate over the duration");
+    }
+
+    /// A stem is its duration at the PCM rate, and nothing about the picture
+    /// changes it.
+    #[test]
+    fn a_stem_estimates_from_the_pcm_rate_alone() {
+        // MEASURED: 115 200 078 bytes for the 600 s project.
+        let ten_minutes = bound(ExportProfile::WavPcmS16le, 18_000);
+        assert_eq!(
+            ten_minutes, 115_200_000,
+            "ten minutes of 48 kHz stereo 16-bit PCM"
+        );
+        let at_4k = export_size_bound(
+            ExportProfile::WavPcmS16le,
+            3840,
+            2160,
+            ExportQuality::Speed,
+            18_000,
+            30,
+            1,
+        )
+        .unwrap();
+        assert_eq!(ten_minutes, at_4k, "a stem renders no picture to enlarge");
+    }
+
+    /// A sequence is one file per frame, so its bound moves with the frame
+    /// count and not with the frame rate.
+    #[test]
+    fn a_sequence_estimates_per_frame_not_per_second() {
+        let at_30 = export_size_bound(
+            ExportProfile::PngSequence,
+            640,
+            360,
+            ExportQuality::Quality,
+            300,
+            30,
+            1,
+        )
+        .unwrap();
+        let at_60 = export_size_bound(
+            ExportProfile::PngSequence,
+            640,
+            360,
+            ExportQuality::Quality,
+            300,
+            60,
+            1,
+        )
+        .unwrap();
+        assert_eq!(at_30, at_60, "the same frames are the same files");
+    }
+
+    /// A shape that cannot support a bound answers nothing rather than zero.
+    #[test]
+    fn an_unknown_duration_estimates_nothing() {
+        for (frames, num, den) in [(0_u64, 30_u64, 1_u64), (30, 0, 1), (30, 30, 0)] {
+            assert_eq!(
+                export_size_bound(
+                    ExportProfile::Mp4H264Aac,
+                    1920,
+                    1080,
+                    ExportQuality::Quality,
+                    frames,
+                    num,
+                    den
+                ),
+                None,
+                "a bound needs a duration, and 'about 0 bytes' is not one"
+            );
+        }
     }
 }
 

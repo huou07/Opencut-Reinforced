@@ -114,6 +114,66 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
     );
   }
 
+  /// Imports a FOLDER of numbered frames by picking any one of them.
+  ///
+  /// A folder dialog is one gesture fewer but a worse one here: the platform pickers
+  /// this app has ask for files, and the frames of a sequence are files. Picking one
+  /// frame and finding its siblings also states which naming pattern to use, which a
+  /// folder choice would have to ask for afterwards.
+  Future<void> _importSequence() async {
+    final pick = widget.pickImage;
+    if (pick == null) {
+      widget.onNotice('Importing a sequence is unavailable here.');
+      return;
+    }
+    final path = await pick();
+    if (path == null || path.isEmpty) return;
+    final separator = Platform.pathSeparator;
+    final folder = path.split(separator)..removeLast();
+    final name = folder.isEmpty ? path : folder.last;
+    // Behaviour is routed through a top-level function so a lane can test the derivation
+    // without building the panel: a widget lane proves the panel calls it, and a unit lane
+    // proves what it answers.
+    final siblings = siblingsOf(path, separator);
+    if (siblings == null) {
+      widget.onNotice(
+        'That file is not named like a frame. A sequence needs names such as '
+        'frame-0000.png so the frames can be counted.',
+      );
+      return;
+    }
+    if (siblings.orphaned > 0) {
+      widget.onNotice(
+        'That folder holds ${siblings.count} frame'
+        '${siblings.count == 1 ? '' : 's'} from ${siblings.first}, and '
+        '${siblings.orphaned} more that are not next to them. A sequence has to be '
+        'numbered without gaps.',
+      );
+      return;
+    }
+    final asset = await controller.importSequence(
+      folder.join(separator),
+      name: name,
+      count: siblings.count,
+      firstIndex: siblings.first,
+      pattern: siblings.pattern,
+    );
+    if (!mounted) return;
+    widget.onNotice(
+      asset == null
+          ? (controller.error ?? 'The sequence could not be imported.')
+          : 'Imported ${asset.name} (${siblings.count} frames'
+                '${siblings.first == 0 ? '' : ', numbered from ${siblings.first}'})',
+    );
+  }
+
+  /// The pattern and count implied by a chosen frame, or null when the name carries no
+  /// digits to count with.
+  ///
+  /// The digits are found rather than assumed: `frame-0007.png` is the seventh frame of
+  /// `frame-%04d.png`, and a camera that wrote `shot_7.png` names the same kind of thing
+  /// with a different width.
+
   /// Opens an untrusted `.ormotion.json` file into the editable canvas.
   Future<void> _importScene() async {
     final pick = widget.pickScene;
@@ -423,7 +483,7 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
             IconButton(
               key: const ValueKey('motion-library-import-scene'),
               iconSize: 18,
-              tooltip: 'Open a scene file (.ormotion.json)',
+              tooltip: 'Open a scene, drawing or animation',
               onPressed: controller.busy ? null : _importScene,
               icon: const Icon(Icons.file_open_outlined),
             ),
@@ -433,6 +493,13 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
               tooltip: 'Import PNG cutout',
               onPressed: controller.busy ? null : _importImage,
               icon: const Icon(Icons.add_photo_alternate_outlined),
+            ),
+            IconButton(
+              key: const ValueKey('motion-library-import-sequence'),
+              iconSize: 18,
+              tooltip: 'Import a folder of frames as an animation',
+              onPressed: controller.busy ? null : _importSequence,
+              icon: const Icon(Icons.animation_outlined),
             ),
             IconButton(
               key: const ValueKey('motion-library-refresh'),
@@ -1373,4 +1440,79 @@ Color _colorFrom(Object? value) {
     return Color.fromARGB(alpha, red, green, blue);
   }
   return const Color(0xFFF5F5F5);
+}
+
+/// The pattern and count implied by a chosen frame, or null when the name carries no
+/// digits to count with.
+///
+/// The digits are found rather than assumed: `frame-0007.png` is the seventh frame of
+/// `frame-%04d.png`, and a camera that wrote `shot_7.png` names the same kind of thing
+/// with a different width.
+///
+/// Top-level rather than a method so a lane can call it: what this answers is the
+/// question the import asks, and it has nothing to do with the widget it lives near.
+({String pattern, int count, int first, int orphaned})? siblingsOf(
+  String path,
+  String separator,
+) {
+  final parts = path.split(separator);
+  final file = parts.isEmpty ? path : parts.last;
+  final match = RegExp(r'^(\D*?)(\d+)(\D*)$').firstMatch(file);
+  if (match == null) return null;
+  final head = match.group(1) ?? '';
+  final digits = match.group(2) ?? '';
+  final tail = match.group(3) ?? '';
+  // The width comes from the frame at the FIRST index of the contiguous run, not from the
+  // file the person happened to click. `first` and `count` are computed over the whole
+  // folder, so a width taken from the clicked name can name files that are not there:
+  // clicking `f10.png` in a folder of f0..f2, f10, f11 derives `first: 0` and then
+  // `f%02d.png`, which asks for `f00.png`. The frame AT `first` is the one whose digits
+  // describe the run, and with a zero-padded folder every frame at that width agrees.
+  var width = digits.length;
+  final directory = parts.sublist(0, parts.length - 1).join(separator);
+  // ONE directory read, not one `existsSync` per frame. The counting form asked the file
+  // system up to 600 times on the UI isolate for an animation of a few seconds — a stall
+  // proportional to the length of the thing being imported, which is the wrong shape for
+  // a tap handler. A listing answers the same question in one call, and it also counts
+  // the frames correctly when they are NOT numbered from zero: a folder that starts at
+  // `frame-0001.png` has ten frames, and the counting form answered nine.
+  final framed = RegExp(
+    '^${RegExp.escape(head)}(\\d+)${RegExp.escape(tail)}\$',
+  );
+  Map<int, String> byIndex;
+  try {
+    byIndex = {
+      for (final entry
+          in Directory(directory.isEmpty ? '.' : directory)
+              .listSync()
+              .whereType<File>()
+              .map((file) => file.uri.pathSegments.last)
+              .map(framed.firstMatch)
+              .whereType<RegExpMatch>())
+        if (int.tryParse(entry.group(1) ?? '') case final int index)
+          index: entry.group(1) ?? '',
+    };
+  } on FileSystemException {
+    return null;
+  }
+  final indices = byIndex.keys.toSet();
+  if (indices.isEmpty) return null;
+  final first = indices.reduce((a, b) => a < b ? a : b);
+  // The count is the length of the CONTIGUOUS run that starts at the first index, not the
+  // size of the set. An asset is `count` frames from `first` with no gaps, because that is
+  // what the reader asks for one number at a time — so a folder holding 0, 1, 2 and 5 has
+  // three frames and one orphan, and the import would fail on frame 3 either way. Counting
+  // the set instead of the run is how a gap turns into a `MissingImage` that says a file
+  // the person can see is missing.
+  var count = 0;
+  while (indices.contains(first + count)) {
+    count += 1;
+  }
+  width = byIndex[first]?.length ?? width;
+  return (
+    pattern: '$head%0${width}d$tail',
+    count: count,
+    first: first,
+    orphaned: indices.length - count,
+  );
 }

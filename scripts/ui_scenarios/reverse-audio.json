@@ -1,0 +1,243 @@
+{
+  "name": "reverse-audio",
+  "harness": "macos",
+  "description": "Reverse a clip that carries sound: the inspector says the clip will be silenced, the dialog explains it, cancelling writes nothing, confirming applies one undoable command, and the timeline then shows a reversed clip with no audible soundtrack. Then play it forwards again and confirm the switch returns and no dialog appears.",
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "precondition": "the fixture MP4 carries both a video and an AAC audio stream",
+  "hosts": [
+    "macos",
+    "linux",
+    "windows"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Reverse audio"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Import a video",
+      "budget_ms": 20000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-import-media"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "long720",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Insert",
+      "budget_ms": 15000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 600
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-clip-reversed"
+      },
+      "scroll": "inspector-scroll",
+      "dy": -300,
+      "steps": 16
+    },
+    {
+      "op": "shot",
+      "name": "label"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "inspector-clip-reversed"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 600
+    },
+    {
+      "op": "wait_key",
+      "key_regex": "^timeline-confirm-reverse$",
+      "budget_ms": 10000
+    },
+    {
+      "op": "shot",
+      "name": "dialog"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-reverse-cancel"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 600
+    },
+    {
+      "op": "expect_absent",
+      "selector": {
+        "key": "timeline-confirm-reverse"
+      }
+    },
+    {
+      "op": "shot",
+      "name": "cancelled"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "inspector-clip-reversed"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 600
+    },
+    {
+      "op": "wait_key",
+      "key_regex": "^timeline-confirm-reverse$",
+      "budget_ms": 10000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-reverse-apply"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Play forwards",
+      "budget_ms": 15000
+    },
+    {
+      "op": "pump",
+      "ms": 1500
+    },
+    {
+      "op": "expect_absent",
+      "selector": {
+        "key": "timeline-confirm-reverse"
+      }
+    },
+    {
+      "op": "expect_absent",
+      "key": "inspector-error"
+    },
+    {
+      "op": "shot",
+      "name": "reversed"
+    },
+    {
+      "op": "tree",
+      "name": "reversed"
+    },
+    {
+      "op": "key",
+      "chord": "cmd+z"
+    },
+    {
+      "op": "pump",
+      "ms": 1500
+    },
+    {
+      "op": "shot",
+      "name": "undone"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "inspector-clip-reversed"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 600
+    },
+    {
+      "op": "wait_key",
+      "key_regex": "^timeline-confirm-reverse$",
+      "budget_ms": 10000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-reverse-apply"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1500
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait",
+      "text": "Saved",
+      "budget_ms": 30000
+    },
+    {
+      "op": "shot",
+      "name": "saved"
+    }
+  ]
+}

@@ -193,7 +193,7 @@ fn writer_publishes_webm_with_vp9_and_opus_streams() {
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 #[test]
-fn only_the_profile_whose_encoder_takes_nv12_accepts_nv12_frames() {
+fn the_encoders_that_read_gpu_planes_accept_nv12_frames() {
     ffmpeg::init().unwrap();
     let directory = TestDirectory::new();
 
@@ -219,6 +219,23 @@ fn only_the_profile_whose_encoder_takes_nv12_accepts_nv12_frames() {
         mp4.accepts_nv12(),
         "the H.264 profile feeds the hardware encoder NV12 planes"
     );
+
+    // VP9 writes planar I420, which swscale produces from the packed RGBA
+    // frame; handing it NV12 planes would need a hand-written split that
+    // measured slower than the colour conversion it replaced.
+    if let Ok(webm) = FfmpegExportWriter::create_with_profile(
+        directory.webm_file(),
+        FfmpegExportProfile::WebmVp9Opus,
+        64,
+        48,
+        30,
+        1,
+    ) {
+        assert!(
+            !webm.accepts_nv12(),
+            "the VP9 profile is fed packed RGBA and converts through swscale"
+        );
+    }
 
     if let Ok(ffv1) = FfmpegExportWriter::create_with_profile(
         directory.file(),
@@ -482,4 +499,79 @@ fn dropping_an_incomplete_export_preserves_destination_and_removes_staging() {
         .collect();
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].path(), path);
+}
+
+/// A lossless Matroska export keeps the fourth byte.
+///
+/// The PNG sequence lane proves the RENDERER divides the premultiplied alpha
+/// back out; this proves the CONTAINER stores it. Both are needed: a transparent
+/// frame handed to a writer that drops alpha arrives black in the file, and the
+/// export reports success either way. The lossless profile is the only DELIVERED
+/// container that can carry a matte — VP9 and H.264 are YUV with no alpha plane.
+#[test]
+#[ignore = "run against the codec-enabled FFmpeg packaging profile"]
+fn a_lossless_matroska_export_keeps_the_alpha_channel_it_was_given() {
+    ffmpeg::init().unwrap();
+    let directory = TestDirectory::new();
+    let path = directory.file();
+    let mut writer = MatroskaFfv1PcmS16leWriter::create(&path, 2, 1, 24, 1).unwrap();
+    // Left pixel absent, right pixel opaque red: the two values a matte pass
+    // actually needs, in one frame. A writer that fills alpha with 255 makes the
+    // two indistinguishable, which is exactly what every PNG sequence of this
+    // build used to be.
+    let frame = vec![0u8, 0, 0, 0, 200, 16, 16, 255];
+    writer.write_video_frame(&frame, 2, 1, 0).unwrap();
+    writer.write_audio_frames(&vec![0; 480], 0).unwrap();
+    writer.finish().unwrap();
+
+    // Ask FFmpeg what the stream says it is, then what the pixels say.
+    let mut input = ffmpeg::format::input(&path).unwrap();
+    let stream = input
+        .streams()
+        .best(ffmpeg::media::Type::Video)
+        .expect("the export has a video stream");
+    let stream_index = stream.index();
+    let context = ffmpeg::codec::context::Context::from_parameters(stream.parameters()).unwrap();
+    let mut decoder = context.decoder().video().unwrap();
+    let pixel = decoder.format();
+    assert!(
+        matches!(
+            pixel,
+            ffmpeg::format::Pixel::BGRA | ffmpeg::format::Pixel::RGBA
+        ),
+        "a container that promises alpha must store a format that has one, not {pixel:?}"
+    );
+
+    let mut decoded = ffmpeg::frame::Video::empty();
+    let mut alphas: Vec<u8> = Vec::new();
+    for packet in input.packets() {
+        let (_, packet) = packet.unwrap();
+        if packet.stream() != stream_index {
+            continue;
+        }
+        decoder.send_packet(&packet).unwrap();
+        while decoder.receive_frame(&mut decoded).is_ok() {
+            let rgba = decoded.format();
+            assert!(
+                matches!(
+                    rgba,
+                    ffmpeg::format::Pixel::BGRA | ffmpeg::format::Pixel::RGBA
+                ),
+                "the decoded picture must still have an alpha plane, not {rgba:?}"
+            );
+            alphas.extend(decoded.data(0).iter().skip(3).step_by(4).copied().take(2));
+        }
+    }
+    // A writer may hold its last frame until the flush, so the flush is part of
+    // reading the file rather than an optimisation.
+    decoder.send_eof().unwrap();
+    while decoder.receive_frame(&mut decoded).is_ok() {
+        alphas.extend(decoded.data(0).iter().skip(3).step_by(4).copied().take(2));
+    }
+
+    assert_eq!(
+        alphas,
+        vec![0, 255],
+        "a transparent pixel must arrive transparent and an opaque one opaque"
+    );
 }

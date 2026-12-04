@@ -1,0 +1,287 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:or_app/project/project_gateway.dart';
+import 'package:or_app/screens/sequence_contents_panel.dart';
+
+ProjectSequenceTimeline _read({
+  required String name,
+  required List<ProjectSequenceTrack> tracks,
+}) => ProjectSequenceTimeline(
+  projectId: 'project',
+  projectInstanceId: 'instance',
+  projectRevision: 3,
+  sequenceId: 'sequence-1',
+  name: name,
+  tracks: tracks,
+);
+
+ProjectSequenceTrack _track({
+  required ProjectTimelineTrackKind kind,
+  List<ProjectTimelineClip> clips = const [],
+  bool locked = false,
+}) => ProjectSequenceTrack(
+  trackId: 'track-1',
+  kind: kind,
+  state: ProjectTimelineTrackState(
+    locked: locked,
+    visible: true,
+    muted: false,
+    solo: false,
+  ),
+  clips: clips,
+);
+
+ProjectTimelineClip _clip({
+  String clipId = 'clip-1',
+  ProjectTimelineClipContentKind kind = ProjectTimelineClipContentKind.media,
+  String? mediaName,
+  String? text,
+  String? sequenceId,
+  String? sequenceName,
+  ProjectRationalTime? duration,
+}) => ProjectTimelineClip(
+  clipId: clipId,
+  contentKind: kind,
+  mediaName: mediaName,
+  text: text,
+  sequenceId: sequenceId,
+  sequenceName: sequenceName,
+  timelineStart: ProjectRationalTime(BigInt.zero, 1),
+  timelineDuration: duration ?? ProjectRationalTime(BigInt.from(7), 2),
+);
+
+Future<void> _pump(WidgetTester tester, SequenceContentsPanel panel) =>
+    tester.pumpWidget(MaterialApp(home: Scaffold(body: panel)));
+
+void main() {
+  testWidgets('a clip is named by its file, never by its media id', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      SequenceContentsPanel(
+        sequence: _read(
+          name: 'Shot',
+          tracks: [
+            _track(
+              kind: ProjectTimelineTrackKind.video,
+              clips: [_clip(mediaName: 'mo1.wav')],
+            ),
+          ],
+        ),
+      ),
+    );
+    // The defect this lane exists for: a media id is an internal identifier and a
+    // timeline that drew one would be unreadable. `media_name` exists to stop that.
+    expect(find.text('mo1.wav'), findsOneWidget);
+    expect(find.textContaining('clip-1'), findsNothing);
+  });
+
+  testWidgets('a title shows the words a person wrote', (tester) async {
+    await _pump(
+      tester,
+      SequenceContentsPanel(
+        sequence: _read(
+          name: 'Shot',
+          tracks: [
+            _track(
+              kind: ProjectTimelineTrackKind.text,
+              clips: [
+                _clip(
+                  kind: ProjectTimelineClipContentKind.text,
+                  text: 'Opening line\nsecond line',
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    expect(find.text('Opening line'), findsOneWidget);
+  });
+
+  testWidgets('an empty sequence says so rather than drawing a blank panel', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      SequenceContentsPanel(
+        sequence: _read(name: 'Shot', tracks: const []),
+      ),
+    );
+    // A person who placed a compound clip of nothing should learn it here, not from a
+    // frame that draws transparent.
+    expect(
+      find.byKey(const ValueKey('sequence-contents-empty')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('the counts say how much the sequence holds', (tester) async {
+    await _pump(
+      tester,
+      SequenceContentsPanel(
+        sequence: _read(
+          name: 'Title shot',
+          tracks: [
+            _track(
+              kind: ProjectTimelineTrackKind.video,
+              clips: [
+                _clip(),
+                _clip(clipId: 'clip-2'),
+              ],
+            ),
+            _track(
+              kind: ProjectTimelineTrackKind.audio,
+              clips: [_clip(clipId: 'clip-0')],
+            ),
+          ],
+        ),
+      ),
+    );
+    expect(find.text('Title shot'), findsOneWidget);
+    // The counts line also states what the sequence IS now, because the three values the
+    // renderer reads are settable and a person reading "holds 3 clips" still cannot tell a
+    // 1080p shot from a 320x180 one.
+    expect(
+      find.textContaining('2 track(s) · 3 clip(s)'),
+      findsOneWidget,
+      reason: 'the counts are still the first thing the line says',
+    );
+  });
+
+  testWidgets('a failed read names the reason instead of looking empty', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      const SequenceContentsPanel(
+        sequence: null,
+        error: 'That sequence is gone.',
+      ),
+    );
+    // "Could not read" and "holds nothing" are different answers, and a panel that
+    // drew the second for the first would hide a real problem.
+    expect(
+      find.byKey(const ValueKey('sequence-contents-error')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('sequence-contents-empty')), findsNothing);
+  });
+
+  testWidgets('a locked track says it is locked', (tester) async {
+    await _pump(
+      tester,
+      SequenceContentsPanel(
+        sequence: _read(
+          name: 'Shot',
+          tracks: [
+            _track(
+              kind: ProjectTimelineTrackKind.video,
+              locked: true,
+              clips: [_clip()],
+            ),
+          ],
+        ),
+      ),
+    );
+    expect(find.byIcon(Icons.lock_outline), findsOneWidget);
+  });
+
+  testWidgets('a compound clip is named by the sequence it draws', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      SequenceContentsPanel(
+        sequence: _read(
+          name: 'Shot',
+          tracks: [
+            _track(
+              kind: ProjectTimelineTrackKind.video,
+              clips: [
+                _clip(
+                  kind: ProjectTimelineClipContentKind.compound,
+                  sequenceId: 'sequence-2',
+                  sequenceName: 'Shot 2',
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    // A sequence inside a sequence says WHICH one: two compounds of two different
+    // sequences are two different pictures, and a row reading only "Sequence" would
+    // make them the same shape on screen.
+    //
+    // It says which one by NAME. This lane used to assert `Sequence sequence-2` — the id —
+    // and it was pinning the defect rather than the contract: an identifier a person cannot
+    // read is not a name, and R16p says a surface that shows a compound clip shows the
+    // sequence's name. The fixture now carries one, and the id must not reach the screen.
+    expect(find.text('Shot 2'), findsOneWidget);
+    expect(find.textContaining('sequence-2'), findsNothing);
+  });
+
+  testWidgets('an empty sequence offers the way past it', (tester) async {
+    final asked = <ProjectTimelineTrackKind>[];
+    await _pump(
+      tester,
+      SequenceContentsPanel(
+        sequence: _read(name: 'Shot', tracks: const []),
+        onAddTrack: asked.add,
+      ),
+    );
+    // A panel that states "this sequence is empty" and stops leaves the person with a
+    // fact and no way past it. The buttons are the way past it.
+    expect(
+      find.byKey(const ValueKey('sequence-add-video-track')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('sequence-add-audio-track')));
+    await tester.pumpAndSettle();
+    expect(asked, [ProjectTimelineTrackKind.audio]);
+  });
+
+  testWidgets('a clip can be taken out of the sequence', (tester) async {
+    final removed = <String>[];
+    await _pump(
+      tester,
+      SequenceContentsPanel(
+        sequence: _read(
+          name: 'Shot',
+          tracks: [
+            _track(
+              kind: ProjectTimelineTrackKind.video,
+              clips: [_clip(clipId: 'clip-9', mediaName: 'b-roll.mov')],
+            ),
+          ],
+        ),
+        onRemoveClip: (clip) => removed.add(clip.clipId),
+      ),
+    );
+    expect(find.text('b-roll.mov'), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey('sequence-remove-track-1-clip-9')),
+    );
+    await tester.pumpAndSettle();
+    expect(removed, ['clip-9']);
+  });
+
+  testWidgets('with no session the edits are absent, not inert', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      SequenceContentsPanel(
+        sequence: _read(name: 'Shot', tracks: const []),
+      ),
+    );
+    // A button that cannot act teaches people not to trust the ones beside it.
+    expect(
+      find.byKey(const ValueKey('sequence-add-video-track')),
+      findsNothing,
+    );
+    expect(find.byType(OutlinedButton), findsNothing);
+  });
+}

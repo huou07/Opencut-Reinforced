@@ -1,0 +1,58 @@
+{
+  "name": "missing-media",
+  "harness": "or_ui",
+  "description": "Opens a project whose only media file has been deleted. The library must say the source is missing and name the action that fixes it, instead of leaving the viewer to report a decoder error.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "fixtures": [
+    "copy:crates/or_core/tests/fixtures/missing-media.orproj"
+  ],
+  "budget_ms": 600000,
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Projects"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-open-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "pump",
+      "ms": 2000
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key_regex": "^media-missing-.*$"
+      }
+    },
+    {
+      "op": "expect_absent",
+      "key": "inspector-error"
+    },
+    {
+      "op": "shot",
+      "name": "opened"
+    },
+    {
+      "op": "tree",
+      "name": "opened"
+    }
+  ]
+}

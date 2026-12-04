@@ -3,6 +3,7 @@ pub struct AppInfo {
     pub name: String,
     pub version: String,
     pub core_api_version: u32,
+    pub license: String,
 }
 
 #[derive(Clone, Debug)]
@@ -22,6 +23,7 @@ pub fn app_info() -> AppInfo {
         name: info.name,
         version: info.version,
         core_api_version: info.core_api_version,
+        license: info.license,
     }
 }
 
@@ -64,6 +66,9 @@ mod tests {
         }
     }
 }
+
+pub mod asset_library;
+pub mod effect_library;
 pub mod external_tools;
 mod media_artifact_config;
 pub mod motion;
@@ -75,9 +80,17 @@ mod project_artifacts;
 pub mod project_clip_settings;
 mod project_media;
 pub mod project_preview;
+pub mod project_tracking;
 mod project_transcription;
 pub mod timeline;
+pub mod user_asset;
 pub mod views;
+pub mod workspace;
+pub mod workspace_session;
+pub use asset_library::*;
+pub use effect_library::*;
 pub use motion::*;
 pub use motion_library::*;
 pub use project::*;
+pub use workspace::*;
+pub use workspace_session::*;

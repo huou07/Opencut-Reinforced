@@ -18,8 +18,8 @@ not using the agent workspace (a project-folder or chosen-folder workspace has n
 pointer to attach through).
 
 - Ask the user to open or create a project in OR, then retry once.
-- When this workspace has no `project.json`, use the `mcp__or__*` tools for the
-  edit instead, and say which surface you used.
+- When this workspace has no `project.json`, run the verb through
+  `mcp__or__run_cli` instead, and say which surface you used.
 
 A folder chosen in the GUI is installed with the framework but without
 `project.json` or `tools/or`; only the default **Agent workspace** receives them.
@@ -86,10 +86,10 @@ is not wanted, so the result is predictable.
 
 `tools/or motion publish` and the motion asset `insert` verb need a running OR app
 with this workspace's `project.json`. If the verb itself is missing, the app build
-is older than the workspace: ask the user to update OR, and use the
-`mcp__or__motion_*` fallback only until then. If the app is not connected, the
-CLI can still validate a scene and render a file to disk, but nothing can be
-imported or inserted; tell the user insertion needs the open app and stop.
+is older than the workspace: ask the user to update OR. If the app is not
+connected, the CLI can still validate a scene and render a file to disk, but
+nothing can be imported or inserted; tell the user insertion needs the open app
+and stop.
 
 ## Materialisation is slow
 

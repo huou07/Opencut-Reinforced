@@ -12,7 +12,7 @@ use std::{
     error::Error,
     fmt,
     sync::atomic::{AtomicBool, Ordering},
-    sync::{Arc, Condvar, Mutex, MutexGuard},
+    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock},
     time::Duration,
 };
 
@@ -459,6 +459,26 @@ pub enum FramePixelFormat {
     P010,
 }
 
+impl FramePixelFormat {
+    /// Bytes this format needs for one picture, or `None` when the count
+    /// overflows.
+    ///
+    /// Packed RGB formats are four bytes per pixel. NV12 spends one byte per
+    /// pixel of luma and two bytes per pair of pixels of chroma, so a picture
+    /// costs `width * height * 3 / 2`; P010 holds each sample in two bytes, so
+    /// it costs twice that.
+    pub fn packed_len(self, width: u32, height: u32) -> Option<usize> {
+        let pixels = usize::try_from(width)
+            .ok()?
+            .checked_mul(usize::try_from(height).ok()?)?;
+        match self {
+            Self::Rgba8 | Self::Bgra8 => pixels.checked_mul(4),
+            Self::Nv12 => pixels.checked_mul(3).map(|bytes| bytes / 2),
+            Self::P010 => pixels.checked_mul(3),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum FrameAccess {
     ReadOnly,
@@ -566,7 +586,7 @@ pub struct FrameLease {
 }
 
 enum FrameLeaseStorage {
-    Software(Arc<[u8]>),
+    Software(Arc<Vec<u8>>),
     Release(Box<dyn FnOnce() + Send + 'static>),
 }
 
@@ -584,11 +604,22 @@ impl FrameLease {
         if descriptor.memory_domain() != FrameMemoryDomain::Software {
             return Err(FrameLeaseError::SoftwareStorageRequiresSoftwareDomain);
         }
+        // A lease whose length disagrees with its descriptor fails later, in the
+        // consumer, as a slice panic or a silently truncated picture. Reject it
+        // where the two are still next to each other.
+        let expected = descriptor
+            .pixel_format()
+            .packed_len(descriptor.width(), descriptor.height())
+            .ok_or(FrameLeaseError::FrameBytesOverflow)?;
+        if bytes.len() < expected {
+            return Err(FrameLeaseError::FrameBytesTooShort {
+                expected,
+                found: bytes.len(),
+            });
+        }
         Ok(Self {
             descriptor,
-            storage: Some(FrameLeaseStorage::Software(Arc::from(
-                bytes.into_boxed_slice(),
-            ))),
+            storage: Some(FrameLeaseStorage::Software(Arc::new(bytes))),
         })
     }
 
@@ -608,7 +639,7 @@ impl FrameLease {
 
     pub fn software_bytes(&self) -> Option<&[u8]> {
         match self.storage.as_ref() {
-            Some(FrameLeaseStorage::Software(bytes)) => Some(bytes),
+            Some(FrameLeaseStorage::Software(bytes)) => Some(bytes.as_slice()),
             Some(FrameLeaseStorage::Release(_)) | None => None,
         }
     }
@@ -618,11 +649,22 @@ impl FrameLease {
     /// A software lease already owns its bytes behind an `Arc`, so a consumer
     /// that keeps the pixels after the frame is released can hold this clone
     /// instead of re-copying the picture into its own buffer.
-    pub fn software_bytes_shared(&self) -> Option<Arc<[u8]>> {
+    pub fn software_bytes_shared(&self) -> Option<Arc<Vec<u8>>> {
         match self.storage.as_ref() {
             Some(FrameLeaseStorage::Software(bytes)) => Some(Arc::clone(bytes)),
             Some(FrameLeaseStorage::Release(_)) | None => None,
         }
+    }
+
+    /// Shares the descriptor and the buffer of a software lease.
+    ///
+    /// Use this when a consumer needs to keep the pixels alive after the frame
+    /// it was handed is released. The bytes are behind an `Arc` already, so the
+    /// share costs a refcount and no copy. The caller that hands out the share
+    /// is responsible for the resource budget: this method does not charge one,
+    /// because it allocates nothing.
+    pub fn shared_software(&self) -> Option<Self> {
+        self.shared_software_copy()
     }
 
     fn shared_software_copy(&self) -> Option<Self> {
@@ -672,11 +714,29 @@ impl Drop for FrameLease {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FrameLeaseError {
     SoftwareStorageRequiresSoftwareDomain,
+    /// The descriptor's picture needs more bytes than the lease holds.
+    FrameBytesTooShort {
+        expected: usize,
+        found: usize,
+    },
+    /// The descriptor's picture size does not fit a `usize`.
+    FrameBytesOverflow,
 }
 
 impl fmt::Display for FrameLeaseError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("software frame storage requires a software frame descriptor")
+        match self {
+            Self::SoftwareStorageRequiresSoftwareDomain => {
+                formatter.write_str("software frame storage requires a software frame descriptor")
+            }
+            Self::FrameBytesTooShort { expected, found } => write!(
+                formatter,
+                "a frame lease holds {found} bytes but its descriptor needs {expected}"
+            ),
+            Self::FrameBytesOverflow => {
+                formatter.write_str("a frame descriptor's picture size overflowed")
+            }
+        }
     }
 }
 
@@ -740,49 +800,53 @@ impl ViewerTextureAdapter {
     /// Publishes RGBA software pixels as a premultiplied BGRA Flutter frame.
     /// Older generations are rejected; the mailbox retains only the newest
     /// frame, while acquired leases remain alive through Flutter's release.
+    ///
+    /// The pixels are converted in place. Allocating a second 8.3 MB buffer per
+    /// 1080p frame and copying into it cost 12.8 ms on the Windows build, where
+    /// the same conversion on Apple silicon costs 1.4 ms; the in-place swap pays
+    /// one write pass and no fresh pages.
     pub fn publish_rgba(
         &self,
         generation: u64,
         width: u32,
         height: u32,
         timestamp: RationalTime,
-        rgba: &[u8],
+        pixels: Vec<u8>,
     ) -> Result<(), ViewerTextureError> {
         let byte_count = (width as usize)
             .checked_mul(height as usize)
             .and_then(|pixels| pixels.checked_mul(4))
             .filter(|bytes| *bytes <= VIEWER_MAX_FRAME_BYTES)
             .ok_or(ViewerTextureError::InvalidSize)?;
-        if width == 0 || height == 0 || rgba.len() != byte_count {
+        if width == 0 || height == 0 || pixels.len() != byte_count {
             return Err(ViewerTextureError::InvalidPixels);
         }
-
-        let mut bgra = vec![0u8; byte_count];
-        for (source, target) in rgba
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .zip(bgra.as_chunks_mut::<4>().0.iter_mut())
         {
-            let alpha = u32::from(source[3]);
-            if alpha == 255 {
-                // Opaque frames only swap channels; premultiplying by 255 is
-                // the identity, and video frames are opaque.
-                target[0] = source[2];
-                target[1] = source[1];
-                target[2] = source[0];
-            } else {
-                target[0] = premultiply_channel(source[2], alpha);
-                target[1] = premultiply_channel(source[1], alpha);
-                target[2] = premultiply_channel(source[0], alpha);
+            let state = lock(&self.state);
+            if state.generation.is_some_and(|current| generation < current) {
+                return Err(ViewerTextureError::StaleGeneration);
             }
-            target[3] = source[3];
+        }
+
+        let mut pixels = pixels;
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            let alpha = u32::from(pixel[3]);
+            if alpha == 255 {
+                // Premultiplying by 255 is the identity, and video frames are
+                // opaque, so only the red and blue channels swap.
+                pixel.swap(0, 2);
+            } else {
+                let (red, green, blue) = (pixel[0], pixel[1], pixel[2]);
+                pixel[0] = premultiply_channel(blue, alpha);
+                pixel[1] = premultiply_channel(green, alpha);
+                pixel[2] = premultiply_channel(red, alpha);
+            }
         }
 
         let descriptor =
             FrameDescriptor::software(width, height, FramePixelFormat::Bgra8, timestamp)
                 .map_err(|_| ViewerTextureError::InvalidSize)?;
-        let frame = FrameLease::from_software(descriptor, bgra)
+        let frame = FrameLease::from_software(descriptor, pixels)
             .map_err(|_| ViewerTextureError::InvalidPixels)?;
         let mut state = lock(&self.state);
         if state.generation.is_some_and(|current| generation < current) {
@@ -791,6 +855,18 @@ impl ViewerTextureAdapter {
         state.generation = Some(generation);
         state.latest = Some(frame);
         Ok(())
+    }
+
+    /// Publishes borrowed pixels, copying them because the caller keeps them.
+    pub fn publish_rgba_copy(
+        &self,
+        generation: u64,
+        width: u32,
+        height: u32,
+        timestamp: RationalTime,
+        rgba: &[u8],
+    ) -> Result<(), ViewerTextureError> {
+        self.publish_rgba(generation, width, height, timestamp, rgba.to_vec())
     }
 
     /// Acquires the newest frame if Flutter still has room to retain it.
@@ -1003,6 +1079,7 @@ impl ResourceBudget {
             return Err(BudgetAcquireError::ByteLimit {
                 limit: self.limits.max_bytes,
                 requested_bytes: bytes,
+                in_use: state.bytes,
             });
         }
         let projected = state.bytes + bytes;
@@ -1050,8 +1127,17 @@ impl Drop for BudgetLease {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BudgetAcquireError {
-    InFlightLimit { limit: usize },
-    ByteLimit { limit: u64, requested_bytes: u64 },
+    InFlightLimit {
+        limit: usize,
+    },
+    ByteLimit {
+        limit: u64,
+        requested_bytes: u64,
+        /// What other work already holds, which is the number that explains the
+        /// refusal: `requested_bytes` can be well UNDER `limit` and still be rejected
+        /// because the rest is in use.
+        in_use: u64,
+    },
 }
 
 impl fmt::Display for BudgetAcquireError {
@@ -1066,15 +1152,58 @@ impl fmt::Display for BudgetAcquireError {
             Self::ByteLimit {
                 limit,
                 requested_bytes,
+                in_use,
             } => write!(
                 formatter,
-                "runtime byte budget exceeded (limit {limit}, request {requested_bytes})"
+                "runtime byte budget exceeded (limit {limit}, in use {in_use}, request \
+                 {requested_bytes}, short by {})",
+                (in_use + requested_bytes).saturating_sub(*limit)
             ),
         }
     }
 }
 
 impl Error for BudgetAcquireError {}
+
+/// The memory and in-flight ceilings one machine allows across every project.
+///
+/// The render device is already process-global — [`RenderDevice`] is opened once
+/// and shared — but the budgets were not: each [`RuntimeBudgets`] minted its own
+/// counters, so three open projects each believed they had the whole allowance.
+/// That is the same defect shape the export gate fixed for encoders, and it has
+/// the same fix: one process-wide set of counters that every runtime clones.
+///
+/// The numbers are the ones a single project was allowed before, made explicit:
+/// a render may hold four frames of up to 256 MiB in flight, the audio queue is
+/// the ring's own capacity, and decode holds sixteen frames of up to 256 MiB.
+/// They are ceilings, not reservations — a project using none costs none — so
+/// the machine is bounded without an idle project starving an active one.
+pub const MACHINE_RENDER_FRAMES: usize = 4;
+pub const MACHINE_RENDER_BYTES: u64 = 256 * 1024 * 1024;
+pub const MACHINE_DECODE_FRAMES: usize = 16;
+pub const MACHINE_DECODE_BYTES: u64 = 256 * 1024 * 1024;
+pub const MACHINE_AUDIO_BYTES: u64 = 32 * 1024 * 1024;
+pub const MACHINE_AUDIO_IN_FLIGHT: usize = 256;
+
+/// The budgets every runtime in this process shares.
+///
+/// A lane that wants its own counters calls [`RuntimeBudgets::new`] directly, so
+/// nothing about the existing contract changes; production asks for this.
+pub fn machine_budgets() -> RuntimeBudgets {
+    static MACHINE: OnceLock<RuntimeBudgets> = OnceLock::new();
+    MACHINE
+        .get_or_init(|| {
+            RuntimeBudgets::new(
+                BudgetLimits::new(MACHINE_RENDER_FRAMES, MACHINE_RENDER_BYTES)
+                    .expect("nonzero render budget"),
+                BudgetLimits::new(MACHINE_AUDIO_IN_FLIGHT, MACHINE_AUDIO_BYTES)
+                    .expect("nonzero audio budget"),
+                BudgetLimits::new(MACHINE_DECODE_FRAMES, MACHINE_DECODE_BYTES)
+                    .expect("nonzero decode budget"),
+            )
+        })
+        .clone()
+}
 
 /// Separate budgets prevent decode, audio, and render work from consuming one
 /// another's bounded runtime resources.
@@ -1086,6 +1215,15 @@ pub struct RuntimeBudgets {
 }
 
 impl RuntimeBudgets {
+    /// The one set of counters this process shares.
+    ///
+    /// A second call returns the SAME counters, not a second allowance: the
+    /// proof is that a lease taken through one handle is visible through the
+    /// other, which is what a lane asserts.
+    pub fn machine() -> Self {
+        machine_budgets()
+    }
+
     pub fn new(render: BudgetLimits, audio: BudgetLimits, decode: BudgetLimits) -> Self {
         Self {
             render: ResourceBudget::new(render),
@@ -1435,15 +1573,75 @@ impl fmt::Display for CapabilitySelectionError {
 impl Error for CapabilitySelectionError {}
 
 #[cfg(test)]
+mod byte_limit_tests {
+    use super::{BudgetAcquireError, BudgetLimits, RuntimeBudgets};
+
+    #[test]
+    fn a_refusal_names_what_is_already_in_use() {
+        // A person saw `runtime byte budget exceeded (limit 268435456, request 56428200)`
+        // and could not tell why a 56 MB request was refused against a 256 MiB limit:
+        // the number that explains it — what other work already holds — was not in the
+        // sentence. It is now, along with how much the request overshoots by.
+        let limits = BudgetLimits::new(4, 1_000).expect("a usable limit");
+        let budgets = RuntimeBudgets::new(limits, limits, limits);
+        let first = budgets.decode().try_acquire(800).expect("the first fits");
+        match budgets.decode().try_acquire(300) {
+            Err(BudgetAcquireError::ByteLimit {
+                limit,
+                requested_bytes,
+                in_use,
+            }) => {
+                assert_eq!(limit, 1_000);
+                assert_eq!(requested_bytes, 300, "the request was UNDER the limit");
+                assert_eq!(
+                    in_use, 800,
+                    "and the sentence must say what is holding the rest"
+                );
+                let message = BudgetAcquireError::ByteLimit {
+                    limit,
+                    requested_bytes,
+                    in_use,
+                }
+                .to_string();
+                assert!(message.contains("in use 800"), "{message}");
+                assert!(message.contains("short by 100"), "{message}");
+            }
+            other => panic!("expected a byte-limit refusal, got {other:?}"),
+        }
+        drop(first);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::{
         sync::{
-            Barrier,
+            Barrier, Mutex, MutexGuard, PoisonError,
             atomic::{AtomicBool, AtomicUsize},
         },
         thread,
     };
+
+    /// Serialises the lanes that read or charge the PROCESS-GLOBAL budgets.
+    ///
+    /// `RuntimeBudgets::machine()` is one set of counters for the whole process,
+    /// so two lanes that touch it are not independent: one holds a lease while the
+    /// other asserts the machine is empty, and which of them wins is the order the
+    /// test harness happens to schedule. That is a lane defect rather than a
+    /// product one — measured here, `explicit_budgets_are_independent_of_the_machine`
+    /// failed with `left: 268435456` in a full workspace run and passed every time
+    /// on its own.
+    static MACHINE_BUDGET_LOCK: Mutex<()> = Mutex::new(());
+
+    fn lock_machine_budgets() -> MutexGuard<'static, ()> {
+        // A lane that panicked while holding this has already failed; taking the
+        // lock back from the poison keeps the rest of the suite reporting instead
+        // of every later lane failing on a poisoned lock.
+        MACHINE_BUDGET_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
 
     fn time(numerator: i64, denominator: u32) -> RationalTime {
         RationalTime::new(numerator, denominator).unwrap()
@@ -1453,7 +1651,7 @@ mod tests {
     fn viewer_resource_snapshot_tracks_real_leases_across_invalidation() {
         let adapter = ViewerTextureAdapter::default();
         adapter
-            .publish_rgba(7, 1, 1, RationalTime::ZERO, &[255, 0, 0, 255])
+            .publish_rgba(7, 1, 1, RationalTime::ZERO, vec![255, 0, 0, 255])
             .unwrap();
         let lease = adapter.acquire_latest().unwrap();
         assert_eq!(lease.generation(), 7);
@@ -1471,11 +1669,11 @@ mod tests {
         let adapter = ViewerTextureAdapter::default();
         assert!(adapter.advance_generation(4));
         assert_eq!(
-            adapter.publish_rgba(3, 1, 1, time(1, 24), &[200, 100, 50, 128]),
+            adapter.publish_rgba(3, 1, 1, time(1, 24), vec![200, 100, 50, 128]),
             Err(ViewerTextureError::StaleGeneration)
         );
         adapter
-            .publish_rgba(4, 1, 1, time(1, 24), &[200, 100, 50, 128])
+            .publish_rgba(4, 1, 1, time(1, 24), vec![200, 100, 50, 128])
             .unwrap();
 
         let first = adapter.acquire_latest().unwrap();
@@ -1489,7 +1687,7 @@ mod tests {
         assert!(adapter.acquire_latest().is_none());
         drop(first);
         adapter
-            .publish_rgba(5, 1, 1, time(2, 24), &[0, 0, 0, 255])
+            .publish_rgba(5, 1, 1, time(2, 24), vec![0, 0, 0, 255])
             .unwrap();
         assert!(adapter.acquire_latest().is_some());
         drop((second, third));
@@ -1510,20 +1708,47 @@ mod tests {
                 })
                 .collect();
             let adapter = ViewerTextureAdapter::default();
+            let mut convert = Vec::new();
+            for _ in 0..21 {
+                let mut buffer = rgba.clone();
+                let started = std::time::Instant::now();
+                for pixel in buffer.as_chunks_mut::<4>().0 {
+                    if pixel[3] == 255 {
+                        pixel.swap(0, 2);
+                    }
+                }
+                convert.push(started.elapsed().as_secs_f64() * 1000.0);
+                std::hint::black_box(&buffer);
+            }
+            let mut wrap = Vec::new();
+            for _ in 0..21 {
+                let buffer = rgba.clone();
+                let started = std::time::Instant::now();
+                let arc: Arc<[u8]> = Arc::from(buffer.into_boxed_slice());
+                wrap.push(started.elapsed().as_secs_f64() * 1000.0);
+                std::hint::black_box(&arc);
+            }
             let mut samples = Vec::new();
             for _ in 0..21 {
                 let started = std::time::Instant::now();
                 adapter
-                    .publish_rgba(1, width, height, RationalTime::ZERO, &rgba)
+                    .publish_rgba(1, width, height, RationalTime::ZERO, rgba.clone())
                     .unwrap();
                 samples.push(started.elapsed().as_secs_f64() * 1000.0);
             }
             samples.sort_by(f64::total_cmp);
+            convert.sort_by(f64::total_cmp);
+            wrap.sort_by(f64::total_cmp);
             println!(
                 "viewer publish {label} 1920x1080: min {:.2} ms / p50 {:.2} ms / max {:.2} ms",
                 samples[0],
                 samples[samples.len() / 2],
                 samples[samples.len() - 1],
+            );
+            println!(
+                "viewer convert {label}: p50 {:.2} ms; arc-wrap: p50 {:.2} ms",
+                convert[convert.len() / 2],
+                wrap[wrap.len() / 2],
             );
         }
     }
@@ -1585,8 +1810,9 @@ mod tests {
 
         let software =
             FrameDescriptor::software(2, 2, FramePixelFormat::Rgba8, time(0, 1)).unwrap();
-        let lease = FrameLease::from_software(software, vec![1, 2, 3, 4]).unwrap();
-        assert_eq!(lease.software_bytes(), Some(&[1, 2, 3, 4][..]));
+        let pixels = vec![7; 2 * 2 * 4];
+        let lease = FrameLease::from_software(software, pixels.clone()).unwrap();
+        assert_eq!(lease.software_bytes(), Some(pixels.as_slice()));
         assert!(FrameLease::from_software(descriptor, Vec::new()).is_err());
     }
 
@@ -1652,6 +1878,58 @@ mod tests {
         assert_eq!(consumer.join().unwrap(), Err(QueueReceiveError::Closed));
     }
 
+    /// Two handles are ONE set of counters, not two allowances.
+    ///
+    /// The defect this pins: every runtime minted its own budgets, so three open
+    /// projects each believed it had the whole memory allowance. "Shares the
+    /// allowance" is only meaningful if SPENDING is shared, so the assertion is
+    /// that a lease taken through one handle is visible through the other.
+    #[test]
+    fn the_machine_budgets_are_one_allowance_not_many() {
+        let _machine = lock_machine_budgets();
+        let first = RuntimeBudgets::machine();
+        let second = RuntimeBudgets::machine();
+        let lease = first
+            .decode()
+            .try_acquire(1_024)
+            .expect("within the allowance");
+        assert_eq!(
+            second.decode().bytes_in_use(),
+            1_024,
+            "a second handle must see the bytes the first one charged"
+        );
+        lease.release();
+        assert_eq!(second.decode().bytes_in_use(), 0);
+        // One project may use the whole machine when nothing else is running;
+        // the ceiling is the machine's, not a per-project reservation.
+        let whole = second
+            .decode()
+            .try_acquire(MACHINE_DECODE_BYTES)
+            .expect("one project may use the whole machine");
+        assert!(
+            first.decode().try_acquire(1).is_err(),
+            "one more byte must be refused once the machine is full"
+        );
+        whole.release();
+        assert_eq!(first.decode().bytes_in_use(), 0);
+    }
+
+    /// A lane that wants isolation still gets it, which is why `new` stayed.
+    #[test]
+    fn explicit_budgets_are_independent_of_the_machine() {
+        // The machine counters are process-global, so this lane has to own them
+        // while it asserts they were not charged.
+        let _machine = lock_machine_budgets();
+        let limits = BudgetLimits::new(2, 1_024).expect("valid limits");
+        let mine = RuntimeBudgets::new(limits, limits, limits);
+        let _held = mine.decode().try_acquire(1_024).expect("within the limit");
+        assert_eq!(
+            RuntimeBudgets::machine().decode().bytes_in_use(),
+            0,
+            "a lane's own budget must not charge the machine"
+        );
+    }
+
     #[test]
     fn separate_runtime_budgets_enforce_bytes_and_release() {
         let limits = BudgetLimits::new(1, 10).unwrap();
@@ -1672,6 +1950,7 @@ mod tests {
             Err(BudgetAcquireError::ByteLimit {
                 limit: 10,
                 requested_bytes: 11,
+                in_use: 0,
             })
         ));
     }
@@ -1702,6 +1981,7 @@ mod tests {
             Err(BudgetAcquireError::ByteLimit {
                 limit: 10,
                 requested_bytes: 11,
+                in_use: 0,
             })
         ));
         assert_eq!(
@@ -1773,5 +2053,54 @@ mod tests {
                 policy: RuntimeSelectionPolicy::HardwareOnly,
             })
         );
+    }
+}
+
+#[cfg(test)]
+mod frame_lease_length_tests {
+    use super::{FrameDescriptor, FrameLease, FrameLeaseError, FramePixelFormat};
+    use or_core::RationalTime;
+
+    fn descriptor(format: FramePixelFormat, width: u32, height: u32) -> FrameDescriptor {
+        FrameDescriptor::software(width, height, format, RationalTime::ZERO).unwrap()
+    }
+
+    #[test]
+    fn a_packed_picture_costs_four_bytes_a_pixel_and_a_planar_one_three_halves() {
+        assert_eq!(
+            FramePixelFormat::Rgba8.packed_len(1920, 1080),
+            Some(1920 * 1080 * 4)
+        );
+        assert_eq!(FramePixelFormat::Bgra8.packed_len(2, 2), Some(16));
+        assert_eq!(
+            FramePixelFormat::Nv12.packed_len(1920, 1080),
+            Some(1920 * 1080 * 3 / 2)
+        );
+        assert_eq!(FramePixelFormat::P010.packed_len(4, 4), Some(4 * 4 * 3));
+    }
+
+    #[test]
+    fn a_lease_shorter_than_its_descriptor_is_refused_at_construction() {
+        // The picture is 2x2 RGBA, so four bytes cannot be it. Before this
+        // check the lease was accepted and the consumer read past the end.
+        let short =
+            FrameLease::from_software(descriptor(FramePixelFormat::Rgba8, 2, 2), vec![1, 2, 3, 4]);
+        assert_eq!(
+            short.err(),
+            Some(FrameLeaseError::FrameBytesTooShort {
+                expected: 16,
+                found: 4,
+            })
+        );
+    }
+
+    #[test]
+    fn a_lease_that_holds_its_whole_picture_is_accepted() {
+        let lease = FrameLease::from_software(
+            descriptor(FramePixelFormat::Nv12, 4, 2),
+            vec![9; 4 * 2 * 3 / 2],
+        )
+        .unwrap();
+        assert_eq!(lease.software_bytes().map(<[u8]>::len), Some(4 * 2 * 3 / 2));
     }
 }

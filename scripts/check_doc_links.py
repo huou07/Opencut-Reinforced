@@ -31,13 +31,42 @@ ARCHIVE_OK = ("docs/archive/",)
 WORKSPACE_ROOTS = ("tooling/dsh-or-skills/",)
 
 
+MARKDOWN_SUFFIXES = (".md", ".markdown")
+
+
 def tracked_markdown() -> list[Path]:
+    """Tracked markdown, relative to the repository root whatever the cwd is.
+
+    `git ls-files` without `-C` answers for the current directory, so a gate
+    invoked from a subdirectory silently checked a subset — from `apps/or_app`
+    it reported `PASS (0 markdown file(s) checked)`, which is worse than a
+    failure because it looks like a pass.
+    """
+    # The suffix filter is applied here rather than as a pathspec glob. A
+    # pathspec is interpreted by the git that happens to be first on `PATH`, and
+    # they do not agree: MSYS2's git, when it is launched by a Windows process
+    # with a MSYS2 bin directory ahead of Git for Windows, answers `*.md`
+    # with the five root-level files and no others. Measured 2026-11-12 on the
+    # Windows host: this gate reported `PASS (5 markdown file(s) checked)` while
+    # 217 tracked documents were unlinted. Listing every file and matching the
+    # extension in Python gives the same answer on every host and every git.
     try:
-        out = subprocess.run(["git", "ls-files", "-z", "*.md", "*.markdown"],
-                             capture_output=True, text=True, check=True).stdout
+        # Bytes, decoded here. `text=True` decodes a pipe with the LOCALE encoding, and on
+        # a Chinese or Western Windows install that is cp1252/cp936: one byte in a tracked
+        # file name fails, the reader thread dies, and `.stdout` arrives as None. A gate
+        # must not depend on the machine's code page.
+        out = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "ls-files", "-z"],
+            capture_output=True,
+            check=True,
+        ).stdout.decode("utf-8", errors="replace")
     except (subprocess.CalledProcessError, FileNotFoundError):
         return []
-    return [Path(p) for p in out.split("\0") if p]
+    return [
+        Path(p)
+        for p in out.split("\0")
+        if p and p.endswith(MARKDOWN_SUFFIXES)
+    ]
 
 
 def is_skipped(path: Path) -> bool:
@@ -48,17 +77,30 @@ def is_skipped(path: Path) -> bool:
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
+def repo_relative(doc: Path) -> str:
+    """`doc` with forward slashes, whatever separator the host produced.
+
+    `git ls-files` prints POSIX paths, but `Path` re-spells them with the host
+    separator, so a `str(doc).startswith("docs/archive/")` test silently stops
+    matching on Windows and the archive exemption, the skill-root exemption and
+    every prefix rule below turn into dead code on that host.
+    """
+    return doc.as_posix()
+
+
 def link_base(doc: Path) -> Path:
     """The directory a link in `doc` is written relative to.
 
     Documentation names files next to itself. Skill instructions name files in
     the project root the skill runs inside, so they resolve from the root.
     """
-    doc_path = str(doc)
+    doc_path = repo_relative(doc)
     for prefix in WORKSPACE_ROOTS:
         if doc_path.startswith(prefix):
             return REPO_ROOT
-    return doc.parent
+    if doc.is_absolute():
+        return doc.parent
+    return REPO_ROOT / doc.parent
 
 
 def main(argv: list[str]) -> int:
@@ -66,10 +108,13 @@ def main(argv: list[str]) -> int:
     broken: list[tuple[Path, str, str]] = []
 
     for doc in targets:
-        if is_skipped(doc) or not doc.is_file():
+        # Tracked paths are repository-relative, so every filesystem question
+        # about one is asked against the root rather than the current directory.
+        absolute = (REPO_ROOT / doc).resolve() if not doc.is_absolute() else doc
+        if is_skipped(doc) or not absolute.is_file():
             continue
         try:
-            text = doc.read_text(encoding="utf-8", errors="ignore")
+            text = absolute.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
         # Fenced code blocks quote paths as examples; a broken link there is
@@ -90,7 +135,7 @@ def main(argv: list[str]) -> int:
                 continue
             # Archived documents keep their historical paths verbatim as
             # evidence; rewriting them would falsify the record.
-            if str(doc).startswith(ARCHIVE_OK):
+            if repo_relative(doc).startswith(ARCHIVE_OK):
                 continue
             resolved = (link_base(doc) / path_part).resolve()
             if not resolved.exists():

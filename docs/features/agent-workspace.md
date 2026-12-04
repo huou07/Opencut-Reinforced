@@ -1,6 +1,6 @@
 # Feature — Agent Workspace
 
-Last reviewed: 2026-11-05
+Last reviewed: 2026-11-27
 
 Scope: the workspace the assistant opens by default, its `AGENTS.md` index,
 guides, skills and tools, and how the app installs and binds it to the open
@@ -36,6 +36,68 @@ asks for that. A style pack holds the reusable method (timing, palette, camera,
 beat shape, cue rules, voice settings) without any story content; the machinery
 templates hold the scripts. `.agents/skills` is the harness's project skill root;
 the app does not copy skills into a user-global directory.
+
+## A reading verb refuses an option instead of dropping it
+
+`or effects presets list --query TEXT` used to answer with the whole store. The verb
+read the preset directory and never consulted the option parser, so a caller that
+asked to filter a listing received every row and no hint that the filter was
+discarded — which reads as "there is only one preset" rather than as an error. The
+same was true of `or effects transitions list`.
+
+Both now pass their arguments through the same parser the writing verbs use, with no
+flags declared, so an option neither takes is refused with `unknown option`. A lane
+probes one unknown flag per sub-action of all four nested groups (`motion asset`,
+`assets user`, `effects presets`, `effects transitions`) through the shipped binary,
+because the flag-vs-usage surveys cannot see this case: they compare what a usage
+LINE promises against what a verb ACCEPTS, and a verb that parses nothing accepts
+everything.
+
+## Every verb the help names is a verb the refusal names
+
+An agent learns the CLI surface without documentation, from two places: the
+`--help` block for a noun, and the sentence an unknown action prints. Those two
+now name the same set.
+
+They did not. `or timeline --help` documented 48 verbs and all 48 dispatched, while
+the refusal listed 44: `add-keyframe`, `clear-animation`, `loudness-target` and
+`plan` were missing. Guessing a verb is exactly how an agent finds the surface, so
+`or timeline plans` taught it a surface that did not include `plan` — the verb the
+render-plan guides tell it to use.
+
+Fixing that one list was worth nothing on its own, so the same comparison ran
+against every noun with an action list and found two more gaps: `or project`
+documents `audit` and `receipt` and its refusal named neither — `receipt` is the
+verb that answers what a delivered file actually rendered — and `or effects`
+documents `transitions` and its refusal named only the other three.
+
+`crates/or_cli/tests/commands.rs` now has two lanes for this, one for the timeline
+list and one over `project`, `media`, `motion`, `workspace`, `export`, `assets`,
+`effects` and `composition`. Both parse the help OUTPUT, assert each documented verb
+answers its own scoped help, and assert the refusal names every one — because a
+lane that compared a constant with itself would agree with itself. `lut` and
+`recovery` print no help block, and a nested noun like `or effects presets` has no
+scoped help, so those are outside the check and are named as such in the evidence
+page rather than silently skipped.
+
+The same question applies one level down, to the flags on a verb's own line, and
+two more defects were there. `or timeline tracks` is printed on a line it shares
+with `markers`: `tracks|markers … [--offset N] [--limit N]`. `markers` really does
+paginate, while `timeline.tracks` calls `parse_empty_arguments` — so the line
+promised pagination that half of it refused. `roll-clip` printed the `--edge
+start|end --to NUM/DEN` shape of its neighbour `trim-clip` while the command it
+sends rolls a shared boundary by a signed `--delta`.
+
+The reverse direction mattered more. `set-clip-visual` accepts `--bypass`,
+`--clear-effects` and `--preset` and printed none of them; `--preset` is how a
+saved look is applied, which the effects guides tell a person to use. A flag
+nobody documents still works, so the only way to find it is to guess the right
+word — which is the same failure as the verb list, with less to read.
+
+Both directions are lanes now, over all 48 timeline verbs. The second one runs its
+few thousand probes in parallel (53 s serial, 4 s at eight workers) and reports
+`or timeline set-clip-visual accepts --preset and never prints it` when a flag goes
+missing from a line again.
 
 ## Installation
 
@@ -99,7 +161,7 @@ pointer carries the same path, so `or mcp` and the CLI agree.
 Every project edit has a validated CLI verb. The timeline settings verbs cover
 what the inspector shows — `set-clip-visual` (transform, crop, opacity, effects,
 transitions), `set-clip-audio` (gain, pan, fades), `set-clip-playback` (speed,
-reverse, freeze), `set-canvas`, and `move-clips` for a group — and
+reverse, freeze), `set-canvas`, `set-shutter`, and `move-clips` for a group — and
 `timeline set-text` covers title and caption styling. `export start|status|cancel`
 renders the sequence, and `captions export` writes subtitles. Microphone
 recording, cloud narration and the speech-model picker remain app-only because
@@ -141,6 +203,43 @@ they are capture or provider surfaces, not project edits.
   workspace `AGENTS.md` and the five skills. The bundle test also refuses any
   `videos/` entry, so a finished production cannot ship as workspace content.
 
+## A refusal names the move, not the engine's fragment
+
+The window has one table that turns a refusal code into a sentence. Twenty codes a
+timeline or media command can return were not in it: a locked track, a clip that is no
+longer there, a group still fed by tracks, media already imported, a drop that lands
+inside a clip. Each reached a person as lowercase engine prose — "timeline clip overlaps
+another clip on the same track" — which describes the state and says nothing about what
+to do with the clip in hand.
+
+All twenty now say what resolves them: unlock it in the track header, trim the clip it
+runs into, point those tracks elsewhere. The set is enumerated from
+`operation_error_code`, the function that decides every code path that reaches the
+window, and the lane asserts both halves — the sentence is present, and the engine's
+text did not win.
+
+The set is now derived rather than restated. `OperationErrorCode` publishes with
+`SCREAMING_SNAKE_CASE`, so a variant's NAME is the code it writes, and
+`crates/or_app_bridge/tests/refusal_sentences.rs` reads the variant list out of
+`crates/or_core/src/application/types.rs`, derives each code the way serde does, and
+requires one in the app's table. A lane that listed the twenty by hand would pass for
+ever while the twenty-first reached a person as engine prose — which is how the first
+twenty got there.
+
+Both directions are held: a sentence removed from the table reports which code a person
+would now read the engine's words for, and a refusal ADDED to the enum reports the code
+that did not exist when the lane was written.
+
+The project HOST's own refusals are held the same way. Six codes a project command can
+be refused with had no sentence — a host that is closing, that lost its lock, that was
+replaced under an attachment, a stale revision, a different project id, a stale instance
+— and each reached a person as the engine's fragment: "project host is closing" beside a
+save button that had already been pressed. They now say whether the work survived and
+what to do next, and `crates/or_app_bridge/tests/project_refusal_sentences.rs` scans the
+project API for project-level literals so the next one cannot arrive without a sentence.
+It scans the API rather than modelling the functions that write the codes, because the
+export table's first extractor modelled its shapes and found four of eighteen.
+
 ## Gaps
 
 - No in-app editor or "reveal in Finder" for the workspace; it is a folder the
@@ -180,3 +279,4 @@ they are capture or provider surfaces, not project edits.
 - [motionscene.md](motionscene.md)
 - [skills.md](../operations/skills.md)
 - [security-boundaries.md](../architecture/security-boundaries.md)
+- [../specs/features/agent-workspace/spec.md](../specs/features/agent-workspace/spec.md) — the normative contract this document describes

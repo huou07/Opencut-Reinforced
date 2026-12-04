@@ -120,10 +120,22 @@ class _Spec {
     this.raw,
     this.pickList, {
     this.exportWriteDenied = false,
+    this.textScale = 1,
+    this.devicePixelRatio = 1,
   });
 
   final String name;
   final ({double width, double height})? viewport;
+
+  /// The window's pixel density. A Retina or a 150 % Windows display is the
+  /// normal case, and a layout that only holds at 1.0 is a layout that fails on
+  /// most real machines.
+  final double devicePixelRatio;
+
+  /// The user's text-size preference. A desktop app is measured at 100 %, but
+  /// the same layout is what a person with a 130 % or 200 % system setting sees,
+  /// and nothing in the suite could express that before this field existed.
+  final double textScale;
   final List<Map<String, Object?>> steps;
   final Map<String, Object?> raw;
   final List<String> pickList;
@@ -154,6 +166,9 @@ class _Spec {
         height: (viewport['height'] as num).toDouble(),
       );
     }
+    final textScale = (decoded['text_scale'] as num?)?.toDouble() ?? 1;
+    final devicePixelRatio =
+        (decoded['device_pixel_ratio'] as num?)?.toDouble() ?? 1;
     final steps = <Map<String, Object?>>[];
     for (final step in (decoded['steps'] as List? ?? const [])) {
       if (step is Map<String, Object?>) steps.add(step);
@@ -169,6 +184,8 @@ class _Spec {
       decoded,
       picks,
       exportWriteDenied: decoded['exportWriteDenied'] == true,
+      textScale: textScale,
+      devicePixelRatio: devicePixelRatio,
     );
   }
 }
@@ -275,9 +292,11 @@ class _Runner {
 
   Future<void> run() async {
     final viewport = spec.viewport ?? (width: 1280, height: 800);
-    tester.view.devicePixelRatio = 1.0;
+    tester.view.devicePixelRatio = spec.devicePixelRatio;
     tester.view.physicalSize = Size(viewport.width, viewport.height);
+    tester.platformDispatcher.textScaleFactorTestValue = spec.textScale;
     addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
     picker = _FixturePicker(
       Directory(artifacts.replacements.path),
@@ -353,6 +372,8 @@ class _Runner {
       'viewport': spec.viewport == null
           ? null
           : {'width': spec.viewport!.width, 'height': spec.viewport!.height},
+      'text_scale': spec.textScale,
+      'device_pixel_ratio': spec.devicePixelRatio,
       'result': ok ? 'PASS' : 'FAIL',
       'steps': results.map((result) => result.toJson()).toList(),
     };
@@ -489,6 +510,7 @@ class _Runner {
       case 'tap':
         await _act(step, (finder) async {
           await _scrollIntoView(finder, settle: step['settle'] != false);
+          _requireHitTestable('tap', finder, step);
           await tester.tap(finder);
         });
         // `settle: false` keeps a measured interaction honest: a fixed settle
@@ -663,6 +685,79 @@ class _Runner {
         picker.next = '${step['next']}';
         result.detail = 'next pick: ${picker.next}';
         return;
+      case 'dir':
+        // What a journey can see on disk is the difference between the app
+        // saying it saved something and something being there. Recorded as
+        // evidence, never asserted by position.
+        final listing = _scenarioListing(step);
+        artifacts.writeJson('dir-${step['name'] ?? result.index}.json', {
+          'directory': artifacts.replacements.path,
+          'files': listing,
+        });
+        result.detail = listing.isEmpty
+            ? 'directory is empty'
+            : listing.join(', ');
+        return;
+      case 'expect_file':
+        if (!_scenarioHas(step)) {
+          throw _StepFailure(
+            'file_missing',
+            'no file matching ${step['name_regex']} is in the project directory',
+          );
+        }
+        result.detail = _scenarioListing(step).join(', ');
+        return;
+      case 'expect_no_file':
+        if (_scenarioHas(step)) {
+          throw _StepFailure(
+            'file_present',
+            'a file matching ${step['name_regex']} is still in the project directory',
+          );
+        }
+        return;
+      case 'expect_file_json':
+        // A UI assertion is not a persistence assertion. This reads the file the
+        // app actually wrote and compares one value inside it, so a journey can
+        // state "the project keeps this" rather than "the panel showed it".
+        final file = _scenarioFile(step);
+        if (file == null) {
+          throw _StepFailure(
+            'file_missing',
+            'no file matching ${step['name_regex']} is in the project directory',
+          );
+        }
+        final Object? actual;
+        try {
+          actual = _jsonPointer(
+            jsonDecode(file.readAsStringSync()),
+            '${step['path']}',
+          );
+        } on FormatException catch (error) {
+          throw _StepFailure('bad_project', '${file.path} is not JSON: $error');
+        }
+        if (step['absent'] == true) {
+          // An address that must not exist. Comparing against a value cannot say
+          // "there is no second effect": a missing value equals null, and a claim
+          // that reads as "null == null" would pass whether the entry is gone or
+          // the path was never right.
+          if (actual != null) {
+            throw _StepFailure(
+              'still_present',
+              'expected ${step['path']} to be absent but it is $actual',
+            );
+          }
+          result.detail = '${step['path']} is absent';
+          return;
+        }
+        final expected = step['value'];
+        if (actual == null || '$actual' != '$expected') {
+          throw _StepFailure(
+            'wrong_value',
+            'expected ${step['path']} to be $expected but it is $actual',
+          );
+        }
+        result.detail = '${step['path']}=$actual';
+        return;
       case 'scroll':
         final finder = _requireFinder(step);
         await tester.drag(
@@ -675,18 +770,46 @@ class _Runner {
         // Long inspectors build rows lazily, so `ensureVisible` cannot find a
         // row that was never built. Drag the named scroll view in steps until
         // the target exists, then reveal it fully.
+        // A row's distance below the viewport is not a fact a scenario should
+        // have to know, and a pointer drag is not a reliable way to travel: a
+        // patch of the list that captures pointers — a curve graph, a colour
+        // wheel pad — swallows the drag and the position stops moving. Measured
+        // 2026-11-16 on effect-reset, where a -260 px drag over the tone-curve
+        // section never reached the brightness field above it while a -600 px
+        // drag did.
+        //
+        // So travel by position instead of by gesture: jump the named list by
+        // `dy` until the target exists or the list reaches its end. A field that
+        // is genuinely absent still fails, and it fails without a timeout.
         final target = _requireFinder(step);
         final scroller = find.byKey(
           ValueKey('${step['scroll'] ?? 'inspector-scroll'}'),
         );
-        final delta = (step['dy'] as num?)?.toDouble() ?? -600;
-        final limit = (step['steps'] as num?)?.toInt() ?? 12;
+        // A drag of `dy` moves the content, so the offset moves the other way:
+        // dragging up by 260 reveals the rows 260 px further down.
+        // `steps` is no longer a budget. It used to be, and a section added
+        // above a field then pushed it out of reach of a journey that had not
+        // changed: measured 2026-11-16, `effect-reset` asked for 16 steps of
+        // 260 px, and the brightness field sits past that because the effects
+        // section is below the curves, the table and the key. The list's own end
+        // is the stop condition, so the count a scenario happens to name is a
+        // hint rather than a limit on how far the product may grow.
+        final delta = -((step['dy'] as num?)?.toDouble() ?? -600);
+        const limit = 256;
         for (var attempt = 0; attempt < limit; attempt++) {
           if (target.evaluate().isNotEmpty) {
             await _scrollIntoView(target);
             return;
           }
-          await tester.drag(scroller, Offset(0, delta));
+          final position = _scrollPosition(scroller);
+          if (position == null) {
+            break;
+          }
+          final next = (position.pixels + delta)
+              .clamp(position.minScrollExtent, position.maxScrollExtent)
+              .toDouble();
+          if (next == position.pixels) break;
+          position.jumpTo(next);
           await _settle();
         }
         if (target.evaluate().isEmpty) {
@@ -971,6 +1094,74 @@ class _Runner {
     return inline.isEmpty ? null : inline;
   }
 
+  /// The one file in the staged directory the step's regex names, or null.
+  File? _scenarioFile(Map<String, Object?> step) {
+    final directory = Directory(artifacts.replacements.path);
+    if (!directory.existsSync()) return null;
+    final pattern = step['name_regex'];
+    final regex = pattern == null ? null : RegExp('$pattern');
+    File? firstMatch;
+    for (final entry in directory.listSync()) {
+      final name = entry.path.split(Platform.pathSeparator).last;
+      if (entry is! File) continue;
+      if (regex != null) {
+        if (regex.hasMatch(name)) return entry;
+        continue;
+      }
+      // With no pattern the step means "the project", so a project file wins
+      // over whatever else the directory holds. Staged media sits in the same
+      // folder, and on some hosts it sorts first: a run on Windows decoded the
+      // fixture's MP4 as UTF-8 and reported `Failed to decode data using
+      // encoding 'utf-8'` for a step that only wanted to read the project.
+      if (name.endsWith('.orproj')) return entry;
+      firstMatch ??= entry;
+    }
+    return firstMatch;
+  }
+
+  /// Walks a dot-separated path into a decoded project document. Numeric
+  /// segments index lists, so a value inside the first clip is addressable
+  /// without a query language.
+  Object? _jsonPointer(Object? document, String path) {
+    var current = document;
+    for (final segment in path.split('.')) {
+      if (segment.isEmpty) continue;
+      if (current is Map) {
+        current = current[segment];
+      } else if (current is List) {
+        final index = int.tryParse(segment);
+        if (index == null || index < 0 || index >= current.length) return null;
+        current = current[index];
+      } else {
+        return null;
+      }
+      if (current == null) return null;
+    }
+    return current;
+  }
+
+  /// The names beside the staged project, filtered to the step's regex when
+  /// it gives one. The project and its sidecar are the app's own files: the
+  /// harness reads the directory, it never writes there.
+  List<String> _scenarioListing(Map<String, Object?> step) {
+    final directory = Directory(artifacts.replacements.path);
+    if (!directory.existsSync()) return const [];
+    final pattern = step['name_regex'];
+    final regex = pattern == null ? null : RegExp('$pattern');
+    final names = [
+      for (final entry in directory.listSync())
+        if (entry.path.split(Platform.pathSeparator).last.isNotEmpty)
+          entry.path.split(Platform.pathSeparator).last,
+    ]..sort();
+    return [
+      for (final name in names)
+        if (regex == null || regex.hasMatch(name)) name,
+    ];
+  }
+
+  bool _scenarioHas(Map<String, Object?> step) =>
+      _scenarioListing(step).isNotEmpty;
+
   Finder _anyFinder(Map<String, Object?> step) {
     final selector = _selector(step);
     if (selector == null) {
@@ -1126,9 +1317,69 @@ class _Runner {
   /// 2026-10-18 on the compact editor at 320x440, the timeline's Add Audio button
   /// reported a successful tap and no track was added, because the button had
   /// just been scrolled into view inside a horizontal viewport.
+
+  /// The position of the list named by `scroller`, or `null` when it cannot be
+  /// read yet.
+  ///
+  /// The key sits on the widget that owns the list — a `SingleChildScrollView`,
+  /// not the `Scrollable` it builds inside — so the state is read from the
+  /// scrollable descendant rather than from the keyed element itself.
+  ScrollPosition? _scrollPosition(Finder scroller) {
+    final inner = find.descendant(
+      of: scroller,
+      matching: find.byType(Scrollable),
+    );
+    if (inner.evaluate().isEmpty) return null;
+    return tester.state<ScrollableState>(inner.first).position;
+  }
+
   Future<void> _scrollIntoView(Finder finder, {bool settle = true}) async {
     await tester.ensureVisible(finder);
     if (settle) await _settle();
+  }
+
+  /// Refuses a tap that would land on nothing.
+  ///
+  /// `WidgetTester.tap` sends the pointer at the centre of the widget's box and
+  /// does not care what is painted on top of it, so a control that is scrolled
+  /// out of its clip — or covered by another lane — takes the tap as a silent
+  /// no-op while the step reports `ok`. Measured 2026-11-14 at 900x620: the
+  /// empty timeline's Import Media button sat under the tool dock, the tap hit
+  /// the dock, the step passed, and the failure surfaced a step later as a
+  /// timeout that named the wrong thing.
+  void _requireHitTestable(
+    String op,
+    Finder finder,
+    Map<String, Object?> step,
+  ) {
+    // The control can disappear between the existence check in `_act` and this
+    // call — an export that finishes while the step is being prepared, a panel
+    // that closes under the pointer. That is a real refusal too: the tap would
+    // hit nothing.
+    final elements = finder.evaluate();
+    if (elements.isEmpty) {
+      throw _StepFailure(
+        'not_found',
+        '${_selector(step)} disappeared before $op could reach it',
+      );
+    }
+    final center = tester.getCenter(finder.first);
+    final result = tester.hitTestOnBinding(center, viewId: tester.view.viewId);
+    final box = elements.first.renderObject;
+    final hit = result.path.any((entry) => identical(entry.target, box));
+    if (hit) return;
+    // Name what the pointer DID reach: "covered" without a witness leaves the next
+    // person guessing, and a refusal that cannot be reproduced by hand is a refusal
+    // nobody can act on.
+    final reached = result.path
+        .map((entry) => entry.target.runtimeType.toString())
+        .take(6)
+        .join(' -> ');
+    throw _StepFailure(
+      'not_hittable',
+      'the centre of ${_selector(step)} is covered by $reached: $op would land on '
+          'another widget and report success without acting',
+    );
   }
 
   // -- observation -------------------------------------------------------
@@ -1433,20 +1684,50 @@ class _FixturePicker extends FileSelectorProjectPicker {
     // media, which keeps the import path (picker -> Rust probe) real.
     String? copied;
     String? projectFixture;
+    String? recoveryFixture;
+    // A `.cube` is not media and not a project: it belongs in the project's own
+    // lut folder, which is where the engine looks for the table a clip names.
+    final lutFixtures = <String>[];
     for (final fixture in fixtures) {
-      if (!fixture.startsWith('copy:')) continue;
-      final source = _fixtureSource(fixture.substring('copy:'.length));
+      // `copy:` is the media an import picks; `input:` is the file a companion
+      // job's dialog answers, which may be a video rather than a scene;
+      // `recovery:` is the sidecar a crashed session leaves beside its project.
+      final isInput = fixture.startsWith('input:');
+      final isRecovery = fixture.startsWith('recovery:');
+      final isLut = fixture.startsWith('lut:');
+      if (!fixture.startsWith('copy:') && !isInput && !isRecovery && !isLut) {
+        continue;
+      }
+      final prefix = isLut
+          ? 'lut:'
+          : (isRecovery ? 'recovery:' : (isInput ? 'input:' : 'copy:'));
+      final source = _fixtureSource(fixture.substring(prefix.length));
       if (!source.existsSync()) continue;
       // A copied `.orproj` fixture is the project the scenario opens; it lives
       // in the scenario directory so a save writes there, not into the
       // repository fixture.
+      if (isLut) {
+        lutFixtures.add(source.path);
+        continue;
+      }
+      if (isRecovery) {
+        recoveryFixture ??= source.path;
+        continue;
+      }
       if (source.path.toLowerCase().endsWith('.orproj')) {
         projectFixture ??= source.path;
         continue;
       }
-      if (copied != null) continue;
+      if (copied != null && companionInput != null) continue;
       final target = '${directory.path}/${source.uri.pathSegments.last}';
       source.copySync(target);
+      // A JSON fixture is the file a companion job renders, not media: it is
+      // what the file dialog answers, so the start button can be driven.
+      if (isInput || source.path.toLowerCase().endsWith('.json')) {
+        companionInput ??= target;
+        continue;
+      }
+      if (copied != null) continue;
       // A companion tool's record belongs to the file it describes, so picking
       // the file picks its provenance with it. Copying the media alone would
       // make a rendered result look like a plain import in the library.
@@ -1473,6 +1754,20 @@ class _FixturePicker extends FileSelectorProjectPicker {
     if (projectFixture != null) {
       File(projectFixture).copySync(project);
     }
+    // The sidecar is named after the project file it belongs to, so staging it
+    // under the project's own name is what a real crash leaves on disk.
+    if (recoveryFixture != null) {
+      File(recoveryFixture)
+          .copySync('${directory.path}/.scenario.orproj.or-recovery');
+    }
+    if (lutFixtures.isNotEmpty) {
+      final folder = Directory('${directory.path}/.scenario.or-luts')
+        ..createSync(recursive: true);
+      for (final lut in lutFixtures) {
+        final name = lut.split(Platform.pathSeparator).last;
+        File(lut).copySync('${folder.path}/$name');
+      }
+    }
   }
 
   final Directory directory;
@@ -1480,6 +1775,19 @@ class _FixturePicker extends FileSelectorProjectPicker {
   /// The caption import journey needs a real SubRip file the review dialog
   /// can read. The fixture picker writes one into the scenario directory so
   /// the import runs through the real preview and import commands.
+  /// What the companion file dialog answers, and which file it was asked for.
+  String? companionInput;
+  String? companionInputAsked;
+
+  @override
+  Future<String?> openCompanionInput({
+    required String label,
+    required List<String> extensions,
+  }) async {
+    companionInputAsked = '$label (${extensions.join(',')})';
+    return companionInput;
+  }
+
   @override
   Future<String?> openCaptionFile() async {
     final path = '${directory.path}/scenario-captions.srt';

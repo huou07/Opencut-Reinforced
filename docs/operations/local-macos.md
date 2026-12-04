@@ -1,6 +1,6 @@
 # Local macOS Development and Verification
 
-Last reviewed: 2026-11-01
+Last reviewed: 2026-11-25
 
 Scope: the concrete commands for this host — build, run, check, measure — and
 the traps that cost real time. Generic policy is in
@@ -80,17 +80,64 @@ public release claim are macOS 13+.
 
 ## FFmpeg library path
 
-Crates that link FFmpeg need the cached prefix on the loader path:
+Crates that link FFmpeg need the cached prefix on the loader path. Pin it once,
+into the cargo config, rather than exporting a variable per command:
 
 ```sh
-DYLD_FALLBACK_LIBRARY_PATH="$HOME/Library/Caches/OpencutReinforced/ffmpeg-8.1.3-macos-image-support/ffmpeg-install/lib" \
-  cargo test -p or_app_bridge --lib
+PREFIX="$HOME/Library/Caches/OpencutReinforced/ffmpeg-8.1.3-macos-image-support/ffmpeg-install"
+bash scripts/configure_macos_cargo_for_ffmpeg.sh "$PREFIX"
 ```
 
-Without it the test binary aborts with `Library not loaded: @rpath/libavutil.60.dylib`.
-`cargo test -p or_core` needs no such variable.
-Without it the test binary aborts with `Library not loaded: @rpath/libavutil.60.dylib`.
-`cargo test -p or_core` needs no such variable.
+That writes `~/.cargo/config.toml` with three lines that each do a different job:
+`rustflags = ["-C", "link-arg=-Wl,-rpath,$PREFIX/lib"]` bakes an **absolute**
+rpath into every binary, `FFMPEG_DIR` decides which prefix the build links
+against, and `PKG_CONFIG_PATH` names the same one. Without the pin the test
+binary aborts with `Library not loaded: @rpath/libavutil.60.dylib`.
+`cargo test -p or_core` needs no such thing.
+
+### Why an exported `DYLD_FALLBACK_LIBRARY_PATH` is not the answer
+
+It works for a direct `cargo test`, and that is the trap: it hides a failure that
+appears the moment a script wraps the command. **SIP strips every `DYLD_*`
+variable from a protected executable, and it strips them from that executable's
+children too.** Measured on an Apple M5 with the prefix above as `$P`:
+
+```sh
+DYLD_FALLBACK_LIBRARY_PATH=$P/lib /opt/homebrew/bin/python3 -c 'print(os.environ[...])'  # -> $P/lib
+DYLD_FALLBACK_LIBRARY_PATH=$P/lib /bin/echo "[$DYLD_FALLBACK_LIBRARY_PATH]"             # -> []
+DYLD_FALLBACK_LIBRARY_PATH=$P/lib /usr/bin/timeout 10 /opt/homebrew/bin/python3 -c …    # -> <absent>
+```
+
+`/bin/bash`, `/usr/bin/env` and `/usr/bin/timeout` are all protected; homebrew
+binaries are not, which is why `cargo` itself carries the variable through. An
+`export` inside a script does reach that script's own children, but only the
+unprotected ones — and `scripts/acceptance.sh` runs every lane through
+`/usr/bin/timeout` (`scripts/acceptance.sh:47-58`), so editing its preamble
+cannot fix it either. Two points to remember: a variable given to `bash` is gone
+before the script's first line, and a variable the script exports is gone again at
+the `timeout` that wraps each lane. The rpath is the only route that survives
+both.
+
+Proven red: with an `[env]`-only `~/.cargo/config.toml`,
+`/usr/bin/timeout 300 cargo test -p or_media --locked --lib` dies
+`dyld[…]: Library not loaded: @rpath/libavutil.60.dylib`; with the `rustflags`
+line present the same lane is 41/41 and `otool -l` on the test binary shows
+`path …/ffmpeg-install/lib` under `LC_RPATH`.
+
+The `[env]` entries alone also lose to Homebrew at BUILD time:
+`ffmpeg-sys-the-third` prepends `/opt/homebrew/lib/pkgconfig` when `PKG_CONFIG_PATH`
+does not already contain it (`build.rs:516-531`), so a stale `libavutil.61` GPL
+build gets linked and `or_media` fails
+`the linked FFmpeg runtime is an approved build`. `FFMPEG_DIR` is the variable
+that wins; `cargo clean -p ffmpeg-sys-the-third` after changing it.
+
+A GUI journey needs more than the rpath: `scripts/or_ui.py` launches the app
+through `open`, which runs it outside this checkout's build, so the debug bundle
+needs the libraries ITSELF. The harness copies them into
+`build/macos/Build/Products/Debug/or_app.app/Contents/Frameworks` before every run
+for that reason, and a launch failure reported as
+`Failed to foreground app; open returned 1` is a missing `libavutil.60.dylib` rather
+than a window-server refusal.
 
 ## FFmpeg 8 for the acceptance gate
 
@@ -139,6 +186,39 @@ rm -rf apps/or_app/.dart_tool/hooks_runner/shared/or_app_bridge/build
 rm -rf apps/or_app/.dart_tool/flutter_build
 cd apps/or_app && flutter --no-version-check build macos --release
 ```
+
+## Trap: codegen wipes the clippy exemption
+
+**Use `scripts/regenerate_bindings.sh`, not the generator directly.** The script runs
+`flutter_rust_bridge_codegen generate` from `packages/or_app_bridge` and then restores
+the exemption below, so the post-condition holds whether or not anyone remembered.
+`scripts/regenerate_bindings.sh --check` verifies it without regenerating, and
+`scripts/check-repo.sh` calls that, which makes the gate fail on the loss instead of
+leaving it to a lane that only `cargo test --workspace` runs.
+
+`flutter_rust_bridge_codegen generate` rewrites
+`crates/or_app_bridge/src/frb_generated.rs` whole, and the crate's own
+`#![allow(clippy::undocumented_unsafe_blocks)]` — an inner attribute placed
+after the generated `#![allow(...)]` block — is not part of what it generates.
+Four commits carried the missing header on 2026-11-22 without any gate
+noticing, because the lane that checks it lives in a test binary:
+`crates/or_app_bridge/tests/generated_bindings_header.rs::the_generated_bindings_still_exempt_themselves`.
+`cargo test --workspace` runs it; a per-crate `cargo test -p <crate>` does not.
+
+After every regeneration, restore the block:
+
+```rust
+// Code generated by `flutter_rust_bridge_codegen`, DO NOT EDIT (except for this
+// block). Regenerating WIPES this exemption, which is why
+// `crates/or_app_bridge/tests/generated_bindings_header.rs` asserts it is here:
+// the generated spans below are the binding layer's own `unsafe`, checked by
+// hand once, and re-warning on all of them hides the warnings that matter.
+#![allow(clippy::undocumented_unsafe_blocks)]
+```
+
+It must precede every item: a copy after the first `fn` compiles and does
+nothing, which is worse than a missing one, so
+`::the_exemption_is_an_inner_attribute_before_any_item` checks the position too.
 
 ## Measuring playback pacing
 

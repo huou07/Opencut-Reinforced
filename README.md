@@ -1,6 +1,6 @@
 # Opencut Reinforced
 
-Last reviewed: 2026-11-09
+Last reviewed: 2026-11-11
 
 A free and open-source video editor built around one structured editing core
 shared by the human interface, CLI automation and AI agents.
@@ -66,12 +66,15 @@ macOS, Windows, Linux and Android. iOS and web are not targets.
 
 [docs/reference/install.md](docs/reference/install.md) covers installing,
 permissions and uninstalling on each platform.
-[AGENTS.md](AGENTS.md) is the routing index: one short description, one "when to
-use it" trigger and one exact path per document, tool and skill. Design source of
-truth: [docs/design/design-language.md](docs/design/design-language.md). Recorded
-verification claims: [docs/evidence/claims/](docs/evidence/claims/). Notable
-changes: [CHANGELOG.md](CHANGELOG.md). Superseded plans, delivery logs and dated
-receipts are preserved under [docs/archive/](docs/archive/).
+
+[AGENTS.md](AGENTS.md) is the entry point: one domain index per area, each entry
+carrying what it is, when to read it and its exact path.
+[docs/specs/](docs/specs/README.md) holds the normative contracts — what the
+product must do, with acceptance criteria and the test that proves each one.
+Design source of truth: [docs/design/design-language.md](docs/design/design-language.md).
+Recorded verification claims: [docs/evidence/claims/](docs/evidence/claims/).
+Notable changes: [CHANGELOG.md](CHANGELOG.md). Superseded plans, delivery logs and
+dated receipts are preserved under [docs/archive/](docs/archive/).
 
 ## Contributing
 
@@ -80,4 +83,15 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the contributor path, and
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+**GPLv3 or later from 2026-12-02 onward; MIT for everything before it.** See
+[LICENSE](LICENSE), and [docs/reference/security-licensing.md](docs/reference/security-licensing.md)
+for the exact boundary and the reasoning.
+
+GPLv3 is a strong copyleft licence: you may use, study, share and modify OR, and a
+distributed modified version has to carry the same licence and offer its source. The
+dependencies, media, fonts, models and companion engines OR can use keep their own
+terms.
+
+Nothing that was published under MIT is withdrawn. The last MIT release is 0.1.29; a
+snapshot of any earlier commit is MIT and stays usable under MIT's terms. If MIT is what
+you need, take the parent of `f887a00f` and you have exactly what was promised.

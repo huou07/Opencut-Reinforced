@@ -11,12 +11,24 @@ members = [
     "crates/or_audio",
     "crates/or_ai",
     "crates/or_motion",
+    "crates/or_track",
     "crates/or_whisper_provider",
+    "crates/or_scratch",
 ]
 resolver = "3"
 
+[workspace.lints.clippy]
+# Every `unsafe` site states the invariant that makes it sound.
+#
+# The 2026-11-14 review gave all 23 non-generated sites a SAFETY comment, and
+# nothing kept that true: a comment is easy to delete and `clippy -D warnings`
+# does not look for it. This makes it a gate, so a new `unsafe` block fails the
+# build until it explains itself. The generated bindings opt out in their own
+# crate, because their comment is not a person's to write.
+undocumented_unsafe_blocks = "warn"
+
 [workspace.package]
-version = "0.1.29"
+version = "0.1.32"
 edition = "2024"
 rust-version = "1.89"
-license = "MIT"
+license = "GPL-3.0-or-later"

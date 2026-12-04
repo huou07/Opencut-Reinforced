@@ -112,6 +112,33 @@ impl LocalIpcClient {
         }
     }
 
+    /// Writes the recovery sidecar without replacing the project file.
+    ///
+    /// The door the window already had and nothing else did: a session holding edits it cannot
+    /// save — the file moved under it, the folder went read-only — can put them somewhere a
+    /// recovery can find instead of losing them when it exits.
+    pub fn checkpoint(&self) -> Result<crate::protocol::CheckpointResponse, IpcClientError> {
+        match self.request(IpcRequest::Checkpoint)? {
+            IpcSuccess::Checkpoint(response) => Ok(response),
+            _ => Err(IpcProtocolError::InvalidRequest),
+        }
+    }
+
+    /// Writes the live document to `destination` without touching the project file.
+    ///
+    /// The escape hatch for a session holding edits it must not save.
+    pub fn salvage(
+        &self,
+        destination: &std::path::Path,
+    ) -> Result<crate::protocol::SalvageResponse, IpcClientError> {
+        match self.request(IpcRequest::Salvage {
+            destination: destination.to_string_lossy().into_owned(),
+        })? {
+            IpcSuccess::Salvage(response) => Ok(response),
+            _ => Err(IpcProtocolError::InvalidRequest),
+        }
+    }
+
     pub fn save(&self) -> Result<crate::protocol::SaveResponse, IpcClientError> {
         match self.request(IpcRequest::Save)? {
             IpcSuccess::Save(response) => Ok(response),

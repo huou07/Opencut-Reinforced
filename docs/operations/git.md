@@ -1,6 +1,6 @@
 # Git and External Actions
 
-Last reviewed: 2026-11-03
+Last reviewed: 2026-11-26
 
 Scope: repository history rules and the actions that are out of bounds for the
 current mission.
@@ -12,6 +12,9 @@ current mission.
   uncommitted when the turn ends.
 - Do not amend, rebase or rewrite existing history.
 - Do not discard unrelated changes, clean other worktrees, or reset user work.
+- Write the commit message in English: an imperative subject naming the change,
+  then the reason. The report the owner reads stays Vietnamese; the rule is in
+  [docs-maintenance.md](docs-maintenance.md#language).
 - Do not commit generated media, caches, build output, secrets or model weights.
 - Keep historical evidence records and protected workflows untouched unless the
 owner explicitly scopes that change.

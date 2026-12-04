@@ -4,7 +4,7 @@
   <name>Opencut Reinforced</name>
   <summary>Edit video locally, with one shared project core</summary>
   <metadata_license>MIT</metadata_license>
-  <project_license>MIT</project_license>
+  <project_license>GPL-3.0-or-later</project_license>
   <description>
     <p>
       Opencut Reinforced is a local-first video editor. It imports media,

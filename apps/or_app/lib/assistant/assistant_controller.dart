@@ -247,11 +247,12 @@ class AssistantController extends ChangeNotifier {
   /// agent's working directory and file tools match the choice.
   Future<void> changeWorkspace(String path) async {
     if (path.isEmpty || path == workspace) return;
-    _settings = _settings.copyWith(
-      workspaceMode: AssistantWorkspaceMode.custom,
-      workspacePath: path,
+    _settings = await _settingsStore.update(
+      (current) => current.copyWith(
+        workspaceMode: AssistantWorkspaceMode.custom,
+        workspacePath: path,
+      ),
     );
-    await _settingsStore.save(_settings);
     _notify();
     if (_isConnected) {
       await newConversation();
@@ -451,8 +452,13 @@ class AssistantController extends ChangeNotifier {
   Future<void> setModel(String value) async {
     if (value.isEmpty || value == _selectedModel) return;
     _selectedModel = value;
-    _settings = _settings.copyWith(modelValue: value);
-    unawaited(_settingsStore.save(_settings));
+    // A change to the file, not a copy of it: the runtime panel pins a harness
+    // path in the same file, and this cached value may predate that.
+    unawaited(
+      _settingsStore
+          .update((current) => current.copyWith(modelValue: value))
+          .then((next) => _settings = next),
+    );
     _notify();
     if (_isConnected) {
       try {
@@ -466,8 +472,11 @@ class AssistantController extends ChangeNotifier {
   Future<void> setReasoning(String value) async {
     if (value == _selectedReasoning) return;
     _selectedReasoning = value;
-    _settings = _settings.copyWith(reasoningValue: value);
-    unawaited(_settingsStore.save(_settings));
+    unawaited(
+      _settingsStore
+          .update((current) => current.copyWith(reasoningValue: value))
+          .then((next) => _settings = next),
+    );
     _notify();
     if (_isConnected) {
       try {
@@ -478,13 +487,21 @@ class AssistantController extends ChangeNotifier {
     }
   }
 
-  Future<void> updateSettings(AssistantSettings settings) async {
+  /// Applies a change to the stored preferences and adopts the result.
+  ///
+  /// The input is a change rather than a value on purpose: the Settings screen
+  /// pins a harness path in the same file, so a dialog that saved the copy it
+  /// opened with would put that copy back over the pin.
+  Future<void> updateSettings(
+    AssistantSettings Function(AssistantSettings current) change,
+  ) async {
     final previousWorkspace = workspace;
+    final before = _settings;
+    _settings = await _settingsStore.update(change);
+    final settings = _settings;
     final workspaceChoiceChanged =
-        settings.workspaceMode != _settings.workspaceMode ||
-        settings.workspacePath != _settings.workspacePath;
-    _settings = settings;
-    await _settingsStore.save(settings);
+        settings.workspaceMode != before.workspaceMode ||
+        settings.workspacePath != before.workspacePath;
     await _ensureAgentWorkspace();
     await _writeWorkspaceRuntimeFiles();
     _notify();

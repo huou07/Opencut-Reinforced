@@ -110,6 +110,16 @@ def load_scenario(path: Path) -> dict:
         payload["name"] = path.stem
     if not isinstance(payload.get("steps"), list) or not payload["steps"]:
         raise ScenarioError(f"{path} has no steps")
+    hosts = payload.get("hosts")
+    if hosts is not None and (
+        not isinstance(hosts, list)
+        or not hosts
+        or any(host not in HARNESS_TARGETS for host in hosts)
+    ):
+        raise ScenarioError(
+            f"{path}: hosts must be a non-empty list drawn from "
+            + ", ".join(sorted(HARNESS_TARGETS))
+        )
     for index, step in enumerate(payload["steps"]):
         if not isinstance(step, dict) or not step.get("op"):
             raise ScenarioError(f"{path}: step {index} has no op")
@@ -154,6 +164,51 @@ def require_guest() -> None:
         )
 
 
+FFMPEG_CACHE_PREFIX = Path.home() / (
+    "Library/Caches/OpencutReinforced/ffmpeg-8.1.3-macos-image-support/ffmpeg-install"
+)
+
+
+def stage_macos_ffmpeg() -> list[str]:
+    """Copy the cached FFmpeg dylibs into the debug bundle, and say what was copied.
+
+    A plain `flutter build macos --debug` (and the `flutter test -d macos` this
+    harness uses) links `or_app_bridge` against `@rpath/libavutil.60.dylib` and
+    stages no libraries, so the app dies at `RustLib.init` with
+
+        Failed to load dynamic library 'or_app_bridge.framework/or_app_bridge':
+        Library not loaded: @rpath/libavutil.60.dylib
+
+    and the harness reports `Failed to foreground app; open returned 1`, which
+    reads as a window-server problem and is nothing of the kind. Only
+    `scripts/package_local_macos_app.sh` copies the dylibs, and it exists for the
+    RELEASE bundle, so every GUI journey on a freshly built debug app failed until
+    this step existed. `open` does not pass the caller's environment through, so
+    `DYLD_FALLBACK_LIBRARY_PATH` cannot be the fix here.
+
+    Copying beside the framework is what the release bundle does, so it needs no
+    rpath change: dyld looks in the framework's own directory for a dependency
+    named `@rpath/libavutil.60.dylib` when the framework's LC_RPATH includes
+    `@loader_path`. Returns one line per copied file, for the run log.
+    """
+    bundle = APP / "build/macos/Build/Products/Debug/or_app.app"
+    frameworks = bundle / "Contents/Frameworks"
+    if not frameworks.is_dir():
+        return []
+    source = FFMPEG_CACHE_PREFIX / "lib"
+    if not source.is_dir():
+        return []
+    copied: list[str] = []
+    for library in sorted(source.glob("lib*.dylib")):
+        target = frameworks / library.name
+        # `shutil.copy2` keeps the ABI-carrying names distinct: libavutil.60.dylib
+        # is the name the bridge links against and the other two spellings are
+        # what a developer's own FFmpeg may have written into the bundle earlier.
+        shutil.copy2(library, target)
+        copied.append(library.name)
+    return copied
+
+
 def require_macos_tools() -> None:
     """The macOS lane drives the real desktop app through `flutter test -d macos`.
 
@@ -196,6 +251,29 @@ def ensure_ui_apk() -> Path:
     )
 
 
+# Every host this harness can drive. A scenario may narrow this with `hosts`.
+HARNESS_TARGETS = frozenset({"macos", "linux", "windows", "android"})
+
+
+def require_supported_host(payload: dict, target: str) -> None:
+    """Refuses a scenario on a host its own text says it cannot run on.
+
+    `speech-runtime-install` describes installing the speech engine on the hosts
+    whose package does not ship one, and says macOS is excluded because the
+    engine is inside the bundle there. Nothing enforced that, so a sweep ran it
+    on macOS, where no Install control exists, and it hung for four minutes
+    inside a download dialog before failing. A declaration the runner ignores is
+    worse than no declaration: it looks like coverage.
+    """
+    hosts = payload.get("hosts")
+    if hosts is None or target in hosts:
+        return
+    raise Blocked(
+        f"this scenario declares hosts={','.join(hosts)} and not {target}",
+        f"run it on one of {', '.join(hosts)} instead",
+    )
+
+
 def stage_fixtures(payload: dict, report_dir: Path) -> None:
     """Copy host fixtures into the report directory before the app reads them.
 
@@ -212,8 +290,15 @@ def stage_fixtures(payload: dict, report_dir: Path) -> None:
     staged: list[str] = []
     for fixture in fixtures:
         text = str(fixture)
-        if text.startswith("copy:"):
-            source = Path(text[len("copy:") :])
+        # `input:` stages the file a companion job's dialog answers and
+        # `recovery:` stages the sidecar a crashed session leaves beside its
+        # project; both need staging because the app still reads them from disk.
+        prefix = next(
+            (name for name in ("input:", "recovery:", "lut:", "copy:") if text.startswith(name)),
+            "copy:",
+        )
+        if text.startswith(prefix):
+            source = Path(text[len(prefix) :])
             if not source.is_absolute():
                 source = ROOT / source
             if source.is_file():
@@ -227,9 +312,23 @@ def stage_fixtures(payload: dict, report_dir: Path) -> None:
                     shutil.copyfile(
                         record, target.with_name(target.name + ".orprovenance.json")
                     )
-                staged.append(f"copy:{target}")
+                staged.append(f"{prefix}{target}")
                 continue
-            print(f"or_ui: fixture not found, passing through: {source}", file=sys.stderr)
+            # A declared fixture that does not exist is BLOCKED, not a pass-through.
+            #
+            # It used to print one stderr line and hand the scenario the missing
+            # path, so the scenario failed on the first control that depended on the
+            # content: `production-export` waits for `542 clips` and reported
+            # `step 3 (wait_label) timeout … no control labelled /542 clips/ appeared
+            # within 60000ms`, which reads as a project-open failure and is a file
+            # that stopped existing. A scenario is a claim about the app; it cannot
+            # be judged on a machine that does not have what it names.
+            raise Blocked(
+                f"a declared fixture is missing: {source}",
+                "recreate it (see the evidence page that first produced it) or run "
+                "this scenario on a host that has it; the app was never asked to "
+                "open it",
+            )
         staged.append(text)
     payload["fixtures"] = staged
 
@@ -253,6 +352,11 @@ def run_linux(payload: dict, report_dir: Path) -> int:
         # A scenario that types a file path names it as $OR_UI_ROOT/..., which the
         # runner expands from this value; the path then holds on every host.
         GITHUB_WORKSPACE=str(ROOT),
+        # A scenario that saves or applies a look, or stars an effect, must not
+        # read or write the person's real stores, so every run owns both under
+        # the report directory.
+        OR_PRESET_ROOT=str(report_dir / "presets"),
+        OR_USAGE_ROOT=str(report_dir / "usage"),
     )
     wayland = linux_wayland_display()
     if wayland:
@@ -324,6 +428,11 @@ def run_macos(payload: dict, report_dir: Path) -> int:
         OR_UI_SCENARIO_FILE=str(scenario_path),
         OR_UI_ARTIFACT_DIR=str(artifacts),
         GITHUB_WORKSPACE=str(ROOT),
+        # A scenario that saves or applies a look, or stars an effect, must not
+        # read or write the person's real stores, so every run owns both under
+        # the report directory.
+        OR_PRESET_ROOT=str(report_dir / "presets"),
+        OR_USAGE_ROOT=str(report_dir / "usage"),
     )
     # The debug app has no packaged CLI beside it, and its working directory is
     # not the checkout, so the assistant scenario needs the built CLI named.
@@ -332,6 +441,7 @@ def run_macos(payload: dict, report_dir: Path) -> int:
         if built.is_file():
             environment.setdefault("OR_CLI_PATH", str(built))
             break
+    staged = stage_macos_ffmpeg()
     command = ["flutter", "--no-version-check", "test", "--no-pub", "-d", "macos",
                SCENARIO_RUNNER]
     completed = subprocess.run(command, cwd=str(APP), env=environment,
@@ -339,6 +449,9 @@ def run_macos(payload: dict, report_dir: Path) -> int:
                                timeout=MACOS_BUDGET_SECONDS)
     log = (f"$ {' '.join(command)}\nexit {completed.returncode}\n"
            f"{completed.stdout}\n{completed.stderr}\n")
+    if staged:
+        log = (f"staged {len(staged)} FFmpeg dylibs into the debug bundle\n"
+               + log)
     # The host tooling intermittently refuses to foreground the freshly built
     # app ("open returned 1") and the run dies before the first step, which says
     # nothing about the app or the scenario. Retry that launch failure once with a
@@ -436,6 +549,11 @@ def run_windows(payload: dict, report_dir: Path) -> int:
         OR_UI_SCENARIO_FILE=str(scenario_path),
         OR_UI_ARTIFACT_DIR=str(artifacts),
         GITHUB_WORKSPACE=str(ROOT),
+        # A scenario that saves or applies a look, or stars an effect, must not
+        # read or write the person's real stores, so every run owns both under
+        # the report directory.
+        OR_PRESET_ROOT=str(report_dir / "presets"),
+        OR_USAGE_ROOT=str(report_dir / "usage"),
     )
     # The bridge links FFmpeg as shared libraries, so the freshly tested app
     # needs them beside it or on PATH. A packaged build ships them; a debug run
@@ -624,6 +742,7 @@ def finish(report_dir: Path, artifacts: Path, payload: dict, target: str) -> int
         "steps": steps,
         "screens": load_json(artifacts / "screen-inventory.json"),
         "not_run": payload.get("not_run", []),
+        "precondition": payload.get("precondition"),
     }
     (report_dir / "report.json").write_text(json.dumps(report, indent=2) + "\n")
 
@@ -769,7 +888,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"or_ui: {error}", file=sys.stderr)
         return 2
 
+    precondition = payload.get("precondition")
+    if precondition:
+        # Said before the run, not after it fails: a scenario that needs host
+        # state reads as a product defect otherwise, which is what these three
+        # did when a sweep ran them on a host without it.
+        print(f"== precondition: {precondition} ==")
     try:
+        require_supported_host(payload, args.target)
         if args.target == "macos":
             return run_macos(payload, report_dir)
         if args.target == "linux":

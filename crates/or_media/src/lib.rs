@@ -1,10 +1,16 @@
+pub mod audio_export;
 mod decoder;
 mod encoder;
 mod probe;
 #[cfg(unix)]
 mod seekable_io;
+pub mod sequence_export;
 mod snapshot_queue;
+pub mod svg;
 
+pub use audio_export::{
+    STEM_FORMAT_DESCRIPTION, STEM_SAMPLE_RATE, WavPcmExportWriter, stem_export_available,
+};
 #[cfg(unix)]
 pub use decoder::SeekableMediaIoCapability;
 pub use decoder::{
@@ -12,10 +18,14 @@ pub use decoder::{
     VideoDecodeSessionMetrics, VideoFrame, probe_decoders,
 };
 pub use encoder::{
-    ExportCapability, ExportEncodeError, ExportWriterOptions, FfmpegExportProfile,
+    CopiedPrefix, ExportCapability, ExportEncodeError, ExportWriterOptions, FfmpegExportProfile,
     FfmpegExportWriter, FfmpegSoftwareExportWriter, MatroskaFfv1PcmS16leWriter,
-    SoftwareExportProfile, check_export_destination, describe_export_capability,
-    probe_h264_encoders,
+    SoftwareExportProfile, check_export_destination, container_is_writable, copy_packets_until,
+    describe_export_capability, keyframe_interval_frames, probe_h264_encoders,
+};
+pub use sequence_export::{
+    PngSequenceExportWriter, SequenceContents, check_sequence_destination,
+    check_sequence_refresh_destination, inspect_sequence, sequence_refreshes_in_place,
 };
 pub use snapshot_queue::{SnapshotItem, SnapshotQueue, SnapshotQueueSendError};
 
@@ -102,8 +112,9 @@ pub fn video_frame_decodes(source: &or_core::MediaSourceRef) -> Result<(), Strin
     // One session and its first frame are two in-flight leases, and the decode
     // itself wants room for a decoded frame, so a single-lease budget refuses
     // its own open. These limits match the decode tests: four leases and 64 MiB
-    // are enough to prove one frame without competing with the preview runtime,
-    // which owns its own budgets.
+    // are enough to prove one frame without charging the machine allowance a
+    // playing preview draws on: an import probe must not crowd out playback,
+    // and a bounded one-shot decode is the right place for private counters.
     let limits = or_runtime::BudgetLimits::new(4, 64 * 1024 * 1024)
         .map_err(|error| format!("decode budget is invalid: {error}"))?;
     let budgets = or_runtime::RuntimeBudgets::new(limits, limits, limits);

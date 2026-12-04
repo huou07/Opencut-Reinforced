@@ -102,6 +102,13 @@ PY
   configuration="$(DYLD_LIBRARY_PATH="$prefix/lib" "$prefix/bin/ffmpeg" -version 2>/dev/null | sed -n 's/^ *configuration: //p')"
   [[ -n "$configuration" ]] || return 1
   [[ "$configuration" != *--enable-gpl* && "$configuration" != *--enable-nonfree* && "$configuration" != *--enable-version3* ]] || return 1
+  # `--disable-asm` does not merely drop hand-written assembly: configure falls
+  # back to `arch=c` and disables NEON/ARMv8/DotProd for the whole build, which
+  # costs ~1.5x decode and ~1.7x the RGBA->YUV420P conversion a VP9 export pays
+  # per frame (docs/reference/performance/asm-build.md). A prefix built without
+  # SIMD must therefore not verify, otherwise the cached prefix short-circuits
+  # and the rebuild below never happens.
+  [[ "$configuration" != *--disable-asm* ]] || return 1
   return 0
 }
 
@@ -133,7 +140,7 @@ configure_args=(
   "--prefix=$prefix"
   --install-name-dir=@rpath
   --disable-static --enable-shared --disable-programs --disable-doc
-  --disable-autodetect --disable-everything --disable-asm
+  --disable-autodetect --disable-everything
   --disable-avdevice --disable-avfilter
   --enable-protocol=file --enable-protocol=pipe
   --enable-demuxer=matroska,mov,wav,mp3,ogg,flac,aiff,avi,image2,image2pipe,png_pipe,jpeg_pipe,webp_pipe

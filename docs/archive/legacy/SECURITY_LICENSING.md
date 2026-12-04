@@ -7,7 +7,7 @@ Last reviewed: 2026-10-14
 This is product guidance, not legal advice. OR is pre-MVP; review exact dependency versions, build options, assets, and model artifacts again before distribution.
 
 The architecture execution lock is archived at
-[archive/execution/README.md](archive/execution/README.md). Its rules — keeping
+[archive/execution/overview.md](archive/execution/overview.md). Its rules — keeping
 `or_core` free of runtime/platform dependencies, and requiring an explicit gate
 before adding wgpu, FFmpeg bindings, native interop, AI runtimes, model
 artifacts, or provider integrations — remain permanent requirements.

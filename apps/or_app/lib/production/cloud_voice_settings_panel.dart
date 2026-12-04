@@ -16,13 +16,17 @@ class CloudVoiceSettingsPanel extends StatefulWidget {
   const CloudVoiceSettingsPanel({
     super.key,
     required this.settings,
-    required this.onChanged,
+    required this.onAzureRegionChanged,
     this.keychain,
     this.service,
   });
 
   final NarrationSettings settings;
-  final ValueChanged<NarrationSettings> onChanged;
+
+  /// Reports the region the user typed, not a whole settings value: this panel
+  /// owns one field of a file three surfaces write, so a stale copy of the
+  /// others must never travel with it.
+  final ValueChanged<String> onAzureRegionChanged;
   final NarrationKeychain? keychain;
   final CloudTtsService? service;
 
@@ -170,7 +174,7 @@ class _CloudVoiceSettingsPanelState extends State<CloudVoiceSettingsPanel> {
       if (provider == CloudVoiceProvider.azure) {
         final region = _region.text.trim();
         if (region.isNotEmpty && region != widget.settings.azureRegion) {
-          widget.onChanged(widget.settings.copyWith(azureRegion: region));
+          widget.onAzureRegionChanged(region);
         }
         await _service.testKey(provider, azureRegion: region);
         if (mounted) setState(() => _status[provider] = 'The key works.');
@@ -195,7 +199,7 @@ class _CloudVoiceSettingsPanelState extends State<CloudVoiceSettingsPanel> {
   void _saveRegion() {
     final text = _region.text.trim();
     if (text == widget.settings.azureRegion) return;
-    widget.onChanged(widget.settings.copyWith(azureRegion: text));
+    widget.onAzureRegionChanged(text);
   }
 
   Future<void> _browseSample() async {

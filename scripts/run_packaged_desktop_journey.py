@@ -75,6 +75,61 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+# The LIGHT journey exists for CI to prove the MECHANISM, not the capacity.
+#
+# The heavy journey pulls a pinned 22 MB 30-second 1080p clip, imports it, edits it and
+# exports 720 frames -- 95 s on a fast Linux runner and minutes on a two-core one. That is
+# the right test for the three development hosts, which is where it runs; it is the wrong
+# test for a shared runner whose job is to say "the wiring still holds".
+#
+# OR_PACKAGED_JOURNEY_LIGHT=1 builds a two-second 320x180 clip with the packaged helper
+# itself, so the code path is identical and the wall clock is not.
+LIGHT_DURATION_SECONDS = 2.0
+LIGHT_WIDTH = 320
+LIGHT_HEIGHT = 180
+LIGHT_FRAME_RATE = 24
+
+
+def _light_journey() -> bool:
+    return os.environ.get("OR_PACKAGED_JOURNEY_LIGHT", "").strip() not in ("", "0")
+
+
+def _synthesise_representative_media(destination: Path, ffmpeg: Path) -> None:
+    """A short, real H.264/AAC clip from the PACKAGED helper, so nothing is downloaded."""
+    command = [
+        str(ffmpeg),
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        f"testsrc=size={LIGHT_WIDTH}x{LIGHT_HEIGHT}:rate={LIGHT_FRAME_RATE}",
+        "-f",
+        "lavfi",
+        "-i",
+        f"sine=frequency=440:sample_rate=48000:duration={LIGHT_DURATION_SECONDS}",
+        "-t",
+        str(LIGHT_DURATION_SECONDS),
+        "-c:v",
+        "mpeg4",
+        "-q:v",
+        "5",
+        "-c:a",
+        "aac",
+        "-ac",
+        "2",
+        "-y",
+        str(destination),
+    ]
+    completed = subprocess.run(command, capture_output=True, text=True, timeout=120)
+    if completed.returncode != 0 or not destination.is_file():
+        raise SystemExit(
+            "The packaged ffmpeg could not synthesise the light journey media: "
+            f"{completed.stderr[-2000:]}"
+        )
+
+
 def _download_representative_media(destination: Path) -> None:
     request = Request(
         REPRESENTATIVE_MEDIA_URL,
@@ -204,8 +259,12 @@ def main() -> int:
         if guarded.returncode == 0:
             raise SystemExit(f"The inert host {helper} guard unexpectedly succeeded.")
 
-    media = work / "big-buck-bunny.mp4"
-    _download_representative_media(media)
+    light = _light_journey()
+    media = work / ("light-journey.mp4" if light else "big-buck-bunny.mp4")
+    if light:
+        _synthesise_representative_media(media, ffmpeg)
+    else:
+        _download_representative_media(media)
     input_probe = subprocess.run(
         [
             str(ffprobe),
@@ -236,7 +295,23 @@ def main() -> int:
     input_audio = next(
         (stream for stream in input_streams if stream["codec_type"] == "audio"), None
     )
-    if (
+    if light:
+        # What THIS fixture promised, not the heavy one's promise.
+        expected_size = (LIGHT_WIDTH, LIGHT_HEIGHT)
+        if (
+            input_video is None
+            or "mp4" not in input_probe_result["format"].get("format_name", "").split(",")
+            or (input_video.get("width"), input_video.get("height")) != expected_size
+            or input_audio is None
+            or input_audio.get("codec_name") != "aac"
+            or representative_duration < LIGHT_DURATION_SECONDS - 0.1
+        ):
+            raise SystemExit(
+                "Packaged helpers did not prepare the light journey media "
+                f"({expected_size[0]}x{expected_size[1]}, {LIGHT_DURATION_SECONDS}s): "
+                f"{input_probe_result}"
+            )
+    elif (
         input_video is None
         or "mp4" not in input_probe_result["format"].get("format_name", "").split(",")
         or input_video.get("codec_name") != "h264"
@@ -409,16 +484,28 @@ def main() -> int:
         raise SystemExit(f"Export does not contain the required VP9 video stream: {streams}")
     if audio is None or audio.get("codec_name") != "opus":
         raise SystemExit(f"Export does not contain the required Opus audio stream: {streams}")
-    if (video.get("width"), video.get("height")) != (1920, 1080):
-        raise SystemExit(f"Export did not preserve the real media's 1080p dimensions: {video}")
+    expected_export_size = (LIGHT_WIDTH, LIGHT_HEIGHT) if light else (1920, 1080)
+    if (video.get("width"), video.get("height")) != expected_export_size:
+        raise SystemExit(
+            "Export did not preserve the source dimensions "
+            f"{expected_export_size}: {video}"
+        )
     export_format = probe_result["format"]
     if "webm" not in export_format.get("format_name", ""):
         raise SystemExit("Export is not an independently recognizable WebM file.")
     if float(export_format.get("duration", "0")) <= 0:
         raise SystemExit("Export has no playable duration.")
-    if float(export_format.get("duration", "0")) < 29.9:
-        raise SystemExit("The WebM export did not retain the full representative edit.")
-    if export.stat().st_size >= media.stat().st_size * 0.8:
+    expected_duration_floor = (
+        LIGHT_DURATION_SECONDS - 0.2 if light else 29.9
+    )
+    if float(export_format.get("duration", "0")) < expected_duration_floor:
+        raise SystemExit(
+            "The WebM export did not retain the whole edit: "
+            f"{export_format.get('duration')}s against a {expected_duration_floor}s floor."
+        )
+    if not light and export.stat().st_size >= media.stat().st_size * 0.8:
+        # Not asked of the light fixture: a testsrc pattern is trivially compressible, so a
+        # size ratio there says nothing about VP9 on real footage.
         raise SystemExit(
             "The WebM export did not reduce the representative source size by 20%."
         )
@@ -460,13 +547,19 @@ def main() -> int:
             "The packaged ffprobe did not decode frames from both exported streams: "
             f"{decoded_frame_counts}"
         )
-    if decoded_frame_counts.get("video", 0) < 719:
+    expected_frames = (
+        int(LIGHT_DURATION_SECONDS * LIGHT_FRAME_RATE) if light else 720
+    )
+    if decoded_frame_counts.get("video", 0) < expected_frames - 1:
         raise SystemExit(
-            "The packaged output did not decode all 720 representative video frames: "
+            f"The packaged output did not decode all {expected_frames} video frames: "
             f"{decoded_frame_counts}"
         )
     report = {
         "platform": device,
+        # A reader of a CI report must be able to tell a two-second mechanism check from
+        # the thirty-second capacity run without consulting the workflow file.
+        "journey": "light" if light else "representative",
         "host_ffmpeg_path_lookup": "blocked",
         "host_ffprobe_path_lookup": "blocked",
         "rust_bridge": str(bridge),
@@ -480,7 +573,9 @@ def main() -> int:
         "export_bytes": export.stat().st_size,
         "source_bytes": media.stat().st_size,
         "export_source_size_ratio": export.stat().st_size / media.stat().st_size,
-        "representative_media_sha256": REPRESENTATIVE_MEDIA_SHA256,
+        "representative_media_sha256": (
+            None if light else REPRESENTATIVE_MEDIA_SHA256
+        ),
         "export_streams": streams,
         "export_format": export_format,
         "export_full_decode": decoded_frame_counts,
@@ -504,9 +599,18 @@ def main() -> int:
                 f"(frames: {decoded_frame_counts}).\n"
             )
             output.write(
-                f"- Representative source: 30 seconds, 1080p H.264/AAC; "
-                f"{media.stat().st_size} bytes. Export/source size ratio: "
-                f"{export.stat().st_size / media.stat().st_size:.3f}.\n"
+                (
+                    f"- Light source: {LIGHT_DURATION_SECONDS:g} seconds, "
+                    f"{LIGHT_WIDTH}x{LIGHT_HEIGHT} mpeg4/aac, synthesised by the packaged "
+                    "helper. This run proves the MECHANISM; the capacity run is on the "
+                    "development hosts.\n"
+                )
+                if light
+                else (
+                    f"- Representative source: 30 seconds, 1080p H.264/AAC; "
+                    f"{media.stat().st_size} bytes. Export/source size ratio: "
+                    f"{export.stat().st_size / media.stat().st_size:.3f}.\n"
+                )
             )
             output.write(f"- Evidence report: `{report_path}`\n")
     return 0

@@ -82,7 +82,7 @@ fn non_empty_environment_path(name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-fn media_artifact_cache_root() -> Option<PathBuf> {
+pub(crate) fn media_artifact_cache_root() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     let platform = CachePlatform::MacOs;
     #[cfg(target_os = "linux")]

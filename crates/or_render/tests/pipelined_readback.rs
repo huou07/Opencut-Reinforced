@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+// the local waker helpers remain for the reason they were written; `support::device` replaced their one caller
 //! A queued NV12 readback must hand back exactly what a waited one does, and
 //! waiting for it must not stop the renderer from starting the next frame.
 //!
@@ -17,7 +19,9 @@
 //! below is a stand-in for what the export thread does between frames; the
 //! export lanes in `or_app_bridge` measure the real thing.
 
-use or_render::{CompositorLayer, Nv12VideoLayer, PendingNv12Planes, RenderDevice, RenderSize};
+use or_render::{CompositorLayer, Nv12VideoLayer, PendingNv12Planes, RenderSize};
+
+mod support;
 use std::{
     future::Future,
     pin::Pin,
@@ -36,12 +40,9 @@ const FRAMES: usize = 30;
 
 #[test]
 fn queued_readback_matches_the_waited_one() {
-    let renderer = match block_on(RenderDevice::new()) {
-        Ok(renderer) => renderer,
-        Err(error) => {
-            eprintln!("skipping queued/waited comparison: no usable wgpu adapter: {error}");
-            return;
-        }
+    let Ok((renderer, _paint)) = support::device() else {
+        eprintln!("skipping: this host offers no Vulkan device");
+        return;
     };
     let size = RenderSize::new(WIDTH, HEIGHT).expect("size");
     let bytes = nv12_bytes(WIDTH, HEIGHT, 42);
@@ -84,12 +85,9 @@ fn queued_readback_matches_the_waited_one() {
 #[test]
 #[ignore]
 fn pipelined_readback_overlaps_the_next_frame() {
-    let renderer = match block_on(RenderDevice::new()) {
-        Ok(renderer) => renderer,
-        Err(error) => {
-            eprintln!("skipping pipelined readback probe: no usable wgpu adapter: {error}");
-            return;
-        }
+    let Ok((renderer, _paint)) = support::device() else {
+        eprintln!("skipping: this host offers no Vulkan device");
+        return;
     };
     let info = renderer.adapter_info();
     let size = RenderSize::new(WIDTH, HEIGHT).expect("size");

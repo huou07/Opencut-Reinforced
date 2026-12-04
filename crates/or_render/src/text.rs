@@ -38,6 +38,103 @@ struct TextCacheKey {
     formatting: TextFormatting,
     width: u32,
     height: u32,
+    /// How much larger this canvas is than the composition it belongs to, in
+    /// milli units. Part of the key because the same title drawn into a preview
+    /// canvas and into a full-size export canvas is a different picture.
+    scale_milli: u32,
+}
+
+impl TextCacheKey {
+    /// Whether this cached key describes the requested layer, without building
+    /// a key of its own. A frame that reuses a cached title asks this question
+    /// once per text layer per frame; allocating a fresh `String` and `Vec` to
+    /// ask it was measurable waste on the 16.7 ms preview budget, so the
+    /// ownership lives on the entry and only an insert pays for it.
+    fn matches(
+        &self,
+        text: &str,
+        spans: &[(usize, usize, TextColor)],
+        formatting: TextFormatting,
+        width: u32,
+        height: u32,
+        scale_milli: u32,
+    ) -> bool {
+        self.text == text
+            && self.spans == spans
+            && self.formatting == formatting
+            && self.width == width
+            && self.height == height
+            && self.scale_milli == scale_milli
+    }
+}
+
+/// How much bigger the canvas being rendered is than the composition it belongs
+/// to, in milli units.
+///
+/// Every authored size in a project — a type size in points, a blur radius in
+/// pixels — is written against the composition, because that is the only frame of
+/// reference the document has. A canvas smaller than the composition therefore has
+/// to draw them smaller, or the same project looks different at every render size.
+///
+/// Both quantities were wrong in exactly this way and both were measured on this
+/// tree. Type: a 4K project previewed at 1920 drew every title at twice its
+/// exported size, and a 1080p canvas delivered at a 720 short side inflated it by
+/// 1.5x. Blur: `radius_milli` was taken as raw pixels, so a 4 px edge became a
+/// ramp 8 px long at 320 wide (2.5 % of the frame) and 8 px long at 160 wide
+/// (5.0 %), doubling how soft the picture looked as the canvas halved. The UI
+/// overlay already scaled type by `display.width / canvasWidth`, so the renderer
+/// was the side that disagreed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RenderScale(u32);
+
+impl RenderScale {
+    /// Draw at the composition's own resolution: one point is `4/3` pixels.
+    pub const UNITY: Self = Self(1_000);
+
+    /// The scale implied by rendering a `composition_width`-wide composition into
+    /// a `render_width`-wide canvas.
+    ///
+    /// A zero composition width cannot describe a scale and falls back to unity so
+    /// a malformed project renders rather than failing; the caller validates the
+    /// canvas it passes.
+    pub fn for_widths(render_width: u32, composition_width: u32) -> Self {
+        if composition_width == 0 {
+            return Self::UNITY;
+        }
+        let milli = u64::from(render_width) * 1_000 / u64::from(composition_width);
+        Self(u32::try_from(milli.max(1)).unwrap_or(u32::MAX))
+    }
+
+    const fn factor(self) -> f32 {
+        self.0 as f32 / 1_000.0
+    }
+
+    /// The scale in thousandths, so a caller can assert on it without the float.
+    pub const fn factor_permille(self) -> u32 {
+        self.0
+    }
+
+    /// Convert an authored milli-valued quantity — a blur radius, a stroke width —
+    /// from composition pixels into the canvas being rendered.
+    ///
+    /// Integer maths on purpose: the result feeds a pixel count, and a float here
+    /// would make a blur one pixel wider on one host than another for no reason.
+    /// At [`RenderScale::UNITY`] this returns its argument unchanged, which is why
+    /// switching the callers to this method cannot move an export.
+    pub const fn scale_milli(self, value_milli: u32) -> u32 {
+        let scaled = value_milli as u64 * self.0 as u64 / 1_000;
+        if scaled > u32::MAX as u64 {
+            u32::MAX
+        } else {
+            scaled as u32
+        }
+    }
+}
+
+impl Default for RenderScale {
+    fn default() -> Self {
+        Self::UNITY
+    }
 }
 
 /// Process-wide counter for layer identities.
@@ -131,11 +228,28 @@ pub struct RasterizedText {
     pub bounds: TextInkBounds,
 }
 
+/// How often one rasterizer reused pixels instead of drawing them again.
+///
+/// A caption changes once every few seconds, so a measurement run needs to see
+/// that the cache, not the glyph pass, is answering almost every frame.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TextRasterizerStats {
+    pub lookups: u64,
+    pub rasterized: u64,
+}
+
+impl TextRasterizerStats {
+    pub const fn hits(&self) -> u64 {
+        self.lookups.saturating_sub(self.rasterized)
+    }
+}
+
 /// CPU text shaping and rasterization using only the bundled Inter faces.
 pub struct TextRasterizer {
     font_system: FontSystem,
     swash_cache: SwashCache,
     cache: Vec<CachedTextLayer>,
+    stats: TextRasterizerStats,
 }
 
 impl TextRasterizer {
@@ -160,6 +274,7 @@ impl TextRasterizer {
             font_system: FontSystem::new_with_locale_and_db("en-US".to_owned(), font_db),
             swash_cache: SwashCache::new(),
             cache: Vec::new(),
+            stats: TextRasterizerStats::default(),
         }
     }
 
@@ -184,7 +299,23 @@ impl TextRasterizer {
         width: u32,
         height: u32,
     ) -> Result<RasterizedText, TextRasterError> {
-        self.rasterize_spans_cached(text, &[], formatting, width, height)
+        self.rasterize_cached_scaled(text, formatting, width, height, RenderScale::UNITY)
+    }
+
+    /// [`Self::rasterize_cached`] at a stated layer scale.
+    ///
+    /// The composition renderer passes the ratio between the canvas it is
+    /// drawing into and the project canvas, so a point of type covers the same
+    /// share of the picture in a downscaled preview and in a full-size export.
+    pub fn rasterize_cached_scaled(
+        &mut self,
+        text: &str,
+        formatting: TextFormatting,
+        width: u32,
+        height: u32,
+        scale: RenderScale,
+    ) -> Result<RasterizedText, TextRasterError> {
+        self.rasterize_spans_cached(text, &[], formatting, width, height, scale)
     }
 
     /// The multi-colour form of [`Self::rasterize_cached`].
@@ -195,15 +326,15 @@ impl TextRasterizer {
         formatting: TextFormatting,
         width: u32,
         height: u32,
+        scale: RenderScale,
     ) -> Result<RasterizedText, TextRasterError> {
-        let key = TextCacheKey {
-            text: text.to_owned(),
-            spans: spans.to_vec(),
-            formatting,
-            width,
-            height,
-        };
-        if let Some(index) = self.cache.iter().position(|entry| entry.key == key) {
+        self.stats.lookups = self.stats.lookups.saturating_add(1);
+        let cached = self.cache.iter().position(|entry| {
+            entry
+                .key
+                .matches(text, spans, formatting, width, height, scale.0)
+        });
+        if let Some(index) = cached {
             let entry = self.cache.remove(index);
             let pixels = Arc::clone(&entry.pixels);
             let id = entry.id;
@@ -211,8 +342,17 @@ impl TextRasterizer {
             self.cache.push(entry);
             return Ok(RasterizedText { pixels, id, bounds });
         }
+        let key = TextCacheKey {
+            text: text.to_owned(),
+            spans: spans.to_vec(),
+            formatting,
+            width,
+            height,
+            scale_milli: scale.0,
+        };
+        self.stats.rasterized = self.stats.rasterized.saturating_add(1);
         let pixels: Arc<[u8]> = self
-            .rasterize_spans_uncached(text, spans, formatting, width, height)?
+            .rasterize_spans_uncached(text, spans, formatting, width, height, scale)?
             .into();
         let bounds = TextInkBounds::of_rgba(&pixels, width, height);
         let id = next_layer_id();
@@ -228,17 +368,37 @@ impl TextRasterizer {
         Ok(RasterizedText { pixels, id, bounds })
     }
 
+    /// Shaped-and-drawn versus reused counts since this rasterizer was built.
+    pub fn stats(&self) -> TextRasterizerStats {
+        self.stats
+    }
+
     /// Measures shaped text without rasterising it.
     ///
     /// MotionScene uses this to shrink a line until it fits the canvas instead of
-    /// letting long Vietnamese sentences run off the frame.
+    /// letting long Vietnamese sentences run off the frame. MotionScene measures
+    /// and draws at the scene's own resolution, so it measures at unity; a caller
+    /// that draws at a layer scale must measure at the same scale, which is what
+    /// [`Self::measure_scaled`] is for.
     pub fn measure(
         &mut self,
         text: &str,
         formatting: TextFormatting,
         max_width: f32,
     ) -> TextMeasure {
-        let font_size = formatting.size_milli_points as f32 / 1_000.0 * (4.0 / 3.0);
+        self.measure_scaled(text, formatting, max_width, RenderScale::UNITY)
+    }
+
+    /// [`Self::measure`] at a stated layer scale.
+    pub fn measure_scaled(
+        &mut self,
+        text: &str,
+        formatting: TextFormatting,
+        max_width: f32,
+        scale: RenderScale,
+    ) -> TextMeasure {
+        let points_to_pixels = (4.0 / 3.0) * scale.factor();
+        let font_size = formatting.size_milli_points as f32 / 1_000.0 * points_to_pixels;
         let mut buffer = Buffer::new(
             &mut self.font_system,
             Metrics::new(font_size, font_size * line_height_factor(formatting)),
@@ -249,7 +409,7 @@ impl TextRasterizer {
             FontIdentity::BundledInter => "Inter",
             FontIdentity::BeVietnamPro => "Be Vietnam Pro",
         };
-        let attrs = styled_attrs(family, formatting);
+        let attrs = styled_attrs(family, formatting, points_to_pixels);
         buffer.set_text(text, &attrs, Shaping::Advanced, Some(Align::Left));
         buffer.shape_until_scroll(&mut self.font_system, false);
         let mut width = 0.0_f32;
@@ -281,7 +441,20 @@ impl TextRasterizer {
         width: u32,
         height: u32,
     ) -> Result<Vec<u8>, TextRasterError> {
-        self.rasterize_spans_uncached(text, spans, formatting, width, height)
+        self.rasterize_spans_scaled(text, spans, formatting, width, height, RenderScale::UNITY)
+    }
+
+    /// [`Self::rasterize_spans`] at a stated layer scale.
+    pub fn rasterize_spans_scaled(
+        &mut self,
+        text: &str,
+        spans: &[(usize, usize, TextColor)],
+        formatting: TextFormatting,
+        width: u32,
+        height: u32,
+        scale: RenderScale,
+    ) -> Result<Vec<u8>, TextRasterError> {
+        self.rasterize_spans_uncached(text, spans, formatting, width, height, scale)
     }
 
     fn rasterize_spans_uncached(
@@ -291,6 +464,7 @@ impl TextRasterizer {
         formatting: TextFormatting,
         width: u32,
         height: u32,
+        scale: RenderScale,
     ) -> Result<Vec<u8>, TextRasterError> {
         if !(MIN_TEXT_SIZE_MILLI_POINTS..=MAX_TEXT_SIZE_MILLI_POINTS)
             .contains(&formatting.size_milli_points)
@@ -319,7 +493,12 @@ impl TextRasterizer {
         let margin_y = height_f * 0.05;
         let shift_x = width_f * f32::from(formatting.offset_x_basis_points) / 10_000.0;
         let shift_y = height_f * f32::from(formatting.offset_y_basis_points) / 10_000.0;
-        let font_size = formatting.size_milli_points as f32 / 1000.0 * (4.0 / 3.0);
+        // A point is `4/3` pixels only at the composition's own resolution. The
+        // scale carries how much larger this canvas is than the composition, so a
+        // point covers the same fraction of the picture in a downscaled preview and
+        // in a full-size export.
+        let points_to_pixels = (4.0 / 3.0) * scale.factor();
+        let font_size = formatting.size_milli_points as f32 / 1000.0 * points_to_pixels;
         let mut buffer = Buffer::new(
             &mut self.font_system,
             Metrics::new(font_size, font_size * line_height_factor(formatting)),
@@ -333,7 +512,7 @@ impl TextRasterizer {
             FontIdentity::BundledInter => "Inter",
             FontIdentity::BeVietnamPro => "Be Vietnam Pro",
         };
-        let attrs = styled_attrs(family, formatting);
+        let attrs = styled_attrs(family, formatting, points_to_pixels);
         let alignment = match formatting.alignment {
             TextAlignment::Start => Align::Left,
             TextAlignment::Center => Align::Center,
@@ -417,7 +596,7 @@ impl TextRasterizer {
                 }
             }
             if let Some((min_x, min_y, max_x, max_y)) = bounds {
-                let padding = background.padding_milli_points as f32 / 1_000.0 * (4.0 / 3.0);
+                let padding = background.padding_milli_points as f32 / 1_000.0 * points_to_pixels;
                 let left = (min_x - padding).floor().clamp(0.0, width_f) as usize;
                 let top = (min_y - padding).floor().clamp(0.0, height_f) as usize;
                 let right = (max_x + padding).ceil().clamp(0.0, width_f) as usize;
@@ -543,7 +722,16 @@ fn line_height_factor(formatting: TextFormatting) -> f32 {
 
 /// The attributes shared by measuring and rasterising, so a measurement can never
 /// disagree with the pixels it is predicting.
-fn styled_attrs<'a>(family: &'a str, formatting: TextFormatting) -> Attrs<'a> {
+///
+/// `points_to_pixels` is the conversion for the canvas being drawn into, which is
+/// `4/3` at the composition's own resolution and larger or smaller for a scaled
+/// render. Passing it in keeps tracking consistent with the type size the same
+/// buffer was shaped at.
+fn styled_attrs<'a>(
+    family: &'a str,
+    formatting: TextFormatting,
+    points_to_pixels: f32,
+) -> Attrs<'a> {
     let attrs = Attrs::new()
         .family(Family::Name(family))
         .weight(match formatting.weight {
@@ -554,7 +742,7 @@ fn styled_attrs<'a>(family: &'a str, formatting: TextFormatting) -> Attrs<'a> {
         });
     // Tracking is stored resolution-independently in milli-points; cosmic-text
     // advances glyphs in the pixels the buffer was shaped at, so convert once.
-    let spacing_px = formatting.letter_spacing_milli_points as f32 / 1_000.0 * (4.0 / 3.0);
+    let spacing_px = formatting.letter_spacing_milli_points as f32 / 1_000.0 * points_to_pixels;
     if spacing_px == 0.0 {
         attrs
     } else {
@@ -564,7 +752,7 @@ fn styled_attrs<'a>(family: &'a str, formatting: TextFormatting) -> Attrs<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{TextRasterError, TextRasterizer};
+    use super::{RenderScale, TextRasterError, TextRasterizer};
     use or_core::{TextAlignment, TextColor, TextFormatting, TextVerticalAnchor, TextWeight};
 
     #[test]
@@ -579,6 +767,56 @@ mod tests {
         let other = second.rasterize_cached("Two", formatting, 64, 64).unwrap();
         assert_eq!(one.id, again.id, "a cache hit keeps its identity");
         assert_ne!(one.id, other.id, "a second rasterizer never reuses an id");
+    }
+
+    #[test]
+    fn a_cached_title_is_never_drawn_twice_and_a_miss_still_draws() {
+        // A title is usually identical for many consecutive frames, so a hit
+        // must reach the cached pixels without shaping or drawing anything.
+        // Measured 2026-11-14: the hit path used to build a whole `TextCacheKey`
+        // (a `String` and a `Vec` per layer per frame) just to compare against
+        // the entries; it now compares against the stored key in place, which
+        // is why the key is only built on a miss.
+        let mut rasterizer = TextRasterizer::new();
+        let formatting = TextFormatting::DEFAULT;
+        let spans = [(0usize, 5usize, TextColor::WHITE)];
+        let first = rasterizer
+            .rasterize_spans_cached("Title", &spans, formatting, 320, 180, RenderScale::UNITY)
+            .unwrap();
+        let rasterized_before = rasterizer.stats().rasterized;
+        let lookups_before = rasterizer.stats().lookups;
+        for _ in 0..8 {
+            let again = rasterizer
+                .rasterize_spans_cached("Title", &spans, formatting, 320, 180, RenderScale::UNITY)
+                .unwrap();
+            assert_eq!(again.id, first.id, "a hit reuses the drawn title");
+        }
+        assert_eq!(
+            rasterizer.stats().rasterized,
+            rasterized_before,
+            "eight hits must not draw the title again"
+        );
+        assert_eq!(
+            rasterizer.stats().lookups,
+            lookups_before + 8,
+            "every call is still one lookup"
+        );
+        let miss = rasterizer
+            .rasterize_spans_cached(
+                "Different title",
+                &spans,
+                formatting,
+                320,
+                180,
+                RenderScale::UNITY,
+            )
+            .unwrap();
+        assert_ne!(miss.id, first.id, "a different title is its own picture");
+        assert_eq!(
+            rasterizer.stats().rasterized,
+            rasterized_before + 1,
+            "a miss draws exactly once"
+        );
     }
 
     #[test]
@@ -659,6 +897,15 @@ mod tests {
     fn a_background_box_paints_behind_the_glyphs_and_opacity_scales_alpha() {
         let mut rasterizer = TextRasterizer::new();
         let formatting = TextFormatting {
+            size_milli_points: 24_000,
+            weight: TextWeight::Semibold,
+            alignment: TextAlignment::Center,
+            color: TextColor {
+                red: 255,
+                green: 255,
+                blue: 255,
+                alpha: 255,
+            },
             anchor: TextVerticalAnchor::Bottom,
             background: Some(or_core::TextBackground {
                 color: TextColor {
@@ -679,6 +926,105 @@ mod tests {
             .find(|pixel| pixel[3] > 0 && pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
             .expect("the background box paints");
         assert_eq!(background[3], 127);
+    }
+
+    /// A title must occupy the same share of the frame at every render size.
+    ///
+    /// Type size is stored in points, and a point has to mean the same fraction of
+    /// the picture however many pixels that picture is drawn at. The rasteriser
+    /// used to treat the render canvas AS the composition, so a 4K project
+    /// previewed at 1920 drew every title twice its exported size (measured
+    /// 0.04352 against 0.02176 of frame height, ratio 2.000) and any export at a
+    /// reduced short side did the same. This pins the invariant the fix provides:
+    /// the same title scaled into two canvases covers the same fraction of each.
+    #[test]
+    fn a_title_covers_the_same_share_of_the_frame_at_two_render_sizes() {
+        let formatting = TextFormatting {
+            size_milli_points: 36_000,
+            alignment: TextAlignment::Center,
+            color: TextColor {
+                red: 255,
+                green: 255,
+                blue: 255,
+                alpha: 255,
+            },
+            ..TextFormatting::default()
+        };
+        // The full-size composition, drawn at unity.
+        let full_width = 1920_u32;
+        let full = TextRasterizer::new()
+            .rasterize_cached_scaled(
+                "Preview = export",
+                formatting,
+                full_width,
+                1080,
+                RenderScale::UNITY,
+            )
+            .unwrap();
+        // The same composition drawn into a canvas at half the width, which is
+        // what a downscaled preview of a 4K project does.
+        let small_width = 960_u32;
+        let small = TextRasterizer::new()
+            .rasterize_cached_scaled(
+                "Preview = export",
+                formatting,
+                small_width,
+                540,
+                RenderScale::for_widths(small_width, full_width),
+            )
+            .unwrap();
+
+        let full_share = f64::from(full.bounds.height) / 1080.0;
+        let small_share = f64::from(small.bounds.height) / 540.0;
+        assert!(
+            (full_share - small_share).abs() < 0.005,
+            "a title changed size with the canvas: {:.4} of the frame at {full_width} against \
+             {:.4} at {small_width}",
+            full_share,
+            small_share
+        );
+        // The scaled render really did shrink in absolute pixels, so the equality
+        // above is not two identical rasters compared by accident.
+        assert!(
+            small.bounds.height < full.bounds.height,
+            "the scaled render did not shrink: {} against {}",
+            small.bounds.height,
+            full.bounds.height
+        );
+    }
+
+    /// Unity is still the default, so an unscaled caller keeps its old pixels.
+    ///
+    /// MotionScene measures and draws at its own canvas resolution, and every
+    /// pre-existing caller of this rasteriser relied on one point being `4/3`
+    /// pixels. Making the scale opt-in is what keeps that behaviour intact.
+    #[test]
+    fn the_default_scale_draws_one_point_as_four_thirds_of_a_pixel() {
+        assert_eq!(RenderScale::default(), RenderScale::UNITY);
+        assert_eq!(RenderScale::for_widths(1920, 1920), RenderScale::UNITY);
+        assert_eq!(
+            RenderScale::for_widths(960, 1920),
+            RenderScale::for_widths(1920, 3840)
+        );
+        let formatting = TextFormatting {
+            size_milli_points: 36_000,
+            ..TextFormatting::default()
+        };
+        let mut rasterizer = TextRasterizer::new();
+        let implicit = rasterizer
+            .rasterize("Title", formatting, 640, 360)
+            .expect("default render");
+        let explicit = rasterizer
+            .rasterize_spans_scaled("Title", &[], formatting, 640, 360, RenderScale::UNITY)
+            .expect("unity render");
+        assert_eq!(implicit, explicit);
+    }
+
+    /// A zero-width composition cannot describe a scale and must not panic.
+    #[test]
+    fn a_malformed_composition_width_falls_back_to_unity_instead_of_dividing_by_zero() {
+        assert_eq!(RenderScale::for_widths(1920, 0), RenderScale::UNITY);
+        assert!(RenderScale::for_widths(0, 1920).factor() > 0.0);
     }
 
     #[test]
@@ -740,6 +1086,143 @@ mod tests {
         assert_eq!(
             rasterizer.rasterize("Title", TextFormatting::default(), 8193, 8192),
             Err(TextRasterError::CanvasTooLarge)
+        );
+    }
+}
+
+/// One character a scene asked to draw that the bundled faces cannot render.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MissingGlyph {
+    /// The character, as the scene wrote it.
+    pub character: char,
+    /// `U+XXXX` for the character, so a log line names the code point even when
+    /// the terminal cannot display it.
+    pub code_point: String,
+}
+
+impl MissingGlyph {
+    fn new(character: char) -> Self {
+        Self {
+            character,
+            code_point: format!("U+{:04X}", character as u32),
+        }
+    }
+}
+
+impl fmt::Display for MissingGlyph {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "'{}' ({}) has no glyph in the bundled faces, so it draws nothing",
+            self.character, self.code_point
+        )
+    }
+}
+
+impl TextRasterizer {
+    /// Reports every character of [text] the bundled faces cannot draw, in order
+    /// and without duplicates.
+    ///
+    /// A missing glyph is silent by construction: shaping substitutes the font's
+    /// `.notdef` (glyph 0), which draws no ink, so a `\u{22EE}` inside a title
+    /// leaves a gap and nothing reports it. The check shapes the same text the
+    /// rasterizer would shape and reads the glyph ids the shaper chose, so it
+    /// cannot disagree with what rendering draws.
+    pub fn uncovered_characters(
+        &mut self,
+        text: &str,
+        formatting: TextFormatting,
+    ) -> Vec<MissingGlyph> {
+        let mut missing = Vec::new();
+        if text.is_empty() {
+            return missing;
+        }
+        let metrics = Metrics::new(
+            formatting.size_milli_points as f32 / 1_000.0,
+            formatting.size_milli_points as f32 / 1_000.0
+                * f32::from(formatting.line_height_permille.max(1))
+                / 1_000.0,
+        );
+        let mut buffer = Buffer::new(&mut self.font_system, metrics);
+        let attrs = Attrs::new().weight(match formatting.weight {
+            TextWeight::Regular => Weight(400),
+            TextWeight::Medium => Weight(500),
+            TextWeight::Semibold => Weight(600),
+            TextWeight::Bold => Weight(700),
+        });
+        buffer.set_text(text, &attrs, Shaping::Advanced, None);
+        buffer.shape_until_scroll(&mut self.font_system, false);
+        for run in buffer.layout_runs() {
+            for glyph in run.glyphs {
+                if glyph.glyph_id != 0 {
+                    continue;
+                }
+                let Some(character) = run.text[glyph.start..glyph.end].chars().next() else {
+                    continue;
+                };
+                if character.is_whitespace() || character.is_control() {
+                    continue;
+                }
+                if missing
+                    .iter()
+                    .any(|entry: &MissingGlyph| entry.character == character)
+                {
+                    continue;
+                }
+                missing.push(MissingGlyph::new(character));
+            }
+        }
+        missing
+    }
+}
+
+#[cfg(test)]
+mod missing_glyph_tests {
+    use super::*;
+
+    fn formatting() -> TextFormatting {
+        TextFormatting {
+            size_milli_points: 48_000,
+            ..TextFormatting::default()
+        }
+    }
+
+    #[test]
+    fn a_character_the_bundled_faces_lack_is_reported() {
+        let mut rasterizer = TextRasterizer::new();
+        // U+22EE VERTICAL ELLIPSIS is not in Inter or Be Vietnam Pro. Rendering it
+        // draws nothing at all, so the only way to notice is to ask.
+        let missing = rasterizer.uncovered_characters("AB\u{22EE}CD", formatting());
+        assert_eq!(missing.len(), 1, "one character has no glyph: {missing:?}");
+        assert_eq!(missing[0].character, '\u{22EE}');
+        assert_eq!(missing[0].code_point, "U+22EE");
+    }
+
+    #[test]
+    fn covered_text_and_repeats_report_nothing_and_once() {
+        let mut rasterizer = TextRasterizer::new();
+        // Vietnamese is the reason Be Vietnam Pro ships at all.
+        assert!(
+            rasterizer
+                .uncovered_characters("MỘT CÁI TÊN · 01", formatting())
+                .is_empty(),
+            "the bundled faces cover Vietnamese and the interpunct"
+        );
+        let repeated = rasterizer.uncovered_characters("\u{22EE}\u{22EE}x\u{22EE}", formatting());
+        assert_eq!(
+            repeated.len(),
+            1,
+            "the same character is reported once: {repeated:?}"
+        );
+        assert!(
+            rasterizer.uncovered_characters("", formatting()).is_empty(),
+            "empty text asks nothing"
+        );
+        assert!(
+            rasterizer
+                .uncovered_characters("  \n\t ", formatting())
+                .is_empty(),
+            "whitespace is not a glyph anyone expects to see"
         );
     }
 }

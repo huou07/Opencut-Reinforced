@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:or_app_bridge/or_app_bridge.dart' as rust;
 
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../project/project_gateway.dart';
 import '../widgets/or_color_field.dart';
+import 'effect_browser_panel.dart';
 import 'editor_timeline_shared.dart';
 
 class TimelineTextClipEdit {
@@ -244,6 +246,10 @@ Future<TimelineTextClipEdit?> showTimelineTextClipDialog({
     ProjectTimelineClipContentKind.caption =>
       text.isEmpty ? 'Add Manual Caption' : 'Edit Manual Caption',
     ProjectTimelineClipContentKind.media => '',
+    // This dialog edits TEXT; reaching it for a compound clip would be a
+    // caller's mistake, and an empty title is the honest answer rather than a
+    // sentence about sequences in a box meant for words.
+    ProjectTimelineClipContentKind.compound => '',
   };
   try {
     return await showDialog<TimelineTextClipEdit>(
@@ -1110,6 +1116,46 @@ Future<void> confirmDeleteTimelineClip({
   if (confirmed == true) await onDelete(project, clip);
 }
 
+/// Explains what reversing a clip does to its sound, then applies it.
+///
+/// Only called when the clip's media actually carries audio. Reversing is a
+/// picture-only operation: the mixer walks a decoded window forward, so a
+/// soundtrack under a backwards picture would contradict the timeline, and the
+/// clip plays silent instead. The clip keeps its content and its audio settings,
+/// so playing forwards again restores the sound — which is why the dialog says
+/// "mutes" rather than "removes", and why cancelling writes nothing at all.
+Future<void> confirmReverseTimelineClip({
+  required BuildContext context,
+  required ProjectTimelineClip clip,
+  required Future<void> Function() onReverse,
+}) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      key: const ValueKey('timeline-confirm-reverse'),
+      title: const Text('Play this clip backwards?'),
+      content: const Text(
+        'Its sound is muted while it plays backwards, because reversed audio is '
+        'not mixed. Nothing is deleted: the clip keeps its audio and playing it '
+        'forwards again restores the sound.',
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('timeline-confirm-reverse-cancel'),
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('timeline-confirm-reverse-apply'),
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          child: const Text('Play backwards'),
+        ),
+      ],
+    ),
+  );
+  if (confirmed == true) await onReverse();
+}
+
 Future<void> confirmRippleDeleteTimelineClip({
   required BuildContext context,
   required ProjectReadModel? project,
@@ -1139,4 +1185,827 @@ Future<void> confirmRippleDeleteTimelineClip({
     ),
   );
   if (confirmed == true) await onRippleDelete(project, clip);
+}
+
+/// The mixer for one track: its fader and its place in the stereo field.
+///
+/// A track is a channel, so these are the two numbers a person changes while
+/// listening rather than per clip. The dialog shows the resulting level in words
+/// as well as millidecibels, because −6 020 is not a number anyone reads.
+/// The effect stack a track applies to everything it draws.
+///
+/// The catalogue is the same one clips use, because an effect is an effect: a
+/// separate track list would let the two drift until a name meant different
+/// parameters in the two places. Applying from here writes the track's whole
+/// stack, which is what the command expects when it is told the stack changed.
+Future<void> showTrackEffectsDialog({
+  required BuildContext context,
+  required ProjectReadModel? project,
+  required ProjectTimelineTrack track,
+  required String label,
+  required Future<void> Function(
+    ProjectReadModel,
+    ProjectTimelineTrack,
+    ProjectTimelineTrackState,
+  )?
+  onSetState,
+  Future<List<rust.EffectCatalogEntryView>> Function({
+    required String query,
+    String? category,
+  })?
+  loadEntries,
+  Future<rust.EffectPreviewView> Function({
+    required String id,
+    required int width,
+    required int height,
+  })?
+  loadSwatch,
+}) async {
+  if (project == null || onSetState == null) return;
+  var state = track.state;
+  // Why the last pick changed nothing, in the person's words. A catalogue read
+  // that fails, or answers with an id the catalogue does not carry, must say so:
+  // a dialog that silently applies a DIFFERENT effect is a picture nobody asked
+  // for and no message to explain it.
+  String? notice;
+
+  String summaryOf(List<ProjectTrackEffect> effects) {
+    if (effects.isEmpty) return 'No effects on this track';
+    final names = effects
+        .map((effect) => effect.bypassed ? '${effect.id} (off)' : effect.id)
+        .join(', ');
+    return names;
+  }
+
+  await showDialog<void>(
+    context: context,
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (context, setState) => AlertDialog(
+        key: const ValueKey('timeline-track-effects'),
+        title: Text('Effects on $label'),
+        // Scrollable rather than merely tall: the dialog grows a line when a
+        // pick has to explain itself, and a fixed column would then overflow
+        // the window it is drawn in instead of letting a person scroll.
+        content: SizedBox(
+          width: 460,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  summaryOf(state.effects),
+                  key: const ValueKey('timeline-track-effects-summary'),
+                  style: TextStyle(
+                    color: OrColors.textMuted,
+                    fontSize: OrType.metadataSize,
+                  ),
+                ),
+                if (notice != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: OrSpacing.x1),
+                    child: Text(
+                      notice!,
+                      key: const ValueKey('timeline-track-effects-notice'),
+                      style: TextStyle(
+                        color: OrColors.warning,
+                        fontSize: OrType.metadataSize,
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: OrSpacing.x2),
+                for (final (index, effect) in state.effects.indexed)
+                  Row(
+                    key: ValueKey('timeline-track-effect-${effect.id}'),
+                    children: [
+                      Expanded(child: Text(effect.id)),
+                      // A bypass keeps the entry and its value but stops it
+                      // drawing, which is the difference between "not wanted" and
+                      // "not wanting it yet".
+                      TextButton(
+                        key: ValueKey(
+                          'timeline-track-effect-bypass-${effect.id}',
+                        ),
+                        onPressed: () => setState(() {
+                          final next = [...state.effects];
+                          next[index] = effect.copyWith(
+                            bypassed: !effect.bypassed,
+                          );
+                          state = state.copyWith(effects: next);
+                        }),
+                        child: Text(effect.bypassed ? 'Turn on' : 'Turn off'),
+                      ),
+                      IconButton(
+                        key: ValueKey(
+                          'timeline-track-effect-remove-${effect.id}',
+                        ),
+                        tooltip: 'Remove ${effect.id}',
+                        onPressed: () => setState(() {
+                          final next = [...state.effects]..removeAt(index);
+                          state = state.copyWith(effects: next);
+                        }),
+                        icon: const Icon(Icons.close, size: 16),
+                      ),
+                    ],
+                  ),
+                if (state.effects.isEmpty)
+                  Text(
+                    'Pick one below and it applies to every clip on this track, '
+                    'including clips added later.',
+                    key: const ValueKey('timeline-track-effects-empty'),
+                    style: TextStyle(color: OrColors.textMuted),
+                  ),
+                const SizedBox(height: OrSpacing.x2),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 260),
+                  child: EffectBrowserPanel(
+                    scrollable: true,
+                    loadEntries: loadEntries,
+                    loadSwatch: loadSwatch,
+                    onApply: (id) async {
+                      // The catalogue carries each effect's own default, so a pick
+                      // applies something visible rather than the identity. The
+                      // entry is FOUND, never substituted: applying the first row
+                      // because the named one is absent would draw an effect the
+                      // person did not choose, and the track would look graded.
+                      final List<rust.EffectCatalogEntryView> entries;
+                      try {
+                        entries = await (loadEntries ?? rust.listEffects)(
+                          query: '',
+                          category: null,
+                        );
+                      } catch (error) {
+                        setState(
+                          () => notice =
+                              'The effect library could not be read, so nothing '
+                              'was added: $error',
+                        );
+                        return;
+                      }
+                      rust.EffectCatalogEntryView? entry;
+                      for (final candidate in entries) {
+                        if (candidate.id == id) {
+                          entry = candidate;
+                          break;
+                        }
+                      }
+                      if (entry == null) {
+                        setState(
+                          () => notice =
+                              'The library no longer carries "$id", so '
+                              'nothing was added. Refresh the list and pick again.',
+                        );
+                        return;
+                      }
+                      final next = [
+                        ...state.effects.where((effect) => effect.id != id),
+                        ProjectTrackEffect(
+                          id: id,
+                          amountMilli: entry.amountMilli,
+                          radiusMilli: entry.radiusMilli,
+                          levels: entry.levels,
+                        ),
+                      ];
+                      setState(() {
+                        state = state.copyWith(effects: next);
+                        notice = null;
+                      });
+                    },
+                    onApplyTransition: (_) async {},
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('timeline-track-effects-clear'),
+            onPressed: state.effects.isEmpty
+                ? null
+                : () =>
+                      setState(() => state = state.copyWith(effects: const [])),
+            child: const Text('Clear all'),
+          ),
+          TextButton(
+            key: const ValueKey('timeline-track-effects-cancel'),
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('timeline-track-effects-apply'),
+            onPressed: () async {
+              Navigator.of(dialogContext).pop();
+              await onSetState(project, track, state);
+            },
+            child: const Text('Apply'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+Future<void> showTrackMixDialog({
+  required BuildContext context,
+  required ProjectReadModel? project,
+  required ProjectTimelineTrack track,
+  required String label,
+  List<ProjectAudioBus> buses = const [],
+  Future<ProjectAudioBus?> Function(ProjectReadModel, String)? onCreateBus,
+  Future<void> Function(ProjectReadModel, String, int, int)? onSetBusRoom,
+  Future<void> Function(ProjectReadModel, String, bool, bool)? onSetBusState,
+  required Future<void> Function(
+    ProjectReadModel,
+    ProjectTimelineTrack,
+    ProjectTimelineTrackState,
+  )?
+  onSetState,
+}) async {
+  if (project == null || onSetState == null) return;
+  var state = track.state;
+  // A LOCAL copy, because `buses` is what the project held when the dialog opened:
+  // a group made here is not in it, and looking the new id up in the old list is
+  // how the chip ends up saying "a group this project no longer lists" about a
+  // group the person just made.
+  final known = [...buses];
+  // The selected group's room, as the SLIDERS hold it. Seeded from the group itself
+  // rather than from a default, so opening the panel and pressing Apply cannot quietly
+  // replace a room somebody set on the command line.
+  var roomDecay = 900;
+  var roomMix = 2500;
+
+  /// The group the picker shows, refreshed in place after a write.
+  ///
+  /// `known` is the list the dialog opened with, so a chip that only READ from it
+  /// would report the state the group had before the press: a control that looks
+  /// like it did nothing. The dialog keeps its own copy of the two flags instead,
+  /// so the switch moves with the finger rather than with the next reopen.
+  ProjectAudioBus? selectedBus(String? busId) =>
+      known.where((bus) => bus.id == busId).firstOrNull;
+
+  void setGroupFlags(String busId, bool muted, bool solo) {
+    final index = known.indexWhere((bus) => bus.id == busId);
+    if (index < 0) return;
+    known[index] = known[index].withMuteAndSolo(muted: muted, solo: solo);
+  }
+
+  void seedRoom(String? busId) {
+    final selected = known.where((bus) => bus.id == busId).firstOrNull;
+    if (selected == null || !selected.hasRoom) return;
+    roomDecay = selected.roomDecayMilliseconds;
+    roomMix = selected.roomMixHundredths;
+  }
+
+  // Seeded on OPEN as well as on every chip press: a track that already feeds a group
+  // is the common case, and a panel that only seeded on a press would open at the
+  // defaults and quietly replace the room the moment somebody pressed Set.
+  seedRoom(state.bus);
+  String gainWords(int millidecibels) {
+    if (millidecibels == 0) return 'Unity';
+    final decibels = (millidecibels / 1000).toStringAsFixed(1);
+    return millidecibels > 0 ? '+$decibels dB' : '$decibels dB';
+  }
+
+  String panWords(int basisPoints) {
+    if (basisPoints == 0) return 'Centre';
+    final percent = (basisPoints / 100).abs().toStringAsFixed(0);
+    return basisPoints < 0 ? '$percent% left' : '$percent% right';
+  }
+
+  String busWords(String? id, List<ProjectAudioBus> buses) {
+    if (id == null) return 'Master';
+    for (final bus in buses) {
+      if (bus.id == id) return bus.label;
+    }
+    // A track can name a bus this project no longer lists — a half-merged file,
+    // or another surface deleting one. Saying so beats showing nothing, which
+    // would read as "master" and mislead.
+    return 'a group this project no longer lists';
+  }
+
+  await showDialog<void>(
+    context: context,
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (dialogContext, setDialogState) {
+        return AlertDialog(
+          key: const ValueKey('timeline-track-mix'),
+          title: Text('Mix $label'),
+          // Scrollable because this dialog now carries gain, mute, pan AND the
+          // group picker: on a short window the column overflowed by 60 px. A
+          // dialog is not a screen, so the answer is a scroll rather than a
+          // smaller control — shrinking the picker would put the thing that stops
+          // two voices sharing one room out of sight.
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'The fader applies to everything this track carries, after each '
+                  'clip\'s own gain and fades.',
+                ),
+                const SizedBox(height: OrSpacing.x3),
+                Text(
+                  'Level: ${gainWords(state.gainMillidecibels)}',
+                  key: const ValueKey('timeline-track-mix-gain-label'),
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                // A slider cannot be set to an exact level, and a fader is
+                // exactly the control where a person wants "−6 dB" rather than
+                // "about there". These are the two levels an edit reaches for.
+                Wrap(
+                  spacing: OrSpacing.x1,
+                  children: [
+                    for (final (label, millidecibels) in const [
+                      ('−6 dB', -6_020),
+                      ('−12 dB', -12_040),
+                      ('Unity', 0),
+                    ])
+                      ActionChip(
+                        key: ValueKey('timeline-track-mix-gain-$label'),
+                        label: Text(
+                          label,
+                          style: const TextStyle(
+                            color: OrColors.textSecondary,
+                            fontSize: OrType.tinySize,
+                          ),
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        backgroundColor: OrColors.backgroundRaised,
+                        side: const BorderSide(color: OrColors.border),
+                        onPressed: () => setDialogState(
+                          () => state = state.copyWith(
+                            gainMillidecibels: millidecibels,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                Slider(
+                  key: const ValueKey('timeline-track-mix-gain'),
+                  value: state.gainMillidecibels.toDouble(),
+                  min: -24_000,
+                  max: 12_000,
+                  divisions: 360,
+                  label: gainWords(state.gainMillidecibels),
+                  onChanged: (value) => setDialogState(
+                    () => state = state.copyWith(
+                      gainMillidecibels: value.round(),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: OrSpacing.x2),
+                // A fader is not a mute. A video track's soundtrack has no other
+                // control that can silence it, so without this a person could only
+                // reach -96 dB by dragging, and could not tell a muted track from a
+                // quiet one.
+                Text(
+                  state.muted ? 'Sound: muted' : 'Sound: on',
+                  key: const ValueKey('timeline-track-mix-mute-label'),
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                Wrap(
+                  spacing: OrSpacing.x1,
+                  children: [
+                    for (final (text, muted) in const [
+                      ('Sound on', false),
+                      ('Muted', true),
+                    ])
+                      ActionChip(
+                        key: ValueKey('timeline-track-mix-mute-$text'),
+                        label: Text(
+                          text,
+                          style: const TextStyle(
+                            color: OrColors.textSecondary,
+                            fontSize: OrType.tinySize,
+                          ),
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        backgroundColor: OrColors.backgroundRaised,
+                        side: const BorderSide(color: OrColors.border),
+                        onPressed: () => setDialogState(
+                          () => state = state.copyWith(muted: muted),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: OrSpacing.x2),
+                Text(
+                  'Pan: ${panWords(state.panBasisPoints)}',
+                  key: const ValueKey('timeline-track-mix-pan-label'),
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                Wrap(
+                  spacing: OrSpacing.x1,
+                  children: [
+                    for (final (label, basisPoints) in const [
+                      ('Left', -10_000),
+                      ('Centre', 0),
+                      ('Right', 10_000),
+                    ])
+                      ActionChip(
+                        key: ValueKey('timeline-track-mix-pan-$label'),
+                        label: Text(
+                          label,
+                          style: const TextStyle(
+                            color: OrColors.textSecondary,
+                            fontSize: OrType.tinySize,
+                          ),
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        backgroundColor: OrColors.backgroundRaised,
+                        side: const BorderSide(color: OrColors.border),
+                        onPressed: () => setDialogState(
+                          () => state = state.copyWith(
+                            panBasisPoints: basisPoints,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                Slider(
+                  key: const ValueKey('timeline-track-mix-pan'),
+                  value: state.panBasisPoints.toDouble(),
+                  min: -10_000,
+                  max: 10_000,
+                  divisions: 200,
+                  label: panWords(state.panBasisPoints),
+                  onChanged: (value) => setDialogState(
+                    () => state = state.copyWith(panBasisPoints: value.round()),
+                  ),
+                ),
+                // Shown when there ARE groups to pick, and also when there are none
+                // but one can be made: an empty state with no way forward is a
+                // message, not a control.
+                if (buses.isNotEmpty || onCreateBus != null) ...[
+                  const SizedBox(height: OrSpacing.x3),
+                  // A group is what lets two voices share one room. A per-clip
+                  // reverb runs the room once per clip, so their tails SUM; a bus
+                  // runs it once on the summed feed. The line under the picker
+                  // says what the chosen bus actually does, because "Voice room"
+                  // alone does not tell a person whether it is a room or a delay.
+                  const Text(
+                    'Group this track rather than leaving each clip with its own '
+                    'effects: a bus runs its room ONCE on everything feeding it.',
+                  ),
+                  const SizedBox(height: OrSpacing.x2),
+                  Text(
+                    'Group: ${busWords(state.bus, known)}',
+                    key: const ValueKey('timeline-track-mix-bus-label'),
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  Wrap(
+                    spacing: OrSpacing.x1,
+                    children: [
+                      ActionChip(
+                        key: const ValueKey('timeline-track-mix-bus-master'),
+                        label: const Text(
+                          'Master',
+                          style: TextStyle(
+                            color: OrColors.textSecondary,
+                            fontSize: OrType.tinySize,
+                          ),
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        backgroundColor: OrColors.backgroundRaised,
+                        side: BorderSide(
+                          color: state.bus == null
+                              ? OrColors.selection
+                              : OrColors.border,
+                        ),
+                        onPressed: () => setDialogState(
+                          () => state = state.copyWith(
+                            bus: null,
+                            updateBus: true,
+                          ),
+                        ),
+                      ),
+                      if (onCreateBus != null)
+                        ActionChip(
+                          key: const ValueKey('timeline-track-mix-bus-new'),
+                          avatar: const Icon(
+                            Icons.add,
+                            size: 14,
+                            color: OrColors.textSecondary,
+                          ),
+                          label: const Text(
+                            'New group',
+                            style: TextStyle(
+                              color: OrColors.textSecondary,
+                              fontSize: OrType.tinySize,
+                            ),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
+                          backgroundColor: OrColors.backgroundRaised,
+                          side: const BorderSide(color: OrColors.border),
+                          onPressed: () async {
+                            final created = await onCreateBus(project, 'Group');
+                            if (!dialogContext.mounted || created == null) {
+                              return;
+                            }
+                            known.add(created);
+                            // Selecting the group it just made, because a control
+                            // that creates something and leaves the selection where
+                            // it was makes the person find their own work.
+                            setDialogState(
+                              () => state = state.copyWith(
+                                bus: created.id,
+                                updateBus: true,
+                              ),
+                            );
+                          },
+                        ),
+                      for (final bus in known)
+                        ActionChip(
+                          key: ValueKey('timeline-track-mix-bus-${bus.id}'),
+                          label: Text(
+                            bus.label,
+                            style: const TextStyle(
+                              color: OrColors.textSecondary,
+                              fontSize: OrType.tinySize,
+                            ),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
+                          backgroundColor: OrColors.backgroundRaised,
+                          side: BorderSide(
+                            color: state.bus == bus.id
+                                ? OrColors.selection
+                                : OrColors.border,
+                          ),
+                          onPressed: () => setDialogState(() {
+                            seedRoom(bus.id);
+                            state = state.copyWith(
+                              bus: bus.id,
+                              updateBus: true,
+                            );
+                          }),
+                        ),
+                    ],
+                  ),
+                  // How much of this track goes through its group. "In the group
+                  // or out of it" was the only choice before this, so a voice
+                  // could not keep its dry signal while joining a room.
+                  if (state.bus != null) ...[
+                    const SizedBox(height: OrSpacing.x3),
+                    Row(
+                      children: [
+                        SizedBox(
+                          width: 74,
+                          child: Text(
+                            'Send ${(state.sendBasisPoints / 100).toStringAsFixed(0)}%',
+                            key: const ValueKey(
+                              'timeline-track-mix-send-label',
+                            ),
+                            style: const TextStyle(fontSize: OrType.tinySize),
+                          ),
+                        ),
+                        Expanded(
+                          child: Slider(
+                            key: const ValueKey('timeline-track-mix-send'),
+                            min: 0,
+                            max: 10000,
+                            divisions: 40,
+                            value: state.sendBasisPoints
+                                .clamp(0, 10000)
+                                .toDouble(),
+                            onChanged: (value) => setDialogState(
+                              () => state = state.copyWith(
+                                sendBasisPoints: value.round(),
+                                updateSend: true,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    // Where the send is TAKEN FROM. A post-fader send follows the
+                    // fader, which is what a group usually wants; a pre-fader one
+                    // is a parallel tap, so riding the fader no longer changes how
+                    // much reaches the room. Before this the second was not
+                    // expressible at all, and "keep the voice in the room while I
+                    // pull it down" — the reason a mixer has both — was a thing
+                    // only a different program could do.
+                    Row(
+                      key: const ValueKey('timeline-track-mix-send-tap'),
+                      children: [
+                        Expanded(
+                          child: Text(
+                            state.sendIsPreFader
+                                ? 'Tap before the fader'
+                                : 'Tap after the fader',
+                            style: const TextStyle(
+                              fontSize: OrType.tinySize,
+                              color: OrColors.textSecondary,
+                            ),
+                          ),
+                        ),
+                        Switch(
+                          key: const ValueKey('timeline-track-mix-send-pre'),
+                          value: state.sendIsPreFader,
+                          onChanged: (value) => setDialogState(
+                            () => state = state.copyWith(
+                              sendIsPreFader: value,
+                              updateSendPreFader: true,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  // Who is heard. Mute and solo live on the GROUP because that is
+                  // the work grouping saves: pulling three tracks down one at a
+                  // time and putting them back is what a person groups them to
+                  // avoid. Drawn beside the chip that chose the group for the same
+                  // reason the room is — a control a group away from the thing it
+                  // acts on is how a person mutes the wrong one.
+                  if (onSetBusState != null && state.bus != null) ...[
+                    const SizedBox(height: OrSpacing.x2),
+                    Row(
+                      key: const ValueKey('timeline-track-mix-bus-state'),
+                      children: [
+                        Builder(
+                          builder: (context) {
+                            final group = selectedBus(state.bus);
+                            return FilterChip(
+                              key: const ValueKey(
+                                'timeline-track-mix-bus-mute',
+                              ),
+                              label: const Text('Mute group'),
+                              selected: group?.muted ?? false,
+                              onSelected: (muted) {
+                                final busId = state.bus!;
+                                setDialogState(
+                                  () => setGroupFlags(
+                                    busId,
+                                    muted,
+                                    group?.solo ?? false,
+                                  ),
+                                );
+                                unawaited(
+                                  onSetBusState(
+                                    project,
+                                    busId,
+                                    muted,
+                                    group?.solo ?? false,
+                                  ),
+                                );
+                              },
+                            );
+                          },
+                        ),
+                        const SizedBox(width: OrSpacing.x2),
+                        Builder(
+                          builder: (context) {
+                            final group = selectedBus(state.bus);
+                            return FilterChip(
+                              key: const ValueKey(
+                                'timeline-track-mix-bus-solo',
+                              ),
+                              label: const Text('Solo group'),
+                              selected: group?.solo ?? false,
+                              onSelected: (solo) {
+                                final busId = state.bus!;
+                                setDialogState(
+                                  () => setGroupFlags(
+                                    busId,
+                                    group?.muted ?? false,
+                                    solo,
+                                  ),
+                                );
+                                unawaited(
+                                  onSetBusState(
+                                    project,
+                                    busId,
+                                    group?.muted ?? false,
+                                    solo,
+                                  ),
+                                );
+                              },
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
+                  // What the chosen group DOES, editable where it is chosen. The CLI
+                  // could already set a room after the group existed; without this the
+                  // GUI could make a group and then never change what it sounds like.
+                  if (onSetBusRoom != null &&
+                      state.bus != null &&
+                      (known
+                              .where((bus) => bus.id == state.bus)
+                              .firstOrNull
+                              ?.hasRoom ??
+                          false)) ...[
+                    const SizedBox(height: OrSpacing.x3),
+                    Text(
+                      'Room on ${busWords(state.bus, known)}',
+                      key: const ValueKey('timeline-track-mix-room-title'),
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: OrSpacing.x1),
+                    Text(
+                      'Every track in this group shares ONE room: its tail decays once, '
+                      'not once per clip.',
+                      style: const TextStyle(
+                        color: OrColors.textMuted,
+                        fontSize: OrType.tinySize,
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        SizedBox(
+                          width: 74,
+                          child: Text(
+                            'Decay ${(roomDecay / 1000).toStringAsFixed(1)}s',
+                            style: const TextStyle(fontSize: OrType.tinySize),
+                          ),
+                        ),
+                        Expanded(
+                          child: Slider(
+                            key: const ValueKey(
+                              'timeline-track-mix-room-decay',
+                            ),
+                            min: 100,
+                            max: 5000,
+                            divisions: 49,
+                            value: roomDecay.clamp(100, 5000).toDouble(),
+                            onChanged: (value) =>
+                                setDialogState(() => roomDecay = value.round()),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Row(
+                      children: [
+                        SizedBox(
+                          width: 74,
+                          child: Text(
+                            'Mix ${(roomMix / 100).toStringAsFixed(0)}%',
+                            style: const TextStyle(fontSize: OrType.tinySize),
+                          ),
+                        ),
+                        Expanded(
+                          child: Slider(
+                            key: const ValueKey('timeline-track-mix-room-mix'),
+                            min: 0,
+                            max: 10000,
+                            divisions: 100,
+                            value: roomMix.clamp(0, 10000).toDouble(),
+                            onChanged: (value) =>
+                                setDialogState(() => roomMix = value.round()),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        key: const ValueKey('timeline-track-mix-room-apply'),
+                        onPressed: () {
+                          unawaited(
+                            onSetBusRoom(
+                              project,
+                              state.bus!,
+                              roomDecay,
+                              roomMix,
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.check, size: 14),
+                        label: const Text('Set the room'),
+                      ),
+                    ),
+                  ],
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const ValueKey('timeline-track-mix-apply'),
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+                unawaited(onSetState(project, track, state));
+              },
+              child: const Text('Apply'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
 }

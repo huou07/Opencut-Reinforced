@@ -13,6 +13,7 @@ class TimelineClipClipboard {
     this.sourceStart,
     this.text,
     this.formatting,
+    this.sequenceId,
   });
 
   final ProjectTimelineClipContentKind contentKind;
@@ -21,6 +22,13 @@ class TimelineClipClipboard {
   final ProjectRationalTime? sourceStart;
   final String? text;
   final ProjectTextFormatting? formatting;
+
+  /// The sequence a compound clip draws.
+  ///
+  /// A compound clip is recreated by naming the SAME sequence, not by copying one:
+  /// two clips that draw one sequence are one timeline edited once, which is the
+  /// reason `ClipContent::Compound` names rather than embeds.
+  final String? sequenceId;
 
   bool get isMedia => contentKind == ProjectTimelineClipContentKind.media;
 
@@ -36,6 +44,15 @@ class TimelineClipClipboard {
         duration: clip.timelineDuration,
         mediaId: mediaId,
         sourceStart: sourceStart,
+      );
+    }
+    if (clip.contentKind == ProjectTimelineClipContentKind.compound) {
+      final sequenceId = clip.sequenceId;
+      if (sequenceId == null) return null;
+      return TimelineClipClipboard(
+        contentKind: clip.contentKind,
+        duration: clip.timelineDuration,
+        sequenceId: sequenceId,
       );
     }
     return TimelineClipClipboard(

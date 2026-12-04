@@ -14,6 +14,13 @@ typedef ExportOptions = ({
   int? shortSide,
   String? performanceProfile,
   String? preferredH264Encoder,
+
+  /// Whether frames composite over transparency; null leaves it to the profile.
+  bool? transparentBackground,
+
+  /// A previous delivery of this project whose unchanged frames the engine may
+  /// copy instead of re-rendering. Null renders every frame.
+  String? reuseFrom,
 });
 
 /// One export: options, the job, its polling timer, the chosen destination and
@@ -43,9 +50,21 @@ class ExportFlow extends ChangeNotifier {
   final Future<ProjectRationalRate?> Function() chooseFrameRate;
   final void Function(ProjectReadModel current) onProjectSummary;
 
-  /// Called with the published file and the engine detail of the job, such as
-  /// the encoder it opened, when the job reported one.
-  final void Function(String destination, String? detail) onExported;
+  /// Called with the published file, the engine detail of the job (such as the
+  /// encoder it opened) when the job reported one, and the profile it was written
+  /// as.
+  ///
+  /// The profile travels because "an export finished" is not one fact: a delivered
+  /// PNG sequence is a folder a later export can copy unchanged frames from, and an
+  /// MP4 is one inter-frame stream that cannot be. A caller that recorded every
+  /// destination as a delivery would overwrite the sequence's folder with a video
+  /// file and lose the reuse the person was relying on.
+  final void Function(String destination, String? detail, ExportProfile profile)
+  onExported;
+
+  /// The profile the running export was started as, kept so the completion can
+  /// say what kind of file it produced.
+  ExportProfile? _profile;
 
   Timer? _pollTimer;
   bool _pollInFlight = false;
@@ -86,6 +105,7 @@ class ExportFlow extends ChangeNotifier {
       current = await gateway.summary(session);
       final choice = await chooseOptions();
       if (choice == null || !_isCurrent(session)) return;
+      _profile = choice.profile;
       destination = await picker.saveExportPath(
         suggestedName: choice.profile.suggestedName(current.name),
         profile: choice.profile,
@@ -105,6 +125,11 @@ class ExportFlow extends ChangeNotifier {
         shortSide: choice.shortSide,
         performanceProfile: choice.performanceProfile,
         preferredH264Encoder: choice.preferredH264Encoder,
+        // Named explicitly: a sequence writes a FOLDER, and a folder carries no
+        // extension for the engine to read a profile from.
+        profile: choice.profile.wireName,
+        transparentBackground: choice.transparentBackground,
+        reuseFrom: choice.reuseFrom,
       );
       if (!_isCurrent(session)) {
         await _discard(destination);
@@ -196,6 +221,7 @@ class ExportFlow extends ChangeNotifier {
     _status = null;
     _failed = false;
     _publishing = false;
+    _profile = null;
     _projectView = null;
   }
 
@@ -289,7 +315,7 @@ class ExportFlow extends ChangeNotifier {
             notifyListeners();
             // The status line is two words; the file itself is what the owner
             // needs, so the receipt carries its name, size and a copy action.
-            onExported(destination, status.detail);
+            onExported(destination, status.detail, _profile!);
           } on ProjectSafStorageException catch (error) {
             if (!_isCurrent(session)) return;
             _status = error.message;
@@ -352,13 +378,121 @@ class ExportFlow extends ChangeNotifier {
   }
 }
 
+/// What an export refusal means, for the codes the bridge can return.
+///
+/// One table rather than a branch inside the label: the label has four call sites,
+/// and a sentence that exists in one of them is the same defect as no sentence at
+/// all (see the project lifecycle's AC15). Null means "no wording here", which is
+/// how an unrecognised code stays visible instead of being folded into a generic
+/// apology.
+///
+/// The engine's own message is never preferred over this table: those strings are
+/// addressed to whoever composed the programme, not to whoever is exporting it.
+String? exportRefusalSentence(String code) => switch (code) {
+  // A refusal because the machine is already encoding is not a failure to fix:
+  // the same button works once a slot frees. It is also the OLD shape — a busy
+  // machine now queues the export inside the job — but a host that predates the
+  // queue is a real thing to be looking at, and reading "export failed" there
+  // would send the person to the format dialog.
+  'EXPORT_GATE_BUSY' =>
+    'Another export is using the machine — try again when it finishes',
+  'EXPORT_EMPTY_TIMELINE' =>
+    'There is nothing to export yet — add a clip to the timeline first.',
+  'SEQUENCE_FRAME_RATE_REQUIRED' =>
+    'Choose a frame rate for this sequence before exporting.',
+  'EXPORT_DURATION_INVALID' =>
+    'This sequence’s length cannot be turned into whole frames. Check the frame '
+        'rate and the clip lengths.',
+  'EXPORT_UNAVAILABLE' =>
+    'This build can only export on a desktop app, not here.',
+  'EXPORT_DESTINATION_NOT_WRITABLE' =>
+    'That folder cannot be written to. Choose one inside your home folder, such '
+        'as Videos.',
+  'FFMPEG_UNAVAILABLE' =>
+    'The bundled encoder is missing, so nothing can be exported. Reinstall the '
+        'app to restore it.',
+  'INVALID_EXPORT_PROFILE' =>
+    'That export format is not one this build recognises. Pick MP4, WebM, FFV1, '
+        'WAV or an image sequence.',
+  'INVALID_EXPORT_PERFORMANCE' =>
+    'That performance setting is not one this build recognises.',
+  'INVALID_EXPORT_DESTINATION' =>
+    'That destination cannot be exported to. Choose a file name or a folder.',
+  // An export REPLACES its destination, so this refusal is the one that protects work: the file
+  // named is one the project is reading, and writing over it would leave a render where a source
+  // used to be. It says WHICH file, because the person can see that file in the library.
+  'EXPORT_DESTINATION_IS_A_SOURCE' =>
+    'That destination is a file this project uses, so exporting there would replace the original. '
+        'Choose another file name or folder.',
+  'REVISION_CONFLICT' =>
+    'The project changed while the export was starting, so it was stopped rather '
+        'than exporting a mix of two versions. Start it again.',
+  'EXPORT_HOST_UNAVAILABLE' =>
+    'The export engine is not running, so nothing can be exported right now.',
+  'EXPORT_JOB_NOT_FOUND' =>
+    'That export is no longer listed — it may have finished, or the app was '
+        'restarted.',
+  'EXPORT_JOB_UNAVAILABLE' =>
+    'That export could not be inspected. Start it again.',
+  'EXPORT_REQUEST_FAILED' => 'The export could not be started. Try again.',
+  // The three ways a job submission is refused, and a cancellation. They were the
+  // gap in this table while the comment above claimed there was none: the submit
+  // path returns a code out of a `("CODE", "message")` tuple rather than from the
+  // request's own refusals, and a cancelled JOB reports its code on the record, so
+  // neither shape was covered by the table that was written for the first shape.
+  'EXPORT_QUEUE_FULL' => 'Another export is already queued or running on this machine. Wait for it to finish, then export again.',
+  'EXPORT_JOB_CAPACITY' => 'This window has run as many exports as it remembers. Wait for the active ones to finish, then export again.',
+  'EXPORT_RUNTIME_UNAVAILABLE' => 'The export engine is shutting down as the window closes. Reopen the project and export again.',
+  'EXPORT_CANCELLED' =>
+    'That export was cancelled before it finished, so nothing new was written.',
+  'EXPORT_MEDIA_DECODE_FAILED' => 'A clip could not be decoded, so the export stopped. Relink or replace that clip, then export again.',
+  'EXPORT_NO_AUDIO' => 'Nothing on the timeline makes a sound, so this delivery would be silent. Add an audio clip, or export a picture instead.',
+  'EXPORT_SHORT_SIDE_NOT_EVEN' => 'A video frame needs even dimensions, so that delivery height cannot be used. Choose the even size beside it.',
+  'EXPORT_SHORT_SIDE_OUT_OF_RANGE' => 'That delivery size is outside the range OR can render. Choose a short side between 16 and 7680 pixels.',
+  'EXPORT_MEMORY_BUDGET_EXCEEDED' => 'This delivery needs more memory than OR is allowed to hold, so the export stopped before reading any clip. Choose a smaller delivery size, or close another project, then export again.',
+  'EXPORT_ENCODE_FAILED' => 'The encoder stopped while writing this delivery. Try a different profile, or export again.',
+  'EXPORT_PUBLISH_FAILED' => 'The file was written but could not be moved into place. Choose another destination folder and export again.',
+  'EXPORT_RENDER_STOPPED' => 'The renderer stopped before the last frame. Save the project, reopen it, and export again.',
+  'EXPORT_RENDER_OUT_OF_ORDER' => 'The renderer produced frames out of order, so nothing was delivered. Export again; if it repeats, shorten the range.',
+  'EXPORT_AUDIO_BUDGET_EXCEEDED' => 'This export needs more audio memory than the machine allows at once. Export a shorter range, or save the audio separately.',
+  'EXPORT_AUDIO_BLOCK_INVALID' => 'An audio block was larger than this build can carry. Export a shorter range, or save the audio separately.',
+  'PROJECT_INSTANCE_MISMATCH' =>
+    'This export belongs to a different project window, so it was not touched.',
+  'INVALID_EXPORT_JOB_ID' => 'That export is not one this window started.',
+  _ => null,
+};
+
 /// The one-line label the workspace shows for [job].
 String exportJobLabel(ProjectExportJob job) {
   if (!job.succeeded) {
+    // A refusal because the machine is already encoding is not a failure to fix:
+    // the same button works once a slot frees. Saying so is the difference
+    // between "try again in a minute" and "this file format is broken".
+    //
+    // It is also the OLD answer: a busy machine now queues the export inside the
+    // job, so this branch only fires against a host that predates the queue. It
+    // stays because a stale host is a real thing to be looking at, and reading
+    // "export failed" there would send the person to the format dialog.
+    // Every code the export bridge can return has a sentence here, not just the
+    // one that happened to be noticed. The engine's own text is written for a log
+    // ("add timed timeline content before exporting") and reading it is what makes
+    // a refusal feel like a stack trace; a code this table does not know falls
+    // through to it deliberately, so a new code is visible rather than silent.
+    //
+    // That paragraph was here while four codes were missing from the table, so it is
+    // now held rather than asserted: crates/or_app_bridge/tests/export_refusal_sentences.rs
+    // reads every export code out of the bridge's own source and fails when one has no
+    // sentence here. A comment cannot keep a promise; a lane can.
+    final sentence = exportRefusalSentence(job.errorCode);
+    if (sentence != null) return sentence;
     return job.message.isEmpty ? 'Export failed' : job.message;
   }
   return switch (job.state) {
-    'queued' => 'Export queued',
+    // Waiting for a slot on a busy machine. Named rather than folded into
+    // "running", because a person watching a queued export needs to know the
+    // difference between "the encoder is working" and "the encoder is working on
+    // somebody else's file first".
+    'queued' => 'Waiting for the machine to finish another export',
     'running' =>
       job.progressCompleted != null && job.progressTotal != null
           ? 'Export ${job.progressCompleted}/${job.progressTotal}'

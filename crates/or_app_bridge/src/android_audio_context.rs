@@ -29,6 +29,12 @@ pub extern "system" fn Java_io_github_huou07_or_1app_MainActivity_initializeAudi
         let java_vm = env.get_java_vm()?;
         // CPAL reads this process-lifetime context when it opens the AAudio
         // stream. Keep its global reference alive for the same lifetime.
+        //
+        // SAFETY: both pointers are the raw handles JNI gave this call and the
+        // global reference above keeps them valid for the process lifetime that
+        // `ndk_context` expects; nothing here frees either, and the call is made
+        // once per process because the context is initialized behind an
+        // `Once`.
         unsafe {
             ndk_context::initialize_android_context(
                 java_vm.get_raw().cast(),

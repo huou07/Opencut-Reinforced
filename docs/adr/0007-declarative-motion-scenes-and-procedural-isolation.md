@@ -99,12 +99,12 @@ never executes anything, and it deliberately has no grammar, no macro expansion 
 type information. Only Rust is tokenised; anything else is plain text.
 
 **Materialisation, 2026-10-20.** A scene materialises through the *normal* export
-boundary, and that boundary lives in the application layer rather than the CLI: the CLI
-links no FFmpeg, because the release CLI archives ship `or` without the shared
-libraries. The client is `or_app_bridge::api::motion::materialize_motion_scene`, which
-the desktop and compact shells can call through the bridge; it takes the canvas size and
-frame rate explicitly, derives the frame count from the scene's duration, and refuses an
-invalid or unbounded request before encoding. The pieces are `or_render::for_each_motion_frame` produces the frames over the half-open
+boundary, and that boundary lives in the application layer rather than the CLI. The
+client is `or_app_bridge::api::motion::materialize_motion_scene`, which the desktop and
+compact shells can call through the bridge; it takes the canvas size and frame rate
+explicitly, derives the frame count from the scene's duration, and refuses an invalid or
+unbounded request before encoding. The pieces are
+`or_render::for_each_motion_frame` produces the frames over the half-open
 `[0, duration)` at exact rational times derived from the frame index — not by
 accumulating a floating-point step — and the existing
 `FfmpegSoftwareExportWriter` encodes them in the mandated Matroska + FFV1 + PCM S16LE
@@ -116,6 +116,16 @@ to a visitor instead of being collected, so materialisation does not require the
 scene to fit in memory. The profile always carries an audio stream, so a materialised
 scene has a silent PCM track; it can be placed on an ordinary timeline like any other
 media.
+
+**Correction, 2026-11-24.** The paragraphs above used to justify the boundary with the
+claim that the CLI links no FFmpeg, because the release CLI archives ship `or` without
+the shared libraries. That stopped being true when `or session serve` began attaching the
+real export and motion handlers: `or_cli` depends on `or_app_bridge`, which depends on the
+media stack, and every bundled `or` is staged beside the libraries it needs. The boundary
+is right for the reason that remains — one export pipeline, in the layer that owns it —
+and not because of where the CLI's dynamic links point. A headless verb that needs the
+decoder (`or timeline follow-motion`) now opens a host in process on the same pipeline
+rather than reimplementing any of it.
 
 MotionScene source is data, not a program. It uses exact `RationalTime`, is
 random-access and seekable, is provider-independent, and does not mutate

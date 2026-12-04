@@ -56,6 +56,16 @@ impl ProjectInstanceId {
     pub fn generate() -> Self {
         Self(Uuid::new_v4())
     }
+
+    /// The identity as the job scheduler keys ownership on.
+    ///
+    /// Crate-internal on purpose: the inner value stays private, and nothing outside
+    /// this crate has a reason to hold an instance identity as a bare UUID. Keeping
+    /// the accessor here rather than in `jobs` puts it next to the invariant it
+    /// depends on — the id is opaque and ephemeral.
+    pub(crate) const fn uuid(self) -> Uuid {
+        self.0
+    }
 }
 
 impl fmt::Display for ProjectInstanceId {

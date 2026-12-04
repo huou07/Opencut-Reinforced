@@ -86,6 +86,16 @@ cp -a "$bundle/." "$runtime/"
 rm -f "$runtime/ffmpeg-link-probe"
 install -m 644 "$repo_root/apps/or_app/linux/packaging/$desktop_entry" "$stage/usr/share/applications/$desktop_entry"
 install -m 644 "$repo_root/LICENSE" "$stage/usr/share/doc/$package_name/copyright"
+# GPLv3 §6: a binary distribution must be accompanied by the offer of its
+# corresponding source. Debian packaging keeps that in the same doc directory.
+cat > "$stage/usr/share/doc/$package_name/SOURCE.txt" <<'EOF'
+OpenCut Reinforced is distributed under the GNU General Public License,
+version 3 or (at your option) any later version.
+
+The complete corresponding source for this build is the repository it was
+packaged from: https://github.com/huou07/Opencut-Reinforced
+EOF
+chmod 644 "$stage/usr/share/doc/$package_name/SOURCE.txt"
 
 mkdir -p "$work/debian"
 cat > "$work/debian/control" <<'CONTROL'
@@ -142,7 +152,12 @@ mkdir -p "$(dirname -- "$output")"
 dpkg-deb --build --root-owner-group -Zxz -z6 "$stage" "$output"
 dpkg-deb --info "$output"
 package_entries="$(dpkg-deb --contents "$output")"
-for entry in "usr/share/applications/$desktop_entry" "usr/share/doc/$package_name/copyright" "opt/opencut-reinforced/or_app"; do
+# SOURCE.txt is on this list because the packaging step PROMISED it and nothing checked.
+# The CI container re-run on 2026-12-03 reported
+#   the installed package offers no source at /usr/share/doc/opencut-reinforced/SOURCE.txt
+# half an hour after the package was built, and this loop is the place that could have said
+# so at build time. A file this script writes and no step reads is a file nobody knows about.
+for entry in "usr/share/applications/$desktop_entry" "usr/share/doc/$package_name/copyright" "usr/share/doc/$package_name/SOURCE.txt" "opt/opencut-reinforced/or_app"; do
   grep -F "./$entry" <<< "$package_entries"
 done
 for notice in licenses/FFmpeg/COPYING.LGPLv2.1 licenses/FFmpeg/FFmpeg-NOTICE.txt licenses/Opus/COPYING licenses/libvpx/LICENSE licenses/libvpx/PATENTS; do

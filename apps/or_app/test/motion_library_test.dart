@@ -212,8 +212,15 @@ List<MotionSceneNodeView> _fakeNodes(Map<String, dynamic> scene) {
           rotationDegrees: (node['rotation_degrees'] as num?)?.toDouble() ?? 0,
           resizable:
               kind == 'rectangle' || kind == 'ellipse' || kind == 'image',
+          // A path draws its own stroke from its segments, so the bridge reports it
+          // as strokeable; it is NOT resizeable, because its shape comes from
+          // coordinates. The fake copies both rules or a widget test would be
+          // asserting against a double that disagrees with the engine.
           strokeable:
-              kind == 'rectangle' || kind == 'ellipse' || kind == 'arrow',
+              kind == 'rectangle' ||
+              kind == 'ellipse' ||
+              kind == 'arrow' ||
+              kind == 'path',
           depth: 0,
           animated: false,
         );
@@ -430,6 +437,42 @@ class _FakeMotionGateway implements MotionLibraryGateway {
     required int seconds,
   }) async =>
       _asset('5d0c3b2a-1f4e-4a6b-9c8d-7e6f5a4b3c2d', name, 'background');
+
+  /// What the panel asked for, so a lane can prove the COUNT and PATTERN it derived
+  /// from the frames on disk reached the gateway.
+  ({int count, int first, String pattern, String? category})?
+  lastSequenceImport;
+
+  @override
+  Future<MotionAssetView> importSequence({
+    required String root,
+    required String sourcePath,
+    required String name,
+    required List<String> tags,
+    required int width,
+    required int height,
+    required int seconds,
+    required int count,
+    required int firstIndex,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+    required String pattern,
+    String? category,
+  }) async {
+    lastSequenceImport = (
+      count: count,
+      first: firstIndex,
+      pattern: pattern,
+      category: category,
+    );
+    // The fake answers the category the door was GIVEN, so a lane can tell a controller
+    // that passes one from a controller that drops it.
+    return _asset(
+      '7a1b2c3d-4e5f-4a6b-8c9d-0e1f2a3b4c5d',
+      name,
+      category ?? 'background',
+    );
+  }
 
   @override
   Future<MotionSceneView> assetScene({
@@ -743,6 +786,172 @@ void main() {
       );
     },
   );
+
+  test('a frame name yields the pattern and the frames beside it', () async {
+    final directory = await Directory.systemTemp.createTemp('or-frame-names-');
+    addTearDown(() => directory.delete(recursive: true));
+    for (var index = 0; index < 3; index += 1) {
+      await File(
+        '${directory.path}${Platform.pathSeparator}shot_${index.toString().padLeft(2, '0')}.png',
+      ).writeAsBytes([0]);
+    }
+    final derived = siblingsOf(
+      '${directory.path}${Platform.pathSeparator}shot_01.png',
+      Platform.pathSeparator,
+    );
+    expect(derived, isNotNull);
+    expect(derived!.count, 3, reason: 'three files are on disk');
+    expect(
+      derived.pattern,
+      'shot_%02d.png',
+      reason: 'the width comes from the name, not from a constant',
+    );
+    // A folder numbered from ONE: `ffmpeg`'s own default. The count is the number of
+    // frames that EXIST rather than one past the highest, which the counting form got
+    // wrong by exactly one.
+    final oneBased = await Directory.systemTemp.createTemp(
+      'or-frame-one-based-',
+    );
+    addTearDown(() => oneBased.delete(recursive: true));
+    for (var index = 1; index <= 4; index += 1) {
+      await File(
+        '${oneBased.path}${Platform.pathSeparator}frame-${index.toString().padLeft(4, '0')}.png',
+      ).writeAsBytes([0]);
+    }
+    final fromOne = siblingsOf(
+      '${oneBased.path}${Platform.pathSeparator}frame-0002.png',
+      Platform.pathSeparator,
+    );
+    expect(fromOne, isNotNull);
+    expect(fromOne!.count, 4, reason: 'four frames exist, numbered 1 to 4');
+    expect(fromOne.first, 1, reason: 'the folder starts at frame 1');
+
+    // A folder with a GAP: frames 0, 1, 2 and 5. The count is the contiguous run from
+    // the first index — three — not the size of the set, because an asset is `count`
+    // frames from `first` with no gaps. The orphan is reported so the panel can refuse by
+    // name instead of failing later on a file the person can see is there.
+    final gapped = await Directory.systemTemp.createTemp('or-frame-gap-');
+    addTearDown(() => gapped.delete(recursive: true));
+    for (final index in [0, 1, 2, 5]) {
+      await File(
+        '${gapped.path}${Platform.pathSeparator}frame-${index.toString().padLeft(4, '0')}.png',
+      ).writeAsBytes([0]);
+    }
+    final fromGap = siblingsOf(
+      '${gapped.path}${Platform.pathSeparator}frame-0001.png',
+      Platform.pathSeparator,
+    );
+    expect(fromGap, isNotNull);
+    expect(fromGap!.count, 3, reason: 'three frames sit next to each other');
+    expect(fromGap.first, 0);
+    expect(fromGap.orphaned, 1, reason: 'frame 5 is not next to frame 2');
+
+    // A MIXED-width folder: f0, f1, f2, f10, f11. Clicking a two-digit frame must not
+    // decide the pattern's width, because `first` and `count` are computed over the whole
+    // folder — clicking `f10.png` used to derive `f%02d.png` with `first: 0`, which asks
+    // the import for `f00.png`, a file that is not there. The width comes from the frame
+    // AT the first index of the run.
+    final mixed = await Directory.systemTemp.createTemp('or-frame-mixed-');
+    addTearDown(() => mixed.delete(recursive: true));
+    for (final name in ['f0', 'f1', 'f2', 'f10', 'f11']) {
+      await File('${mixed.path}${Platform.pathSeparator}$name.png')
+          .writeAsBytes([0]);
+    }
+    final pickedWide = siblingsOf(
+      '${mixed.path}${Platform.pathSeparator}f10.png',
+      Platform.pathSeparator,
+    );
+    expect(pickedWide, isNotNull);
+    expect(
+      pickedWide!.pattern,
+      'f%01d.png',
+      reason: 'the frame at the first index of the run decides the width',
+    );
+    expect(pickedWide.count, 3, reason: 'f0, f1, f2 sit next to each other');
+    expect(pickedWide.first, 0);
+    expect(pickedWide.orphaned, 2, reason: 'f10 and f11 are not next to f2');
+
+    // A name with no digits cannot describe a sequence.
+    expect(
+      siblingsOf(
+        '${directory.path}${Platform.pathSeparator}logo.png',
+        Platform.pathSeparator,
+      ),
+      isNull,
+    );
+  });
+
+  testWidgets('a folder of frames is imported by picking one of them', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    late MotionLibraryController controller;
+    late _FakeMotionGateway gateway;
+    late Directory support;
+    late Directory frames;
+    final notices = <String>[];
+    await tester.runAsync(() async {
+      (controller, gateway, support) = await buildController();
+      frames = await Directory.systemTemp.createTemp('or-motion-frames-');
+      addTearDown(() => frames.delete(recursive: true));
+      // Four frames named the way a companion writes them.
+      for (var index = 0; index < 4; index += 1) {
+        await File(
+          '${frames.path}${Platform.pathSeparator}frame-${index.toString().padLeft(4, '0')}.png',
+        ).writeAsBytes([0x89, 0x50, 0x4e, 0x47]);
+      }
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: OrTheme.dark,
+        home: Scaffold(
+          body: SizedBox(
+            width: 340,
+            height: 2000,
+            child: MotionLibraryPanel(
+              controller: controller,
+              outputDirectory: support.path,
+              onInsertClip: (_) async => true,
+              onNotice: notices.add,
+              onOpenCodeMotion: () {},
+              pickImage: () async =>
+                  '${frames.path}${Platform.pathSeparator}frame-0000.png',
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(
+      find.byKey(const ValueKey('motion-library-import-sequence')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      gateway.lastSequenceImport,
+      isNotNull,
+      reason: 'the panel reached the sequence door',
+    );
+    expect(
+      gateway.lastSequenceImport!.count,
+      4,
+      reason: 'the four frames beside the chosen one are the sequence',
+    );
+    expect(
+      gateway.lastSequenceImport!.pattern,
+      'frame-%04d.png',
+      reason: 'the width of the digits in the name is the pattern width',
+    );
+    expect(notices.join(' '), contains('4 frames'));
+    // The panel does not choose a category, so it MUST pass null and let the library
+    // classify — a controller that invented one would override the name rule.
+    expect(
+      gateway.lastSequenceImport!.category,
+      isNull,
+      reason: 'no explicit category means "classify me", the same as the still door',
+    );
+  });
 
   testWidgets('an empty composition offers the bundled starters', (
     tester,
@@ -1135,6 +1344,75 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     expect(gateway.edits.last['op'], 'set_text');
     expect(controller.sceneNodes.single.text, 'Inline edit');
+  });
+
+  testWidgets('an imported drawing is listed and named as a drawing', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    late MotionLibraryController controller;
+    late _FakeMotionGateway gateway;
+    late Directory support;
+    await tester.runAsync(() async {
+      (controller, gateway, support) = await buildController();
+    });
+    // A scene like the one an imported SVG produces: a path node carrying
+    // geometry, with no `size` and no text.
+    gateway.scene
+      ..remove('nodes')
+      ..['nodes'] = [
+        {
+          'node_id': 'shape-0',
+          'kind': 'path',
+          'position': {'x': 0, 'y': 0},
+          'fill': {'red': 32, 'green': 64, 'blue': 128, 'alpha': 255},
+          'path': {
+            'segments': [
+              {'op': 'move_to', 'x': 10, 'y': 10},
+              {'op': 'line_to', 'x': 110, 'y': 10},
+              {'op': 'line_to', 'x': 110, 'y': 110},
+              {'op': 'close'},
+            ],
+          },
+        },
+      ];
+    await controller.importSceneFile('/tmp/logo.svg');
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: OrTheme.dark,
+        home: Scaffold(
+          body: SizedBox(
+            width: 340,
+            height: 2000,
+            child: MotionLibraryPanel(
+              controller: controller,
+              outputDirectory: support.path,
+              onInsertClip: (_) async => true,
+              onNotice: (_) {},
+              onOpenCodeMotion: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.byKey(const ValueKey('motion-node-shape-0')));
+    await tester.pump();
+
+    // The kind the engine reports is `path`, and the editor names it in words a
+    // person reads rather than falling through to "Object".
+    expect(find.text('Drawing'), findsOneWidget);
+    expect(find.text('Object'), findsNothing);
+    // A path carries an outline, so the control is offered. Without the engine's
+    // own strokeable rule this whole row is absent for a drawing.
+    expect(
+      find.byKey(const ValueKey('motion-node-outline-none')),
+      findsOneWidget,
+    );
   });
 
   testWidgets('the expanded editor retitles, recolours, resizes and deletes', (

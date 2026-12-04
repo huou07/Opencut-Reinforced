@@ -1,9 +1,10 @@
 use crate::live_host::{LiveProjectHostState, ProjectHostEventKind, shared_host_state};
 use crate::protocol::{
-    ApplicationSuccess, DescribeResponse, EndpointDescriptor, IpcCommandDescriptor, IpcErrorCode,
-    IpcProtocolError, IpcQueryDescriptor, IpcRequest, IpcResponse, IpcResponseResult, IpcSuccess,
-    IpcTransport, MAX_DESCRIPTOR_BYTES, OR_LOCAL_IPC_PROTOCOL_VERSION, SaveResponse, is_uuid_v4,
-    read_frame, write_frame,
+    ApplicationSuccess, CheckpointResponse, DescribeResponse, EndpointDescriptor,
+    IpcCommandDescriptor, IpcErrorCode, IpcProtocolError, IpcQueryDescriptor, IpcRequest,
+    IpcResponse, IpcResponseResult, IpcSuccess, IpcTransport, MAX_DESCRIPTOR_BYTES,
+    OR_LOCAL_IPC_PROTOCOL_VERSION, SalvageResponse, SaveResponse, is_uuid_v4, read_frame,
+    write_frame,
 };
 use or_core::{
     ApplicationRequest, ApplicationResponse, MotionMaterializeResponse, ProjectFileSession,
@@ -24,6 +25,93 @@ use std::{
 };
 use uuid::Uuid;
 
+/// How long the handshake frame may take before the connection is dropped.
+///
+/// A real client sends its frame immediately; this deadline exists so a local
+/// process that connects and says nothing cannot hold a worker forever. It is a
+/// handshake deadline, not an operation deadline: the read timeout is cleared
+/// once the request is in hand, so a render that takes a minute is unaffected.
+///
+/// Both transports enforce it. The Unix socket sets it on the socket; a Windows
+/// named pipe cannot carry a read timeout, so its stream polls the pipe and
+/// gives up at this deadline instead (see `windows::PipeStream`).
+pub(crate) const HANDSHAKE_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// How long a dead-endpoint sweep waits on one socket before deciding the endpoint is
+/// ALIVE. Short on purpose: the sweep runs on the START path, and a busy listener whose
+/// accept loop has not caught up looks identical to a wedged one from here.
+///
+/// UNIX ONLY because only the Unix sweep connects: on Windows the endpoint is a named pipe
+/// and the sweep decides by DIRECTORY AGE, so nothing reads this. `#[cfg]` rather than an
+/// allow, because an unused constant on Windows is a claim about code that is not compiled
+/// there — and clippy treats it as an error in this repository.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const SWEEP_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// How long a response write may take. A client that stops reading would
+/// otherwise block the worker on a full socket buffer.
+///
+/// A socket write deadline; a Windows named pipe has no equivalent, because
+/// `WriteFile` on a blocking pipe is bounded by the pipe's own buffer and the
+/// client either reads or disconnects.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const HANDSHAKE_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Most connections served at once.
+///
+/// The server is one process on one machine, used by the app and a CLI. A cap
+/// keeps a local process that opens sockets in a loop from turning into unbounded
+/// threads; work beyond it is dropped rather than queued, so a caller retries
+/// instead of waiting behind a flood.
+pub(crate) const MAX_CONCURRENT_CONNECTIONS: usize = 64;
+
+/// A counting semaphore for worker permits.
+///
+/// Shared with the workers by `Arc` so a permit can outlive the accept loop's
+/// stack frame: the permit belongs to the thread it was issued to.
+pub(crate) struct ConnectionBudget {
+    live: std::sync::Mutex<usize>,
+    limit: usize,
+}
+
+/// One held permit. Dropping it returns the permit, including on a panic in the
+/// worker, which is what keeps the cap from leaking slots.
+pub(crate) struct ConnectionPermit {
+    budget: Arc<ConnectionBudget>,
+}
+
+impl ConnectionBudget {
+    pub(crate) fn new(limit: usize) -> Self {
+        Self {
+            live: std::sync::Mutex::new(0),
+            limit,
+        }
+    }
+
+    /// A permit when there is room. A poisoned lock reports no room rather than
+    /// panicking: refusing new work is the safe answer for a poisoned budget.
+    pub(crate) fn try_enter(self: &Arc<Self>) -> Option<ConnectionPermit> {
+        let mut live = self.live.lock().ok()?;
+        if *live >= self.limit {
+            return None;
+        }
+        *live += 1;
+        Some(ConnectionPermit {
+            budget: Arc::clone(self),
+        })
+    }
+}
+
+impl Drop for ConnectionPermit {
+    fn drop(&mut self) {
+        if let Ok(mut live) = self.budget.live.lock()
+            && *live > 0
+        {
+            *live -= 1;
+        }
+    }
+}
+
 /// One live local IPC host for one file-backed project session.
 pub struct LocalIpcServer {
     descriptor: EndpointDescriptor,
@@ -40,6 +128,26 @@ impl LocalIpcServer {
     ) -> Result<Self, IpcProtocolError> {
         Self::start_shared(
             shared_host_state(session, None, None, None),
+            descriptor_path,
+        )
+    }
+
+    /// Starts IPC with the runtimes a real host attaches.
+    ///
+    /// Export and motion materialisation are HANDLERS, not protocol, so a host
+    /// started without them answers `EXPORT_RUNTIME_UNAVAILABLE` — which is what a
+    /// headless `or session serve` did before this existed, meaning an agent over
+    /// IPC could edit a project and could not deliver it. The same handlers the app
+    /// attaches are passed here, so there is one export pipeline rather than a
+    /// second one grown inside the CLI.
+    pub fn start_with_handlers(
+        session: ProjectFileSession,
+        descriptor_path: Option<&Path>,
+        export_handler: Option<Arc<dyn crate::ExportRequestHandler>>,
+        motion_handler: Option<Arc<dyn crate::MotionMaterializeHandler>>,
+    ) -> Result<Self, IpcProtocolError> {
+        Self::start_shared(
+            shared_host_state(session, export_handler, motion_handler, None),
             descriptor_path,
         )
     }
@@ -64,6 +172,7 @@ impl LocalIpcServer {
             auth_token_uuid = Uuid::new_v4();
         }
         let auth_token = auth_token_uuid.to_string();
+        sweep_dead_runtime_directories();
         let runtime_dir = create_runtime_directory()?;
         let descriptor_path = descriptor_path
             .map(Path::to_path_buf)
@@ -249,6 +358,89 @@ struct RequestEnvelope {
     request: IpcRequest,
 }
 
+/// Removes the runtime directories of servers that are no longer running.
+///
+/// The guard that owns a live server's directory removes it in `Drop`, which covers a clean
+/// `session shutdown` and covers a panic. It does NOT cover `SIGTERM`, `SIGKILL` or a host
+/// that powered off: the process is gone and `Drop` never ran, so `<tmp>/or-ipc-<uuid>` and
+/// the descriptor beside it stay forever. Measured on this host: a `kill -TERM` on
+/// `or session serve` left both, and every later `--attach` answered only "local IPC endpoint
+/// is unavailable" — a sentence that does not say the app it names is gone.
+///
+/// So a server sweeps at START rather than trying to run code at its own death. A directory
+/// is stale when its socket cannot be CONNECTED to: a live server's socket accepts, and a
+/// dead one refuses. Connecting does not disturb the server, because the connection is
+/// dropped without writing a frame.
+///
+/// Bounded on purpose: only entries named `or-ipc-<uuid>` in the temp directory are
+/// considered, an entry that is not a directory is skipped, and a failure to remove one is
+/// ignored — a sweep that could itself abort a start would be worse than the litter.
+/// Whether an `or-ipc-<uuid>` directory still answers.
+///
+/// Split out of the sweep so the property that matters can be proven without a live
+/// server: a socket nobody is accepting on must NOT block the caller forever.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn endpoint_still_answers(socket: &std::path::Path) -> bool {
+    use std::os::unix::net::UnixStream;
+    // `std::os::unix::net::UnixStream` has no `connect_timeout`, so the connect is
+    // delegated to a thread we are willing to abandon: a thread parked in `connect`
+    // forever costs a detached stack, while a START blocked on one costs the product.
+    let (probe_tx, probe_rx) = std::sync::mpsc::channel();
+    let probe_path = socket.to_path_buf();
+    std::thread::spawn(move || {
+        let connected = match UnixStream::connect(&probe_path) {
+            Ok(stream) => {
+                drop(stream);
+                true
+            }
+            Err(error) => error.kind() == std::io::ErrorKind::PermissionDenied,
+        };
+        let _ = probe_tx.send(connected);
+    });
+    // No answer in time means the endpoint may be alive with a full backlog, so the sweep
+    // keeps it rather than deleting a session's directory on a guess.
+    probe_rx.recv_timeout(SWEEP_CONNECT_TIMEOUT).unwrap_or(true)
+}
+
+fn sweep_dead_runtime_directories() {
+    let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let Some(id) = name.strip_prefix("or-ipc-") else {
+            continue;
+        };
+        if Uuid::parse_str(id).is_err() || !path.is_dir() {
+            continue;
+        }
+        let socket = path.join("s");
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let alive = endpoint_still_answers(&socket);
+        // On Windows the endpoint is a named pipe, not a file in this directory, so a
+        // directory here is checked by its age rather than by connecting.
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let alive = {
+            let _ = &socket;
+            path.metadata()
+                .and_then(|meta| meta.modified())
+                .map(|modified| {
+                    modified
+                        .elapsed()
+                        .map(|age| age.as_secs() < 60 * 60)
+                        .unwrap_or(true)
+                })
+                .unwrap_or(true)
+        };
+        if !alive {
+            let _ = fs::remove_dir_all(&path);
+        }
+    }
+}
+
 fn create_runtime_directory() -> Result<PathBuf, IpcProtocolError> {
     let id = Uuid::new_v4();
     #[cfg(target_os = "linux")]
@@ -338,6 +530,7 @@ fn serve(
     listener
         .set_nonblocking(true)
         .map_err(IpcProtocolError::Io)?;
+    let connections = Arc::new(ConnectionBudget::new(MAX_CONCURRENT_CONNECTIONS));
     loop {
         if stopping.load(Ordering::SeqCst) {
             break;
@@ -354,6 +547,28 @@ fn serve(
         stream
             .set_nonblocking(false)
             .map_err(IpcProtocolError::Io)?;
+        // A client that connects and then says nothing must not park a thread
+        // forever: the read deadline is what makes "one thread per connection"
+        // a bounded offer rather than an unbounded one. It is applied before the
+        // handshake, because the unauthenticated frame is the cheap one to send
+        // and therefore the one a hostile local process would withhold.
+        stream
+            .set_read_timeout(Some(HANDSHAKE_READ_TIMEOUT))
+            .map_err(IpcProtocolError::Io)?;
+        stream
+            .set_write_timeout(Some(HANDSHAKE_WRITE_TIMEOUT))
+            .map_err(IpcProtocolError::Io)?;
+        // The read deadline covers the request frame only. A motion render takes
+        // its time *after* the frame is in hand, and that work touches the
+        // socket only when the response is written — under the write deadline
+        // below. So no operation is cut short at 30 s; only a connection that
+        // never speaks is.
+        let Some(entered) = connections.try_enter() else {
+            // At the cap, answer nothing and drop: a caller that retries gets
+            // its work served on the next attempt, and the accept loop keeps
+            // draining instead of growing without bound.
+            continue;
+        };
         // A motion render can take seconds. Serve each connection on its own
         // thread so a render never queues the preview, queries or edits behind
         // it; the project host state is still serialised by its own mutex.
@@ -361,6 +576,7 @@ fn serve(
         let auth_token = auth_token.clone();
         let worker_stopping = Arc::clone(&stopping);
         thread::spawn(move || {
+            let _permit = entered;
             let mut stream = stream;
             if let Ok(true) = handle_shared_connection(&mut stream, &shared, &auth_token) {
                 worker_stopping.store(true, Ordering::SeqCst);
@@ -424,11 +640,29 @@ fn handle_connection_with(
     mut dispatch_request: impl FnMut(IpcRequest) -> (IpcResponseResult, bool),
 ) -> Result<bool, IpcProtocolError> {
     let payload = read_frame(stream)?;
-    let request_text = std::str::from_utf8(&payload).map_err(|_| IpcProtocolError::InvalidUtf8)?;
-    let envelope: RequestEnvelope =
-        serde_json::from_str(request_text).map_err(|_| IpcProtocolError::InvalidRequest)?;
+    // A frame that arrived but cannot be read is the caller's fault, and saying
+    // so is the difference between "you sent bad JSON" and "the server died":
+    // the client otherwise sees only end-of-stream and reports `InvalidFrame`.
+    // The request id is echoed when the envelope is form enough to carry one, so
+    // the caller can match the refusal to its own request.
+    let request_text = match std::str::from_utf8(&payload) {
+        Ok(text) => text,
+        Err(_) => {
+            respond_with_code(stream, Uuid::nil(), IpcErrorCode::InvalidFrame)?;
+            return Ok(false);
+        }
+    };
+    let envelope: RequestEnvelope = match serde_json::from_str(request_text) {
+        Ok(envelope) => envelope,
+        Err(_) => {
+            let request_id = peek_request_id(request_text).unwrap_or_else(Uuid::nil);
+            respond_with_code(stream, request_id, IpcErrorCode::InvalidRequest)?;
+            return Ok(false);
+        }
+    };
     if !is_uuid_v4(envelope.request_id) {
-        return Err(IpcProtocolError::InvalidRequest);
+        respond_with_code(stream, Uuid::nil(), IpcErrorCode::InvalidRequest)?;
+        return Ok(false);
     }
 
     let (result, shutdown) = if envelope.protocol_version != OR_LOCAL_IPC_PROTOCOL_VERSION {
@@ -455,6 +689,35 @@ fn handle_connection_with(
     Ok(shutdown)
 }
 
+/// Writes one refusal for a request that could not be dispatched, so the caller
+/// reads a reason instead of a closed socket.
+fn respond_with_code(
+    stream: &mut impl Write,
+    request_id: Uuid,
+    code: IpcErrorCode,
+) -> Result<(), IpcProtocolError> {
+    let response = IpcResponse {
+        protocol_version: OR_LOCAL_IPC_PROTOCOL_VERSION,
+        request_id,
+        result: IpcResponseResult::Error(code),
+    };
+    let encoded = serde_json::to_vec(&response).map_err(|_| IpcProtocolError::InvalidRequest)?;
+    write_frame(stream, &encoded)
+}
+
+/// The request id from a malformed envelope, when the text names one.
+///
+/// A refused request is easier to act on when it can be matched to the call that
+/// sent it, and `request_id` usually survives whatever made the rest unreadable.
+fn peek_request_id(request_text: &str) -> Option<Uuid> {
+    #[derive(Deserialize)]
+    struct Partial {
+        request_id: Uuid,
+    }
+    let partial: Partial = serde_json::from_str(request_text).ok()?;
+    Some(partial.request_id).filter(|id| is_uuid_v4(*id))
+}
+
 fn dispatch(session: &mut ProjectFileSession, request: IpcRequest) -> (IpcResponseResult, bool) {
     match request {
         IpcRequest::Describe => (
@@ -478,6 +741,51 @@ fn dispatch(session: &mut ProjectFileSession, request: IpcRequest) -> (IpcRespon
                 false,
             ),
         },
+        IpcRequest::Checkpoint => match session.autosave_checkpoint() {
+            Ok(written) => (
+                IpcResponseResult::Success(Box::new(IpcSuccess::Checkpoint(CheckpointResponse {
+                    project_revision: session.session().project_revision(),
+                    dirty: session.is_dirty(),
+                    written,
+                }))),
+                false,
+            ),
+            Err(error) => (
+                IpcResponseResult::Error(map_file_error(error.code())),
+                false,
+            ),
+        },
+        IpcRequest::Salvage { destination } => {
+            let destination = std::path::PathBuf::from(destination);
+            if !destination.is_absolute() {
+                (
+                    IpcResponseResult::Error(IpcErrorCode::InvalidRequest),
+                    false,
+                )
+            } else {
+                match session.salvage_to(&destination) {
+                    Ok(()) => (
+                        IpcResponseResult::Success(Box::new(IpcSuccess::Salvage(
+                            SalvageResponse {
+                                destination: destination.to_string_lossy().into_owned(),
+                                project_revision: session.session().project_revision(),
+                            },
+                        ))),
+                        false,
+                    ),
+                    Err(error) => {
+                        let detail = error.to_string();
+                        let code = if detail.contains("already exists") || detail.contains("Exists")
+                        {
+                            IpcErrorCode::DestinationExists
+                        } else {
+                            IpcErrorCode::StorageFailure
+                        };
+                        (IpcResponseResult::Error(code), false)
+                    }
+                }
+            }
+        }
         IpcRequest::Shutdown { discard_unsaved } => {
             if session.is_dirty() && !discard_unsaved {
                 (
@@ -618,12 +926,19 @@ fn describe(session: &ProjectFileSession) -> DescribeResponse {
     }
 }
 
+/// The code a caller can act on, not the state the server happens to be in.
+///
+/// Every one of these used to fold into `ServerStateError`, so a full disk, a
+/// read-only directory and a destination that already existed all reached the
+/// user as "the server is in an error state" — a sentence with no cause and no
+/// next step. The mapping is one-to-one now.
 fn map_file_error(code: ProjectFileSessionErrorCode) -> IpcErrorCode {
     match code {
         ProjectFileSessionErrorCode::RecoveryRequired => IpcErrorCode::RecoveryRequired,
         ProjectFileSessionErrorCode::ProjectFileChanged => IpcErrorCode::ProjectFileChanged,
-        ProjectFileSessionErrorCode::DestinationExists => IpcErrorCode::ServerStateError,
-        ProjectFileSessionErrorCode::StorageFailure => IpcErrorCode::ServerStateError,
+        ProjectFileSessionErrorCode::DestinationExists => IpcErrorCode::DestinationExists,
+        ProjectFileSessionErrorCode::DestinationBusy => IpcErrorCode::DestinationBusy,
+        ProjectFileSessionErrorCode::StorageFailure => IpcErrorCode::StorageFailure,
     }
 }
 
@@ -653,6 +968,161 @@ fn wake_server(descriptor: &EndpointDescriptor) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The sweep's probe answers in bounded time, and says a listener is alive.
+    ///
+    /// `UnixStream::connect` has no timeout of its own: against a listener whose backlog is
+    /// full it parks the caller, measured on this host as 200 connects that did not finish
+    /// in two minutes while the same 200 with a 50 ms deadline took 0.8 ms. The sweep runs
+    /// on the START path, so an unbounded connect there can delay every session.
+    ///
+    /// HONEST LIMIT: this lane does NOT reproduce the park. `UnixListener::bind` asks for
+    /// the platform default backlog (128 on Linux), so a fixture cannot fill it with the
+    /// handful of connections a test can hold open, and a sabotage raising the deadline to
+    /// 60 s leaves this lane GREEN. What is proven is the bounded answer and the "alive"
+    /// verdict for a listener; the hang itself is argued from the measurement above, not
+    /// demonstrated here.
+    ///
+    /// Also NOT claimed: that this was the cause of CI's
+    /// `a_motion_render_does_not_block_queries` timeout. That lane failed once, passes
+    /// five consecutive runs here, and the sweep is one of several things on the START
+    /// path; the bounded probe removes a way for START to stall without showing it did.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_socket_nobody_accepts_on_does_not_block_the_sweep() {
+        use std::os::unix::net::UnixListener;
+        let scratch = or_scratch::Scratch::new("ipc-sweep-probe");
+        let socket = scratch.join("s");
+        // Bound and never accepted on, with a backlog of one: the first connect fills it
+        // and the SECOND is the one that parks, so the probe must be bounded either way.
+        let listener = UnixListener::bind(&socket).expect("the socket binds");
+        // Fill the backlog so a further connect would PARK rather than return. Measured
+        // on this host with a backlog of one: the third connect parks, and every connect
+        // after it parks too, which is the state the sweep must survive. Eight attempts
+        // is comfortably past that even if a kernel rounds the backlog up.
+        let mut parked = Vec::new();
+        // `std::os::unix::net::UnixListener::bind` asks for the platform default backlog,
+        // which on Linux is 128 — so a handful of connects does NOT saturate it, and a
+        // fixture that tried to would be asserting a hang that cannot happen. What the
+        // lane proves is the property the sweep NEEDS: the decision takes bounded time and
+        // answers "alive" for a listener, whatever the kernel's state.
+        for _ in 0..8 {
+            if let Ok(stream) = std::os::unix::net::UnixStream::connect(&socket) {
+                parked.push(stream);
+            }
+        }
+        assert!(
+            !parked.is_empty(),
+            "the fixture needs at least one accepted connection to be a backlog test"
+        );
+        let started = std::time::Instant::now();
+        let answered = super::endpoint_still_answers(&socket);
+        let elapsed = started.elapsed();
+        drop(parked);
+        drop(listener);
+        assert!(
+            agreed_within(elapsed),
+            "deciding whether {:?} answers took {elapsed:?}; the sweep runs on the START path",
+            socket
+        );
+        assert!(
+            answered,
+            "a socket with a listener IS an endpoint, so the sweep must keep its directory"
+        );
+    }
+
+    /// The probe answered inside its own deadline, with room for thread scheduling on a
+    /// two-core runner.
+    ///
+    /// Unix only, with the helper it reads: on Windows neither the constant nor the probe
+    /// exists, and a test-only function nothing calls is a warning this repository refuses.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn agreed_within(elapsed: std::time::Duration) -> bool {
+        elapsed < super::SWEEP_CONNECT_TIMEOUT * 10
+    }
+
+    /// A server that dies without `Drop` leaves its directory; the next start collects it.
+    ///
+    /// `SIGTERM`, `SIGKILL` and a host that powered off all skip `Drop`, so a runtime
+    /// directory outlives the process that owned it. Measured on this host: `kill -TERM` on
+    /// `or session serve` left `<tmp>/or-ipc-<uuid>` and its descriptor, and every later
+    /// `--attach` answered only "local IPC endpoint is unavailable". The sweep runs at START
+    /// and removes a directory whose socket cannot be connected to.
+    ///
+    /// UNIX ONLY, and the reason is the sweep's own Windows rule: on Windows the endpoint is
+    /// a named pipe rather than a file in this directory, so the sweep decides by AGE (a
+    /// directory younger than an hour is kept). A lane cannot fabricate an old modification
+    /// time without a platform call, and a directory it creates is always "young", so this
+    /// lane would assert Unix behaviour on a platform that deliberately does not share it.
+    /// The Windows rule is documented beside the sweep and is NOT covered by a lane.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_runtime_directory_whose_server_is_gone_is_collected_at_the_next_start() {
+        // A directory shaped like a dead server's: the name the sweep looks for, a socket
+        // path that does not answer, and no server behind it.
+        // The name has to look exactly like a server's, so this one cannot be a `Scratch`
+        // (which prefixes `or-scratch-`). It is removed in the happy path BY THE SWEEP, and
+        // by a guard on the failing path -- the lane's own files must survive neither.
+        let id = Uuid::new_v4();
+        let dead = std::env::temp_dir().join(format!("or-ipc-{id}"));
+        struct RemoveOnDrop(PathBuf);
+        impl Drop for RemoveOnDrop {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _dead_guard = RemoveOnDrop(dead.clone());
+        fs::create_dir_all(&dead).expect("the stale directory is made");
+        fs::write(dead.join("s"), b"not a socket").expect("the stale socket is written");
+        fs::write(dead.join("endpoint.json"), b"{}").expect("the stale descriptor is written");
+
+        // STARTING a server collects it — not calling the sweep by hand. A lane that calls
+        // the helper proves the helper works; only a real start proves the SERVER sweeps,
+        // and the difference is exactly the defect this lane exists for.
+        // A GUARD, so a FAILING run cleans up too. An explicit remove placed after the
+        // assertion leaks exactly when the lane is doing its job, because the panic skips
+        // it — the first version of this lane left `or-ipc-sweep-<uuid>.orproj` behind,
+        // which is the same defect the lane exists to catch, one level down.
+        let project_home = or_scratch::Scratch::new("ipc-sweep");
+        let path = project_home.join("project.orproj");
+        save_project_file_atomic(&path, &ProjectDocument::new("A"))
+            .expect("the project is written");
+        let session = ProjectFileSession::open(&path).expect("the session opens");
+        let server = LocalIpcServer::start_with_handlers(session, None, None, None)
+            .expect("the server starts");
+
+        assert!(
+            !dead.exists(),
+            "a directory whose server is gone is removed when a server starts"
+        );
+        drop(server);
+
+        // A LIVE directory is left alone. This one holds a real listening socket.
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            use std::os::unix::net::UnixListener;
+            let id = Uuid::new_v4();
+            let live = std::env::temp_dir().join(format!("or-ipc-{id}"));
+            let _live_guard = RemoveOnDrop(live.clone());
+            fs::create_dir_all(&live).expect("the live directory is made");
+            let _listener =
+                UnixListener::bind(live.join("s")).expect("a listening socket is bound");
+
+            let project_home = or_scratch::Scratch::new("ipc-live");
+            let path = project_home.join("project.orproj");
+            save_project_file_atomic(&path, &ProjectDocument::new("A"))
+                .expect("the project is written");
+            let session = ProjectFileSession::open(&path).expect("the session opens");
+            let server = LocalIpcServer::start_with_handlers(session, None, None, None)
+                .expect("the server starts");
+
+            assert!(
+                live.exists(),
+                "a directory whose socket still accepts is left alone"
+            );
+            drop(server);
+        }
+    }
     use or_core::{ProjectDocument, save_project_file_atomic};
     use std::{
         fs,
@@ -688,6 +1158,13 @@ mod tests {
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
+    }
+
+    /// The one response `output` holds, decoded the way the client decodes it.
+    fn decode_single_response(output: &[u8]) -> IpcResponse {
+        let mut reader = MemoryIo::new(output.to_vec());
+        let payload = read_frame(&mut reader).expect("a complete response frame");
+        serde_json::from_slice(&payload).expect("a well-formed response")
     }
 
     fn fixture() -> (PathBuf, ProjectFileSession) {
@@ -771,6 +1248,37 @@ mod tests {
     }
 
     #[test]
+    fn the_connection_budget_refuses_past_its_limit_and_returns_dropped_permits() {
+        // Both accept loops spend a permit per served connection, so the guard
+        // itself has to be proven: the cap must refuse, and a dropped permit
+        // must be reusable, or a busy host would leak its slots and stop
+        // answering after enough connections.
+        let budget = Arc::new(ConnectionBudget::new(2));
+        let first = budget.try_enter().expect("the first permit is inside");
+        let second = budget.try_enter().expect("the second permit is inside");
+        assert!(
+            budget.try_enter().is_none(),
+            "a third call must be refused at the cap"
+        );
+
+        drop(first);
+        let recycled = budget
+            .try_enter()
+            .expect("a dropped permit returns its slot");
+        drop(recycled);
+        drop(second);
+        assert!(
+            budget.try_enter().is_some(),
+            "the budget is fully available again once every permit is dropped"
+        );
+    }
+
+    #[test]
+    fn the_default_cap_is_the_value_both_accept_loops_document() {
+        assert_eq!(MAX_CONCURRENT_CONNECTIONS, 64);
+    }
+
+    #[test]
     fn authentication_and_protocol_rejections_happen_before_application_dispatch() {
         let (directory, mut session) = fixture();
         let original = session.session().project().clone();
@@ -827,17 +1335,31 @@ mod tests {
         let (directory, mut session) = fixture();
         let original = session.session().project().clone();
 
+        // A complete frame whose bytes are not text, and one whose text is not
+        // JSON: both are the caller's fault, and both used to close the socket
+        // with no answer at all — which the client reports as a broken frame,
+        // indistinguishable from a server that died. Each is now a readable
+        // refusal that still mutates nothing.
         let mut invalid_utf8 = MemoryIo::new(vec![0, 0, 0, 1, 0xff]);
         assert!(matches!(
             handle_connection(&mut invalid_utf8, &mut session, "token"),
-            Err(IpcProtocolError::InvalidUtf8)
+            Ok(false)
         ));
+        assert_eq!(
+            decode_single_response(&invalid_utf8.output).result,
+            IpcResponseResult::Error(IpcErrorCode::InvalidFrame)
+        );
 
         let mut invalid_json = MemoryIo::new(vec![0, 0, 0, 1, b'{']);
         assert!(matches!(
             handle_connection(&mut invalid_json, &mut session, "token"),
-            Err(IpcProtocolError::InvalidRequest)
+            Ok(false)
         ));
+        let refusal = decode_single_response(&invalid_json.output);
+        assert_eq!(
+            refusal.result,
+            IpcResponseResult::Error(IpcErrorCode::InvalidRequest)
+        );
         assert_eq!(session.session().project(), &original);
         fs::remove_dir_all(directory).unwrap();
     }

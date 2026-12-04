@@ -57,6 +57,13 @@ pub enum MotionAssetKind {
     Motion,
     /// A still image cutout.
     Image,
+    /// A folder of numbered frames, drawn one per moment.
+    ///
+    /// Distinct from [`Self::Image`] because the two differ in what a consumer must DO with
+    /// them: a still is one picture however long it is on screen, and a sequence is a
+    /// different picture at each time. A library that answered `image` for an imported
+    /// animation made every consumer treat 90 frames as one.
+    Sequence,
 }
 
 impl MotionAssetKind {
@@ -67,6 +74,7 @@ impl MotionAssetKind {
             Self::Fragment => "fragment",
             Self::Motion => "motion",
             Self::Image => "image",
+            Self::Sequence => "sequence",
         }
     }
 
@@ -77,6 +85,7 @@ impl MotionAssetKind {
             "fragment" => Some(Self::Fragment),
             "motion" => Some(Self::Motion),
             "image" => Some(Self::Image),
+            "sequence" => Some(Self::Sequence),
             _ => None,
         }
     }
@@ -719,7 +728,12 @@ pub fn validate_motion_asset(asset: &MotionAssetDocument) -> MotionValidation {
                 Some(preset) => validate_preset(asset, preset, &mut errors),
             }
         }
-        MotionAssetKind::Image => {
+        // A sequence is validated as an image and then held to one more rule: its scene
+        // asset must carry a frame sequence. Sharing the arm is right — every image rule
+        // (safe path, digest, cover inside the folder, an image node naming the asset)
+        // applies unchanged — and the extra rule is what makes the kind mean something.
+        MotionAssetKind::Image | MotionAssetKind::Sequence => {
+            let is_sequence = asset.kind == MotionAssetKind::Sequence;
             if asset.preset.is_some() {
                 errors.push(diagnostic(
                     "MOTION_ASSET_UNEXPECTED_PAYLOAD",
@@ -775,6 +789,27 @@ pub fn validate_motion_asset(asset: &MotionAssetDocument) -> MotionValidation {
                             "an image asset needs at least one image node",
                         ));
                     }
+                    // The kind says whether the scene asset is a folder. A still carrying
+                    // frames and a sequence carrying none are both mislabelled, and the
+                    // consumer that branches on the kind is the one that would suffer.
+                    let carries_frames = payload
+                        .assets
+                        .iter()
+                        .any(|scene_asset| scene_asset.frames.is_some());
+                    if is_sequence && !carries_frames {
+                        errors.push(diagnostic(
+                            "MOTION_ASSET_MISSING_FRAMES",
+                            "/scene/assets",
+                            "a sequence asset needs a frame sequence on its scene asset",
+                        ));
+                    }
+                    if !is_sequence && carries_frames {
+                        errors.push(diagnostic(
+                            "MOTION_ASSET_UNEXPECTED_FRAMES",
+                            "/scene/assets",
+                            "an image asset carries one picture, not a frame sequence",
+                        ));
+                    }
                     if let Some(image) = &asset.image {
                         match payload
                             .assets
@@ -786,7 +821,22 @@ pub fn validate_motion_asset(asset: &MotionAssetDocument) -> MotionValidation {
                                 "/scene/assets",
                                 "the scene body must include the image asset_id",
                             )),
-                            Some(scene_asset) if scene_asset.path != image.file => {
+                            // A STILL's cover IS the asset's file, so the two paths are
+                            // equal. A SEQUENCE's scene asset names a FOLDER, and its
+                            // cover is one frame INSIDE that folder — refusing the cover
+                            // would make a sequence impossible to describe, and accepting
+                            // any file at all would let the cover point somewhere else.
+                            Some(scene_asset)
+                                if scene_asset.path != image.file
+                                    && !scene_asset.frames.as_ref().is_some_and(|frames| {
+                                        image.file
+                                            == format!(
+                                                "{}/{}",
+                                                scene_asset.path,
+                                                frames.file_name(0)
+                                            )
+                                    }) =>
+                            {
                                 errors.push(diagnostic(
                                     "MOTION_ASSET_IMAGE_PATH_MISMATCH",
                                     "/image/file",
@@ -1141,6 +1191,7 @@ fn kind_name(kind: MotionNodeKind) -> &'static str {
         MotionNodeKind::Ellipse => "ellipse",
         MotionNodeKind::Arrow => "arrow",
         MotionNodeKind::Image => "image",
+        MotionNodeKind::Path => "path",
     }
 }
 
@@ -1359,9 +1410,10 @@ pub fn instantiate_motion_asset(
                 "a motion preset is applied to a node, not turned into a scene",
             ));
         }
-        MotionAssetKind::Scene | MotionAssetKind::Fragment | MotionAssetKind::Image => {
-            asset.scene.clone().ok_or(MotionAssetError::Invalid)?
-        }
+        MotionAssetKind::Scene
+        | MotionAssetKind::Fragment
+        | MotionAssetKind::Image
+        | MotionAssetKind::Sequence => asset.scene.clone().ok_or(MotionAssetError::Invalid)?,
     };
     let mut nodes = payload.nodes;
     let mut animations = payload.animations;

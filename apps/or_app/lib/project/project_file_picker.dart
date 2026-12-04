@@ -20,6 +20,22 @@ abstract interface class ProjectFilePicker {
     required ExportProfile profile,
   });
   Future<String?> openCaptionFile();
+
+  /// Asks for the one file a companion job cannot run without.
+  ///
+  /// The file is used where it is: OR never copies a source the person owns.
+  /// The files in a folder a person picks, as native paths.
+  ///
+  /// Separate from `openMediaFolderSources`, which walks the folder for IMPORT and
+  /// returns sources to add. Relinking needs the folder's CONTENTS to match against
+  /// sources already in the project, and it needs them as paths — a batch that had
+  /// to re-derive them from URIs would be doing the picker's work again.
+  Future<List<String>> openMediaFolderPaths();
+
+  Future<String?> openCompanionInput({
+    required String label,
+    required List<String> extensions,
+  });
   Future<void> cleanupCaptionFile(String path);
   Future<String?> saveCaptionPath({required String suggestedName});
   Future<void> publishCaptionPath(String path);
@@ -32,6 +48,10 @@ abstract interface class ProjectFilePicker {
 
 const _maxMediaFolderSources = 64;
 const _folderMediaExtensions = {
+  // Vector artwork is rasterised by the app on import, so it belongs in the
+  // folder pass: a project folder full of logos should not need a second trip
+  // through the picker.
+  'svg',
   'png',
   'jpg',
   'jpeg',
@@ -60,6 +80,34 @@ const _folderMediaExtensions = {
 };
 
 /// Returns a stable, bounded list of supported media files under a folder.
+/// Every file under a folder, as native paths, for MATCHING against the project.
+///
+/// The walk is the same one `enumerateMediaFolderSources` does, and it is bounded
+/// the same way, because a person may pick their home folder. A walk that reaches
+/// the bound returns what it has: the caller relinks what matched and leaves the
+/// rest alone with a reason, which is why this can be a plain list — the failure a
+/// bound would hide is "nothing matched", and that is reported per source rather
+/// than as a claim about the folder.
+Future<List<String>> enumerateMediaFolderPaths(
+  Directory directory, {
+  int maxEntries = 4000,
+}) async {
+  final paths = <String>[];
+  try {
+    await for (final entity in directory.list(
+      recursive: true,
+      followLinks: false,
+    )) {
+      if (entity is! File) continue;
+      paths.add(entity.path);
+      if (paths.length >= maxEntries) break;
+    }
+  } on FileSystemException {
+    return paths;
+  }
+  return paths;
+}
+
 Future<List<String>> enumerateMediaFolderSources(Directory directory) async {
   final sources = <String>[];
   try {
@@ -170,12 +218,49 @@ class FileSelectorProjectPicker implements ProjectFilePicker {
 
   @override
   Future<List<String>> openMediaFolderSources() async {
-    if (!isSupported) return const [];
-    final path = Platform.isMacOS
-        ? await _invokeMacFileAccess<String>('openMediaFolder')
-        : await getDirectoryPath(confirmButtonText: 'Import Folder');
+    final path = await _pickMediaFolder();
     if (path == null) return const [];
     return enumerateMediaFolderSources(Directory(path));
+  }
+
+  @override
+  Future<List<String>> openMediaFolderPaths() async {
+    final path = await _pickMediaFolder();
+    if (path == null) return const [];
+    return enumerateMediaFolderPaths(Directory(path));
+  }
+
+  /// The one place a media folder is chosen, so the two callers cannot diverge in
+  /// which dialog they open or whether one asks for a confirmation the other does
+  /// not.
+  Future<String?> _pickMediaFolder() async {
+    if (!isSupported) return null;
+    return Platform.isMacOS
+        ? await _invokeMacFileAccess<String>('openMediaFolder')
+        : await getDirectoryPath(confirmButtonText: 'Import Folder');
+  }
+
+  @override
+  Future<String?> openCompanionInput({
+    required String label,
+    required List<String> extensions,
+  }) async {
+    if (!isSupported) return null;
+    if (Platform.isMacOS) {
+      await _restoreMacFileAccess();
+      return _invokeMacFileAccess<String>('openCompanionInput', {
+        'label': label,
+        'extensions': extensions,
+      });
+    }
+    final file = extensions.isEmpty
+        ? await openFile()
+        : await openFile(
+            acceptedTypeGroups: [
+              XTypeGroup(label: label, extensions: extensions),
+            ],
+          );
+    return file?.path;
   }
 
   @override
@@ -233,6 +318,17 @@ class FileSelectorProjectPicker implements ProjectFilePicker {
     required ExportProfile profile,
   }) async {
     if (!isSupported) return null;
+    // A sequence writes a FOLDER, so asking for a file name cannot express it:
+    // a save panel would force an extension onto a path that must stay a
+    // directory. The folder chooser is the honest question, and the name the
+    // flow suggested becomes the new folder inside it.
+    if (profile.writesDirectory) {
+      final parent = Platform.isMacOS
+          ? await _invokeMacFileAccess<String>('openMediaFolder')
+          : await getDirectoryPath(confirmButtonText: 'Choose a folder');
+      if (parent == null) return null;
+      return '$parent${Platform.pathSeparator}$suggestedName';
+    }
     if (Platform.isMacOS) {
       await _restoreMacFileAccess();
       return _invokeMacFileAccess<String>('saveExport', {
@@ -480,11 +576,29 @@ class AndroidSafProjectPicker implements ProjectFilePicker {
     }
   }
 
+  /// A SAF picker cannot hand back native paths: the documents it returns are
+  /// content URIs this process cannot turn into filesystem paths.
+  ///
+  /// Answering an empty list is the honest result — the batch then reports every
+  /// source as unmatched rather than relinking files it cannot see — and it is
+  /// stated here rather than left for the caller to discover.
+  @override
+  Future<List<String>> openMediaFolderPaths() async => const [];
+
   @override
   Future<String?> saveExportPath({
     required String suggestedName,
     required ExportProfile profile,
   }) async {
+    // SAF creates a DOCUMENT, and a sequence is a folder. Rather than let the
+    // panel create a file the writer would then refuse, the format says plainly
+    // that it is not available here: a wrong answer that produces a corrupt
+    // sequence is worse than a missing format.
+    if (profile.writesDirectory) {
+      throw const ProjectSafStorageException(
+        'A PNG sequence writes a folder, which Android storage cannot publish here.',
+      );
+    }
     try {
       final response = await _channel.invokeMapMethod<String, Object?>(
         'createExport',
@@ -517,6 +631,16 @@ class AndroidSafProjectPicker implements ProjectFilePicker {
         'Android export storage is unavailable.',
       );
     }
+  }
+
+  @override
+  Future<String?> openCompanionInput({
+    required String label,
+    required List<String> extensions,
+  }) async {
+    // Companion tools run on a desktop, where their installer is available; the
+    // Android picker has nothing to offer a job that needs one.
+    return null;
   }
 
   @override

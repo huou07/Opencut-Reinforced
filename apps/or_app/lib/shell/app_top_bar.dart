@@ -90,6 +90,13 @@ class AppTopBar extends StatelessWidget {
           // into one menu; an 800 px window keeps every action literal.
           final literalProjectActions = constraints.maxWidth >= 760;
           final showSaveStateText = constraints.maxWidth >= 1100;
+          // The dot is the floor, but colour alone is not a statement: below
+          // the width where the word fits, the dot carries the state as a
+          // semantics label instead of only as a hue. Measured 2026-11-14 at
+          // 1024 px: the bar showed a grey or amber dot with no readable state
+          // at all, and a screen reader had nothing to announce.
+          final showsSaveStateWord =
+              !compact && showSaveStateText && statusLabel == null;
           // A project workspace names the project once, here. The developer
           // preview chip is product scaffolding, not editing information, so it
           // stays out of that mode.
@@ -187,24 +194,27 @@ class AppTopBar extends StatelessWidget {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Container(
-                              key: const ValueKey('project-save-dot'),
-                              width: 7,
-                              height: 7,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: dirty
-                                    ? OrColors.warning
-                                    : OrColors.textMuted,
+                            Semantics(
+                              label: showsSaveStateWord
+                                  ? null
+                                  : (dirty ? 'Unsaved' : 'Saved'),
+                              child: Container(
+                                key: const ValueKey('project-save-dot'),
+                                width: 7,
+                                height: 7,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: dirty
+                                      ? OrColors.warning
+                                      : OrColors.textMuted,
+                                ),
                               ),
                             ),
                             // One save-state statement at a time: when the bar
                             // already carries a transient status (export or a
                             // recovery problem) the dot alone stands for the
                             // dirty state.
-                            if (!compact &&
-                                showSaveStateText &&
-                                statusLabel == null) ...[
+                            if (showsSaveStateWord) ...[
                               const SizedBox(width: OrSpacing.x1),
                               Text(
                                 dirty ? 'Unsaved' : 'Saved',
@@ -325,7 +335,14 @@ class AppTopBar extends StatelessWidget {
                         : OrColors.textMuted,
                   ),
                 ),
-                if (!compact && showSaveStateText) ...[
+                // The transient line is the only visible statement of what
+                // the app is doing — an export's progress, its completion, a
+                // failure — so it keeps its text at every desktop width. Only a
+                // phone-width bar folds it into the tooltip. Measured
+                // 2026-11-14 at 1024 px: "Export complete" existed only as a
+                // tooltip on a grey icon, so a person who looked away had no
+                // way to tell a finished export from a silent one.
+                if (!compact) ...[
                   const SizedBox(width: OrSpacing.x1),
                   // A batch import writes a long transient line ("Importing 2
                   // of 5 · recording-2026-11-06.wav") and the row also has to

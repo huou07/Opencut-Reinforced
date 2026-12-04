@@ -1,4 +1,5 @@
 use crate::{SnapshotQueue, SnapshotQueueSendError};
+use ffmpeg::ffi;
 use ffmpeg::{
     ChannelLayout, ChannelLayoutMask, Error as FfmpegError, codec, format, frame,
     software::{resampling, scaling},
@@ -38,9 +39,143 @@ const MAX_TRANSCRIPTION_FRAME_BYTES: u128 = 64 * 1024 * 1024;
 const MAX_SOFTWARE_FRAME_BYTES: usize = 256 * 1024 * 1024;
 
 /// Cached swscale context keyed by the exact input and output descriptors it
-/// was built for. Keying on the output as well lets one session alternate
-/// between RGBA (rotation fallback) and NV12 output safely.
-type ScalerCache = Option<(Pixel, u32, u32, Pixel, u32, u32, scaling::Context)>;
+/// was built for, including the INPUT colour matrix. Keying on the output as
+/// well lets one session alternate between RGBA (rotation fallback) and NV12
+/// output safely; keying on the matrix lets a session whose frames change
+/// declaration rebuild rather than keep converting with the first one it saw.
+type ScalerCache = Option<(
+    Pixel,
+    ColourMatrix,
+    u32,
+    u32,
+    Pixel,
+    u32,
+    u32,
+    scaling::Context,
+)>;
+
+/// The YUV matrix a decoded frame declares, in the terms libswscale accepts.
+///
+/// A file may say nothing about its colour at all, which is the common case:
+/// `Unspecified` then asks for the matrix this build has always used
+/// (`BITSTREAM_DEFAULT_MATRIX`, BT.601 limited range), because changing the
+/// meaning of every untagged file to gain the tagged ones would be a different
+/// bug. `Other` is every declaration whose matrix this build cannot name; it
+/// keeps the default too, and is a distinct value so a lane can count it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ColourMatrix {
+    /// libswscale's own default: BT.601, the matrix `SWS_CS_DEFAULT` names.
+    Default601,
+    Bt709,
+    /// A declaration this build recognises but does not convert with.
+    Other,
+}
+
+impl ColourMatrix {
+    /// Reads what a decoded frame declares about its colour.
+    fn of(frame: &VideoFrameBuffer) -> Self {
+        Self::from_space(frame.color_space())
+    }
+
+    fn from_space(space: ffmpeg::color::Space) -> Self {
+        match space {
+            ffmpeg::color::Space::BT709 => Self::Bt709,
+            // BT.601 exists under three names in the containers this build
+            // reads, and they share the coefficients swscale's default uses.
+            ffmpeg::color::Space::BT470BG
+            | ffmpeg::color::Space::SMPTE170M
+            | ffmpeg::color::Space::Unspecified => Self::Default601,
+            _ => Self::Other,
+        }
+    }
+
+    /// The `SWS_CS_*` constant whose coefficients this matrix converts with.
+    const fn code(self) -> i32 {
+        match self {
+            Self::Bt709 => ffi::SWS_CS_ITU709,
+            Self::Default601 | Self::Other => ffi::SWS_CS_DEFAULT,
+        }
+    }
+
+    /// Whether the scaler needs telling at all.
+    ///
+    /// A `SwsContext` built by `Context::get` already converts with its default
+    /// matrix, so the untagged case costs no call. This is an OPTIMISATION, not
+    /// a correctness property, and no lane can prove it: forcing the call for
+    /// every matrix (including the default) leaves every fixture byte-identical,
+    /// because naming the default table twice is what the context already holds.
+    /// What it buys is that a file declaring nothing takes exactly the code path
+    /// it took before this increment existed.
+    const fn needs_override(self) -> bool {
+        matches!(self, Self::Bt709)
+    }
+}
+
+/// Applies a source matrix and a destination matrix to a freshly built scaler.
+///
+/// The whole point of building the context through `Context::get` and then
+/// correcting it is that the wrapper exposes no colour settings; the call is
+/// the generation this build links, `sws_setColorspaceDetails`, and it fails
+/// loudly rather than silently converting with the wrong one.
+///
+/// WHICH table matters depends on the direction, and getting it wrong is a
+/// no-op rather than an error: a YUV→RGB conversion reads only the INPUT
+/// table, so an RGBA frame wants the source matrix on the input side; a
+/// YUV→YUV conversion reads BOTH, so an NV12 frame wants the source matrix in
+/// and the matrix this build's shaders decode with out. Passing the same table
+/// twice converts nothing, which is exactly the bug this signature prevents
+/// (a table on both sides was measured byte-identical to passing no colour at
+/// all).
+///
+/// `destination_range` is FULL for RGBA and LIMITED for NV12, and only the NV12
+/// one is load-bearing. A YUV→YUV conversion reads it and rewrites the planes
+/// accordingly; a YUV→RGB conversion ignores it, which was measured rather than
+/// assumed: passing LIMITED to the RGBA path changes no pixel on either
+/// fixture, so the value there states what the data means and cannot be proven
+/// by a lane. The NV12 value IS proven — passing FULL there produces
+/// `[208, 85, 29]` where the picture is `[197, 87, 40]`.
+fn apply_colour_matrix(
+    scaler: &scaling::Context,
+    source: ColourMatrix,
+    destination: ColourMatrix,
+    destination_range: i32,
+) -> Result<(), DecodeError> {
+    if !source.needs_override() && source == destination {
+        return Ok(());
+    }
+    // SAFETY: `scaler` owns a live `SwsContext` for the duration of the call,
+    // the coefficient tables are libswscale's own static tables, and every
+    // argument is a plain integer. The cast to `*mut` is what the C signature
+    // takes; the wrapper only ever hands out `*const`.
+    let configured = unsafe {
+        ffi::sws_setColorspaceDetails(
+            scaler.as_ptr().cast_mut(),
+            ffi::sws_getCoefficients(source.code()),
+            limited_range_code(),
+            ffi::sws_getCoefficients(destination.code()),
+            destination_range,
+            0,
+            1 << 16,
+            1 << 16,
+        )
+    };
+    if configured < 0 {
+        return Err(DecodeError::Ffmpeg(FfmpegError::Other {
+            errno: configured,
+        }));
+    }
+    Ok(())
+}
+
+/// `sws_setColorspaceDetails`'s srcRange flag: 0 is limited range (16..235).
+const fn limited_range_code() -> i32 {
+    0
+}
+
+/// `sws_setColorspaceDetails`'s dstRange flag: 1 is full range (0..255).
+const fn full_range_code() -> i32 {
+    1
+}
 
 /// Opens a video decoder with frame threading enabled.
 ///
@@ -177,7 +312,7 @@ impl VideoFrame {
 
     /// Shares the frame's software buffer, so a consumer that outlives the frame
     /// can hand the pixels on without copying them.
-    pub fn shared_bytes(&self) -> Option<std::sync::Arc<[u8]>> {
+    pub fn shared_bytes(&self) -> Option<std::sync::Arc<Vec<u8>>> {
         self.lease.software_bytes_shared()
     }
 
@@ -194,6 +329,19 @@ impl VideoFrame {
             descriptor.pixel_format(),
             descriptor.timing().timestamp(),
         )?;
+        if let Some(lease) = self.lease.shared_software() {
+            // The picture already lives behind an `Arc`, so sharing it costs a
+            // refcount. Neither the pixels nor the budget are charged twice:
+            // this copy allocates no bytes, and the lease it came from keeps
+            // the buffer accounted until the last share drops.
+            return Ok(Self {
+                lease,
+                _budget: budgets
+                    .decode()
+                    .try_acquire(0)
+                    .map_err(DecodeError::Budget)?,
+            });
+        }
         let lease = FrameLease::from_software(descriptor, pixels.to_vec())?;
         Ok(Self {
             lease,
@@ -366,6 +514,12 @@ impl SoftwareMediaDecoder {
                 _io: Some(io),
             });
         }
+        // A file this host does not have is a different answer from a file the
+        // demuxer refused, and the surfaces act on the difference. Asked before
+        // opening, because FFmpeg reports both as an operation failure.
+        if !self.path.exists() {
+            return Err(DecodeError::SourceMissing);
+        }
         Ok(MediaInput {
             input: format::input(&self.path).map_err(DecodeError::Ffmpeg)?,
             #[cfg(unix)]
@@ -392,7 +546,7 @@ impl SoftwareMediaDecoder {
         }
         let input = self.open_input(cancellation)?;
         let still_image = is_still_image_format(input.format().name());
-        let (stream_index, time_base, context, display_rotation) = {
+        let (stream_index, time_base, frame_rate, context, display_rotation) = {
             let stream = input
                 .streams()
                 .best(ffmpeg::media::Type::Video)
@@ -404,6 +558,7 @@ impl SoftwareMediaDecoder {
             (
                 stream.index(),
                 TimestampBase::new(stream.time_base(), stream.start_time())?,
+                stream_frame_rate(&stream),
                 context,
                 display_rotation,
             )
@@ -415,6 +570,8 @@ impl SoftwareMediaDecoder {
             output,
             stream_index,
             time_base,
+            frame_rate,
+            seek_walk_frames: None,
             display_rotation,
             still_image,
             budgets: self.budgets.clone(),
@@ -621,6 +778,18 @@ impl SoftwareMediaDecoder {
         if decoder.rate() == 0 {
             return Err(DecodeError::InvalidAudioRate);
         }
+        // A decoder that starts mid-stream cannot produce a correct first frame
+        // from the container's declared priming alone: a codec frame's output
+        // depends on the frame before it (AAC's windowed overlap-add, an MP3 bit
+        // reservoir, the resampler's own filter history), and a track often
+        // declares no priming at all — the AAC track of an MP4 reports
+        // `initial_padding` 0. Without that history every decoded window starts
+        // with the wrong waveform: a click at each block boundary, and a seeked
+        // decode that disagrees with a continuous one by up to a tenth of full
+        // scale. One codec frame of lead-in is enough for the codec, and two a
+        // safety margin for a filter that needs the frame before that.
+        let history_samples = decoder.frame_size().max(1).saturating_mul(2);
+        let preroll_samples = preroll_samples.max(history_samples);
         let mut source_layout = decoder.ch_layout().clone();
         if source_layout.mask().is_none() {
             source_layout = ChannelLayout::default_for_channels(source_layout.channels().max(1));
@@ -741,6 +910,10 @@ impl SoftwareMediaDecoder {
         write_pcm_wav_header(writer)?;
         let mut input = self.open_input(cancellation)?;
         let (stream_index, time_base, media_start, context) = {
+            // SAFETY: `input` is an open `AVFormatContext` owned by this scope
+            // and no other reference to it is taken here, so reading the
+            // `start_time` field of the live context cannot observe freed
+            // memory. The field is a plain `i64`; the borrow ends with the copy.
             let media_start = unsafe { (*input.as_ptr()).start_time };
             let media_start = if media_start == ffmpeg::ffi::AV_NOPTS_VALUE {
                 RationalTime::ZERO
@@ -1121,6 +1294,12 @@ fn pending_output_samples_at(
     output_rate: u32,
 ) -> Result<usize, DecodeError> {
     // The wrapper's delay helper loses sub-second delay; query in output samples.
+    //
+    // SAFETY: `swr_get_delay` only reads the resampler's state; it does not
+    // mutate or free it, and the `*mut` the FFI signature asks for is the same
+    // pointer the context hands out. `resampler` is borrowed for this call, so
+    // the context cannot be dropped while it runs, and `output_rate` is a
+    // checked `u32` widened to `i64`.
     let delay =
         unsafe { ffmpeg::ffi::swr_get_delay(resampler.as_ptr() as *mut _, i64::from(output_rate)) };
     usize::try_from(delay).map_err(|_| DecodeError::AudioFrameTooLarge)
@@ -1177,6 +1356,13 @@ fn stream_display_rotation(
     let parameters = parameters.as_ptr();
     // FFmpeg 8 stores stream-wide display transforms on AVCodecParameters.
     // Copy the small matrix while the stream-owned parameter object is borrowed.
+    //
+    // SAFETY: `parameters` comes from a live `ParametersRef`, which borrows the
+    // stream that owns it, so the pointer is valid for the whole call. The
+    // negative `nb_coded_side_data` check runs before the length is handed to
+    // `av_packet_side_data_get`, that function only reads the array it is given,
+    // and the returned pointer is checked for null before any dereference. The
+    // six integers are copied out inside this block; nothing borrowed escapes.
     unsafe {
         let parameters = &*parameters;
         if parameters.nb_coded_side_data < 0 {
@@ -1215,6 +1401,29 @@ pub struct VideoDecodeSessionMetrics {
     pub decoded_frames: u64,
 }
 
+/// How many frames a forward jump may decode before it seeks instead.
+///
+/// Measured on this host: a backward seek costs 42.8 ms on a sparse-GOP file and
+/// 10.3 ms on a dense one, while a walked frame costs ~1.0 ms. A seek therefore
+/// repays itself after 10–52 frames depending on how often the source puts down
+/// a keyframe, and the video decoder cannot see that count.
+///
+/// So the decision is made twice, both times against this one number. When the
+/// stream declares a frame rate, a jump spanning more than the limit in frames
+/// seeks without decoding first, and wastes nothing. With no rate to reason
+/// about, the session can only notice after the fact, and falls back to counting
+/// the frames it has decoded — which wastes at most the limit's worth of work.
+///
+/// The number is a starting guess, not a constant verdict. A seek lands on the
+/// keyframe at or before its target, so on a source that puts down one keyframe
+/// per six seconds a seek still has to decode most of the span it was asked to
+/// skip — measured on `long720_h264_aac.mp4` (one keyframe, 144 frames) at 122
+/// frames for a five-second jump, against 119 for simply walking. The session
+/// remembers what its last seek still had to walk and raises this limit by that
+/// much, so a sparse source stops paying for seeks that save nothing while a
+/// dense one keeps taking them.
+const FORWARD_WALK_LIMIT: u64 = 12;
+
 /// Stateful video decode for playback. It retains one preceding and one
 /// lookahead frame; both count against the shared decode budget.
 pub struct VideoDecodeSession {
@@ -1223,6 +1432,18 @@ pub struct VideoDecodeSession {
     output: DecodeOutput,
     stream_index: usize,
     time_base: TimestampBase,
+    /// The stream's declared average frame rate, when it declares a usable one.
+    ///
+    /// Only used to decide whether a jump is long enough to be worth a seek: the
+    /// break-even is a count of frames, and seconds become frames only through
+    /// this. `None` falls back to the decoded-frame limit, which needs no rate.
+    frame_rate: Option<RationalRate>,
+    /// Frames the last corrective seek still had to decode to reach its target.
+    ///
+    /// `None` until a corrective seek has been measured. Added to the limit when
+    /// deciding the next one, because a seek onto a distant keyframe can cost
+    /// more than the walk it replaced.
+    seek_walk_frames: Option<u64>,
     display_rotation: DisplayRotation,
     still_image: bool,
     budgets: RuntimeBudgets,
@@ -1254,6 +1475,7 @@ impl VideoDecodeSession {
         if cancellation.is_cancelled() {
             return Err(DecodeError::Cancelled);
         }
+        let previous_request = self.last_request;
         let discontinuity = self.last_request.is_some_and(|previous| target < previous);
         if !self.still_image && (self.last_request.is_none() || discontinuity) {
             self.seek(target)?;
@@ -1268,6 +1490,11 @@ impl VideoDecodeSession {
             self.previous_frame = self.next_frame.take();
         }
 
+        let mut decoded_before = self.metrics.decoded_frames;
+        // At most one corrective seek per call: without the flag a target the
+        // seek cannot reach would decode the limit, seek to the same keyframe,
+        // and loop forever.
+        let mut corrected = false;
         loop {
             if self
                 .next_frame
@@ -1279,6 +1506,40 @@ impl VideoDecodeSession {
             }
             if cancellation.is_cancelled() {
                 return Err(DecodeError::Cancelled);
+            }
+            // A forward jump long enough that walking it costs more than a seek
+            // is a scrub, not playback. The stream's own frame rate turns the
+            // jump into a count of frames, which is the unit the limit and the
+            // measurement are both in; with no rate to reason about, the count of
+            // frames actually decoded stands in for it.
+            // The limit grows by what the last seek still had to walk, so a
+            // source whose keyframes are far apart stops paying for seeks that
+            // save nothing.
+            let limit = FORWARD_WALK_LIMIT.saturating_add(self.seek_walk_frames.unwrap_or(0));
+            // With a declared rate the jump is judged ONCE, before any frame is
+            // decoded, and that verdict is final: falling back to the decoded
+            // count afterwards would override a decision the rate already made
+            // correctly, which is how a five-second jump kept seeking on a
+            // sparse source whose last seek had taught the limit to say "walk".
+            let judged_by_rate = self.frame_rate.is_some() && previous_request.is_some();
+            let long_jump = self
+                .frame_rate
+                .zip(previous_request)
+                .is_some_and(|(rate, from)| {
+                    let span = target.checked_sub(from).ok();
+                    let frames = span.and_then(|span| rate.frame_index_ceil(span).ok());
+                    frames.is_some_and(|frames| frames > limit)
+                });
+            if !self.still_image
+                && !corrected
+                && (long_jump
+                    || (!judged_by_rate
+                        && self.metrics.decoded_frames - decoded_before >= FORWARD_WALK_LIMIT))
+            {
+                corrected = true;
+                self.seek(target)?;
+                decoded_before = self.metrics.decoded_frames;
+                continue;
             }
             let mut decoded = VideoFrameBuffer::empty();
             match self.decoder.receive_frame(&mut decoded) {
@@ -1308,6 +1569,12 @@ impl VideoDecodeSession {
             }
         }
 
+        if corrected {
+            // What the seek still had to decode, which is what it saved nothing
+            // on. Overwritten rather than averaged: the next jump is a new
+            // question, and the most recent seek is the best answer to it.
+            self.seek_walk_frames = Some(self.metrics.decoded_frames - decoded_before);
+        }
         self.previous_frame
             .as_ref()
             .or(self.next_frame.as_ref())
@@ -1423,7 +1690,27 @@ fn av_time_base_rate() -> RationalRate {
     RationalRate::new(1_000_000, 1).expect("the container time base is a valid rate")
 }
 
+/// The stream's declared average frame rate, when it declares a usable one.
+///
+/// Used only to turn "how far is this jump" into "is this jump long enough to be
+/// worth a seek". A stream that declares nothing usable answers `None`, and the
+/// caller falls back to counting decoded frames.
+fn stream_frame_rate(stream: &format::stream::Stream<'_>) -> Option<RationalRate> {
+    let rate = stream.avg_frame_rate();
+    let numerator = u32::try_from(rate.numerator()).ok()?;
+    let denominator = u32::try_from(rate.denominator()).ok()?;
+    if numerator == 0 || denominator == 0 {
+        return None;
+    }
+    RationalRate::new(numerator, denominator).ok()
+}
+
 fn seek_to_pts(input: &mut format::context::Input, stream_index: i32, pts: i64) -> bool {
+    // SAFETY: the `&mut Input` guarantees exclusive access for this call, so no
+    // other code can be reading or seeking the same context concurrently, and
+    // FFmpeg's seek only touches this context and its own indexes. `pts` is an
+    // arbitrary timestamp, which is what the call is for; the boolean return
+    // value is the documented success signal.
     let result = unsafe {
         ffmpeg::ffi::av_seek_frame(
             input.as_mut_ptr(),
@@ -1557,6 +1844,7 @@ fn make_video_frame(
     budgets: &RuntimeBudgets,
 ) -> Result<VideoFrame, DecodeError> {
     let (width, height, input_format) = (decoded.width(), decoded.height(), decoded.format());
+    let matrix = ColourMatrix::of(decoded);
     // Rotated media cannot be turned by swscale, so it always takes the RGBA
     // path where the rotation is applied while packing rows.
     if let DecodeOutput::Nv12 {
@@ -1584,29 +1872,34 @@ fn make_video_frame(
         .decode()
         .try_acquire(packed_len as u64)
         .map_err(DecodeError::Budget)?;
-    if !matches!(scaler, Some((format, w, h, Pixel::RGBA, ow, oh, _)) if *format == input_format && *w == width && *h == height && *ow == width && *oh == height)
+    if !matches!(scaler, Some((format, matrix_seen, w, h, Pixel::RGBA, ow, oh, _)) if *format == input_format && *matrix_seen == matrix && *w == width && *h == height && *ow == width && *oh == height)
     {
-        *scaler = Some((
+        let built = scaling::Context::get(
             input_format,
             width,
             height,
             Pixel::RGBA,
             width,
             height,
-            scaling::Context::get(
-                input_format,
-                width,
-                height,
-                Pixel::RGBA,
-                width,
-                height,
-                scaling::Flags::BILINEAR,
-            )
-            .map_err(DecodeError::Ffmpeg)?,
+            scaling::Flags::BILINEAR,
+        )
+        .map_err(DecodeError::Ffmpeg)?;
+        // The output side of a YUV→RGB conversion is the RGB triple itself, so
+        // the destination table is never read; the range still is.
+        apply_colour_matrix(&built, matrix, matrix, full_range_code())?;
+        *scaler = Some((
+            input_format,
+            matrix,
+            width,
+            height,
+            Pixel::RGBA,
+            width,
+            height,
+            built,
         ));
     }
 
-    let Some((_, _, _, _, _, _, scaler)) = scaler.as_mut() else {
+    let Some((_, _, _, _, _, _, _, scaler)) = scaler.as_mut() else {
         return Err(DecodeError::InvalidFrameData);
     };
     let mut rgba = VideoFrameBuffer::empty();
@@ -1622,22 +1915,48 @@ fn make_video_frame(
         return Err(DecodeError::InvalidFrameData);
     }
     let (display_width, display_height) = display_rotation.output_size(width, height);
-    let mut pixels = vec![0; packed_len];
-    for row in 0..height as usize {
-        let start = row
-            .checked_mul(stride)
-            .ok_or(DecodeError::InvalidFrameData)?;
-        let end = start
-            .checked_add(row_bytes)
-            .ok_or(DecodeError::InvalidFrameData)?;
-        let source_row = plane.get(start..end).ok_or(DecodeError::InvalidFrameData)?;
-        for column in 0..width as usize {
-            let (display_x, display_y) =
-                display_rotation.output_coordinate(width as usize, height as usize, column, row);
-            let source_offset = column * 4;
-            let destination_offset = (display_y * display_width as usize + display_x) * 4;
-            pixels[destination_offset..destination_offset + 4]
-                .copy_from_slice(&source_row[source_offset..source_offset + 4]);
+    // An unrotated frame copies row by row, which the memcpy path handles in well
+    // under a millisecond for a 1080p picture. The branch below is the general
+    // fallback: it asks `output_coordinate` where every pixel lands, which is slow
+    // enough to dominate the decode of an unoptimised build (a release build folds
+    // most of it away, so this split buys debug runs and jitter, not throughput).
+    let mut pixels = Vec::with_capacity(packed_len);
+    if display_rotation == DisplayRotation::None
+        && display_width == width
+        && display_height == height
+    {
+        for row in 0..height as usize {
+            let start = row
+                .checked_mul(stride)
+                .ok_or(DecodeError::InvalidFrameData)?;
+            let end = start
+                .checked_add(row_bytes)
+                .ok_or(DecodeError::InvalidFrameData)?;
+            let source_row = plane.get(start..end).ok_or(DecodeError::InvalidFrameData)?;
+            pixels.extend_from_slice(source_row);
+        }
+    } else {
+        pixels.resize(packed_len, 0);
+        for row in 0..height as usize {
+            let start = row
+                .checked_mul(stride)
+                .ok_or(DecodeError::InvalidFrameData)?;
+            let end = start
+                .checked_add(row_bytes)
+                .ok_or(DecodeError::InvalidFrameData)?;
+            let source_row = plane.get(start..end).ok_or(DecodeError::InvalidFrameData)?;
+            for column in 0..width as usize {
+                let (display_x, display_y) = display_rotation.output_coordinate(
+                    width as usize,
+                    height as usize,
+                    column,
+                    row,
+                );
+                let source_offset = column * 4;
+                let destination_offset = (display_y * display_width as usize + display_x) * 4;
+                pixels[destination_offset..destination_offset + 4]
+                    .copy_from_slice(&source_row[source_offset..source_offset + 4]);
+            }
         }
     }
 
@@ -1672,6 +1991,7 @@ fn make_nv12_frame(
     {
         return Err(DecodeError::InvalidFrameData);
     }
+    let matrix = ColourMatrix::of(decoded);
     let frame_bytes = (target_width as usize)
         .checked_mul(target_height as usize)
         .and_then(|luma| luma.checked_add(luma / 2))
@@ -1681,28 +2001,41 @@ fn make_nv12_frame(
         .decode()
         .try_acquire(frame_bytes as u64)
         .map_err(DecodeError::Budget)?;
-    if !matches!(scaler, Some((format, w, h, Pixel::NV12, ow, oh, _)) if *format == input_format && *w == width && *h == height && *ow == target_width && *oh == target_height)
+    if !matches!(scaler, Some((format, matrix_seen, w, h, Pixel::NV12, ow, oh, _)) if *format == input_format && *matrix_seen == matrix && *w == width && *h == height && *ow == target_width && *oh == target_height)
     {
-        *scaler = Some((
+        let built = scaling::Context::get(
             input_format,
             width,
             height,
             Pixel::NV12,
             target_width,
             target_height,
-            scaling::Context::get(
-                input_format,
-                width,
-                height,
-                Pixel::NV12,
-                target_width,
-                target_height,
-                scaling::Flags::BILINEAR,
-            )
-            .map_err(DecodeError::Ffmpeg)?,
+            scaling::Flags::BILINEAR,
+        )
+        .map_err(DecodeError::Ffmpeg)?;
+        // A YUV→YUV conversion reads BOTH tables. The destination is the
+        // byte order every NV12 consumer in this tree inverts, so a BT.709
+        // source is converted INTO BT.601 here rather than being handed over
+        // as BT.709 planes that the shader would read as BT.601 (measured 8 to
+        // 11 counts of error on a saturated picture, against 2 for converting).
+        apply_colour_matrix(
+            &built,
+            matrix,
+            ColourMatrix::Default601,
+            limited_range_code(),
+        )?;
+        *scaler = Some((
+            input_format,
+            matrix,
+            width,
+            height,
+            Pixel::NV12,
+            target_width,
+            target_height,
+            built,
         ));
     }
-    let Some((_, _, _, _, _, _, scaler)) = scaler.as_mut() else {
+    let Some((_, _, _, _, _, _, _, scaler)) = scaler.as_mut() else {
         return Err(DecodeError::InvalidFrameData);
     };
     let mut buffer = VideoFrameBuffer::empty();
@@ -1957,16 +2290,30 @@ fn clip_audio(
         return Ok(None);
     }
 
+    // A window that begins before the requested range is trimmed to the first
+    // sample the range covers, FLOORED: the sample that straddles the range
+    // start belongs to whoever asked for the range, and the mixer needs it to
+    // fill that frame. Rounding the trim up instead handed the mixer a chunk
+    // whose first sample was a fraction of a sample late, and the mixer's own
+    // rounding then dropped the block's first frame — a silent frame at every
+    // block boundary a clip's start did not land on.
     let start_frame = if timestamp < start {
-        audio_sample_offset(start, timestamp, true)?
+        audio_sample_offset(start, timestamp, false)?
     } else {
         0
     }
     .min(source_frames);
+    // The end CEILINGS out for the same reason in the other direction: the
+    // sample that straddles the range end is partly inside the range, and the
+    // mixer places it by timestamp, so a floor here dropped the frame that
+    // covers the end. On the streaming path that end is a block boundary, so
+    // the dropped frame belonged to neither block. An internal chunk boundary
+    // lands exactly on the sample grid, where the two roundings agree, so this
+    // only ever adds the one straddling sample.
     let end_frame = if range.duration().is_zero() {
         start_frame.saturating_add(1).min(source_frames)
     } else if timestamp < end {
-        audio_sample_offset(end, timestamp, false)?.min(source_frames)
+        audio_sample_offset(end, timestamp, true)?.min(source_frames)
     } else {
         0
     };
@@ -2107,6 +2454,14 @@ fn is_again(error: FfmpegError) -> bool {
 #[derive(Debug)]
 pub enum DecodeError {
     SourceUri(MediaSourceUriError),
+    /// The source names a file this host does not have.
+    ///
+    /// Its own variant rather than an `Ffmpeg` error, because the two ask for
+    /// different things: a file that is not there needs finding, while a file the
+    /// demuxer refused needs replacing. Before this the open error read as
+    /// `FFmpeg operation failed: No such file or directory` and every surface had
+    /// to match on English to tell the two apart.
+    SourceMissing,
     Ffmpeg(FfmpegError),
     Io(io::Error),
     Time(TimeError),
@@ -2150,6 +2505,7 @@ impl fmt::Display for DecodeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::SourceUri(error) => write!(formatter, "invalid media source: {error}"),
+            Self::SourceMissing => formatter.write_str("the media source file does not exist"),
             Self::Ffmpeg(error) => write!(formatter, "FFmpeg operation failed: {error}"),
             Self::Io(error) => write!(formatter, "audio output failed: {error}"),
             Self::Time(error) => write!(formatter, "invalid media timestamp: {error}"),
@@ -2241,6 +2597,20 @@ impl Error for DecodeError {
     }
 }
 
+impl DecodeError {
+    /// Whether this refusal is about MEMORY, not about the media.
+    ///
+    /// A surface that answers every decode failure with "relink or replace that clip"
+    /// sends a person to repair a file that is fine when the real cause is the runtime
+    /// budget: a 4 600-pixel short side asked for roughly 8 280 x 4 660 and the export
+    /// refused it with `runtime byte budget exceeded (limit 268435456, request
+    /// 56428200)`, which reached the person as `EXPORT_MEDIA_DECODE_FAILED` and the
+    /// advice "Relink or replace that clip". The clip was never read.
+    pub const fn is_budget(&self) -> bool {
+        matches!(self, Self::Budget(_))
+    }
+}
+
 impl From<FrameDescriptorError> for DecodeError {
     fn from(error: FrameDescriptorError) -> Self {
         Self::FrameDescriptor(error)
@@ -2277,6 +2647,35 @@ pub fn probe_decoders() -> Vec<or_core::DecoderCandidate> {
             present: codec::decoder::find_by_name(name).is_some(),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod budget_classification_tests {
+    use super::*;
+
+    #[test]
+    fn a_budget_refusal_is_not_a_decode_failure() {
+        // The export path answers every decode error with "A clip could not be decoded …
+        // Relink or replace that clip". A memory refusal is not that: the clip was never
+        // read. Driven on this host -- a 4 600-pixel short side asked for roughly
+        // 8 280 x 4 660 and was refused with `runtime byte budget exceeded (limit
+        // 268435456, request 56428200)`, reported as EXPORT_MEDIA_DECODE_FAILED.
+        let limits = or_runtime::BudgetLimits::new(1, 16).expect("a usable limit");
+        let budgets = or_runtime::RuntimeBudgets::new(limits, limits, limits);
+        let held = budgets.decode().try_acquire(16).expect("the first fits");
+        let refused = budgets
+            .decode()
+            .try_acquire(1)
+            .expect_err("the budget is full");
+        let error = DecodeError::Budget(refused);
+        assert!(error.is_budget(), "a budget refusal must say so");
+        // And the other kinds must NOT claim it, or the branch above is no branch: a
+        // corrupt frame would then tell a person to shrink their delivery.
+        assert!(!DecodeError::MissingVideoStream.is_budget());
+        assert!(!DecodeError::SourceMissing.is_budget());
+        assert!(!DecodeError::SourceUri(or_core::MediaSourceUriError::Invalid).is_budget());
+        drop(held);
+    }
 }
 
 #[cfg(test)]
@@ -2405,6 +2804,29 @@ mod tests {
         );
     }
 
+    /// A window trimmed to a range must keep the sample that straddles the
+    /// range's start.
+    ///
+    /// The mixer fills a block from whatever the decoder hands it, and it can
+    /// only fill a frame the chunk actually covers. Trimming the leading
+    /// partial sample away with a ceiling left the mixer a chunk that began a
+    /// fraction of a sample late, and the mixer's own frame rounding then
+    /// dropped the block's first frame — one silent frame per block boundary.
+    #[test]
+    fn audio_clipping_keeps_the_sample_that_straddles_the_range_start() {
+        // A range start a third of a sample into the decoded window.
+        let decoded = time(0, 1);
+        let start = time(1, OUTPUT_AUDIO_RATE * 3);
+        let range = TimeRange::new(start, time(1, 8)).unwrap();
+        let samples = vec![0.0; 480 * OUTPUT_AUDIO_CHANNELS];
+        let (timestamp, _) = clip_audio(decoded, range, samples).unwrap().unwrap();
+
+        assert_eq!(
+            timestamp, decoded,
+            "the trim dropped the sample that covers the range start"
+        );
+    }
+
     #[test]
     fn audio_clipping_handles_mp3_preroll_against_a_fine_grained_range() {
         let clip_start = time(741, 500_000_000);
@@ -2415,9 +2837,15 @@ mod tests {
             .unwrap()
             .unwrap();
 
-        assert!(timestamp >= clip_start);
+        // The first emitted sample is the one that straddles the range start,
+        // so it may begin up to one sample BEFORE the range: that sample is the
+        // one covering the range's first frame, and the mixer needs it.
+        assert!(timestamp <= clip_start);
+        assert!(timestamp >= clip_start.checked_sub(time(1, OUTPUT_AUDIO_RATE)).unwrap());
         assert!(timestamp < clip_start.checked_add(time(1, 48_000)).unwrap());
-        assert!(samples.len() / OUTPUT_AUDIO_CHANNELS <= 6_000);
+        // An eighth of a second is 6 000 samples; including the straddling
+        // sample at each end adds at most two.
+        assert!(samples.len() / OUTPUT_AUDIO_CHANNELS <= 6_002);
     }
 
     #[test]

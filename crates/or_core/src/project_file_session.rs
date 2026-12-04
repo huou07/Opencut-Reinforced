@@ -1,4 +1,5 @@
 use crate::project_storage::create_project_file_new;
+use crate::project_storage::{DESTINATION_OUTLAST, DESTINATION_OUTLAST_BACKOFF};
 use crate::{
     ApplicationRequest, ApplicationResponse, CommandEnvelope, CommandResult, MediaId,
     MediaImportError, MediaItem, MediaMetadataValidationError, OperationError, OperationErrorCode,
@@ -11,6 +12,7 @@ use std::{
     error::Error,
     fmt,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 /// Stable failure categories for file-backed project session operations.
@@ -20,6 +22,9 @@ pub enum ProjectFileSessionErrorCode {
     RecoveryRequired,
     ProjectFileChanged,
     DestinationExists,
+    /// The destination was held open by another program for the whole retry
+    /// window. Distinct from `StorageFailure` because the user can fix it.
+    DestinationBusy,
     StorageFailure,
 }
 
@@ -99,6 +104,7 @@ impl ProjectFileSessionErrorCode {
             Self::RecoveryRequired => "RECOVERY_REQUIRED",
             Self::ProjectFileChanged => "PROJECT_FILE_CHANGED",
             Self::DestinationExists => "DESTINATION_EXISTS",
+            Self::DestinationBusy => "DESTINATION_BUSY",
             Self::StorageFailure => "STORAGE_FAILURE",
         }
     }
@@ -154,18 +160,40 @@ impl ProjectFileSession {
         &self.session
     }
 
+    /// Whether the live document holds anything the saved file does not.
+    ///
+    /// The revision is bookkeeping and deliberately not part of this question:
+    /// every command and every undo bumps it, so comparing whole documents would
+    /// report a project whose content is exactly the file's as unsaved forever
+    /// after the first edit. Undoing back to the saved picture is the common
+    /// case, and it leaves the person with a probe they must discard and a close
+    /// prompt about changes that do not exist.
     pub fn is_dirty(&self) -> bool {
-        self.session.project() != &self.last_saved_project
+        !holds_same_content(self.session.project(), &self.last_saved_project)
     }
 
     /// Writes a recovery sidecar for dirty in-memory state without touching the canonical file.
     /// Returns whether a checkpoint was written.
+    /// Writes the live document to `destination`, leaving the project file untouched.
+    ///
+    /// The door a session needs when it holds edits it must not SAVE. `autosave_checkpoint`
+    /// deliberately refuses when the project file no longer matches the base this session opened
+    /// — a checkpoint applied over somebody else's save would overwrite it — so a session that
+    /// lost that race had a dirty document, a save it could not perform, and nowhere to put the
+    /// work; closing it lost the edits.
+    ///
+    /// A COPY rather than a checkpoint because a copy is what a person can act on: open it, diff
+    /// it, or keep it. Nothing is invented about lineage, and the destination is the caller's.
+    pub fn salvage_to(&self, destination: &Path) -> Result<(), ProjectFileSessionError> {
+        save_project_file_atomic(destination, self.session.project()).map_err(storage_error)
+    }
+
     pub fn autosave_checkpoint(&mut self) -> Result<bool, ProjectFileSessionError> {
         let current_project = self.session.project().clone();
         let inspection = inspect_project_recovery(&self.project_path)
             .map_err(|error| recovery_error(&error.to_string()))?;
 
-        if current_project == self.last_saved_project {
+        if holds_same_content(&current_project, &self.last_saved_project) {
             if let (Some(autosaved), RecoveryInspection::Candidate(candidate)) =
                 (&self.last_autosaved_project, &inspection)
                 && candidate.recovery_project() == autosaved
@@ -238,11 +266,32 @@ impl ProjectFileSession {
         &mut self,
         path: impl AsRef<Path>,
     ) -> Result<(MediaItem, CommandResult), ProjectFileMediaImportError> {
+        self.import_media_recording(path, None)
+    }
+
+    /// Imports one file, recording the catalogue asset its bytes are.
+    ///
+    /// The asset id is not decoration: it is what lets `or assets credits` answer
+    /// from the project instead of from a command line, and what lets a licence
+    /// corrected in a later build reach a project that already used the asset.
+    /// An id this build does not ship is refused before the command runs, so a
+    /// project cannot record a credit nobody can look up.
+    pub fn import_media_recording(
+        &mut self,
+        path: impl AsRef<Path>,
+        asset_id: Option<&str>,
+    ) -> Result<(MediaItem, CommandResult), ProjectFileMediaImportError> {
         let project_id = self.session.project_id();
         let project_instance_id = self.session.project_instance_id();
         let expected_revision = self.session.project_revision();
-        let item = prepare_media_import(path.as_ref())
+        let prepared = prepare_media_import(path.as_ref())
             .map_err(ProjectFileMediaImportError::Preparation)?;
+        let item = match asset_id {
+            Some(asset_id) => prepared.with_asset_id(asset_id).map_err(|error| {
+                ProjectFileMediaImportError::Preparation(MediaImportError::UnusableAsset(error))
+            })?,
+            None => prepared,
+        };
         let command = CommandEnvelope::add_media(
             project_id,
             project_instance_id,
@@ -256,10 +305,25 @@ impl ProjectFileSession {
         Ok((item, result))
     }
 
+    /// Points an existing media item at a different file.
+    ///
+    /// `asset_id` restates which catalogue entry the new bytes are. Absent means the
+    /// caller says nothing, and the command keeps the credit the project already
+    /// recorded — a move is not a claim that the file stopped being the same asset.
     pub fn relink_media(
         &mut self,
         media_id: MediaId,
         path: impl AsRef<Path>,
+    ) -> Result<(MediaItem, CommandResult), ProjectFileMediaRelinkError> {
+        self.relink_media_recording(media_id, path, None)
+    }
+
+    /// The same, stating the catalogue asset the new file is.
+    pub fn relink_media_recording(
+        &mut self,
+        media_id: MediaId,
+        path: impl AsRef<Path>,
+        asset_id: Option<&str>,
     ) -> Result<(MediaItem, CommandResult), ProjectFileMediaRelinkError> {
         if !self
             .session
@@ -287,6 +351,12 @@ impl ProjectFileSession {
                 OperationErrorCode::InvalidArguments,
             ))
         })?;
+        let item = match asset_id {
+            Some(asset_id) => item.with_asset_id(asset_id).map_err(|error| {
+                ProjectFileMediaRelinkError::Preparation(MediaImportError::UnusableAsset(error))
+            })?,
+            None => item,
+        };
         let result = self
             .session
             .execute_command(CommandEnvelope::relink_media(
@@ -324,11 +394,92 @@ impl ProjectFileSession {
                 ));
             }
         }
-        save_project_file_atomic(&self.project_path, current_project).map_err(storage_error)?;
+        self.write_canonical(current_project)?;
         self.last_saved_project = current_project.clone();
-        self.last_autosaved_project = None;
+        if let Some(autosaved) = self.last_autosaved_project.take() {
+            self.discard_superseded_checkpoint(&autosaved);
+        }
         Ok(())
     }
+
+    /// Writes the canonical file, outlasting a destination another program holds.
+    ///
+    /// The file layer already retries a sharing violation, but its window (267 ms,
+    /// see `REPLACE_ATTEMPTS`) is sized for a contended **destination**: a
+    /// scanner's pass over one file. Measured 2026-11-26, a project file on a
+    /// loaded Windows host stayed un-replaceable for **3.688 s** — a contended
+    /// **machine**, where many processes write at once, and thirteen times the
+    /// window that was there to cover it. A save is a user-initiated action whose
+    /// whole cost is the wait, and losing it costs the edit, so the honest budget
+    /// is the longer one.
+    ///
+    /// The retry lives here rather than in the file layer because a 4 s stall
+    /// inside `MoveFileExW`'s loop would block every caller including the
+    /// autosave, while this budget is spent only on a save the person asked for.
+    /// The saved base is re-read between attempts: a destination that stayed busy
+    /// for seconds may have been written by someone else in the meantime, and
+    /// overwriting that would defeat the base check above.
+    fn write_canonical(&self, project: &ProjectDocument) -> Result<(), ProjectFileSessionError> {
+        outlast_busy_destination(
+            || save_project_file_atomic(&self.project_path, project),
+            || {
+                let current_disk = load_project_file(&self.project_path).map_err(storage_error)?;
+                if current_disk == self.last_saved_project {
+                    Ok(())
+                } else {
+                    Err(ProjectFileSessionError {
+                        code: ProjectFileSessionErrorCode::ProjectFileChanged,
+                        detail: "the project file no longer matches this session's saved base"
+                            .to_owned(),
+                    })
+                }
+            },
+            DESTINATION_OUTLAST,
+            DESTINATION_OUTLAST_BACKOFF,
+        )
+    }
+
+    /// Removes the checkpoint this save made redundant.
+    ///
+    /// The saved file now holds everything the snapshot held, so keeping the
+    /// snapshot only lets a later open report a stale recovery copy for a
+    /// project that was saved cleanly — the app's own litter read back as news.
+    /// Only this session's own snapshot is removed, identified by its project
+    /// and recovery revision after the save: a checkpoint another session wrote,
+    /// or one for another lineage, is not this save's to delete. A failed
+    /// cleanup leaves the save successful and the checkpoint in place, where the
+    /// next open reports it as stale and the person can discard it deliberately.
+    fn discard_superseded_checkpoint(&self, autosaved: &ProjectDocument) {
+        let is_this_session = match inspect_project_recovery(&self.project_path) {
+            // After the save the canonical file is at or past the snapshot, so
+            // this session's own checkpoint reads back as stale.
+            Ok(RecoveryInspection::Stale(metadata)) => {
+                metadata.project_id == autosaved.id()
+                    && metadata.recovery_revision == autosaved.revision()
+            }
+            Ok(RecoveryInspection::Candidate(candidate)) => {
+                candidate.recovery_project() == autosaved
+            }
+            Ok(RecoveryInspection::None | RecoveryInspection::Conflict { .. }) | Err(_) => false,
+        };
+        if !is_this_session {
+            return;
+        }
+        let _ = discard_project_recovery(&self.project_path);
+    }
+}
+
+/// Whether two documents describe the same project, ignoring the revision.
+///
+/// Revision is a counter, not content: it records how many commands a document
+/// has seen, and two documents at different revisions can be byte-identical on
+/// disk apart from that counter. Every question about the person's work — is this
+/// saved, may this close, is there anything to autosave — is about the content.
+fn holds_same_content(left: &ProjectDocument, right: &ProjectDocument) -> bool {
+    left.id() == right.id()
+        && left.name() == right.name()
+        && left.media_items() == right.media_items()
+        && left.timeline() == right.timeline()
 }
 
 fn check_recovery(path: &Path) -> Result<(), ProjectFileSessionError> {
@@ -341,9 +492,43 @@ fn check_recovery(path: &Path) -> Result<(), ProjectFileSessionError> {
     }
 }
 
+/// Runs `attempt` until it succeeds, the budget expires, or the base moves.
+///
+/// Split out from [`ProjectFileSession::save`] so a lane can prove all three
+/// endings without a real second program holding a real file: the whole point of
+/// the budget is what happens at its edges, and an edge is exactly what an
+/// ordinary save cannot reach on demand.
+fn outlast_busy_destination(
+    mut attempt: impl FnMut() -> Result<(), ProjectStorageError>,
+    mut base_still_ours: impl FnMut() -> Result<(), ProjectFileSessionError>,
+    budget: Duration,
+    backoff: Duration,
+) -> Result<(), ProjectFileSessionError> {
+    let started = Instant::now();
+    loop {
+        match attempt() {
+            Ok(()) => return Ok(()),
+            Err(ProjectStorageError::DestinationBusy(error)) => {
+                if started.elapsed() >= budget {
+                    return Err(storage_error(ProjectStorageError::DestinationBusy(error)));
+                }
+                // A destination that stayed busy for seconds may have been
+                // written by someone else while we waited. The base check ran
+                // before this call, but it is that much staler now, and
+                // overwriting a newer file is the one outcome a save must never
+                // produce.
+                base_still_ours()?;
+                std::thread::sleep(backoff);
+            }
+            Err(other) => return Err(storage_error(other)),
+        }
+    }
+}
+
 fn storage_error(error: ProjectStorageError) -> ProjectFileSessionError {
     let code = match &error {
         ProjectStorageError::DestinationExists => ProjectFileSessionErrorCode::DestinationExists,
+        ProjectStorageError::DestinationBusy(_) => ProjectFileSessionErrorCode::DestinationBusy,
         _ => ProjectFileSessionErrorCode::StorageFailure,
     };
     ProjectFileSessionError {
@@ -368,7 +553,7 @@ mod tests {
         write_recovery_checkpoint,
     };
     use serde_json::json;
-    use std::{fs, str::FromStr};
+    use std::{fs, io, str::FromStr};
     use uuid::Uuid;
 
     const PROJECT_ID: &str = "01234567-89ab-4def-8123-456789abcdef";
@@ -492,7 +677,10 @@ mod tests {
         session.save().unwrap();
         let saved = std::fs::read_to_string(&path).unwrap();
         let encoded: serde_json::Value = serde_json::from_str(&saved).unwrap();
-        assert_eq!(encoded["schema_version"], 11);
+        assert_eq!(
+            encoded["schema_version"],
+            crate::CURRENT_PROJECT_SCHEMA_VERSION
+        );
         assert_eq!(
             encoded["project"]["timeline"]["sequence_frame_rate"],
             serde_json::Value::Null
@@ -538,7 +726,10 @@ mod tests {
 
         let saved = fs::read_to_string(&path).unwrap();
         let encoded: serde_json::Value = serde_json::from_str(&saved).unwrap();
-        assert_eq!(encoded["schema_version"], 11);
+        assert_eq!(
+            encoded["schema_version"],
+            crate::CURRENT_PROJECT_SCHEMA_VERSION
+        );
         assert_eq!(encoded["project"]["revision"], 11);
         assert!(!session.is_dirty());
     }
@@ -575,7 +766,10 @@ mod tests {
 
         let saved = fs::read_to_string(&path).unwrap();
         let encoded: serde_json::Value = serde_json::from_str(&saved).unwrap();
-        assert_eq!(encoded["schema_version"], 11);
+        assert_eq!(
+            encoded["schema_version"],
+            crate::CURRENT_PROJECT_SCHEMA_VERSION
+        );
         assert_eq!(encoded["project"]["revision"], 17);
         assert!(!session.is_dirty());
     }
@@ -612,13 +806,96 @@ mod tests {
 
         session.save().unwrap();
         let encoded: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        assert_eq!(encoded["schema_version"], 11);
+        assert_eq!(
+            encoded["schema_version"],
+            crate::CURRENT_PROJECT_SCHEMA_VERSION
+        );
         assert_eq!(encoded["project"]["revision"], 23);
         assert_eq!(
             encoded["project"]["timeline"]["sequence_frame_rate"],
             serde_json::Value::Null
         );
         assert!(!session.is_dirty());
+    }
+
+    #[test]
+    fn a_salvage_keeps_edits_the_file_no_longer_allows_saving() {
+        let directory = TestDirectory::new();
+        let path = directory.project_path();
+        let original = document("A", 4);
+        save_project_file_atomic(&path, &original).unwrap();
+        let mut session = ProjectFileSession::open(&path).unwrap();
+        session.handle_application_request(rename(session.session(), "MINE"));
+
+        // Somebody else replaces the file, which is what makes `save` refuse.
+        let external = document("THEIRS", 4);
+        save_project_file_atomic(&path, &external).unwrap();
+        let external_bytes = fs::read(&path).unwrap();
+        assert_eq!(
+            session.save().unwrap_err().code(),
+            ProjectFileSessionErrorCode::ProjectFileChanged
+        );
+
+        let kept = directory.0.join("kept.orproj");
+        session.salvage_to(&kept).unwrap();
+
+        // The work survives at a path the caller named...
+        let recovered = load_project_file(&kept).unwrap();
+        assert_eq!(recovered.name(), "MINE");
+        // ...and the other person's file is untouched, byte for byte.
+        assert_eq!(fs::read(&path).unwrap(), external_bytes);
+        assert_eq!(load_project_file(&path).unwrap(), external);
+        assert!(session.is_dirty(), "a salvage is not a save");
+    }
+
+    // POSIX ONLY, and the reason is the mechanism: on Windows the read-only attribute on a
+    // DIRECTORY does not prevent creating files inside it (it is a property Windows itself
+    // does not enforce for directories), so the fixture cannot make the folder refuse a
+    // write the way `chmod 0o500` does. The Windows answer would need an ACL, which is a
+    // different test of a different thing. Measured: this lane passed 835 of 836 on the
+    // Windows host and failed on exactly the assertion that depends on that mechanism.
+    #[cfg(unix)]
+    #[test]
+    fn a_salvage_into_a_read_only_folder_fails_without_touching_anything() {
+        let directory = TestDirectory::new();
+        let path = directory.project_path();
+        save_project_file_atomic(&path, &document("A", 4)).unwrap();
+        let mut session = ProjectFileSession::open(&path).unwrap();
+        session.handle_application_request(rename(session.session(), "B"));
+
+        let locked = directory.0.join("locked");
+        fs::create_dir(&locked).unwrap();
+        let mut permissions = fs::metadata(&locked).unwrap().permissions();
+        // Only the non-unix restore needs the original bit, and the unix arm below sets a mode.
+        #[cfg(not(unix))]
+        let readonly = permissions.readonly();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            permissions.set_mode(0o500);
+        }
+        #[cfg(not(unix))]
+        permissions.set_readonly(true);
+        fs::set_permissions(&locked, permissions).unwrap();
+
+        let destination = locked.join("kept.orproj");
+        let outcome = session.salvage_to(&destination);
+
+        // Restore before asserting so a failure cannot leave an unremovable folder behind.
+        let mut restore = fs::metadata(&locked).unwrap().permissions();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            restore.set_mode(0o700);
+        }
+        #[cfg(not(unix))]
+        restore.set_readonly(readonly);
+        fs::set_permissions(&locked, restore).unwrap();
+
+        assert!(outcome.is_err(), "a read-only folder cannot take a salvage");
+        assert!(!destination.exists());
+        assert_eq!(load_project_file(&path).unwrap().name(), "A");
+        assert!(session.is_dirty());
     }
 
     #[test]
@@ -686,6 +963,30 @@ mod tests {
     }
 
     #[test]
+    fn a_save_removes_the_snapshot_it_supersedes() {
+        let directory = TestDirectory::new();
+        let path = directory.project_path();
+        let base = document("A", 4);
+        save_project_file_atomic(&path, &base).unwrap();
+        let mut session = ProjectFileSession::open(&path).unwrap();
+        session.handle_application_request(rename(session.session(), "B"));
+        assert!(session.autosave_checkpoint().unwrap());
+        let checkpoint = directory.0.join(".sample.orproj.or-recovery");
+        assert!(checkpoint.is_file());
+
+        session.save().unwrap();
+
+        // The save now holds everything the checkpoint held, so the checkpoint
+        // is the app's own litter: a later open must not be told a stale
+        // recovery copy exists for a project that was saved cleanly.
+        assert!(!checkpoint.exists(), "the superseded checkpoint was kept");
+        assert!(matches!(
+            inspect_project_recovery(&path).unwrap(),
+            RecoveryInspection::None
+        ));
+    }
+
+    #[test]
     fn explicit_discard_removes_only_this_sessions_autosaved_checkpoint() {
         let directory = TestDirectory::new();
         let path = directory.project_path();
@@ -749,7 +1050,7 @@ mod tests {
         );
         assert!(matches!(
             inspect_project_recovery(&path).unwrap(),
-            RecoveryInspection::Stale(_)
+            RecoveryInspection::None
         ));
     }
 
@@ -779,7 +1080,7 @@ mod tests {
         );
         assert!(matches!(
             inspect_project_recovery(&path).unwrap(),
-            RecoveryInspection::Stale(_)
+            RecoveryInspection::None
         ));
     }
 
@@ -922,6 +1223,62 @@ mod tests {
     }
 
     #[test]
+    fn a_save_leaves_a_checkpoint_it_never_wrote_alone() {
+        let directory = TestDirectory::new();
+        let path = directory.project_path();
+        let base = document("A", 4);
+        let recovery = document("B", 5);
+        save_project_file_atomic(&path, &base).unwrap();
+        let mut session = ProjectFileSession::open(&path).unwrap();
+        // Another session's snapshot, not this session's: saving must not eat it.
+        write_recovery_checkpoint(&path, &base, &recovery).unwrap();
+        session.handle_application_request(rename(session.session(), "Local edit"));
+
+        assert_eq!(
+            session.save().unwrap_err().code(),
+            ProjectFileSessionErrorCode::RecoveryRequired
+        );
+        assert!(matches!(
+            inspect_project_recovery(&path).unwrap(),
+            RecoveryInspection::Candidate(_)
+        ));
+    }
+
+    /// Reversing the only edit leaves the document holding what the file holds.
+    ///
+    /// The revision still moved, because undo is a command like any other. That
+    /// counter must not be what the person is asked about: after one edit and one
+    /// undo there is nothing unsaved, nothing to discard and nothing to warn
+    /// about on close.
+    #[test]
+    fn undoing_back_to_the_saved_content_is_not_unsaved_work() {
+        let directory = TestDirectory::new();
+        let path = directory.project_path();
+        let original = document("A", 8);
+        save_project_file_atomic(&path, &original).unwrap();
+        let mut session = ProjectFileSession::open(&path).unwrap();
+
+        session.handle_application_request(rename(session.session(), "B"));
+        assert!(session.is_dirty(), "the rename is unsaved work");
+
+        let undone = ApplicationRequest::Command(CommandEnvelope::undo(
+            session.session().project_id(),
+            session.session().project_instance_id(),
+            session.session().project_revision(),
+        ));
+        assert!(matches!(
+            session.handle_application_request(undone),
+            ApplicationResponse::Command(_)
+        ));
+        assert_eq!(load_project_file(&path).unwrap(), original);
+        assert!(!session.is_dirty(), "the file already holds this state");
+        assert!(
+            !session.autosave_checkpoint().unwrap(),
+            "there is nothing to snapshot"
+        );
+    }
+
+    #[test]
     fn stale_recovery_allows_open_and_save_without_sidecar_cleanup() {
         let directory = TestDirectory::new();
         let path = directory.project_path();
@@ -945,5 +1302,106 @@ mod tests {
 
     fn discard_checkpoint_for_test(path: &Path) {
         crate::discard_project_recovery(path).unwrap();
+    }
+
+    fn busy() -> Result<(), ProjectStorageError> {
+        Err(ProjectStorageError::DestinationBusy(
+            io::Error::from_raw_os_error(5),
+        ))
+    }
+
+    #[test]
+    fn a_save_outlasts_a_destination_that_stayed_busy_for_seconds() {
+        // The measured case: on a loaded Windows host a project file stayed
+        // un-replaceable for 3.688 s, thirteen times the file layer's window. A
+        // budget sized to that measurement is what makes the save land, so the
+        // budget is asserted against the measurement rather than against itself.
+        assert!(
+            DESTINATION_OUTLAST >= Duration::from_millis(3_688) * 2,
+            "the outlast budget must beat the measured 3.688 s stall with margin"
+        );
+        let mut attempts = 0;
+        let outcome = outlast_busy_destination(
+            || {
+                attempts += 1;
+                if attempts < 3 { busy() } else { Ok(()) }
+            },
+            || Ok(()),
+            DESTINATION_OUTLAST,
+            Duration::from_millis(1),
+        );
+        assert!(
+            outcome.is_ok(),
+            "a destination that let go must not fail the save"
+        );
+        assert_eq!(attempts, 3);
+    }
+
+    #[test]
+    fn a_destination_that_never_lets_go_is_reported_as_busy() {
+        let mut attempts = 0;
+        let outcome = outlast_busy_destination(
+            || {
+                attempts += 1;
+                busy()
+            },
+            || Ok(()),
+            Duration::from_millis(30),
+            Duration::from_millis(5),
+        );
+        let error = outcome.expect_err("a file held for the whole budget must report");
+        assert_eq!(error.code(), ProjectFileSessionErrorCode::DestinationBusy);
+        assert!(
+            attempts > 1,
+            "the budget must be spent trying, not declared up front"
+        );
+    }
+
+    #[test]
+    fn a_busy_wait_that_uncovers_a_newer_file_refuses_instead_of_overwriting() {
+        // The reason the base check is repeated inside the loop: a destination
+        // that was busy for seconds is exactly where another process may have
+        // written, and a save that outlasted it must not then clobber it.
+        let mut attempts = 0;
+        let outcome = outlast_busy_destination(
+            || {
+                attempts += 1;
+                busy()
+            },
+            || {
+                Err(ProjectFileSessionError {
+                    code: ProjectFileSessionErrorCode::ProjectFileChanged,
+                    detail: "the project file no longer matches this session's saved base"
+                        .to_owned(),
+                })
+            },
+            DESTINATION_OUTLAST,
+            Duration::from_millis(1),
+        );
+        let error = outcome.expect_err("a newer file must stop the save");
+        assert_eq!(
+            error.code(),
+            ProjectFileSessionErrorCode::ProjectFileChanged
+        );
+        assert_eq!(
+            attempts, 1,
+            "the base check must run before another attempt"
+        );
+    }
+
+    #[test]
+    fn a_permanent_failure_is_not_retried_by_the_outlast() {
+        let mut attempts = 0;
+        let outcome = outlast_busy_destination(
+            || {
+                attempts += 1;
+                Err(ProjectStorageError::DestinationExists)
+            },
+            || Ok(()),
+            DESTINATION_OUTLAST,
+            Duration::from_millis(1),
+        );
+        assert!(outcome.is_err());
+        assert_eq!(attempts, 1, "only a busy destination is worth waiting for");
     }
 }

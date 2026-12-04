@@ -28,6 +28,26 @@ ProjectExportJob _job(String state, {String? detail}) => ProjectExportJob(
 );
 
 class _FakeGateway implements ProjectGateway {
+  @override
+  Future<ProjectActionResult> insertTimelineCompoundClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String sequenceId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime timelineDuration,
+  }) async => const ProjectActionResult(succeeded: true);
+
+  @override
+  Future<ProjectSequenceList> listProjectSequences(
+    ProjectSessionHandle session,
+  ) async => ProjectSequenceList(
+    projectId: 'project',
+    projectInstanceId: 'instance',
+    projectRevision: 0,
+    items: const [],
+  );
+
   int summaryCalls = 0;
   int startCalls = 0;
   int statusCalls = 0;
@@ -36,7 +56,11 @@ class _FakeGateway implements ProjectGateway {
   int? lastShortSide;
   String? lastPerformanceProfile;
   String? lastPreferredH264Encoder;
+  String? lastProfile;
+  String? lastReuseFrom;
+  bool? lastTransparentBackground;
   ProjectExportJob status = _job('succeeded');
+  ProjectExportJob? startResult;
   int statusFailuresRemaining = 0;
   ProjectRationalRate? sequenceFrameRate = const ProjectRationalRate(30, 1);
   int frameRateSetCalls = 0;
@@ -57,14 +81,21 @@ class _FakeGateway implements ProjectGateway {
     int? shortSide,
     String? performanceProfile,
     String? preferredH264Encoder,
+    String? profile,
+    bool? transparentBackground,
+    String? reuseFrom,
   }) async {
     startCalls += 1;
+    lastTransparentBackground = transparentBackground;
     this.destination = destination;
     this.quality = quality;
     lastShortSide = shortSide;
     lastPerformanceProfile = performanceProfile;
     lastPreferredH264Encoder = preferredH264Encoder;
-    return _job('running');
+    lastProfile = profile;
+    lastReuseFrom = reuseFrom;
+
+    return startResult ?? _job('running');
   }
 
   @override
@@ -124,6 +155,13 @@ class _FakeGateway implements ProjectGateway {
   ) async => ProjectActionResult(succeeded: true, view: current);
 
   @override
+  Future<ProjectActionResult> setTimelineSequenceShutter(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    int fractionBasisPoints,
+  ) async => ProjectActionResult(succeeded: true, view: current);
+
+  @override
   Future<ProjectPreviewState> previewSetSpeed(
     ProjectSessionHandle session,
     double speed,
@@ -159,7 +197,10 @@ class _FakePicker implements ProjectFilePicker {
     required ExportProfile profile,
   }) async {
     saveCalls += 1;
-    return '/tmp/export.mp4';
+    // A sequence's destination is a folder, which is what the real picker
+    // produces; returning a file path here would let a flow that never asked
+    // for a folder look correct.
+    return profile.writesDirectory ? '/tmp/export-frames' : '/tmp/export.mp4';
   }
 
   @override
@@ -190,7 +231,7 @@ ExportFlow _flow({
   ExportOptions? choice,
   Future<ProjectRationalRate?> Function()? chooseFrameRate,
   void Function(ProjectReadModel)? onProjectSummary,
-  void Function(String, String?)? onExported,
+  void Function(String, String?, ExportProfile)? onExported,
 }) => ExportFlow(
   gateway: gateway,
   picker: picker,
@@ -202,11 +243,13 @@ ExportFlow _flow({
         shortSide: null,
         performanceProfile: null,
         preferredH264Encoder: null,
+        reuseFrom: null,
+        transparentBackground: null,
       ),
   chooseFrameRate:
       chooseFrameRate ?? () async => const ProjectRationalRate(30, 1),
   onProjectSummary: onProjectSummary ?? (_) {},
-  onExported: onExported ?? (_, _) {},
+  onExported: onExported ?? (_, _, _) {},
 );
 
 void main() {
@@ -219,7 +262,7 @@ void main() {
       final flow = _flow(
         gateway: gateway,
         picker: picker,
-        onExported: (path, _) => exported.add(path),
+        onExported: (path, _, _) => exported.add(path),
       );
 
       final session = _Session();
@@ -240,6 +283,150 @@ void main() {
     },
   );
 
+  test('a queued export says it is waiting for the machine', () async {
+    final gateway = _FakeGateway();
+    final picker = _FakePicker();
+    final flow = _flow(gateway: gateway, picker: picker);
+    // The host accepts the request and the JOB waits for a slot. Saying "queued"
+    // is the whole point of the queue: a person sees work that will happen and
+    // can cancel it, where a refusal asked them to come back later and hope.
+    gateway.startResult = _job('queued');
+    await flow.start(_Session());
+    expect(flow.failed, isFalse);
+    expect(
+      flow.isActive,
+      isTrue,
+      reason:
+          'a queued export is running work, and cancelling it must be offered',
+    );
+    expect(flow.status, 'Waiting for the machine to finish another export');
+    flow.dispose();
+  });
+
+  // The export flow mapped exactly one refusal code (`EXPORT_GATE_BUSY`) and
+  // passed every other one through as the engine's own sentence. Those sentences
+  // are written for a log: `add timed timeline content before exporting` and
+  // `set the sequence frame rate before exporting` are instructions to whoever
+  // composed the programme, addressed to nobody, in the engine's voice. The same
+  // rule the project lifecycle states (a refusal a person can act on reads as a
+  // sentence on every surface) applies to the seventeen codes the export bridge
+  // can return, not to the one that happened to be noticed.
+  test('every refusal code the bridge returns reads as a sentence', () async {
+    const codes = <String, String>{
+      'EXPORT_EMPTY_TIMELINE':
+          'There is nothing to export yet — add a clip to the timeline first.',
+      'SEQUENCE_FRAME_RATE_REQUIRED':
+          'Choose a frame rate for this sequence before exporting.',
+      'EXPORT_DURATION_INVALID':
+          'This sequence’s length cannot be turned into whole frames. Check the '
+          'frame rate and the clip lengths.',
+      'EXPORT_UNAVAILABLE':
+          'This build can only export on a desktop app, not here.',
+      'EXPORT_DESTINATION_NOT_WRITABLE':
+          'That folder cannot be written to. Choose one inside your home folder, '
+          'such as Videos.',
+      'FFMPEG_UNAVAILABLE':
+          'The bundled encoder is missing, so nothing can be exported. Reinstall '
+          'the app to restore it.',
+      'INVALID_EXPORT_PROFILE':
+          'That export format is not one this build recognises. Pick MP4, WebM, '
+          'FFV1, WAV or an image sequence.',
+      'INVALID_EXPORT_PERFORMANCE':
+          'That performance setting is not one this build recognises.',
+      'INVALID_EXPORT_DESTINATION': 'That destination cannot be exported to. Choose a file name or a folder.',
+      'REVISION_CONFLICT':
+          'The project changed while the export was starting, so it was stopped '
+          'rather than exporting a mix of two versions. Start it again.',
+      'EXPORT_HOST_UNAVAILABLE': 'The export engine is not running, so nothing can be exported right now.',
+      'EXPORT_JOB_NOT_FOUND':
+          'That export is no longer listed — it may have finished, or the app was '
+          'restarted.',
+      'EXPORT_JOB_UNAVAILABLE':
+          'That export could not be inspected. Start it again.',
+      'EXPORT_QUEUE_FULL':
+          'Another export is already queued or running on this machine. Wait for it '
+          'to finish, then export again.',
+      'EXPORT_JOB_CAPACITY':
+          'This window has run as many exports as it remembers. Wait for the active '
+          'ones to finish, then export again.',
+      'EXPORT_RUNTIME_UNAVAILABLE':
+          'The export engine is shutting down as the window closes. Reopen the '
+          'project and export again.',
+      'EXPORT_CANCELLED': 'That export was cancelled before it finished, so nothing new was written.',
+      'EXPORT_REQUEST_FAILED': 'The export could not be started. Try again.',
+      'PROJECT_INSTANCE_MISMATCH':
+          'This export belongs to a different project window, so it was not '
+          'touched.',
+      'INVALID_EXPORT_JOB_ID': 'That export is not one this window started.',
+      // The codes a FAILED JOB carries now that the record keeps the one its body
+      // chose, instead of every failure arriving as an empty code plus the
+      // encoder's text.
+      'EXPORT_MEDIA_DECODE_FAILED':
+          'A clip could not be decoded, so the export stopped. Relink or replace '
+          'that clip, then export again.',
+      'EXPORT_ENCODE_FAILED':
+          'The encoder stopped while writing this delivery. Try a different '
+          'profile, or export again.',
+      'EXPORT_PUBLISH_FAILED':
+          'The file was written but could not be moved into place. Choose another '
+          'destination folder and export again.',
+      'EXPORT_AUDIO_BUDGET_EXCEEDED':
+          'This export needs more audio memory than the machine allows at once. '
+          'Export a shorter range, or save the audio separately.',
+    };
+    for (final entry in codes.entries) {
+      final job = ProjectExportJob(
+        succeeded: false,
+        errorCode: entry.key,
+        message: 'the engine sentence this code used to show',
+        jobId: '',
+        state: 'idle',
+      );
+      final label = exportJobLabel(job);
+      expect(
+        label,
+        entry.value,
+        reason: '${entry.key} must read as a sentence a person can act on',
+      );
+      expect(
+        label.startsWith('the engine sentence'),
+        isFalse,
+        reason: '${entry.key} must not fall through to the engine text',
+      );
+    }
+  });
+
+  test('a busy machine says so, and the next attempt is not blocked', () async {
+    final gateway = _FakeGateway();
+    final picker = _FakePicker();
+    final flow = _flow(gateway: gateway, picker: picker);
+    // The host refuses because this machine is already encoding another project's
+    // export. That is a machine-wide limit, not a broken request, so the flow must
+    // report a reason the person can act on and leave the button usable.
+    gateway.startResult = const ProjectExportJob(
+      succeeded: false,
+      errorCode: 'EXPORT_GATE_BUSY',
+      message: 'this machine is already encoding',
+      jobId: '',
+      state: 'idle',
+    );
+    await flow.start(_Session());
+    expect(flow.failed, isTrue);
+    expect(flow.isActive, isFalse, reason: 'a refusal holds no slot');
+    expect(
+      flow.status,
+      'Another export is using the machine — try again when it finishes',
+    );
+    // Retrying after the machine frees up must actually reach the gateway again:
+    // a flow that latched the refusal would tell the person to retry forever.
+    gateway.startResult = _job('running');
+    final callsBefore = gateway.startCalls;
+    await flow.start(_Session());
+    expect(gateway.startCalls, callsBefore + 1);
+    expect(flow.isActive, isTrue);
+    flow.dispose();
+  });
+
   test('starting publishes the finished file and reports it once', () async {
     final gateway = _FakeGateway();
     final picker = _FakePicker();
@@ -249,7 +436,7 @@ void main() {
       gateway: gateway,
       picker: picker,
       onProjectSummary: summaries.add,
-      onExported: (path, _) => exported.add(path),
+      onExported: (path, _, _) => exported.add(path),
     );
 
     await flow.start(_Session());
@@ -267,6 +454,50 @@ void main() {
     expect(flow.status, 'Export complete');
     expect(flow.isActive, isFalse);
     expect(flow.publishing, isFalse);
+    flow.dispose();
+  });
+
+  test('a sequence names its profile and its folder to the host', () async {
+    // A sequence writes a FOLDER, so the extension the engine used to derive a
+    // profile from is not there to read. The flow must therefore name the
+    // profile, and it must name the one the person chose rather than the
+    // platform default.
+    final gateway = _FakeGateway();
+    final picker = _FakePicker();
+    final flow = _flow(
+      gateway: gateway,
+      picker: picker,
+      choice: (
+        profile: ExportProfile.pngSequence,
+        quality: ExportQuality.defaultChoice,
+        shortSide: null,
+        performanceProfile: null,
+        preferredH264Encoder: null,
+        reuseFrom: null,
+        transparentBackground: null,
+      ),
+    );
+
+    await flow.start(_Session());
+    expect(gateway.startCalls, 1);
+    expect(
+      gateway.lastProfile,
+      'png_sequence',
+      reason: 'the host reads the profile by name; a folder has no extension',
+    );
+    expect(
+      gateway.lastTransparentBackground,
+      isNull,
+      reason:
+          'the dialog decides the background; a choice that says nothing '
+          'must leave it to the profile rather than claim one',
+    );
+    expect(gateway.destination, '/tmp/export-frames');
+    expect(
+      gateway.destination!.endsWith('.png'),
+      isFalse,
+      reason: 'a folder called .png reads like a file to everyone who sees it',
+    );
     flow.dispose();
   });
 
@@ -293,7 +524,7 @@ void main() {
     final flow = _flow(
       gateway: gateway,
       picker: picker,
-      onExported: (path, _) => exported.add(path),
+      onExported: (path, _, _) => exported.add(path),
     );
 
     await flow.start(_Session());
@@ -349,7 +580,7 @@ void main() {
     final flow = _flow(
       gateway: gateway,
       picker: picker,
-      onExported: (_, detail) => details.add(detail),
+      onExported: (_, detail, _) => details.add(detail),
     );
 
     await flow.start(_Session());
@@ -403,4 +634,65 @@ void main() {
     expect(flow.failed, isFalse);
     flow.dispose();
   });
+
+  /// The choice a dialog hands back is passed to the host unchanged, and a
+  /// transparent request reaches a profile that can keep it.
+  ///
+  /// Named rather than inferred: the host refuses a transparent background for a
+  /// profile whose encoder has no alpha plane, so a dialog that promised one and
+  /// sent nothing would produce a black delivery after asking the question.
+  /// A sequence can copy the frames a project has not changed, so the folder it
+  /// may copy from has to reach the host rather than be dropped on the way.
+  test('a sequence names the delivery it may copy frames from', () async {
+    final gateway = _FakeGateway();
+    final picker = _FakePicker();
+    final flow = _flow(
+      gateway: gateway,
+      picker: picker,
+      choice: (
+        profile: ExportProfile.pngSequence,
+        quality: ExportQuality.defaultChoice,
+        shortSide: null,
+        performanceProfile: null,
+        preferredH264Encoder: null,
+        reuseFrom: '/tmp/earlier-frames',
+        transparentBackground: true,
+      ),
+    );
+
+    await flow.start(_Session());
+    expect(
+      gateway.lastReuseFrom,
+      '/tmp/earlier-frames',
+      reason:
+          'the host decides whether a folder is usable; the flow must not '
+          'decide for it by dropping the answer',
+    );
+  });
+
+  test(
+    'a transparent background reaches the host for a profile that keeps alpha',
+    () async {
+      final gateway = _FakeGateway();
+      final picker = _FakePicker();
+      final flow = _flow(
+        gateway: gateway,
+        picker: picker,
+        choice: (
+          profile: ExportProfile.matroskaFfv1PcmS16le,
+          quality: ExportQuality.defaultChoice,
+          shortSide: null,
+          performanceProfile: null,
+          preferredH264Encoder: null,
+          reuseFrom: null,
+          transparentBackground: true,
+        ),
+      );
+
+      await flow.start(_Session());
+      expect(gateway.startCalls, 1);
+      expect(gateway.lastTransparentBackground, isTrue);
+      expect(gateway.lastProfile, ExportProfile.matroskaFfv1PcmS16le.wireName);
+    },
+  );
 }

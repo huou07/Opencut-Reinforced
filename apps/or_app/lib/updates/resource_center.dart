@@ -325,18 +325,40 @@ class ResourceCenterService {
     await for (final entry in source.list(followLinks: false)) {
       final name = entry.uri.pathSegments.where((part) => part.isNotEmpty).last;
       final path = '${target.path}${Platform.pathSeparator}$name';
+      final relative = path
+          .substring(target.path.length)
+          .replaceFirst(RegExp(r'^[/\\]'), '');
       if (entry is File) {
         await entry.copy(path);
-        installed?.add(
-          path
-              .substring(target.path.length)
-              .replaceFirst(RegExp(r'^[/\\]'), ''),
-        );
+        installed?.add(relative);
+      } else if (entry is Link) {
+        // The engine names its library `libwhisper.so.1`; the archive carries
+        // that name as a link to `libwhisper.so.1.9.5`. A copy that skipped
+        // links left the loader without the name it asks for, and every caption
+        // attempt failed with "the media contains no speech" while the real
+        // cause was one missing linker name.
+        try {
+          await Link(path).create(await entry.target());
+        } on FileSystemException {
+          // Windows without the privilege to create links: a second copy under
+          // the link's name satisfies the loader for the price of disk.
+          final resolved = await entry.resolveSymbolicLinks();
+          await File(resolved).copy(path);
+        }
+        installed?.add(relative);
       } else if (entry is Directory) {
         await _copyDirectory(entry, Directory(path), installed: installed);
       }
     }
   }
+
+  /// Copies an extracted engine folder into a runtime folder.
+  ///
+  /// Shared with the tests: links are part of an engine payload, not an
+  /// accident of the archive, and a copy that drops them produces a runtime that
+  /// looks installed and cannot start.
+  Future<void> addRuntimeTree(Directory source, Directory target) =>
+      _copyDirectory(source, target);
 
   /// The file an install wrote, so a removal deletes only what it added.
   File _installManifest(Directory runtime) =>
@@ -452,9 +474,11 @@ class ResourceCenterService {
 
   /// Persists a chosen harness path, keeping every other assistant preference.
   Future<void> saveHarnessPath(String path) async {
-    final store = AssistantSettingsStore();
-    final settings = await store.load();
-    await store.save(settings.copyWith(harnessPath: path));
+    // A change to the file, not a replacement of it: the assistant panel writes
+    // the same preferences, and this service may have read them a while ago.
+    await AssistantSettingsStore().update(
+      (current) => current.copyWith(harnessPath: path),
+    );
   }
 
   Future<GithubRelease?> checkForUpdate(String currentVersion) =>

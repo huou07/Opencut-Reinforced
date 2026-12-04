@@ -1,6 +1,6 @@
 # Feature — Media Library and Import
 
-Last reviewed: 2026-11-05
+Last reviewed: 2026-11-28
 
 Scope: bringing media into a project, showing it, replacing it, and telling the
 user precisely what is wrong when it cannot be used.
@@ -65,7 +65,33 @@ debug build may link a different, smaller set. See
 - Removing an item is a command and is guarded when timeline clips reference it.
 - Relink replaces one item's source under the same `MediaId` and preserves
   timeline references; it is undoable.
-- Offline/missing sources are shown as such; loading a project never probes them.
+- Offline/missing sources are shown as such on EVERY surface that lists an item,
+  because they all ask one question: the library row draws a warning naming Relink
+  Source, and `or media list` ends the line with `MISSING SOURCE: relink it to point
+  at the file again`. Before that the CLI printed the same item as an ordinary line —
+  format, duration, codecs — which reads as a file that will play. Loading a project
+  never probes a source either way.
+- A project whose folder moved is answered in one command instead of one per file:
+  `or media missing --project P [--search DIR]` names every gone source with the
+  files under DIR whose name matches, and `or media relink --project P --all-from
+  DIR` applies it. It relinks the ONE match and leaves a name that matches twice
+  alone, naming both paths — two cameras both write `clip.mp4`, and a relink to the
+  wrong one changes the picture while every clip still resolves, which is a failure
+  that looks like success. The walk is bounded at sixteen levels and two thousand
+  entries because a person may point it at a home folder, and a walk that reaches
+  that bound says the folder was not read to the end instead of reporting the file
+  as absent. The matching DECISION is one function in the core
+  (`match_missing_source`), so the CLI's walk and the app's folder picker cannot
+  drift into relinking different files from the same candidates. Both surfaces offer
+  the batch: `Relink N Missing…` appears in the media library only when something is
+  actually missing, and it sends the files the folder pick has returned rather than a
+  location the app re-derives. The batch re-reads the revision between files — the
+  previous relink moves it — so a folder of four is four relinks, not one and three
+  conflicts.
+- A source this host cannot inspect is reported AVAILABLE rather than falsely
+  missing: an Android SAF document is only checkable by asking its provider, and a
+  `file:` URI this platform cannot resolve is a file this host cannot see, so it is
+  missing rather than available.
 
 ## Generated previews
 
@@ -98,12 +124,169 @@ duplicate request over a page that was just appended.
 - `apps/or_app/lib/screens/editor_media_preview.dart` — one item's preview states
 - `apps/or_app/lib/` — import, relink and artifact loading flows
 
+## The search runs where the library is
+
+The panel and the CLI each hold one page. So a filter in either of them can only
+answer for the rows it has: with two hundred items and fifty loaded, a match on page
+three is invisible to both, and no care in the panel could find it — it never receives
+the rows it did not ask for. That is why the sentence `No media matches "…"` used to be
+a claim about a library nobody had read.
+
+The filter now runs in the core, before the page is cut, so a page is a page of
+MATCHES and `total_count` is a count of matches. `or media list --query TEXT` exposes
+it, `list_media_page` on the bridge carries it, and the panel's field sends every
+keystroke — a search a person has to press Enter for is not the same control as a
+filter that answers as they type. Matching is on the file name, case-insensitively,
+because that is the only part every kind of source can answer for; a content URI has
+no name and therefore matches nothing rather than silently missing every search.
+
+Two consequences worth stating plainly. The filtered line reads `1 match` rather than
+`1 of 2 items`, because the number beside it is the answer and not the size of the
+library it was cut from. And clearing the field asks again: setting a controller's
+text programmatically does not fire `onChanged`, so a clear that only emptied the field
+left the previous search's page on screen.
+
+With no search the request is byte-identical to the one this build sent before the
+field existed — the core writes `query` only when there is one, so every other caller
+(import indexing, relink, the preview's media scan) keeps the whole-library answer it
+always had.
+
+## A filter over part of a library says which part
+
+The library loads fifty items at a time, and the search field filters the rows it
+has loaded. So an empty result is a fact about those rows, not about the library —
+and with two hundred and twelve items the old sentence "No media matches this
+search." was a claim about the hundred and sixty-two it had never read.
+
+The panel now says `No match among the 50 of 212 items loaded so far. Load more to
+keep searching.` while a page remains, and only falls back to the short sentence when
+everything is loaded. This is the same correction the CLI's bounded folder walk
+needed: a "not found" that really means "I stopped looking" is the answer that makes
+a person stop looking too.
+
+## A colour is read from the file, not assumed
+
+Every video file may say which colour matrix it was converted with, and most of
+them say nothing. OR used to assume BT.601 for all of them, which is right for
+most and wrong in a way nobody notices: a BT.709-tagged file decoded 12 counts of
+red away from the colour it declares, while the same picture untagged decoded
+correctly. A wrong answer that appears only on files which state what they are is
+the kind that survives a test suite made of untagged fixtures.
+
+The matrix is now read from the decoded frame and handed to the scaler, and it is
+part of the scaler cache key so a session that sees a new declaration rebuilds
+rather than converting with the first one it met. Two details are worth knowing:
+
+- **Which side of the conversion the matrix belongs on depends on the output, and
+  the wrong choice is a silent no-op rather than an error.** A YUV→RGB conversion
+  reads only the input table, so a packed frame names the source matrix in. A
+  YUV→YUV conversion reads both, so an NV12 frame names the source matrix in AND
+  the limited-range BT.601 form out — because every NV12 consumer in OR inverts
+  that form. Passing the same table twice, which was the first version, converts
+  nothing and is byte-identical to passing no colour at all.
+- **An untagged file keeps exactly the code path it had before.** A matrix this
+  build cannot name falls back to the default rather than guessing, so a BT.2020
+  file decodes as it did yesterday instead of as something confidently wrong.
+
+Measured against `ffmpeg` decoding the same files: the tagged fixture matches to
+one count, and the untagged and erased-matrix fixtures keep BT.601 exactly.
+
+## A search that costs the library, not the asking
+
+The search runs in the core over every item, so its cost is per-item work times the
+number of items — the keystroke a person waits for. Measured on this host before any
+change: 1 000 items 0.3 ms, 5 000 items 1.5 ms, 20 000 items 6.0 ms, 100 000 items
+29 ms.
+
+None of that was the comparison. Two things happened per item: the needle was folded
+again for every one, and the file name was obtained by parsing the URI with
+`Url::parse` and turning it back into a path — 225 ns an item, 22.5 ms of the
+hundred-thousand figure.
+
+Now the needle is folded once per search (`NameSearch`), and the name is read from
+the URI's own text. The 100 000-item keystroke is 4.4 ms.
+
+The fast path is a fast path, not a second rule: it declines on a percent escape, a
+query, a fragment, or any scheme but `file:`, and asks the parser when it does. The
+lane compares it against the parser on every shape it claims, so `two%20words.mp4`
+still reads `two words.mp4`.
+
+## The field asks once, when the word is finished
+
+The engine searches the whole library per request, so a request per keystroke is a
+walk of the whole library per keystroke. A person typing "holiday" is describing one
+word, not seven searches.
+
+The field now waits 180 ms after the last keystroke before asking. The panel keeps
+narrowing the rows it already has in the meantime, so nothing looks unresponsive, and
+a late answer cannot overtake a newer one — the same generation guard a refresh uses.
+The timer is cancelled when the window goes away.
+
+The field also survives an empty result now. It used to be drawn only while the page
+had rows, so a search that matched nothing removed the control that had made it — with
+the cursor and the rest of the word inside it. A search that finds nothing is exactly
+when a person needs to correct the search.
+
+## Loading more rows keeps the search
+
+A page of a search is a page of MATCHES, and the engine's `nextOffset` counts
+matches. The window's "Load more" asked for the next page of the whole library, so on
+a filtered list it appended rows the search had excluded and dropped the matches it
+had not loaded yet — a list that was neither the matches nor the library.
+
+The shell now keeps the filter it last asked for, and "Load more" sends it. It keeps
+it rather than re-reading the field, because the field belongs to the editor screen:
+the surface that makes a request is the surface that has to be able to repeat it.
+
+## Every request carries the search
+
+A search is a property of the request, not of the panel. Three places re-read the
+library — the first page, "Load more", and a refresh caused by an import, a relink or
+a retry — and each of them has to carry the filter the field is currently asking with.
+
+They did not. "Load more" asked for the next page of the whole library and appended
+rows the search had excluded; a refresh read page one of the whole library and
+replaced the filtered list while the search text still sat in the field, so a file the
+search did not match appeared under it.
+
+The shell now keeps the filter it last asked with and sends it on all three. It keeps
+it rather than re-reading the field because the field belongs to the editor screen:
+the surface that makes a request has to be able to repeat it.
+
+A memory kept on the field's behalf has to be cleared where the field's subject
+changes. Opening another project starts with no filter and no pending search: carried
+across, it loaded the new project's library narrowed by the old project's word while
+the field on screen was empty, which reads as a library that lost most of its files
+and offers no visible cause.
+
+Two paths install a session — opening a project, and activating a tab that is already
+live — and the rule was written into the first alone. A tab switch searched the other
+project with the word just left, and cleared the page without reading a new one, so
+the library of a project that plainly has one was never shown again. Both paths now
+clear the filter and refill what the tab shows.
+
 ## Known gaps
 
-Large-library cache behaviour, a broad offline/bulk-relink workflow, representative
-camera-media compatibility, and Android physical-device performance.
+Representative camera-media compatibility and Android physical-device
+performance. Two gaps that used to be listed here have closed: a moved folder is
+now one command (`media missing` reports, `media relink --all-from` applies, and the
+matching decision is one function in the core), and the bulk path was measured at
+~45 ms per file on this host rather than assumed.
+
+A five-thousand-item library was measured on 2026-11-27, and it holds up: the
+project file reaches 4.2 MB, reading it takes 11 ms, writing it 4 ms, and one page of
+a hundred items 18 ms in a release build. The cost of adding a source is the ffprobe
+(~45 ms) at every library size — 59 ms at five thousand items against 50 ms at zero —
+so nothing in this list grows badly with the library. The WINDOW was measured
+next, and it does not scale either: a five-thousand-item list lays out in 367 ms
+against 371 ms for two thousand, because `ListView(children:)` lays out lazily even
+though it constructs its children eagerly. A lane pins that (inside a second) and
+prints `MEDIA_ROW_LAYOUT`. What remains unmeasured is SCROLLING such a list, which
+needs a running window rather than a widget test, and that is the honest form of the
+gap now.
 
 ## Related
 
 - [editing.md](editing.md)
+- [specs/features/media-import/spec.md](../specs/features/media-import/spec.md) — the normative contract this document describes
 - [architecture/media-pipeline.md](../architecture/media-pipeline.md)

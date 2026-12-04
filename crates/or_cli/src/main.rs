@@ -2,6 +2,7 @@
 
 mod commands;
 mod mcp;
+mod renderable;
 
 use std::ffi::{OsStr, OsString};
 use std::process::ExitCode;
@@ -13,6 +14,35 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
                 eprintln!("{message}");
+                ExitCode::from(2)
+            }
+        };
+    }
+    // A bare `--help` is the whole CLI's help and is handled by `run_bootstrap`.
+    // This block is only for a verb path, so the empty path must fall through
+    // rather than answer "no help for `or `".
+    if args.len() > 1
+        && args
+            .iter()
+            .any(|argument| is(argument, "--help") || is(argument, "-h"))
+    {
+        let path: Vec<String> = args
+            .iter()
+            .filter(|argument| !is(argument, "--help") && !is(argument, "-h"))
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect();
+        return match help_lines_for(&path) {
+            Some(answer) => {
+                println!("{answer}");
+                ExitCode::SUCCESS
+            }
+            None => {
+                // A verb with no usage line is a verb the CLI does not have, and
+                // saying so is more useful than printing the whole block.
+                eprintln!(
+                    "no help for `or {}`\n\nRun `or --help` for every verb.",
+                    path.join(" ")
+                );
                 ExitCode::from(2)
             }
         };
@@ -303,6 +333,125 @@ fn run_tools(args: &[OsString]) -> Result<String, String> {
                 Ok(text)
             }
         }
+        Some("start") => {
+            let id = words.get(1).ok_or_else(|| {
+                "tools start needs a tool id\n\nUsage: or tools start <id> [--input PATH] [--artboard NAME] [--state-machine NAME] [--animation NAME] [-- args...]"
+                    .to_owned()
+            })?;
+            let id = id.to_string_lossy().to_string();
+            let mut rest: Vec<String> = words
+                .iter()
+                .skip(2)
+                .map(|word| word.to_string_lossy().to_string())
+                .collect();
+            if rest.first().map(String::as_str) == Some("--") {
+                rest.remove(0);
+            }
+            // A job that needs a file is started with the file, never by typing
+            // the whole command: the catalog already says what to run.
+            let mut input: Option<String> = None;
+            if let Some(index) = rest.iter().position(|word| word == "--input") {
+                let path = rest.get(index + 1).cloned().ok_or_else(|| {
+                    "tools start --input needs the file the job should use".to_owned()
+                })?;
+                input = Some(path);
+                rest.drain(index..=index + 1);
+            }
+            // What to draw, when the file holds more than one thing. These are NOT a
+            // second command line: they refine the file the job renders, and the panel
+            // already offers them. A verb that could not express what the button can
+            // would make the terminal a lesser surface.
+            let mut choices = or_tools::process::JobChoices::default();
+            for (flag, slot) in [
+                ("--artboard", &mut choices.artboard),
+                ("--state-machine", &mut choices.state_machine),
+                ("--animation", &mut choices.animation),
+            ] {
+                if let Some(index) = rest.iter().position(|word| word == flag) {
+                    let value = rest.get(index + 1).cloned().ok_or_else(|| {
+                        format!("{flag} needs the name it should draw")
+                    })?;
+                    *slot = Some(value);
+                    rest.drain(index..=index + 1);
+                }
+            }
+            let run = match (input, rest.is_empty()) {
+                (Some(path), true) => or_tools::process::start_job_with_choices(
+                    &id,
+                    Some(std::path::Path::new(&path)),
+                    &choices,
+                )?,
+                (Some(_), false) => {
+                    return Err(
+                        "tools start takes either --input FILE or a command line after --, not both."
+                            .to_owned(),
+                    );
+                }
+                (None, _) => or_tools::process::start(&id, &rest)?,
+            };
+            if json {
+                serde_json::to_string_pretty(&run).map_err(|error| error.to_string())
+            } else {
+                let mut text = format!("{} {}\n{}", id, run.detail, run.command);
+                if let Some(output) = &run.output {
+                    text.push_str(&format!("\nwrites: {output}"));
+                }
+                text.push_str(&format!("\nlog: {}", run.log));
+                Ok(text)
+            }
+        }
+        Some("status") => {
+            let id = words.get(1).map(|word| word.to_string_lossy().to_string());
+            match id {
+                Some(id) => {
+                    let run = or_tools::process::status(&id)?;
+                    match run {
+                        Some(run) if json => {
+                            serde_json::to_string_pretty(&run).map_err(|error| error.to_string())
+                        }
+                        Some(run) => Ok(format!(
+                            "{} {}\n{}",
+                            run.id, run.detail, run.command
+                        )),
+                        None => Err(format!("{id} has not run on this machine yet.")),
+                    }
+                }
+                None => {
+                    let root = or_tools::process::companion_root();
+                    let runs = or_tools::process::runs(&root);
+                    if json {
+                        serde_json::to_string_pretty(&serde_json::json!({ "runs": runs }))
+                            .map_err(|error| error.to_string())
+                    } else if runs.is_empty() {
+                        Ok("no companion has run on this machine yet".to_owned())
+                    } else {
+                        Ok(runs
+                            .iter()
+                            .map(|run| {
+                                format!(
+                                    "{:<10} {:<8} {}",
+                                    run.id,
+                                    if run.running { "running" } else { "stopped" },
+                                    run.detail
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n"))
+                    }
+                }
+            }
+        }
+        Some("stop") => {
+            let id = words.get(1).ok_or_else(|| {
+                "tools stop needs a tool id\n\nUsage: or tools stop <id> [--json]".to_owned()
+            })?;
+            let run = or_tools::process::stop(&id.to_string_lossy())?;
+            if json {
+                serde_json::to_string_pretty(&run).map_err(|error| error.to_string())
+            } else {
+                Ok(format!("{} {}", run.id, run.detail))
+            }
+        }
         Some("run") => {
             let id = words.get(1).ok_or_else(|| {
                 "tools run needs a tool id\n\nUsage: or tools run <id> [-- args...]".to_owned()
@@ -349,7 +498,7 @@ fn run_tools(args: &[OsString]) -> Result<String, String> {
             }
         }
         Some(other) => Err(format!(
-            "unknown tools command: {other}\n\nUsage: or tools [list|check <id>|launch <id>|run <id> [-- args...]] [--json]
+            "unknown tools command: {other}\n\nUsage: or tools [list|check <id>|launch <id>|run <id> [-- args...]] [--json]\n       or tools <start|status|stop> [<id>] [-- args...] [--json]
        or tools provenance write --tool ID --output PATH [--version V] [--source-project P] [--manifest M] [--file SIDECAR] -- CMD...
        or tools provenance read --file SIDECAR [--json]"
         )),
@@ -362,13 +511,138 @@ fn is(value: &OsStr, expected: &str) -> bool {
 
 fn usage() -> &'static str {
     "Usage:\n  or <version|health|capabilities> [--json]
-  or tools [list|check <id>|launch <id>|run <id> [-- args...]] [--json]\n  or tools provenance <read|write> ... [--json]\n  or <commands|queries> [--json]\n  or project create --file PATH --name NAME [--json]\n  or project summary --file PATH|--attach DESCRIPTOR [--json]\n  or project rename --file PATH|--attach DESCRIPTOR --name NAME [--json]\n  or project save --attach DESCRIPTOR [--json]\n  or history <undo|redo> --attach DESCRIPTOR [--json]\n  or recovery <status|apply|discard> --file PATH [--json]\n  or media probe --file PATH [--json]\n  or media list --project PATH|--attach DESCRIPTOR [--offset N] [--limit N] [--json]\n  or media get --project PATH|--attach DESCRIPTOR --id MEDIA_ID [--json]\n  or media add --project PATH|--attach DESCRIPTOR --source PATH [--json]\n  or media relink --project PATH|--attach DESCRIPTOR --id MEDIA_ID --source PATH [--json]\n  or media remove --project PATH|--attach DESCRIPTOR --id MEDIA_ID [--json]\n  or media clean-audio --source PATH --out PATH [--noise-floor-db N] [--reduction N] [--json]\n  or motion <validate|inspect> --file PATH [--json]\n  or motion evaluate --file PATH --at NUM/DEN [--json]\n  or motion render --file PATH --at NUM/DEN --output PATH.png [--json]\n  or motion from-code --source PATH --output PATH.ormotion.json [--title T] [--json]\n  or motion materialize --attach DESCRIPTOR (--source PATH | --scene PATH) --output PATH [--frame-rate NUM/DEN] [--width N] [--height N] [--title T] [--json]\n  or motion asset <list|validate|save|instantiate|remove|import> ... [--json]\n  or captions transcribe --attach DESCRIPTOR --media MEDIA_ID [--srt-out PATH.srt] [--json]\n  or captions export --project PATH|--attach DESCRIPTOR [--format srt|vtt] --out PATH [--json]\n  or export start --attach DESCRIPTOR --destination PATH.mp4|.webm|.mkv [--profile mp4|webm|ffv1] [--quality quality|speed] [--performance automatic] [--encoder NAME] [--short-side N] [--no-wait] [--json]\n  or export status --attach DESCRIPTOR --job JOB_ID [--json]\n  or export cancel --attach DESCRIPTOR --job JOB_ID [--json]\n  or mcp --descriptor PATH | --pointer PATH\n\n  Timeline reads:\n  or timeline tracks|markers --project PATH|--attach DESCRIPTOR [--offset N] [--limit N] [--json]\n  or timeline clips --project PATH|--attach DESCRIPTOR --track TRACK_ID [--offset N] [--limit N] [--json]\n  or timeline settings --project PATH|--attach DESCRIPTOR [--json]\n  or timeline snap --project PATH|--attach DESCRIPTOR --clip CLIP_ID --operation move|trim-start|trim-end --at NUM/DEN [--track TRACK_ID] [--json]\n\n  Timeline sequence and tracks:\n  or timeline set-frame-rate --project PATH|--attach DESCRIPTOR --rate NUM/DEN [--json]\n  or timeline clear-frame-rate --project PATH|--attach DESCRIPTOR [--json]\n  or timeline set-canvas --project PATH|--attach DESCRIPTOR (--width N --height N | --clear) [--json]\n  or timeline add-track --project PATH|--attach DESCRIPTOR --kind video|audio|text|caption [--id TRACK_ID] [--json]\n  or timeline set-track-state --project PATH|--attach DESCRIPTOR --track TRACK_ID --locked BOOL --visible BOOL --muted BOOL --solo BOOL [--json]\n  or timeline remove-track --project PATH|--attach DESCRIPTOR --track TRACK_ID [--json]\n  or timeline move-track --project PATH|--attach DESCRIPTOR --id TRACK_ID --to INDEX [--json]\n\n  Timeline markers:\n  or timeline add-marker --project PATH|--attach DESCRIPTOR --at NUM/DEN --label LABEL [--id MARKER_ID] [--json]\n  or timeline move-marker --project PATH|--attach DESCRIPTOR --id MARKER_ID --to NUM/DEN [--json]\n  or timeline rename-marker --project PATH|--attach DESCRIPTOR --id MARKER_ID --label LABEL [--json]\n  or timeline delete-marker --project PATH|--attach DESCRIPTOR --id MARKER_ID [--json]\n\n  Timeline clips:\n  or timeline insert-clip --project PATH|--attach DESCRIPTOR --track TRACK_ID --media MEDIA_ID --at NUM/DEN --source-start NUM/DEN --duration NUM/DEN [--mode insert|overwrite] [--id CLIP_ID] [--json]\n  or timeline insert-text|insert-caption --project PATH|--attach DESCRIPTOR --track TRACK_ID --at NUM/DEN --duration NUM/DEN --text TEXT [--id CLIP_ID] [--json]\n  or timeline set-text --project PATH|--attach DESCRIPTOR --track TRACK_ID --clip CLIP_ID [--text TEXT] [--duration NUM/DEN] [--font NAME] [--size-pt N] [--weight NAME] [--align left|center|right] [--color #RRGGBB] [--anchor top|center|bottom] [--offset-x N] [--offset-y N] [--opacity N] [--background #RRGGBB] [--background-padding N] [--background-opacity N] [--json]\n  or timeline import-captions --project PATH|--attach DESCRIPTOR --file PATH.srt|PATH.vtt [--json]\n  or timeline set-clip-visual --project PATH|--attach DESCRIPTOR --clip CLIP_ID [--x N] [--y N] [--scale N | --scale-x N --scale-y N] [--rotation N] [--anchor-x N] [--anchor-y N] [--opacity N] [--crop-left N] [--crop-top N] [--crop-right N] [--crop-bottom N] [--brightness N] [--contrast N] [--saturation N] [--blur-radius N] [--transition-in KIND:NUM/DEN] [--transition-out KIND:NUM/DEN] [--json]\n  or timeline set-clip-audio --project PATH|--attach DESCRIPTOR --clip CLIP_ID [--gain-millidecibels N] [--pan-basis-points N] [--fade-in NUM/DEN] [--fade-out NUM/DEN] [--noise-reduction-db N] [--json]\n  or timeline set-clip-playback --project PATH|--attach DESCRIPTOR --clip CLIP_ID [--rate NUM/DEN] [--reversed true|false] [--frozen true|false] [--json]\n  or timeline add-keyframe --project PATH|--attach DESCRIPTOR --clip CLIP_ID --channel opacity|x|y|scale_x|scale_y|rotation --at NUM/DEN --value N [--easing linear|ease_in|ease_out|ease_in_out|ease_out_back|ease_out_bounce] [--json]\n  or timeline clear-animation --project PATH|--attach DESCRIPTOR --clip CLIP_ID [--channel CHANNEL] [--json]\n  or timeline move-clip --project PATH|--attach DESCRIPTOR --clip CLIP_ID --track TRACK_ID --at NUM/DEN [--json]\n  or timeline move-clips --project PATH|--attach DESCRIPTOR --track TRACK_ID --clips CLIP_ID[,CLIP_ID...] --delta NUM/DEN [--json]\n  or timeline trim-clip --project PATH|--attach DESCRIPTOR --clip CLIP_ID --edge start|end --to NUM/DEN [--ripple] [--json]\n  or timeline split-clip --project PATH|--attach DESCRIPTOR --clip CLIP_ID --at NUM/DEN [--id NEW_CLIP_ID] [--json]\n  or timeline slip-clip --project PATH|--attach DESCRIPTOR --clip CLIP_ID --delta NUM/DEN [--json]\n  or timeline roll-clip --project PATH|--attach DESCRIPTOR --clip CLIP_ID --edge start|end --to NUM/DEN [--json]\n  or timeline slide-clip --project PATH|--attach DESCRIPTOR --clip CLIP_ID --delta NUM/DEN [--json]\n  or timeline duck-clip --project PATH|--attach DESCRIPTOR --track TRACK_ID --clip CLIP_ID --voice-track TRACK_ID [--duck-db N] [--json]\n  or timeline delete-clip --project PATH|--attach DESCRIPTOR --clip CLIP_ID [--json]\n  or timeline ripple-delete-clip --project PATH|--attach DESCRIPTOR --clip CLIP_ID [--json]\n  or session serve --file PATH [--descriptor PATH] [--json]\n  or session describe --attach DESCRIPTOR [--json]\n  or session shutdown --attach DESCRIPTOR [--discard-unsaved] [--json]\n  or --help\n\nA DESCRIPTOR may be the endpoint descriptor itself or a session pointer the\napp keeps current, such as the workspace project.json; a pointer is followed\nthrough its descriptor_path so one command line survives a project switch.\nKIND is cross_dissolve, fade_through_black, or wipe; pass none to clear a\ntransition. Export derives its container from the destination extension;\n--profile, when passed, must agree with it. Times and deltas are exact NUM/DEN rationals in seconds; N\nsuffixes in the visual, audio and playback verbs are the model's own units\n(milli-canvas, milli-degrees, basis points, millidecibels)."
+  or tools [list|check <id>|launch <id>|run <id> [-- args...]] [--json]\n  or tools start <id> [--input PATH] [--artboard NAME] [--state-machine NAME] [--animation NAME] [-- args...] | status [<id>] | stop <id> [--json]\n  or tools provenance <read|write> ... [--json]\n  or <commands|queries> [--json]\n  or project create --file PATH --name NAME [--json]\n  or project audit --file PROJECT [--baseline SNAPSHOT.json] [--json]
+  or project receipt --sidecar OUTPUT.snapshot.json [--project PROJECT.orproj] [--json]
+  or project summary --file PATH|--attach DESCRIPTOR [--json]\n  or project rename --file PATH|--attach DESCRIPTOR --name NAME [--json]\n  or project save --attach DESCRIPTOR [--json]\n  or history <undo|redo> --attach DESCRIPTOR [--json]\n  or recovery <status|apply|discard> --file PATH [--json]\n  or media probe --file PATH [--json]\n  or media list --project PATH|--attach DESCRIPTOR [--query TEXT] [--offset N] [--limit N] [--json]\n  or media get --project PATH|--attach DESCRIPTOR --id MEDIA_ID [--json]\n  or media add --project PATH|--attach DESCRIPTOR --source PATH [--asset ASSET_ID] [--json]\n  or media relink --project PATH|--attach DESCRIPTOR --id MEDIA_ID --source PATH [--asset ASSET_ID] [--json]\n  or media relink --project PATH --all-from DIR [--json]\n  or media missing --project PATH [--search DIR] [--json]\n  or media remove --project PATH|--attach DESCRIPTOR --id MEDIA_ID [--json]\n  or media clean-audio --source PATH --out PATH [--noise-floor-db N] [--reduction N] [--json]\n  or motion <validate|inspect> --file PATH [--json]\n  or motion evaluate --file PATH --at NUM/DEN [--json]\n  or motion layout --file PATH --at NUM/DEN [--json]
+  or motion audit --file PATH [--samples N] [--json]
+  or motion render --file PATH --at NUM/DEN --output PATH.png [--json]\n  or motion from-code --source PATH --output PATH.ormotion.json [--title T] [--json]\n  or motion from-svg --source PATH.svg --output PATH.ormotion.json [--title T] [--duration-ms N] [--json]\n  or motion from-lottie --source PATH.json --output PATH.ormotion.json [--title T] [--duration-ms N] [--json]\n  or motion materialize --attach DESCRIPTOR (--source PATH | --scene PATH) --output PATH [--frame-rate NUM/DEN] [--width N] [--height N] [--title T] [--json]\n  or motion publish --attach DESCRIPTOR (--source PATH | --scene PATH) [--output PATH] [--library NAME --name NAME --category CATEGORY] [--title T] [--width N] [--height N] [--frame-rate NUM/DEN] [--at NUM/DEN] [--track TRACK_ID] [--no-library] [--json]\n  or motion asset <list|validate|save|instantiate|insert|remove|import> ... [--json]\n  or motion asset import --source PATH [--frames N --pattern P --frame-rate NUM/DEN --first-frame N] ... [--json]\n  or effects list [--query TEXT] [--category transform|colour|detail|stylize] [--target clip|transition] [--json]\n  or effects preview --id ID --output PATH.png [--width N] [--height N] [--json]\n  or effects presets <list|save|delete> ... [--json]\n  or effects transitions <list|get|save|delete> ... [--json]\n  or effects check-shader --source PATH.wgsl [--json]\n  or effects render-shader --source PATH.wgsl --output PATH.png [--input PATH.png] [--width N] [--height N] [--parameter F]... [--json]\n  or captions transcribe --attach DESCRIPTOR --media MEDIA_ID [--srt-out PATH.srt] [--json]\n  or captions export --project PATH|--attach DESCRIPTOR [--format srt|vtt] --out PATH [--json]\n  or export formats [--json]
+  or export start --attach DESCRIPTOR --destination PATH.mp4|.webm|.mkv|.wav|FOLDER [--profile mp4|webm|ffv1|wav|png] [--reuse-from FOLDER] [--quality quality|speed] [--performance automatic] [--encoder NAME] [--short-side N] [--transparent-background|--opaque-background] [--no-wait] [--json]\n  or export status --attach DESCRIPTOR --job JOB_ID [--json]\n  or export cancel --attach DESCRIPTOR --job JOB_ID [--json]\n  or mcp --descriptor PATH | --pointer PATH\n\n  Timeline reads:\n  or timeline tracks --project PATH|--attach DESCRIPTOR [--json]\n  or timeline markers --project PATH|--attach DESCRIPTOR [--offset N] [--limit N] [--json]\n  or timeline clips --project PATH|--attach DESCRIPTOR --track TRACK_ID [--offset N] [--limit N] [--json]\n  or timeline settings --project PATH|--attach DESCRIPTOR [--json]\n  or timeline snap --project PATH|--attach DESCRIPTOR --clip CLIP_ID --operation move|trim-start|trim-end --at NUM/DEN [--track TRACK_ID] [--json]\n\n  Timeline sequence and tracks:\n  or timeline set-frame-rate --project PATH|--attach DESCRIPTOR --rate NUM/DEN [--json]\n  or timeline clear-frame-rate --project PATH|--attach DESCRIPTOR [--json]\n  or timeline set-shutter --project PATH|--attach DESCRIPTOR --basis-points N [--json]\n  or timeline set-canvas --project PATH|--attach DESCRIPTOR (--width N --height N | --clear) [--json]
+  or timeline loudness-target --measured LUFS [--target broadcast|streaming] [--gain MILLIDECIBELS] [--ceiling MILLIDECIBELS] [--json]\n  or timeline set-master --project PATH|--attach DESCRIPTOR [--gain N] [--ceiling N | --clear-ceiling] [--json]\n  or timeline buses --project PATH|--attach DESCRIPTOR [--json]\n  or timeline plan --project PATH|--attach DESCRIPTOR [--at SECONDS] [--save FILE] [--since FILE] [--dead] [--segments] [--json]\n  or timeline add-bus --project PATH|--attach DESCRIPTOR --name NAME [--gain N] [--pan N] [--reverb-decay-ms N] [--reverb-mix N] [--reverb-size N] [--reverb-damping N] [--eq-low-hz N] [--eq-low-db N] [--eq-mid-hz N] [--eq-mid-db N] [--eq-high-hz N] [--eq-high-db N] [--compressor-threshold-db N] [--compressor-ratio N] [--noise-reduction-db N] [--json]\n  or timeline remove-bus --project PATH|--attach DESCRIPTOR --bus BUS_ID [--json]
+  or timeline sequences --project PATH|--attach DESCRIPTOR [--json]
+  or timeline add-sequence --project PATH|--attach DESCRIPTOR --name NAME [--rate NUM/DEN] [--canvas WIDTHxHEIGHT] [--id SEQUENCE_ID] [--json]
+  or timeline remove-sequence --project PATH|--attach DESCRIPTOR --id SEQUENCE_ID [--json]
+  or timeline rename-sequence --project PATH|--attach DESCRIPTOR --id SEQUENCE_ID --name NAME [--json]
+  or timeline shaders --project PATH|--attach DESCRIPTOR [--json]
+  or timeline add-shader --project PATH|--attach DESCRIPTOR --name NAME --source PATH.wgsl [--id SHADER_ID] [--json]
+  or timeline set-shader --project PATH|--attach DESCRIPTOR --id SHADER_ID --name NAME --source PATH.wgsl [--json]
+  or timeline remove-shader --project PATH|--attach DESCRIPTOR --id SHADER_ID [--json]
+  or timeline insert-compound --project PATH|--attach DESCRIPTOR --track TRACK_ID --sequence SEQUENCE_ID --at NUM/DEN --duration NUM/DEN [--id CLIP_ID] [--json]\n  or timeline in-sequence --project PATH|--attach DESCRIPTOR --id SEQUENCE_ID --do TIMELINE_COMMAND [--arguments JSON | --input PATH.json] [--json]\n  or timeline set-bus --project PATH|--attach DESCRIPTOR --bus BUS_ID [--name NAME] [--gain N] [--pan N] [--muted BOOL] [--solo BOOL] [--json]\n  or timeline add-track --project PATH|--attach DESCRIPTOR --kind video|audio|text|caption [--id TRACK_ID] [--json]\n  or timeline set-track-state --project PATH|--attach DESCRIPTOR --track TRACK_ID [--locked BOOL] [--visible BOOL] [--muted BOOL] [--solo BOOL] [--gain N] [--pan N] [--bus BUS_ID|none] [--send BASIS_POINTS] [--send-pre-fader BOOL] [--brightness N] [--contrast N] [--saturation N] [--blur-radius N] [--exposure N] [--temperature N] [--tint N] [--vibrance N] [--vignette N] [--sharpen-amount N] [--sharpen-radius N] [--posterize-levels N] [--hue-rotate N] [--motion-blur-distance N] [--motion-blur-angle N] [--spin-blur MILLI_DEG] [--zoom-blur BASIS_POINTS] [--glow-radius MILLI_PX] [--glow-amount BASIS_POINTS] [--grain-amount BASIS_POINTS] [--grain-size N] [--shadow-lift BASIS_POINTS] [--highlight-recover BASIS_POINTS] [--clarity BASIS_POINTS] [--clarity-radius MILLI_PX] [--pixelate MILLI_PX] [--glitch-distance MILLI_PX] [--glitch-band MILLI_OF_PICTURE] [--edge-detect BASIS_POINTS] [--sketch BASIS_POINTS] [--vhs-chroma MILLI_PX] [--vhs-scanlines BASIS_POINTS] [--bypass KIND] [--clear-effects] [--json]\n  or timeline remove-track --project PATH|--attach DESCRIPTOR --track TRACK_ID [--json]\n  or timeline move-track --project PATH|--attach DESCRIPTOR --id TRACK_ID --to INDEX [--json]\n\n  Timeline markers:\n  or timeline add-marker --project PATH|--attach DESCRIPTOR --at NUM/DEN --label LABEL [--id MARKER_ID] [--json]\n  or timeline move-marker --project PATH|--attach DESCRIPTOR --id MARKER_ID --to NUM/DEN [--json]\n  or timeline rename-marker --project PATH|--attach DESCRIPTOR --id MARKER_ID --label LABEL [--json]\n  or timeline delete-marker --project PATH|--attach DESCRIPTOR --id MARKER_ID [--json]\n\n  Timeline clips:\n  or timeline insert-clip --project PATH|--attach DESCRIPTOR --track TRACK_ID --media MEDIA_ID --at NUM/DEN --source-start NUM/DEN --duration NUM/DEN [--mode insert|overwrite] [--id CLIP_ID] [--json]\n  or timeline insert-text|insert-caption --project PATH|--attach DESCRIPTOR --track TRACK_ID --at NUM/DEN --duration NUM/DEN --text TEXT [--id CLIP_ID] [--json]\n  or timeline set-text --project PATH|--attach DESCRIPTOR --track TRACK_ID --clip CLIP_ID [--text TEXT] [--duration NUM/DEN] [--font NAME] [--size-pt N] [--weight NAME] [--align left|center|right] [--color #RRGGBB] [--anchor top|center|bottom] [--offset-x N] [--offset-y N] [--opacity N] [--background #RRGGBB] [--background-padding N] [--background-opacity N] [--json]\n  or timeline import-captions --project PATH|--attach DESCRIPTOR --file PATH.srt|PATH.vtt [--json]\n  or timeline set-clip-visual --project PATH|--attach DESCRIPTOR --clip CLIP_ID [--x N] [--y N] [--scale N | --scale-x N --scale-y N] [--rotation N] [--anchor-x N] [--anchor-y N] [--opacity N] [--crop-left N] [--crop-top N] [--crop-right N] [--crop-bottom N] [--brightness N] [--contrast N] [--saturation N] [--blur-radius N] [--exposure N] [--temperature N] [--tint N] [--vibrance N] [--vignette N] [--sharpen-amount N] [--sharpen-radius N] [--posterize-levels N] [--hue-rotate N] [--motion-blur-distance N] [--motion-blur-angle N] [--spin-blur MILLI_DEG] [--zoom-blur BASIS_POINTS] [--glow-radius MILLI_PX] [--glow-amount BASIS_POINTS] [--grain-amount BASIS_POINTS] [--grain-size N] [--shadow-lift BASIS_POINTS] [--highlight-recover BASIS_POINTS] [--clarity BASIS_POINTS] [--clarity-radius MILLI_PX] [--pixelate MILLI_PX] [--glitch-distance MILLI_PX] [--glitch-band MILLI_OF_PICTURE] [--edge-detect BASIS_POINTS] [--sketch BASIS_POINTS] [--vhs-chroma MILLI_PX] [--vhs-scanlines BASIS_POINTS] [--blend MODE] [--mask SHAPE] [--mask-centre-x N] [--mask-centre-y N] [--mask-width N] [--mask-height N] [--mask-rotation N] [--mask-feather N] [--mask-inverted true|false] [--corner-pin TL|none] [--key-color #RRGGBB|none] [--key-similarity N] [--key-smoothness N] [--key-spill N] [--transition-in KIND:NUM/DEN] [--transition-out KIND:NUM/DEN] [--adjustment true|false] [--bypass KIND] [--clear-effects] [--preset NAME] [--json]\n  or timeline link --project PATH|--attach DESCRIPTOR --clip CLIP_ID [--clip CLIP_ID ...] [--id LINK_ID] [--unlink] [--json]
+  or timeline set-clip-audio --project PATH|--attach DESCRIPTOR --clip CLIP_ID [--gain-millidecibels N] [--pan-basis-points N] [--fade-in NUM/DEN] [--fade-out NUM/DEN] [--noise-reduction-db N] [--eq-low-hz N] [--eq-low-db N] [--eq-mid-hz N] [--eq-mid-db N] [--eq-mid-q N] [--eq-high-hz N] [--eq-high-db N] [--clear-eq] [--compressor-threshold-db N] [--compressor-ratio N] [--compressor-attack-ms N] [--compressor-release-ms N] [--compressor-makeup-db N] [--clear-compressor] [--echo-delay-ms N] [--echo-feedback N] [--echo-mix N] [--echo-damping-hz N] [--clear-echo] [--hum-hz 0|50|60] [--de-ess N] [--de-reverb N] [--clear-voice-enhance] [--reverb-decay-ms N] [--reverb-mix N] [--reverb-size N] [--reverb-damping N] [--clear-reverb] [--chorus-rate N] [--chorus-depth N] [--chorus-mix N] [--chorus-voices N] [--clear-chorus] [--pitch-semitones -24..24] [--pitch-mix N] [--pitch-keep-voice true|false] [--clear-pitch] [--json]\n  or timeline enhance-audio --project PATH|--attach DESCRIPTOR --clip CLIP_ID [--strength 0..100] [--preset voice|natural] [--mains-hz 0|50|60] [--json]
+  or timeline set-clip-playback --project PATH|--attach DESCRIPTOR --clip CLIP_ID [--rate NUM/DEN] [--reversed true|false] [--frozen true|false] [--json]\n  or timeline add-keyframe --project PATH|--attach DESCRIPTOR --clip CLIP_ID --channel opacity|x|y|scale_x|scale_y|rotation|mask_centre_x|mask_centre_y|mask_width|mask_height|mask_rotation --at NUM/DEN --value N [--easing linear|ease_in|ease_out|ease_in_out|ease_out_back|ease_out_bounce] [--json]\n  or timeline clear-animation --project PATH|--attach DESCRIPTOR --clip CLIP_ID [--channel CHANNEL] [--json]\n  or timeline follow-motion --project PATH|--attach DESCRIPTOR --clip CLIP_ID [--stride N] [--json]\n  or timeline steady-shot --project PATH|--attach DESCRIPTOR --clip CLIP_ID [--stride N] [--json]\n  or timeline move-clip --project PATH|--attach DESCRIPTOR --clip CLIP_ID --track TRACK_ID --at NUM/DEN [--json]\n  or timeline move-clips --project PATH|--attach DESCRIPTOR --track TRACK_ID --clips CLIP_ID[,CLIP_ID...] --delta NUM/DEN [--json]\n  or timeline trim-clip --project PATH|--attach DESCRIPTOR --clip CLIP_ID --edge start|end --to NUM/DEN [--ripple] [--json]\n  or timeline split-clip --project PATH|--attach DESCRIPTOR --clip CLIP_ID --at NUM/DEN [--id NEW_CLIP_ID] [--json]\n  or timeline slip-clip --project PATH|--attach DESCRIPTOR --clip CLIP_ID --delta NUM/DEN [--json]\n  or timeline roll-clip --project PATH|--attach DESCRIPTOR --clip CLIP_ID --delta NUM/DEN [--json]\n  or timeline slide-clip --project PATH|--attach DESCRIPTOR --clip CLIP_ID --delta NUM/DEN [--json]\n  or timeline duck-clip --project PATH|--attach DESCRIPTOR --track TRACK_ID --clip CLIP_ID --voice-track TRACK_ID [--duck-db N] [--json]\n  or timeline delete-clip --project PATH|--attach DESCRIPTOR --clip CLIP_ID [--json]\n  or timeline ripple-delete-clip --project PATH|--attach DESCRIPTOR --clip CLIP_ID [--json]\n  or workspace inspect --root DIR [--json]
+  or workspace scan --root DIR [--json]
+  or workspace group --root DIR --name NAME [--tags a,b] [--json]
+  or workspace add --root DIR --file PROJECT [--group NAME] [--json]
+  or workspace fork --root DIR --file PROJECT --to PATH [--name NAME] [--group NAME] [--json]
+  or workspace session show --file SESSION [--json]
+  or workspace session group-create --file SESSION --name NAME [--json]
+  or workspace session group-rename --file SESSION --id ID --name NAME [--json]
+  or workspace session group-collapse --file SESSION --id ID [--expand] [--json]
+  or workspace session group-assign --file SESSION --project PROJECT_ID --id ID|--leave [--json]
+  or workspace session group-delete --file SESSION --id ID [--json]
+  or assets list [--query TEXT] [--kind sound_effect|music|font|model|animation|image|lut|template] [--commercial] [--json]
+  or assets get --id ASSET_ID [--json]
+  or assets credits (--id ID[,ID...]|--project PATH) [--json]
+  or assets render --id ASSET_ID --out PATH [--force] [--json]
+  or assets verify [--id ID[,ID...]] [--json]
+  or assets user <list|add|remove|verify|credits> ... [--json]
+  or assets user list [--root DIR] [--json]
+  or assets user add --name NAME --from PATH --kind sound_effect|music|font|model|animation|image|lut [--root DIR] [--summary TEXT] [--licence TEXT] [--credit] [--commercial] [--derivatives] [--share-alike] [--attribution TEXT] [--origin TEXT] [--author TEXT] [--json]
+  or assets user remove --id NAME [--root DIR] [--json]
+  or assets user verify [--root DIR] [--json]
+  or assets user credits [--root DIR] [--json]
+  or composition list --project PATH [--stale] [--json]
+  or composition status --project PATH --id LINK_ID [--json]
+  or composition dependencies --project PATH --id LINK_ID [--json]
+  or composition record --project PATH --source PATH --kind code|scene --media MEDIA_ID --output PATH [--id LINK_ID] [--watch|--unwatch] [--json]
+  or composition watch --project PATH [--json]
+  or composition watch --project PATH --id LINK_ID (--on | --off) [--json]
+  or composition refresh --project PATH --attach DESCRIPTOR (--id LINK_ID | --all | --auto) [--json]\n  or composition serve --project PATH --attach DESCRIPTOR [--interval SECONDS] [--once] [--json]\n  or composition render --attach DESCRIPTOR --id LINK_ID [--json]\n  or composition render-status --attach DESCRIPTOR --job JOB_ID [--json]\n  or composition cancel-render --attach DESCRIPTOR --job JOB_ID [--json]
+  or composition remove --project PATH --id LINK_ID [--json]
+  or lut list --project PATH|--attach DESCRIPTOR [--json]\n  or lut import --project PATH|--attach DESCRIPTOR --file PATH.cube [--name NAME] [--json]\n  or lut remove --project PATH|--attach DESCRIPTOR --name NAME [--json]\n  or session serve --file PATH [--descriptor PATH] [--json]\n  or session describe --attach DESCRIPTOR [--json]\n  or session checkpoint --attach DESCRIPTOR [--json]\n  or session salvage --attach DESCRIPTOR --destination PATH [--json]\n  or session shutdown --attach DESCRIPTOR [--discard-unsaved] [--json]\n  or --help\n\nA DESCRIPTOR may be the endpoint descriptor itself or a session pointer the\napp keeps current, such as the workspace project.json; a pointer is followed\nthrough its descriptor_path so one command line survives a project switch.\nKIND is cross_dissolve, fade_through_black, fade_through_white, wipe,\nwipe_diagonal, iris_circle, barn_door, wipe_radial, push_left, glitch,\nwhip_pan, light_leak, film_burn or morph; pass\nnone to clear a transition. Export derives its container from the destination extension;\n--profile, when passed, must agree with it. Times and deltas are exact NUM/DEN rationals in seconds; N\nsuffixes in the visual, audio and playback verbs are the model's own units\n(milli-canvas, milli-degrees, basis points, millidecibels). A reversed clip\nplays SILENT: the mixer walks a decoded window FORWARD, so a reversed clip's\nsoundtrack would run forwards under a backwards picture. Reversing is a\npicture-only operation and the clip plays silent. The clip keeps its audio, and setting\nreversed back to false restores it. --adjustment true makes a clip grade the
+picture beneath it instead of drawing one: everything below it composites, that
+picture takes the clip's effects, curves, wheels and lookup table, and the graded
+picture becomes the backdrop for everything above; --adjustment false turns it
+back into a layer with its own picture."
+}
+
+/// The usage lines that describe one verb path, for `--help` on a nested verb.
+///
+/// The whole CLI's usage is one static block; asking for help on a verb means
+/// selecting the lines that start with that verb's path. Doing it by prefix keeps
+/// the help and the block in one place, so a verb whose line is edited cannot be
+/// documented twice — and a verb with no line returns `None`, which the caller
+/// reports as "no help" rather than printing the whole block as if it answered.
+///
+/// Matching is by **whole word**, not by raw prefix: `timeline set-clip-audio`
+/// must not answer for `timeline set-clip-audios`, and `export` must not swallow
+/// `export start`'s line when the person asked about a verb that does not exist.
+/// The usage lines that describe one verb.
+///
+/// Matching has to understand the ALTERNATION the usage block writes, because that is
+/// how a verb with two spellings is advertised: `or timeline insert-text|insert-caption`
+/// is one line, and neither `or timeline insert-text --help` nor
+/// `or timeline insert-caption --help` appeared in the block as a substring. Asking for
+/// help on a verb the program itself printed answered `no help for …`, which is the same
+/// defect as printing a group path and refusing it one command later.
+fn help_lines_for(path: &[String]) -> Option<String> {
+    if path.is_empty() {
+        return None;
+    }
+    let lines: Vec<&str> = usage()
+        .lines()
+        .filter(|line| line_describes(line, path))
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let mut answer = lines.join("\n");
+    answer.push_str("\n\nRun `or --help` for every verb.");
+    Some(answer)
+}
+
+/// Whether one usage line's first `path.len()` words name `path`.
+///
+/// A word may list spellings separated by `|`, and `>` marks a word that leads into
+/// sub-verbs (`or motion asset <list|validate|…>`), so it is trimmed before the
+/// comparison. Everything after the verb is flags and is ignored.
+fn line_describes(line: &str, path: &[String]) -> bool {
+    let mut words = line.split_whitespace();
+    if words.next() != Some("or") {
+        return false;
+    }
+    for wanted in path {
+        let Some(word) = words.next() else {
+            return false;
+        };
+        let cleaned = word.trim_end_matches('>');
+        let matches = cleaned
+            .split('|')
+            .any(|spelling| spelling.trim_matches('<') == wanted);
+        if !matches {
+            return false;
+        }
+    }
+    true
 }
 
 fn is_semantic_command(value: &OsStr) -> bool {
     [
-        "commands", "queries", "project", "history", "recovery", "media", "timeline", "captions",
-        "export", "motion", "session",
+        "commands",
+        "queries",
+        "project",
+        "history",
+        "recovery",
+        "media",
+        "timeline",
+        "captions",
+        "export",
+        "motion",
+        "effects",
+        "lut",
+        "session",
+        "workspace",
+        "assets",
+        "composition",
     ]
     .iter()
     .any(|command| is(value, command))

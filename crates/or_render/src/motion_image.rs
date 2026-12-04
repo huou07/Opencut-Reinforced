@@ -21,6 +21,21 @@ pub const MAX_MOTION_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 /// The largest decoded image, in pixels. 64 megapixels is far beyond a 4K still.
 pub const MAX_MOTION_IMAGE_PIXELS: u64 = 64 * 1024 * 1024;
 
+/// The most pixels every frame of one sequence may decode to, in total.
+///
+/// An AGGREGATE bound rather than a per-frame one, because the frames of a sequence are
+/// decoded together: bounding each frame separately would let a scene name 600 frames and
+/// exhaust memory one legal frame at a time.
+///
+/// **The number is set by the product's own default output.** The companions render 90
+/// frames at 1280×720, which is 82.9 megapixels — the first bound here was 64 megapixels,
+/// so the product refused the animation its own default produced. 192 megapixels admits
+/// that with room for a 4K sequence of about 23 frames and holds 8 640×4 800 pixels, which
+/// is the same ceiling [`MAX_MOTION_CANVAS_PIXELS`] puts on a scene's own canvas; the
+/// decoded cost at the limit is 768 MiB of RGBA, which is the price of holding an
+/// animation in memory and is why this is a bound at all.
+pub const MAX_MOTION_SEQUENCE_PIXELS: u64 = 192 * 1024 * 1024;
+
 /// A decoded image: straight-alpha RGBA, row-major, no padding.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MotionImage {
@@ -109,6 +124,8 @@ pub enum MotionImageError {
     UnsafePath(String),
     /// A scene names an asset whose file is missing.
     MissingAsset(String),
+    /// One sequence decoded to more pixels than the aggregate bound allows.
+    SequenceTooLarge(String),
     /// A file could not be read.
     Unreadable(String),
 }
@@ -123,6 +140,7 @@ impl MotionImageError {
             Self::TooManyPixels => "MOTION_IMAGE_TOO_MANY_PIXELS",
             Self::UnsafePath(_) => "MOTION_IMAGE_UNSAFE_PATH",
             Self::MissingAsset(_) => "MOTION_IMAGE_MISSING_ASSET",
+            Self::SequenceTooLarge(_) => "MOTION_SEQUENCE_TOO_LARGE",
             Self::Unreadable(_) => "MOTION_IMAGE_UNREADABLE",
         }
     }
@@ -142,6 +160,10 @@ impl fmt::Display for MotionImageError {
                 )
             }
             Self::MissingAsset(path) => write!(formatter, "the image is missing: {path}"),
+            Self::SequenceTooLarge(asset) => write!(
+                formatter,
+                "the frames of sequence `{asset}` decode to more pixels than a scene may hold"
+            ),
             Self::Unreadable(message) => {
                 write!(formatter, "the image could not be read: {message}")
             }
@@ -221,6 +243,29 @@ pub fn load_motion_scene_images(
         {
             return Err(MotionImageError::UnsafePath(asset.path.clone()));
         }
+        if let Some(frames) = &asset.frames {
+            // A sequence is a FOLDER. Every frame is decoded up front under a key that
+            // carries the index, and the total is bounded: a scene that named six hundred
+            // 720p frames would be a scene that cannot open, so the aggregate is refused
+            // by its own code rather than discovered as an allocation failure.
+            let mut total_pixels = 0_u64;
+            for index in 0..frames.count {
+                let name = frames.file_name(index);
+                let path = base_directory.join(relative).join(&name);
+                let bytes = std::fs::read(&path)
+                    .map_err(|_| MotionImageError::MissingAsset(path.display().to_string()))?;
+                let image = decode_motion_image(&bytes)?;
+                total_pixels += u64::from(image.width()) * u64::from(image.height());
+                if total_pixels > MAX_MOTION_SEQUENCE_PIXELS {
+                    return Err(MotionImageError::SequenceTooLarge(asset.asset_id.clone()));
+                }
+                images.insert(
+                    format!("{}{SEQUENCE_KEY_SEPARATOR}{index}", asset.asset_id),
+                    image,
+                );
+            }
+            continue;
+        }
         let path: PathBuf = base_directory.join(relative);
         let bytes = std::fs::read(&path)
             .map_err(|_| MotionImageError::MissingAsset(path.display().to_string()))?;
@@ -228,6 +273,18 @@ pub fn load_motion_scene_images(
         images.insert(asset.asset_id.clone(), image);
     }
     Ok(images)
+}
+
+/// How a sequence frame is keyed in the decoded map: `<asset_id>#<index>`.
+///
+/// The separator is `#` because an asset_id is a scene-local identity a validator keeps
+/// free of punctuation, and a lookup that had to parse this string would be a second
+/// place the naming rule lives.
+pub const SEQUENCE_KEY_SEPARATOR: char = '#';
+
+/// The key the decoded map holds `index` of `asset_id` under.
+pub fn sequence_frame_key(asset_id: &str, index: u32) -> String {
+    format!("{asset_id}{SEQUENCE_KEY_SEPARATOR}{index}")
 }
 
 /// Draws one image instruction, reusing the rasteriser's blend and rotation rules.
@@ -314,6 +371,7 @@ mod tests {
                 asset_id: "pic".to_owned(),
                 sha256: None,
                 path: asset_path.to_owned(),
+                frames: None,
             }],
             nodes: vec![MotionNode {
                 node_id: "pic".to_owned(),
@@ -341,6 +399,7 @@ mod tests {
                 letter_spacing: None,
                 corner_radius: None,
                 gradient: None,
+                path: None,
             }],
             animations: vec![],
             camera: None,

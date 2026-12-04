@@ -28,7 +28,6 @@ env:
     --disable-doc
     --disable-autodetect
     --disable-everything
-    --disable-asm
     --disable-avdevice
     --disable-avfilter
     --enable-protocol=file
@@ -45,6 +44,11 @@ env:
   # see the 9B1 review in docs/reference/security-licensing.md. Android and the Rust link
   # probe keep the minimal library-only build. The Android export profile below
   # is enabled separately after its pinned static codecs are built.
+  # `rawvideo` is here because a test reads a frame as pixels rather than as a
+  # container: `packet_splice` decodes a copy with `<ffmpeg> -f rawvideo -pix_fmt rgba -`.
+  # Without the muxer the helper answers "Requested output format 'rawvideo' is not
+  # known" and the lane reports a file with no frames, which is how two CI rounds were
+  # spent on the wrong cause. A `#` INSIDE a folded scalar is a WORD, not a comment.
   FFMPEG_HELPER_CONFIGURE_ARGS: >-
     --enable-ffmpeg
     --enable-ffprobe
@@ -55,6 +59,8 @@ env:
     --enable-encoder=mpeg4
     --enable-muxer=image2
     --enable-muxer=image2pipe
+    --enable-muxer=rawvideo
+    --enable-encoder=rawvideo
     --enable-filter=scale
     --enable-filter=setpts
     --enable-filter=format
@@ -86,7 +92,26 @@ jobs:
       - name: Install FFmpeg tools and link-probe build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg build-essential clang libclang-dev libasound2-dev pkg-config xz-utils
+          # nasm is required because the link-probe FFmpeg build keeps its x86
+          # assembly paths; configure hard-fails without it on x86_64.
+          # mesa-vulkan-drivers brings lavapipe, the software Vulkan ICD. Without it this
+          # runner has NO graphics adapter at all and wgpu answers
+          # "No suitable graphics adapter found; vulkan drivers/libraries could not be
+          # loaded, ... gl drivers/libraries could not be loaded", which turned 18 real
+          # render lanes in or_app_bridge into panics. The renderer spec already treats a
+          # software rasteriser as a legitimate, REPORTED path
+          # (docs/specs/components/renderer/spec.md), so the lane and the code were right
+          # and the runner was missing a driver. Installing it keeps the lanes strict
+          # instead of teaching them to skip whenever drawing is inconvenient.
+          sudo apt-get install -y ffmpeg build-essential clang libclang-dev libasound2-dev \
+            mesa-vulkan-drivers libvulkan1 nasm pkg-config xz-utils
+          # Fail here, in one line, rather than 18 lanes later: if lavapipe is absent the
+          # rest of this job is measuring nothing.
+          vulkaninfo --summary > /dev/null 2>&1 || sudo apt-get install -y vulkan-tools
+          vulkaninfo --summary | grep -qi "llvmpipe\|lavapipe" || {
+            echo "no software Vulkan device on this runner; render lanes cannot run here" >&2
+            exit 1
+          }
           ffmpeg -version
           ffprobe -version
 
@@ -108,6 +133,14 @@ jobs:
           tar -xJf "$archive" -C "$RUNNER_TEMP"
           cd "$source"
           read -r -a configure_args <<< "$FFMPEG_COMMON_CONFIGURE_ARGS"
+          # The common set is the minimal LIBRARY build: it enables the `wav` DEMUXER but
+          # not the `wav` MUXER, so `WavPcmExportWriter` cannot open and four stem lanes
+          # panicked with ExportEncodeError("Invalid argument"). The product exports WAV
+          # stems, so the build this job LINKS must be able to write one -- otherwise the
+          # job is testing a program the product does not ship. Added here rather than to
+          # the common set because Android and the release helper build have their own
+          # audited configure lines and neither needs this.
+          configure_args+=(--enable-muxer=wav)
           ./configure "--prefix=$prefix" "${configure_args[@]}"
           make -j2
           make install
@@ -598,6 +631,12 @@ jobs:
           OR_PACKAGED_HELPERS_DIRECTORY: ${{ github.workspace }}/apps/or_app/build/macos/Build/Products/Debug/or_app.app/Contents/MacOS
           FFMPEG_DIR: ${{ env.FFMPEG_INSTALL_PREFIX }}
           PKG_CONFIG_PATH: ${{ env.FFMPEG_INSTALL_PREFIX }}/lib/pkgconfig
+          # LIGHT: a two-second clip the packaged helper synthesises itself, so this job
+          # proves the MECHANISM (import, edit, save, restart, export, probe) in seconds
+          # instead of pulling 22 MB and encoding 720 frames of 1080p. The capacity run --
+          # the same script without this variable -- belongs to the development hosts,
+          # which is where it is run before anything is pushed.
+          OR_PACKAGED_JOURNEY_LIGHT: "1"
         run: python3 scripts/run_packaged_desktop_journey.py
 
       - name: Verify macOS ZIP install, replacement, and removal
@@ -624,7 +663,9 @@ jobs:
       - name: Install Flutter Linux build packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential clang cmake desktop-file-utils dpkg-dev libclang-dev libasound2-dev libva-dev libdrm-dev nasm ninja-build pkg-config patchelf xz-utils libgtk-3-dev liblzma-dev zlib1g-dev xvfb xauth
+          # mesa-vulkan-drivers (lavapipe) for the same reason the Rust job needs it:
+          # this runner has no graphics adapter, and the Linux journey draws real frames.
+          sudo apt-get install -y build-essential clang cmake desktop-file-utils dpkg-dev libclang-dev libasound2-dev libva-dev libdrm-dev mesa-vulkan-drivers libvulkan1 nasm ninja-build pkg-config patchelf xz-utils libgtk-3-dev liblzma-dev zlib1g-dev xvfb xauth
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # v1
@@ -828,6 +869,8 @@ jobs:
           OR_PACKAGED_HELPERS_DIRECTORY: ${{ github.workspace }}/apps/or_app/build/linux/x64/debug/bundle
           FFMPEG_DIR: ${{ env.FFMPEG_INSTALL_PREFIX }}
           PKG_CONFIG_PATH: ${{ env.FFMPEG_INSTALL_PREFIX }}/lib/pkgconfig
+          # LIGHT: the mechanism only. See the macOS step for why.
+          OR_PACKAGED_JOURNEY_LIGHT: "1"
         run: python3 scripts/run_packaged_desktop_journey.py
 
       - name: Stage package notices after the Flutter journey build
@@ -1004,6 +1047,8 @@ jobs:
           OR_PACKAGED_HELPERS_DIRECTORY: ${{ github.workspace }}/apps/or_app/build/windows/x64/runner/Debug
           FFMPEG_DIR: ${{ env.FFMPEG_INSTALL_PREFIX }}
           PKG_CONFIG_PATH: ${{ env.FFMPEG_INSTALL_PREFIX }}/lib/pkgconfig
+          # LIGHT: the mechanism only. See the macOS step for why.
+          OR_PACKAGED_JOURNEY_LIGHT: "1"
         run: python scripts/run_packaged_desktop_journey.py
 
       - name: Verify Windows ZIP install, replacement, and removal

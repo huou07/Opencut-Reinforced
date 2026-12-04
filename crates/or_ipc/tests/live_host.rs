@@ -85,6 +85,7 @@ fn export_job_requests_share_the_live_application_and_ipc_route_without_mutation
         fn handle_export_request(
             &self,
             _session: &or_core::ProjectSession,
+            _project_path: Option<&std::path::Path>,
             request: ExportRequest,
         ) -> ExportResponse {
             self.0.lock().unwrap().push(request);
@@ -94,12 +95,15 @@ fn export_job_requests_share_the_live_application_and_ipc_route_without_mutation
                     id: JobId::generate(),
                     kind: JobKind::Export,
                     state: JobState::Running,
+                    owner: or_core::JobOwnerId::shared(),
+                    priority: or_core::JobPriority::Normal,
                     sequence: 0,
                     progress: Some(JobProgress {
                         completed: 3,
                         total: 9,
                     }),
                     detail: None,
+                    failure_code: None,
                     failure_message: None,
                 },
             )
@@ -133,6 +137,10 @@ fn export_job_requests_share_the_live_application_and_ipc_route_without_mutation
         quality: or_core::ExportQuality::Quality,
         short_side: None,
         performance: or_core::ExportPerformance::default(),
+        transparent_background: None,
+        // A first export renders every frame; a re-render may name a
+        // previous delivery here and copy what the project has not changed.
+        reuse_from: None,
     };
 
     let ApplicationResponse::Export(started) = host
@@ -475,6 +483,7 @@ fn in_process_host_keeps_the_shared_command_path_without_an_ipc_descriptor() {
         fn handle_export_request(
             &self,
             _session: &or_core::ProjectSession,
+            _project_path: Option<&std::path::Path>,
             _request: ExportRequest,
         ) -> ExportResponse {
             ExportResponse::failure("UNUSED_TEST_HANDLER", "export is unused in this test")
@@ -748,4 +757,43 @@ fn a_motion_render_does_not_block_queries() {
     let response = worker.join().unwrap().unwrap();
     assert!(matches!(response, ApplicationSuccess::MotionMaterialize(_)));
     query.join().unwrap();
+}
+
+/// A host that was given no export handler SAYS SO, with a stable code.
+///
+/// This is the answer a headless `or session serve` used to give every agent: it
+/// could edit a project and could not deliver it, because the server constructor
+/// attached no handlers at all. The code is the contract — a caller has to be able
+/// to tell "this host cannot export" from "this export failed".
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[test]
+fn a_host_without_handlers_names_the_missing_runtime_instead_of_failing_silently() {
+    let directory = TestDirectory::new();
+    let session = ProjectFileSession::create_new(directory.project_path(), "A").unwrap();
+    let host = LiveProjectHost::in_process_with_runtimes(session, None, None, None);
+    let described = host.describe().unwrap();
+    let request = ExportRequest::Start {
+        project_id: described.summary.project_id,
+        project_instance_id: described.summary.project_instance_id,
+        expected_project_revision: described.summary.project_revision,
+        destination: directory
+            .0
+            .join("output.mkv")
+            .to_string_lossy()
+            .into_owned(),
+        profile: or_core::ExportProfile::MatroskaFfv1PcmS16le,
+        quality: or_core::ExportQuality::Quality,
+        short_side: None,
+        performance: or_core::ExportPerformance::default(),
+        transparent_background: None,
+        reuse_from: None,
+    };
+    let ApplicationResponse::Export(answer) = host
+        .handle_application_request(ApplicationRequest::Export(request))
+        .unwrap()
+    else {
+        panic!("expected an export response");
+    };
+    assert!(!answer.succeeded);
+    assert_eq!(answer.error_code, "EXPORT_RUNTIME_UNAVAILABLE");
 }

@@ -15,4 +15,16 @@ or_tools = { path = "../or_tools" }
 or_motion = { path = "../or_motion" }
 or_render = { path = "../or_render" }
 or_ipc = { path = "../or_ipc" }
+# The headless verbs (`or session serve`, `or motion materialize`) need the SAME
+# handler the app attaches, so an agent over IPC can export and materialise. The
+# alternative was a second copy of the export pipeline in the CLI, which is the
+# "two answers to one question" defect this project has paid for repeatedly.
+or_app_bridge = { path = "../or_app_bridge" }
 serde_json = "1.0.151"
+# A scratch folder that removes itself. A PRODUCT dependency here, not a dev one: the CLI
+# stages `asset insert`'s pictures in a temp folder that must outlive the call that writes
+# it, and before this guard every insert left that folder behind with a fresh UUID.
+or_scratch = { path = "../or_scratch" }
+
+[lints]
+workspace = true

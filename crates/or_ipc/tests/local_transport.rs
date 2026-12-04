@@ -146,6 +146,17 @@ fn real_local_transport_runs_semantic_requests_saves_and_shuts_down_cleanly() {
             "timeline.marker.delete",
             "timeline.sequence.set_frame_rate",
             "timeline.sequence.set_canvas",
+            "timeline.sequence.set_shutter",
+            "timeline.master.set",
+            "timeline.buses.set",
+            "timeline.sequences.create",
+            "shader.add",
+            "shader.update",
+            "shader.remove",
+            "timeline.sequences.rename",
+            "timeline.sequences.remove",
+            "timeline.sequences.command",
+            "timeline.clips.link",
         ]
     );
     assert_eq!(
@@ -163,6 +174,9 @@ fn real_local_transport_runs_semantic_requests_saves_and_shuts_down_cleanly() {
             "timeline.snap",
             "timeline.markers",
             "timeline.sequence.settings",
+            "project.sequences",
+            "project.sequence.timeline",
+            "project.shaders",
         ]
     );
     let describe_json = serde_json::to_string(&describe).unwrap();

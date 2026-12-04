@@ -134,6 +134,23 @@ class ToggleGuidesIntent extends Intent {
   const ToggleGuidesIntent();
 }
 
+/// Arms or disarms placing the selected clip's mask in the viewer (`Shift+M`).
+///
+/// Plain `M` belongs to the marker, and the mask is the rarer of the two verbs,
+/// so the mask takes the modified form and keeps the mnemonic.
+class MaskEditingIntent extends Intent {
+  const MaskEditingIntent();
+}
+
+/// Arms or disarms placing the selected clip's four corners (`P`).
+///
+/// `P` is free and its mnemonic is the feature's own name, so unlike the mask it
+/// needs no modifier: a pin is a verb a person will reach for repeatedly while
+/// matching a screen, and a chord there is friction for nothing.
+class CornerPinEditingIntent extends Intent {
+  const CornerPinEditingIntent();
+}
+
 class ExportProjectIntent extends Intent {
   const ExportProjectIntent();
 }

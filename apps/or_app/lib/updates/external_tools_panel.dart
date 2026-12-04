@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:or_app_bridge/or_app_bridge.dart' as rust;
@@ -37,6 +41,9 @@ class CompanionTool {
     required this.version,
     required this.detail,
     required this.launchable,
+    this.jobLabel,
+    this.jobInputLabel,
+    this.jobInputExtensions = const <String>[],
   });
 
   factory CompanionTool.fromBridge(rust.ExternalToolView view) {
@@ -62,6 +69,9 @@ class CompanionTool {
       version: view.version,
       detail: view.detail,
       launchable: view.launchable,
+      jobLabel: view.jobLabel,
+      jobInputLabel: view.jobInputLabel,
+      jobInputExtensions: view.jobInputExtensions,
     );
   }
 
@@ -89,7 +99,19 @@ class CompanionTool {
   final String detail;
   final bool launchable;
 
+  /// The one-click job this tool offers, when it has one.
+  final String? jobLabel;
+
+  /// The file that job cannot start without, when it needs one.
+  final String? jobInputLabel;
+
+  /// Extensions the file dialog offers for that file; empty means any file.
+  final List<String> jobInputExtensions;
+
   bool get ready => state == 'ready';
+
+  /// True when starting this job has to ask for a file first.
+  bool get jobNeedsInput => jobLabel != null && jobInputLabel != null;
 }
 
 /// Loads the catalog and its probe results.
@@ -118,6 +140,142 @@ Future<String> launchCompanionTool(String id) async {
   return result.detail;
 }
 
+/// One background run of a companion, as the panel shows it.
+///
+/// The record lives in Rust and both the panel and `or tools status` read it,
+/// so this type is only the screen's copy: a job started from a terminal shows
+/// up in the panel, and a job started here is visible to the CLI.
+class CompanionRunState {
+  const CompanionRunState({
+    required this.running,
+    required this.pid,
+    required this.elapsedSeconds,
+    required this.exitCode,
+    required this.lastLine,
+    required this.detail,
+    this.output,
+  });
+
+  factory CompanionRunState.fromBridge(rust.CompanionRunView view) {
+    return CompanionRunState(
+      running: view.running,
+      pid: view.pid,
+      elapsedSeconds: view.elapsedSeconds.toInt(),
+      exitCode: view.exitCode,
+      lastLine: view.lastLine,
+      detail: view.detail,
+      output: view.output,
+    );
+  }
+
+  final bool running;
+  final int pid;
+  final int elapsedSeconds;
+  final int? exitCode;
+  final String lastLine;
+  final String detail;
+  final String? output;
+}
+
+/// Reads every recorded run, keyed by tool id.
+typedef CompanionRunLoader = Future<Map<String, CompanionRunState>> Function();
+
+/// Starts a tool's one-click job in the background.
+typedef CompanionRunStarter = Future<CompanionRunState> Function(String id);
+
+/// Starts a job that needs one file, with the file the person picked.
+typedef CompanionJobWithInputStarter = Future<CompanionRunState> Function(
+  String id,
+  String inputPath,
+);
+
+/// Asks the person for the one file a job needs.
+typedef CompanionInputPicker = Future<String?> Function(CompanionTool tool);
+
+/// What a person chose about a file that holds more than one thing to draw.
+///
+/// A `.riv` can carry four artboards and, on each, both an animation and a state machine.
+/// The panel asks; this says what the answer was. Empty fields mean "whatever the file
+/// opens with", which is what the catalog's own arguments already do.
+class CompanionJobChoice {
+  const CompanionJobChoice({this.artboard, this.stateMachine, this.animation});
+
+  final String? artboard;
+  final String? stateMachine;
+  final String? animation;
+
+  bool get isDefault =>
+      artboard == null && stateMachine == null && animation == null;
+}
+
+/// Expected to become `CompanionJobWithChoiceStarter`.
+typedef CompanionJobWithChoiceStarter = Future<CompanionRunState> Function(
+  String id,
+  String inputPath,
+  CompanionJobChoice choice,
+);
+
+/// Asks the tool what the chosen file holds, when the tool can say.
+///
+/// Injected like every other call so a lane can answer without a real helper, and
+/// nullable so a panel with no channel still reports a job rather than failing to start
+/// one.
+typedef CompanionInputDescriber = Future<String?> Function(
+  String id,
+  String inputPath,
+);
+
+/// Stops whatever that tool is running.
+typedef CompanionRunStopper = Future<CompanionRunState> Function(String id);
+
+Future<Map<String, CompanionRunState>> loadCompanionRuns() async {
+  final runs = await rust.companionRuns();
+  return {for (final run in runs) run.id: CompanionRunState.fromBridge(run)};
+}
+
+/// Asks the tool what the file it is about to render holds, when it can answer.
+///
+/// A format that carries several things to draw makes "start" ambiguous, and the answer
+/// is shown before the job runs rather than after. `null` means the tool cannot describe
+/// its input, which is not a failure.
+Future<String?> describeCompanionInput(String id, String inputPath) async {
+  return rust.describeCompanionInput(id: id, inputPath: inputPath);
+}
+
+/// Starts a job with the file the person picked and what they chose about it.
+Future<CompanionRunState> startCompanionJobWithChoices(
+  String id,
+  String inputPath,
+  CompanionJobChoice choice,
+) async {
+  return CompanionRunState.fromBridge(
+    await rust.startCompanionJobWithChoices(
+      id: id,
+      inputPath: inputPath,
+      artboard: choice.artboard,
+      stateMachine: choice.stateMachine,
+      animation: choice.animation,
+    ),
+  );
+}
+
+Future<CompanionRunState> startCompanionJob(String id) async {
+  return CompanionRunState.fromBridge(await rust.startCompanionJob(id: id));
+}
+
+Future<CompanionRunState> startCompanionJobWithInput(
+  String id,
+  String inputPath,
+) async {
+  return CompanionRunState.fromBridge(
+    await rust.startCompanionJobWithInput(id: id, inputPath: inputPath),
+  );
+}
+
+Future<CompanionRunState> stopCompanionJob(String id) async {
+  return CompanionRunState.fromBridge(await rust.stopCompanionJob(id: id));
+}
+
 /// Settings surface for programs OR uses but does not own.
 ///
 /// It answers four questions per tool before a person commits to anything:
@@ -131,12 +289,34 @@ class ExternalToolsPanel extends StatefulWidget {
     this.checker = checkCompanionTool,
     this.launcher = launchCompanionTool,
     this.opener,
+    this.runLoader = loadCompanionRuns,
+    this.runStarter = startCompanionJob,
+    this.runStarterWithInput = startCompanionJobWithInput,
+    this.runStarterWithChoice = startCompanionJobWithChoices,
+    this.inputDescriber = describeCompanionInput,
+    this.runStopper = stopCompanionJob,
+    this.pickJobInput,
   });
 
   final CompanionToolLoader loader;
   final CompanionToolChecker checker;
   final CompanionToolLauncher launcher;
   final CompanionPageOpener? opener;
+  final CompanionRunLoader runLoader;
+  final CompanionRunStarter runStarter;
+  final CompanionJobWithInputStarter runStarterWithInput;
+
+  /// Starts a job that needs a file AND a choice about it.
+  final CompanionJobWithChoiceStarter? runStarterWithChoice;
+
+  /// Asks the tool what the picked file holds; null when this window cannot ask.
+  final CompanionInputDescriber? inputDescriber;
+  final CompanionRunStopper runStopper;
+
+  /// The file dialog for a job that cannot run without one. Null when the
+  /// surrounding screen has no picker, and then the row says so instead of
+  /// offering a button that cannot finish.
+  final CompanionInputPicker? pickJobInput;
 
   @override
   State<ExternalToolsPanel> createState() => _ExternalToolsPanelState();
@@ -149,11 +329,183 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
   final Map<String, List<String>> _setupOutput = <String, List<String>>{};
   String? _expanded;
   String? _error;
+  Map<String, CompanionRunState> _runs = <String, CompanionRunState>{};
+  final Set<String> _runBusy = <String>{};
+
+  /// What the last file chosen for a tool held, by tool id.
+  final Map<String, String> _described = <String, String>{};
+  Timer? _poll;
 
   @override
   void initState() {
     super.initState();
     _tools = widget.loader();
+    _refreshRuns();
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  /// Reads the recorded runs and keeps a slow clock on them while one is live.
+  ///
+  /// The record is Rust's, not the panel's: a job started by `or tools start`
+  /// appears here, and a panel that is closed does not stop the job.
+  Future<void> _refreshRuns() async {
+    try {
+      final runs = await widget.runLoader();
+      if (!mounted) return;
+      setState(() => _runs = runs);
+      _watchForRunning(runs.values.any((run) => run.running));
+    } catch (_) {
+      // A run record that cannot be read is not a reason to hide the catalog:
+      // the rows still show install state, which is what the screen is for.
+      _watchForRunning(false);
+    }
+  }
+
+  void _watchForRunning(bool running) {
+    if (running) {
+      _poll ??= Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => _refreshRuns(),
+      );
+    } else {
+      _poll?.cancel();
+      _poll = null;
+    }
+  }
+
+  /// What a described file offers, read as the helper prints it.
+  ///
+  /// The shape is the program's own JSON, so this reads the two arrays it needs and
+  /// treats anything else as "nothing to choose". Parsing it here rather than in Rust
+  /// keeps the choice in the layer that asks the person: a program that grows a field
+  /// must not require a change to the engine.
+  static List<String> _names(dynamic value) {
+    if (value is! List) return const <String>[];
+    return [
+      for (final entry in value)
+        if (entry is String && entry.isNotEmpty) entry,
+    ];
+  }
+
+  /// Asks which artboard, and which way to advance it, when the file offers a choice.
+  ///
+  /// A file with ONE artboard and nothing else to pick is started without a dialog, so
+  /// the common case does not grow a step. `null` means the person backed out.
+  Future<CompanionJobChoice?> _askChoice(
+    CompanionTool tool,
+    String described,
+    String inputPath,
+  ) async {
+    dynamic parsed;
+    try {
+      parsed = jsonDecode(described);
+    } on FormatException {
+      return const CompanionJobChoice();
+    }
+    final artboards = parsed is Map ? parsed['artboards'] : null;
+    if (artboards is! List || artboards.isEmpty) {
+      return const CompanionJobChoice();
+    }
+    // One artboard is not a choice; a file with several is.
+    final first = artboards.first;
+    if (artboards.length == 1 && first is Map) {
+      final names = _names(first['state_machines']);
+      if (names.length <= 1) return const CompanionJobChoice();
+    }
+    if (!mounted) return null;
+    return showDialog<CompanionJobChoice>(
+      context: context,
+      builder: (context) => _JobChoiceDialog(
+        tool: tool,
+        artboards: artboards,
+        inputPath: inputPath,
+      ),
+    );
+  }
+
+  Future<void> _startJob(CompanionTool tool) async {
+    if (_runBusy.contains(tool.id)) return;
+    // A renderer needs the animation it should render: the dialog is part of
+    // starting the job, so the button is the whole flow and no path is typed.
+    String? inputPath;
+    CompanionJobChoice? chosen;
+    if (tool.jobNeedsInput) {
+      final pick = widget.pickJobInput;
+      if (pick == null) {
+        setState(
+          () => _error =
+              '${tool.name} needs a ${tool.jobInputLabel} file, and this '
+              'window has no file dialog to ask for one.',
+        );
+        return;
+      }
+      inputPath = await pick(tool);
+      // A cancelled dialog is not an error: nothing was asked to happen.
+      if (inputPath == null || inputPath.isEmpty || !mounted) return;
+      // What the file HOLDS, before the render rather than after it. A format that
+      // carries several artboards, or both an animation and a state machine, cannot be
+      // rendered "as the default" without choosing one on the person's behalf.
+      final describe = widget.inputDescriber;
+      if (describe != null) {
+        try {
+          final described = await describe(tool.id, inputPath);
+          if (described != null && described.isNotEmpty && mounted) {
+            setState(() => _described[tool.id] = described);
+            final choice = await _askChoice(tool, described, inputPath);
+            if (choice == null) return;
+            chosen = choice;
+          }
+        } catch (error) {
+          // A tool that cannot answer is not a tool that cannot render; the job still
+          // runs, and the panel says why it has nothing to show.
+          if (mounted) {
+            setState(() => _described[tool.id] = 'could not be read: $error');
+          }
+        }
+      }
+    }
+    setState(() => _runBusy.add(tool.id));
+    try {
+      final starter = widget.runStarterWithChoice;
+      final run = inputPath == null
+          ? await widget.runStarter(tool.id)
+          : starter != null && chosen != null
+          ? await starter(tool.id, inputPath, chosen)
+          : await widget.runStarterWithInput(tool.id, inputPath);
+      if (!mounted) return;
+      setState(() => _runs = {..._runs, tool.id: run});
+      _notify('${tool.name}: ${run.detail}');
+      _watchForRunning(true);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = '${tool.name} could not start: $error');
+      }
+    } finally {
+      if (mounted) setState(() => _runBusy.remove(tool.id));
+    }
+  }
+
+  Future<void> _stopJob(CompanionTool tool) async {
+    if (_runBusy.contains(tool.id)) return;
+    setState(() => _runBusy.add(tool.id));
+    try {
+      final run = await widget.runStopper(tool.id);
+      if (!mounted) return;
+      setState(() => _runs = {..._runs, tool.id: run});
+      _notify('${tool.name}: ${run.detail}');
+      _watchForRunning(run.running);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = '${tool.name} could not stop: $error');
+      }
+    } finally {
+      if (mounted) setState(() => _runBusy.remove(tool.id));
+    }
   }
 
   void _reload() {
@@ -189,8 +541,17 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
   /// the probe found rather than an assumption that it worked.
   Future<void> _runSetup(CompanionTool tool, {required bool remove}) async {
     if (_settingUp.contains(tool.id)) return;
+    final directory = tool.projectScoped
+        ? (await CompanionSetup.companionDirectory(tool.id)).path
+        : null;
     final command = remove
-        ? CompanionSetup.removalFor(tool.installCommand)
+        ? CompanionSetup.removalFor(
+            tool.installCommand,
+            projectScoped: tool.projectScoped,
+            directory: directory,
+          )
+        : tool.projectScoped
+        ? CompanionSetup.projectScopedInstall(tool.installCommand, directory!)
         : tool.installCommand;
     if (command == null) return;
     setState(() {
@@ -207,6 +568,19 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
     if (!mounted) return;
     setState(() => _settingUp.remove(tool.id));
     _notify(result.summary);
+    // npm takes the package out but leaves the folder it was told to use, and
+    // that folder belongs to this app alone: removing it is what makes the
+    // row's "Uninstall removes that folder install" true instead of tidy-sounding.
+    if (remove && tool.projectScoped && directory != null && result.succeeded) {
+      try {
+        await CompanionSetup.removeCompanionDirectory(directory);
+      } on FileSystemException {
+        // npm already removed what it installed; a leftover empty folder is a
+        // smaller problem than a failed removal reported as a failure.
+        // npm already removed what it installed; a leftover empty folder is a
+        // smaller problem than a failed removal reported as a failure.
+      }
+    }
     if (result.succeeded) await _check(tool);
   }
 
@@ -327,13 +701,19 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
                   checking: _checking.contains(tool.id),
                   settingUp: _settingUp.contains(tool.id),
                   setupOutput: _setupOutput[tool.id] ?? const <String>[],
-                  onSetup: tool.installCommand == null
+                  // One action that applies, never two that contradict: set
+                  // up while it is missing, uninstall while it is there.
+                  onSetup: tool.installCommand == null || tool.ready
                       ? null
                       : () => _runSetup(tool, remove: false),
                   onRemove:
-                      CompanionSetup.removalFor(tool.installCommand) == null
-                      ? null
-                      : () => _runSetup(tool, remove: true),
+                      tool.ready &&
+                          CompanionSetup.canRemove(
+                            tool.installCommand,
+                            projectScoped: tool.projectScoped,
+                          )
+                      ? () => _runSetup(tool, remove: true)
+                      : null,
                   onToggle: () => setState(
                     () => _expanded = _expanded == tool.id ? null : tool.id,
                   ),
@@ -345,6 +725,11 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
                       ? null
                       : () => _copy(tool.installCommand!, 'Install command'),
                   onCopyRemove: () => _copy(tool.removeHint, 'Removal note'),
+                  run: _runs[tool.id],
+                  runBusy: _runBusy.contains(tool.id),
+                  onStartJob: () => _startJob(tool),
+                  described: _described[tool.id],
+                  onStopJob: () => _stopJob(tool),
                 ),
                 if (tool != tools.last)
                   const Divider(height: 1, color: OrColors.border),
@@ -405,6 +790,140 @@ class _Failure extends StatelessWidget {
   }
 }
 
+/// Asks which artboard to draw and which way to advance it.
+///
+/// Deliberately two dropdowns and a Start: a file with four artboards is a question with
+/// four answers, and the alternative — rendering the first one and saying nothing — is
+/// how a person ends up exporting the wrong artboard and reading their own name in the
+/// footer.
+class _JobChoiceDialog extends StatefulWidget {
+  const _JobChoiceDialog({
+    required this.tool,
+    required this.artboards,
+    required this.inputPath,
+  });
+
+  final CompanionTool tool;
+  final List<dynamic> artboards;
+  final String inputPath;
+
+  @override
+  State<_JobChoiceDialog> createState() => _JobChoiceDialogState();
+}
+
+class _JobChoiceDialogState extends State<_JobChoiceDialog> {
+  String? _artboard;
+  String? _stateMachine;
+  String? _animation;
+
+  Map<String, dynamic> get _chosen {
+    final name = _artboard;
+    for (final entry in widget.artboards) {
+      // Braces because the body is longer than the condition: the lint exists for the
+      // case where a second statement is added under it and silently runs every time.
+      if (entry is Map && entry['name'] == name) {
+        return entry.cast<String, dynamic>();
+      }
+    }
+    final first = widget.artboards.first;
+    return first is Map ? first.cast<String, dynamic>() : <String, dynamic>{};
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final names = <String>[
+      for (final entry in widget.artboards)
+        if (entry is Map && entry['name'] is String) entry['name'] as String,
+    ];
+    final chosen = _chosen;
+    final machines = _ExternalToolsPanelState._names(chosen['state_machines']);
+    final animations = _ExternalToolsPanelState._names(chosen['animations']);
+    return AlertDialog(
+      key: const ValueKey('job-choice-dialog'),
+      title: Text('What should ${widget.tool.name} draw?'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (names.length > 1) ...[
+            const Text('Artboard'),
+            DropdownButton<String>(
+              key: const ValueKey('job-choice-artboard'),
+              value: _artboard ?? names.first,
+              isExpanded: true,
+              items: [
+                for (final name in names)
+                  DropdownMenuItem(value: name, child: Text(name)),
+              ],
+              onChanged: (value) => setState(() {
+                _artboard = value;
+                // The machines and animations belong to the artboard, so a new artboard
+                // starts from ITS own defaults rather than from the old one's.
+                _stateMachine = null;
+                _animation = null;
+              }),
+            ),
+          ],
+          if (machines.length > 1) ...[
+            const SizedBox(height: OrSpacing.x2),
+            const Text('State machine'),
+            DropdownButton<String>(
+              key: const ValueKey('job-choice-state-machine'),
+              value: _stateMachine ?? machines.first,
+              isExpanded: true,
+              items: [
+                for (final name in machines)
+                  DropdownMenuItem(value: name, child: Text(name)),
+              ],
+              onChanged: (value) => setState(() => _stateMachine = value),
+            ),
+          ],
+          // A file that draws the same thing either way is not a question. The dialog
+          // only offers what the file actually has.
+          if (animations.isNotEmpty && machines.isEmpty) ...[
+            const SizedBox(height: OrSpacing.x2),
+            const Text('Animation'),
+            DropdownButton<String>(
+              key: const ValueKey('job-choice-animation'),
+              value: _animation ?? animations.first,
+              isExpanded: true,
+              items: [
+                for (final name in animations)
+                  DropdownMenuItem(value: name, child: Text(name)),
+              ],
+              onChanged: (value) => setState(() => _animation = value),
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('job-choice-cancel'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('job-choice-start'),
+          onPressed: () => Navigator.of(context).pop(
+            CompanionJobChoice(
+              // Only send what was actually chosen: an unset field means "whatever the
+              // file opens with", which is what the program already does.
+              artboard: names.length > 1 ? (_artboard ?? names.first) : null,
+              stateMachine: machines.length > 1
+                  ? (_stateMachine ?? machines.first)
+                  : null,
+              animation: animations.isNotEmpty && machines.isEmpty
+                  ? (_animation ?? animations.first)
+                  : null,
+            ),
+          ),
+          child: const Text('Render'),
+        ),
+      ],
+    );
+  }
+}
+
 class _ToolRow extends StatelessWidget {
   const _ToolRow({
     required this.tool,
@@ -421,6 +940,11 @@ class _ToolRow extends StatelessWidget {
     required this.onHome,
     required this.onCopyInstall,
     required this.onCopyRemove,
+    required this.run,
+    required this.runBusy,
+    required this.onStartJob,
+    required this.onStopJob,
+    required this.described,
   });
 
   final CompanionTool tool;
@@ -437,6 +961,13 @@ class _ToolRow extends StatelessWidget {
   final VoidCallback onHome;
   final VoidCallback? onCopyInstall;
   final VoidCallback onCopyRemove;
+  final CompanionRunState? run;
+  final bool runBusy;
+
+  /// What the last file chosen for this tool held, when the tool could say.
+  final String? described;
+  final VoidCallback onStartJob;
+  final VoidCallback onStopJob;
 
   Color get _stateColor => switch (tool.state) {
     'ready' => OrColors.success,
@@ -445,10 +976,14 @@ class _ToolRow extends StatelessWidget {
   };
 
   String get _stateLabel => switch (tool.state) {
+    // A tool in OR's own folder was installed by this app, so the label says
+    // that and the version; "Ready" would suggest something on PATH.
+    'ready' when tool.projectScoped =>
+      tool.version == null ? 'Installed' : 'Installed · ${tool.version}',
     'ready' => tool.version == null ? 'Ready' : 'Ready · ${tool.version}',
     'failed' => 'Needs attention',
     'unsupported' => 'Not on this platform',
-    'project_scoped' => 'Installed per project',
+    'project_scoped' => 'Installed inside a project',
     _ => 'Not installed',
   };
 
@@ -646,7 +1181,9 @@ class _ToolRow extends StatelessWidget {
           if (tool.projectScoped) ...[
             const SizedBox(height: OrSpacing.x2),
             const Text(
-              'Installed per project, not for the whole machine.',
+              "Lives in OR's own folder rather than on PATH, so it is set up "
+              'once and every project can use it. Uninstall removes that folder '
+              'install; nothing else on this machine changes.',
               style: TextStyle(
                 color: OrColors.textMuted,
                 fontSize: OrType.tinySize,
@@ -660,7 +1197,13 @@ class _ToolRow extends StatelessWidget {
                 FilledButton(
                   key: ValueKey('companion-tool-${tool.id}-setup'),
                   onPressed: settingUp ? null : onSetup,
-                  child: Text(tool.ready ? 'Run setup again' : 'Set up here'),
+                  child: Text(
+                    settingUp
+                        ? 'Setting up…'
+                        : tool.ready
+                        ? 'Run setup again'
+                        : 'Set up here',
+                  ),
                 ),
               if (onSetup != null) const SizedBox(width: OrSpacing.x2),
               if (settingUp)
@@ -701,6 +1244,101 @@ class _ToolRow extends StatelessWidget {
                 ),
               ),
             ),
+          ],
+          if (tool.jobLabel != null || run != null) ...[
+            const SizedBox(height: OrSpacing.x3),
+            const Text('Background run', style: OrType.control),
+            const SizedBox(height: OrSpacing.x1),
+            if (tool.jobLabel != null)
+              Text(
+                '${tool.jobLabel!}. It runs outside the window, keeps going when '
+                'this panel closes, and stops when you ask it to.'
+                '${tool.jobNeedsInput ? ' Starting asks for the ${tool.jobInputLabel} file it should use, and uses that file where it is.' : ''}',
+                key: ValueKey('companion-tool-${tool.id}-job-label'),
+                style: const TextStyle(
+                  color: OrColors.textSecondary,
+                  fontSize: OrType.metadataCompactSize,
+                  height: 1.4,
+                ),
+              ),
+            const SizedBox(height: OrSpacing.x2),
+            Row(
+              children: [
+                if (run?.running ?? false)
+                  OutlinedButton(
+                    key: ValueKey('companion-tool-${tool.id}-job-stop'),
+                    onPressed: runBusy ? null : onStopJob,
+                    child: const Text('Stop'),
+                  )
+                else if (tool.ready && tool.jobLabel != null)
+                  FilledButton(
+                    key: ValueKey('companion-tool-${tool.id}-job-start'),
+                    onPressed: runBusy ? null : onStartJob,
+                    // The ellipsis is the promise that a dialog follows before
+                    // anything runs; without it the button looks instant.
+                    child: Text(
+                      tool.jobNeedsInput
+                          ? 'Choose a file and run…'
+                          : 'Run in the background',
+                    ),
+                  ),
+                if (runBusy) ...[
+                  const SizedBox(width: OrSpacing.x2),
+                  const SizedBox.square(
+                    dimension: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ],
+              ],
+            ),
+            // What the last chosen file held. Shown whether or not the run has started,
+            // because it is what tells a person whether the job would draw the artboard
+            // they meant — and it stays after the run so the answer outlives the button.
+            if (described != null) ...[
+              const SizedBox(height: OrSpacing.x2),
+              Text(
+                described!,
+                key: ValueKey('companion-tool-${tool.id}-described'),
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 11,
+                  height: 1.4,
+                ),
+              ),
+            ],
+            if (run != null) ...[
+              const SizedBox(height: OrSpacing.x2),
+              Text(
+                run!.detail,
+                key: ValueKey('companion-tool-${tool.id}-job-state'),
+                style: TextStyle(
+                  color: run!.running ? OrColors.success : OrColors.textMuted,
+                  fontSize: OrType.metadataCompactSize,
+                ),
+              ),
+              if (run!.lastLine.isNotEmpty)
+                Text(
+                  'Last line: ${run!.lastLine}',
+                  key: ValueKey('companion-tool-${tool.id}-job-last-line'),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: OrType.tinySize,
+                    color: OrColors.textMuted,
+                  ),
+                ),
+              if (run!.output != null)
+                Text(
+                  'Writes: ${run!.output}',
+                  key: ValueKey('companion-tool-${tool.id}-job-output'),
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: OrType.tinySize,
+                    color: OrColors.textMuted,
+                  ),
+                ),
+            ],
           ],
           const SizedBox(height: OrSpacing.x2),
           Wrap(

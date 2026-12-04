@@ -35,7 +35,7 @@ pub(crate) fn publish_rgba_frame(
     width: u32,
     height: u32,
     timestamp: RationalTime,
-    rgba: &[u8],
+    rgba: Vec<u8>,
 ) -> Result<(), or_runtime::ViewerTextureError> {
     adapter().publish_rgba(generation, width, height, timestamp, rgba)
 }
@@ -79,8 +79,14 @@ pub extern "C" fn or_viewer_publish_rgba(
     if expected_length != length {
         return false;
     }
+    // SAFETY: the C side promises `pixels`/`length` describe the pixels of the
+    // frame it is lending; `length` was just checked against the descriptor's
+    // expected byte count, and the slice is used only for this copy and does
+    // not outlive it.
     let rgba = unsafe { slice::from_raw_parts(pixels, length) };
-    publish_rgba_frame(generation, width, height, RationalTime::ZERO, rgba).is_ok()
+    adapter()
+        .publish_rgba_copy(generation, width, height, RationalTime::ZERO, rgba)
+        .is_ok()
 }
 
 /// Acquires the latest valid frame for a Flutter pixel-buffer callback.
@@ -102,6 +108,10 @@ pub extern "C" fn or_viewer_acquire_latest(output: *mut OrViewerPixelBuffer) -> 
         height: descriptor.height() as usize,
         release_context: Box::into_raw(lease).cast(),
     };
+    // SAFETY: `buffer`/`output` were checked for null and for the descriptor's
+    // expected length above, and the `ViewerFrameLease` in `release_context`
+    // keeps the pixels alive until the C side calls the release entry point, so
+    // the read cannot race the frame being recycled.
     unsafe { output.write(buffer) };
     true
 }
@@ -110,6 +120,10 @@ pub extern "C" fn or_viewer_acquire_latest(output: *mut OrViewerPixelBuffer) -> 
 #[unsafe(no_mangle)]
 pub extern "C" fn or_viewer_release_frame(release_context: *mut c_void) {
     if !release_context.is_null() {
+        // SAFETY: `release_context` is the pointer `or_viewer_acquire_frame`
+        // produced with `Box::into_raw` for exactly this type, and the C side
+        // calls this entry point once per acquired frame, so the `Box` is
+        // reconstructed and dropped exactly once.
         drop(unsafe { Box::from_raw(release_context.cast::<ViewerFrameLease>()) });
     }
 }
@@ -120,6 +134,9 @@ pub extern "C" fn or_viewer_frame_generation(release_context: *const c_void) -> 
     if release_context.is_null() {
         return 0;
     }
+    // SAFETY: as in the release entry point, `release_context` is a live
+    // `ViewerFrameLease` pointer the acquire call produced and the C side has
+    // not released yet; only an immutable borrow is taken.
     unsafe { &*release_context.cast::<ViewerFrameLease>() }.generation()
 }
 

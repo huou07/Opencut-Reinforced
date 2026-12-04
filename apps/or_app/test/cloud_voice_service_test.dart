@@ -194,7 +194,7 @@ void main() {
             body: SingleChildScrollView(
               child: CloudVoiceSettingsPanel(
                 settings: const NarrationSettings(voice: '', locale: ''),
-                onChanged: (_) {},
+                onAzureRegionChanged: (_) {},
                 keychain: NarrationKeychain(
                   timeout: Duration(milliseconds: 20),
                 ),
@@ -243,7 +243,7 @@ void main() {
           body: SingleChildScrollView(
             child: CloudVoiceSettingsPanel(
               settings: const NarrationSettings(),
-              onChanged: (_) {},
+              onAzureRegionChanged: (_) {},
               service: _FakeCloud(),
             ),
           ),

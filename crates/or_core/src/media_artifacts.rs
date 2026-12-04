@@ -5,7 +5,7 @@ use crate::{
     },
     jobs::{
         JobCancelError, JobCancelOutcome, JobContext, JobFailure, JobId, JobKind, JobManager,
-        JobManagerConfig, JobSnapshot, JobState, JobSubmitError,
+        JobManagerConfig, JobOwnerId, JobPriority, JobSnapshot, JobState, JobSubmitError,
     },
     media::{MediaId, MediaItem, MediaStreamMetadata},
     time::RationalTime,
@@ -573,7 +573,17 @@ impl MediaArtifactService {
         };
         let job_id = self
             .jobs
-            .submit_with_completion(job_kind, body, completion)
+            .submit_with_completion(
+                // Artifact generation is app-wide work: a thumbnail or waveform belongs
+                // to the cache, not to a project, and several projects may be waiting on
+                // the same key. `shared` keeps them in one fairness bucket rather than
+                // letting whichever project asked first own the result.
+                JobOwnerId::shared(),
+                JobPriority::Normal,
+                job_kind,
+                body,
+                completion,
+            )
             .map_err(map_submit_error)?;
         state.in_flight.insert(request_key, job_id);
         *lock_value(&completion_job_id) = Some(job_id);
@@ -1314,8 +1324,24 @@ mod tests {
     fn fake_executable() -> &'static PathBuf {
         static EXECUTABLE: OnceLock<PathBuf> = OnceLock::new();
         EXECUTABLE.get_or_init(|| {
-            let root =
-                std::env::temp_dir().join(format!("or-media-artifact-stub-{}", std::process::id()));
+            // The compiled stub is shared by every lane in the binary through the
+            // `OnceLock`, so it must outlive each of them and cannot be a `Scratch`.
+            // It therefore belongs in the BUILD tree, not in the system temporary
+            // directory: this host's `/tmp` is a 7.7 GB tmpfs and a `rustc` output
+            // there is what filled it. `CARGO_TARGET_TMPDIR` is the directory Cargo
+            // provides for exactly this, and the repository's `target/` sits on the
+            // roomy disk.
+            // A LIB unit test has `CARGO_MANIFEST_DIR` rather than
+            // `CARGO_TARGET_TMPDIR` (that one is only set for integration tests), so the
+            // stub goes under the workspace `target/`, which is on the roomy disk, not
+            // under the 7.7 GB tmpfs.
+            let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join("..")
+                .join("target")
+                .join("or-test-tmp")
+                .join("media-artifact-stub");
+            let _ = fs::remove_dir_all(&root);
             fs::create_dir_all(&root).unwrap();
             let source = root.join("ffmpeg_stub.rs");
             let executable = root.join(if cfg!(windows) {
@@ -2140,8 +2166,15 @@ fn main() {
         let malformed_path = directory.media("malformed-proxy path with spaces-媒体.mkv", b"bad");
         directory.output("proxy-output", b"\x1a\x45\xdf\xa3valid synthetic proxy");
         directory.output("proxy-malformed-output", b"not a Matroska container");
+        // Five seconds, not one, and the reason is a real flake this lane caused in
+        // a full-workspace run: the growing stub writes 4 KiB *after* it is spawned
+        // and while the timeout clock is already running, so on a loaded machine
+        // the process could still be starting when the one-second budget expired —
+        // and the lane reported GenerationTimeout for a run that should have
+        // reported OutputTooLarge. Both cases are still separated by what the stub
+        // does (one writes and sleeps, one only sleeps), not by how fast it starts.
         let limits = GenerationLimits {
-            proxy_timeout_override: Some(Duration::from_secs(1)),
+            proxy_timeout_override: Some(Duration::from_secs(5)),
             ..TEST_LIMITS
         };
         let service = service(&directory, limits, 4, 8, 8, 1024 * 1024, 128);

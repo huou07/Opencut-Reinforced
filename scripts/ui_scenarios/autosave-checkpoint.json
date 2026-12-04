@@ -1,0 +1,162 @@
+{
+  "name": "autosave-checkpoint",
+  "harness": "or_ui",
+  "description": "Editing a project without saving must leave a recovery sidecar on disk while the canonical file stays untouched; saving must remove that sidecar, so the next open is a plain open with no stale-checkpoint banner for a project the app itself saved cleanly.",
+  "precondition": "none; the project and its media are staged",
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/tiny_h264_aac.mp4"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Autosave proof"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "No timeline tracks",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_no_file",
+      "name_regex": "\\.or-recovery$"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-import-media"
+      }
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "tiny_h264_aac\\.mp4",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label": "Insert Clip",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "wait",
+      "text": "Recovery saved",
+      "budget_ms": 120000
+    },
+    {
+      "op": "shot",
+      "name": "autosaved"
+    },
+    {
+      "op": "dir",
+      "name": "after-autosave"
+    },
+    {
+      "op": "expect_file",
+      "name_regex": "^\\.scenario\\.orproj\\.or-recovery$"
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_absent",
+      "text": "Unsaved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "dir",
+      "name": "after-save"
+    },
+    {
+      "op": "expect_no_file",
+      "name_regex": "\\.or-recovery$"
+    },
+    {
+      "op": "shot",
+      "name": "saved"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "workspace-close"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Quick actions",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^(home|projects)-open-project$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "1 clip",
+      "budget_ms": 45000
+    },
+    {
+      "op": "expect_absent",
+      "text": "A stale recovery checkpoint is present. The saved project was opened without applying it."
+    },
+    {
+      "op": "expect_absent",
+      "text": "Recovery checkpoint found"
+    },
+    {
+      "op": "shot",
+      "name": "reopened-clean"
+    },
+    {
+      "op": "tree",
+      "name": "reopened-clean"
+    }
+  ]
+}

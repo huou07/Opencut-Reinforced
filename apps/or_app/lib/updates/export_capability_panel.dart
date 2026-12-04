@@ -90,10 +90,17 @@ class _FormatRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ready = capability.supports(profile);
-    final label = switch (profile.extension) {
-      'mp4' => 'MP4 · H.264 and AAC',
-      'webm' => 'WebM · VP9 and Opus',
-      _ => 'Lossless · FFV1 and PCM',
+    // Written from the profile, not from its extension: the switch this
+    // replaced used the extension to name the CODECS, so adding a profile whose
+    // extension was not named gave it the lossless label — a PNG sequence
+    // described as "Lossless · FFV1 and PCM", which is three wrong words about
+    // a folder of pictures.
+    final label = switch (profile) {
+      ExportProfile.mp4H264Aac => 'MP4 · H.264 and AAC',
+      ExportProfile.webmVp9Opus => 'WebM · VP9 and Opus',
+      ExportProfile.matroskaFfv1PcmS16le => 'Lossless · FFV1 and PCM',
+      ExportProfile.wavPcmS16le => 'WAV · 48 kHz stereo PCM',
+      ExportProfile.pngSequence => 'PNG sequence · one file per frame',
     };
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: OrSpacing.x1),

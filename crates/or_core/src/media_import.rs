@@ -12,6 +12,13 @@ pub enum MediaImportError {
     Probe(MediaProbeError),
     InvalidSourceUri(MediaSourceUriError),
     InvalidMetadata(MediaMetadataValidationError),
+    /// The catalogue asset id named for this import cannot be recorded: this build
+    /// ships no such asset, or the entry is a recipe with no file to be the bytes of.
+    ///
+    /// Separate from `InvalidMetadata` because the probe succeeded — the file is
+    /// fine and the *id* is wrong — and "media probe returned invalid media
+    /// metadata" would send a person looking at the wrong thing.
+    UnusableAsset(MediaMetadataValidationError),
     /// The file passed the import matrix, but this build has no decoder for one
     /// of its streams, so admitting it would create a clip that cannot play.
     DecoderUnavailable {
@@ -22,6 +29,12 @@ pub enum MediaImportError {
     /// play. The reason is kept because it is the only actionable detail.
     DecodeUnavailable {
         codec: String,
+        reason: String,
+    },
+    /// The file is vector artwork and the rasteriser refused it. The reason is
+    /// kept because it is the only actionable detail: a malformed document and
+    /// one that asks for an impossible canvas fail differently.
+    Vector {
         reason: String,
     },
 }
@@ -39,8 +52,10 @@ impl MediaImportError {
             ) => "INVALID_SOURCE_URI",
             Self::InvalidSourceUri(MediaSourceUriError::TooLong) => "SOURCE_URI_TOO_LONG",
             Self::InvalidMetadata(_) => "INVALID_MEDIA_METADATA",
+            Self::UnusableAsset(_) => "INVALID_ASSET",
             Self::DecoderUnavailable { .. } => "UNSUPPORTED_CODEC",
             Self::DecodeUnavailable { .. } => "DECODE_UNAVAILABLE",
+            Self::Vector { .. } => "VECTOR_IMPORT_FAILED",
         }
     }
 
@@ -58,12 +73,14 @@ impl MediaImportError {
                 "media source URI exceeds the configured byte limit"
             }
             Self::InvalidMetadata(_) => "media probe returned invalid media metadata",
+            Self::UnusableAsset(error) => error.invalid_asset_message(),
             Self::DecoderUnavailable { .. } => {
                 "this build has no decoder for one of the file's media codecs"
             }
             Self::DecodeUnavailable { .. } => {
                 "this machine could not decode the file's video stream"
             }
+            Self::Vector { .. } => "the vector file could not be rasterised",
         }
     }
 
@@ -72,6 +89,8 @@ impl MediaImportError {
             Self::Probe(error) => error.diagnostic(),
             Self::DecoderUnavailable { codec } => Some(codec),
             Self::DecodeUnavailable { reason, .. } => Some(reason),
+            Self::Vector { reason } => Some(reason),
+            Self::UnusableAsset(error) => Some(error.invalid_asset_message()),
             _ => None,
         }
     }
@@ -89,6 +108,11 @@ impl fmt::Display for MediaImportError {
                 "This machine cannot decode {codec} video ({reason}). \
                  Import the file as H.264 or VP9 instead."
             ),
+            Self::Vector { reason } => write!(
+                formatter,
+                "This vector file could not be turned into a picture: {reason}. \
+                 Open it in the app that made it and export a PNG instead."
+            ),
             _ => formatter.write_str(self.message()),
         }
     }
@@ -99,11 +123,12 @@ impl Error for MediaImportError {
         match self {
             Self::Probe(error) => Some(error),
             Self::InvalidSourceUri(error) => Some(error),
-            Self::InvalidMetadata(error) => Some(error),
+            Self::InvalidMetadata(error) | Self::UnusableAsset(error) => Some(error),
             Self::SourceNotFound
             | Self::SourceUnavailable
             | Self::DecoderUnavailable { .. }
-            | Self::DecodeUnavailable { .. } => None,
+            | Self::DecodeUnavailable { .. }
+            | Self::Vector { .. } => None,
         }
     }
 }

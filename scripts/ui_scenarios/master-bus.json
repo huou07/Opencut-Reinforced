@@ -1,0 +1,133 @@
+{
+  "name": "master-bus",
+  "harness": "or_ui",
+  "description": "Opens the Levels panel, sets a limiter ceiling from the chips beside the master meter, and proves the ceiling reached the project. A passing run means the control that answers the meter's warning exists and works, which is the whole reason the meter and the control live together.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "budget_ms": 600000,
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Master GUI"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Import a video",
+      "budget_ms": 20000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-import-media"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "long720",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Insert",
+      "budget_ms": 15000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "editor-tool-levels"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1200
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "meter-master-controls"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "meter-master-gain-label"
+      }
+    },
+    {
+      "op": "shot",
+      "name": "master-controls"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "meter-master-ceiling--3000"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 800
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 30000
+    },
+    {
+      "op": "expect_file_json",
+      "name_regex": "\\.orproj$",
+      "path": "project.timeline.master.ceiling_millidecibels",
+      "value": -3000
+    }
+  ]
+}

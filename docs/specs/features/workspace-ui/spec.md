@@ -1,0 +1,476 @@
+# Specification — Workspace and UI shell
+
+Status: READY
+Last reviewed: 2026-11-27
+
+Scope: the shell slots and destinations, the editor layout, the Library, Settings,
+guided mode, and the interaction rules that every user-visible surface must obey.
+It does not govern the visual language
+([design-language.md](../../../design/design-language.md)), the individual
+behaviours asserted in [ux-invariants.md](../../../design/ux-invariants.md), or
+the transport and editing surfaces already specced elsewhere.
+
+Owning documents: [workspace-ui.md](../../../features/workspace-ui.md).
+Implementation: `apps/or_app/lib/` (shell, panels, inspector, timeline widgets,
+palette, menus), `apps/or_app/lib/library/` (templates, text presets, sound
+library, usage guide), `apps/or_app/test/`.
+
+## Purpose
+
+Every capability must be reachable, visible and honest about availability; the
+shell must keep presentation state only, so no second editable project model can
+grow in Dart.
+
+## User-visible behaviour
+
+- Four project-independent destinations (Home, Projects, Library, Settings) live
+  in one rail; the editor replaces the workspace once a project opens.
+- First run explains the app in three sentences with three actions, states the
+  measured host facts, and never opens a modal tour. `Show the Introduction`
+  restores it.
+- The Library is a real catalogue with four tabs (Templates, Text, Sound, Guide).
+- The editor has one bar per zone, a tabbed library, a centre viewer, a right rail
+  with the Assistant and an optional advanced Inspector, and one timeline control
+  row.
+- Guided mode changes what is shown, never what is possible.
+
+## Requirements
+
+- **R1** Flutter holds presentation state only: navigation, panel layout,
+  selection, input and bounded read-model caches. A second editable project model
+  in Dart is a defect.
+- **R2** Every visible action either works or is visibly unavailable with its
+  reason; a silent no-op or a dead entry is a defect.
+- **R3** A permanent new shell region needs justification; new features reuse an
+  existing slot or a dialog/sheet.
+- **R4** The first-run panel is shown until the person starts a project or
+  dismisses it, its dismissal is stored beside the other preferences, an
+  unreadable preference file shows it again, and the palette can restore it.
+- **R5** Host facts (platform, build, processors, memory, free space on the export
+  volume, export formats the linked encoder opens) are measured, and a line is
+  absent until it has been measured — never guessed.
+- **R6** A template never bundles media and never asks for a frame rate it already
+  supplies; text overlays become ordinary text clips.
+- **R7** Library sound presets are real 16-bit PCM WAV files imported through the
+  ordinary media command; the Library is not a second media path.
+- **R8** The shortcut sheet is generated from the same map the shell dispatches,
+  and a bound key without a printed row fails the test suite.
+- **R9** Keyboard and pointer reach the same actions; every gesture dispatches one
+  command; simple and advanced are visibility preferences over one state and one
+  command set.
+- **R10** Shortcuts never fire while a text field holds focus.
+- **R10b** A workspace fact the top bar states MUST stay stated at every
+  supported desktop width. The save word and the transient status line are the
+  two the bar is for, and both are gated on width: below 1100 px the words do not
+  fit. What may collapse is the *words*, never the state — the dot carries
+  `Saved`/`Unsaved` as a semantics label when the word is hidden, and the
+  transient line (export progress, its completion, an import count, a failure)
+  keeps its text at every desktop width because it is the only visible statement
+  of what the app is doing. Only a phone-width bar may fold that line into a
+  tooltip. Measured 2026-11-14 at 1024 px: a finished export was a grey icon.
+  This is the responsive form of "status not communicated by colour alone".
+- **R10c** The layout MUST survive a system text-size preference of at least
+  200 %. Where a fixed geometry cannot grow — the timeline lane is drawn against
+  one height, so the ruler, the clip bodies and the drag maths all agree on it —
+  the text is clamped to what that geometry can state rather than allowed to
+  paint over the neighbouring clip, and the clamp is derived from the geometry
+  instead of chosen by hand. Only the surface with a fixed geometry is clamped;
+  everything else honours the preference in full. Measured 2026-11-14 at 200 %:
+  a track header overflowed its 58 px lane by 7 px on every frame, while the
+  same journey at 130 % was clean.
+- **R10a** The shell never leaves the keyboard ownerless. When nothing holds
+  focus — after a dialog pops, a field is disposed mid-edit, or a route hands
+  control back without restoring focus — the shell reclaims it, because a key
+  delivered with the primary focus on the enclosing modal scope reaches no
+  handler: the shell's shortcut map is a descendant of that scope and dispatch
+  walks upward from the focused node. The key is not swallowed by another
+  handler and produces no error; it simply does nothing, which is why this is
+  invisible until a journey that depends on it fails. Reclaiming is a no-op
+  while a field or any other real node holds focus, so R10 still holds.
+- **R11** The compact layout exposes the same semantics as the desktop rail, with
+  selection carried by fill and border rather than colour alone; the editor stacks
+  below 980 px and reaches every tool through the dock sheet.
+- **R12** The menu bar renders from one description: the native macOS bar and the
+  in-window bar on Windows and Linux disable the same entries under the same
+  conditions.
+- **R13** Guided mode is a stored preference (a version-1 settings file opens in
+  guided mode) and only changes presentation: the next-step hint, export by
+  intent over the same three profiles, and composition guides painted in Flutter
+  after presentation and never written into an exported frame.
+- **R14** Settings owns resources and updates: the runtime check, the speech-model
+  manager, the release check (download to Downloads and open — never silently
+  replace the app), the measured This machine and Export formats panels, the
+  companion-tool list, and the performance plan that names the chosen encoder and
+  any fallback.
+- **R15** Optional components follow install/repair/remove, where remove deletes
+  only files recorded in `<runtime>/.or-speech-install.json`; a hand-copied runtime
+  refuses removal.
+- **R16** Status and error feedback go through the shared snackbar, not per-screen
+  widgets.
+- **R17** An unreadable or missing asset never leaves a blank surface: the Library
+  and the guide state what is missing and offer the fix.
+- **R18** Open projects MUST be groupable in the tab strip, and a group MUST be a
+  LABEL on a tab rather than a container of tabs. Collapsing a group MUST change only
+  what is drawn — no tab closes, and its heading MUST remain drawn, or the only control
+  that can expand the group again disappears with it. Deleting a group MUST leave every
+  tab in it OPEN and ungrouped: tidying the strip is not quitting a project. A tab MUST
+  record the group's ID rather than its name, so renaming a group cannot strand its
+  tabs, and a stored session in which a tab names a group that is not there MUST be
+  refused rather than silently repaired. Every group control MUST be absent rather than
+  inert when the shell cannot apply it, and the same operations MUST be reachable from
+  the CLI, because a capability only the GUI has is one an agent cannot use. Every
+  gesture that changes the row MUST write it: a drag, a collapse, a group delete, a
+  group assign and making a group are the same kind of edit as opening or closing a
+  tab, and a row that survives some edits and not others is worse than one that never
+  claimed to — it teaches a person the arrangement is saved and then forgets it. A
+  remembered tab MUST carry the playhead the person left it at, and the value MUST
+  be read from the session at SAVE time rather than accumulated by a stream: a map
+  that some event fills is a map that is filled when that event happens and empty
+  when it does not, which is how a remembered tab came back at the start of its
+  project while the field that held the position existed and the restore read it.
+  The same rule MUST hold for the TIMELINE VIEW: a remembered tab MUST carry the zoom
+  and the horizontal scroll it was left at, read from the panel that is showing it,
+  and a restore MUST apply both. The panel MUST report a change rather than be polled,
+  because only the panel knows when a value MOVED and the row is written on a gesture
+  the shell never sees; the report MUST be de-duplicated so a scroll notification that
+  changed nothing does not rewrite the file, and the save it triggers MUST be
+  debounced, because a drag notifies on every frame. A restore MUST wait for the
+  scroller to exist instead of applying a one-shot callback: the restore runs while
+  the project is still opening, so the first frame has no scroll position and a
+  single post-frame jump silently drops the offset while keeping the zoom — a
+  half-restore is worse than none, because it looks like the feature works.
+- **R19** Export state MUST belong to the project that owns it, not to the window.
+  With several projects open, a project exporting in the background MUST NOT
+  disable export for the project in front, and the cancel control MUST cancel the
+  job of the project the person is looking at — never another project's. A
+  background project's export MUST be visible on its tab, because the strip is the
+  only place a project that is not in front can say anything at all. Closing a
+  background tab whose export is still writing MUST be refused, for the same
+  reason the editor refuses to close the project in front: the same action must
+  not lose different amounts of work depending on which tab it is aimed at. A
+  background project's summary arriving mid-flight MUST NOT replace the editor's
+  view of the project in front.
+- **R20** The workspace MUST be able to list the work it is running, naming the
+  PROJECT each job belongs to, because a background project's job is otherwise
+  visible only as a spinner on its tab. A job row MUST be identified by the tab it
+  belongs to rather than by the project's displayed name: two projects may share a
+  name, and a cancel resolved by name stops the wrong job. A progress bar MUST be
+  drawn only when the engine reported a measurement — a bar pinned at zero claims
+  a measurement nobody made — and a cancel control MUST be absent on work that has
+  already stopped.
+- **R21** The library MUST list the bundled asset catalogue from the CATALOGUE, not
+  from a second hand-written list in the app: two lists describing one catalogue
+  can disagree, and nothing would notice. A search and a kind filter MUST narrow
+  what the catalogue returns rather than decorate it, an unknown kind MUST narrow
+  nothing rather than everything (a stale spelling must not empty the library), a
+  licence MUST be stated in terms a shipping decision can use — answered from the
+  decomposed fields, because a licence label cannot be acted on — and a FAILED read
+  MUST be reported as a failure rather than drawn as an empty catalogue, since
+  "ships nothing" and "could not be read" are different claims.
+- **R24** An asset entry that names a file MUST name a file OR can produce: one
+  renderer produces the bytes, the catalogue records their digest and size, and a
+  caller writes a file only when the renderer's own digest matches the recorded
+  one. A second synthesiser in a second language is a second answer to "what does
+  this sound like" — the CLI could not produce the sound the button inserted, and
+  the catalogue could not record a hash for either — so the bytes have exactly one
+  producer. A row MUST show the size and the digest it is vouching for, so a file
+  and a recipe are told apart on the row rather than by pressing a button, and a
+  refusal MUST say which of the four things went wrong rather than writing an
+  unverifiable file into a project.
+- **R25** A person MUST be able to add a file of their own to a library the app
+  lists, and the library MUST own what it describes: the bytes are COPIED beside the
+  entry's record, never referenced, because an entry that stored a path into somebody's
+  Downloads folder goes quiet the first time they tidy up and a library that loses
+  entries without saying so is worse than no library. Each entry MUST record the
+  licence as the four facts a shipping decision reads — whether a credit is required,
+  whether a paid video may use it, whether a derivative may be shared and whether that
+  derivative must carry the same licence — rather than as one label, because
+  `CC BY-NC 4.0` cannot be acted on by a program. Each entry MUST record the digest of
+  the bytes it copied and a listing MUST report the state of every entry: intact,
+  missing, changed or unreadable. The state MUST be read out loud on every entry and
+  not only on the broken ones, because a list that speaks only when something is wrong
+  makes silence ambiguous between "all good" and "nothing was checked". A changed file
+  MUST NOT keep being described as intact: the licence line describes the file that was
+  added, and editing a copy in place produces a different file. A refused add MUST say
+  which rule it broke — an unknown KIND is refused as a kind, naming the kinds that
+  exist, rather than as a file name, because those are different mistakes and the second
+  answer sends a person to look at the wrong thing. The name an entry defaults to MUST be
+  the last segment of the path it was added from, with its extension removed, and MUST be
+  read the same way whatever separator the path uses: a path this build is handed did not
+  necessarily come from this platform, and splitting on the running platform's own
+  separator alone leaves the whole path in the name. Nothing in the library MUST be
+  downloaded on the app's own initiative: fetching content by itself is a licensing
+  decision made on the person's behalf, and adding a file they already have answers the
+  same need without making it.
+- **R23** A group MUST be addressable by every identifier this program prints
+  for it: its display name, its folder (relative to the workspace root), the
+  folder's last segment, and its id. A verb MUST NOT print an identifier that a
+  later verb refuses — the workspace's own output is the documentation a person
+  follows. Resolution MUST live in ONE place shared by `workspace add` and
+  `workspace fork`, so the two cannot disagree about which spellings work, and a
+  refusal MUST list the groups that exist rather than only the one that does not.
+
+**R22** The runtime's memory ceilings MUST belong to the MACHINE, not to a
+  project: every `PreviewRuntime` in one process MUST charge one shared set of
+  counters, because the GPU device is already process-global and three open
+  projects each claiming a full allowance is a bound on nothing. A budget MUST be
+  a ceiling on bytes HELD rather than a reservation, so one project may use the
+  whole allowance when nothing else runs — a fair-share quota would refuse work to
+  the only project open. Isolation MUST remain available to a caller that asks for
+  its own counters (`RuntimeBudgets::new`), and a bounded one-shot probe MAY keep
+  private counters so an import cannot crowd out a playing preview.
+
+## Data model and invariants
+
+- Preference stores: `welcome.json` (first-run dismissal), `editor-settings.json`
+  (guided mode, guides, inspector visibility, performance mode and overrides),
+  `narration-settings.json`, and the assistant settings store. Each is versioned
+  and tolerant of an older version.
+- One window owns ONE store per file, and that store — not the screen — is the
+  authority on the value: a surface changes a preference through
+  `EditorSettingsStore.update` with a function, so the change is applied to the
+  freshest value rather than to a copy the screen read earlier. A surface that
+  keeps its own copy and writes it back replaces whatever another surface stored
+  in between.
+- Read models are bounded caches; they are refreshed from project reads and never
+  become a source of truth.
+- The guide's shortcut rows are derived from the platform seam (`Cmd` on macOS,
+  `Ctrl` elsewhere), not hard-coded per screen.
+
+## Component responsibilities and contracts
+
+- The shell owns slots, destinations, the palette, the menu description and the
+  single `Shortcuts`/`Actions` map.
+- Panels own a bounded read view of one concern and dispatch commands.
+- `apps/or_app/lib/library/` owns catalogue data (templates, text presets, sound
+  synthesis, usage guide) and never project state.
+
+## Errors, cancellation and recovery
+
+- A failed measurement is reported as unmeasured, not as zero.
+- A failed export or import leaves the surface usable and states the reason.
+- A dialog that cannot complete (for example recording) will not close silently;
+  it says why, and teardown stops the capture.
+- An action that needs a project is unavailable with the reason before it is
+  attempted.
+
+## Performance and resources
+
+- First-frame host facts are measured once and reused for Settings and the export
+  dialog; the UI must not block the first frame to collect them.
+- The panel refresh budget is the preview tick; a panel that rebuilds on every
+  frame is a defect.
+- Bounded read-model pages (100 items) keep a large project from being materialised
+  into Python-free but still expensive widget trees.
+
+## Cross-platform behaviour
+
+- macOS, Windows and Linux share one Dart implementation; only the platform seam
+  (shortcut labels, menu bar rendering, file dialogs) branches.
+- The compact layout applies to narrow windows on every desktop, not to a named
+  platform.
+- Android is not a release target; the shell code that exists there is not claimed
+  as verified.
+
+## Acceptance criteria
+
+- **AC1** Every shell entry opens a real surface; no entry is a placeholder.
+- **AC2** An action needing a project is unavailable with its reason, never a
+  silent no-op.
+- **AC3** The shortcut sheet lists every bound key, and `shortcut_sheet_test.dart`
+  fails when a binding lacks a row.
+- **AC4** A shortcut does not fire while a text field has focus.
+- **AC5** The compact layout keeps every tool reachable through the dock sheet.
+- **AC6** The menu bar disables the same entries on every platform under the same
+  conditions.
+- **AC7** A template creates a project without media and without asking for a
+  frame rate, and its overlays are ordinary text clips.
+- **AC8** A Library sound preset imports as real media through the media command,
+  and its bytes are the ones the catalogue records: the Sound tab, the bundled
+  asset catalogue and `or assets render` take their bytes from ONE renderer
+  (`or_audio::sfx`), and the app writes a file only when the renderer's own digest
+  matches the catalogue's. An entry whose id this build does not render, whose
+  bytes are empty or answered for another entry, and whose digest does not match,
+  are four different refusals in words, never a silently written file.
+- **AC9** Guided mode toggles only presentation, and composition guides never
+  appear in an exported file.
+- **AC10** Removing an optional component deletes only its recorded files, and a
+  hand-copied runtime is refused.
+- **AC11** A preference a surface does not show survives a change made by a
+  surface that does not show it: toggling a guide leaves the pinned H.264
+  encoder, the chosen graphics backend and the recorded hardware fingerprint
+  untouched, in memory and in `editor-settings.json`. A class that declares a
+  field its own `copyWith` does not state fails a source-scanning lane over
+  `apps/or_app/lib`.
+- **AC12** A preference file that more than one surface writes carries each
+  change as a change, not as a copy: the Settings screen saving the Azure region
+  leaves the voice the voiceover dialog pinned in the same session, in memory
+  and in `narration-settings.json`. `NarrationSettingsStore` is the authority
+  (`load`, `update`, `lastKnown`), and the cloud-voice panel reports the one
+  field it owns rather than a whole settings value.
+- **AC13** The same holds for the assistant preferences, which two surfaces
+  write: the assistant's own settings dialog and the Settings screen's runtime
+  panel, which pins a harness path. A dialog that changes the workspace mode
+  leaves the pinned harness path, the model and the reasoning effort as the file
+  holds them, in memory and in `assistant/settings.v1.json`.
+- **AC14** `editor-settings.json` has three writers in one window — the editor
+  shell, the Settings screen and the Performance panel — and each one names a
+  change rather than a whole value: choosing a graphics backend in the panel
+  leaves the H.264 encoder pinned elsewhere, and a guide switch leaves both, in
+  memory and in the file. The panel's callback therefore takes an
+  `EditorSettingsChange` (`EditorSettings Function(EditorSettings current)`),
+  not an `EditorSettings`, because a panel that sends the value it was drawn
+  from can only send a copy older than the file.
+- **AC15** An asset-catalogue row states the FILE it describes — its size and the
+  head of its digest — so "a sound with bytes" and "a recipe the editor applies"
+  are told apart on the row rather than by pressing a button to find out. Only a
+  row with a file offers an add action, and an add reaches a real project: the
+  bytes are written, imported through the media command like any other audio, and
+  the clip survives save and reopen with the length the catalogue states. A failed
+  add is reported in the panel, not swallowed.
+
+- **AC16** A project records WHICH catalogue asset each imported file is, so the
+  credit a licence owes is answerable from the project rather than from a list a
+  person retypes. The project stores the **id**, never the licence text: the build
+  resolves the words on every read, so a licence corrected in a later build reaches
+  every project that already used the asset. An id this build cannot resolve is
+  refused by name at import (`INVALID_ASSET`, distinguishing a malformed id, an id
+  no entry carries, and a recipe with no file) and a document naming one refuses to
+  open, because a project whose credits cannot be computed is worse than a project
+  that says so. The media row states the credit where the file is listed, so the
+  person assembling the video is the one who can see what to print. A relink that
+  does not restate the id keeps the recorded credit, because moving a file is not
+  a claim that it stopped being the same asset; a stated id wins, and a refused id
+  changes nothing.
+- **AC17** A catalogue answer that no longer carries the row a person acted on
+  MUST be reported, not silently replaced. After a download the selected row is
+  the model that was downloaded; after a removal it is not an unrelated model
+  without a sentence. The rule that resolves an id is therefore allowed to answer
+  **null** — unlike the initial pick, which falls back to the first row because a
+  dialog has to select something — and the dialog's error line names the row that
+  vanished and the row that took its place.
+- **AC18** The credits a finished video owes MUST be readable from the project
+  itself, in the words the licences state, before the file is exported. A project
+  that uses a catalogue asset whose licence requires attribution MUST NOT be able
+  to reach a delivery step without the line being shown to the person choosing
+  where to publish. The list MUST be read from the SESSION rather than the last
+  saved file, so an asset imported a minute ago counts; it MUST be deduplicated,
+  so the same sound used twice is one credit; and it MUST be resolved by this
+  build's catalogue, so a licence corrected later reaches every project that
+  already used the asset. A project of ordinary files owes nothing and MUST draw
+  no row at all, because a heading over nothing is a question with no answer.
+
+- **AC19** A delivery a project made in an EARLIER launch MUST still be offered
+  for reuse. The remembered thing is the folder and nothing else: the plan beside
+  the delivery says which frames still match, and the host refuses with a reason
+  whenever it cannot trust that plan, so a stale, moved or hand-edited record
+  costs a full render and never a wrong file. The memory MUST be written through
+  a CHANGE applied to what is on disk rather than a whole value read earlier,
+  because two exports in flight would otherwise drop each other's folders, and a
+  failure to write it MUST NOT turn a delivered file into a reported failure.
+  Only a profile whose frames are independent files may reuse a delivery. A
+  remembered address whose folder or plan sidecar is gone MUST NOT be promised in
+  the dialog, because the dialog speaks before the host is asked and a promise
+  that turns into a full render costs the person the wait it said it would save;
+  whether the FRAMES still match is still the plan's answer, not the shell's, and
+  a permission failure on the cheap check MUST leave the dialog silent rather than
+  refuse the export. A finished export MUST be recorded as the project's delivery
+  ONLY when its profile is one whose frames are independent files: recording an
+  encoded file's path replaces the sequence folder a later export would copy
+  frames from, and the two are different facts about the same project.
+
+- **AC20** A delivery's receipt MUST be readable from the window that promised it,
+  and its answer MUST distinguish three situations that a difference list cannot:
+  no differences because nothing moved, differences naming each clip that did, and
+  a receipt written for ANOTHER project, which MUST be reported as unrelated rather
+  than as agreement — `RenderSnapshot::differences` answers an empty list when the
+  two snapshots name different projects, so a boolean over that list says two
+  unrelated files agree. A receipt opened when no project is open MUST report the
+  file's own facts and MUST NOT claim a comparison nobody made. The comparison MUST
+  read the SESSION rather than the last save, because an edit a minute ago would
+  otherwise compare as unchanged, and the sidecar's name MUST come from ONE rule
+  shared by the export that writes it and the window that reads it. The offer to
+  open one MUST follow the project's last delivery of ANY profile, not only the
+  reusable sequence folder: every profile writes a receipt, and an encoded delivery
+  has a receipt with no frames to copy. The two must be recorded as different
+  facts, because a video named as a reusable folder is the defect that loses frames.
+
+- **AC21** A file a person adds to their own library MUST come back with its bytes, its
+  licence facts, its credit line and a digest that still matches, and the listing MUST
+  say on every row whether the stored copy is intact. A copy edited in place MUST be
+  reported as changed rather than intact. Removing an entry MUST remove the bytes it
+  owns and MUST say when there was nothing to remove; adding a file under a name that
+  already exists MUST replace that entry and MUST remove the file the old entry owned,
+  because one entry must not leave two files behind. A file with no usable extension
+  and an empty file MUST be refused rather than listed, and a library at its cap MUST
+  refuse a new entry while still accepting a replacement of one it already holds. A
+  library that cannot be read MUST be reported as unreadable rather than drawn empty,
+  and a build without the library MUST draw no section at all rather than an empty one:
+  "you added nothing" and "this build cannot see what you added" are different
+  statements.
+
+- **AC22** A path handed to the library MUST yield the same entry name whichever separator
+  it uses: a POSIX path, a path with backslashes and a Windows-looking path with forward
+  slashes MUST all name the file `knock` when the file is `knock.wav`. Reducing the split
+  to the running platform's own separator MUST fail the check, because the failure it
+  causes — an entry named after the whole path — is invisible on a host whose separator
+  that path happens to use.
+
+## Test mapping
+
+| Criterion | Check | Kind |
+|---|---|---|
+| AC1, AC2 | `apps/or_app/test/library_screen_test.dart` (18), `widget_test.dart` | widget |
+| AC3, AC4 | `apps/or_app/test/shortcut_sheet_test.dart`; `apps/or_app/test/library_catalog_test.dart::shortcut rows do not hard-code one desktop modifier` | widget |
+| AC5 | `scripts/ui_scenarios/compact-editor-journey.json` | journey |
+| R10c | `scripts/ui_scenarios/first-video-text-200.json` (the whole first-video journey at `text_scale: 2.0`; failed at step 13 with the overflow before the clamp, passes with zero framework errors after it) | journey |
+| R10b | `apps/or_app/test/widget_test.dart::a narrow top bar still states whether the project is saved` and `::a narrow top bar still says what the export is doing` (both proven red by stashing `apps/or_app/lib/shell/app_top_bar.dart`); `scripts/ui_scenarios/first-video-1024.json` (the whole journey at 1024×700) | widget + journey |
+| R10a | `apps/or_app/test/widget_test.dart::a shortcut still works when no node owns the keyboard` (unfocuses the tree, then `C` must still arm the blade tool); `scripts/ui_scenarios/blade-cut.json` | widget + journey |
+| AC6 | `apps/or_app/test/platform_copy_test.dart`; menu tests | widget |
+| AC7 | `apps/or_app/test/library_catalog_test.dart::every template has a unique id and a usable canvas`, `::every starter overlay resolves to a text preset`; `library_template_previews_test.dart` (3) | widget |
+| AC8 | `apps/or_app/test/library_catalog_test.dart::{every effect carries a catalogue id this build renders, the tab and the renderer name the same seven sounds, the catalogue describes every sound this tab inserts}`; `apps/or_app/test/asset_bytes_write_test.dart` (five); `crates/or_audio/src/sfx.rs::{the_catalogue_records_the_bytes_this_renderer_produces, every_recorded_hash_is_reproduced_byte_for_byte, a_render_is_deterministic_so_the_hash_means_something, an_effect_is_audible_and_never_clips}`. **Proven red** by ignoring the catalogue's verdict in the app (`Expected: false / Actual: <true>`) and by breaking a recorded hash on either side | unit + widget |
+| AC20 | `crates/or_app_bridge/src/api/project_media.rs::credit_tests::{a_receipt_this_project_wrote_and_an_edit_since_names_what_moved, a_receipt_from_another_project_is_not_agreement, a_receipt_opened_after_the_host_closed_claims_no_comparison}` (the three outcomes, each a separate assertion); `apps/or_app/test/widget_test.dart::the export dialog opens the receipt its own sentence promises` (the button exists, the destination asked about is the remembered delivery, the sheet draws the summary and the moved clip). **Proven red** by ignoring the project id in the comparison (`belongs_to_this_project = true` → "the ids disagree") and by never drawing the button (`Found 0 widgets with key [<'export-open-last-receipt'>]`), and gating it on the reusable sequence folder (`Found 0 widgets with key [<'export-open-last-receipt'>]` in "a project that only delivered a video can open its receipt"); `apps/or_app/test/delivery_memory_test.dart` (an encoded delivery sets the last delivery without replacing the reusable folder, a sequence sets both, a version 1 file reads its folders as last deliveries, and a written record says version 2) | unit + widget |
+| AC19 | `apps/or_app/test/delivery_memory_test.dart` (a delivery is remembered per project; the last one replaces the earlier; a delivery from one store is visible to a NEW one, as a second launch has; a missing file means nothing remembered; a broken file costs the fast path and nothing else; one unreadable entry does not discard the others; two records in a row both land, proven red by saving a whole value instead of a change), `apps/or_app/test/widget_test.dart` "a delivery from a previous launch still offers its frames" (an injected store carrying the project's earlier folder; the note is drawn AND the path reaches `lastExportReuseFrom`, proven red by removing the `initState` load → `Found 0 widgets with key [<'export-reuse-note'>]`), "a remembered delivery whose folder is gone is not promised" (an address whose probe answers false draws no note, proven red by answering the promise from the address alone → `Found 1 widget with key [<'export-reuse-note'>]`), and `deliveryLooksReusable` itself (a folder with its plan beside it is reusable, a deleted folder is not, a folder with no plan is not); the neighbouring lane "the export dialog promises a reuse only when there is one" still holds the other direction, and while this work was landing it caught the promise being sent to a profile that cannot copy frames; "a finished file does not displace the sequence a project delivered" (an MP4 published over a remembered sequence folder leaves the folder in place, proven red by recording every destination → `Expected: '/tmp/mixed-frames' / Actual: '/tmp/mixed.mp4'`) | unit |
+| AC18 | `crates/or_app_bridge/src/api/project_media.rs::credit_tests::{a_credit_list_names_each_asset_once_and_ignores_an_ordinary_file, a_collected_id_resolves_to_the_line_the_licence_states, a_project_of_ordinary_files_owes_no_credit}` (one id per asset in library order, an ordinary file contributing nothing, and the id resolving to the licence's own sentence); `apps/or_app/test/widget_test.dart::{the export dialog names the credits the video owes, a project of ordinary files draws no credits row}` (the row, its heading, each line, and an empty list drawing nothing). **Proven red** by dropping the duplicate check in `collect_asset_ids` (`left: ["or-sfx-tick", "or-sfx-tick"] / right: ["or-sfx-tick"]`) and by reading no credits in the export dialog (`Found 0 widgets with key [<'export-credits'>]`) | unit + widget |
+| AC17 | `apps/or_app/test/speech_model_choice_test.dart` (four: a dropped id is null not a neighbour, the first row is used only when nothing is marked active, an empty catalogue has no answer, an installed model is found by id); `apps/or_app/test/widget_test.dart::removing the selected model says so instead of selecting a neighbour` (opens the audio tools, removes the installed model, and the fake catalogue's second answer has forgotten it). **Proven red** by restoring `orElse: () => catalog.first` in `speechModelById` (`Expected: null`) and by selecting the fallback with an empty error line (`Found 0 widgets with key [<'speech-model-error'>]`) | widget + unit |
+| AC16 | `crates/or_cli/tests/commands.rs::{a_project_answers_the_credits_it_owes_without_a_command_line, a_move_keeps_the_credit_a_relink_does_not_restate}` (the real binary: plain media owes nothing, `--asset` makes `assets credits --project` answer without `--id`, an unknown id and a template are both refused with the project file unchanged, `--id` + `--project` exits 2, and a patched document does not open); `crates/or_core/src/project_document.rs::{a_media_item_records_the_catalogue_asset_it_came_from, a_media_item_refuses_a_catalogue_id_no_build_can_look_up, a_version_twelve_file_opens_and_rewrites_as_version_thirteen}`; `crates/or_core/src/application/tests/media.rs::{media_relink_keeps_the_catalogue_credit_a_new_path_does_not_mention, a_relink_that_states_an_asset_id_is_not_overruled_by_the_old_one}`; `apps/or_app/test/media_provenance_row_test.dart::{a catalogued file says where it came from and what it owes, a catalogued file with no credit owed says only that it is one, ordinary media offers no catalogue line}`. **Proven red three ways**: the v13 encoder writing `asset_id: None` (`left: Null / right: String("or-sfx-tick")`), `headless_media_add` ignoring the flag (`left: "no credits are owed" / right: "Sound generated by Opencut Reinforced."`), and the media row dropping the catalogue line | CLI + unit + widget |
+| AC15 | `apps/or_app/test/asset_catalog_panel_test.dart::{a row names the file the catalogue vouches for, adding an entry says where its bytes went, a failed add is reported instead of nothing happening, a panel without an add action offers no button}`; `apps/or_app/integration_test/core_bridge_test.dart::a catalogue sound renders, lands on a timeline, and reopens`; `crates/or_cli/tests/commands.rs::a_generated_asset_renders_the_bytes_the_catalogue_records` (real `or assets verify`/`render`, and a refused template render leaving no file). **Proven red** by changing one byte of the tick's recorded digest: `or-sfx-tick renders 9d57e1a1…, the catalogue records ad57e1a1…` | widget + journey + CLI |
+| AC9 | `apps/or_app/test/guided_steps_test.dart`; `scripts/ui_scenarios` guided journeys | widget + journey |
+| AC10 | Settings resources tests; `scripts/check-repo.sh` staging rules | widget + gate |
+| AC11 | `apps/or_app/test/editor_settings_test.dart::one store is the authority, so a later change keeps an earlier pin`, `::an update without a prior load reads the file first`; `apps/or_app/test/widget_test.dart::a guide toggle leaves the pinned encoder and the backend alone`; `apps/or_app/test/visual_settings_copy_test.dart::every copyWith states every field of its class` | widget |
+| AC12 | `apps/or_app/test/narration_settings_test.dart::an update keeps what another store wrote in between` (two stores over one file: the second pins a voice, the first saves a region, both survive); `apps/or_app/test/widget_test.dart::a region change keeps a voice chosen after the screen opened` (**proven red** by restoring the stale-copy save: `Expected: 'Mai' / Actual: ''`) | widget |
+| AC14 | `apps/or_app/test/widget_test.dart::{a guide switch keeps a preference the editor pinned, the performance panel keeps a preference the editor pinned}` (one store over one file: the editor pins an encoder after Settings has read, then a guide switch and a backend choice must each leave it). **Proven red twice**: the stale-copy save restored in `SettingsScreen._saveEditor` (`Expected: 'h264_vaapi' / Actual: <null>`) and the panel's own `settings.copyWith(…)` restored (`Expected: 'h264_vaapi' / Actual: <null>`) | widget |
+| AC13 | `apps/or_app/test/assistant_workspace_test.dart::a settings change keeps a harness path pinned elsewhere` (the runtime panel's store pins a path, the controller then changes the workspace mode, both survive and the controller adopts the stored value). **Proven red** by restoring the cached-copy save: `Expected: '/opt/dsh/bin/dsh' / Actual: ''` | widget |
+| R21 | `crates/or_app_bridge/src/api/asset_library.rs::tests` (eleven lanes), `apps/or_app/test/asset_catalog_panel_test.dart` (eleven). **Proven red four ways**: the search ignoring its arguments (three lanes), a thrown read drawn as an empty catalogue, the licence badge saying the same word either way, and `parse_kind` ignoring its argument (two lanes) | unit + widget |
+| R24 | `crates/or_audio/src/sfx.rs` (seven lanes, including the cross-crate `the_catalogue_records_the_bytes_this_renderer_produces`), `crates/or_core/src/digest.rs` (two), `crates/or_core/src/asset_catalog.rs::a_recorded_digest_refuses_bytes_it_did_not_describe`, `crates/or_app_bridge/src/api/asset_library.rs::{a_generated_sound_renders_bytes_that_match_its_recorded_digest, every_sound_entry_renders_and_every_template_refuses}`, `apps/or_app/test/asset_bytes_write_test.dart` (five), `apps/or_app/test/library_catalog_test.dart::{the tab and the renderer name the same seven sounds, the catalogue describes every sound this tab inserts}`. **Proven red**: deleting the digest verdict from the app's plan (`Expected: false / Actual: <true>`) and the same seven hashes checked on macOS, Debian and Windows | unit + widget + three hosts |
+| R25 | `crates/or_core/src/user_asset.rs` (twelve lanes: a file comes back with its bytes and its licence; an edited copy is reported changed not intact; an entry with no credit line answers `None` rather than a blank line; a file with no extension is refused by name; an empty file is refused rather than listed; a name is refused by the preset stores' own rule; re-adding a name replaces it and removes the file it used to own; delete says whether there was anything to delete; a full library refuses a new entry and still accepts a replacement; a file beyond the cap is refused before it is copied; two unreadable files do not hide the good entry beside them; the library is a different folder from the preset stores), `crates/or_app_bridge/src/api/user_asset.rs::{a_file_added_through_the_bridge_is_listed_with_its_state_and_its_credit, one_credit_line_shared_by_two_entries_is_printed_once, a_refusal_says_which_rule_it_broke_rather_than_succeeding_quietly, a_blank_licence_name_reads_as_reserved_rather_than_as_no_licence, a_deleted_entry_is_deleted_and_deleting_it_twice_is_an_answer, a_file_edited_behind_the_entry_is_reported_in_the_listing, adding_a_file_from_disk_copies_it_so_the_source_can_go_away}`, `crates/or_cli/tests/commands.rs::{a_file_a_person_adds_is_listed_credited_and_can_be_removed, a_library_copy_that_changed_is_reported_by_the_verify_verb, an_unknown_kind_is_refused_as_a_kind_rather_than_as_a_file_name}`, `apps/or_app/test/user_asset_panel_test.dart` (eight lanes), `apps/or_app/test/library_screen_test.dart` (the section exists when the library is readable, and is absent when it is not). **Proven red ten ways**: `verify` always answering intact (`left: Intact / right: Changed`), the replaced file left behind, both schema guards removed (`left: 2 / right: 1`), the empty-file guard removed, the byte read-back stubbed (`left: Some([]) / right: Some([82, 73, 70, 70, 100, 105, 115, 107])`), the size guard removed, the cap removed, the extension guard answered `bin`, the credit deduplication removed only after a lane was written for it (`left: ["Knock by Sam.", "Knock by Sam."]`), and the removal prose claiming a removal that did not happen. The unknown-kind message is its own proven-red case: the first version answered `ASSET_INVALID_FILE` — "that file's name has no usable extension" — for a person who typed `--kind hologram` | unit + cli + widget |
+| AC21 | `apps/or_app/test/user_asset_panel_test.dart::{a file the person added is drawn with its licence and its state, a file that changed says so on its own row, an empty library says so rather than claiming a failure, adding a file asks for its facts and stores nothing on cancel, the facts a person states are the facts that are stored, removing a row asks the library and says what happened, the credits an entry owes can be read without leaving the panel, a library that cannot be read says so rather than looking empty}`, `apps/or_app/test/library_screen_test.dart::{the person's own library is its own section of the assets tab, a build that cannot read the person's library draws no section}`. **Proven red four ways** in the panel: the broken-state row gated off, the facts dialog bypassed with a fixed draft, a failed read answered as an empty list, and the section gate removed | widget |
+| AC22 | `apps/or_app/test/user_asset_panel_test.dart::a name is taken from the file whatever separators the path has` runs three paths — `/tmp/library/knock.wav`, a backslash path and a forward-slash path under a Windows prefix — through the dialog and asserts each defaults the name field to `knock`. **Proven red** by restoring `path.split(Platform.pathSeparator).last`: `Expected: 'knock' / Actual: 'C:\\Users\\hp\\Music\\knock'` on Debian, and the same lane failed on Windows at `ab1c9291` with `Actual: '/tmp/knock'` before the fix | widget + three hosts |
+| R23 | `crates/or_cli/tests/semantic_cli.rs::a_group_answers_to_the_folder_and_the_id_it_was_printed_with` adds a project through the display name, the folder and the id, then asserts an unknown name is refused WITH the list of groups that exist. **Proven red** by restoring the display-name-only match (`a group printed as "groups/geometry-series" must be usable as "groups/geometry-series"`) | CLI |
+| R22 | `crates/or_runtime/src/lib.rs::{the_machine_budgets_are_one_allowance_not_many, explicit_budgets_are_independent_of_the_machine}`, `crates/or_app_bridge/src/preview.rs::export_gate_tests::two_runtimes_share_one_memory_allowance_instead_of_one_each`. **Proven red twice**: `machine_budgets` returning a fresh set each call (`left: 0 right: 1024`, "a second handle must see the bytes the first one charged") and the original inline-limits constructor restored in `PreviewRuntime::with_export_gate` ("the second project must see the memory the first one is holding") | unit |
+| R20 | `apps/or_app/test/job_center_test.dart` (seven lanes), `apps/or_app/test/widget_test.dart::the job centre lists work from every project, not only the one in front`. **Proven red five ways**: rows drawing the kind instead of the project (`Found 0 widgets with text "Episode 01"`), a bar drawn for an unmeasured job, cancel iterating every flow (`Actual: <2>`), cancel using the project in front (`Actual: <0>`), and rows keyed by display name | widget |
+| R19 | `apps/or_app/test/widget_test.dart::{a background export belongs to its own tab, not to the one in front, closing a background tab that is exporting is refused rather than silently dropping the file}`. **Proven red three ways**: one flow shared by the window (`Expected: no matching candidates / Actual: Found 1 widget with key [<'cancel-export'>]` — the editor offered to cancel somebody else's job), the tab activity marker never set (`Found 0 widgets with key [<'project-tab-activity'>]`), and the close refusal deleted (`Expected: <0> / Actual: <1>`) | widget |
+| R18 | `crates/or_core/src/workspace_session.rs::{tab_group_tests, group_restore_tests}` (ten lanes), `crates/or_app_bridge/src/api/workspace_session.rs::group_bridge_tests` (four), `crates/or_cli/tests/commands.rs::{a_tab_group_can_be_made_joined_and_deleted_without_closing_anything, a_tab_group_refuses_a_duplicate_id_and_a_project_that_is_not_open}`, `apps/or_app/test/project_tab_groups_test.dart` (ten), `apps/or_app/test/project_tab_strip_test.dart` (+nine), `apps/or_app/test/session_restore_test.dart` (+four). **Proven red seven ways**: deleting a group closing its tabs (`left: 0 right: 2`), the dangling-group check deleted, a new group id minted on save, a collapsed group's heading not drawn, the assign control offered with no group, a control that can only add, and `--leave` still demanding `--id` | unit + cli + widget | The SHELL half: `apps/or_app/test/widget_test.dart::a tab group made in the strip survives a relaunch` makes a group from the strip and asserts the remembered row gained it (**proven red**: routing the five strip gestures through `_rememberTabRow` without the write reports `Expected: a value greater than <2> / Actual: <2> — grouping the open projects must write the row`). The PLAYHEAD half: `apps/or_app/test/widget_test.dart::a remembered tab carries the playhead the person left it at` opens a project, lets the preview report `7/3`, and asserts the remembered row records it (**proven red**: making the save write `null` reports `Expected: <Instance of 'ProjectRationalTime'> / Actual: <null> — the row must record where the playhead was, not where it started`). The VIEW half has three: `a remembered tab carries the zoom and scroll of its timeline` zooms twice and asserts the row records a zoom above a fit (**proven red**: a `_reportTimelineView` that returns early reports `Expected: a value greater than <1000> / Actual: <0>`); `a remembered frame lands at the zoom and scroll it recorded` restores a row with `zoomPerMille: 2000` and asserts the panel is at 2× (**proven red** before the restore existed: `Expected: a numeric value within <0.001> of <2.0> / Actual: <1.0>`); and `a timeline takes a scroll it is told to restore` asserts the offset reaches the scroller through the retry (**proven red**: `if (offset > 0 && false)` reports `Expected: a value greater than <0> / Actual: <0.0>`). The restore direction has its own lane, `a remembered playhead reaches the editor when the tab comes back`, which passed all along because its fixture wrote the row by hand — the write was the untested half.
+
+Recorded test gaps: no automated assertion that every palette entry opens a
+surface (the check is a manual sweep plus the no-dead-control invariant); first-run
+measurement paths are not exercised on a machine with a failing probe.
+
+## Non-goals and rejected alternatives
+
+- No plugin framework for features; a lightweight static descriptor is enough.
+- No second navigation model for compact windows.
+- Rejected: a per-screen snackbar, a modal first-run tour, a hard-coded shortcut
+  table in the guide, a Library that writes project files directly.
+
+## Open decisions
+
+- **Palette coverage.** R2 forbids a dead entry, but no automated check walks every
+  palette entry and asserts it opens a surface; today it is a manual sweep plus
+  the no-dead-control widget tests. A descriptor-driven test that resolves every
+  registered entry would answer it.
+- **First-run failure path.** The host-facts path when a probe fails is not
+  exercised on a machine where the probe can fail. A fake capability reporter
+  injected into the first-run panel would answer it.
+- **Compact-layout coverage.** The 980 px stacking rule has one journey; whether
+  every tool needs its own compact case is undecided.

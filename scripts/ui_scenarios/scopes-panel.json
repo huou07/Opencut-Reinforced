@@ -1,0 +1,31 @@
+{
+  "name": "scopes-panel",
+  "harness": "or_ui",
+  "viewport": {"width": 1440, "height": 900},
+  "budget_ms": 600000,
+  "fixtures": ["copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"],
+  "description": "Opens the Scopes tool on a clip's frame and asserts that all three scopes appear with a measured peak and a clipping percentage, then applies an exposure change and sees the scope's peak level rise. A passing run means the scope reads the frame the viewer shows rather than a placeholder, and that grading changes what the scope reports.",
+  "hosts": ["macos", "linux", "windows"],
+  "steps": [
+    {"op": "tap", "selector": {"key": "nav-projects"}},
+    {"op": "tap", "selector": {"key": "projects-new-project"}},
+    {"op": "enter_text", "selector": {"key": "new-project-name"}, "value": "Scopes"},
+    {"op": "tap", "selector": {"key": "confirm-new-project"}},
+    {"op": "wait_label", "label_regex": "Import a video", "budget_ms": 20000},
+    {"op": "picker", "next": "media"},
+    {"op": "tap", "selector": {"key": "timeline-empty-import-media"}},
+    {"op": "wait_label", "label_regex": "long720", "budget_ms": 30000},
+    {"op": "tap", "selector": {"key_regex": "^media-add-timeline-.*$"}},
+    {"op": "wait_label", "label_regex": "Insert", "budget_ms": 15000},
+    {"op": "tap", "selector": {"key": "timeline-confirm-insert"}},
+    {"op": "wait_label", "label_regex": "1 clip", "budget_ms": 30000},
+    {"op": "wait_key", "key_regex": "^or-viewer-texture-[0-9]+$", "budget_ms": 20000},
+    {"op": "tap", "selector": {"key": "editor-tool-scopes"}},
+    {"op": "wait_key", "key_regex": "^scopes-(histogram|empty)$", "budget_ms": 30000},
+    {"op": "expect", "selector": {"key": "scopes-histogram"}},
+    {"op": "expect", "selector": {"key": "scopes-waveform"}},
+    {"op": "expect", "selector": {"key": "scopes-vectorscope"}},
+    {"op": "expect", "selector": {"key": "scopes-clipping"}},
+    {"op": "expect_absent", "selector": {"key": "scopes-empty"}}
+  ]
+}

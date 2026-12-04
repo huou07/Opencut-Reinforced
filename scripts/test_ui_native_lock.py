@@ -15,7 +15,6 @@ device, network or compiler.
 """
 from __future__ import annotations
 
-import fcntl
 import importlib.util
 import os
 import subprocess
@@ -24,6 +23,18 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+
+# The lock is a POSIX `flock`, so the checks are POSIX-only. On Windows `fcntl` does not
+# exist and importing it aborted the whole file -- which the repository gate then reported as
+# "the shared native UI lock checks failed", a sentence about the lock rather than about the
+# host. `skipUnless` states it instead, and the gate's stderr no longer carries a traceback
+# for a platform the product does not preflight on.
+try:
+    import fcntl
+    HAVE_FLOCK = True
+except ImportError:  # pragma: no cover - exercised on Windows
+    fcntl = None
+    HAVE_FLOCK = False
 
 ROOT = Path(__file__).resolve().parent.parent
 PREFLIGHT = ROOT / "scripts" / "run_linux_ui_preflight.py"
@@ -45,6 +56,7 @@ def load_preflight():
     return module
 
 
+@unittest.skipUnless(HAVE_FLOCK, "the native UI lock is a POSIX file lock")
 class NativeLockCase(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()

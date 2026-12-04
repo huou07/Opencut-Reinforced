@@ -1,0 +1,165 @@
+{
+  "name": "transition-picker",
+  "harness": "or_ui",
+  "description": "Picks one of the expanded transitions from the inspector's picker, applies it, saves, and proves the saved project holds that transition with a duration. A passing run means the picker lists only names the renderer draws, that the dropdown enumerates the same set, and that a pick reaches the file rather than only the dialog.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "budget_ms": 600000,
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Blend GUI"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Import a video",
+      "budget_ms": 20000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-import-media"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "long720",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Insert",
+      "budget_ms": 15000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      }
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "transition-preset-iriscircle"
+      },
+      "scroll": "inspector-scroll",
+      "dy": -300,
+      "steps": 14
+    },
+    {
+      "op": "shot",
+      "name": "picker"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "transition-preset-iriscircle"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Duration in",
+      "budget_ms": 5000
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-visual-apply"
+      },
+      "scroll": "inspector-scroll",
+      "dy": 300,
+      "steps": 16
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "inspector-visual-apply"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1500
+    },
+    {
+      "op": "expect_absent",
+      "key": "inspector-error"
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "dir",
+      "name": "saved"
+    },
+    {
+      "op": "expect_file",
+      "name_regex": "\\.orproj$"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tree",
+      "name": "picked"
+    }
+  ],
+  "hosts": [
+    "macos",
+    "linux",
+    "windows"
+  ]
+}

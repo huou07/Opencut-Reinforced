@@ -229,6 +229,40 @@ void main() {
     },
   );
 
+  test('a runtime install keeps the library links the engine asks for', () async {
+    // The whisper archive ships `libwhisper.so.1` as a link to
+    // `libwhisper.so.1.9.5`. Copying only regular files installed a runtime that
+    // looked complete and could not start: the loader looked for a name that was
+    // never written, and the app blamed the media instead.
+    final root = await Directory.systemTemp.createTemp('or-runtime-links-');
+    addTearDown(() => root.delete(recursive: true));
+    final source = Directory('${root.path}/engine')
+      ..createSync(recursive: true);
+    File('${source.path}/libwhisper.so.1.9.5').writeAsStringSync('engine');
+    try {
+      await Link('${source.path}/libwhisper.so.1')
+          .create('libwhisper.so.1.9.5');
+    } on FileSystemException {
+      // A Windows account without Developer Mode cannot create a link, so there
+      // is no link here to carry across; that host takes the copy-under-the-name
+      // branch instead, which the same rule covers.
+      markTestSkipped('this host cannot create a symbolic link');
+      return;
+    }
+    final target = Directory('${root.path}/runtime');
+
+    await const ResourceCenterService().addRuntimeTree(source, target);
+
+    final loaded = File('${target.path}/libwhisper.so.1');
+    final link = Link('${target.path}/libwhisper.so.1');
+    expect(
+      loaded.existsSync() || link.existsSync(),
+      isTrue,
+      reason: 'the linker name must exist in the runtime folder',
+    );
+    expect(loaded.readAsStringSync(), 'engine');
+  });
+
   test('a package without the speech runtime says so instead of claiming it', () async {
     final directory = await Directory.systemTemp.createTemp('or-runtime-');
     addTearDown(() => directory.delete(recursive: true));

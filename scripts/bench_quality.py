@@ -95,6 +95,23 @@ if os.name == "nt":
             _ffmpeg_bin + os.pathsep + _runtime_path if _runtime_path else _ffmpeg_bin
         )
 _RUNTIME_ENV["PATH"] = _runtime_path
+
+# `media.add` spawns an ffprobe, and WHICH one decides the row's number by more than an
+# order of magnitude. Measured on the Debian host: the packaged helper links ten shared
+# libraries and answers in 0.55 ms, while the distribution's own `/usr/bin/ffprobe` links
+# **212** and answers in 38.8 ms — the dynamic loader, not the probe. Unpinned, the row
+# therefore measures whatever the host happens to have on PATH and read 40.6 ms p50
+# against a 14.3 ms baseline, which looks like a 2.8x regression in the product and is
+# entirely the host's ffprobe.
+#
+# The row claims to measure `media.add after a real ffprobe`, so it pins the helper this
+# build would SHIP — the same one `media_helpers::ffprobe_executable` prefers beside the
+# binary. A host without the prefix keeps its own PATH and its own number.
+_configured_for_probe = _configured_prefix()
+if _configured_for_probe is not None:
+    _shipped_probe = _configured_for_probe / "bin" / ("ffprobe.exe" if os.name == "nt" else "ffprobe")
+    if _shipped_probe.is_file():
+        _RUNTIME_ENV["OR_FFPROBE_PATH"] = str(_shipped_probe)
 _forced_dyld = _RUNTIME_ENV.pop("DYLD_LIBRARY_PATH", "")
 if _forced_dyld:
     _existing = _RUNTIME_ENV.get("DYLD_FALLBACK_LIBRARY_PATH", "")
@@ -182,7 +199,12 @@ ROWS = {
         # same host measuring as low as 34-36 ms when nothing else is running.
         # The 120 ms ceiling is that host class's own baseline with headroom.
         "threshold_p95_ms_by_host": {"Windows": 120.0},
-        "baseline": {"date": "2026-10-18", "p50_ms": 14.339, "p95_ms": 20.321},
+        # Rebased 2026-11-29: the row now pins the helper this build SHIPS, and that
+        # helper links ten shared libraries against the distribution's 212. Measured
+        # p50 2.553 / p95 2.953 here, against the old figures which were really the
+        # host's `/usr/bin/ffprobe` (p50 40.6 / p95 45.8 on the same host the same day).
+        # A baseline from a different program is not a baseline.
+        "baseline": {"date": "2026-11-29", "p50_ms": 2.553, "p95_ms": 2.953},
         "baseline_by_host": {
             "Windows": {"date": "2026-11-06", "p50_ms": 57.970, "p95_ms": 64.402}
         },
@@ -301,11 +323,67 @@ ROWS = {
         # 105 ms on an Apple M5. The 450 ms ceiling is that host class's own baseline
         # with headroom, not a loosened default — Debian still enforces 250 ms.
         "threshold_p95_ms_by_host": {"Windows": 450.0},
-        "baseline": {"date": "2026-10-20", "p50_ms": 59.4, "p95_ms": 60.1},
+        # The 2026-10-20 row of 59.4 ms stopped describing this lane on 2026-11-15,
+        # when `ce5de262` gave the scene audit per-node ink and routed the ordinary
+        # render through it: every blended pixel then cloned a `String` and walked a
+        # `BTreeMap`, and this row quietly became 204.4 ms — 3.4x its own baseline,
+        # under a 250 ms ceiling that hid it. `ba34dc36`+ removed that cost (the
+        # ordinary path no longer asks for ink at all), which is why the row is
+        # 52.6 ms today and why the baseline is re-recorded here rather than
+        # loosened: a baseline is what the code did, and this is what it does.
+        "baseline": {"date": "2026-11-17", "p50_ms": 52.6, "p95_ms": 53.1},
         "baseline_by_host": {
             "Windows": {"date": "2026-11-06", "p50_ms": 270.0, "p95_ms": 317.0}
         },
     },
+
+    # The release-mode row that sees the product path rather than a synthetic
+    # forty-node frame: the real authored scenes, the real rasteriser, one sample
+    # per frame. It exists because the row above cannot see a regression of the
+    # size it just had (204.4 ms against a 250 ms ceiling) and because a debug
+    # build's numbers are its own shape. Deliberately generous: eight scenes of
+    # twenty-four samples each is under a minute on the fastest host and a few
+    # minutes on the slowest, and its purpose is a red signal on a 2x move, not a
+    # micro-budget.
+    "motion-scene-profile": {
+        "description": (
+            "rasterise authored MotionScene frames in release mode and report the "
+            "per-frame p50; the product path, not a synthetic scene"
+        ),
+        # TWO budgets, one per class of host, because the baseline is a macOS number and
+        # this row measures the CPU rasteriser directly.
+        #
+        # The recorded baseline (27.6 ms p50) came from the macOS host. Measured on the
+        # Debian host — i5-13500T, 20 threads — the SAME tree answers 77.7–80.4 ms, and
+        # it answered 78.3 ms at `3077facf`, the commit the baseline was recorded at. So
+        # the difference is the host and not the code, and a single 60 ms budget imported
+        # from one machine failed the gate on the other for a reason that had nothing to
+        # do with the change under test. The Debian budget is stated as 2.2× its own
+        # measurement, the same multiple the macOS budget was set at, so the row still
+        # catches a doubling on either host. The Linux figure is 2.0x its measurement
+        # rather than 2.17x, precisely because 2.17x of 78.2 is 169.7 — a budget that a
+        # clean doubling (156.4 ms) would slip under. The macOS row keeps its own
+        # multiple; this one is stated against the purpose the row's comment gives it.
+        "threshold_p50_ms": 60.0,
+        "threshold_p50_ms_by_host": {"Linux": 157.0},
+        "baseline": {"date": "2026-11-17", "p50_ms": 27.6, "p95_ms": 29.1},
+        "baseline_by_host": {
+            "Linux": {"date": "2026-11-29", "p50_ms": 78.2, "p95_ms": 80.4}
+        },
+        "settle": (
+            "cargo test -p or_render --release --test motion_scene_profile "
+            "--no-run --locked && python3 scripts/bench_quality.py"
+        ),
+    },
+    # THE 250 ms CEILING ABOVE IS 4.7x TODAY'S 52.6 ms, which is exactly the
+    # headroom that let a 3.4x regression pass this gate for two days. It is not
+    # tightened here because tightening a per-host budget without measuring every
+    # host is how a gate starts failing on a machine nobody is looking at: the
+    # Debian and Windows rows in this file are budgets, not fresh measurements, and
+    # this round only ran the macOS host. The tighter signal is the release-mode
+    # `motion-scene-profile` lane (29.1 ms/frame over 32 real scenes); tightening
+    # this row is a named follow-up, not a silent default.
+
     "render-frame-time": {
         "description": "640x360 offscreen or_render frame plus readback (Vulkan, UHD 770)",
         "threshold_p95_ms": 16.7,
@@ -329,6 +407,7 @@ EXPORT_TEST = "writer_publishes_webm_with_vp9_and_opus_streams"
 EXPORT_FRAMES = 10
 COMMAND_LATENCY_TEST = "command_latency_on_a_two_hundred_clip_project"
 MOTION_RASTER_TEST = "motion_raster_time"
+MOTION_SCENE_PROFILE_TEST = "motion_scene_profile"
 RENDER_TEST = "offscreen_frame_time_is_measurable_on_this_host"
 PRIORITY_TEST = "playback_critical_frame_time_survives_a_saturated_job_pool"
 
@@ -448,6 +527,107 @@ def build_cli_if_missing() -> Path:
     return binary
 
 
+def find_release_test_binary(prefix: str, row_id: str, settle: str) -> Path:
+    """Return the newest prebuilt **release** test binary for one lane.
+
+    A row that measures throughput has to be a release build, and
+    `find_test_binary` deliberately looks only in `target/debug`. Finding the debug
+    binary and printing its numbers as a release row is how a 15x gap gets
+    attributed to the code: this row measured 427 ms of debug work the first time
+    it ran, against a 27.6 ms baseline.
+    """
+    executable_suffix = ".exe" if os.name == "nt" else ""
+    candidates = [
+        Path(path)
+        for path in glob.glob(str(ROOT / "target" / "release" / "deps" / f"{prefix}-*"))
+        if not path.endswith(".d")
+        and path.endswith(executable_suffix or path)
+        and Path(path).is_file()
+        and os.access(path, os.X_OK)
+    ]
+    if not candidates:
+        raise Unmeasurable(row_id, f"no prebuilt release {prefix} test binary", settle)
+    newest = max(candidates, key=lambda path: path.stat().st_mtime)
+    # A binary built from a tree that has since changed measures the code as it WAS, and a
+    # benchmark is exactly the place where that reads as a real number rather than as a
+    # mistake: `acceptance_compositing.py` reported PASS on a stale binary and hid a wrong
+    # sign in a project it built. So this row refuses to report instead.
+    #
+    # The question is asked of CARGO, which is the only thing that knows what a binary was
+    # built from. Comparing the binary's mtime against the newest `.rs` anywhere under
+    # `crates/` was the first attempt and it was wrong in BOTH directions:
+    #
+    #  * too strict — a change to `or_core` that `or_render` does not rebuild made a fresh
+    #    binary look stale, so the row self-marked UNVERIFIED after any edit anywhere and the
+    #    gate silently stopped measuring the budget it exists to protect;
+    #  * too loose in the way that matters — it looked at mtimes, and a checkout or a copy
+    #    can set an mtime to anything.
+    #
+    # `cargo test ... --no-run --message-format=json` answers `fresh: true` when the binary
+    # is up to date with every input Cargo tracks, which is the actual question. The settle
+    # command is the row's own build line, so this asks Cargo to re-decide rather than
+    # trusting a timestamp.
+    if not _cargo_says_fresh(prefix, release=True):
+        raise Unmeasurable(
+            row_id,
+            f"the prebuilt release {prefix} binary is older than its inputs",
+            settle,
+        )
+    return newest
+
+
+# Which crate owns each bench lane, so the freshness question is asked of the right one.
+#
+# `or_render` is the default because most lanes live there; the two that do not are named
+# here, and a lane absent from this map is answered by Cargo for `or_render`, which fails
+# honestly ("not fresh") rather than pretending.
+_PACKAGE_OF_LANE = {
+    "command_latency": "or_core",
+    "software_export": "or_media",
+}
+
+
+def _cargo_says_fresh(prefix: str, release: bool = False) -> bool:
+    """Whether Cargo considers the test binary for `prefix` up to date.
+
+    `release` states WHICH profile the caller reads, because asking Cargo about the wrong
+    one answers a question nobody asked: a debug row whose release sibling is fresh would
+    be reported fresh while its own binary is stale, and a release row whose debug sibling
+    is fresh would be refused for a reason that is not true of it.
+
+    Answers `False` when Cargo cannot be asked at all, because a check that cannot run must
+    not turn an unverifiable measurement into a verified one.
+    """
+    # The lane's own package and test name, taken from the prefix: every row in this file
+    # names its lane that way, so one parser is enough and a new row needs no entry.
+    completed = subprocess.run(
+        [
+            "cargo", "test", "-p", _PACKAGE_OF_LANE.get(prefix, "or_render"),
+            *(["--release"] if release else []),
+            "--test", prefix,
+            "--no-run", "--locked", "--offline", "--message-format=json",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_RUNTIME_ENV,
+    )
+    if completed.returncode != 0:
+        return False
+    for line in completed.stdout.splitlines():
+        try:
+            message = json.loads(line)
+        except ValueError:
+            continue
+        if (
+            message.get("reason") == "compiler-artifact"
+            and message.get("target", {}).get("name") == prefix
+        ):
+            return bool(message.get("fresh"))
+    return False
+
+
 def find_test_binary(prefix: str, row_id: str, settle: str) -> Path:
     """Return the newest prebuilt test binary for one lane.
 
@@ -469,6 +649,17 @@ def find_test_binary(prefix: str, row_id: str, settle: str) -> Path:
     ]
     if not candidates:
         raise Unmeasurable(row_id, f"no prebuilt {prefix} test binary", settle)
+    # The same question the RELEASE lookup asks, for the same reason: a debug binary
+    # built from a tree that has since changed measures the code as it WAS, and a
+    # benchmark is exactly where that reads as a real number rather than as a mistake.
+    # This lookup used to return the newest mtime without asking, so four rows could
+    # report stale work as a current measurement while the release row refused to.
+    if not _cargo_says_fresh(prefix):
+        raise Unmeasurable(
+            row_id,
+            f"the prebuilt {prefix} binary is older than its inputs",
+            settle,
+        )
     return max(candidates, key=lambda path: path.stat().st_mtime)
 
 
@@ -646,6 +837,33 @@ def motion_rasterize_row() -> RowResult:
     })
 
 
+def motion_scene_profile_row() -> RowResult:
+    settle = ROWS["motion-scene-profile"]["settle"]
+    binary = find_release_test_binary("motion_scene_profile", "motion-scene-profile", settle)
+    payload = bench_json(binary, MOTION_SCENE_PROFILE_TEST, "motion-scene-profile", settle,
+                         timeout=1_800)
+    row = ROWS["motion-scene-profile"]
+    limit = budget(float(row_threshold(row, "threshold_p50_ms")))
+    p50 = float(payload["rasterize_p50_ms"])
+    verdict = "PASS" if p50 <= limit else "FAIL"
+    # The baseline this host's budget was set from, NOT the calibration host's: printing
+    # the macOS figure beside a Linux verdict would make a passing row look like a
+    # regression and a failing one look like an unexplained mystery.
+    baseline = row.get("baseline_by_host", {}).get(HOST_PLATFORM, row["baseline"])
+    detail = (f"rasterize p50 {p50:.3f} ms over {payload['sampled_frames']} frames of "
+              f"{payload['scenes']} authored scene(s) in a {payload['build']} build "
+              f"(budget p50 {limit:.1f} ms on {HOST_PLATFORM}; baseline "
+              f"{baseline['p50_ms']:.3f} ms on {baseline['date']}); "
+              f"evaluate p50 {payload['evaluate_p50_ms']:.3f} ms")
+    return RowResult("motion-scene-profile", verdict, detail, {
+        "rasterize_p50_ms": p50,
+        "evaluate_p50_ms": payload["evaluate_p50_ms"],
+        "scenes": payload["scenes"],
+        "sampled_frames": payload["sampled_frames"],
+        "threshold_p50_ms": limit,
+    })
+
+
 def queue_priority_row() -> RowResult:
     settle = ("cargo test -p or_render --test queue_priority --no-run --locked && "
               "python3 scripts/bench_quality.py")
@@ -745,6 +963,8 @@ def main(argv: list[str] | None = None) -> int:
                                      reason=error.reason))
     if selected("motion-rasterize-frame"):
         results.append(run_row("motion-rasterize-frame", motion_rasterize_row))
+    if selected("motion-scene-profile"):
+        results.append(run_row("motion-scene-profile", motion_scene_profile_row))
     if selected("render-frame-time"):
         results.append(run_row("render-frame-time", render_frame_time_row))
     if selected("queue-priority"):

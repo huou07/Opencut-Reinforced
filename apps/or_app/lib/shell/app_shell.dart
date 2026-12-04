@@ -11,6 +11,7 @@ import '../design/or_typography.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:or_viewer_texture/or_viewer_texture.dart';
+import 'package:or_app_bridge/or_app_bridge.dart' as rust;
 
 import '../core_gateway.dart';
 import '../library/creative_direction_store.dart';
@@ -19,6 +20,8 @@ import '../library/agent_edit_plan.dart';
 import '../library/edit_styles.dart';
 import '../library/project_templates.dart';
 import '../library/sound_library.dart';
+import '../library/asset_bytes_write.dart';
+import '../production/speech_model_choice.dart';
 import '../library/text_presets.dart';
 import '../design/or_spacing.dart';
 import '../production/editor_settings.dart';
@@ -28,9 +31,14 @@ import '../project/export_profile.dart';
 import '../support/host_platform.dart';
 import '../project/project_file_picker.dart';
 import '../project/recent_projects.dart';
+import '../project/duplicate_route.dart';
 import '../project/project_gateway.dart';
 import '../project/source_path.dart';
 import '../project/timeline_clip_clipboard.dart';
+import '../screens/sequence_contents_panel.dart';
+import '../screens/sequence_name_dialog.dart';
+import '../screens/sequence_output_dialog.dart';
+import '../screens/title_text_dialog.dart';
 import '../production/audio_tool_flows.dart';
 import '../production/media_import_flow.dart';
 import '../production/media_artifact_mailbox.dart';
@@ -39,6 +47,7 @@ import '../production/media_preview_plan.dart';
 import '../production/media_preview_queue.dart';
 import '../production/media_preview_reader.dart';
 import '../production/media_preview_kinds.dart';
+import '../production/delivery_memory.dart';
 import '../production/welcome_store.dart';
 import '../screens/creative_direction_editor_dialog.dart';
 import '../screens/edit_style_plan_dialog.dart';
@@ -47,10 +56,15 @@ import '../library/template_previews.dart';
 import '../screens/library_screen.dart';
 import '../screens/home_screen.dart';
 import '../screens/projects_screen.dart';
+import '../screens/workspace_panel.dart';
 import '../screens/settings_screen.dart';
 import '../assistant/assistant_controller.dart';
 import '../widgets/or_widgets.dart';
 import 'app_navigation.dart';
+import 'job_center.dart';
+import 'project_tab_strip.dart';
+import 'project_tabs.dart';
+import 'session_restore.dart';
 import 'platform_menus.dart';
 import 'or_shortcuts.dart';
 import 'app_top_bar.dart';
@@ -58,7 +72,8 @@ import '../screens/agent_plan_dialog.dart';
 import 'command_palette.dart';
 import 'shortcut_sheet.dart';
 import 'autosave_controller.dart';
-import 'project_error_message.dart';
+import '../project/project_error_message.dart';
+import '../project/timeline_drop.dart';
 import 'project_recovery.dart';
 import 'project_recovery_dialogs.dart';
 import 'export_dialog_parts.dart';
@@ -123,12 +138,34 @@ class AppShell extends StatefulWidget {
     this.editorSettingsStore,
     this.exportCapabilityCache,
     this.templatePreviews,
+    this.sessionStore,
+    this.deliveryMemoryStore,
+    this.deliveryProbe = deliveryLooksReusable,
+    this.workspaceRoot = workspaceForProjectPath,
+    this.workspaceReader = readWorkspaceFromBridge,
   });
+
+  /// Reads a workspace folder. Injected so a widget lane can describe a series
+  /// without a real bridge, and so the shell keeps one place that knows the bridge.
+  final Future<WorkspaceReadResult> Function(String root) workspaceReader;
+
+  /// Finds the workspace folder a project belongs to, or null when it has none.
+  ///
+  /// Injected so a widget lane can describe a series without writing folders to a
+  /// temporary directory, and so a build that has no filesystem (a web preview) can
+  /// pass a function that always answers null instead of throwing on every open.
+  final String? Function(String projectPath) workspaceRoot;
 
   final CoreGateway gateway;
   final ProjectGateway projectGateway;
   final ProjectFilePicker projectFilePicker;
   final RecentProjectStore recentProjectStore;
+
+  /// Where the window remembers its open tabs between launches.
+  ///
+  /// Injected so a test can restore a workspace without a plugin, and so a build
+  /// with no writable directory can say so by passing nothing.
+  final SessionStore? sessionStore;
 
   /// Where cleaned audio is written. Injectable so a test does not need a plugin.
   final Future<Directory> Function()? audioCleanupDirectory;
@@ -153,6 +190,20 @@ class AppShell extends StatefulWidget {
 
   /// Injected in tests so opening the library never calls the renderer.
   final TemplatePreviews? templatePreviews;
+
+  /// Where a project's last delivered sequence folder is remembered between
+  /// launches.
+  ///
+  /// Injectable for the same reason as [sessionStore]: a widget lane must not read
+  /// the person's real file, and a build with no writable directory can pass
+  /// nothing and still export.
+  final DeliveryMemoryStore? deliveryMemoryStore;
+
+  /// Whether a remembered delivery folder still looks like one.
+  ///
+  /// Injected so a widget lane can describe a delivery without creating the folder
+  /// and its plan sidecar, and so the shell has one place that asks.
+  final Future<bool> Function(String path) deliveryProbe;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -216,6 +267,11 @@ const Map<ShortcutActivator, Intent> _editingShortcuts = {
   // Guides are a viewing aid, so the shortcut sits with the other editing
   // verbs and stays out of text fields: `G` types a letter in a title field.
   SingleActivator(LogicalKeyboardKey.keyG): ToggleGuidesIntent(),
+  // `M` already adds a marker, so placing the mask takes the modified form.
+  SingleActivator(LogicalKeyboardKey.keyM, shift: true): MaskEditingIntent(),
+  // `P` is unclaimed, and the pin is the one overlay whose letter is its own
+  // name. It stays an editing verb, so typing a title still types a `P`.
+  SingleActivator(LogicalKeyboardKey.keyP): CornerPinEditingIntent(),
   // `?` is Shift+/ on every desktop layout: the logical key stays slash and
   // the character is what turns into `?`, so the binding is slash plus shift —
   // binding `question` would never fire on a real keyboard. The command form is
@@ -244,12 +300,33 @@ const Map<ShortcutActivator, Intent> _editingShortcuts = {
 /// The split exists because [Shortcuts] resolves before the focused text field:
 /// an editor verb that merely checks focus inside its action still swallows the
 /// keystroke, which broke typing, Backspace, Space and copy/paste.
+///
+/// [shellRouteIsCurrent] is the same class of defect one layer up. Key dispatch
+/// walks up the focus tree, so a [Shortcuts] map below a pushed route's modal
+/// scope matches a key before that route's own bindings do. Flutter installs
+/// `escape` -> [DismissIntent] at the app root and the dismiss action for a
+/// modal route inside that route's `_ModalScope`; while the shell is not the
+/// current route, its `escape` -> [ClearTimelineSelectionIntent] won the key
+/// first, so a dialog could not be dismissed with Escape at all. The shell must
+/// only claim the key while its own route owns the keyboard: when a dialog is
+/// pushed the binding is absent, the shell's clear-selection action no-ops, and
+/// the key falls through to the modal route that actually wants it.
 @visibleForTesting
 Map<ShortcutActivator, Intent> orShellShortcuts({
   required bool textInputFocused,
-}) => textInputFocused
-    ? _alwaysShortcuts
-    : {..._alwaysShortcuts, ..._editingShortcuts};
+  bool shellRouteIsCurrent = true,
+}) {
+  final shortcuts = <ShortcutActivator, Intent>{..._alwaysShortcuts};
+  if (!textInputFocused) shortcuts.addAll(_editingShortcuts);
+  if (!shellRouteIsCurrent) {
+    shortcuts.removeWhere(
+      (activator, _) =>
+          activator is SingleActivator &&
+          activator.trigger == LogicalKeyboardKey.escape,
+    );
+  }
+  return shortcuts;
+}
 
 class _AppShellState extends State<AppShell> {
   late final AssistantController _assistant =
@@ -275,6 +352,390 @@ class _AppShellState extends State<AppShell> {
       widget.templatePreviews ?? MotionTemplatePreviews();
   ProjectSessionHandle? _activeSession;
   ProjectReadModel? _activeProject;
+
+  /// The open projects, in the order the person arranged them.
+  ///
+  /// The shell used to hold exactly one session, so opening a second project
+  /// replaced the first and nothing could answer "is *this* one unsaved". The tab
+  /// list is the model that answers it; `_activeSession` remains the editor's own
+  /// handle and always mirrors the active tab, so the 100-odd places that read it
+  /// keep working without each of them learning about tabs.
+  ProjectTabs _tabs = ProjectTabs.empty;
+
+  /// The project each open path is known by, so a remembered row can name projects
+  /// rather than files. A tab is keyed by its path until a summary arrives, and the
+  /// session file records an id because a path can be moved.
+  final Map<String, String> _projectIdsByPath = {};
+
+  /// The workspace the open project belongs to, if any.
+  ///
+  /// Kept beside the project rather than inside it: the workspace is what several
+  /// projects share, and a series lead looking at one episode should still see the
+  /// series. Discovered by walking up from the project's own path
+  /// ([workspaceRootFor]) because nothing in the project file says where its series
+  /// root is, and asking the person to pick the folder again would be a step the
+  /// layout already answers.
+  WorkspaceTree? _workspaceTree;
+  List<String> _workspaceFindings = const [];
+  String? _workspaceError;
+  bool _workspaceLoading = false;
+
+  /// Where each open tab's playhead is, so closing and reopening the window returns
+  /// the person to the same place.
+  ///
+  /// Held here rather than read from the preview at save time because a save can
+  /// happen while no preview is running: a tab that was never played in this session
+  /// still has a place, and it is the one the file said.
+  final Map<String, ProjectRationalTime?> _rememberedPlayheads = {};
+
+  /// Where the tab row is kept between launches.
+  ///
+  /// The injected store when a test supplies one, else the real one. A restore that
+  /// cannot read its file simply finds nothing, which is the first launch and not a
+  /// failure: a window must open even when its convenience index is unreadable.
+  SessionStore get _sessionStore =>
+      widget.sessionStore ?? PersistentSessionStore();
+
+  /// Set once a restore has STARTED, so it is attempted once.
+  bool _sessionRestoreAttempted = false;
+
+  /// Set once a restore has FINISHED, so a save never runs while one is in flight.
+  ///
+  /// The two flags cannot be one. Attempting and completing are different moments: a
+  /// restore that is still reading the file leaves the tab row empty, and a save in
+  /// that window would write the empty row over the one being read. The distinction
+  /// is the whole guard, and a lane holds it down by holding the store's load open.
+  bool _sessionRestored = false;
+
+  /// Reopens the row the window had when it last closed.
+  ///
+  /// Restoring is automatic because the tab strip promised it: a row of tabs that
+  /// exists only in memory is a row of tabs a person cannot rely on. Reopening is
+  /// also the safest thing to do, because a file is re-read from disk rather than
+  /// reconstructed from a remembered copy — a project that changed while the window
+  /// was closed comes back as it is now, not as it was.
+  ///
+  /// A tab whose file no longer opens is skipped rather than aborting the restore:
+  /// one moved project must not cost the other tabs.
+  /// Finds and reads the workspace the active project belongs to.
+  ///
+  /// Called when a project opens, not when the Projects screen is first drawn: the
+  /// only thing that can tell us where the series root is is the project's own path.
+  /// A project that belongs to no workspace leaves the tree null, which is how the
+  /// panel knows to draw nothing.
+  Future<void> _loadWorkspaceFor(String path) async {
+    final root = widget.workspaceRoot(path);
+    if (root == null) {
+      if (!mounted) return;
+      if (_workspaceTree == null && _workspaceError == null) return;
+      setState(() {
+        _workspaceTree = null;
+        _workspaceFindings = const [];
+        _workspaceError = null;
+        _workspaceLoading = false;
+      });
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _workspaceLoading = true;
+      _workspaceError = null;
+    });
+    try {
+      final read = await widget.workspaceReader(root);
+      if (!mounted || _activeProjectPath != path) return;
+      setState(() {
+        _workspaceTree = read.tree;
+        _workspaceFindings = read.findings;
+        _workspaceLoading = false;
+      });
+    } catch (error) {
+      if (!mounted || _activeProjectPath != path) return;
+      setState(() {
+        _workspaceTree = null;
+        _workspaceFindings = const [];
+        _workspaceLoading = false;
+        // Reading a workspace is a convenience beside the editor, so a broken one
+        // reports itself without costing the project that opened it.
+        _workspaceError = 'Workspace: $error';
+      });
+    }
+  }
+
+  /// Opens one project of the workspace the active project belongs to.
+  ///
+  /// Paths come from the manifest and are relative to it, so they are joined to the
+  /// workspace root here rather than stored absolute: that is what makes a workspace
+  /// movable, and it means the panel can never claim a path the manifest does not.
+  Future<void> _openWorkspaceProject(WorkspaceProjectItem item) async {
+    final tree = _workspaceTree;
+    if (tree == null) return;
+    final separator = Platform.pathSeparator;
+    final path =
+        '${tree.root}$separator${item.path.replaceAll('/', separator)}';
+    if (path == _activeProjectPath) {
+      _select(AppDestination.editorPreview);
+      return;
+    }
+    await _openProjectPath(path);
+  }
+
+  Future<void> _restoreSession() async {
+    if (_sessionRestoreAttempted) return;
+    _sessionRestoreAttempted = true;
+    RememberedSession remembered;
+    try {
+      remembered = await _sessionStore.load();
+    } catch (_) {
+      _sessionRestored = true;
+      return;
+    }
+    _sessionRestored = true;
+    if (!mounted || remembered.isEmpty) return;
+    // The groups come back FIRST, before the tabs that name them: a tab is drawn as
+    // grouped only when its group exists, so restoring them the other way round would
+    // draw a flat strip that becomes grouped on the next mutation.
+    if (remembered.groups.isNotEmpty) {
+      setState(() {
+        _tabs = ProjectTabs(
+          tabs: _tabs.tabs,
+          activeId: _tabs.activeId,
+          groups: [
+            for (final group in remembered.groups)
+              ProjectTabGroup(
+                id: group.id,
+                name: group.name,
+                collapsed: group.collapsed,
+              ),
+          ],
+        );
+      });
+    }
+    for (final tab in remembered.tabs) {
+      // A path that no longer opens is skipped with a notice rather than aborting
+      // the restore: one moved project must not cost the other tabs.
+      try {
+        final session = await widget.projectGateway.openProject(tab.path);
+        if (!mounted) return;
+        _projectIdsByPath[tab.path] = tab.projectId;
+        setState(() {
+          _tabs = _tabs.open(
+            ProjectTab(
+              id: tab.path,
+              path: tab.path,
+              session: session,
+              groupId: tab.groupId,
+            ),
+          );
+        });
+      } catch (_) {
+        continue;
+      }
+    }
+    // The tab that was in front is brought forward only if it survived.
+    final activePath = remembered.tabs
+        .where((tab) => tab.projectId == remembered.activeProjectId)
+        .map((tab) => tab.path)
+        .firstOrNull;
+    if (activePath != null && mounted && _tabs.tabForPath(activePath) != null) {
+      await _activateTab(activePath);
+      // The place inside the tab comes back through the same channel an
+      // illustration insert uses: a seek the editor applies once its project is in
+      // front. Rebuilding that mechanism for a restore would be a second path for
+      // one request, and the two would drift.
+      await _applyRememberedView(activePath, remembered);
+    }
+  }
+
+  /// Moves the playhead to where a remembered tab left it.
+  ///
+  /// Only the playhead is re-applied. A remembered SELECTION is not: a selection is a
+  /// statement about what the person is working on, and reopening a file days later
+  /// with a clip still selected invites an edit against something they have forgotten
+  /// was chosen. The playhead is different — it is where they were looking, and being
+  /// put back there is the whole promise of a restored tab.
+  Future<void> _applyRememberedView(
+    String path,
+    RememberedSession remembered,
+  ) async {
+    final tab = remembered.tabs.where((tab) => tab.path == path).firstOrNull;
+    // The view is restored BEFORE the playhead is considered, and separately from
+    // it: a tab whose row carries a zoom and no playhead still left the timeline
+    // somewhere, and nesting this under the playhead's early return threw that away.
+    _applyRememberedTimelineView(tab?.view);
+    final playhead = tab?.view.playhead;
+    if (playhead == null) return;
+    final session = _activeSession;
+    final project = _activeProject;
+    if (session == null || project == null) return;
+    if (playhead.compareTo(ProjectRationalTime(BigInt.zero, 1)) <= 0) {
+      return;
+    }
+    // Past the end is not where anybody was looking: a project that got shorter
+    // while the window was closed would otherwise ask the viewer to seek outside
+    // itself.
+    final end = await _previewContentEnd(session);
+    if (end != null && playhead.compareTo(end) > 0) return;
+    if (!mounted || !identical(session, _activeSession)) return;
+    setState(() {
+      _pendingPreviewSeek = playhead;
+      _pendingPreviewSeekInstance = project.projectInstanceId;
+    });
+  }
+
+  /// Puts the timeline back at the zoom and scroll a tab's row recorded.
+  ///
+  /// A post-frame callback because a scroll offset means nothing until the timeline
+  /// has laid out, and [zoomPerMille] zero means the row predates this field being
+  /// written — a tab remembered before then must open at the default rather than
+  /// being restored to a zoom nobody chose.
+  void _applyRememberedTimelineView(RememberedView? view, {int attempt = 0}) {
+    if (view == null || view.zoomPerMille <= 0) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final editor = _editorKey.currentState;
+      if (editor == null) {
+        // The restore is asked for the moment the file opens, and the editor pane
+        // is built a frame or two later, so the first attempts have nothing to
+        // speak to. Retried on frames rather than on a timer: the wait is a layout
+        // the next frame is already going to do, and a timer would add latency to
+        // every restore that did not need it.
+        if (attempt < _rememberedViewAttempts) {
+          _applyRememberedTimelineView(view, attempt: attempt + 1);
+        }
+        return;
+      }
+      editor.restoreTimelineView(
+        zoom: view.zoomPerMille / 1000.0,
+        scrollPixels: view.scrollPixels.toDouble(),
+      );
+    });
+  }
+
+  /// How many frames a remembered view waits for its editor pane to exist.
+  ///
+  /// Two seconds of frames at 60 Hz: long enough for a project that opens from a
+  /// cold media probe, short enough that a pane which never appears costs nothing
+  /// visible.
+  static const int _rememberedViewAttempts = 120;
+
+  /// The project's content end, or null when the preview could not say.
+  ///
+  /// A preview that cannot answer costs the restore its playhead and nothing else:
+  /// a project that opens without moving the playhead is still the project the person
+  /// was working on.
+  /// Where a session's playhead is, or null when it cannot say.
+  ///
+  /// A project that cannot answer costs the remembered row its playhead and
+  /// nothing else, for the same reason [_previewContentEnd] does: a tab list is a
+  /// convenience, and a save that failed because a preview was busy would lose the
+  /// whole row rather than one number in it.
+  Future<ProjectRationalTime?> _previewPosition(
+    ProjectSessionHandle session,
+  ) async {
+    try {
+      final state = await widget.projectGateway.previewState(session);
+      return state.position;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Whether the last preview read found any sound in the programme.
+  ///
+  /// A field rather than a return value because [_previewContentEnd] already returns the one thing
+  /// every caller wants; the dialog asks the same read for a second fact rather than making a
+  /// second round trip for it.
+  bool _previewCarriesSound = true;
+
+  Future<ProjectRationalTime?> _previewContentEnd(
+    ProjectSessionHandle session,
+  ) async {
+    try {
+      final state = await widget.projectGateway.previewState(session);
+      _previewCarriesSound = state.carriesSound;
+      return state.contentEnd;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Applies a change to the tab row and remembers it.
+  ///
+  /// Four strip gestures — a drag, a collapse, a group delete and a group assign
+  /// — changed `_tabs` in place and never wrote the row, so the strip came back in
+  /// its previous shape on the next launch while every other tab change persisted.
+  /// A row that survives some edits and not others is worse than one that never
+  /// claimed to: it teaches a person the arrangement is saved and then forgets it.
+  ///
+  /// The write is fire-and-forget for the same reason the others are: a strip
+  /// gesture must not wait on a disk round trip to redraw.
+  void _rememberTabRow(ProjectTabs Function() change) {
+    setState(() => _tabs = change());
+    unawaited(_rememberSession());
+  }
+
+  /// Writes the row, skipping any tab whose project id is not known.
+  ///
+  /// Only attempted after a restore has been tried, so a save during launch cannot
+  /// overwrite a remembered row with the empty one the window starts with. That is
+  /// the failure mode this guard exists for: remembering a launch that has not
+  /// finished restoring forgets everything.
+  /// Writes the session row when the timeline's zoom or scroll moves.
+  ///
+  /// Debounced through a short timer because a drag notifies on every frame and a
+  /// save per frame would rewrite the file dozens of times for one gesture. The
+  /// timer is cancelled on dispose: a window closed mid-drag must not leave a save
+  /// armed against a store whose shell is gone.
+  Timer? _viewRemembered;
+  static const Duration _viewRememberDelay = Duration(milliseconds: 400);
+
+  void _onTimelineViewChanged(double zoom, double scrollPixels) {
+    _viewRemembered?.cancel();
+    _viewRemembered = Timer(_viewRememberDelay, () {
+      if (!mounted) return;
+      unawaited(_rememberSession());
+    });
+  }
+
+  Future<void> _rememberSession() async {
+    if (!_sessionRestored) return;
+    try {
+      // Every open tab's playhead is asked for HERE rather than kept warm by a
+      // stream: the map this replaces was documented as "so closing and reopening
+      // the window returns the person to the same place" and nothing ever filled
+      // it but the moment a summary arrived, so a remembered tab always came back
+      // at the start of its project. A save is rare and a state read is cheap, and
+      // asking at save time is what makes the recorded position the CURRENT one
+      // instead of the one some earlier event happened to leave behind.
+      final playheads = <String, ProjectRationalTime?>{};
+      for (final tab in _tabs.tabs) {
+        playheads[tab.path] =
+            await _previewPosition(tab.session) ??
+            _rememberedPlayheads[tab.path];
+      }
+      // The timeline's own view is read from the LIVE panel, which only exists for
+      // the tab in front: the others keep whatever they recorded before, because
+      // asking an unmounted panel would be inventing a number. Its two fields have
+      // been in the session model since it was written and nothing ever produced
+      // them, so a restored tab always opened at the default zoom on the left edge.
+      final view = _editorKey.currentState?.timelineView;
+      await _sessionStore.save(
+        rememberedFrom(
+          _tabs,
+          projectIdFor: (path) => _projectIdsByPath[path],
+          playheadFor: (path) => playheads[path],
+          viewFor: (path) => path == _activeProjectPath && view != null
+              ? (zoom: view.zoom, scrollPixels: view.scrollPixels)
+              : null,
+        ),
+      );
+    } catch (_) {
+      // A tab list that cannot be written costs the next launch its row, not this
+      // one its work.
+    }
+  }
+
   String? _activeProjectPath;
   List<RecentProject> _recentProjects = const [];
   bool _recentProjectsLoaded = false;
@@ -297,11 +758,214 @@ class _AppShellState extends State<AppShell> {
   String? _pendingMotionStarterId;
   String? get _autosaveStatus => _autosave.status.label;
   bool get _autosaveFailed => _autosave.status.failed;
-  late final ExportFlow _export;
+
+  /// Set while a save is taking long enough to be worth a word.
+  ///
+  /// A save that lands at once must not flash "Saving..." — that reads as a
+  /// stutter rather than as news. One that outlasts [_saveNoticeDelay] must say
+  /// so, because the same call can now spend seconds outlasting a destination
+  /// file another program holds (`SAVE_OUTLAST` in `or_core`), and silence for
+  /// seconds reads as a hang.
+  String? _saveStatus;
+  Timer? _saveNotice;
+
+  /// How long a save may take before the bar mentions it.
+  ///
+  /// Short enough that a person who noticed the pause gets an explanation,
+  /// long enough that the ordinary local save never draws it.
+  static const Duration _saveNoticeDelay = Duration(milliseconds: 200);
+
+  /// What the application bar says about work in progress.
+  ///
+  /// One statement at a time, in the order of how much the person needs it: an
+  /// import they can cancel, the save they just asked for, then an export or a
+  /// recovery line. A save outranks an export because it is what the button
+  /// under the cursor is doing.
+  String? get _statusLabel {
+    if (_importStatus != null) return _importStatus;
+    if (!_editorOpen) return null;
+    return _saveStatus ?? _export?.status ?? _autosaveStatus;
+  }
+
+  bool get _statusIsError {
+    if (_importStatus != null) return false;
+    if (!_editorOpen) return false;
+    if (_saveStatus != null) return false;
+    final export = _export;
+    if (export?.status != null) return export?.failed ?? false;
+    return _autosaveFailed;
+  }
+
+  /// Whether the workspace in front is the editor.
+  ///
+  /// The bar keeps its transient line to the editor for the same reason the
+  /// project extras do: a save or an export belongs to a project, and the home
+  /// screen has no project whose state it could describe.
+  bool get _editorOpen => _destination == AppDestination.editorPreview;
+
+  /// One export flow per open project.
+  ///
+  /// A single flow meant the shell could describe exactly one export, so a
+  /// project exporting in the background disabled the export button of whichever
+  /// project was in front, and the top bar's cancel button cancelled a job
+  /// belonging to a project the person could not see. Keyed by SESSION, not by
+  /// tab id: a tab's id becomes the project id once a summary arrives, and
+  /// re-keying a flow mid-export would lose the job it is tracking.
+  final Map<ProjectSessionHandle, ExportFlow> _exports = {};
+
+  /// The export flow of the project in front, if it has one.
+  ExportFlow? get _export {
+    final session = _activeSession;
+    return session == null ? null : _exports[session];
+  }
+
+  /// The flow of [session], made on first use.
+  ExportFlow _exportFor(ProjectSessionHandle session) {
+    final existing = _exports[session];
+    if (existing != null) return existing;
+    final flow = ExportFlow(
+      gateway: widget.projectGateway,
+      picker: widget.projectFilePicker,
+      chooseOptions: _chooseExportOptions,
+      chooseFrameRate: _chooseExportFrameRate,
+      onProjectSummary: (current) {
+        // A background project's summary must not replace the editor's view of
+        // the project in front.
+        if (!mounted || !identical(session, _activeSession)) return;
+        setState(() => _activeProject = current);
+      },
+      onExported: (path, detail, profile) {
+        if (mounted) {
+          setState(() {
+            if (identical(session, _activeSession)) {
+              _exportedProjectInstance = _activeProject?.projectInstanceId;
+            }
+            // Remembered per PROJECT, not per window: two projects open at once
+            // each have their own last delivery, and reusing one project's frames
+            // for another would be a file made of two different edits.
+            final id = _activeProject?.projectId;
+            // Only a sequence is a delivery a later export can copy frames from.
+            // Recording an MP4 over the sequence's folder would point the reuse at
+            // a file, and the person's next sequence export would quietly lose the
+            // frames it was about to reuse.
+            if (id != null && id.isNotEmpty) {
+              // Every delivery remembers where its receipt sits, because the dialog
+              // promises one for every profile. Only a sequence remembers a FOLDER
+              // a later export can copy frames from: an MP4 is one inter-frame
+              // stream, and recording it over the sequence folder would lose the
+              // frames the next sequence export was about to reuse.
+              unawaited(
+                profile == ExportProfile.pngSequence
+                    ? _deliveryMemory.record(id, path)
+                    : _deliveryMemory.recordFile(id, path),
+              );
+              _lastReceipts[id] = path;
+              if (profile == ExportProfile.pngSequence) {
+                _lastDeliveries[id] = path;
+              }
+            }
+          });
+        }
+        unawaited(_showExportReceipt(path, detail));
+      },
+    )..addListener(() => _handleExportChanged(session));
+    _exports[session] = flow;
+    return flow;
+  }
 
   /// Non-null only while a batch import is running. It owns the top bar's
   /// transient slot so a slow import reports its own progress instead of an
   /// unrelated autosave line or nothing at all.
+  /// The last sequence each project delivered, so a later export can copy the
+  /// frames the project has not changed.
+  ///
+  /// A PNG sequence only: an MP4 is one inter-frame stream, and copying part of
+  /// it would mean re-encoding source frames, which is a different mechanism with
+  /// its own correctness story. Keyed by project id so two open projects cannot
+  /// reuse each other's frames.
+  ///
+  /// The receipts sit elsewhere (`_lastReceipts`), which is the same delivery for a
+  /// sequence and the encoded FILE for anything else — see [_receiptFor].
+  ///
+  /// Loaded from disk at startup, because a ten-minute project re-rendered after
+  /// a restart is the same ten minutes. Only the ADDRESS is remembered: the plan
+  /// beside the delivery is what says which frames still match, and the host
+  /// checks it and falls back to a full render when it cannot.
+  Map<String, String> _lastDeliveries = {};
+
+  /// The path of each project's last delivery of ANY profile, which is where its
+  /// receipt sits. Loaded beside [_lastDeliveries] from the same file and kept apart
+  /// from it, because an encoded delivery has a receipt and no frames to reuse.
+  Map<String, String> _lastReceipts = {};
+
+  /// The delivery an export of `profile` may copy frames from, if any.
+  ///
+  /// ONE function for the sentence the dialog shows and the request it sends,
+  /// because two expressions of the same rule drift: a note promising a reuse the
+  /// request never asked for makes the person wait for a fast path that is not
+  /// coming, and a request the dialog did not announce is a silent surprise.
+  String? _exportReuseFor(ExportProfile profile) =>
+      profile == ExportProfile.pngSequence ? _exportReuseFrom : null;
+
+  /// The reuse the dialog may PROMISE, which is not the same question.
+  ///
+  /// [_exportReuseFor] answers "which address would I send", and the host decides
+  /// whether it holds a usable delivery. The dialog speaks before the host is
+  /// asked, so a remembered address whose folder has since been deleted would be
+  /// promised and then refused — the person waits for a fast path that is not
+  /// coming, which is the exact failure the one-function rule exists to prevent.
+  /// So the promise asks the cheap filesystem question first; the request still
+  /// sends the address and the host still decides.
+  Future<String?> _exportReusePromise(ExportProfile profile) async {
+    final source = _exportReuseFor(profile);
+    if (source == null) return null;
+    return await widget.deliveryProbe(source) ? source : null;
+  }
+
+  /// The reuse this export may use: the active project's last sequence.
+  ///
+  /// The destination may BE this folder. Delivering to the same place twice is
+  /// the ordinary way to re-render an episode after an edit, and the writer
+  /// replaces the folder in place: it moves the old frames aside, copies the
+  /// ones the plan says still match, renders the rest, and only then puts the
+  /// new sequence where the old one was. A failed refresh puts the old delivery
+  /// back. So the address is offered without asking where it is going — the host
+  /// compares the two and chooses the in-place path itself.
+  String? get _exportReuseFrom {
+    final id = _activeProject?.projectId;
+    if (id == null) return null;
+    return _lastDeliveries[id];
+  }
+
+  /// Where the delivery memory lives, made on first use.
+  late final DeliveryMemoryStore _deliveryMemory =
+      widget.deliveryMemoryStore ?? DeliveryMemoryStore();
+
+  /// Reads the deliveries a previous launch recorded.
+  ///
+  /// A failure is not reported: the person loses a fast path they did not know
+  /// about, and an error line about a preferences file would be noise in front of
+  /// the work.
+  /// The path of this project's last delivery of any profile, whose receipt sits
+  /// beside it.
+  ///
+  /// Read from the memory the shell already loaded rather than asked of the bridge:
+  /// a receipt path is a fact about this machine's file system, and the window has it
+  /// before any project is open.
+  String? _receiptFor(String? projectId) {
+    if (projectId == null || projectId.isEmpty) return null;
+    return _lastReceipts[projectId];
+  }
+
+  Future<void> _loadDeliveryMemory() async {
+    final memory = await _deliveryMemory.load();
+    if (!mounted) return;
+    setState(() {
+      _lastDeliveries = {...memory.deliveries};
+      _lastReceipts = {...memory.files};
+    });
+  }
+
   String? _importStatus;
 
   /// Set by the top bar's stop button and read by the import loop before each
@@ -330,11 +994,33 @@ class _AppShellState extends State<AppShell> {
   bool _mediaLoadingMore = false;
   String? _mediaLoadError;
   int _mediaRefreshGeneration = 0;
+
+  /// The quiet interval after the last keystroke before the engine is asked.
+  ///
+  /// Long enough that a word typed at speed is one request, short enough that a
+  /// person who has stopped typing does not wait for it: the panel's local filter
+  /// narrows the list in the meantime, so the field never looks unresponsive.
+  static const Duration _mediaSearchDelay = Duration(milliseconds: 180);
+  Timer? _mediaSearchDebounce;
   ProjectTimelineTracks? _timelineTracks;
   final Map<String, ProjectTimelineClipPage> _timelineClipPages = {};
   ProjectTimelineMarkerPage? _timelineMarkerPage;
-  ProjectRationalTime? _pendingMotionPreviewPosition;
-  String? _pendingMotionPreviewProjectInstanceId;
+
+  /// A playhead the editor should move to once its project is in front.
+  ///
+  /// Two things ask for this: inserting an illustration (so the person sees what
+  /// they just added) and restoring a remembered tab (so a reopened project comes
+  /// back where it was left). They are the same request, which is why there is one
+  /// field rather than two mechanisms.
+  ProjectRationalTime? _pendingPreviewSeek;
+
+  /// The project instance the seek belongs to.
+  ///
+  /// A seek is only applied to the instance it was made for: opening a different
+  /// project between the request and the render would otherwise move the wrong
+  /// playhead, and a playhead is exactly the kind of state a person does not want
+  /// moved for them.
+  String? _pendingPreviewSeekInstance;
   final Set<String> _timelineLoadingMoreTracks = {};
   bool _timelineLoadingMoreMarkers = false;
   bool _timelineLoading = false;
@@ -355,23 +1041,6 @@ class _AppShellState extends State<AppShell> {
   void initState() {
     super.initState();
     _ownsAssistant = widget.assistantController == null;
-    _export = ExportFlow(
-      gateway: widget.projectGateway,
-      picker: widget.projectFilePicker,
-      chooseOptions: _chooseExportOptions,
-      chooseFrameRate: _chooseExportFrameRate,
-      onProjectSummary: (current) {
-        if (mounted) setState(() => _activeProject = current);
-      },
-      onExported: (path, detail) {
-        if (mounted) {
-          setState(
-            () => _exportedProjectInstance = _activeProject?.projectInstanceId,
-          );
-        }
-        unawaited(_showExportReceipt(path, detail));
-      },
-    )..addListener(_handleExportChanged);
     FocusManager.instance.addListener(_handleFocusChange);
     _autosave = AutosaveController(
       attempt: _autosaveAttempt,
@@ -384,8 +1053,10 @@ class _AppShellState extends State<AppShell> {
       onExitRequested: _onExitRequested,
     );
     unawaited(_loadRecentProjects());
+    unawaited(_restoreSession());
     unawaited(_loadDirections());
     unawaited(_loadWelcome());
+    unawaited(_loadDeliveryMemory());
     unawaited(_loadFirstRunCheck());
   }
 
@@ -410,13 +1081,34 @@ class _AppShellState extends State<AppShell> {
   final MotionInsertLog _motionInsertLog = MotionInsertLog();
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _shellRouteIsCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+  }
+
+  @override
   void dispose() {
+    // The notice is a timer armed by `_saveProject`; a save still outlasting a
+    // held destination when the window closes would leave it pending, holding a
+    // callback that outlives this State.
+    _saveNotice?.cancel();
+    _saveNotice = null;
+    // A search the person was still typing when the window went away must not
+    // outlive it: the same timer-leak the save notice had.
+    _mediaSearchDebounce?.cancel();
+    _mediaSearchDebounce = null;
+    _viewRemembered?.cancel();
+    _viewRemembered = null;
     _welcomeDeadline?.cancel();
     _motionInsertLog.dispose();
     _mediaPreviewUpdates.dispose();
     FocusManager.instance.removeListener(_handleFocusChange);
+    _shellFocus.dispose();
     _autosave.stop();
-    _export.dispose();
+    for (final flow in _exports.values) {
+      flow.dispose();
+    }
+    _exports.clear();
     _lifecycleListener.dispose();
     unawaited(_eventSubscription?.cancel());
     unawaited(_mediaArtifactSubscription?.cancel());
@@ -447,6 +1139,10 @@ class _AppShellState extends State<AppShell> {
   @override
   Widget build(BuildContext context) {
     _scheduleAssistantProjectSync();
+    // While another route owns the keyboard, the shell must not claim
+    // `escape`: a map below that route's modal scope would match the key first
+    // and the dialog's own `DismissIntent` would never run. The flag is refreshed
+    // by `didChangeDependencies` from the same `_ModalScopeStatus` dependency.
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = OrBreakpoints.isCompact(constraints.maxWidth);
@@ -456,7 +1152,10 @@ class _AppShellState extends State<AppShell> {
             : _destination.label;
 
         return Shortcuts(
-          shortcuts: orShellShortcuts(textInputFocused: _textInputFocused),
+          shortcuts: orShellShortcuts(
+            textInputFocused: _textInputFocused,
+            shellRouteIsCurrent: _shellRouteIsCurrent,
+          ),
           child: Actions(
             actions: {
               OpenCommandPaletteIntent:
@@ -640,6 +1339,22 @@ class _AppShellState extends State<AppShell> {
                   return null;
                 },
               ),
+              MaskEditingIntent: CallbackAction<MaskEditingIntent>(
+                onInvoke: (_) {
+                  if (editor && !_textInputFocused) {
+                    _editorKey.currentState?.toggleMaskEditing();
+                  }
+                  return null;
+                },
+              ),
+              CornerPinEditingIntent: CallbackAction<CornerPinEditingIntent>(
+                onInvoke: (_) {
+                  if (editor && !_textInputFocused) {
+                    _editorKey.currentState?.togglePinEditing();
+                  }
+                  return null;
+                },
+              ),
               ShowShortcutSheetIntent: CallbackAction<ShowShortcutSheetIntent>(
                 onInvoke: (_) {
                   if (!_textInputFocused) {
@@ -670,7 +1385,7 @@ class _AppShellState extends State<AppShell> {
                       !_textInputFocused &&
                       _activeSession != null &&
                       widget.projectFilePicker.supportsExport &&
-                      !_export.isActive) {
+                      !(_export?.isActive ?? false)) {
                     unawaited(_startExport());
                   }
                   return null;
@@ -686,6 +1401,7 @@ class _AppShellState extends State<AppShell> {
               ),
             },
             child: Focus(
+              focusNode: _shellFocus,
               autofocus: true,
               child: PlatformMenus(
                 isEditor: editor,
@@ -694,7 +1410,7 @@ class _AppShellState extends State<AppShell> {
                     editor &&
                     _activeSession != null &&
                     widget.projectFilePicker.supportsExport &&
-                    !_export.isActive,
+                    !(_export?.isActive ?? false),
                 canEditProject: editor && _activeSession != null,
                 canImport:
                     editor && widget.projectFilePicker.supportsMediaImport,
@@ -739,22 +1455,51 @@ class _AppShellState extends State<AppShell> {
                     bottom: false,
                     child: Column(
                       children: [
+                        // Above the title row, not below it: the strip is the
+                        // workspace, and putting it inside the editor body would
+                        // make it disappear the moment a person visits media or
+                        // export — which is exactly when they are switching
+                        // between projects.
+                        if (_tabs.tabs.length > 1)
+                          ProjectTabStrip(
+                            tabs: _tabs,
+                            onActivate: _activateTab,
+                            onClose: _closeTab,
+                            // The destination is a slot among TABS: a collapsed group
+                            // hides rows, and the model translates the visible order
+                            // back onto the full one.
+                            onMove: (id, to) => _rememberTabRow(
+                              () => _tabs.moveWithinVisible(id, to),
+                            ),
+                            onToggleGroup: (groupId, collapsed) =>
+                                _rememberTabRow(
+                                  () => _tabs.setGroupCollapsed(
+                                    groupId,
+                                    collapsed,
+                                  ),
+                                ),
+                            // Deleting a group must not close a tab: unsaved work in
+                            // a project is not what the person asked to discard.
+                            onDeleteGroup: (groupId) => _rememberTabRow(
+                              () => _tabs.deleteGroup(groupId),
+                            ),
+                            onCreateGroup: _tabs.tabs.isEmpty
+                                ? null
+                                : () => _createTabGroup(),
+                            onAssignGroup: (tabId, groupId) => _rememberTabRow(
+                              () => _tabs.assignGroup(tabId, groupId),
+                            ),
+                          ),
                         AppTopBar(
                           title: title,
                           compact: compact,
-                          statusLabel:
-                              _importStatus ??
-                              (editor
-                                  ? (_export.status ?? _autosaveStatus)
-                                  : null),
-                          statusIsError: _importStatus != null
-                              ? false
-                              : (_export.status != null
-                                    ? _export.failed
-                                    : _autosaveFailed),
+                          statusLabel: _statusLabel,
+                          statusIsError: _statusIsError,
                           statusIcon: _importStatus != null
                               ? Icons.download_outlined
-                              : null,
+                              : (_saveStatus != null
+                                    ? Icons.save_outlined
+                                    : null),
                           importIsActive: _importStatus != null,
                           onCancelImport: () =>
                               setState(() => _importCancelled = true),
@@ -774,13 +1519,13 @@ class _AppShellState extends State<AppShell> {
                               editor &&
                                   _activeSession != null &&
                                   widget.projectFilePicker.supportsExport &&
-                                  !_export.isActive
+                                  !(_export?.isActive ?? false)
                               ? _startExport
                               : null,
-                          onCancelExport: _export.isActive
+                          onCancelExport: (_export?.isActive ?? false)
                               ? _cancelExport
                               : null,
-                          exportIsActive: _export.isActive,
+                          exportIsActive: (_export?.isActive ?? false),
                           onHome: () => _select(AppDestination.home),
                           onOpenCommandPalette: _openCommandPalette,
                           onExitEditorPreview: editor
@@ -833,6 +1578,22 @@ class _AppShellState extends State<AppShell> {
     debugLabel: 'editor shell preview',
   );
 
+  /// The node that owns the keyboard when no field and no dialog does. Without
+  /// it the shell only had `autofocus`, which hands focus to the node once at
+  /// mount: after a dialog closed, `primaryFocus` was null, so a shortcut like
+  /// `C` for the blade tool reached no handler at all and the keystroke was
+  /// silently dropped.
+  final FocusNode _shellFocus = FocusNode(debugLabel: 'or shell');
+
+  /// Whether the shell's own route is the one currently on top.
+  ///
+  /// Kept in step by [didChangeDependencies]: `ModalRoute.of` registers a
+  /// dependency on the route's `_ModalScopeStatus`, so a push or pop notifies
+  /// this element and the flag updates before the next frame. The focus-reclaim
+  /// path reads the flag rather than the route, because it runs from a focus
+  /// notification, where registering an inherited dependency is not allowed.
+  bool _shellRouteIsCurrent = true;
+
   /// Tracks whether a text field owns the keyboard. The shell rebuilds its key
   /// map when this changes, because a matching shortcut would otherwise consume
   /// typing keys before the field receives them.
@@ -852,7 +1613,41 @@ class _AppShellState extends State<AppShell> {
       if (settled != _textInputFocused) {
         setState(() => _textInputFocused = settled);
       }
+      _reclaimShellFocus();
     });
+  }
+
+  /// Puts the keyboard back on the shell when nothing holds it.
+  ///
+  /// A dialog that pops, a panel that rebuilds its subtree or a field that is
+  /// disposed mid-edit all leave `primaryFocus` null for a moment. At that
+  /// point a shortcut key reaches no handler: it is not swallowed, it simply
+  /// never arrives. Measured 2026-11-12 on the blade-cut journey, where `C`
+  /// arrived with `primaryFocus == null` and the timeline stayed in select
+  /// mode. The shell must never leave the keyboard ownerless; a text field that
+  /// asks for focus later still wins, because this only acts when the slot is
+  /// empty.
+  void _reclaimShellFocus() {
+    if (!mounted) return;
+    if (_shellFocus.hasFocus) return;
+    final primary = FocusManager.instance.primaryFocus;
+    // A `FocusScopeNode` is not a key handler. Unfocusing, or a route that pops
+    // without restoring focus, leaves the primary focus on the enclosing modal
+    // scope; the shell's `Shortcuts` widget is a descendant of that scope, and
+    // key dispatch walks up from the focused node, so the map is never reached.
+    // The key is not swallowed and not handled elsewhere: it arrives nowhere.
+    final ownerless =
+        primary == null || (primary is FocusScopeNode && !primary.hasFocus);
+    final scopeOnly = primary is FocusScopeNode && primary.hasFocus;
+    if (!ownerless && !scopeOnly) return;
+    // A dialog that just opened puts focus on its own modal scope, which looks
+    // exactly like the ownerless/scope-only case above. Reclaiming then would
+    // drag the keyboard back into the shell's route, and since key dispatch
+    // starts at the focused node, the dialog's own `DismissIntent` could never
+    // fire: Escape did nothing at all. A route on top owns the keyboard.
+    if (!_shellRouteIsCurrent) return;
+    if (!_shellFocus.canRequestFocus) return;
+    _shellFocus.requestFocus();
   }
 
   TimelineClipClipboard? _clipboardClip;
@@ -882,6 +1677,11 @@ class _AppShellState extends State<AppShell> {
           : null,
     ),
     AppDestination.projects => ProjectsScreen(
+      workspace: _workspaceTree,
+      workspaceLoading: _workspaceLoading,
+      workspaceError: _workspaceError,
+      workspaceFindings: _workspaceFindings,
+      onOpenWorkspaceProject: _openWorkspaceProject,
       project: _activeProject,
       canPickProjects: widget.projectFilePicker.isSupported,
       recentProjects: _recentProjects,
@@ -908,15 +1708,29 @@ class _AppShellState extends State<AppShell> {
       onAddSoundEffect: _addSoundEffectFromLibrary,
       onOpenEditor: _openWorkspace,
       initialTab: _libraryInitialTab,
+      searchAssets: _searchAssetLibrary,
+      licenceSummary: _assetLicenceSummary,
+      addAsset: _addCatalogueAsset,
+      listUserAssets: _listUserAssets,
+      pickUserAssetFile: _pickUserAssetFile,
+      addUserAsset: _addUserAssetFile,
+      removeUserAsset: _removeUserAsset,
+      userAssetCredits: _userAssetCredits,
     ),
     AppDestination.settings => SettingsScreen(
       gateway: widget.gateway,
       project: _activeProject,
+      editorSettingsStore: _editorSettingsStore,
       onCopyDescriptor: _copyDescriptorPath,
       onOpenEditorPreview: () => _select(AppDestination.editorPreview),
       initialSection: _settingsInitialSection,
       onManageSpeechModels: _activeSession == null ? null : _manageSpeechModel,
       assistant: _assistant,
+      // A companion renderer asks for its source file through the app's own
+      // picker, so the sandbox grant and the bookmark are the ones media import
+      // already uses.
+      pickCompanionInput: (label, extensions) => widget.projectFilePicker
+          .openCompanionInput(label: label, extensions: extensions),
     ),
     AppDestination.editorPreview =>
       _activeSession == null
@@ -924,11 +1738,13 @@ class _AppShellState extends State<AppShell> {
               assistant: _assistant,
               onRecordVoice: _recordVoice,
               onAdjustClipVolume: _adjustClipVolume,
+              editorSettingsStore: _editorSettingsStore,
             )
           : EditorShellPreviewScreen(
               assistant: _assistant,
               onRecordVoice: _recordVoice,
               onAdjustClipVolume: _adjustClipVolume,
+              editorSettingsStore: _editorSettingsStore,
               key: _editorKey,
               isProjectWorkspace: true,
               project: _activeProject,
@@ -936,10 +1752,10 @@ class _AppShellState extends State<AppShell> {
               projectSession: _activeSession,
               previewSeekPosition:
                   _activeProject?.projectInstanceId ==
-                      _pendingMotionPreviewProjectInstanceId
-                  ? _pendingMotionPreviewPosition
+                      _pendingPreviewSeekInstance
+                  ? _pendingPreviewSeek
                   : null,
-              onPreviewSeekConsumed: _consumeMotionPreviewPosition,
+              onPreviewSeekConsumed: _consumePreviewSeek,
               onSetSequenceFrameRate: _setSequenceFrameRate,
               onProjectChanged: _adoptProjectView,
               notice: _projectNotice,
@@ -971,9 +1787,11 @@ class _AppShellState extends State<AppShell> {
                   ? _importMediaFolder
                   : null,
               onLoadMoreMedia: _loadMoreMedia,
+              onSearchMedia: _searchMedia,
               onRefreshMedia: _refreshMediaLibrary,
               onRemoveMedia: _removeMedia,
               onRelinkMedia: _relinkMedia,
+              onRelinkMissingMedia: _relinkMissingMedia,
               onAddVideoTrack: () =>
                   _addTimelineTrack(ProjectTimelineTrackKind.video),
               onAddAudioTrack: () =>
@@ -985,6 +1803,7 @@ class _AppShellState extends State<AppShell> {
               onOpenMotion: () => unawaited(_openMotionMaterialize()),
               onCopyClip: _copyTimelineClip,
               onPasteClip: _pasteTimelineClip,
+              onTimelineViewChanged: _onTimelineViewChanged,
               motionOutputDirectory: _motionOutputDirectory,
               motionInsertLog: _motionInsertLog,
               onInsertMotionClip: _addMaterializedIllustration,
@@ -1000,6 +1819,9 @@ class _AppShellState extends State<AppShell> {
               onRetryMediaPreview: _retryMediaPreview,
               onRemoveTimelineTrack: _removeTimelineTrack,
               onSetTimelineTrackState: _setTimelineTrackState,
+              onCreateTimelineBus: _createTimelineBus,
+              onSetTimelineBusRoom: _setTimelineBusRoom,
+              onSetTimelineBusState: _setTimelineBusState,
               onMoveTimelineTrack: _moveTimelineTrack,
               onLoadMoreTimelineClips: _loadMoreTimelineClips,
               onLoadMoreTimelineMarkers: _loadMoreTimelineMarkers,
@@ -1007,6 +1829,45 @@ class _AppShellState extends State<AppShell> {
               onAddMediaToTimeline: _insertMediaIntoTimeline,
               onEnsureTrack: _ensureTimelineTrack,
               onInsertTimelineTextClip: _insertTimelineTextClip,
+              onInsertTimelineCompoundClip: _insertTimelineCompoundClip,
+              onListProjectSequences: _listProjectSequences,
+              onCreateProjectSequence: _createProjectSequence,
+              onRenameSequence: _renameProjectSequence,
+              onSetSequenceOutput: _setProjectSequenceOutput,
+              onReadSequenceTimeline: _readProjectSequenceTimeline,
+              onAddSequenceTrack: _addSequenceTrack,
+              onRemoveSequenceClip: _removeSequenceClip,
+              onInsertSequenceTitle: _insertSequenceTitle,
+              onInsertSequenceCaption: _insertSequenceCaption,
+              onEditSequenceMarker: _editSequenceMarker,
+              onAskMoveSequenceClip: _moveSequenceClip,
+              onTrimSequenceClip: _trimSequenceClip,
+              onUpdateSequenceTextClip: _updateSequenceTextClip,
+              onMoveSequenceClips: _moveSequenceClips,
+              onSlipSequenceClip: (id, clip, delta) => _spatialSequenceEdit(
+                id,
+                clip,
+                delta,
+                widget.projectGateway.slipSequenceClip,
+              ),
+              onRollSequenceClip: (id, clip, delta) => _spatialSequenceEdit(
+                id,
+                clip,
+                delta,
+                widget.projectGateway.rollSequenceClip,
+              ),
+              onSlideSequenceClip: (id, clip, delta) => _spatialSequenceEdit(
+                id,
+                clip,
+                delta,
+                widget.projectGateway.slideSequenceClip,
+              ),
+              onMoveSequenceTrack: _moveSequenceTrack,
+              onRemoveSequenceTrack: _removeSequenceTrack,
+              onSetSequenceTrackState: _setSequenceTrackState,
+              onSplitSequenceClip: _splitSequenceClip,
+              onRippleDeleteSequenceClip: _rippleDeleteSequenceClip,
+              onAskTitleText: _askForTitleText,
               onUpdateTimelineTextClip: _updateTimelineTextClip,
               onUpdateTimelineClipVisualSettings:
                   _updateTimelineClipVisualSettings,
@@ -1027,6 +1888,7 @@ class _AppShellState extends State<AppShell> {
               onSlideTimelineClip: _slideTimelineClip,
               onRippleDeleteTimelineClip: _rippleDeleteTimelineClip,
               onAddTimelineMarker: _addTimelineMarker,
+              onAddSequenceMarker: _addSequenceTimelineMarker,
               onMoveTimelineMarker: _moveTimelineMarker,
               onRenameTimelineMarker: _renameTimelineMarker,
               onDeleteTimelineMarker: _deleteTimelineMarker,
@@ -1059,6 +1921,120 @@ class _AppShellState extends State<AppShell> {
       _settingsInitialSection = SettingsSection.resources;
       _destination = AppDestination.settings;
     });
+  }
+
+  /// The bundled asset catalogue, read from the core rather than from a second
+  /// hand-written list in the app.
+  ///
+  /// A failure is reported as an empty answer HERE only because the panel draws
+  /// its own failure line when the call throws; swallowing it would hide the one
+  /// case a person needs to see.
+  Future<List<AssetEntry>> _searchAssetLibrary(String text, String kind) async {
+    final entries = await rust.searchAssetLibrary(
+      query: rust.AssetQuery(text: text, kind: kind, commercialOnly: false),
+    );
+    return [
+      for (final entry in entries)
+        AssetEntry(
+          id: entry.id,
+          label: entry.label,
+          kind: entry.kind,
+          summary: entry.summary,
+          tags: entry.tags,
+          licence: entry.licence,
+          commercialUse: entry.commercialUse,
+          needsCredit: entry.needsCredit,
+          attribution: entry.attribution,
+          generated: entry.generated,
+          sha256: entry.sha256,
+          bytes: entry.bytes.toInt(),
+        ),
+    ];
+  }
+
+  Future<String> _assetLicenceSummary(String id) =>
+      rust.assetLibraryLicenceSummary(id: id);
+
+  /// The files the person added themselves, read from their own library.
+  ///
+  /// The root is asked for rather than assumed: `OR_ASSET_ROOT` moves the library,
+  /// and a surface that hard-coded `~/.or/assets` would show an empty list on a host
+  /// where the variable is set — after telling the person their files were gone.
+  Future<List<UserAssetEntry>> _listUserAssets() async {
+    final root = await rust.userAssetLibraryRoot();
+    final entries = await rust.userAssetLibrary(root: root);
+    return [
+      for (final entry in entries)
+        UserAssetEntry(
+          id: entry.id,
+          label: entry.label,
+          kind: entry.kind,
+          summary: entry.summary,
+          licence: entry.licence,
+          commercialUse: entry.commercialUse,
+          needsCredit: entry.needsCredit,
+          attribution: entry.attribution,
+          author: entry.author,
+          origin: entry.origin,
+          sha256: entry.sha256,
+          bytes: entry.bytes.toInt(),
+          file: entry.file,
+          state: entry.state,
+          stateMessage: entry.stateMessage,
+        ),
+    ];
+  }
+
+  /// Asks the person for a file. The picker is the one media import already uses,
+  /// so the sandbox grant and the bookmark are the same.
+  Future<String?> _pickUserAssetFile() => widget.projectFilePicker
+      .openMediaSources()
+      .then((paths) => paths.isEmpty ? null : paths.first);
+
+  /// Adds the chosen file under the facts the person stated.
+  Future<String> _addUserAssetFile(String path, UserAssetDraft draft) async {
+    final root = await rust.userAssetLibraryRoot();
+    final result = await rust.addUserAsset(
+      root: root,
+      path: path,
+      name: draft.name,
+      kind: draft.kind,
+      summary: draft.summary,
+      licence: rust.UserAssetLicenceInput(
+        name: draft.licence,
+        requiresAttribution: draft.requiresAttribution,
+        allowsCommercialUse: draft.allowsCommercialUse,
+        allowsDerivatives: draft.allowsDerivatives,
+        shareAlike: draft.shareAlike,
+      ),
+      attribution: draft.attribution,
+      origin: draft.origin,
+      author: draft.author,
+    );
+    if (!result.succeeded) {
+      return '${result.message} (${result.errorCode})';
+    }
+    final added = result.asset;
+    return added == null
+        ? 'The library accepted "${draft.name}".'
+        : '"${added.label}" is in your library.';
+  }
+
+  /// Removes one entry, answering with what to tell the person.
+  Future<String> _removeUserAsset(UserAssetEntry entry) async {
+    final root = await rust.userAssetLibraryRoot();
+    final result = await rust.deleteUserAsset(root: root, id: entry.id);
+    if (!result.succeeded) {
+      return '${result.message} (${result.errorCode})';
+    }
+    return result.message.isEmpty
+        ? '"${entry.label}" is out of your library.'
+        : result.message;
+  }
+
+  Future<List<String>> _userAssetCredits() async {
+    final root = await rust.userAssetLibraryRoot();
+    return rust.userAssetCredits(root: root);
   }
 
   void _openLibrary() {
@@ -1175,6 +2151,11 @@ class _AppShellState extends State<AppShell> {
         label: 'Keyboard Shortcuts',
         onSelected: () => unawaited(showOrShortcutSheet(context)),
       ),
+      if (_exports.isNotEmpty)
+        CommandPaletteAction(
+          label: 'Show Work in Progress',
+          onSelected: () => unawaited(_openJobCenter()),
+        ),
       if (_activeSession != null) ...[
         CommandPaletteAction(label: 'Save Project', onSelected: _saveProject),
         CommandPaletteAction(
@@ -1310,19 +2291,39 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
-  /// Picks one `.ormotion.json` scene through the shared picker so a scene
-  /// authored by the CLI or an agent can be opened and edited in the canvas.
+  /// Picks one `.ormotion.json` scene, one `.svg` drawing or one Lottie (`.json`
+  /// or `.lottie`) animation, so a scene authored by the CLI or an agent — or a
+  /// logo or a motion a designer sent — can be opened and edited in the canvas.
+  ///
+  /// An SVG arrives here rather than at the media importer because what a person
+  /// wants from an imported logo is an editable drawing, not a picture of one:
+  /// the reader turns its shapes into path nodes.
+  ///
+  /// This asks the picker for a scene file rather than reusing the multi-select
+  /// media panel. The button is labelled "Open a scene file (.ormotion.json)",
+  /// and a media panel that accepts video and audio is the wrong dialog for that
+  /// promise: it offers files this action cannot open, it cannot be told which
+  /// one the person meant when several are chosen, and on macOS the media panel
+  /// takes no type filter at all. One labelled file dialog matches the control,
+  /// and the extension is still checked afterwards because a platform picker is
+  /// a hint, not a guarantee.
   Future<String?> _pickMotionScene() async {
     try {
-      final sources = await widget.projectFilePicker.openMediaSources();
-      final scenes = sources
-          .where((source) => source.toLowerCase().endsWith('.json'))
-          .toList(growable: false);
-      if (scenes.isEmpty) {
-        _showUnavailable('Choose a motion scene file (.ormotion.json).');
+      final source = await widget.projectFilePicker.openCompanionInput(
+        label: 'Motion scene, drawing or animation',
+        extensions: const ['ormotion.json', 'json', 'svg', 'lottie'],
+      );
+      if (source == null || source.isEmpty) return null;
+      final lowered = source.toLowerCase();
+      if (!lowered.endsWith('.json') &&
+          !lowered.endsWith('.svg') &&
+          !lowered.endsWith('.lottie')) {
+        _showUnavailable(
+          'Choose a motion scene (.ormotion.json), a drawing (.svg) or an animation (.json, .lottie).',
+        );
         return null;
       }
-      return scenes.first;
+      return source;
     } on ProjectSafStorageException catch (error) {
       _showUnavailable(error.message);
       return null;
@@ -1419,7 +2420,17 @@ class _AppShellState extends State<AppShell> {
     return added;
   }
 
-  Future<bool> _addMaterializedIllustration(String path) async {
+  /// Puts a rendered motion clip on the timeline.
+  ///
+  /// `at` is where a drag released it. A landing inside an existing clip goes in
+  /// `overwrite` mode rather than being nudged to a gap: the gesture said "here",
+  /// and moving it would be the timeline quietly deciding it knows better. The
+  /// engine splits the clip it lands in and reports no overlap, so a drop on top
+  /// of something is an edit rather than a refusal.
+  Future<bool> _addMaterializedIllustration(
+    String path, {
+    ProjectRationalTime? at,
+  }) async {
     final session = _activeSession;
     var project = _activeProject;
     if (session == null || project == null || _busy) {
@@ -1482,7 +2493,13 @@ class _AppShellState extends State<AppShell> {
         return false;
       }
 
-      final timelineStart = await _projectContentEnd(session, project, tracks);
+      // A drop says where it landed; anything else appends. A landing is placed
+      // with `overwrite`, so a clip dropped on top of another splits it instead of
+      // being refused for overlapping — the gesture named a moment, and moving it
+      // to the first gap would be the timeline overriding the person.
+      final landing = at;
+      final timelineStart =
+          landing ?? await _projectContentEnd(session, project, tracks);
       final duration =
           media.firstVideoDuration ??
           media.containerDuration ??
@@ -1502,13 +2519,14 @@ class _AppShellState extends State<AppShell> {
           timelineStart: timelineStart,
           sourceStart: ProjectRationalTime(BigInt.zero, 1),
           duration: duration,
+          mode: insertModeForDrop(landing),
         ),
       );
       if (inserted == null || !identical(session, _activeSession)) {
         return false;
       }
-      _pendingMotionPreviewPosition = timelineStart;
-      _pendingMotionPreviewProjectInstanceId = inserted.projectInstanceId;
+      _pendingPreviewSeek = timelineStart;
+      _pendingPreviewSeekInstance = inserted.projectInstanceId;
       _select(AppDestination.editorPreview);
       setState(() => _projectNotice = 'Illustration added to the timeline.');
       return true;
@@ -1631,11 +2649,11 @@ class _AppShellState extends State<AppShell> {
     return end;
   }
 
-  void _consumeMotionPreviewPosition() {
-    if (_pendingMotionPreviewPosition == null || !mounted) return;
+  void _consumePreviewSeek() {
+    if (_pendingPreviewSeek == null || !mounted) return;
     setState(() {
-      _pendingMotionPreviewPosition = null;
-      _pendingMotionPreviewProjectInstanceId = null;
+      _pendingPreviewSeek = null;
+      _pendingPreviewSeekInstance = null;
     });
   }
 
@@ -2479,21 +3497,73 @@ class _AppShellState extends State<AppShell> {
       );
       return;
     }
+    final notice = await _importCatalogueFile(
+      id: effect.id,
+      name: effect.name,
+      kind: 'sound',
+    );
+    if (notice != null) _showUnavailable(notice);
+  }
+
+  /// Adds one catalogue entry's bytes to the open project, answering with what
+  /// to tell the person.
+  ///
+  /// The same path for a sound from the Sound tab and for a row in the bundled
+  /// catalogue: one renderer, one integrity check, one import. A refusal comes
+  /// back as a sentence rather than a silent no-op, because a person who pressed
+  /// "Add" has to learn why nothing appeared.
+  Future<String> _addCatalogueAsset(AssetEntry entry) async {
+    final session = _activeSession;
+    if (session == null || _activeProject == null) {
+      return 'Open a project first: "${entry.label}" is added to the open project.';
+    }
+    if (_busy) {
+      return 'Another project action is still running. Wait for it to finish, '
+          'then try again.';
+    }
+    final refused = await _importCatalogueFile(
+      id: entry.id,
+      name: entry.label,
+      kind: entry.kind == 'sound_effect' ? 'sound' : entry.kind,
+    );
+    if (refused != null) return refused;
+    return '"${entry.label}" added to the media library. Drag it onto a track.';
+  }
+
+  /// Writes one generated file and imports it, or answers why it did not.
+  ///
+  /// Returns null on success and a sentence on refusal, so a caller decides how
+  /// to say it.
+  Future<String?> _importCatalogueFile({
+    required String id,
+    required String name,
+    required String kind,
+  }) async {
+    final session = _activeSession;
+    if (session == null || _activeProject == null) {
+      return 'Open a project first: "$name" is added to the open project.';
+    }
     File file;
     try {
       final directory = await _soundLibraryDirectory();
       await directory.create(recursive: true);
-      file = File(
-        '${directory.path}${Platform.pathSeparator}${effect.fileName}',
+      // The bytes come from the one renderer, which also says whether they are
+      // the bytes the catalogue describes, and which names the file — so the
+      // app, the CLI and the catalogue spell it the same way.
+      final plan = planAssetBytesWrite(
+        id: id,
+        label: name,
+        rendered: await rust.renderAssetBytes(id: id),
       );
+      if (!plan.writes) return plan.refusal;
+      file = File('${directory.path}${Platform.pathSeparator}${plan.fileName}');
       if (!await file.exists() || await file.length() == 0) {
-        await file.writeAsBytes(renderSoundWav(effect), flush: true);
+        await file.writeAsBytes(plan.bytes!, flush: true);
       }
     } catch (_) {
-      _showUnavailable('The sound could not be generated on this machine.');
-      return;
+      return 'The $kind could not be generated on this machine.';
     }
-    if (!mounted) return;
+    if (!mounted) return null;
     String? failure;
     final updated = await _runProjectAction((session, _) async {
       // Probe the file through the same command an imported file takes, with
@@ -2507,18 +3577,25 @@ class _AppShellState extends State<AppShell> {
         );
       }
       setState(() => _activeProject = current);
-      return widget.projectGateway.importMedia(session, current, file.path);
+      // The import records which catalogue entry these bytes are, so the credit a
+      // project owes is answerable from the project rather than from a command line
+      // or from re-hashing the file on every open.
+      return widget.projectGateway.importCatalogueAsset(
+        session,
+        current,
+        file.path,
+        assetId: id,
+      );
     }, onFailure: (message) => failure = message);
     if (updated == null) {
-      if (failure != null) _showUnavailable(failure!);
-      return;
+      return failure ?? 'The $kind could not be imported.';
     }
     setState(
       () => _projectNotice =
-          '${effect.name} added to the media library. Drag it onto an audio '
-          'track.',
+          '$name added to the media library. Drag it onto a track.',
     );
     _select(AppDestination.editorPreview);
+    return null;
   }
 
   Future<Directory> _soundLibraryDirectory() async {
@@ -2545,24 +3622,7 @@ class _AppShellState extends State<AppShell> {
               documentUri: recent.documentUri,
             );
       if (path == null || !mounted) return;
-      if (path == _activeProjectPath) {
-        _openWorkspace();
-        return;
-      }
-      final recovery = await _prepareRecovery(path);
-      if (!recovery.proceed || !mounted) return;
-      var resolvedRecovery = recovery;
-      if (!await _leaveCurrentProject(
-            beforeClose: () async {
-              resolvedRecovery = await _resolveRecovery(path, recovery);
-              return resolvedRecovery.proceed;
-            },
-          ) ||
-          !mounted) {
-        return;
-      }
-      final session = await widget.projectGateway.openProject(path);
-      await _startProject(session, path, notice: resolvedRecovery.notice);
+      await _openProjectPath(path);
     } on ProjectGatewayException catch (error) {
       _showProjectError(error);
     } on ProjectSafStorageException catch (error) {
@@ -2572,6 +3632,28 @@ class _AppShellState extends State<AppShell> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// Opens a project at a known path, with the same recovery the picker path runs.
+  ///
+  /// Shared with the workspace panel, which knows a path from the manifest and must
+  /// not get a lighter version of opening: a crash-recovered project opened from a
+  /// series needs the same repair it would get from the file dialog.
+  Future<void> _openProjectPath(String path) async {
+    if (path == _activeProjectPath) {
+      _openWorkspace();
+      return;
+    }
+    final recovery = await _prepareRecovery(path);
+    if (!recovery.proceed || !mounted) return;
+    final resolvedRecovery = await _resolveRecovery(path, recovery);
+    if (!resolvedRecovery.proceed || !mounted) return;
+    // Opening a project ADDS a tab; it does not close the one in front. That is
+    // the difference between a workspace and a single-document window, and it is
+    // why the current project is left alone here — its session, playhead and
+    // unsaved changes stay exactly as they were.
+    final session = await widget.projectGateway.openProject(path);
+    await _startProject(session, path, notice: resolvedRecovery.notice);
   }
 
   bool _checkFileLifecycleAvailable() {
@@ -2691,7 +3773,7 @@ class _AppShellState extends State<AppShell> {
   Future<bool> _leaveCurrentProject({
     Future<bool> Function()? beforeClose,
   }) async {
-    if (_export.isActive) {
+    if ((_export?.isActive ?? false)) {
       _showUnavailable(
         'Wait for the export to finish, or cancel it from the top bar, before '
         'closing the project.',
@@ -2726,8 +3808,13 @@ class _AppShellState extends State<AppShell> {
       final result = await widget.projectGateway.save(session);
       if (!result.succeeded) {
         if (result.errorCode == 'PROJECT_FILE_CHANGED') {
+          // The mapper's sentence, plus the one fact only this path knows: the
+          // project is still open because the close was what the save was for.
+          // Written as a composition rather than a second copy of the sentence,
+          // because a second copy is how this code ended up with two wordings.
           _showUnavailable(
-            'The project file changed outside OR. The save was blocked and the project remains open.',
+            '${projectErrorMessage(ProjectGatewayException(result.errorCode, result.message))} '
+            'The project remains open.',
           );
         } else {
           _showProjectError(
@@ -2785,38 +3872,27 @@ class _AppShellState extends State<AppShell> {
     String? notice,
   }) async {
     final refreshGeneration = ++_mediaRefreshGeneration;
-    _eventSubscription = widget.projectGateway
-        .watch(session)
-        .listen(
-          (event) {
-            _eventQueue = _eventQueue
-                .then((_) => _handleProjectEvent(session, event))
-                .catchError((Object _) {});
-          },
-          onError: (Object _) {
-            if (mounted && identical(session, _activeSession)) {
-              _showUnavailable(
-                'Live project updates are unavailable. Refresh the project to continue.',
-              );
-            }
-          },
-        );
-    _mediaArtifactSubscription = widget.projectGateway
-        .watchMediaArtifacts(session)
-        .listen(
-          (event) => _handleMediaArtifactEvent(session, event),
-          onError: (Object _) {},
-        );
-    _lastEventSequence = BigInt.zero;
-    _lastMediaArtifactSequence = BigInt.zero;
+    // Cancels the previous project's streams first. A second subscription without
+    // the cancel would leave the old project's events arriving while the new one
+    // is in front, and every handler here guards on `identical(session,
+    // _activeSession)` precisely so that cannot corrupt the timeline.
+    _subscribeTo(session);
     _timelineRefreshGeneration++;
     _mediaPreviewQueue.reset();
     _mediaArtifactMailbox.reset();
     _motionInsertLog.clear();
     setState(() {
       _activeSession = session;
+      _tabs = _tabs.open(ProjectTab(id: path, path: path, session: session));
       _activeProject = null;
       _mediaPage = null;
+      // The remembered filter belongs to the project that was open. Keeping it
+      // would load the NEXT project's library narrowed by the previous one's word,
+      // with an empty field on screen — a library that looks like it lost most of
+      // its files, and no visible cause.
+      _mediaSearchQuery = null;
+      _mediaSearchDebounce?.cancel();
+      _mediaSearchDebounce = null;
       _mediaPreviews.clear();
       _mediaPreviewUpdates.value = const {};
       _mediaLoading = true;
@@ -2833,6 +3909,9 @@ class _AppShellState extends State<AppShell> {
       _projectNotice = notice;
       _destination = AppDestination.editorPreview;
     });
+    // A project inside a series brings its series: the workspace is read from the
+    // project's own path, so nobody has to point at the folder again.
+    unawaited(_loadWorkspaceFor(path));
     try {
       final view = await widget.projectGateway.summary(session);
       if (!mounted ||
@@ -2840,7 +3919,17 @@ class _AppShellState extends State<AppShell> {
           refreshGeneration != _mediaRefreshGeneration) {
         return;
       }
-      setState(() => _activeProject = view);
+      setState(() {
+        _activeProject = view;
+        // The tab keeps its own copy of the name and the dirty flag so the strip
+        // can answer "which project is unsaved" without asking every session.
+        _tabs = _tabs.update(path, (tab) => tab.copyWith(name: view.name));
+        _rememberedPlayheads[path] = _pendingPreviewSeek;
+        // The project id is known from here on, which is what makes the tab row
+        // worth remembering: a session file records ids, not paths.
+        _projectIdsByPath[path] = view.projectId;
+        unawaited(_rememberSession());
+      });
       // The recents write is local bookkeeping; awaiting it here made the first
       // media and timeline fetch wait for a disk round trip.
       await Future.wait([
@@ -3009,11 +4098,6 @@ class _AppShellState extends State<AppShell> {
             'The selected media file could not be found. Check that the source still exists.',
             onFailure,
           );
-        } else if (result.errorCode == 'PROJECT_FILE_CHANGED') {
-          _reportProjectActionFailure(
-            'The project file changed outside OR. The save was blocked to protect those changes.',
-            onFailure,
-          );
         } else if (result.errorCode == 'NOTHING_TO_UNDO') {
           // The domain error is a sentence fragment; surface it as a complete,
           // sentence-case message rather than the lowercase engine text.
@@ -3027,10 +4111,16 @@ class _AppShellState extends State<AppShell> {
             onFailure,
           );
         } else {
+          // Everything the inline branches above do not name goes through the
+          // one mapper, so a code with a sentence of its own — `DESTINATION_BUSY`,
+          // `DESTINATION_EXISTS`, `RECOVERY_REQUIRED`, `LOCAL_IPC_ERROR` — reads
+          // the same whichever surface failed. Before this the save path passed
+          // the gateway's raw text through, so the "locked by another program"
+          // sentence existed and was unreachable from the button that produces it.
           _reportProjectActionFailure(
-            result.message.isEmpty
-                ? 'The project action failed.'
-                : result.message,
+            projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            ),
             onFailure,
           );
         }
@@ -3079,9 +4169,11 @@ class _AppShellState extends State<AppShell> {
     if (session == null) return;
     final current = _activeProject;
     if (current == null) return;
+    _announceSlowSave();
     final updated = await _runProjectAction(
       (session, _) => widget.projectGateway.save(session),
     );
+    _stopSaveNotice();
     if (updated == null || !mounted) return;
     final path = _activeProjectPath;
     if (path == null) return;
@@ -3093,6 +4185,32 @@ class _AppShellState extends State<AppShell> {
     if (notice != null) {
       _showUnavailable(notice);
     }
+  }
+
+  /// Starts the delay after which a still-running save says so.
+  ///
+  /// The save itself can now spend up to eight seconds outlasting a destination
+  /// another program holds, which is the right budget — losing a save costs the
+  /// person their edit — but eight seconds of a button that looks unpressed is
+  /// a hang. The word appears only once the save has lasted longer than a
+  /// person would call instant.
+  void _announceSlowSave() {
+    _saveNotice?.cancel();
+    _saveNotice = Timer(_saveNoticeDelay, () {
+      if (!mounted) return;
+      setState(() => _saveStatus = 'Saving…');
+    });
+  }
+
+  void _stopSaveNotice() {
+    _saveNotice?.cancel();
+    _saveNotice = null;
+    if (_saveStatus == null) return;
+    if (!mounted) {
+      _saveStatus = null;
+      return;
+    }
+    setState(() => _saveStatus = null);
   }
 
   Future<bool> _syncBeforeClose(String path) async {
@@ -3136,7 +4254,7 @@ class _AppShellState extends State<AppShell> {
   Future<void> _startExport() async {
     final session = _activeSession;
     if (session == null) return;
-    await _export.start(session);
+    await _exportFor(session).start(session);
   }
 
   /// Asks for the sequence rate a project needs before it can be exported.
@@ -3151,16 +4269,21 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
-  void _handleExportChanged() {
+  void _handleExportChanged(ProjectSessionHandle session) {
     if (!mounted) return;
+    // The tab strip is the only place that says which project is busy, and a
+    // background project's export is exactly the work a person cannot otherwise
+    // see: without this the strip showed nothing while three encoders ran.
+    _syncTabActivity(session);
     setState(() {});
+    if (!identical(session, _activeSession)) return;
     // A failed export's message is the whole answer — it names the folder the
     // system refused and what to do next — but the top bar only keeps a short
     // line (and drops the text entirely on a compact layout). The same text is
     // repeated as a notice so the explanation is readable when the export is
     // the only thing on screen.
-    final status = _export.status;
-    if (_export.failed && status != null) {
+    final status = _export?.status;
+    if ((_export?.failed ?? false) && status != null) {
       if (status != _lastExportFailure) {
         _lastExportFailure = status;
         OrSnackBar.show(context, status, duration: const Duration(seconds: 12));
@@ -3170,11 +4293,103 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  /// Puts the flow's state on its tab.
+  ///
+  /// `null` when the project is idle, so the strip draws no spinner for a
+  /// project that finished — the marker means "work right now", not "has
+  /// exported at some point".
+  void _syncTabActivity(ProjectSessionHandle session) {
+    final flow = _exports[session];
+    final busy = flow?.isActive ?? false;
+    final tab = _tabs.tabs
+        .where((candidate) => identical(candidate.session, session))
+        .firstOrNull;
+    if (tab == null) return;
+    if (busy == (tab.activity != null)) return;
+    _tabs = _tabs.update(
+      tab.id,
+      (current) => busy
+          ? current.copyWith(activity: 'exporting')
+          : current.copyWith(clearActivity: true),
+    );
+  }
+
+  /// Every export the workspace is running, grouped by project.
+  ///
+  /// A dialog rather than a strip because the question it answers — "what is my
+  /// machine doing?" — is asked from anywhere, and there is no project whose
+  /// panel could own the answer. Rows are read from the flows the shell already
+  /// holds, so the centre never asks the engine a second question and cannot
+  /// disagree with the tab strip.
+  Future<void> _openJobCenter() async {
+    await JobCenterDialog.show(
+      context,
+      jobs: _jobEntries(),
+      onRefresh: () {
+        Navigator.of(context).pop();
+        unawaited(_openJobCenter());
+      },
+      onCancel: (job) {
+        // By the tab's own id, never by the displayed name: two projects can be
+        // called the same thing, and a cancel that guessed would stop the wrong
+        // export.
+        final tab = _tabs.tabFor(job.projectId);
+        final flow = tab == null ? null : _exports[tab.session];
+        if (flow != null) unawaited(flow.cancel());
+      },
+    );
+  }
+
+  /// The tab a session is drawn as, which is how a job row names its cancel
+  /// target without trusting a display name to be unique.
+  String? _tabIdFor(ProjectSessionHandle session) {
+    for (final tab in _tabs.tabs) {
+      if (identical(tab.session, session)) return tab.id;
+    }
+    return null;
+  }
+
+  /// The project name a session is shown under, which is what a job row says.
+  String _nameFor(ProjectSessionHandle session) {
+    for (final tab in _tabs.tabs) {
+      if (identical(tab.session, session)) return tab.title;
+    }
+    return 'A project';
+  }
+
+  List<OrJobEntry> _jobEntries() {
+    final entries = <OrJobEntry>[];
+    for (final entry in _exports.entries) {
+      final flow = entry.value;
+      final job = flow.job;
+      if (job == null) continue;
+      entries.add(
+        OrJobEntry(
+          projectId: _tabIdFor(entry.key) ?? '',
+          projectName: _nameFor(entry.key),
+          kind: 'Export',
+          state: job.state,
+          completed: job.progressCompleted,
+          total: job.progressTotal,
+          detail: job.detail,
+          // The sentence the export panel shows, not the engine's text: the
+          // centre is a second surface for the same refusal, and two wordings
+          // for one code is the defect the project lifecycle's AC15 names. A
+          // code the table does not know still falls through to the engine's
+          // message, so a new one is not swallowed.
+          failureMessage:
+              exportRefusalSentence(job.errorCode) ?? job.failureMessage,
+        ),
+      );
+    }
+    return entries;
+  }
+
   /// The last failed-export message already shown, so a rebuild does not stack
   /// another notice on top of the one the owner is reading.
   String? _lastExportFailure;
 
-  Future<void> _cancelExport() => _export.cancel();
+  Future<void> _cancelExport() async => _export?.cancel();
 
   /// A finished export is a file, not a message: name it, size it, and let the
   /// owner take the path without hunting through a file manager.
@@ -3191,6 +4406,135 @@ class _AppShellState extends State<AppShell> {
             : error.message,
       );
     }
+  }
+
+  /// Opens the receipt an export left beside its output, and says what it means.
+  ///
+  /// The dialog promised the receipt and the CLI could read one, so a person who
+  /// wanted to know "has this project moved on since I shipped it" had to leave the
+  /// window and run a command they would have to know exists. The answer is one
+  /// bridge read: `<output>.snapshot.json` against the snapshot this session resolves
+  /// to now.
+  Future<void> _openDeliveryReceipt(String destination) async {
+    final session = _activeSession;
+    if (session == null || !mounted) return;
+    DeliveryReceipt? receipt;
+    String? failure;
+    try {
+      receipt = await widget.projectGateway.deliveryReceipt(
+        session,
+        destination,
+      );
+    } on ProjectGatewayException catch (error) {
+      failure = error.message;
+    }
+    if (!mounted) return;
+    if (receipt == null) {
+      _showUnavailable(
+        failure ??
+            'No receipt was found beside ${destination.split(Platform.pathSeparator).last}. '
+                'An export writes one named after the file it delivered.',
+      );
+      return;
+    }
+    await _showDeliveryReceipt(receipt);
+  }
+
+  /// Draws one receipt. Separated from the read so a surface that already holds a
+  /// receipt — the export dialog, which reads one to decide whether to offer the
+  /// button — shows the same thing rather than reading it a second time.
+  Future<void> _showDeliveryReceipt(DeliveryReceipt receipt) async {
+    final closed = receipt;
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        key: const ValueKey('delivery-receipt'),
+        title: const Text('Delivery receipt'),
+        content: SizedBox(
+          width: 460,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  closed.summary,
+                  key: const ValueKey('delivery-receipt-summary'),
+                  style: const TextStyle(fontSize: OrType.bodySize),
+                ),
+                const SizedBox(height: OrSpacing.x3),
+                SelectableText(
+                  '"${closed.sidecar}"',
+                  key: const ValueKey('delivery-receipt-sidecar'),
+                  style: const TextStyle(
+                    color: OrColors.textMuted,
+                    fontSize: OrType.metadataSize,
+                  ),
+                ),
+                const SizedBox(height: OrSpacing.x2),
+                Text(
+                  'Delivered with ${closed.clips} '
+                  'clip${closed.clips == 1 ? '' : 's'}, resolved to '
+                  '${closed.digest.substring(0, closed.digest.length.clamp(0, 12))}…',
+                  key: const ValueKey('delivery-receipt-facts'),
+                  style: const TextStyle(
+                    color: OrColors.textSecondary,
+                    fontSize: OrType.metadataSize,
+                  ),
+                ),
+                // The exposure is listed apart from the clips because it is not a
+                // clip: every clip can be untouched while the shutter that
+                // gathered each frame's light, or the canvas every clip was
+                // scaled into, moved. The summary above already says so in words;
+                // this is the row a person scans for the NAME after reading it.
+                if (closed.sequenceDifferences.isNotEmpty) ...[
+                  const SizedBox(height: OrSpacing.x3),
+                  for (final difference in closed.sequenceDifferences)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: OrSpacing.x1),
+                      child: Text(
+                        'Sequence $difference changed',
+                        key: ValueKey('delivery-receipt-sequence-$difference'),
+                        style: const TextStyle(fontSize: OrType.metadataSize),
+                      ),
+                    ),
+                ],
+                if (closed.differences.isNotEmpty) ...[
+                  const SizedBox(height: OrSpacing.x3),
+                  for (final difference in closed.differences.take(20))
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: OrSpacing.x1),
+                      child: Text(
+                        '${difference.clipId} — ${difference.sentence}',
+                        key: ValueKey(
+                          'delivery-receipt-clip-${difference.clipId}',
+                        ),
+                        style: const TextStyle(fontSize: OrType.metadataSize),
+                      ),
+                    ),
+                  if (closed.differences.length > 20)
+                    Text(
+                      '…and ${closed.differences.length - 20} more.',
+                      style: const TextStyle(
+                        color: OrColors.textMuted,
+                        fontSize: OrType.metadataSize,
+                      ),
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('delivery-receipt-close'),
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _showExportReceipt(String destination, String? detail) async {
@@ -3335,6 +4679,12 @@ class _AppShellState extends State<AppShell> {
         onSuccess: (message) => setState(() => _projectNotice = message),
       );
     } on ProjectSafStorageException catch (error) {
+      _showUnavailable(error.message);
+    } on ProjectGatewayException catch (error) {
+      // The import path reports a precise reason for a file it cannot read:
+      // CAPTION_FILE_TOO_LARGE, CAPTION_FORMAT_UNSUPPORTED, CAPTION_FILE_INVALID
+      // or CAPTION_FILE_READ_FAILED. Replacing that with a generic sentence
+      // leaves the user with no way to tell a wrong format from a broken file.
       _showUnavailable(error.message);
     } catch (_) {
       _showUnavailable('The selected caption file could not be imported.');
@@ -3613,11 +4963,49 @@ class _AppShellState extends State<AppShell> {
       return null;
     }
     var catalog = [...models];
-    var choice = catalog.firstWhere(
-      (candidate) => candidate.active,
-      orElse: () => catalog.first,
-    );
+    // A catalogue that answers no active model still has to name one to draw, so
+    // the initial pick falls back to the first row. Every RE-pick below does not:
+    // silently selecting a different model than the one just downloaded is a
+    // promise about which model will run the captions, and it would be false.
+    ProjectTranscriptionModel? byId(String modelId) =>
+        speechModelById(catalog, modelId);
+
+    ProjectTranscriptionModel? activeOne() => activeSpeechModel(catalog);
+
+    var choice = activeOne()!;
     var errorText = '';
+
+    /// Adopts a refreshed catalogue answer, saying so when the row the person was
+    /// working with is gone from it.
+    ///
+    /// Selecting a neighbour silently is the defect this exists to avoid: after a
+    /// download the selected row must be the model that was downloaded, and after
+    /// a removal it must not become an unrelated model without a word.
+    void adopt(
+      List<ProjectTranscriptionModel> refreshed, {
+      required String? wantedId,
+      required String wantedLabel,
+      required String what,
+    }) {
+      catalog = refreshed;
+      final wanted = wantedId == null ? null : byId(wantedId);
+      final fallback = activeOne();
+      if (wanted != null) {
+        choice = wanted;
+        errorText = '';
+        return;
+      }
+      if (fallback == null) {
+        errorText =
+            'No speech model is left in the catalogue this build reports.';
+        return;
+      }
+      choice = fallback;
+      errorText =
+          'The catalogue this build reports does not carry $wantedLabel after '
+          '$what, so "${fallback.label.isEmpty ? fallback.modelId : fallback.label}" is selected. Check it before using it.';
+    }
+
     final selected = await showDialog<ProjectTranscriptionModel>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -3716,16 +5104,17 @@ class _AppShellState extends State<AppShell> {
                                               .projectGateway
                                               .transcriptionModels(session);
                                           if (!dialogContext.mounted) return;
-                                          setDialogState(() {
-                                            catalog = refreshed;
-                                            choice = catalog.firstWhere(
-                                              (candidate) =>
-                                                  candidate.modelId ==
-                                                  downloaded.modelId,
-                                              orElse: () => catalog.first,
-                                            );
-                                            errorText = '';
-                                          });
+                                          setDialogState(
+                                            () => adopt(
+                                              refreshed,
+                                              wantedId: downloaded.modelId,
+                                              wantedLabel:
+                                                  downloaded.label.isEmpty
+                                                  ? downloaded.modelId
+                                                  : '"${downloaded.label}"',
+                                              what: 'it was downloaded',
+                                            ),
+                                          );
                                         } on ProjectGatewayException catch (
                                           error
                                         ) {
@@ -3794,14 +5183,16 @@ class _AppShellState extends State<AppShell> {
                                               .projectGateway
                                               .transcriptionModels(session);
                                           if (!dialogContext.mounted) return;
-                                          setDialogState(() {
-                                            catalog = refreshed;
-                                            choice = catalog.firstWhere(
-                                              (candidate) => candidate.active,
-                                              orElse: () => catalog.first,
-                                            );
-                                            errorText = '';
-                                          });
+                                          setDialogState(
+                                            () => adopt(
+                                              refreshed,
+                                              wantedId: choice.modelId,
+                                              wantedLabel: choice.label.isEmpty
+                                                  ? choice.modelId
+                                                  : '"${choice.label}"',
+                                              what: 'it was removed',
+                                            ),
+                                          );
                                         } on ProjectGatewayException catch (
                                           error
                                         ) {
@@ -4206,11 +5597,63 @@ class _AppShellState extends State<AppShell> {
     return 'This export encodes with ${plan.summary}.';
   }
 
+  /// A byte count the way a person reads one: no decimals above a gigabyte.
+  ///
+  /// Deliberately one decimal place and binary units, because the estimate is
+  /// rough: "about 1.4 GB" is honest, "about 1 437 253 632 bytes" claims a
+  /// precision the arithmetic does not have.
+  static String formatByteSize(BigInt bytes) {
+    final value = bytes.toDouble();
+    if (value >= 1024 * 1024 * 1024) {
+      return '${(value / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
+    }
+    if (value >= 1024 * 1024) {
+      return '${(value / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    if (value >= 1024) {
+      return '${(value / 1024).toStringAsFixed(0)} kB';
+    }
+    return '${bytes.toInt()} bytes';
+  }
+
+  /// How many frames a timeline of this duration holds at this rate.
+  ///
+  /// Rounded UP, the way the exporter counts: a 3.0 s timeline at 30 fps is 90
+  /// frames, and a 3.01 s one is 91 because the last frame has to exist for the
+  /// tail to be drawn at all.
+  static BigInt _frameCount(ProjectRationalTime end, ProjectRationalRate rate) {
+    if (end.denominator <= 0 || rate.numerator <= 0 || rate.denominator <= 0) {
+      return BigInt.zero;
+    }
+    final numerator =
+        end.numerator *
+        BigInt.from(rate.numerator) *
+        BigInt.from(rate.denominator);
+    final denominator =
+        BigInt.from(end.denominator) * BigInt.from(rate.denominator);
+    if (denominator == BigInt.zero) return BigInt.zero;
+    final whole = numerator ~/ denominator;
+    return numerator % denominator == BigInt.zero ? whole : whole + BigInt.one;
+  }
+
   Future<ExportOptions?> _chooseExportOptions() async {
     // The preference is read at open time: the dialog is an occasional surface
     // and a second copy of the setting in the shell would be one more thing to
     // keep in sync.
     final settings = await _editorSettingsStore.load();
+    // The sequence each profile could copy frames from, resolved BEFORE the
+    // dialog is drawn so the sentence and the request are the same answer. Both
+    // are Futures because the promise asks the filesystem; computing them once
+    // here is also what keeps the dialog's rebuilds from asking again.
+    final reusableSequence = await _exportReusePromise(
+      ExportProfile.pngSequence,
+    );
+    // Still keyed by profile: an encoded delivery is one inter-frame stream, so a
+    // sequence's frames are not something an MP4 can copy. Resolving the promise
+    // once and forgetting which profile asked for it was exactly the drift the
+    // one-function rule below exists to prevent, and the lane caught it.
+    String? reuseFor(ExportProfile profile) =>
+        profile == ExportProfile.pngSequence ? reusableSequence : null;
     // What this build can write is measured by the engine, not assumed from the
     // operating system: a package without an H.264 encoder must offer WebM as
     // the default instead of starting an export that cannot run.
@@ -4219,6 +5662,39 @@ class _AppShellState extends State<AppShell> {
     // shows the outcome of the profile instead of asking the person to trust a
     // label. A failed measurement hides the section rather than blocking export.
     final performance = await _performanceReport();
+    // What the estimate needs: the canvas the frames are shaped to and how many
+    // of them there are. Both come from surfaces that already exist, so the
+    // dialog does not parse a project a second time to guess.
+    final session = _activeSession;
+    // The credits the open project owes, read before the dialog is drawn so the
+    // row is a fact rather than a spinner. A project that uses a catalogue sound
+    // obliges a credit its licence names, and the one person who needs that
+    // sentence is the person choosing where to publish — who until now had to
+    // leave the app and run a command they would have to know exists.
+    //
+    // An empty list is the honest answer for a project of ordinary files, and it
+    // draws no row at all rather than a heading over nothing.
+    var credits = const <String>[];
+    ProjectSequenceCanvas? canvas;
+    BigInt frames = BigInt.zero;
+    ProjectRationalRate? frameRate;
+    if (session != null) {
+      try {
+        final sequence = await widget.projectGateway.timelineSequenceSettings(
+          session,
+        );
+        canvas = sequence.sequenceCanvas;
+        frameRate = sequence.sequenceFrameRate;
+        final end = await _previewContentEnd(session);
+        if (end != null && frameRate != null) {
+          frames = _frameCount(end, frameRate);
+        }
+        credits = await widget.projectGateway.projectAssetCredits(session);
+      } catch (_) {
+        // An estimate is a courtesy; a project that cannot answer it must still
+        // export. Both stay at their empty values and the row is not shown.
+      }
+    }
     if (!mounted) return null;
     final simple = settings.simpleMode;
     final profiles = ExportProfile.available
@@ -4240,7 +5716,57 @@ class _AppShellState extends State<AppShell> {
         var selected = defaultChoice.profile;
         var quality = defaultChoice.quality;
         int? shortSide = defaultChoice.shortSide;
+        // The choice belongs to the profile: a matte pass defaults to
+        // transparent and a delivery to black, and a profile change re-derives
+        // it rather than carrying a selection the new format cannot honour.
+        var transparent = selected.defaultsToTransparent;
         var advanced = !simple;
+
+        /// The size estimate for the current choices, recomputed whenever one of
+        /// them changes. It asks the ENGINE rather than multiplying a rate table
+        /// here, so the number a person reads is derived from the bitrates the
+        /// encoder actually spends.
+        Future<BigInt?> estimateFor(
+          ExportProfile profile,
+          ExportQuality chosen,
+        ) async {
+          final source = canvas;
+          final rate = frameRate;
+          if (source == null || frames <= BigInt.zero || rate == null) {
+            return null;
+          }
+          // `shortSide` names the SHORTER edge, as the exporter reads it:
+          // 1080 on a 1920x1080 canvas is the canvas, and 1080 on a portrait
+          // 1080x1920 one is its width. Treating it as a width regardless
+          // turned a landscape export into a 1080x608 letterbox, which the
+          // printed size then reported as a smaller file rather than as the
+          // wrong shape.
+          final side = shortSide;
+          final ProjectSequenceCanvas shaped;
+          if (side == null || side >= source.width && side >= source.height) {
+            shaped = source;
+          } else if (source.width >= source.height) {
+            shaped = ProjectSequenceCanvas(
+              (side * source.width / source.height).round(),
+              side,
+            );
+          } else {
+            shaped = ProjectSequenceCanvas(
+              side,
+              (side * source.height / source.width).round(),
+            );
+          }
+          return widget.projectGateway.exportSizeBound(
+            profile: profile.wireName,
+            width: shaped.width,
+            height: shaped.height,
+            quality: chosen.wireName,
+            frames: frames,
+            frameRateNumerator: BigInt.from(rate.numerator),
+            frameRateDenominator: BigInt.from(rate.denominator),
+          );
+        }
+
         _ExportIntent? intent = simple
             ? _intentFor(selected, quality, shortSide, platformDefault)
             : null;
@@ -4253,6 +5779,7 @@ class _AppShellState extends State<AppShell> {
                 selected = options.profile;
                 quality = options.quality;
                 shortSide = options.shortSide;
+                transparent = selected.defaultsToTransparent;
               });
             }
 
@@ -4277,6 +5804,7 @@ class _AppShellState extends State<AppShell> {
                     onTap: () => setDialogState(() {
                       selected = profile;
                       intent = null;
+                      transparent = profile.defaultsToTransparent;
                     }),
                   ),
                 if (selected.hasQualityChoice) ...[
@@ -4292,32 +5820,59 @@ class _AppShellState extends State<AppShell> {
                       }),
                     ),
                 ],
-                const ExportDialogSection('Resolution'),
-                DropdownButtonFormField<int?>(
-                  key: const ValueKey('export-resolution'),
-                  initialValue: shortSide,
-                  hint: const Text('Match project'),
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    border: OutlineInputBorder(),
-                  ),
-                  items: [
-                    for (final option in exportResolutions)
-                      DropdownMenuItem<int?>(
-                        key: ValueKey(
-                          'export-resolution-${option.$1 ?? 'project'}',
-                        ),
-                        value: option.$1,
-                        child: Text(option.$2),
+                // A stem renders no frames, so resolution and the encoder row
+                // below would be describing work that will not happen. They are
+                // replaced by the one fact the file will carry.
+                if (!selected.writesVideo) ...[
+                  const ExportDialogSection('Audio'),
+                  if (!_previewCarriesSound)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Text(
+                        'Nothing on this timeline makes a sound, so there would be '
+                        'nothing in this file. Add an audio clip, or export a picture '
+                        'instead.',
+                        key: const ValueKey('export-silent-project-note'),
+                        style: TextStyle(color: OrColors.warning),
                       ),
-                  ],
-                  onChanged: (value) => setDialogState(() {
-                    shortSide = value;
-                    intent = null;
-                  }),
-                ),
-                if (performance != null) ...[
+                    ),
+                  Text(
+                    '48 kHz stereo, 16-bit PCM. No picture is rendered, so this '
+                    'finishes far sooner than a video export of the same timeline.',
+                    key: const ValueKey('export-stem-note'),
+                    style: const TextStyle(
+                      color: OrColors.textSecondary,
+                      fontSize: OrType.metadataSize,
+                    ),
+                  ),
+                ] else ...[
+                  const ExportDialogSection('Resolution'),
+                  DropdownButtonFormField<int?>(
+                    key: const ValueKey('export-resolution'),
+                    initialValue: shortSide,
+                    hint: const Text('Match project'),
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                    items: [
+                      for (final option in exportResolutions)
+                        DropdownMenuItem<int?>(
+                          key: ValueKey(
+                            'export-resolution-${option.$1 ?? 'project'}',
+                          ),
+                          value: option.$1,
+                          child: Text(option.$2),
+                        ),
+                    ],
+                    onChanged: (value) => setDialogState(() {
+                      shortSide = value;
+                      intent = null;
+                    }),
+                  ),
+                ],
+                if (performance != null && selected.writesVideo) ...[
                   const ExportDialogSection('Encoder'),
                   Text(
                     _exportEncoderLine(settings, planFor('automatic')),
@@ -4365,7 +5920,14 @@ class _AppShellState extends State<AppShell> {
             );
 
             return AlertDialog(
-              title: const Text('Export video'),
+              // The title names what will be produced. It said "Export video"
+              // when a stem was a new choice, which reads as a promise the
+              // dialog is about to break.
+              title: Text(
+                selected.writesVideo || _previewCarriesSound
+                    ? (selected.writesVideo ? 'Export video' : 'Export audio')
+                    : 'Nothing to export as audio',
+              ),
               content: SizedBox(
                 width: OrDialogSizes.width(context, 420),
                 child: SingleChildScrollView(
@@ -4408,9 +5970,197 @@ class _AppShellState extends State<AppShell> {
                         if (advanced) advancedRows(),
                       ] else
                         advancedRows(),
+                      // A background is a question only some formats can
+                      // answer, and the answer changes what the file IS — a
+                      // matte or a finished picture. It sits outside the
+                      // advanced rows for that reason: a choice that decides
+                      // the kind of file must not be hidden behind a
+                      // disclosure.
+                      if (selected.storesAlpha) ...[
+                        const SizedBox(height: OrSpacing.x2),
+                        const ExportDialogSection('Background'),
+                        ExportChoiceTile(
+                          title: 'Transparent',
+                          subtitle:
+                              'Frames carry the alpha the timeline leaves '
+                              'unwritten, for laying over something else.',
+                          selected: transparent,
+                          key: const ValueKey('export-background-transparent'),
+                          onTap: () => setDialogState(() => transparent = true),
+                        ),
+                        ExportChoiceTile(
+                          title: 'Opaque black',
+                          subtitle:
+                              'Frames are finished pictures with nothing '
+                              'missing. Pick this to see them the way a player '
+                              'will.',
+                          selected: !transparent,
+                          key: const ValueKey('export-background-opaque'),
+                          onTap: () =>
+                              setDialogState(() => transparent = false),
+                        ),
+                      ],
+                      // A re-export that will copy most of its frames is worth
+                      // saying out loud: it is the difference between a minute
+                      // and ten, and a person who does not know it happened
+                      // reads a fast export as one that skipped work.
+                      if (reuseFor(selected) != null) ...[
+                        const SizedBox(height: OrSpacing.x2),
+                        Text(
+                          'Frames this project has not changed are copied from '
+                          'the last sequence it delivered, so only the edited '
+                          'part is rendered again. Choosing the same folder '
+                          'again replaces it in place, once the new frames are '
+                          'written.',
+                          key: const ValueKey('export-reuse-note'),
+                          style: const TextStyle(
+                            color: OrColors.textMuted,
+                            fontSize: OrType.metadataSize,
+                          ),
+                        ),
+                      ],
+                      // The export writes a receipt beside whatever it
+                      // produces, and the dialog said nothing about it: a file
+                      // appearing in the folder somebody chose, unannounced,
+                      // reads as a mistake or as clutter. It sits here rather
+                      // than among the advanced rows because the person who
+                      // meets the extra file is the one who chose the folder,
+                      // not the one who opened the encoder settings.
+                      Text(
+                        selected.writesDirectory
+                            ? 'A receipt named after the folder is written '
+                                  'beside it, so you can tell later which '
+                                  'project and which settings produced these '
+                                  'frames.'
+                            : 'A receipt named after the file is written '
+                                  'beside it, so you can tell later which '
+                                  'project and which settings produced this.',
+                        key: const ValueKey('export-receipt-note'),
+                        style: const TextStyle(
+                          color: OrColors.textMuted,
+                          fontSize: OrType.metadataSize,
+                        ),
+                      ),
+                      // The sentence promises a receipt a person can consult
+                      // later, and until now "later" meant leaving the app and
+                      // running a command. Offered only when there IS a delivery
+                      // to read: a button that opens nothing is worse than no
+                      // button, and the sequence folder is where the last
+                      // receipt sits.
+                      // Every profile writes a receipt, so the offer follows the
+                      // LAST DELIVERY of any kind rather than the sequence folder:
+                      // gating it on the reusable folder left a project that only ever
+                      // exported video with a sentence about a receipt and no way to
+                      // open one. The sequence folder wins when there is one, because
+                      // that is where the earlier export this dialog is talking about
+                      // delivered.
+                      Builder(
+                        builder: (context) {
+                          final receiptAt = _receiptFor(
+                            _activeProject?.projectId,
+                          );
+                          if (receiptAt == null) return const SizedBox.shrink();
+                          return Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton(
+                              key: const ValueKey('export-open-last-receipt'),
+                              onPressed: () =>
+                                  unawaited(_openDeliveryReceipt(receiptAt)),
+                              child: const Text('Open the last receipt'),
+                            ),
+                          );
+                        },
+                      ),
+                      // Recomputed from the CURRENT choices rather than stored
+                      // in the dialog's state: an estimate left over from the
+                      // previous profile is a number about a file nobody is
+                      // going to write.
+                      FutureBuilder<BigInt?>(
+                        future: estimateFor(selected, quality),
+                        builder: (context, snapshot) {
+                          final estimateBytes = snapshot.data;
+                          if (estimateBytes == null) {
+                            return const SizedBox.shrink();
+                          }
+                          return Padding(
+                            padding: const EdgeInsets.only(
+                              bottom: OrSpacing.x2,
+                            ),
+                            child: Text(
+                              'At most about ${formatByteSize(estimateBytes)} '
+                              'at this shape, quality and length.',
+                              key: const ValueKey('export-size-estimate'),
+                              style: const TextStyle(
+                                color: OrColors.textSecondary,
+                                fontSize: OrType.metadataSize,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                      // The credits the finished video owes, in the catalogue's
+                      // own words. Shown at the moment somebody chooses where to
+                      // publish, which is the moment the obligation becomes real,
+                      // and not on a settings page they would have to think to
+                      // visit. A project of ordinary files owes nothing, so it
+                      // draws nothing here.
+                      if (credits.isNotEmpty) ...[
+                        const SizedBox(height: OrSpacing.x2),
+                        Container(
+                          key: const ValueKey('export-credits'),
+                          padding: const EdgeInsets.all(OrSpacing.x2),
+                          decoration: BoxDecoration(
+                            color: OrColors.backgroundRaised,
+                            border: Border.all(color: OrColors.border),
+                            borderRadius: BorderRadius.circular(OrRadii.small),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                credits.length == 1
+                                    ? 'This video owes one credit'
+                                    : 'This video owes ${credits.length} credits',
+                                key: const ValueKey('export-credits-heading'),
+                                style: const TextStyle(
+                                  color: OrColors.text,
+                                  fontSize: OrType.metadataSize,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: OrSpacing.x1),
+                              for (final line in credits)
+                                Padding(
+                                  padding: const EdgeInsets.only(
+                                    top: OrSpacing.x1,
+                                  ),
+                                  child: SelectableText(
+                                    line,
+                                    style: const TextStyle(
+                                      color: OrColors.textSecondary,
+                                      fontSize: OrType.metadataSize,
+                                    ),
+                                  ),
+                                ),
+                              const SizedBox(height: OrSpacing.x1),
+                              const Text(
+                                'Publish these lines with the video. They come '
+                                'from the licences of the sounds and templates '
+                                'this project uses.',
+                                style: TextStyle(
+                                  color: OrColors.textMuted,
+                                  fontSize: OrType.metadataSize,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: OrSpacing.x3),
                       Text(
-                        'Next you choose where to save the file.',
+                        selected.writesDirectory
+                            ? 'Next you choose the folder the frames go into.'
+                            : 'Next you choose where to save the file.',
                         key: const ValueKey('export-destination-hint'),
                         style: const TextStyle(
                           color: OrColors.textMuted,
@@ -4427,13 +6177,29 @@ class _AppShellState extends State<AppShell> {
                   child: const Text('Cancel'),
                 ),
                 FilledButton(
-                  onPressed: () => Navigator.of(context).pop((
-                    profile: selected,
-                    quality: quality,
-                    shortSide: shortSide,
-                    performanceProfile: settings.performanceProfile,
-                    preferredH264Encoder: settings.preferredH264Encoder,
-                  )),
+                  // A disabled button rather than a confirmation followed by a refusal: the
+                  // engine refuses this request (EXPORT_NO_AUDIO) and it is right to, but a
+                  // person who has already chosen a destination should learn it here, where
+                  // the choice is, not after the dialog closes.
+                  onPressed: !selected.writesVideo && !_previewCarriesSound
+                      ? null
+                      : () => Navigator.of(context).pop((
+                          profile: selected,
+                          quality: quality,
+                          shortSide: shortSide,
+                          performanceProfile: settings.performanceProfile,
+                          preferredH264Encoder: settings.preferredH264Encoder,
+                          // Only a profile whose encoder has an alpha plane can be
+                          // asked; naming it for one that cannot would be a request
+                          // the host refuses.
+                          transparentBackground: selected.storesAlpha
+                              ? transparent
+                              : null,
+                          // Only a sequence can reuse a delivery: an MP4 is one
+                          // inter-frame stream. The engine checks the folder itself,
+                          // so a stale answer costs a full render, never a wrong file.
+                          reuseFrom: reuseFor(selected),
+                        )),
                   child: const Text('Continue'),
                 ),
               ],
@@ -4474,6 +6240,98 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
+  /// Creates a group and returns it, so the mixer can select it.
+  ///
+  /// A name is generated rather than asked for: the picker's "New group" is a
+  /// one-tap affordance inside a dialog that is already carrying six controls, and
+  /// a second modal on top of it would be a form in the way. The name is
+  /// "Group N" from the count the project already has, so two groups made in a
+  /// row are distinguishable, and the CLI can rename one properly.
+  Future<ProjectAudioBus?> _createTimelineBus(
+    ProjectReadModel expected,
+    String name,
+  ) async {
+    ProjectAudioBus? created;
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return null;
+    await _runProjectActionAtSnapshot(expected, (session, current) async {
+      final result = await widget.projectGateway.addTimelineBus(
+        session,
+        current,
+        name: trimmed,
+        roomDecayMilliseconds: 900,
+        roomMixHundredths: 2500,
+      );
+      if (result.succeeded) {
+        created = ProjectAudioBus(
+          id: result.busId,
+          name: trimmed,
+          summary: 'room 0.9s at 25%',
+          // The numbers the bridge just wrote, so the room sliders open where the
+          // group actually is rather than where the default is.
+          roomDecayMilliseconds: 900,
+          roomMixHundredths: 2500,
+        );
+      }
+      return ProjectActionResult(
+        succeeded: result.succeeded,
+        errorCode: result.errorCode,
+        message: result.message,
+      );
+    });
+    return created;
+  }
+
+  /// Changes the room on a group tracks already feed.
+  Future<void> _setTimelineBusRoom(
+    ProjectReadModel expected,
+    String busId,
+    int roomDecayMilliseconds,
+    int roomMixHundredths,
+  ) async {
+    await _runProjectActionAtSnapshot(expected, (session, current) async {
+      final result = await widget.projectGateway.updateTimelineBusRoom(
+        session,
+        current,
+        busId: busId,
+        roomDecayMilliseconds: roomDecayMilliseconds,
+        roomMixHundredths: roomMixHundredths,
+      );
+      return ProjectActionResult(
+        succeeded: result.succeeded,
+        errorCode: result.errorCode,
+        message: result.message,
+      );
+    });
+  }
+
+  /// Silences a group, or auditions it.
+  ///
+  /// Mute and solo are set together because they are the two halves of one
+  /// question — who is heard — and a surface that sent one without the other would
+  /// clear a flag the person set a moment ago in another panel.
+  Future<void> _setTimelineBusState(
+    ProjectReadModel expected,
+    String busId,
+    bool muted,
+    bool solo,
+  ) async {
+    await _runProjectActionAtSnapshot(expected, (session, current) async {
+      final result = await widget.projectGateway.setTimelineBusState(
+        session,
+        current,
+        busId: busId,
+        muted: muted,
+        solo: solo,
+      );
+      return ProjectActionResult(
+        succeeded: result.succeeded,
+        errorCode: result.errorCode,
+        message: result.message,
+      );
+    });
+  }
+
   Future<void> _moveTimelineTrack(
     ProjectReadModel expected,
     ProjectTimelineTrack track,
@@ -4512,6 +6370,543 @@ class _AppShellState extends State<AppShell> {
         mode: mode,
       ),
     );
+  }
+
+  /// Places a compound clip: a clip whose picture is a held sequence.
+  Future<ProjectReadModel?> _insertTimelineCompoundClip(
+    ProjectReadModel expected,
+    ProjectTimelineTrack track,
+    ProjectRationalTime timelineStart,
+    ProjectRationalTime timelineDuration,
+    String sequenceId,
+  ) async {
+    return _runProjectActionAtSnapshot(
+      expected,
+      (session, current) => widget.projectGateway.insertTimelineCompoundClip(
+        session,
+        current,
+        trackId: track.trackId,
+        sequenceId: sequenceId,
+        timelineStart: timelineStart,
+        timelineDuration: timelineDuration,
+      ),
+    );
+  }
+
+  /// Makes a sequence, then answers the list it now belongs to.
+  ///
+  /// The list is re-read rather than appended to locally: the engine trims the name and
+  /// chooses the id, and a row the app invented would disagree with the one the project
+  /// holds.
+  /// Renames a sequence from the contents panel.
+  ///
+  /// The panel knows WHICH sequence is on screen and the person knows WHAT it should be
+  /// called, so the shell asks with the same dialog creation uses — one rule about what a
+  /// name may be, in one widget. Answers whether the rename landed, so the panel can say
+  /// so; the list is re-read afterwards because the engine trims the name it was given.
+  /// States a sequence's own canvas, frame rate and shutter.
+  ///
+  /// One call for three values because they are ONE answer to "what is this shot?", and
+  /// because the engine records a command per value: sending three from a panel would leave a
+  /// person undoing one gesture three times.
+  Future<bool> _setProjectSequenceOutput(
+    String sequenceId,
+    ProjectSequenceTimeline read,
+    SequenceOutputAnswer answer,
+  ) async {
+    if (answer.isEmpty) return true;
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.setSequenceOutput(
+        session,
+        current,
+        sequenceId: sequenceId,
+        canvasWidth: answer.width,
+        canvasHeight: answer.height,
+        frameRateNumerator: answer.rateNumerator,
+        frameRateDenominator: answer.rateDenominator,
+        shutterBasisPoints: answer.shutterBasisPoints,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _renameProjectSequence(
+    String sequenceId,
+    String currentName,
+  ) async {
+    final current = _activeProject;
+    if (current == null) return false;
+    final name = await showDialog<String>(
+      context: context,
+      builder: (_) => SequenceNameDialog(initialName: currentName),
+    );
+    if (!mounted || name == null) return false;
+    final session = _activeSession;
+    if (session == null) return false;
+    try {
+      // Asked directly rather than through `_runProjectActionAtSnapshot`: that helper
+      // answers the NEW read model, and a rename's caller needs only whether it landed —
+      // the panel re-reads the sequence itself, which is the answer that has to be true.
+      final result = await widget.projectGateway.renameTimelineSequence(
+        session,
+        current,
+        sequenceId: sequenceId,
+        name: name,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<List<ProjectSequenceSummary>?> _createProjectSequence(
+    String name,
+  ) async {
+    final current = _activeProject;
+    if (current == null) return null;
+    final result = await _runProjectActionAtSnapshot(
+      current,
+      (session, snapshot) => widget.projectGateway.createTimelineSequence(
+        session,
+        snapshot,
+        name: name,
+        // The sequence's own rate and shape, stated rather than inherited from the
+        // project: a sequence may nest inside another whose rate differs, and a
+        // canvas copied from the root would make every inner timeline the root's
+        // shape. 24 fps at 1920x1080 is the same default the CLI uses.
+        frameRateNumerator: 24,
+        frameRateDenominator: 1,
+        canvasWidth: 1920,
+        canvasHeight: 1080,
+      ),
+    );
+    if (result == null) return null;
+    return _listProjectSequences();
+  }
+
+  /// Every sequence the project holds, for the picker.
+  ///
+  /// Answers null when there is no live session, so the picker can say the project
+  /// has no sequences rather than opening an empty list on a failed read.
+  Future<List<ProjectSequenceSummary>?> _listProjectSequences() async {
+    final session = _activeSession;
+    if (session == null) return null;
+    try {
+      final list = await widget.projectGateway.listProjectSequences(session);
+      return list.items;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Reads one held sequence whole, for the contents panel.
+  ///
+  /// Answers null rather than throwing: the panel has a sentence for "could not be
+  /// read", and an exception at this seam would reach the person as a red banner about
+  /// a file instead of a sentence about a sequence.
+  Future<ProjectSequenceTimeline?> _readProjectSequenceTimeline(
+    String sequenceId,
+  ) async {
+    final session = _activeSession;
+    if (session == null) return null;
+    try {
+      return await widget.projectGateway.sequenceTimeline(session, sequenceId);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Adds a track inside a held sequence, answering whether it landed.
+  Future<bool> _addSequenceTrack(
+    String sequenceId,
+    ProjectTimelineTrackKind kind,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.addSequenceTrack(
+        session,
+        current,
+        sequenceId: sequenceId,
+        kind: kind,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Takes a clip out of a held sequence, answering whether it landed.
+  /// Asks for the words a title will carry.
+  ///
+  /// Answers null when the person backed out, so the caller does not insert an empty
+  /// title. The dialog refuses a blank one itself; this is the second half, because a
+  /// cancelled dialog and a blank one must not be the same answer.
+  Future<String?> _askForTitleText() => showDialog<String>(
+    context: context,
+    builder: (_) => const TitleTextDialog(),
+  );
+
+  /// Puts a title INSIDE a sequence, through the scoped verb.
+  ///
+  /// The gap this closes: the window could make a sequence, add a track and take a clip
+  /// out, but had no way to put one in — so every sequence made here stayed empty and the
+  /// compound clip drawing it was transparent.
+  /// Moves, renames or deletes a marker of a held sequence, answering whether it landed.
+  ///
+  /// Which verb runs comes from WHICH argument arrived — a time moves, a label renames, neither
+  /// deletes — because the engine has one command per action and each is one undo step.
+  Future<bool> _editSequenceMarker(
+    String sequenceId,
+    String markerId, {
+    ProjectRationalTime? timelineTime,
+    String? label,
+  }) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final ProjectActionResult result;
+      if (timelineTime != null) {
+        result = await widget.projectGateway.moveSequenceMarker(
+          session,
+          current,
+          sequenceId: sequenceId,
+          markerId: markerId,
+          timelineTime: timelineTime,
+        );
+      } else if (label != null) {
+        result = await widget.projectGateway.renameSequenceMarker(
+          session,
+          current,
+          sequenceId: sequenceId,
+          markerId: markerId,
+          label: label,
+        );
+      } else {
+        result = await widget.projectGateway.deleteSequenceMarker(
+          session,
+          current,
+          sequenceId: sequenceId,
+          markerId: markerId,
+        );
+      }
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Puts a caption inside a held sequence, answering whether it landed.
+  ///
+  /// The same shape as the title's, and a different verb: the engine refuses a title on a
+  /// caption track and a caption on a text track, so one door could not serve both.
+  Future<bool> _insertSequenceCaption(
+    String sequenceId,
+    ProjectSequenceTitleTarget target,
+    String text,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.insertSequenceCaptionClip(
+        session,
+        current,
+        sequenceId: sequenceId,
+        trackId: target.trackId,
+        timelineStart: target.timelineStart,
+        timelineDuration: target.timelineDuration,
+        text: text,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _insertSequenceTitle(
+    String sequenceId,
+    ProjectSequenceTitleTarget target,
+    String text,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.insertSequenceTextClip(
+        session,
+        current,
+        sequenceId: sequenceId,
+        trackId: target.trackId,
+        timelineStart: target.timelineStart,
+        timelineDuration: target.timelineDuration,
+        text: text,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _removeSequenceClip(String sequenceId, String clipId) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.removeSequenceClip(
+        session,
+        current,
+        sequenceId: sequenceId,
+        clipId: clipId,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _moveSequenceClip(
+    String sequenceId,
+    ProjectSequenceClipTarget target,
+    ProjectRationalTime timelineStart,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.moveSequenceClip(
+        session,
+        current,
+        sequenceId: sequenceId,
+        clipId: target.clipId,
+        trackId: target.trackId,
+        timelineStart: timelineStart,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Rewrites a title inside a held sequence, at the level it lives on.
+  Future<bool> _updateSequenceTextClip(
+    String sequenceId,
+    String clipId,
+    ProjectRationalTime timelineDuration,
+    ProjectTimelineTextContent content,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.updateSequenceTextClip(
+        session,
+        current,
+        sequenceId: sequenceId,
+        clipId: clipId,
+        timelineDuration: timelineDuration,
+        content: content,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Moves several clips inside a held sequence by one delta.
+  Future<bool> _moveSequenceClips(
+    String sequenceId,
+    String trackId,
+    List<String> clipIds,
+    ProjectRationalTime delta,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.moveSequenceClips(
+        session,
+        current,
+        sequenceId: sequenceId,
+        trackId: trackId,
+        clipIds: clipIds,
+        delta: delta,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Runs one of the three one-clip spatial edits inside a held sequence.
+  Future<bool> _spatialSequenceEdit(
+    String sequenceId,
+    String clipId,
+    ProjectRationalTime delta,
+    Future<ProjectActionResult> Function(
+      ProjectSessionHandle,
+      ProjectReadModel, {
+      required String sequenceId,
+      required String clipId,
+      required ProjectRationalTime delta,
+    })
+    verb,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await verb(
+        session,
+        current,
+        sequenceId: sequenceId,
+        clipId: clipId,
+        delta: delta,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Moves a track inside a held sequence.
+  Future<bool> _moveSequenceTrack(
+    String sequenceId,
+    String trackId,
+    int toIndex,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.moveSequenceTrack(
+        session,
+        current,
+        sequenceId: sequenceId,
+        trackId: trackId,
+        toIndex: toIndex,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Removes a track from a held sequence.
+  Future<bool> _removeSequenceTrack(String sequenceId, String trackId) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.removeSequenceTrack(
+        session,
+        current,
+        sequenceId: sequenceId,
+        trackId: trackId,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Changes a track's state inside a held sequence.
+  Future<bool> _setSequenceTrackState(
+    String sequenceId,
+    String trackId,
+    ProjectTimelineTrackState state,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.setSequenceTrackState(
+        session,
+        current,
+        sequenceId: sequenceId,
+        trackId: trackId,
+        state: state,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Splits a clip inside a held sequence at a time.
+  Future<bool> _splitSequenceClip(
+    String sequenceId,
+    String clipId,
+    ProjectRationalTime timelineTime,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.splitSequenceClip(
+        session,
+        current,
+        sequenceId: sequenceId,
+        clipId: clipId,
+        timelineTime: timelineTime,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Removes a clip inside a held sequence and closes the gap it left.
+  Future<bool> _rippleDeleteSequenceClip(
+    String sequenceId,
+    String clipId,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.rippleDeleteSequenceClip(
+        session,
+        current,
+        sequenceId: sequenceId,
+        clipId: clipId,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _trimSequenceClip(
+    String sequenceId,
+    ProjectSequenceClipTarget target,
+    ProjectRationalTime timelineTime,
+    String edge,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.trimSequenceClip(
+        session,
+        current,
+        sequenceId: sequenceId,
+        clipId: target.clipId,
+        edge: edge,
+        timelineTime: timelineTime,
+        ripple: false,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<ProjectReadModel?> _insertTimelineTextClip(
@@ -4661,20 +7056,21 @@ class _AppShellState extends State<AppShell> {
     if (chosen == null || !mounted) return;
     await _runProjectActionAtSnapshot(
       project,
-      (session, currentProject) =>
-          widget.projectGateway.updateTimelineClipAudioSettings(
-            session,
-            currentProject,
-            trackId: trackId,
-            clipId: clipId,
-            settings: ProjectTimelineAudioSettings(
-              gainMilliDecibels: (chosen * 1000).round(),
-              panBasisPoints: current.panBasisPoints,
-              fadeIn: current.fadeIn,
-              fadeOut: current.fadeOut,
-              noiseReductionDecibels: current.noiseReductionDecibels,
-            ),
-          ),
+      (
+        session,
+        currentProject,
+      ) => widget.projectGateway.updateTimelineClipAudioSettings(
+        session,
+        currentProject,
+        trackId: trackId,
+        clipId: clipId,
+        // The slider only means "louder", so it derives the value it writes
+        // from the one it read. Rebuilding it by hand carried the five fields
+        // this dialog shows and dropped the rest, and the gateway states the
+        // stages that have no flag of their own — so moving a fader cleared
+        // the clip's room, its doubled voices and its shift.
+        settings: current.copyWith(gainMilliDecibels: (chosen * 1000).round()),
+      ),
     );
   }
 
@@ -4801,6 +7197,30 @@ class _AppShellState extends State<AppShell> {
   ) async {
     final clip = _clipboardClip;
     if (clip == null) return;
+    // A compound clip pastes as a compound clip. Before this arm existed the paste
+    // fell through to the text path and recreated the clip as a TITLE carrying the
+    // literal empty string: a clipboard that silently changes a sequence into an
+    // empty caption is worse than one that refuses.
+    if (clip.contentKind == ProjectTimelineClipContentKind.compound) {
+      final sequenceId = clip.sequenceId;
+      if (sequenceId == null) return;
+      if (track.kind != ProjectTimelineTrackKind.video) {
+        _showUnavailable('Select a video track to paste a sequence clip.');
+        return;
+      }
+      await _runProjectActionAtSnapshot(
+        expected,
+        (session, current) => widget.projectGateway.insertTimelineCompoundClip(
+          session,
+          current,
+          trackId: track.trackId,
+          sequenceId: sequenceId,
+          timelineStart: position,
+          timelineDuration: clip.duration,
+        ),
+      );
+      return;
+    }
     final wantsTextTrack =
         clip.contentKind == ProjectTimelineClipContentKind.text ||
         clip.contentKind == ProjectTimelineClipContentKind.caption;
@@ -4858,7 +7278,31 @@ class _AppShellState extends State<AppShell> {
       _showUnavailable('The clip cannot be duplicated at that exact time.');
       return;
     }
-    if (clip.contentKind != ProjectTimelineClipContentKind.media) {
+    // The kind decides the DOOR. A compound clip is neither media nor text — it names a
+    // sequence — and the text door refuses it by name ("Only text and caption content can
+    // use the text editor"), so routing it there failed on the button for exactly the kind
+    // of clip a sequence holds. The decision lives in `duplicateRouteFor` so a lane can test
+    // which door is taken rather than only which branch is written.
+    if (duplicateRouteFor(clip.contentKind) == DuplicateRoute.sequence) {
+      final sequenceId = clip.sequenceId;
+      if (sequenceId == null) {
+        _showUnavailable('The sequence clip is missing the sequence it draws.');
+        return;
+      }
+      await _runProjectActionAtSnapshot(
+        expected,
+        (session, current) => widget.projectGateway.insertTimelineCompoundClip(
+          session,
+          current,
+          trackId: track.trackId,
+          sequenceId: sequenceId,
+          timelineStart: timelineStart,
+          timelineDuration: clip.timelineDuration,
+        ),
+      );
+      return;
+    }
+    if (duplicateRouteFor(clip.contentKind) == DuplicateRoute.text) {
       await _insertTimelineTextClip(
         expected,
         track,
@@ -5057,6 +7501,38 @@ class _AppShellState extends State<AppShell> {
         clip.clipId,
       ),
     );
+  }
+
+  /// Adds a marker to the sequence a drill-in is showing, answering whether it landed.
+  ///
+  /// The shell owns the PROJECT session, so it runs the verb; the SCREEN owns the open
+  /// sequence, so it decides which one. That split is why this takes the id rather than
+  /// reading it: the shell has no business knowing what the timeline panel is drawing.
+  Future<bool> _addSequenceTimelineMarker(
+    String sequenceId,
+    ProjectRationalTime timelineTime,
+    String label,
+  ) async {
+    // The same shape as every other scoped edit: read the session and the read model, run the
+    // verb, answer whether it landed. It does NOT go through `_runProjectActionAtSnapshot`
+    // because that helper refreshes the window's model, and the panel then re-reads the
+    // SEQUENCE itself — two reads for one edit, with the second able to disagree with the
+    // first.
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) return false;
+    try {
+      final result = await widget.projectGateway.addSequenceMarker(
+        session,
+        current,
+        sequenceId: sequenceId,
+        timelineTime: timelineTime,
+        label: label,
+      );
+      return result.succeeded;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> _addTimelineMarker(
@@ -5366,6 +7842,60 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
+  /// Relinks every missing source to a file in a folder the person picks.
+  ///
+  /// The per-row menu fixes one file; this is the same batch the CLI answers with
+  /// one command, for the folder that moved and broke every file in it. It sends
+  /// the files the folder holds and lets the engine decide which source each one
+  /// belongs to — `or_core::match_missing_source`, the same function the CLI uses,
+  /// so the two surfaces cannot relink different files from the same candidates.
+  Future<void> _relinkMissingMedia() async {
+    final session = _activeSession;
+    if (session == null || _activeProject == null || _busy) return;
+    List<String> candidates;
+    try {
+      candidates = await widget.projectFilePicker.openMediaFolderPaths();
+    } catch (_) {
+      _showUnavailable('A folder could not be selected.');
+      return;
+    }
+    if (candidates.isEmpty || !mounted || !identical(session, _activeSession)) {
+      return;
+    }
+    await _runProjectAction((session, current) async {
+      final result = await widget.projectGateway.relinkMissingMedia(
+        session,
+        current,
+        candidates,
+      );
+      if (!result.succeeded) {
+        return ProjectActionResult(
+          succeeded: false,
+          errorCode: result.errorCode,
+          message: result.errorMessage,
+        );
+      }
+      // Said out loud even when everything matched, because a batch that silently
+      // fixes four rows leaves a person checking each one to find out.
+      final relinked = result.relinked.length;
+      final skipped = result.skipped.length;
+      // The same surface the importer uses for its own summary: a batch that fixed
+      // four rows and said nothing leaves a person checking each one.
+      if (skipped == 0) {
+        _showUnavailable(
+          relinked == 1 ? 'Relinked 1 source.' : 'Relinked $relinked sources.',
+        );
+      } else {
+        _showUnavailable(
+          'Relinked $relinked source${relinked == 1 ? '' : 's'}; '
+          'left $skipped alone because the folder did not determine '
+          '${skipped == 1 ? 'it' : 'them'}.',
+        );
+      }
+      return const ProjectActionResult(succeeded: true);
+    });
+  }
+
   Future<void> _relinkMedia(ProjectMediaItem item) async {
     final session = _activeSession;
     if (session == null || _activeProject == null || _busy) return;
@@ -5430,12 +7960,18 @@ class _AppShellState extends State<AppShell> {
       return;
     }
     if (_mediaLoading || _mediaLoadingMore) return;
+    // The page's `nextOffset` is an offset into the MATCHES, so the request that
+    // fetches it has to carry the same filter: asking for the next page of the
+    // library instead appended rows the search had excluded and lost the ones it
+    // had matched, leaving a list that was neither.
+    final query = _mediaSearchQuery;
     setState(() => _mediaLoadingMore = true);
     try {
       final next = await widget.projectGateway.listMediaPage(
         session,
         offset: offset,
         limit: _mediaPageSize,
+        query: query,
       );
       if (!mounted ||
           !identical(session, _activeSession) ||
@@ -5480,6 +8016,70 @@ class _AppShellState extends State<AppShell> {
       if (mounted && identical(session, _activeSession)) {
         setState(() => _mediaLoadingMore = false);
       }
+    }
+  }
+
+  /// Asks the engine to search the WHOLE library, once the typing stops.
+  ///
+  /// The panel keeps filtering the rows it has so the list narrows as a person types,
+  /// but that filter cannot say whether anything else matches: it never sees the
+  /// pages it did not load. This asks the only surface that can, and the page that
+  /// comes back carries a `totalCount` that is a count of MATCHES.
+  ///
+  /// The search is per LIBRARY, not per page, so one request per keystroke is one
+  /// walk of the whole library per keystroke — measured at 0.94 ms over twenty
+  /// thousand items and 4.4 ms over a hundred thousand, on this host, before the
+  /// request has crossed IPC at all. A person typing "holiday" describes one word,
+  /// not seven searches, so a quiet interval decides when the word is finished.
+  ///
+  /// A later answer never overtakes an earlier one: `_mediaRefreshGeneration` is the
+  /// same guard a refresh uses, so a slow answer to "hol" cannot replace the page for
+  /// "holiday" even if the timer somehow ran twice.
+  /// The last filter the engine was asked for, as the engine was given it.
+  ///
+  /// The shell does not own the search field — the editor screen does — so this is
+  /// the one fact it needs to keep: what the loaded page was cut from. A page's
+  /// `nextOffset` counts MATCHES, so "load more" that asked without this was
+  /// fetching a page of the whole library instead.
+  String? _mediaSearchQuery;
+
+  void _searchMedia(String query) {
+    _mediaSearchQuery = query.trim().isEmpty ? null : query.trim();
+    _mediaSearchDebounce?.cancel();
+    _mediaSearchDebounce = Timer(_mediaSearchDelay, () {
+      unawaited(_searchMediaNow(query));
+    });
+  }
+
+  Future<void> _searchMediaNow(String query) async {
+    final session = _activeSession;
+    final project = _activeProject;
+    if (session == null || project == null) return;
+    final generation = ++_mediaRefreshGeneration;
+    try {
+      final page = await widget.projectGateway.listMediaPage(
+        session,
+        offset: 0,
+        limit: _mediaPageSize,
+        query: query.trim().isEmpty ? null : query.trim(),
+      );
+      if (!mounted ||
+          !identical(session, _activeSession) ||
+          generation != _mediaRefreshGeneration) {
+        return;
+      }
+      setState(() {
+        _mediaPage = page;
+        _mediaLoadError = null;
+      });
+      _queueMediaPreviews(session, page.items);
+    } on ProjectGatewayException catch (error) {
+      if (!mounted ||
+          !identical(session, _activeSession) ||
+          generation != _mediaRefreshGeneration) {
+        return;
+      }
+      setState(() => _mediaLoadError = error.message);
     }
   }
 
@@ -5840,10 +8440,15 @@ class _AppShellState extends State<AppShell> {
     var current = project;
     try {
       for (var attempt = 0; attempt < 2; attempt++) {
+        // The page being refreshed is the one the FIELD is asking for. Reading the
+        // first page of the whole library instead replaced a filtered list with the
+        // unfiltered one while the search text sat in the field, so the two halves of
+        // one control disagreed about what had been asked.
         final page = await widget.projectGateway.listMediaPage(
           session,
           offset: 0,
           limit: _mediaPageSize,
+          query: _mediaSearchQuery,
         );
         if (!mounted ||
             !identical(session, _activeSession) ||
@@ -6266,10 +8871,205 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  /// Brings one tab to the front, opening its project if it is not the active one.
+  ///
+  /// Switching tabs is an **open**, not a swap: the previous tab stays open with
+  /// its own session, so the editor's playhead, selection and unsaved changes for
+  /// it are not discarded by looking at another project.
+  /// Points the shell's two event streams at one session.
+  ///
+  /// The shell holds one subscription pair, so switching tabs has to move them.
+  /// A switch that did not would leave the previous project's events feeding this
+  /// one's timeline — the exact cross-tab corruption the mission warns about.
+  void _subscribeTo(ProjectSessionHandle session) {
+    unawaited(_eventSubscription?.cancel());
+    unawaited(_mediaArtifactSubscription?.cancel());
+    _eventSubscription = widget.projectGateway
+        .watch(session)
+        .listen(
+          (event) {
+            _eventQueue = _eventQueue
+                .then((_) => _handleProjectEvent(session, event))
+                .catchError((Object _) {});
+          },
+          onError: (Object _) {
+            if (mounted && identical(session, _activeSession)) {
+              _showUnavailable(
+                'Live project updates are unavailable. Refresh the project to continue.',
+              );
+            }
+          },
+        );
+    _mediaArtifactSubscription = widget.projectGateway
+        .watchMediaArtifacts(session)
+        .listen(
+          (event) => _handleMediaArtifactEvent(session, event),
+          onError: (Object _) {},
+        );
+    _lastEventSequence = BigInt.zero;
+    _lastMediaArtifactSequence = BigInt.zero;
+  }
+
+  Future<void> _activateTab(String id) async {
+    final tab = _tabs.tabFor(id);
+    if (tab == null || identical(tab.session, _activeSession)) {
+      setState(() => _tabs = _tabs.activate(id));
+      return;
+    }
+    // The tab's session is already open, so this is a faster path than
+    // `_startProject`: no file is read and no recovery prompt is offered for a
+    // project that is already live.
+    setState(() {
+      _activeSession = tab.session;
+      _activeProject = null;
+      _activeProjectPath = tab.path;
+      _tabs = _tabs.activate(id);
+      _destination = AppDestination.editorPreview;
+    });
+    _subscribeTo(tab.session);
+    await _refreshAfterTabSwitch(tab.session);
+  }
+
+  /// Closes one tab, asking about its own unsaved changes rather than the active
+  /// project's.
+  /// Makes a group and puts the tab in front into it.
+  ///
+  /// The tab in front goes in immediately: a group created next to the tabs it was
+  /// made for, holding nothing, is a heading the person then has to fill by hand.
+  /// The name is asked for rather than generated, because a group called "Group 1"
+  /// is a label that says nothing about which projects belong in it.
+  Future<void> _createTabGroup() async {
+    final active = _tabs.activeId;
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => const _TabGroupNameDialog(),
+    );
+    if (!mounted || name == null || name.trim().isEmpty) return;
+    _rememberTabRow(() {
+      final before = _tabs.groups.map((group) => group.id).toSet();
+      var next = _tabs.createGroup(name);
+      final created = next.groups
+          .where((group) => !before.contains(group.id))
+          .firstOrNull;
+      if (created != null && active != null) {
+        next = next.assignGroup(active, created.id);
+      }
+      return next;
+    });
+  }
+
+  Future<void> _closeTab(String id) async {
+    final tab = _tabs.tabFor(id);
+    if (tab == null) return;
+    if (identical(tab.session, _activeSession)) {
+      await _closeProject();
+      return;
+    }
+    // A background project can be mid-export, and closing it would discard the
+    // file without saying so. The editor refuses to close while an export runs;
+    // a background tab has to refuse for the same reason, or the same action
+    // silently loses different amounts of work depending on which tab is in
+    // front.
+    if (_exports[tab.session]?.isActive ?? false) {
+      _showUnavailable(
+        'That project is still exporting. Cancel it from the top bar after '
+        'switching to it, or wait for it to finish.',
+      );
+      return;
+    }
+    // A background tab is not the editor's project, so it is closed through the
+    // gateway directly. Its unsaved state is reported rather than silently
+    // dropped, because closing a tab a person cannot see is the case where work
+    // disappears with no visible cause.
+    if (tab.dirty) {
+      final choice = await _askDirtyProjectChoice();
+      if (choice == null || choice == _LeaveChoice.cancel) return;
+      if (choice == _LeaveChoice.save) {
+        final result = await widget.projectGateway.save(tab.session);
+        if (!result.succeeded) {
+          _showUnavailable(result.message);
+          return;
+        }
+      }
+    }
+    await widget.projectGateway.close(
+      tab.session,
+      discardUnsaved: true,
+      discardRecoveryCheckpoint: true,
+    );
+    if (!mounted) return;
+    // The exchange closed the session, so its flow can go: keeping it would hold
+    // a handle to a project nobody can reach and a timer polling a dead job.
+    _exports.remove(tab.session)?.dispose();
+    setState(() {
+      _tabs = _tabs.close(id);
+      _projectIdsByPath.remove(tab.path);
+    });
+    unawaited(_rememberSession());
+  }
+
+  /// Reloads the per-project state the editor keeps in the shell after a switch.
+  ///
+  /// The timeline, media page and previews all belong to the session that was in
+  /// front; leaving them alone after a switch would show one project's clips over
+  /// another project's file.
+  Future<void> _refreshAfterTabSwitch(ProjectSessionHandle session) async {
+    final refreshGeneration = ++_mediaRefreshGeneration;
+    // The remembered filter belongs to the session that just went out of front.
+    // Clearing it here as well as in `_startProject` is the whole point: two paths
+    // install a session, and a rule written in one of them is a rule the other one
+    // breaks — the shape this shell has now produced three times.
+    _mediaSearchQuery = null;
+    _mediaSearchDebounce?.cancel();
+    _mediaSearchDebounce = null;
+    _timelineTracks = null;
+    _timelineClipPages.clear();
+    _timelineMarkerPage = null;
+    _timelineLoading = true;
+    _timelineLoadError = null;
+    _mediaPage = null;
+    _mediaPreviews.clear();
+    _mediaPreviewUpdates.value = const {};
+    setState(() {
+      _activeSession = session;
+    });
+    try {
+      final view = await widget.projectGateway.summary(session);
+      if (!mounted ||
+          !identical(session, _activeSession) ||
+          refreshGeneration != _mediaRefreshGeneration) {
+        return;
+      }
+      setState(() {
+        _activeProject = view;
+        _tabs = _tabs.update(
+          _activeProjectPath ?? view.name,
+          (tab) => tab.copyWith(name: view.name),
+        );
+      });
+      // Clearing the page and stopping at the summary left the panel empty with the
+      // word "Import a video…" in it: the library of a project that plainly has one
+      // was never read again. Reading only the summary was the defect — a tab switch
+      // has to refill what the tab shows, not just its name.
+      await _refreshProjectState(session, known: view);
+    } on Object {
+      if (!mounted || !identical(session, _activeSession)) return;
+      _showUnavailable('The project could not be read after switching tabs.');
+    }
+  }
+
   void _clearActiveProject(ProjectSessionHandle session) {
     if (!identical(session, _activeSession)) return;
+    final flow = _exports.remove(session);
+    flow?.dispose();
+    for (final tab in _tabs.tabs) {
+      if (identical(tab.session, session)) {
+        _tabs = _tabs.close(tab.id);
+        break;
+      }
+    }
     _mediaRefreshGeneration++;
-    _export.detach();
+    _export?.detach();
     unawaited(_eventSubscription?.cancel());
     unawaited(_mediaArtifactSubscription?.cancel());
     _mediaPreviewQueue.reset();
@@ -6614,7 +9414,7 @@ void _journeyTrace(String message) {
 /// It is a shortcut over one model, not a second set of options: every value it
 /// produces is one the advanced rows can also produce, and editing an advanced
 /// row simply clears the intent.
-enum _ExportIntent { share, smaller, best, lossless }
+enum _ExportIntent { share, smaller, best, lossless, audio, sequence }
 
 extension on _ExportIntent {
   String title(ExportProfile platformDefault) => switch (this) {
@@ -6622,6 +9422,8 @@ extension on _ExportIntent {
     _ExportIntent.smaller => 'Smaller file',
     _ExportIntent.best => 'Highest quality',
     _ExportIntent.lossless => 'Keep every pixel',
+    _ExportIntent.audio => 'Audio only',
+    _ExportIntent.sequence => 'Image sequence',
   };
 
   /// The copy names the real container and the limitation a beginner will hit,
@@ -6637,6 +9439,8 @@ extension on _ExportIntent {
       'MP4 at the project resolution. Largest widely playable file.',
     _ExportIntent.lossless =>
       'Matroska with lossless video. Very large; for archiving or re-editing.',
+    _ExportIntent.audio => 'A WAV of the mix, 48 kHz stereo. No picture is rendered, so it takes a fraction of the time.',
+    _ExportIntent.sequence => 'Numbered PNG frames in a folder, with alpha. For a compositor, a grade or a matte pass.',
   };
 }
 
@@ -6661,6 +9465,20 @@ extension on _ExportIntent {
   ),
   _ExportIntent.lossless => (
     profile: ExportProfile.matroskaFfv1PcmS16le,
+    quality: ExportQuality.quality,
+    shortSide: null,
+  ),
+  // A stem has no picture, so no resolution applies and the quality ladder is
+  // not offered; the profile itself carries the whole choice.
+  _ExportIntent.audio => (
+    profile: ExportProfile.wavPcmS16le,
+    quality: ExportQuality.quality,
+    shortSide: null,
+  ),
+  // A sequence keeps the project resolution: a compositor wants the picture the
+  // timeline describes, not a delivery size someone guessed.
+  _ExportIntent.sequence => (
+    profile: ExportProfile.pngSequence,
     quality: ExportQuality.quality,
     shortSide: null,
   ),
@@ -6691,11 +9509,141 @@ String _exportSummary(
   ExportQuality quality,
   int? shortSide,
 ) {
+  // A stem states the one thing it is: asking for a resolution it will not
+  // render, or calling a fixed PCM format "lossless", would be describing work
+  // that does not happen.
+  if (!profile.writesVideo) {
+    return '${profile.label} · 48 kHz stereo · no picture rendered';
+  }
   final size = shortSide == null ? 'project resolution' : '${shortSide}p';
+  // A sequence is pictures alone, so it must not be described with the audio it
+  // does not write, and "lossless" is the wrong word for frames that were never
+  // compressed in the first place.
+  if (!profile.carriesAudio) {
+    return '${profile.label} · $size · one folder of frames, no audio';
+  }
   final rate = profile.hasQualityChoice
       ? (quality == ExportQuality.quality
             ? 'cleaner picture'
             : 'quicker export')
       : 'lossless';
   return '${profile.label} · $size · $rate';
+}
+
+/// Reads a workspace through the bridge, the way the product does.
+///
+/// The scan runs after the load and its findings ride along rather than failing the
+/// read: a workspace with one moved project is still a workspace worth drawing, and a
+/// person should see the series they have while being told what is wrong with it.
+///
+/// Top level rather than a member so it can be the default for `AppShell.workspaceReader`
+/// without the shell first needing an instance of itself.
+Future<WorkspaceReadResult> readWorkspaceFromBridge(String root) async {
+  final view = await rust.loadWorkspaceView(root: root);
+  final findings = await rust.scanWorkspaceView(root: root);
+  return WorkspaceReadResult(
+    tree: workspaceTreeOf(view),
+    findings: [for (final finding in findings) finding.message],
+  );
+}
+
+/// Turns the bridge's flat records into the tree the panel draws.
+///
+/// A branch is drawn under the group it belongs to, not under its parent: the manifest
+/// groups projects, and a lineage nesting would hide a branch of a branch behind a
+/// project that may not even be open.
+WorkspaceTree workspaceTreeOf(rust.WorkspaceView view) {
+  final byGroup = <String, List<WorkspaceProjectItem>>{
+    for (final group in view.groups) group.groupId: <WorkspaceProjectItem>[],
+  };
+  for (final project in view.projects) {
+    (byGroup[project.groupId] ??= <WorkspaceProjectItem>[]).add(
+      workspaceItemOf(project),
+    );
+  }
+  return WorkspaceTree(
+    name: view.name,
+    root: view.root,
+    groups: [
+      for (final group in view.groups)
+        WorkspaceGroupItem(
+          groupId: group.groupId,
+          name: group.name,
+          path: group.path,
+          tags: group.tags,
+          projects: byGroup[group.groupId] ?? const [],
+        ),
+    ],
+    loose: [for (final project in view.looseProjects) workspaceItemOf(project)],
+  );
+}
+
+WorkspaceProjectItem workspaceItemOf(rust.WorkspaceProjectRecord project) =>
+    WorkspaceProjectItem(
+      projectId: project.projectId,
+      path: project.path,
+      name: WorkspaceProjectItem.fileName(project.path),
+      parentId: project.forkedFrom.isEmpty ? null : project.forkedFrom,
+      forkedAtRevision: project.forkedAtRevision.isEmpty
+          ? null
+          : project.forkedAtRevision,
+    );
+
+/// Asks for a group's name.
+class _TabGroupNameDialog extends StatefulWidget {
+  const _TabGroupNameDialog();
+
+  @override
+  State<_TabGroupNameDialog> createState() => _TabGroupNameDialogState();
+}
+
+class _TabGroupNameDialogState extends State<_TabGroupNameDialog> {
+  final TextEditingController _name = TextEditingController();
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final text = _name.text.trim();
+    if (text.isEmpty) return;
+    Navigator.of(context).pop(text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Name the group'),
+      content: TextField(
+        key: const ValueKey('tab-group-name'),
+        controller: _name,
+        autofocus: true,
+        decoration: const InputDecoration(
+          labelText: 'Group',
+          hintText: 'Episode 01',
+        ),
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('tab-group-cancel'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        // Disabled rather than creating an unnamed group: a heading with no name
+        // cannot be found later, and the model refuses it anyway. A button that is
+        // enabled and then does nothing is worse than one that says why it cannot.
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _name,
+          builder: (context, value, child) => FilledButton(
+            key: const ValueKey('tab-group-create'),
+            onPressed: value.text.trim().isEmpty ? null : _submit,
+            child: const Text('Create'),
+          ),
+        ),
+      ],
+    );
+  }
 }

@@ -241,6 +241,78 @@ fn media_relink_preserves_identity_and_timeline_references_through_history() {
 }
 
 #[test]
+fn media_relink_keeps_the_catalogue_credit_a_new_path_does_not_mention() {
+    let mut session = fixed_session();
+    let catalogued = media_item(
+        "00000000-0000-4000-8000-000000000001",
+        "file:///media/or-sfx-tick.wav",
+    )
+    .with_asset_id("or-sfx-tick")
+    .unwrap();
+    let moved = media_item(
+        "00000000-0000-4000-8000-000000000001",
+        "file:///media/library-sounds/or-sfx-tick.wav",
+    );
+    assert_eq!(
+        moved.asset_id(),
+        None,
+        "a relink states a path, not a credit"
+    );
+    session
+        .execute_command(media_add(catalogued.clone(), 0))
+        .unwrap();
+
+    let result = session.execute_command(media_relink(moved, 1)).unwrap();
+    let relinked = &session.project().media_items()[0];
+    assert_eq!(
+        relinked.asset_id(),
+        Some("or-sfx-tick"),
+        "the credit a licence owes must survive a move, not be deleted by silence"
+    );
+    assert_eq!(
+        relinked.source().uri(),
+        "file:///media/library-sounds/or-sfx-tick.wav"
+    );
+    // The change set reports what was actually written, so an undo restores the
+    // credit as well as the path rather than half of it.
+    match result.change_set.changes() {
+        [ProjectChange::MediaRelinked { after, .. }] => {
+            assert_eq!(after.asset_id(), Some("or-sfx-tick"));
+        }
+        other => panic!("unexpected change set: {other:?}"),
+    }
+    session.execute_command(undo(2)).unwrap();
+    assert_eq!(
+        session.project().media_items()[0].asset_id(),
+        Some("or-sfx-tick")
+    );
+}
+
+#[test]
+fn a_relink_that_states_an_asset_id_is_not_overruled_by_the_old_one() {
+    let mut session = fixed_session();
+    let catalogued = media_item(
+        "00000000-0000-4000-8000-000000000001",
+        "file:///media/or-sfx-tick.wav",
+    )
+    .with_asset_id("or-sfx-tick")
+    .unwrap();
+    let different = media_item(
+        "00000000-0000-4000-8000-000000000001",
+        "file:///media/or-sfx-chime.wav",
+    )
+    .with_asset_id("or-sfx-chime")
+    .unwrap();
+    session.execute_command(media_add(catalogued, 0)).unwrap();
+    session.execute_command(media_relink(different, 1)).unwrap();
+    assert_eq!(
+        session.project().media_items()[0].asset_id(),
+        Some("or-sfx-chime"),
+        "a caller that says what it relinked to is the one that knows"
+    );
+}
+
+#[test]
 fn media_relink_rejects_incompatible_or_duplicate_sources_atomically() {
     let mut session = fixed_session();
     let original = media_item(
@@ -449,6 +521,7 @@ fn media_list_pages_are_bounded_ordered_and_read_only() {
                 session.project_instance_id(),
                 offset,
                 MAX_MEDIA_PAGE_SIZE,
+                None,
             ))
             .unwrap();
         let page = result.media_page.as_ref().unwrap();
@@ -481,6 +554,7 @@ fn media_list_pages_are_bounded_ordered_and_read_only() {
             session.project_instance_id(),
             1_000,
             MAX_MEDIA_PAGE_SIZE,
+            None,
         ))
         .unwrap()
         .media_page
@@ -492,6 +566,68 @@ fn media_list_pages_are_bounded_ordered_and_read_only() {
 }
 
 #[test]
+fn media_list_searches_the_whole_library_before_cutting_a_page() {
+    // The filter has to run in the core because the surfaces cannot do it: the window
+    // holds one page and the CLI holds one page, so a match on page three is invisible
+    // to both. A page is a page of MATCHES, and `total_count` counts matches — a
+    // count of rows seen would answer a question nobody asked.
+    let mut session = fixed_session();
+    // Paths under `temp_dir()`, not a literal `file:///library/...`: a URI with no
+    // drive letter does not turn back into a path on Windows, so the matcher would
+    // have nothing to match and this lane would fail for a platform reason rather
+    // than for the rule it exists to pin.
+    let library = std::env::temp_dir().join("or-media-search");
+    let names = ["holiday-clip.mp4", "theme-song.wav", "holiday-extra.mp4"];
+    for name in names {
+        let item = MediaItem::new(
+            MediaId::generate(),
+            MediaSourceRef::from_file_path(library.join(name)).unwrap(),
+            MediaMetadata::from_probe(vec!["mp4".to_owned()], None, 42, Vec::new()),
+        )
+        .unwrap();
+        let revision = session.project_revision().value();
+        session.execute_command(media_add(item, revision)).unwrap();
+    }
+    let before = session.project().clone();
+    let search = |session: &ProjectSession, offset: usize, query: Option<&str>| {
+        session
+            .execute_query(QueryEnvelope::media_list(
+                session.project_id(),
+                session.project_instance_id(),
+                offset,
+                1,
+                query,
+            ))
+            .unwrap()
+            .media_page
+            .unwrap()
+    };
+
+    // One row per page, so the second match is one the caller could not have seen by
+    // filtering the page it already had.
+    let first = search(&session, 0, Some("holiday"));
+    assert_eq!(first.total_count, 2, "both holidays match");
+    assert_eq!(first.items.len(), 1);
+    assert_eq!(first.next_offset, Some(1));
+    let second = search(&session, 1, Some("holiday"));
+    assert_eq!(second.total_count, 2);
+    assert_eq!(second.items.len(), 1);
+    assert_eq!(second.next_offset, None);
+
+    // Case folding, because a person types what they see on the row.
+    assert_eq!(search(&session, 0, Some("HOLIDAY")).total_count, 2);
+    // A fragment of a name, because a name is all a source can answer for.
+    assert_eq!(search(&session, 0, Some("song")).total_count, 1);
+    // No match is a count of zero matches, not an absence of rows loaded.
+    assert_eq!(search(&session, 0, Some("nothing-here")).total_count, 0);
+    // An absent filter is the whole library, and an empty one is the same answer
+    // rather than a search for the empty string in every name.
+    assert_eq!(search(&session, 0, None).total_count, 3);
+    assert_eq!(search(&session, 0, Some("")).total_count, 3);
+    assert_eq!(session.project(), &before, "a search is a read");
+}
+
+#[test]
 fn media_list_rejects_invalid_page_bounds_and_argument_shapes() {
     let session = fixed_session();
     for arguments in [
@@ -500,8 +636,13 @@ fn media_list_rejects_invalid_page_bounds_and_argument_shapes() {
         json!({ "offset": "0", "limit": 1 }),
         json!({ "offset": 0, "limit": 1, "extra": true }),
     ] {
-        let mut query =
-            QueryEnvelope::media_list(session.project_id(), session.project_instance_id(), 0, 1);
+        let mut query = QueryEnvelope::media_list(
+            session.project_id(),
+            session.project_instance_id(),
+            0,
+            1,
+            None,
+        );
         query.arguments = arguments;
         assert_eq!(
             code(&session.execute_query(query)),

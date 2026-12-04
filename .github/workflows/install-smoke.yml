@@ -1,0 +1,192 @@
+name: Install smoke
+
+# What CI is for since 2026-12-03: install a FINISHED artifact on a fresh machine and run
+# it. It compiles nothing, it downloads no media, and it takes minutes rather than an hour.
+#
+# The heavy lanes -- the whole Rust workspace, the whole Flutter suite, the three native
+# builds and the 30-second 1080p export journey -- run on the owner's three hosts through
+# `scripts/local_gate.sh`, because those hosts are the real targets and a shared two-core
+# runner is the authority on nothing. The matrix that used to build here still exists in
+# platform-verification.yml for a release tag and for a manual dispatch.
+#
+# Trigger: a published release, or a manual dispatch naming one. The artifacts come from the
+# release, so this job proves what a person actually downloads -- not what a rebuild would
+# have produced an hour later from a tree that has since moved.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to install (for example v0.1.32)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-smoke-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The tag whose assets this run installs. A released tag provides its own name; a manual
+  # dispatch provides the input.
+  OR_SMOKE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  linux-deb:
+    name: Install the Debian package on a clean Ubuntu
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out the scripts that verify the install
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the published assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p download
+          gh release download "$OR_SMOKE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern '*linux-x64.deb' \
+            --pattern 'SHA256SUMS.txt' \
+            --dir download
+          ls -l download
+
+      - name: Verify the published checksum before installing it
+        run: |
+          set -euo pipefail
+          cd download
+          # The published SHA256SUMS.txt is the only thing tying the file to the build the
+          # release notes describe, so it is checked before the package is trusted enough to
+          # run as root inside this job.
+          grep -F "$(sha256sum ./*.deb | cut -d' ' -f1)" SHA256SUMS.txt
+
+      - name: Install, launch, and remove the package
+        run: |
+          set -euo pipefail
+          deb="$(ls download/*.deb)"
+          export RUNNER_TEMP="${RUNNER_TEMP:-/tmp}"
+          # This is the same script the release workflow uses, so a passing smoke here says
+          # the artefact installs the way the release claims. It also asserts the GPLv3
+          # notice and the source offer, and that a person's documents survive a purge.
+          sudo env "RUNNER_TEMP=$RUNNER_TEMP" bash scripts/test_linux_deb_install.sh "$(realpath "$deb")"
+
+      - name: Record what was installed
+        if: always()
+        run: |
+          {
+            echo "### Install smoke — Linux"
+            echo
+            echo "- Tag: \`$OR_SMOKE_TAG\`"
+            echo "- Package: \`$(basename download/*.deb)\`"
+            echo "- Checksum verified against the published \`SHA256SUMS.txt\`."
+            echo "- Installed, launched under Xvfb, purged; user data preserved."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  linux-flatpak:
+    name: Install the Flatpak on a clean Ubuntu
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Download the published assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p download
+          # A release without a Flatpak is not a failure of the product; the job reports
+          # that it skipped and stops. `gh release download` errors on a pattern that
+          # matches nothing, so the listing decides first.
+          if ! gh release view "$OR_SMOKE_TAG" --repo "$GITHUB_REPOSITORY" \
+              --json assets --jq '.assets[].name' | grep -q '\.flatpak$'; then
+            echo "no Flatpak asset in $OR_SMOKE_TAG" >> "$GITHUB_STEP_SUMMARY"
+            echo "OR_SMOKE_NO_FLATPAK=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          gh release download "$OR_SMOKE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern '*.flatpak' \
+            --dir download
+          ls -l download
+
+      - name: Install the runtime and the bundle
+        if: env.OR_SMOKE_NO_FLATPAK != '1'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends flatpak
+          # --user keeps this inside the runner's home, so no daemon and no polkit policy
+          # is involved: the question here is whether the bundle installs and starts.
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          bundle="$(ls download/*.flatpak)"
+          flatpak install --user --noninteractive --assumeyes flathub org.gnome.Platform//48 org.gnome.Sdk//48 || true
+          flatpak install --user --noninteractive --assumeyes "$bundle"
+          flatpak list --user --app
+
+      - name: Start it headless and require the process to stay up
+        if: env.OR_SMOKE_NO_FLATPAK != '1'
+        run: |
+          set -euo pipefail
+          sudo apt-get install --yes --no-install-recommends xvfb xauth
+          app_id="$(flatpak list --user --app --columns=application | head -1)"
+          echo "starting $app_id"
+          set +e
+          xvfb-run -a timeout --signal=TERM 25s flatpak run --user "$app_id" > /tmp/flatpak.log 2>&1
+          status=$?
+          set -e
+          if [[ "$status" -ne 124 ]]; then
+            cat /tmp/flatpak.log >&2
+            echo "the Flatpak exited before the smoke timeout (status $status)" >&2
+            exit 1
+          fi
+          echo "the Flatpak stayed up for the smoke window"
+
+  windows-zip:
+    name: Unzip and run the Windows archive
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Download the published assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path download | Out-Null
+          gh release download $env:OR_SMOKE_TAG --repo $env:GITHUB_REPOSITORY --pattern '*windows-x64.zip' --pattern 'SHA256SUMS.txt' --dir download
+          Get-ChildItem download | Format-Table Name, Length
+
+      - name: Verify the published checksum
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Get-ChildItem download/*.zip | Select-Object -First 1
+          $actual = (Get-FileHash -Algorithm SHA256 $zip.FullName).Hash.ToLower()
+          $sums = Get-Content download/SHA256SUMS.txt -Raw
+          if ($sums -notmatch $actual) { throw "the archive's SHA-256 is not in the published SHA256SUMS.txt" }
+          "the archive's SHA-256 is published"
+
+      - name: Unzip, start, and require the process to stay up
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Get-ChildItem download/*.zip | Select-Object -First 1
+          Expand-Archive -Path $zip.FullName -DestinationPath app -Force
+          $exe = Get-ChildItem app -Recurse -Filter 'or_app.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'the archive carries no or_app.exe' }
+          "starting $($exe.FullName)"
+          $process = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardError app.err.txt -RedirectStandardOutput app.out.txt
+          Start-Sleep -Seconds 20
+          if ($process.HasExited) {
+            Get-Content app.err.txt -ErrorAction SilentlyContinue
+            Get-Content app.out.txt -ErrorAction SilentlyContinue
+            throw "the app exited before the smoke window (code $($process.ExitCode))"
+          }
+          Stop-Process -Id $process.Id -Force
+          "the app stayed up for the smoke window"

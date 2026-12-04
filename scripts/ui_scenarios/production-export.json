@@ -1,0 +1,88 @@
+{
+  "name": "production-export",
+  "harness": "macos",
+  "description": "Open the 317 s per-clip production, confirm every track and clip count, open the export dialog, choose a lossless profile and confirm the export completes and reports its size. This is the end-to-end claim the mission's success criterion rests on: a project with 542 separately editable clips exports through the product's own UI.",
+  "fixtures": [
+    "copy:/tmp/or-real-prod/real317.orproj"
+  ],
+  "precondition": "the 542-clip production project exists at /tmp/or-real-prod/real317.orproj, built by the 2026-11-15 production workflow (46 rendered scenes in build/renders/, 124 narration cues in build/narration/, the music bed, captions.srt) with 354 `or` calls. That tree is NOT in the repository and does not exist on this machine, so this scenario reports BLOCKED rather than failing on a control that depends on its content",
+  "hosts": [
+    "macos"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Projects"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-open-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "542 clips",
+      "budget_ms": 60000
+    },
+    {
+      "op": "wait_key",
+      "key_regex": "^or-viewer-texture-[0-9]+$",
+      "budget_ms": 30000
+    },
+    {
+      "op": "expect_absent",
+      "selector": {
+        "text": "Viewer texture unavailable"
+      }
+    },
+    {
+      "op": "shot",
+      "name": "opened"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "export-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Export",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "export-intent-lossless"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Continue"
+      },
+      "allow_multiple": true
+    },
+    {
+      "op": "wait_key",
+      "key_regex": "^(export-progress|cancel-export)$",
+      "budget_ms": 20000
+    },
+    {
+      "op": "wait",
+      "text": "Export complete",
+      "budget_ms": 900000
+    },
+    {
+      "op": "shot",
+      "name": "exported"
+    }
+  ]
+}

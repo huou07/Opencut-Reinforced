@@ -8,6 +8,7 @@ use std::{
     sync::{Arc, Condvar, Mutex, MutexGuard},
     thread::{self, JoinHandle},
 };
+use uuid::Uuid;
 
 /// Explicit bounded configuration for a [`JobManager`].
 ///
@@ -63,20 +64,47 @@ impl fmt::Display for JobManagerConfigError {
 impl Error for JobManagerConfigError {}
 
 /// Failure returned by a job body with a bounded public diagnostic.
+///
+/// The CODE is what a surface can act on and the MESSAGE is what a person reads,
+/// and they travel together because the moment to decide the first is the moment
+/// the failure happens: a body that reported only a message left every caller
+/// matching on English to tell "this file is not there" from "the encoder died",
+/// and the export job centre printed the encoder's own text for both.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct JobFailure {
+    code: Option<String>,
     message: Option<String>,
 }
 
 impl JobFailure {
     pub const fn new() -> Self {
-        Self { message: None }
+        Self {
+            code: None,
+            message: None,
+        }
     }
 
     pub fn with_message(message: impl Into<String>) -> Self {
         Self {
+            code: None,
             message: Some(message.into()),
         }
+    }
+
+    /// A failure a surface can name, with the engine's own words kept as detail.
+    pub fn with_code(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            code: Some(code.into()),
+            message: Some(message.into()),
+        }
+    }
+
+    pub fn code(&self) -> Option<&str> {
+        self.code.as_deref()
+    }
+
+    pub fn message(&self) -> Option<&str> {
+        self.message.as_deref()
     }
 }
 
@@ -86,6 +114,10 @@ pub struct JobContext {
     cancelled: Arc<std::sync::atomic::AtomicBool>,
     progress: Arc<Mutex<Option<JobProgress>>>,
     detail: Arc<Mutex<Option<String>>>,
+    /// Set by a body once its irreversible effect has landed. A cancel that
+    /// arrives after that point cannot un-land it, so the record must report
+    /// what actually happened rather than a cancellation.
+    committed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl JobContext {
@@ -97,6 +129,17 @@ impl JobContext {
     /// Records one human-readable fact about the running job, such as the
     /// encoder it opened. The first value wins, so the reason is not replaced by
     /// later progress notes, and a snapshot can read it while the job runs.
+    /// Records what the job is doing, or — for the LAST writer — what it did.
+    ///
+    /// FIRST WINS, deliberately, and the constraint is real: the first detail an export posts is
+    /// the one a progress bar can still be showing seconds later, and a job that rewrote it on
+    /// every frame would turn a stable line into a flicker. That is why an ETA line stays put.
+    ///
+    /// The cost is that a line written EARLIER keeps the slot forever, so anything that must be
+    /// true of the FINISHED job has to be written with [`Self::replace_detail`] rather than read
+    /// the first-wins rule as "the last word is the finished state". Measured: an export whose
+    /// requested encoder this build did not carry reported the ETA line and never the encoder
+    /// it actually opened, which R13 requires the detail to name.
     pub fn report_detail(&self, detail: impl Into<String>) {
         let mut current = self
             .detail
@@ -107,9 +150,40 @@ impl JobContext {
         }
     }
 
+    /// Replaces the job's detail, for a fact that is only known once the job is under way.
+    ///
+    /// The receipt line an export writes — which encoder it actually opened, and why it is not
+    /// the one that was asked for — is exactly such a fact: the fallback cannot be known before
+    /// the encoder is opened, and R13 requires the finished job's detail to name it.
+    pub fn replace_detail(&self, detail: impl Into<String>) {
+        let mut current = self
+            .detail
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *current = Some(detail.into());
+    }
+
     /// Shares this job's cancellation state with bounded runtime work.
     pub fn shared_cancellation_flag(&self) -> Arc<std::sync::atomic::AtomicBool> {
         Arc::clone(&self.cancelled)
+    }
+
+    /// Declares that this job's irreversible effect has already happened.
+    ///
+    /// Cancellation is cooperative, so a cancel lands wherever the body happens
+    /// to be. Once a body has published its result there is nothing left to
+    /// cancel: the world already holds the effect. Reporting `Cancelled` at
+    /// that point makes a caller discard a result that exists, so the record
+    /// reports success instead. Call this at the commit point, after the
+    /// effect, never before it.
+    pub fn mark_committed(&self) {
+        self.committed
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether [`Self::mark_committed`] has been called for this job.
+    pub fn is_committed(&self) -> bool {
+        self.committed.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Reports bounded monotonic work progress when a total is known.
@@ -146,12 +220,77 @@ pub struct JobSnapshot {
     pub id: JobId,
     pub kind: JobKind,
     pub state: JobState,
+    /// Whose work this is, so a caller can tell its own jobs from another tab's.
+    pub owner: JobOwnerId,
+    /// The urgency the job was submitted with.
+    pub priority: JobPriority,
     pub sequence: u64,
     pub progress: Option<JobProgress>,
     /// One job-specific fact, when the job reported one (the export encoder).
     #[serde(default)]
     pub detail: Option<String>,
+    /// What a surface can act on, when the body named one.
+    ///
+    /// Beside the message rather than derived from it: a caller that had to match
+    /// on the text to name a refusal is a caller that breaks when the wording
+    /// improves.
+    #[serde(default)]
+    pub failure_code: Option<String>,
     pub failure_message: Option<String>,
+}
+
+/// Who a job belongs to.
+///
+/// The scheduler needs this to answer "whose work has waited longest", which is the
+/// difference between a fair queue and a queue where the project that submitted
+/// first wins forever. App-wide work (probing a file before any project owns it) uses
+/// [`JobOwnerId::shared`]; project work uses the project's runtime instance, because a
+/// project can be open twice and the two instances are not the same owner.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct JobOwnerId(Uuid);
+
+impl JobOwnerId {
+    /// The owner for work that belongs to the application rather than a project.
+    pub const fn shared() -> Self {
+        // A fixed value, not a generated one: two runs must agree on what "shared"
+        // means, and a job record that names a different shared owner each time
+        // cannot be compared with a previous one. The version and variant nibbles are
+        // set so it is a well-formed v4 UUID rather than a number that merely parses
+        // — `JobOwnerId` is compared and logged, and a malformed-looking id in a log
+        // is a distraction.
+        Self(Uuid::from_u128(0x6f72_5f73_4861_7265_845f_6f77_6e65_7231))
+    }
+
+    /// The owner for one loaded runtime instance of a project.
+    pub const fn project(instance: crate::ProjectInstanceId) -> Self {
+        Self(instance.uuid())
+    }
+}
+
+impl fmt::Display for JobOwnerId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, formatter)
+    }
+}
+
+/// How soon a job's result is needed, which is all the scheduler is allowed to know
+/// about intent.
+///
+/// Ordering is by urgency: `Interactive` first. A priority orders the *queue* — it does
+/// not preempt a running job, because the work here is not interruptible at an
+/// arbitrary point and pretending otherwise would mean killing an encode mid-file.
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobPriority {
+    /// Work a person is waiting on: the preview of the tab they are looking at.
+    Interactive,
+    /// Ordinary background work with no deadline.
+    #[default]
+    Normal,
+    /// Work that should yield to everything else: analysis of a project nobody has
+    /// open, a batch re-render an agent started and will poll later.
+    Background,
 }
 
 /// Non-blocking submission failure.
@@ -187,22 +326,61 @@ type JobCompletion = dyn FnOnce(JobState) + Send + 'static;
 
 struct JobRecord {
     kind: JobKind,
+    owner: JobOwnerId,
+    priority: JobPriority,
     state: JobState,
     sequence: u64,
     cancel: Arc<std::sync::atomic::AtomicBool>,
     progress: Arc<Mutex<Option<JobProgress>>>,
     detail: Arc<Mutex<Option<String>>>,
+    committed: Arc<std::sync::atomic::AtomicBool>,
+    /// What a surface can act on, when the body named one.
+    failure_code: Option<String>,
     failure_message: Option<String>,
+}
+
+/// One queued job, as the scheduler needs to see it.
+///
+/// The queue holds jobs rather than bare ids because choosing the next job requires
+/// more than arrival order, and re-deriving owner and priority from the record on
+/// every pick would mean a lock-order dependency between two maps for no benefit.
+#[derive(Clone, Copy)]
+struct PendingJob {
+    id: JobId,
+    owner: JobOwnerId,
+    priority: JobPriority,
+    sequence: u64,
+}
+
+impl PendingJob {
+    /// What "goes first" means.
+    ///
+    /// Urgency first, then the owner that has been served *fewest times*, then
+    /// arrival order. The middle key is the fairness: two projects with a hundred
+    /// jobs each take turns instead of the first one running its whole batch. The
+    /// last key makes the order deterministic, so a test can assert it and two runs
+    /// of the same submission order behave the same way.
+    fn order_key(self, served: &HashMap<JobOwnerId, u64>) -> (JobPriority, u64, u64) {
+        (
+            self.priority,
+            served.get(&self.owner).copied().unwrap_or(0),
+            self.sequence,
+        )
+    }
 }
 
 #[derive(Default)]
 struct SharedState {
     records: HashMap<JobId, JobRecord>,
-    pending: VecDeque<JobId>,
+    pending: VecDeque<PendingJob>,
     tasks: HashMap<JobId, Box<JobBody>>,
     completions: HashMap<JobId, Box<JobCompletion>>,
     shutdown: bool,
     next_sequence: u64,
+    /// How many jobs each owner has been *started* on, which is what fairness
+    /// balances. Counted at start rather than at completion so a slow job does not
+    /// hold back an owner that is ready to run another.
+    served_by_owner: HashMap<JobOwnerId, u64>,
 }
 
 struct Shared {
@@ -256,11 +434,33 @@ impl JobManager {
     where
         F: FnOnce(&JobContext) -> Result<(), JobFailure> + Send + 'static,
     {
-        self.submit_with_completion(kind, body, |_| {})
+        self.submit_owned(JobOwnerId::shared(), JobPriority::Normal, kind, body)
+    }
+
+    /// Submits one task that names its owner and its urgency.
+    ///
+    /// Ownership is what makes fairness possible: without it the queue only knows
+    /// arrival order, so a project that submitted a hundred jobs first keeps the
+    /// workers and a tab a person is looking at waits behind all of them. The owner
+    /// is also what a caller filters by when it asks which of these jobs are *its*
+    /// jobs — a project that is closing must not cancel another project's export.
+    pub fn submit_owned<F>(
+        &self,
+        owner: JobOwnerId,
+        priority: JobPriority,
+        kind: JobKind,
+        body: F,
+    ) -> Result<JobId, JobSubmitError>
+    where
+        F: FnOnce(&JobContext) -> Result<(), JobFailure> + Send + 'static,
+    {
+        self.submit_with_completion(owner, priority, kind, body, |_| {})
     }
 
     pub(crate) fn submit_with_completion<F, C>(
         &self,
+        owner: JobOwnerId,
+        priority: JobPriority,
         kind: JobKind,
         body: F,
         completion: C,
@@ -273,6 +473,7 @@ impl JobManager {
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let progress = Arc::new(Mutex::new(None));
         let detail = Arc::new(Mutex::new(None));
+        let committed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let config = self.shared.config;
 
         let mut state = lock(&self.shared);
@@ -296,17 +497,26 @@ impl JobManager {
             id,
             JobRecord {
                 kind,
+                owner,
+                priority,
                 state: JobState::Queued,
                 sequence,
                 cancel,
                 progress,
                 detail,
+                committed,
+                failure_code: None,
                 failure_message: None,
             },
         );
         state.tasks.insert(id, Box::new(body));
         state.completions.insert(id, Box::new(completion));
-        state.pending.push_back(id);
+        state.pending.push_back(PendingJob {
+            id,
+            owner,
+            priority,
+            sequence,
+        });
         drop(state);
 
         self.shared.available.notify_all();
@@ -321,6 +531,8 @@ impl JobManager {
             id,
             kind: record.kind,
             state: record.state,
+            owner: record.owner,
+            priority: record.priority,
             sequence: record.sequence,
             progress: *record
                 .progress
@@ -331,6 +543,7 @@ impl JobManager {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .clone(),
+            failure_code: record.failure_code.clone(),
             failure_message: record.failure_message.clone(),
         })
     }
@@ -351,7 +564,7 @@ impl JobManager {
 
         let (outcome, completion) = match current {
             JobState::Queued => {
-                state.pending.retain(|queued| *queued != id);
+                state.pending.retain(|queued| queued.id != id);
                 state.tasks.remove(&id);
                 if let Some(record) = state.records.get_mut(&id) {
                     record.state = JobState::Cancelled;
@@ -381,15 +594,52 @@ impl JobManager {
         Ok(outcome)
     }
 
+    /// Every tracked job belonging to one owner, oldest first.
+    ///
+    /// A closing tab asks this question to find its own work. It exists so the answer
+    /// is "the jobs I submitted", not "every job whose kind looks similar": several
+    /// projects in one window generate thumbnails and exports, and cancelling by kind
+    /// would cancel another project's work.
+    pub fn jobs_of_owner(&self, owner: JobOwnerId) -> Vec<JobSnapshot> {
+        let state = lock(&self.shared);
+        let mut jobs: Vec<JobSnapshot> = state
+            .records
+            .iter()
+            .filter(|(_, record)| record.owner == owner)
+            .map(|(id, record)| JobSnapshot {
+                id: *id,
+                kind: record.kind,
+                state: record.state,
+                owner: record.owner,
+                priority: record.priority,
+                sequence: record.sequence,
+                progress: *record
+                    .progress
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()),
+                detail: record
+                    .detail
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone(),
+                failure_code: record.failure_code.clone(),
+                failure_message: record.failure_message.clone(),
+            })
+            .collect();
+        jobs.sort_by_key(|job| job.sequence);
+        jobs
+    }
+
     /// Stops accepting work, skips queued jobs, signals running jobs, and joins
     /// every worker thread. Safe to call more than once.
     pub fn shutdown(&self) {
         let completions = {
             let mut state = lock(&self.shared);
             state.shutdown = true;
-            let pending: Vec<JobId> = state.pending.drain(..).collect();
+            let pending: Vec<PendingJob> = state.pending.drain(..).collect();
             let mut completions = Vec::new();
             for id in pending {
+                let id = id.id;
                 state.tasks.remove(&id);
                 if let Some(record) = state.records.get_mut(&id)
                     && record.state == JobState::Queued
@@ -446,10 +696,11 @@ fn worker_loop(shared: Arc<Shared>) {
             if state.shutdown {
                 return;
             }
-            let Some(id) = state.pending.pop_front() else {
+            let Some(pending) = take_next_pending(&mut state) else {
                 continue;
             };
-            let (cancel, progress, detail) = {
+            let id = pending.id;
+            let (cancel, progress, detail, committed) = {
                 let Some(record) = state.records.get_mut(&id) else {
                     continue;
                 };
@@ -461,32 +712,45 @@ fn worker_loop(shared: Arc<Shared>) {
                     Arc::clone(&record.cancel),
                     Arc::clone(&record.progress),
                     Arc::clone(&record.detail),
+                    Arc::clone(&record.committed),
                 )
             };
             let body = state.tasks.remove(&id);
-            body.map(|body| (id, cancel, progress, detail, body))
+            body.map(|body| (id, cancel, progress, detail, committed, body))
         };
 
-        let Some((id, cancel, progress, detail, body)) = work else {
+        let Some((id, cancel, progress, detail, committed, body)) = work else {
             continue;
         };
         let context = JobContext {
             cancelled: Arc::clone(&cancel),
             progress,
             detail,
+            committed: Arc::clone(&committed),
         };
         let outcome = catch_unwind(AssertUnwindSafe(|| body(&context)));
         let was_cancelled = cancel.load(std::sync::atomic::Ordering::SeqCst);
-        let (final_state, failure_message) = match (outcome, was_cancelled) {
-            (_, true) => (JobState::Cancelled, None),
-            (Ok(Ok(())), false) => (JobState::Succeeded, None),
-            (Ok(Err(failure)), false) => (JobState::Failed, failure.message),
-            (Err(_), false) => (JobState::Failed, Some("job worker panicked".to_owned())),
+        // A body that published before the cancel arrived succeeded: the effect
+        // exists, so a `Cancelled` record would tell the caller to throw away a
+        // result that is already on disk. The commit flag is what separates
+        // "cancelled before the effect" from "cancelled after it".
+        let was_committed = committed.load(std::sync::atomic::Ordering::SeqCst);
+        let (final_state, failure_code, failure_message) = match (outcome, was_cancelled) {
+            (Ok(Ok(())), _) if was_committed => (JobState::Succeeded, None, None),
+            (_, true) => (JobState::Cancelled, None, None),
+            (Ok(Ok(())), false) => (JobState::Succeeded, None, None),
+            (Ok(Err(failure)), false) => (JobState::Failed, failure.code, failure.message),
+            (Err(_), false) => (
+                JobState::Failed,
+                Some("JOB_WORKER_PANICKED".to_owned()),
+                Some("job worker panicked".to_owned()),
+            ),
         };
         let completion = {
             let mut state = lock(&shared);
             if let Some(record) = state.records.get_mut(&id) {
                 record.state = final_state;
+                record.failure_code = failure_code;
                 record.failure_message = failure_message;
             }
             state.completions.remove(&id)
@@ -495,6 +759,32 @@ fn worker_loop(shared: Arc<Shared>) {
             notify_completion(completion, final_state);
         }
     }
+}
+
+/// Removes and returns the job the scheduler should start next.
+///
+/// A linear scan of the pending queue, deliberately: the queue is bounded by
+/// `queue_capacity` (tens, not thousands), and the scan keeps the ordering rule in
+/// one readable place instead of spread across a binary heap whose keys would have to
+/// be updated when the served counts change. The scan also skips entries whose record
+/// is no longer queued, which a cancelled job can leave behind.
+fn take_next_pending(state: &mut SharedState) -> Option<PendingJob> {
+    let served = &state.served_by_owner;
+    let index = state
+        .pending
+        .iter()
+        .enumerate()
+        .filter(|(_, job)| {
+            state
+                .records
+                .get(&job.id)
+                .is_some_and(|record| record.state == JobState::Queued)
+        })
+        .min_by_key(|(_, job)| job.order_key(served))
+        .map(|(index, _)| index)?;
+    let picked = state.pending.remove(index)?;
+    *state.served_by_owner.entry(picked.owner).or_insert(0) += 1;
+    Some(picked)
 }
 
 fn notify_completion(completion: Box<JobCompletion>, state: JobState) {
@@ -598,6 +888,63 @@ mod tests {
 
     fn submit_success(manager: &JobManager) -> JobId {
         manager.submit(JobKind::MediaProbe, |_| Ok(())).unwrap()
+    }
+
+    #[test]
+    fn a_failure_keeps_the_code_its_body_chose() {
+        let manager = JobManager::new(JobManagerConfig::new(1, 4, 8).expect("configuration"));
+        let id = manager
+            .submit(JobKind::Export, |_| {
+                Err(JobFailure::with_code(
+                    "EXPORT_MEDIA_DECODE_FAILED",
+                    "the encoder refused the frame",
+                ))
+            })
+            .expect("job submits");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let snapshot = manager.snapshot(id).expect("a record");
+            if snapshot.state == JobState::Failed {
+                assert_eq!(
+                    snapshot.failure_code.as_deref(),
+                    Some("EXPORT_MEDIA_DECODE_FAILED"),
+                    "the code the body chose must survive the record"
+                );
+                assert_eq!(
+                    snapshot.failure_message.as_deref(),
+                    Some("the encoder refused the frame"),
+                    "and the words stay beside it, not in place of it"
+                );
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "the job did not fail");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        manager.shutdown();
+    }
+
+    #[test]
+    fn a_failure_with_only_a_message_carries_no_code() {
+        let manager = JobManager::new(JobManagerConfig::new(1, 4, 8).expect("configuration"));
+        let id = manager
+            .submit(JobKind::Export, |_| {
+                Err(JobFailure::with_message("something went wrong"))
+            })
+            .expect("job submits");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let snapshot = manager.snapshot(id).expect("a record");
+            if snapshot.state == JobState::Failed {
+                assert!(
+                    snapshot.failure_code.is_none(),
+                    "a message-only failure must not invent a code"
+                );
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "the job did not fail");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        manager.shutdown();
     }
 
     #[test]
@@ -729,6 +1076,98 @@ mod tests {
         );
         wait_until(|| state_of(&manager, id) == JobState::Cancelled);
         assert!(observed.load(Ordering::SeqCst));
+        manager.shutdown();
+    }
+
+    #[test]
+    fn a_detail_that_is_only_known_later_can_replace_the_first_line() {
+        // report_detail is FIRST-WINS so a progress line does not flicker. The cost is that a
+        // line written earlier keeps the slot forever: measured on a real export, a requested
+        // encoder this build did not carry reported the ETA line and never the encoder it
+        // opened, which R13 requires the finished job's detail to name.
+        let manager = JobManager::new(JobManagerConfig::new(1, 1, 10).unwrap());
+        let id = manager
+            .submit(JobKind::Export, |context| {
+                context.report_detail("Encoding 60 frames into out.mp4.");
+                // The fallback cannot be known before the encoder is opened, so it arrives after
+                // the line above has claimed the slot.
+                context.replace_detail("Encoding with libx264 (software) — no hardware encoder.");
+                Ok(())
+            })
+            .expect("a job is accepted");
+        wait_until(|| state_of(&manager, id) == JobState::Succeeded);
+        let snapshot = manager.snapshot(id).expect("the export is in the list");
+        assert_eq!(
+            snapshot.detail.as_deref(),
+            Some("Encoding with libx264 (software) — no hardware encoder."),
+            "the last word must be the one that names the encoder"
+        );
+        manager.shutdown();
+    }
+
+    #[test]
+    fn a_job_that_committed_before_the_cancel_succeeded() {
+        // Cancellation is cooperative, so a cancel lands wherever the body happens
+        // to be. Once the body has published its result there is nothing left to
+        // cancel — the world already holds the effect — and reporting `Cancelled`
+        // tells the caller to throw away a result that exists. The commit flag is
+        // what separates "cancelled before the effect" from "cancelled after it".
+        let manager = JobManager::new(JobManagerConfig::new(1, 4, 10).unwrap());
+        let committed = Arc::new(AtomicBool::new(false));
+        let id = {
+            let committed = Arc::clone(&committed);
+            manager
+                .submit(JobKind::Export, move |context| {
+                    context.mark_committed();
+                    committed.store(true, Ordering::SeqCst);
+                    // Spin until the cancel arrives, so the body returns having
+                    // committed and after a cancel was requested — exactly the
+                    // interleaving a real export reaches during its flush.
+                    while !context.is_cancelled() {
+                        std::thread::yield_now();
+                    }
+                    Ok(())
+                })
+                .unwrap()
+        };
+        wait_until(|| committed.load(Ordering::SeqCst));
+        assert_eq!(
+            manager.cancel(id),
+            Ok(JobCancelOutcome::CancellationRequested)
+        );
+        wait_until(|| {
+            matches!(
+                state_of(&manager, id),
+                JobState::Succeeded | JobState::Cancelled
+            )
+        });
+        assert_eq!(
+            state_of(&manager, id),
+            JobState::Succeeded,
+            "a job whose result was already published must not report a cancellation"
+        );
+        manager.shutdown();
+    }
+
+    #[test]
+    fn a_job_cancelled_before_it_committed_is_still_cancelled() {
+        // The other half of the pair: without the flag being set the old verdict
+        // must stand, or the fix would report every cancelled job as a success.
+        let manager = JobManager::new(JobManagerConfig::new(1, 4, 10).unwrap());
+        let id = manager
+            .submit(JobKind::Export, |context| {
+                while !context.is_cancelled() {
+                    std::thread::yield_now();
+                }
+                Ok(())
+            })
+            .unwrap();
+        wait_until(|| state_of(&manager, id) == JobState::Running);
+        assert_eq!(
+            manager.cancel(id),
+            Ok(JobCancelOutcome::CancellationRequested)
+        );
+        wait_until(|| state_of(&manager, id) == JobState::Cancelled);
         manager.shutdown();
     }
 
@@ -890,5 +1329,231 @@ mod tests {
             manager.submit(JobKind::MediaProbe, |_| Ok(())),
             Err(JobSubmitError::Shutdown)
         );
+    }
+    /// Two owners with a queue each take turns, so one project cannot own the workers.
+    ///
+    /// This is the behaviour the flat FIFO did not have: with four jobs from A queued
+    /// before any from B, arrival order runs A's four first and B waits for all of
+    /// them. The scheduler balances by how many times each owner has been *started*,
+    /// so the order alternates.
+    #[test]
+    fn two_owners_take_turns_instead_of_queueing_behind_each_other() {
+        let manager = JobManager::new(JobManagerConfig::new(1, 16, 32).unwrap());
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let gate = Arc::new(Gate::new());
+        let finite = JobOwnerId::project(crate::ProjectInstanceId::generate());
+        let other = JobOwnerId::project(crate::ProjectInstanceId::generate());
+
+        // The first job blocks, so every later job is genuinely queued before the
+        // scheduler has to choose. Without this the choice would be a race.
+        let first = {
+            let gate = Arc::clone(&gate);
+            let order = Arc::clone(&order);
+            manager
+                .submit_owned(finite, JobPriority::Normal, JobKind::Export, move |_| {
+                    order.lock().unwrap().push('F');
+                    gate.wait();
+                    Ok(())
+                })
+                .unwrap()
+        };
+        wait_until(|| state_of(&manager, first) == JobState::Running);
+
+        // A's jobs are submitted FIRST, all of them, then B's. That ordering is the
+        // whole point of the lane: interleaving the submissions would let plain
+        // arrival order look fair, and the lane would pass with no fairness rule at
+        // all — it was written that way first and the probe run proved it vacuous.
+        let mut ids = Vec::new();
+        for _ in 0..3 {
+            let for_a = Arc::clone(&order);
+            ids.push(
+                manager
+                    .submit_owned(finite, JobPriority::Normal, JobKind::Export, move |_| {
+                        for_a.lock().unwrap().push('A');
+                        Ok(())
+                    })
+                    .unwrap(),
+            );
+        }
+        for _ in 0..3 {
+            let for_b = Arc::clone(&order);
+            ids.push(
+                manager
+                    .submit_owned(other, JobPriority::Normal, JobKind::Export, move |_| {
+                        for_b.lock().unwrap().push('B');
+                        Ok(())
+                    })
+                    .unwrap(),
+            );
+        }
+
+        gate.release();
+        wait_until(|| ids.iter().all(|id| is_terminal(state_of(&manager, *id))));
+
+        let order = order.lock().unwrap().clone();
+        assert_eq!(order[0], 'F');
+        // After the blocking job, the two owners must interleave rather than run
+        // A,A,A then B,B,B. The exact interleaving is deterministic given the
+        // sequence numbers, but asserting "no two adjacent same-owner jobs until
+        // one owner is exhausted" is the property that matters and does not pin an
+        // implementation detail.
+        let tail = &order[1..];
+        let mut switches = 0;
+        for pair in tail.windows(2) {
+            if pair[0] != pair[1] {
+                switches += 1;
+            }
+        }
+        assert!(
+            switches >= 4,
+            "six queued jobs from two owners switched owner only {switches} times: {order:?}"
+        );
+        manager.shutdown();
+    }
+
+    /// An interactive job jumps ahead of background work already queued.
+    #[test]
+    fn an_interactive_job_starts_before_queued_background_work() {
+        let manager = JobManager::new(JobManagerConfig::new(1, 16, 32).unwrap());
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let gate = Arc::new(Gate::new());
+        let owner = JobOwnerId::project(crate::ProjectInstanceId::generate());
+
+        let blocker = {
+            let gate = Arc::clone(&gate);
+            manager
+                .submit_owned(owner, JobPriority::Normal, JobKind::Export, move |_| {
+                    gate.wait();
+                    Ok(())
+                })
+                .unwrap()
+        };
+        wait_until(|| state_of(&manager, blocker) == JobState::Running);
+
+        let background = {
+            let order = Arc::clone(&order);
+            manager
+                .submit_owned(
+                    owner,
+                    JobPriority::Background,
+                    JobKind::Transcription,
+                    move |_| {
+                        order.lock().unwrap().push("background");
+                        Ok(())
+                    },
+                )
+                .unwrap()
+        };
+        let interactive = {
+            let order = Arc::clone(&order);
+            manager
+                .submit_owned(
+                    owner,
+                    JobPriority::Interactive,
+                    JobKind::ThumbnailGenerate,
+                    move |_| {
+                        order.lock().unwrap().push("interactive");
+                        Ok(())
+                    },
+                )
+                .unwrap()
+        };
+
+        gate.release();
+        wait_until(|| is_terminal(state_of(&manager, interactive)));
+        wait_until(|| is_terminal(state_of(&manager, background)));
+
+        assert_eq!(
+            order.lock().unwrap().clone(),
+            vec!["interactive", "background"],
+            "the interactive job did not start first"
+        );
+        manager.shutdown();
+    }
+
+    /// A snapshot says whose job it is, which is what a closing tab filters by.
+    #[test]
+    fn snapshots_name_the_owner_and_the_priority() {
+        let manager = JobManager::new(JobManagerConfig::new(1, 4, 8).unwrap());
+        let owner = JobOwnerId::project(crate::ProjectInstanceId::generate());
+        let id = manager
+            .submit_owned(owner, JobPriority::Background, JobKind::MediaProbe, |_| {
+                Ok(())
+            })
+            .unwrap();
+        let snapshot = manager.snapshot(id).unwrap();
+        assert_eq!(snapshot.owner, owner);
+        assert_eq!(snapshot.priority, JobPriority::Background);
+        assert_ne!(owner, JobOwnerId::shared());
+        manager.shutdown();
+    }
+
+    /// A closing project finds exactly its own jobs, never another project's.
+    ///
+    /// This is the isolation the mission asks for: two projects in one window both
+    /// generate thumbnails, and cancelling "the thumbnails" would stop the other
+    /// project's work. The owner filter is what makes the question answerable.
+    #[test]
+    fn owner_lookup_never_returns_another_owners_jobs() {
+        let manager = JobManager::new(JobManagerConfig::new(1, 8, 16).unwrap());
+        let gate = Arc::new(Gate::new());
+        let survivor = JobOwnerId::project(crate::ProjectInstanceId::generate());
+        let closing = JobOwnerId::project(crate::ProjectInstanceId::generate());
+
+        let blocker = {
+            let gate = Arc::clone(&gate);
+            manager
+                .submit_owned(survivor, JobPriority::Normal, JobKind::Export, move |_| {
+                    gate.wait();
+                    Ok(())
+                })
+                .unwrap()
+        };
+        wait_until(|| state_of(&manager, blocker) == JobState::Running);
+
+        let mine = manager
+            .submit_owned(
+                closing,
+                JobPriority::Normal,
+                JobKind::ThumbnailGenerate,
+                |_| Ok(()),
+            )
+            .unwrap();
+        let theirs = manager
+            .submit_owned(
+                survivor,
+                JobPriority::Normal,
+                JobKind::ThumbnailGenerate,
+                |_| Ok(()),
+            )
+            .unwrap();
+        manager
+            .submit_owned(
+                JobOwnerId::shared(),
+                JobPriority::Normal,
+                JobKind::MediaProbe,
+                |_| Ok(()),
+            )
+            .unwrap();
+
+        // Copied out and released BEFORE asserting: a failed assertion unwinds, and
+        // `JobManager::drop` joins its workers, so asserting while the blocking job is
+        // still held deadlocks the whole test binary instead of reporting a failure.
+        // The first version of this lane did exactly that and had to be killed.
+        let jobs = manager.jobs_of_owner(closing);
+        let survivor_jobs = manager.jobs_of_owner(survivor);
+        gate.release();
+        wait_until(|| is_terminal(state_of(&manager, mine)));
+
+        assert_eq!(
+            jobs.len(),
+            1,
+            "the closing owner has exactly one job: {jobs:?}"
+        );
+        assert_eq!(jobs[0].id, mine);
+        assert_ne!(jobs[0].id, theirs);
+        // The same kind under a different owner is not the same work.
+        assert_eq!(survivor_jobs.len(), 2, "{survivor_jobs:?}");
+        manager.shutdown();
     }
 }

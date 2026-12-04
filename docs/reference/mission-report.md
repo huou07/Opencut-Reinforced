@@ -195,7 +195,7 @@ Measured as an interleaved A/B in the same session on each host, parent
 
 The Debian composited row is 1.77× faster with an unchanged file; Windows gains
 27 %; macOS is unchanged inside its ±8 % spread. Stage rows are in
-[export-performance](export-performance.md#2026-11-07-rows--queued-nv12-readback).
+[performance/2026-11-07-conversion-and-matrix.md](performance/2026-11-07-conversion-and-matrix.md#2026-11-07-rows--queued-nv12-readback).
 
 The same session closed two other questions with measurements instead of
 arguments:

@@ -5,10 +5,13 @@ description: Add or fix ordinary OR editing behavior—projects, media-library c
 
 # OR editing feature
 
-Keep an edit in the existing canonical project model. Read the owning document
-from [AGENTS.md](AGENTS.md): `docs/features/editing.md`,
-`docs/features/project-lifecycle.md` or `docs/architecture/control-plane.md`,
-plus the existing tests. Use CodeGraph before exploring indexed source.
+Keep an edit in the existing canonical project model. Route from
+[AGENTS.md](AGENTS.md) through the feature index, then read the owning spec —
+`docs/specs/features/editing/spec.md` or
+`docs/specs/features/project-lifecycle/spec.md` — before the feature document
+(`docs/features/editing.md`, `docs/features/project-lifecycle.md`) and
+`docs/architecture/control-plane.md`. Read the existing tests. Use CodeGraph
+before exploring indexed source.
 
 ## Invariants
 

@@ -1114,3 +1114,162 @@ fn checkpoint_inspection_apply_and_discard_work_with_unicode_paths() {
     assert_eq!(load_project_file(&path).unwrap(), recovery);
     assert!(!recovery_path(&path).exists());
 }
+
+#[test]
+fn a_held_sequence_survives_a_recovery_snapshot_and_apply() {
+    // Every recovery lane above exercises the ROOT timeline. A held sequence is the part of the
+    // document whose inner timeline the root does not walk, so a snapshot that lost it would come
+    // back as a project whose compound clip names nothing — and `validate_sequence_registry` would
+    // refuse to write it rather than say so quietly.
+    let directory = TestDirectory::new();
+    let path = directory.project_path();
+    let base = recovery_project_with_timeline_media();
+    save_project_file_atomic(&path, &base).unwrap();
+    let mut session = ProjectFileSession::open(&path).unwrap();
+    let root_track = TrackId::from_str("22222222-2222-4222-8222-222222222222").unwrap();
+    let sequence_id =
+        or_core::SequenceId::from_str("55555555-5555-4555-8555-555555555555").unwrap();
+    let inner_track = TrackId::from_str("66666666-6666-4666-8666-666666666666").unwrap();
+    let compound_clip = ClipId::from_str("77777777-7777-4777-8777-777777777777").unwrap();
+
+    recovery_timeline_command(
+        &mut session,
+        "timeline.track.add",
+        json!({"track_id": root_track, "kind": "video"}),
+    );
+    recovery_timeline_command(
+        &mut session,
+        "timeline.sequences.create",
+        json!({
+            "sequence_id": sequence_id,
+            "name": "Inner",
+            "frame_rate": {"numerator": 30, "denominator": 1},
+            "canvas": {"width": 1920, "height": 1080},
+        }),
+    );
+    // The inner timeline is edited through the scoped door, which is the only one that reaches a
+    // held sequence. `timeline.track.add` inside it carries NO schema version of its own, because
+    // the scoped handler dispatches from the same table the root does.
+    let scoped = ApplicationRequest::Command(CommandEnvelope {
+        command_id: "timeline.sequences.command".to_owned(),
+        schema_version: 1,
+        project_id: session.session().project_id(),
+        project_instance_id: session.session().project_instance_id(),
+        expected_project_revision: session.session().project_revision(),
+        arguments: json!({
+            "sequence_id": sequence_id,
+            "command": {
+                "command_id": "timeline.track.add",
+                "schema_version": 2,
+                "arguments": {"track_id": inner_track, "kind": "text"},
+            },
+        }),
+    });
+    match session.handle_application_request(scoped) {
+        ApplicationResponse::Command(result) => assert!(result.changed),
+        ApplicationResponse::Error(error) => panic!("the scoped track add failed: {error}"),
+        other => panic!("a command must answer a command, not {other:?}"),
+    }
+    recovery_timeline_command(
+        &mut session,
+        "timeline.clip.insert_content",
+        json!({
+            "clip_id": compound_clip,
+            "track_id": root_track,
+            "timeline_start": {"numerator": 0, "denominator": 1},
+            "timeline_duration": {"numerator": 4, "denominator": 1},
+            "content": {"type": "compound", "sequence": sequence_id},
+            "settings": {"kind": "visual", "value": serde_json::to_value(
+                VisualSettings::default()
+            ).unwrap()},
+        }),
+    );
+
+    let recovery = session.session().project().clone();
+    assert_eq!(recovery.sequences().len(), 1);
+    assert_eq!(recovery.sequences()[0].timeline().tracks().len(), 1);
+    write_recovery_checkpoint(&path, &base, &recovery).unwrap();
+
+    assert!(matches!(
+        apply_project_recovery(&path).unwrap(),
+        RecoveryApplyOutcome::AppliedAndCleaned
+    ));
+    let applied = load_project_file(&path).unwrap();
+    // The registry came back WHOLE: the sequence, its own canvas and rate, and the track inside it.
+    assert_eq!(applied.sequences().len(), 1);
+    let held = &applied.sequences()[0];
+    assert_eq!(held.id(), sequence_id);
+    assert_eq!(held.name(), "Inner");
+    assert_eq!(held.timeline().tracks().len(), 1);
+    assert_eq!(held.timeline().tracks()[0].id(), inner_track);
+    assert_eq!(held.timeline().tracks()[0].kind(), TrackKind::Text);
+    // And the root still draws it: a compound clip naming the sequence, not a copy of it.
+    let root_clip = &applied.timeline().tracks()[0].clips()[0];
+    assert_eq!(root_clip.id(), compound_clip);
+    assert_eq!(root_clip.content().sequence_id(), Some(sequence_id));
+    // The writer agrees: a project whose sequences a load lost would be refused here rather than
+    // saved and discovered later.
+    encode_project(&applied).unwrap();
+}
+
+#[test]
+fn a_recovered_project_still_refuses_to_remove_a_sequence_a_clip_draws() {
+    // The in-use rule reads the WHOLE registry, and an earlier defect in this area scanned only the
+    // root. A recovery round trip is the cheapest way to get a registry that was never touched by
+    // the live session, so it is worth proving the rule still sees it.
+    let directory = TestDirectory::new();
+    let path = directory.project_path();
+    let base = recovery_project_with_timeline_media();
+    save_project_file_atomic(&path, &base).unwrap();
+    let mut session = ProjectFileSession::open(&path).unwrap();
+    let root_track = TrackId::from_str("22222222-2222-4222-8222-222222222222").unwrap();
+    let sequence_id =
+        or_core::SequenceId::from_str("88888888-8888-4888-8888-888888888888").unwrap();
+
+    recovery_timeline_command(
+        &mut session,
+        "timeline.track.add",
+        json!({"track_id": root_track, "kind": "video"}),
+    );
+    recovery_timeline_command(
+        &mut session,
+        "timeline.sequences.create",
+        json!({
+            "sequence_id": sequence_id,
+            "name": "Shot",
+            "frame_rate": {"numerator": 30, "denominator": 1},
+            "canvas": {"width": 1920, "height": 1080},
+        }),
+    );
+    recovery_timeline_command(
+        &mut session,
+        "timeline.clip.insert_content",
+        json!({
+            "clip_id": "99999999-9999-4999-8999-999999999999",
+            "track_id": root_track,
+            "timeline_start": {"numerator": 0, "denominator": 1},
+            "timeline_duration": {"numerator": 4, "denominator": 1},
+            "content": {"type": "compound", "sequence": sequence_id},
+            "settings": {"kind": "visual", "value": serde_json::to_value(
+                VisualSettings::default()
+            ).unwrap()},
+        }),
+    );
+
+    let recovery = session.session().project().clone();
+    write_recovery_checkpoint(&path, &base, &recovery).unwrap();
+    apply_project_recovery(&path).unwrap();
+
+    // A fresh session over the recovered file, asked the question a person asks by pressing remove.
+    let mut recovered = ProjectSession::open(load_project_file(&path).unwrap());
+    let envelope = CommandEnvelope {
+        command_id: "timeline.sequences.remove".to_owned(),
+        schema_version: 1,
+        project_id: recovered.project_id(),
+        project_instance_id: recovered.project_instance_id(),
+        expected_project_revision: recovered.project_revision(),
+        arguments: json!({"sequence_id": sequence_id}),
+    };
+    let error = recovered.execute_command(envelope).unwrap_err();
+    assert_eq!(error.code, OperationErrorCode::TimelineSequenceInUse);
+}

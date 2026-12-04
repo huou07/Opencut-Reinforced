@@ -4,13 +4,133 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'effect_library.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `failure`, `job_state_name`, `model_download_view`, `transcription_error`, `transcription_job_view`, `transcription_model_option_view`, `transcription_model_view`, `transcription_proposal_view`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `failure`, `from_scopes`, `job_state_name`, `model_download_view`, `target_core`, `transcription_error`, `transcription_job_view`, `transcription_model_option_view`, `transcription_model_view`, `transcription_proposal_view`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 enum CaptionFileFormatView { srt, webVtt }
+
+/// The outcome of reducing noise in a media file.
+///
+/// A failure carries the caller-facing code and message; a success carries what was
+/// written and the floor the filter was given, so a client can show both and a test
+/// can assert the derivation.
+/// One clip that renders differently between a delivery and the project now.
+///
+/// A clip id and a kind, not a boolean: "the output looks different" is what a person
+/// already suspects, and what they cannot work out on their own is WHICH clip moved.
+class DeliveryDifferenceView {
+  final String clipId;
+
+  /// `settings`, `added` or `removed` — the words the receipt itself uses.
+  final String kind;
+  final int track;
+  final int clip;
+
+  const DeliveryDifferenceView({
+    required this.clipId,
+    required this.kind,
+    required this.track,
+    required this.clip,
+  });
+
+  @override
+  int get hashCode =>
+      clipId.hashCode ^ kind.hashCode ^ track.hashCode ^ clip.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DeliveryDifferenceView &&
+          runtimeType == other.runtimeType &&
+          clipId == other.clipId &&
+          kind == other.kind &&
+          track == other.track &&
+          clip == other.clip;
+}
+
+/// What a delivered file was rendered with, and whether this project still agrees.
+///
+/// A receipt for another project is carried as an explicit
+/// `belongs_to_this_project: false` with no differences, because an empty difference
+/// list otherwise reads as agreement between two unrelated files.
+class DeliveryReceiptView {
+  /// The delivered file or sequence folder the receipt sits beside.
+  final String path;
+
+  /// The sidecar that was read, so a person can open it themselves.
+  final String sidecar;
+  final bool readable;
+  final BigInt clips;
+
+  /// The digest the delivered file recorded.
+  final String digest;
+
+  /// The digest this project resolves to now.
+  final String currentDigest;
+  final bool belongsToThisProject;
+  final List<DeliveryDifferenceView> differences;
+
+  /// Which EXPOSURE settings moved, as names (`"shutter"`, `"canvas"`).
+  ///
+  /// Separate from `differences` because it answers a separate question: a
+  /// delivery can have every clip unchanged and still not look the same, because
+  /// the shutter that gathered light for each frame or the canvas every clip was
+  /// scaled into changed — and neither belongs to a clip.
+  final List<String> sequenceDifferences;
+
+  /// Whether the delivered settings could be compared at all.
+  ///
+  /// False when the host had gone by the time the receipt was opened: the file's own
+  /// facts still answer, and "no differences" would otherwise claim an agreement
+  /// nobody checked.
+  final bool compared;
+
+  const DeliveryReceiptView({
+    required this.path,
+    required this.sidecar,
+    required this.readable,
+    required this.clips,
+    required this.digest,
+    required this.currentDigest,
+    required this.belongsToThisProject,
+    required this.differences,
+    required this.sequenceDifferences,
+    required this.compared,
+  });
+
+  @override
+  int get hashCode =>
+      path.hashCode ^
+      sidecar.hashCode ^
+      readable.hashCode ^
+      clips.hashCode ^
+      digest.hashCode ^
+      currentDigest.hashCode ^
+      belongsToThisProject.hashCode ^
+      differences.hashCode ^
+      sequenceDifferences.hashCode ^
+      compared.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DeliveryReceiptView &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          sidecar == other.sidecar &&
+          readable == other.readable &&
+          clips == other.clips &&
+          digest == other.digest &&
+          currentDigest == other.currentDigest &&
+          belongsToThisProject == other.belongsToThisProject &&
+          differences == other.differences &&
+          sequenceDifferences == other.sequenceDifferences &&
+          compared == other.compared;
+}
 
 /// What the linked export engine carries on this host.
 ///
@@ -61,6 +181,78 @@ class ExportCapabilityView {
 }
 
 enum FontIdentityView { bundledInter, beVietnamPro }
+
+/// The delivery level a loudness correction aims at, as a wire value.
+enum LoudnessTargetView {
+  /// EBU R128 / ATSC A/85.
+  broadcast,
+
+  /// What a platform normalises to.
+  streaming;
+
+  static Future<LoudnessTargetView> default_() =>
+      RustLib.instance.api.crateApiViewsLoudnessTargetViewDefault();
+}
+
+/// The programme's integrated loudness, measured the way a delivery spec means it.
+///
+/// Separate from [`TrackLevelView`] because it answers a different question: a
+/// track row says how loud a moment is, and this says how loud the **file** is
+/// once everything has been summed and gated.
+class LoudnessView {
+  /// Integrated loudness in LUFS, or `None` when nothing passed the gate.
+  final double? integratedLufs;
+
+  /// The distance from the broadcast target, positive when the programme is
+  /// louder than it. `None` when nothing was measured.
+  final double? broadcastDistanceLu;
+
+  /// The same distance from the streaming target.
+  final double? streamingDistanceLu;
+
+  /// The largest **sample** peak, in dBFS.
+  final double peakDbfs;
+
+  /// The largest **inter-sample** peak, in dBTP, or `None` before anything was
+  /// heard.
+  ///
+  /// A delivery spec asks about this number, not the one above: a file can
+  /// pass a sample-peak limit and still clip between its samples. Measured by
+  /// oversampling 4x with BS.1770-4's own interpolation filter, so it is
+  /// comparable to `ffmpeg ebur128` rather than to a filter of our own design.
+  final double? truePeakDbtp;
+  final int measuredBlocks;
+
+  const LoudnessView({
+    this.integratedLufs,
+    this.broadcastDistanceLu,
+    this.streamingDistanceLu,
+    required this.peakDbfs,
+    this.truePeakDbtp,
+    required this.measuredBlocks,
+  });
+
+  @override
+  int get hashCode =>
+      integratedLufs.hashCode ^
+      broadcastDistanceLu.hashCode ^
+      streamingDistanceLu.hashCode ^
+      peakDbfs.hashCode ^
+      truePeakDbtp.hashCode ^
+      measuredBlocks.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LoudnessView &&
+          runtimeType == other.runtimeType &&
+          integratedLufs == other.integratedLufs &&
+          broadcastDistanceLu == other.broadcastDistanceLu &&
+          streamingDistanceLu == other.streamingDistanceLu &&
+          peakDbfs == other.peakDbfs &&
+          truePeakDbtp == other.truePeakDbtp &&
+          measuredBlocks == other.measuredBlocks;
+}
 
 class MediaArtifactBytesView {
   final Uint8List bytes;
@@ -178,11 +370,6 @@ class MediaArtifactRequestView {
           message == other.message;
 }
 
-/// The outcome of reducing noise in a media file.
-///
-/// A failure carries the caller-facing code and message; a success carries what was
-/// written and the floor the filter was given, so a client can show both and a test
-/// can assert the derivation.
 class MediaCleanupResultView {
   final bool succeeded;
   final String errorCode;
@@ -230,6 +417,93 @@ enum PreviewFrameStepView { previous, next }
 
 enum PreviewPreparationActionView { seek, play, stepPrevious, stepNext, tick }
 
+/// Flat vectors rather than nested types: each is a grid of counts whose shape is
+/// stated by its own length constant, and a nested type per scope would add three
+/// generated Dart classes for three arrays.
+class PreviewScopesView {
+  /// 256 counts of the luma distribution.
+  final Uint32List luma;
+  final Uint32List red;
+  final Uint32List green;
+  final Uint32List blue;
+
+  /// `waveform_columns * waveform_bands` counts, column-major.
+  final Uint32List waveform;
+  final int waveformColumns;
+  final int waveformBands;
+
+  /// `vectorscope_size * vectorscope_size` counts, row-major over (Cb, Cr).
+  final Uint32List vectorscope;
+  final int vectorscopeSize;
+
+  /// How many visible pixels were counted. Zero means nothing is visible.
+  final int pixels;
+
+  /// The most populated luma level and its count, so the panel can mark the
+  /// level the picture actually sits at rather than the first bin.
+  final int peakLevel;
+  final int peakCount;
+
+  /// Visible pixels at level 0 and at level 255: a count, not a flag, because
+  /// one specular highlight is not a clipped picture.
+  final int clippedLow;
+  final int clippedHigh;
+
+  const PreviewScopesView({
+    required this.luma,
+    required this.red,
+    required this.green,
+    required this.blue,
+    required this.waveform,
+    required this.waveformColumns,
+    required this.waveformBands,
+    required this.vectorscope,
+    required this.vectorscopeSize,
+    required this.pixels,
+    required this.peakLevel,
+    required this.peakCount,
+    required this.clippedLow,
+    required this.clippedHigh,
+  });
+
+  @override
+  int get hashCode =>
+      luma.hashCode ^
+      red.hashCode ^
+      green.hashCode ^
+      blue.hashCode ^
+      waveform.hashCode ^
+      waveformColumns.hashCode ^
+      waveformBands.hashCode ^
+      vectorscope.hashCode ^
+      vectorscopeSize.hashCode ^
+      pixels.hashCode ^
+      peakLevel.hashCode ^
+      peakCount.hashCode ^
+      clippedLow.hashCode ^
+      clippedHigh.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PreviewScopesView &&
+          runtimeType == other.runtimeType &&
+          luma == other.luma &&
+          red == other.red &&
+          green == other.green &&
+          blue == other.blue &&
+          waveform == other.waveform &&
+          waveformColumns == other.waveformColumns &&
+          waveformBands == other.waveformBands &&
+          vectorscope == other.vectorscope &&
+          vectorscopeSize == other.vectorscopeSize &&
+          pixels == other.pixels &&
+          peakLevel == other.peakLevel &&
+          peakCount == other.peakCount &&
+          clippedLow == other.clippedLow &&
+          clippedHigh == other.clippedHigh;
+}
+
 class ProjectActionResult {
   final bool succeeded;
   final String errorCode;
@@ -261,6 +535,90 @@ class ProjectActionResult {
           view == other.view;
 }
 
+/// A named channel several tracks feed.
+///
+/// The bridge's own shape rather than `or_core::AudioBus` for the same reason a
+/// track's effects are: the generator cannot represent a foreign type with
+/// private fields, and a view is the boundary where that is decided.
+class ProjectAudioBusView {
+  final String id;
+  final String name;
+
+  /// What the bus does to the sound in one line, so a picker can say it without
+  /// a second call per row.
+  final String summary;
+
+  /// The room's decay, or `0` when the bus has no room.
+  ///
+  /// Carried as NUMBERS beside the sentence so the editor can open a slider where
+  /// the group actually is. A panel that started every group at the default would
+  /// make the first slider drag silently reset a room somebody chose on the
+  /// command line.
+  final int roomDecayMilliseconds;
+
+  /// The room's mix on the same terms.
+  final int roomMixHundredths;
+
+  /// Whether the group's output is silenced.
+  ///
+  /// A flag rather than a word inside `summary`, because the mixer draws it as a
+  /// switch: a surface that had to parse "muted" back out of a sentence would be
+  /// inventing a second definition of the state it is displaying.
+  final bool muted;
+
+  /// Whether the group is the one being auditioned.
+  final bool solo;
+
+  /// The group's fader, in millidecibels.
+  ///
+  /// Carried beside the room's numbers for the same reason they are: a control
+  /// that started every group at unity would reset a fader somebody set on the
+  /// command line the first time it was touched.
+  final int gainMillidecibels;
+
+  /// Where the group sits in the stereo field, in basis points.
+  final int panBasisPoints;
+
+  const ProjectAudioBusView({
+    required this.id,
+    required this.name,
+    required this.summary,
+    required this.roomDecayMilliseconds,
+    required this.roomMixHundredths,
+    required this.muted,
+    required this.solo,
+    required this.gainMillidecibels,
+    required this.panBasisPoints,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      summary.hashCode ^
+      roomDecayMilliseconds.hashCode ^
+      roomMixHundredths.hashCode ^
+      muted.hashCode ^
+      solo.hashCode ^
+      gainMillidecibels.hashCode ^
+      panBasisPoints.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectAudioBusView &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          summary == other.summary &&
+          roomDecayMilliseconds == other.roomDecayMilliseconds &&
+          roomMixHundredths == other.roomMixHundredths &&
+          muted == other.muted &&
+          solo == other.solo &&
+          gainMillidecibels == other.gainMillidecibels &&
+          panBasisPoints == other.panBasisPoints;
+}
+
 class ProjectBridgeError implements FrbException {
   final String code;
   final String message;
@@ -277,6 +635,42 @@ class ProjectBridgeError implements FrbException {
           runtimeType == other.runtimeType &&
           code == other.code &&
           message == other.message;
+}
+
+/// The answer to a group being created.
+///
+/// Carries the new id so a surface can select the group it just made rather than
+/// asking which entry is new — a screen that re-reads the list and guesses is a
+/// screen that can guess wrong when two calls land together.
+class ProjectBusResult {
+  final bool succeeded;
+  final String errorCode;
+  final String message;
+  final String busId;
+
+  const ProjectBusResult({
+    required this.succeeded,
+    required this.errorCode,
+    required this.message,
+    required this.busId,
+  });
+
+  @override
+  int get hashCode =>
+      succeeded.hashCode ^
+      errorCode.hashCode ^
+      message.hashCode ^
+      busId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectBusResult &&
+          runtimeType == other.runtimeType &&
+          succeeded == other.succeeded &&
+          errorCode == other.errorCode &&
+          message == other.message &&
+          busId == other.busId;
 }
 
 class ProjectCaptionCueView {
@@ -434,6 +828,72 @@ class ProjectHostEventView {
           dirty == other.dirty;
 }
 
+/// What the master would have to do to land on a delivery target.
+///
+/// The SENTENCE travels with the numbers rather than being built in a widget, so
+/// the panel, a CLI verb and an agent's report cannot describe the same
+/// arithmetic three ways.
+class ProjectLoudnessCorrectionView {
+  final LoudnessTargetView target;
+
+  /// What the meter measured, in LUFS.
+  final double measuredLufs;
+
+  /// How far the mix has to move. Positive means it is too quiet.
+  final double distanceLu;
+
+  /// The ABSOLUTE master gain that would land on target, in millidecibels.
+  final int gainMillidecibels;
+
+  /// Whether the master's own range stopped the answer short.
+  final bool clamped;
+
+  /// Whether a limiter ceiling means the next measurement is the truth.
+  final bool limiterEngaged;
+
+  /// Whether pressing the control would change anything.
+  final bool actionable;
+
+  /// The one sentence a surface shows before a person presses it.
+  final String summary;
+
+  const ProjectLoudnessCorrectionView({
+    required this.target,
+    required this.measuredLufs,
+    required this.distanceLu,
+    required this.gainMillidecibels,
+    required this.clamped,
+    required this.limiterEngaged,
+    required this.actionable,
+    required this.summary,
+  });
+
+  @override
+  int get hashCode =>
+      target.hashCode ^
+      measuredLufs.hashCode ^
+      distanceLu.hashCode ^
+      gainMillidecibels.hashCode ^
+      clamped.hashCode ^
+      limiterEngaged.hashCode ^
+      actionable.hashCode ^
+      summary.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectLoudnessCorrectionView &&
+          runtimeType == other.runtimeType &&
+          target == other.target &&
+          measuredLufs == other.measuredLufs &&
+          distanceLu == other.distanceLu &&
+          gainMillidecibels == other.gainMillidecibels &&
+          clamped == other.clamped &&
+          limiterEngaged == other.limiterEngaged &&
+          actionable == other.actionable &&
+          summary == other.summary;
+}
+
 class ProjectMediaItemView {
   final String mediaId;
   final String sourceUri;
@@ -460,6 +920,27 @@ class ProjectMediaItemView {
 
   /// The sidecar that carries the record, so a person can find it again.
   final String? provenanceRecord;
+
+  /// Whether the source file is still where the project says it is.
+  ///
+  /// A project records a URI, not a copy: a file that was moved, renamed or
+  /// deleted leaves a clip that plays nothing. The editor has to say so, because
+  /// the alternative is a decoder error in the viewer — "FFmpeg operation
+  /// failed: No such file or directory" — which names neither the cause nor the
+  /// one action that fixes it.
+  final bool sourceAvailable;
+
+  /// The catalogue asset this file is, when OR produced it.
+  ///
+  /// Absent for an ordinary import. The app uses it to say where a file came from
+  /// and to answer which credit the project owes, without asking a command line.
+  final String? assetId;
+
+  /// The credit line the catalogue owes for `asset_id`, in the catalogue's words.
+  ///
+  /// Resolved here rather than in the app, so a licence corrected in a later build
+  /// reaches every project that already used the asset.
+  final String? assetCredit;
   final RationalTimeView? containerDuration;
   final RationalTimeView? firstVideoDuration;
   final RationalTimeView? firstAudioDuration;
@@ -478,6 +959,9 @@ class ProjectMediaItemView {
     this.provenanceManifest,
     this.provenanceOutput,
     this.provenanceRecord,
+    required this.sourceAvailable,
+    this.assetId,
+    this.assetCredit,
     this.containerDuration,
     this.firstVideoDuration,
     this.firstAudioDuration,
@@ -498,6 +982,9 @@ class ProjectMediaItemView {
       provenanceManifest.hashCode ^
       provenanceOutput.hashCode ^
       provenanceRecord.hashCode ^
+      sourceAvailable.hashCode ^
+      assetId.hashCode ^
+      assetCredit.hashCode ^
       containerDuration.hashCode ^
       firstVideoDuration.hashCode ^
       firstAudioDuration.hashCode;
@@ -520,6 +1007,9 @@ class ProjectMediaItemView {
           provenanceManifest == other.provenanceManifest &&
           provenanceOutput == other.provenanceOutput &&
           provenanceRecord == other.provenanceRecord &&
+          sourceAvailable == other.sourceAvailable &&
+          assetId == other.assetId &&
+          assetCredit == other.assetCredit &&
           containerDuration == other.containerDuration &&
           firstVideoDuration == other.firstVideoDuration &&
           firstAudioDuration == other.firstAudioDuration;
@@ -570,6 +1060,74 @@ class ProjectMediaPageView {
           offset == other.offset &&
           limit == other.limit &&
           nextOffset == other.nextOffset;
+}
+
+/// What a batch relink did, file by file.
+///
+/// `succeeded` says the batch RAN, not that every file was fixed: a folder that
+/// matched one of four sources is a useful outcome, and reporting it as a failure
+/// would send the person looking for a problem that is not there. The two lists
+/// are what the app turns into "relinked 3, left 1 alone because…".
+class ProjectMissingMediaRelinkView {
+  final bool succeeded;
+  final String errorCode;
+  final String errorMessage;
+  final List<String> relinked;
+  final List<ProjectMissingMediaSkipView> skipped;
+
+  const ProjectMissingMediaRelinkView({
+    required this.succeeded,
+    required this.errorCode,
+    required this.errorMessage,
+    required this.relinked,
+    required this.skipped,
+  });
+
+  @override
+  int get hashCode =>
+      succeeded.hashCode ^
+      errorCode.hashCode ^
+      errorMessage.hashCode ^
+      relinked.hashCode ^
+      skipped.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectMissingMediaRelinkView &&
+          runtimeType == other.runtimeType &&
+          succeeded == other.succeeded &&
+          errorCode == other.errorCode &&
+          errorMessage == other.errorMessage &&
+          relinked == other.relinked &&
+          skipped == other.skipped;
+}
+
+/// One source a batch relink could not apply, and why.
+class ProjectMissingMediaSkipView {
+  final String mediaId;
+  final String reason;
+
+  /// The files that made the choice ambiguous, when that is the reason.
+  final List<String> candidates;
+
+  const ProjectMissingMediaSkipView({
+    required this.mediaId,
+    required this.reason,
+    required this.candidates,
+  });
+
+  @override
+  int get hashCode => mediaId.hashCode ^ reason.hashCode ^ candidates.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectMissingMediaSkipView &&
+          runtimeType == other.runtimeType &&
+          mediaId == other.mediaId &&
+          reason == other.reason &&
+          candidates == other.candidates;
 }
 
 class ProjectModelDownloadView {
@@ -648,6 +1206,61 @@ class ProjectPreviewStateView {
   final String? errorCode;
   final String? errorMessage;
 
+  /// The scopes of the presented frame, or `None` before any frame is shown.
+  final PreviewScopesView? scopes;
+
+  /// Whether anything in the loaded programme makes a sound.
+  ///
+  /// The same answer the export gate uses to refuse a sound-only delivery of nothing, exposed so
+  /// a dialog can say it BEFORE a person picks "Export audio" for a project that has none.
+  /// Deliberately not derived from the track list: a video track with an audio-bearing clip makes
+  /// sound, and a compound clip's sound comes from inside its sequence.
+  final bool carriesSound;
+
+  /// The held levels of every audio track, in track order.
+  ///
+  /// Empty until the first block has been mixed, which is the honest state: a
+  /// meter that showed silence before any audio arrived could not be told from
+  /// a meter reading a silent track.
+  final List<TrackLevelView> trackLevels;
+
+  /// The held level of the summed output, or `None` before any block played.
+  ///
+  /// Every track can read under full scale while the sum clips; two tracks at
+  /// -6 dBFS are each fine and together they are over. This is the only reading
+  /// that says so.
+  final TrackLevelView? masterLevels;
+
+  /// The held levels of every named audio bus, in the project's own order.
+  ///
+  /// A group has its own fader, pan and stages between its tracks and the
+  /// mix, so a group pulled down 10 dB must read 10 dB below the tracks that
+  /// feed it. Measuring the tracks and calling it the group would accuse a
+  /// bus its own fader already fixed, which is why these are taken after the
+  /// fader in `BusMixer::finish_block`.
+  ///
+  /// Empty until a bus has received something: a group nothing feeds has no
+  /// contribution to report, and a row reading 0 dBFS would be a claim about
+  /// a measurement nobody made.
+  final List<TrackLevelView> busLevels;
+
+  /// The programme's integrated loudness, or `None` before any audio.
+  final LoudnessView? loudness;
+
+  /// The summed output's spectrum, in dB, lowest band first.
+  ///
+  /// Empty until a full analysis window has been heard, because a spectrum of a
+  /// half-filled window is a spectrum of a step: the zeros it was initialised with
+  /// are programme that never played.
+  final Float32List spectrumDb;
+
+  /// The band edges in hertz, one `(low, high)` per entry of `spectrum_db`.
+  ///
+  /// Sent with the levels rather than hard-coded in the panel: the analyser owns
+  /// the band layout, and a display that assumed a different one would draw its
+  /// own axis labels over someone else's data.
+  final Float32List spectrumEdgesHz;
+
   const ProjectPreviewStateView({
     required this.position,
     this.presentedTime,
@@ -660,6 +1273,14 @@ class ProjectPreviewStateView {
     required this.height,
     this.errorCode,
     this.errorMessage,
+    this.scopes,
+    required this.carriesSound,
+    required this.trackLevels,
+    this.masterLevels,
+    required this.busLevels,
+    this.loudness,
+    required this.spectrumDb,
+    required this.spectrumEdgesHz,
   });
 
   @override
@@ -674,7 +1295,15 @@ class ProjectPreviewStateView {
       width.hashCode ^
       height.hashCode ^
       errorCode.hashCode ^
-      errorMessage.hashCode;
+      errorMessage.hashCode ^
+      scopes.hashCode ^
+      carriesSound.hashCode ^
+      trackLevels.hashCode ^
+      masterLevels.hashCode ^
+      busLevels.hashCode ^
+      loudness.hashCode ^
+      spectrumDb.hashCode ^
+      spectrumEdgesHz.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -691,7 +1320,252 @@ class ProjectPreviewStateView {
           width == other.width &&
           height == other.height &&
           errorCode == other.errorCode &&
-          errorMessage == other.errorMessage;
+          errorMessage == other.errorMessage &&
+          scopes == other.scopes &&
+          carriesSound == other.carriesSound &&
+          trackLevels == other.trackLevels &&
+          masterLevels == other.masterLevels &&
+          busLevels == other.busLevels &&
+          loudness == other.loudness &&
+          spectrumDb == other.spectrumDb &&
+          spectrumEdgesHz == other.spectrumEdgesHz;
+}
+
+class ProjectSequenceListView {
+  final String projectId;
+  final String projectInstanceId;
+  final BigInt projectRevision;
+  final List<ProjectSequenceView> items;
+
+  const ProjectSequenceListView({
+    required this.projectId,
+    required this.projectInstanceId,
+    required this.projectRevision,
+    required this.items,
+  });
+
+  @override
+  int get hashCode =>
+      projectId.hashCode ^
+      projectInstanceId.hashCode ^
+      projectRevision.hashCode ^
+      items.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectSequenceListView &&
+          runtimeType == other.runtimeType &&
+          projectId == other.projectId &&
+          projectInstanceId == other.projectInstanceId &&
+          projectRevision == other.projectRevision &&
+          items == other.items;
+}
+
+/// One held sequence's timeline, as a drill-in editor draws it.
+///
+/// The tracks arrive WHOLE, clips included, unlike the root timeline's paged reads: a
+/// sequence is bounded by what fits in one document, and a drill-in that paged its
+/// clips would need its own paging UI for a timeline a person can see at once.
+class ProjectSequenceTimelineView {
+  final String projectId;
+  final String projectInstanceId;
+  final BigInt projectRevision;
+  final String sequenceId;
+  final String name;
+  final RationalRateView? sequenceFrameRate;
+  final SequenceCanvasView? sequenceCanvas;
+  final List<ProjectSequenceTrackView> tracks;
+
+  /// The markers the sequence carries.
+  ///
+  /// The window hid its marker control inside a drill-in because this view could not answer
+  /// the question, and the comment excusing it named a type that does not exist in this tree.
+  /// A sequence MAY be marked; the answer travels with the rest of it.
+  final List<ProjectTimelineMarkerView> markers;
+
+  /// How long the sequence's own shutter stays open, in ten-thousandths of a frame.
+  ///
+  /// The renderer integrates this window when it draws a compound clip, so a shot authored
+  /// at 180 degrees really is motion-blurred. The window could not see or set it: the view
+  /// carried the rate and the canvas and not the third value the same nested programme
+  /// reads, so "a value a sequence holds MUST be a value the renderer applies" (R16a1) was
+  /// true of the engine and unstateable in the app.
+  final int shutterBasisPoints;
+
+  const ProjectSequenceTimelineView({
+    required this.projectId,
+    required this.projectInstanceId,
+    required this.projectRevision,
+    required this.sequenceId,
+    required this.name,
+    this.sequenceFrameRate,
+    this.sequenceCanvas,
+    required this.tracks,
+    required this.markers,
+    required this.shutterBasisPoints,
+  });
+
+  @override
+  int get hashCode =>
+      projectId.hashCode ^
+      projectInstanceId.hashCode ^
+      projectRevision.hashCode ^
+      sequenceId.hashCode ^
+      name.hashCode ^
+      sequenceFrameRate.hashCode ^
+      sequenceCanvas.hashCode ^
+      tracks.hashCode ^
+      markers.hashCode ^
+      shutterBasisPoints.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectSequenceTimelineView &&
+          runtimeType == other.runtimeType &&
+          projectId == other.projectId &&
+          projectInstanceId == other.projectInstanceId &&
+          projectRevision == other.projectRevision &&
+          sequenceId == other.sequenceId &&
+          name == other.name &&
+          sequenceFrameRate == other.sequenceFrameRate &&
+          sequenceCanvas == other.sequenceCanvas &&
+          tracks == other.tracks &&
+          markers == other.markers &&
+          shutterBasisPoints == other.shutterBasisPoints;
+}
+
+/// One track inside a held sequence.
+class ProjectSequenceTrackView {
+  final String trackId;
+  final TimelineTrackKindView kind;
+  final ProjectTimelineTrackStateView state;
+  final List<ProjectTimelineClipView> clips;
+
+  const ProjectSequenceTrackView({
+    required this.trackId,
+    required this.kind,
+    required this.state,
+    required this.clips,
+  });
+
+  @override
+  int get hashCode =>
+      trackId.hashCode ^ kind.hashCode ^ state.hashCode ^ clips.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectSequenceTrackView &&
+          runtimeType == other.runtimeType &&
+          trackId == other.trackId &&
+          kind == other.kind &&
+          state == other.state &&
+          clips == other.clips;
+}
+
+/// One sequence the project holds, as the picker needs it.
+///
+/// A summary, not the sequence: a list carrying every inner timeline would make
+/// opening the picker cost as much as opening every sequence in the project.
+class ProjectSequenceView {
+  final String id;
+  final String name;
+  final BigInt tracks;
+  final BigInt clips;
+  final RationalRateView? sequenceFrameRate;
+  final SequenceCanvasView? sequenceCanvas;
+
+  const ProjectSequenceView({
+    required this.id,
+    required this.name,
+    required this.tracks,
+    required this.clips,
+    this.sequenceFrameRate,
+    this.sequenceCanvas,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      tracks.hashCode ^
+      clips.hashCode ^
+      sequenceFrameRate.hashCode ^
+      sequenceCanvas.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectSequenceView &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          tracks == other.tracks &&
+          clips == other.clips &&
+          sequenceFrameRate == other.sequenceFrameRate &&
+          sequenceCanvas == other.sequenceCanvas;
+}
+
+class ProjectShaderListView {
+  final String projectId;
+  final String projectInstanceId;
+  final BigInt projectRevision;
+  final List<ProjectShaderView> items;
+
+  const ProjectShaderListView({
+    required this.projectId,
+    required this.projectInstanceId,
+    required this.projectRevision,
+    required this.items,
+  });
+
+  @override
+  int get hashCode =>
+      projectId.hashCode ^
+      projectInstanceId.hashCode ^
+      projectRevision.hashCode ^
+      items.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectShaderListView &&
+          runtimeType == other.runtimeType &&
+          projectId == other.projectId &&
+          projectInstanceId == other.projectInstanceId &&
+          projectRevision == other.projectRevision &&
+          items == other.items;
+}
+
+/// One shader a project holds, as a picker needs it: an id, a name and the source.
+///
+/// The SOURCE travels because the editor is where a person reads and edits it, and a
+/// second round trip per shader would be a query for a document bounded at
+/// `MAX_HELD_SHADERS` entries.
+class ProjectShaderView {
+  final String id;
+  final String name;
+  final String source;
+
+  const ProjectShaderView({
+    required this.id,
+    required this.name,
+    required this.source,
+  });
+
+  @override
+  int get hashCode => id.hashCode ^ name.hashCode ^ source.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectShaderView &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          source == other.source;
 }
 
 class ProjectTextBackgroundView {
@@ -817,12 +1691,156 @@ class ProjectTimelineAudioSettingsView {
   final RationalTimeView fadeOut;
   final int noiseReductionDecibels;
 
+  /// Whether the clip carries an EQ. The seven band fields carry defaults, so
+  /// reading them without this flag cannot tell "no EQ" from "a flat one".
+  final bool eqPresent;
+  final int eqLowFrequencyHz;
+  final int eqLowGainMillidecibels;
+  final int eqMidFrequencyHz;
+  final int eqMidGainMillidecibels;
+  final int eqMidQHundredths;
+  final int eqHighFrequencyHz;
+  final int eqHighGainMillidecibels;
+  final bool updateEq;
+
+  /// Whether the clip carries a compressor.
+  final bool compressorPresent;
+  final int compressorThresholdMillidecibels;
+  final int compressorRatioHundredths;
+  final int compressorAttackMilliseconds;
+  final int compressorReleaseMilliseconds;
+  final int compressorMakeupMillidecibels;
+  final bool updateCompressor;
+
+  /// Whether the clip carries an echo.
+  final bool echoPresent;
+  final int echoDelayMilliseconds;
+  final int echoFeedbackHundredths;
+  final int echoMixHundredths;
+  final int echoDampingHz;
+  final bool updateEcho;
+
+  /// Whether the clip's gain follows a curve. The pairs below carry defaults,
+  /// so reading them without this flag cannot tell "no curve" from one point.
+  final bool gainCurvePresent;
+
+  /// `seconds:millidecibels` pairs, the same text the CLI takes. Text rather
+  /// than a list of structs because it is what a person types, edits and reads
+  /// back, and a malformed curve must be refused with the position it broke at
+  /// rather than silently rounded into a valid one.
+  final String gainCurve;
+  final bool updateGainCurve;
+  final bool panCurvePresent;
+
+  /// `seconds:basis_points` pairs.
+  final String panCurve;
+  final bool updatePanCurve;
+
+  /// Whether the clip carries voice enhancement. The three fields below carry
+  /// defaults, so reading them without this flag cannot tell "no enhancement"
+  /// from "hum removal engaged at 0 Hz".
+  final bool voiceEnhancePresent;
+
+  /// The mains frequency the recording picked up: 0, 50 or 60.
+  final int humHz;
+  final int deEssHundredths;
+  final int deReverbHundredths;
+  final bool updateVoiceEnhance;
+
+  /// Whether the clip carries a room. Like `voice_enhance_present`, this flag
+  /// distinguishes "dry" from "reverb engaged at 0 % mix", which the four fields
+  /// below cannot do on their own because they all have defaults.
+  final bool reverbPresent;
+
+  /// The tail's decay time in milliseconds.
+  final int reverbDecayMilliseconds;
+  final int reverbMixHundredths;
+  final int reverbSizeHundredths;
+  final int reverbDampingHundredths;
+  final bool updateReverb;
+
+  /// Whether the clip carries doubled voices.
+  final bool chorusPresent;
+
+  /// How fast the sweep runs, in millihertz.
+  final int chorusRateMillihertz;
+  final int chorusDepthHundredthsMs;
+  final int chorusMixHundredths;
+  final int chorusVoices;
+  final bool updateChorus;
+
+  /// Whether the clip carries a pitch shift.
+  final bool pitchPresent;
+
+  /// How far the pitch sits from the recorded one, in hundredths of a semitone.
+  final int pitchSemitonesHundredths;
+  final int pitchMixHundredths;
+
+  /// Whether the shift keeps the recording's spectral envelope where it was.
+  ///
+  /// Read only when `update_pitch` is set, like every other value in this stage:
+  /// the caller that names the shift states the whole of it. A `false` here is a
+  /// real answer — "let the character move with the pitch" — not "unset", which
+  /// is why it is not an `Option`.
+  final bool pitchPreserveFormants;
+  final bool updatePitch;
+
   const ProjectTimelineAudioSettingsView({
     required this.gainMillidecibels,
     required this.panBasisPoints,
     required this.fadeIn,
     required this.fadeOut,
     required this.noiseReductionDecibels,
+    required this.eqPresent,
+    required this.eqLowFrequencyHz,
+    required this.eqLowGainMillidecibels,
+    required this.eqMidFrequencyHz,
+    required this.eqMidGainMillidecibels,
+    required this.eqMidQHundredths,
+    required this.eqHighFrequencyHz,
+    required this.eqHighGainMillidecibels,
+    required this.updateEq,
+    required this.compressorPresent,
+    required this.compressorThresholdMillidecibels,
+    required this.compressorRatioHundredths,
+    required this.compressorAttackMilliseconds,
+    required this.compressorReleaseMilliseconds,
+    required this.compressorMakeupMillidecibels,
+    required this.updateCompressor,
+    required this.echoPresent,
+    required this.echoDelayMilliseconds,
+    required this.echoFeedbackHundredths,
+    required this.echoMixHundredths,
+    required this.echoDampingHz,
+    required this.updateEcho,
+    required this.gainCurvePresent,
+    required this.gainCurve,
+    required this.updateGainCurve,
+    required this.panCurvePresent,
+    required this.panCurve,
+    required this.updatePanCurve,
+    required this.voiceEnhancePresent,
+    required this.humHz,
+    required this.deEssHundredths,
+    required this.deReverbHundredths,
+    required this.updateVoiceEnhance,
+    required this.reverbPresent,
+    required this.reverbDecayMilliseconds,
+    required this.reverbMixHundredths,
+    required this.reverbSizeHundredths,
+    required this.reverbDampingHundredths,
+    required this.updateReverb,
+    required this.chorusPresent,
+    required this.chorusRateMillihertz,
+    required this.chorusDepthHundredthsMs,
+    required this.chorusMixHundredths,
+    required this.chorusVoices,
+    required this.updateChorus,
+    required this.pitchPresent,
+    required this.pitchSemitonesHundredths,
+    required this.pitchMixHundredths,
+    required this.pitchPreserveFormants,
+    required this.updatePitch,
   });
 
   @override
@@ -831,7 +1849,57 @@ class ProjectTimelineAudioSettingsView {
       panBasisPoints.hashCode ^
       fadeIn.hashCode ^
       fadeOut.hashCode ^
-      noiseReductionDecibels.hashCode;
+      noiseReductionDecibels.hashCode ^
+      eqPresent.hashCode ^
+      eqLowFrequencyHz.hashCode ^
+      eqLowGainMillidecibels.hashCode ^
+      eqMidFrequencyHz.hashCode ^
+      eqMidGainMillidecibels.hashCode ^
+      eqMidQHundredths.hashCode ^
+      eqHighFrequencyHz.hashCode ^
+      eqHighGainMillidecibels.hashCode ^
+      updateEq.hashCode ^
+      compressorPresent.hashCode ^
+      compressorThresholdMillidecibels.hashCode ^
+      compressorRatioHundredths.hashCode ^
+      compressorAttackMilliseconds.hashCode ^
+      compressorReleaseMilliseconds.hashCode ^
+      compressorMakeupMillidecibels.hashCode ^
+      updateCompressor.hashCode ^
+      echoPresent.hashCode ^
+      echoDelayMilliseconds.hashCode ^
+      echoFeedbackHundredths.hashCode ^
+      echoMixHundredths.hashCode ^
+      echoDampingHz.hashCode ^
+      updateEcho.hashCode ^
+      gainCurvePresent.hashCode ^
+      gainCurve.hashCode ^
+      updateGainCurve.hashCode ^
+      panCurvePresent.hashCode ^
+      panCurve.hashCode ^
+      updatePanCurve.hashCode ^
+      voiceEnhancePresent.hashCode ^
+      humHz.hashCode ^
+      deEssHundredths.hashCode ^
+      deReverbHundredths.hashCode ^
+      updateVoiceEnhance.hashCode ^
+      reverbPresent.hashCode ^
+      reverbDecayMilliseconds.hashCode ^
+      reverbMixHundredths.hashCode ^
+      reverbSizeHundredths.hashCode ^
+      reverbDampingHundredths.hashCode ^
+      updateReverb.hashCode ^
+      chorusPresent.hashCode ^
+      chorusRateMillihertz.hashCode ^
+      chorusDepthHundredthsMs.hashCode ^
+      chorusMixHundredths.hashCode ^
+      chorusVoices.hashCode ^
+      updateChorus.hashCode ^
+      pitchPresent.hashCode ^
+      pitchSemitonesHundredths.hashCode ^
+      pitchMixHundredths.hashCode ^
+      pitchPreserveFormants.hashCode ^
+      updatePitch.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -842,7 +1910,60 @@ class ProjectTimelineAudioSettingsView {
           panBasisPoints == other.panBasisPoints &&
           fadeIn == other.fadeIn &&
           fadeOut == other.fadeOut &&
-          noiseReductionDecibels == other.noiseReductionDecibels;
+          noiseReductionDecibels == other.noiseReductionDecibels &&
+          eqPresent == other.eqPresent &&
+          eqLowFrequencyHz == other.eqLowFrequencyHz &&
+          eqLowGainMillidecibels == other.eqLowGainMillidecibels &&
+          eqMidFrequencyHz == other.eqMidFrequencyHz &&
+          eqMidGainMillidecibels == other.eqMidGainMillidecibels &&
+          eqMidQHundredths == other.eqMidQHundredths &&
+          eqHighFrequencyHz == other.eqHighFrequencyHz &&
+          eqHighGainMillidecibels == other.eqHighGainMillidecibels &&
+          updateEq == other.updateEq &&
+          compressorPresent == other.compressorPresent &&
+          compressorThresholdMillidecibels ==
+              other.compressorThresholdMillidecibels &&
+          compressorRatioHundredths == other.compressorRatioHundredths &&
+          compressorAttackMilliseconds == other.compressorAttackMilliseconds &&
+          compressorReleaseMilliseconds ==
+              other.compressorReleaseMilliseconds &&
+          compressorMakeupMillidecibels ==
+              other.compressorMakeupMillidecibels &&
+          updateCompressor == other.updateCompressor &&
+          echoPresent == other.echoPresent &&
+          echoDelayMilliseconds == other.echoDelayMilliseconds &&
+          echoFeedbackHundredths == other.echoFeedbackHundredths &&
+          echoMixHundredths == other.echoMixHundredths &&
+          echoDampingHz == other.echoDampingHz &&
+          updateEcho == other.updateEcho &&
+          gainCurvePresent == other.gainCurvePresent &&
+          gainCurve == other.gainCurve &&
+          updateGainCurve == other.updateGainCurve &&
+          panCurvePresent == other.panCurvePresent &&
+          panCurve == other.panCurve &&
+          updatePanCurve == other.updatePanCurve &&
+          voiceEnhancePresent == other.voiceEnhancePresent &&
+          humHz == other.humHz &&
+          deEssHundredths == other.deEssHundredths &&
+          deReverbHundredths == other.deReverbHundredths &&
+          updateVoiceEnhance == other.updateVoiceEnhance &&
+          reverbPresent == other.reverbPresent &&
+          reverbDecayMilliseconds == other.reverbDecayMilliseconds &&
+          reverbMixHundredths == other.reverbMixHundredths &&
+          reverbSizeHundredths == other.reverbSizeHundredths &&
+          reverbDampingHundredths == other.reverbDampingHundredths &&
+          updateReverb == other.updateReverb &&
+          chorusPresent == other.chorusPresent &&
+          chorusRateMillihertz == other.chorusRateMillihertz &&
+          chorusDepthHundredthsMs == other.chorusDepthHundredthsMs &&
+          chorusMixHundredths == other.chorusMixHundredths &&
+          chorusVoices == other.chorusVoices &&
+          updateChorus == other.updateChorus &&
+          pitchPresent == other.pitchPresent &&
+          pitchSemitonesHundredths == other.pitchSemitonesHundredths &&
+          pitchMixHundredths == other.pitchMixHundredths &&
+          pitchPreserveFormants == other.pitchPreserveFormants &&
+          updatePitch == other.updatePitch;
 }
 
 class ProjectTimelineClipPageView {
@@ -898,11 +2019,38 @@ class ProjectTimelineClipPageView {
 
 class ProjectTimelineClipView {
   final String clipId;
+
+  /// The group this clip moves with, or `None` when it moves alone.
+  ///
+  /// The id is carried so the timeline can draw the joins between a picture
+  /// and its sound, and so an inspector can say what a drag will take with it.
+  /// It is not drawn: a group id is an internal identifier.
+  final String? link;
   final TimelineClipContentKindView contentKind;
+
+  /// The media file's own name, e.g. `mo1.wav`, for a media clip.
+  ///
+  /// The timeline draws its clip titles from this rather than looking the
+  /// media up in the library: the library arrives one page at a time, so a
+  /// clip whose media sat on an unloaded page fell back to `Media <id>`, and
+  /// a media id is an internal identifier a person must never be shown.
+  final String? mediaName;
   final RationalRateView playbackRate;
 
   /// True when the clip walks its source backwards.
+  ///
+  /// A reversed clip plays silent: the mixer walks a decoded window forward, so
+  /// a soundtrack under a backwards picture would contradict the timeline. The
+  /// UI reads this to say so before the toggle is applied, and reads
+  /// [`Self::has_audio`] to know whether there is anything to disclose.
   final bool reversed;
+
+  /// True when the clip's media carries an audio stream.
+  ///
+  /// A reversed clip with sound loses that sound, so the reverse control names
+  /// the consequence and confirms it first. A clip whose media has no audio has
+  /// nothing to disclose and applies straight away.
+  final bool hasAudio;
   final bool frozen;
   final String? mediaId;
   final String? text;
@@ -914,11 +2062,30 @@ class ProjectTimelineClipView {
   /// True when the clip carries keyframes on any transform or opacity channel.
   final bool animated;
 
+  /// The sequence a compound clip draws, as an opaque id string.
+  ///
+  /// `None` for every other kind. It is carried so the timeline can say what
+  /// the clip is made of without a second query, and so a surface that cannot
+  /// yet open a sequence can still NAME it rather than showing a blank clip.
+  final String? sequenceId;
+
+  /// The sequence's own name, e.g. `Shot A`, for a compound clip.
+  ///
+  /// Filled for the same reason `media_name` is: `sequence_id` is an internal identifier,
+  /// and the contents panel labelled a compound clip `Sequence 02426a3e-bc39-…` — a UUID
+  /// shown to a person in the one place that exists to tell them what a clip contains. A
+  /// name the project no longer holds answers `None`, so a dangling reference reads as
+  /// "Sequence" rather than as an identifier.
+  final String? sequenceName;
+
   const ProjectTimelineClipView({
     required this.clipId,
+    this.link,
     required this.contentKind,
+    this.mediaName,
     required this.playbackRate,
     required this.reversed,
+    required this.hasAudio,
     required this.frozen,
     this.mediaId,
     this.text,
@@ -927,14 +2094,19 @@ class ProjectTimelineClipView {
     required this.timelineDuration,
     this.sourceStart,
     required this.animated,
+    this.sequenceId,
+    this.sequenceName,
   });
 
   @override
   int get hashCode =>
       clipId.hashCode ^
+      link.hashCode ^
       contentKind.hashCode ^
+      mediaName.hashCode ^
       playbackRate.hashCode ^
       reversed.hashCode ^
+      hasAudio.hashCode ^
       frozen.hashCode ^
       mediaId.hashCode ^
       text.hashCode ^
@@ -942,7 +2114,9 @@ class ProjectTimelineClipView {
       timelineStart.hashCode ^
       timelineDuration.hashCode ^
       sourceStart.hashCode ^
-      animated.hashCode;
+      animated.hashCode ^
+      sequenceId.hashCode ^
+      sequenceName.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -950,9 +2124,12 @@ class ProjectTimelineClipView {
       other is ProjectTimelineClipView &&
           runtimeType == other.runtimeType &&
           clipId == other.clipId &&
+          link == other.link &&
           contentKind == other.contentKind &&
+          mediaName == other.mediaName &&
           playbackRate == other.playbackRate &&
           reversed == other.reversed &&
+          hasAudio == other.hasAudio &&
           frozen == other.frozen &&
           mediaId == other.mediaId &&
           text == other.text &&
@@ -960,7 +2137,9 @@ class ProjectTimelineClipView {
           timelineStart == other.timelineStart &&
           timelineDuration == other.timelineDuration &&
           sourceStart == other.sourceStart &&
-          animated == other.animated;
+          animated == other.animated &&
+          sequenceId == other.sequenceId &&
+          sequenceName == other.sequenceName;
 }
 
 class ProjectTimelineMarkerPageView {
@@ -1042,12 +2221,28 @@ class ProjectTimelineSequenceSettingsView {
   final RationalRateView? sequenceFrameRate;
   final SequenceCanvasView? sequenceCanvas;
 
+  /// How long each output frame's shutter stays open, in ten-thousandths of one
+  /// frame interval.
+  ///
+  /// A number rather than the summary string: the app draws the control, and a
+  /// string the bridge formatted would have to be parsed again to move a slider.
+  final int shutterBasisPoints;
+
+  /// The master gain, in millidecibels.
+  final int masterGainMillidecibels;
+
+  /// The limiter ceiling below full scale, or `None` when there is no limiter.
+  final int? masterCeilingMillidecibels;
+
   const ProjectTimelineSequenceSettingsView({
     required this.projectId,
     required this.projectInstanceId,
     required this.projectRevision,
     this.sequenceFrameRate,
     this.sequenceCanvas,
+    required this.shutterBasisPoints,
+    required this.masterGainMillidecibels,
+    this.masterCeilingMillidecibels,
   });
 
   @override
@@ -1056,7 +2251,10 @@ class ProjectTimelineSequenceSettingsView {
       projectInstanceId.hashCode ^
       projectRevision.hashCode ^
       sequenceFrameRate.hashCode ^
-      sequenceCanvas.hashCode;
+      sequenceCanvas.hashCode ^
+      shutterBasisPoints.hashCode ^
+      masterGainMillidecibels.hashCode ^
+      masterCeilingMillidecibels.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1067,7 +2265,10 @@ class ProjectTimelineSequenceSettingsView {
           projectInstanceId == other.projectInstanceId &&
           projectRevision == other.projectRevision &&
           sequenceFrameRate == other.sequenceFrameRate &&
-          sequenceCanvas == other.sequenceCanvas;
+          sequenceCanvas == other.sequenceCanvas &&
+          shutterBasisPoints == other.shutterBasisPoints &&
+          masterGainMillidecibels == other.masterGainMillidecibels &&
+          masterCeilingMillidecibels == other.masterCeilingMillidecibels;
 }
 
 class ProjectTimelineSnapView {
@@ -1139,16 +2340,104 @@ class ProjectTimelineTrackStateView {
   final bool muted;
   final bool solo;
 
+  /// The track's fader, in millidecibels, applied to everything it carries
+  /// after the clip's own gain and fades.
+  final int gainMillidecibels;
+
+  /// Where the track sits in the stereo field, in basis points.
+  final int panBasisPoints;
+
+  /// Effects the track applies to everything it draws, in evaluation order.
+  ///
+  /// Carried as the bridge's own entry shape rather than `EffectReference`
+  /// because the generator cannot represent a foreign enum: an `EffectReference`
+  /// field becomes an opaque handle with no constructor, and the binding does not
+  /// compile. The entry shape is the same one a saved look uses, so a track stack
+  /// and a preset travel the same way.
+  final List<EffectPresetEntryView> effects;
+
+  /// Whether an update writes `effects` as the track's whole stack.
+  ///
+  /// A flag rather than an empty list meaning "none": a control that moves the
+  /// fader must leave the grade alone, and an empty list is also what a track
+  /// with no grade looks like.
+  final bool updateEffects;
+
+  /// The named bus this track feeds, or `None` for the master.
+  ///
+  /// A string because a bus id is a UUID and the bridge's own views spell every
+  /// id as text; `None` is the master, which is a real answer and not a missing
+  /// one.
+  final String? bus;
+
+  /// Whether an update writes `bus`, including writing `None` for the master.
+  ///
+  /// The same rule `update_effects` follows, and for the same reason: without it
+  /// "back to the master" and "do not touch the grouping" are one value, so
+  /// choosing Master in the mixer would answer "kept what was there" and a person
+  /// would watch the chip change and hear no difference.
+  final bool updateBus;
+
+  /// How much of this track goes through `bus`, in basis points of its own
+  /// signal. `10_000` for a track in a group is "all of it", which is what every
+  /// project written before sends existed expects to hear.
+  final int sendBasisPoints;
+
+  /// Whether an update writes `send_basis_points`.
+  ///
+  /// The same flag rule as `update_bus`: a send left out of a write means "keep
+  /// the share this track has", and writing zero instead would silence a group
+  /// every time somebody moved a fader.
+  final bool updateSend;
+
+  /// Whether that share leaves before this track's fader rather than after it.
+  ///
+  /// `false` is the post-fader send every project written before the field had:
+  /// the room follows the fader. `true` is a parallel tap — the fader stops
+  /// deciding how much reaches the bus, and its own output still reaches the
+  /// master in full.
+  final bool sendIsPreFader;
+
+  /// Whether an update writes `send_is_pre_fader`.
+  ///
+  /// A third flag rather than a value folded into the share, because how much
+  /// leaves and where it leaves from are separate decisions: a control that
+  /// moved the send level must not silently make a tap a split.
+  final bool updateSendPreFader;
+
   const ProjectTimelineTrackStateView({
     required this.locked,
     required this.visible,
     required this.muted,
     required this.solo,
+    required this.gainMillidecibels,
+    required this.panBasisPoints,
+    required this.effects,
+    required this.updateEffects,
+    this.bus,
+    required this.updateBus,
+    required this.sendBasisPoints,
+    required this.updateSend,
+    required this.sendIsPreFader,
+    required this.updateSendPreFader,
   });
 
   @override
   int get hashCode =>
-      locked.hashCode ^ visible.hashCode ^ muted.hashCode ^ solo.hashCode;
+      locked.hashCode ^
+      visible.hashCode ^
+      muted.hashCode ^
+      solo.hashCode ^
+      gainMillidecibels.hashCode ^
+      panBasisPoints.hashCode ^
+      effects.hashCode ^
+      updateEffects.hashCode ^
+      bus.hashCode ^
+      updateBus.hashCode ^
+      sendBasisPoints.hashCode ^
+      updateSend.hashCode ^
+      sendIsPreFader.hashCode ^
+      updateSendPreFader.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1158,7 +2447,17 @@ class ProjectTimelineTrackStateView {
           locked == other.locked &&
           visible == other.visible &&
           muted == other.muted &&
-          solo == other.solo;
+          solo == other.solo &&
+          gainMillidecibels == other.gainMillidecibels &&
+          panBasisPoints == other.panBasisPoints &&
+          effects == other.effects &&
+          updateEffects == other.updateEffects &&
+          bus == other.bus &&
+          updateBus == other.updateBus &&
+          sendBasisPoints == other.sendBasisPoints &&
+          updateSend == other.updateSend &&
+          sendIsPreFader == other.sendIsPreFader &&
+          updateSendPreFader == other.updateSendPreFader;
 }
 
 class ProjectTimelineTrackView {
@@ -1195,11 +2494,20 @@ class ProjectTimelineTracksView {
   final BigInt projectRevision;
   final List<ProjectTimelineTrackView> items;
 
+  /// The named buses this project mixes through, in creation order.
+  ///
+  /// Carried on the TRACK LIST rather than in a call of its own because the
+  /// thing a surface does with them is explain the tracks it is already
+  /// drawing: a bus picker with no buses, or a track naming a bus the list did
+  /// not arrive with, is a screen that has to ask twice for one answer.
+  final List<ProjectAudioBusView> buses;
+
   const ProjectTimelineTracksView({
     required this.projectId,
     required this.projectInstanceId,
     required this.projectRevision,
     required this.items,
+    required this.buses,
   });
 
   @override
@@ -1207,7 +2515,8 @@ class ProjectTimelineTracksView {
       projectId.hashCode ^
       projectInstanceId.hashCode ^
       projectRevision.hashCode ^
-      items.hashCode;
+      items.hashCode ^
+      buses.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1217,7 +2526,8 @@ class ProjectTimelineTracksView {
           projectId == other.projectId &&
           projectInstanceId == other.projectInstanceId &&
           projectRevision == other.projectRevision &&
-          items == other.items;
+          items == other.items &&
+          buses == other.buses;
 }
 
 class ProjectTimelineVisualSettingsView {
@@ -1233,18 +2543,239 @@ class ProjectTimelineVisualSettingsView {
   final int cropRightBasisPoints;
   final int cropBottomBasisPoints;
   final int opacityBasisPoints;
+
+  /// How the layer composites over the picture already in the frame, as the
+  /// compositor's own code (0 normal … 9 soft light). `update_blend` decides
+  /// whether an update writes it, so a caller that only moves the picture
+  /// never resets a mode the user picked.
+  final int blendKind;
+  final bool updateBlend;
+
+  /// Whether the clip grades the picture beneath it instead of drawing one.
+  /// `update_adjustment` decides whether an update writes it, so a caller that
+  /// only moves the picture never switches the layer's kind.
+  final bool adjustment;
+  final bool updateAdjustment;
+
+  /// `0` no mask, `1` rectangle, `2` ellipse. `update_mask_shape` decides
+  /// whether an update writes the whole mask, so a caller that only moves the
+  /// picture never resets it.
+  final int maskShapeKind;
+  final int maskCentreXBasisPoints;
+  final int maskCentreYBasisPoints;
+  final int maskWidthBasisPoints;
+  final int maskHeightBasisPoints;
+  final int maskRotationMilliDegrees;
+  final int maskFeatherBasisPoints;
+  final bool maskInverted;
+  final bool updateMask;
+
+  /// A colour that becomes transparent in this layer. `key_red`/`green`/`blue`
+  /// are the key colour; `update_chroma_key` decides whether an update writes
+  /// it, and `key_removed` asks for it to be cleared.
+  /// Whether the clip currently carries a chroma key. The colour fields below
+  /// carry defaults, so reading them without this flag cannot tell "no key"
+  /// from "a green key".
+  final bool chromaKeyPresent;
+  final int keyRed;
+  final int keyGreen;
+  final int keyBlue;
+  final int keySimilarityBasisPoints;
+  final int keySmoothnessBasisPoints;
+  final int keySpillBasisPoints;
+  final bool updateChromaKey;
+
+  /// Whether the clip's corners are pinned. The eight numbers below carry the
+  /// identity when there is no pin, so a reader that skipped this flag could
+  /// not tell "no pin" from "a pin exactly on the frame".
+  final bool cornerPinPresent;
+
+  /// Where each corner goes, in basis points of the layer's own width and
+  /// height. The order is clockwise from the top left, which is the order the
+  /// four handles are drawn in.
+  final int cornerPinTopLeftXBasisPoints;
+  final int cornerPinTopLeftYBasisPoints;
+  final int cornerPinTopRightXBasisPoints;
+  final int cornerPinTopRightYBasisPoints;
+  final int cornerPinBottomRightXBasisPoints;
+  final int cornerPinBottomRightYBasisPoints;
+  final int cornerPinBottomLeftXBasisPoints;
+  final int cornerPinBottomLeftYBasisPoints;
+  final bool updateCornerPin;
+
+  /// Tone curves as `input:output` pairs per curve. A string rather than a
+  /// list of structs because the form a person types and a script emits is the
+  /// same form, and the panel shows it back verbatim.
+  final String curveMaster;
+  final String curveRed;
+  final String curveGreen;
+  final String curveBlue;
+
+  /// Whether an update writes the curve set at all, so a caller that only
+  /// moves a crop does not blank a grade it never meant to touch.
+  final bool updateCurves;
+
+  /// Shadow, midtone and highlight wheels, two axes each plus a brightness
+  /// slider. Nine plain numbers rather than a nested type: the caller numbers
+  /// its fields the same way, and a nested view would add a layer to the
+  /// generated bindings for no reader's benefit.
+  final int wheelShadowsBlueAmber;
+  final int wheelShadowsGreenMagenta;
+  final int wheelShadowsLumaCodes;
+  final int wheelMidtonesBlueAmber;
+  final int wheelMidtonesGreenMagenta;
+  final int wheelMidtonesLumaCodes;
+  final int wheelHighlightsBlueAmber;
+  final int wheelHighlightsGreenMagenta;
+  final int wheelHighlightsLumaCodes;
+
+  /// Whether an update writes the wheels at all, so a caller that only moves a
+  /// crop does not blank a grade it never meant to touch.
+  final bool updateWheels;
+
+  /// The lookup table this clip names, empty for none, and how much of it.
+  final String lutName;
+  final int lutAmountBasisPoints;
+
+  /// Whether an update writes the table reference at all. A name the project's
+  /// folder does not hold is refused rather than stored, so a reference is
+  /// never a grade that silently renders ungraded.
+  final bool updateLut;
+
+  /// The shader this clip names, empty for none, how much of it to mix in, and the
+  /// values it reads in thousandths.
+  final String shaderName;
+  final int shaderAmountBasisPoints;
+  final Int32List shaderParametersMilli;
+
+  /// Whether an update writes the shader reference at all. A name the project does
+  /// not hold is refused rather than stored, so the panel can never show a shader
+  /// that silently draws nothing.
+  final bool updateShader;
   final int brightnessAmountMilli;
   final int contrastAmountMilli;
   final int saturationAmountMilli;
   final int gaussianBlurRadiusMilli;
+
+  /// Photographic exposure in milli-stops, a multiplier of 2^stops.
+  final int exposureStopsMilli;
+
+  /// White balance along blue-to-amber and green-to-magenta.
+  final int temperatureAmountMilli;
+  final int tintAmountMilli;
+
+  /// Saturation weighted by how saturated a pixel already is.
+  final int vibranceAmountMilli;
+  final int vignetteAmountMilli;
+
+  /// Unsharp mask: the amount and the radius of the blur it subtracts.
+  final int sharpenAmountMilli;
+  final int sharpenRadiusMilli;
+  final int posterizeLevels;
+  final int hueRotateDegreesMilli;
+
+  /// How far a motion-blur streak reaches, in milli-pixels of the composition.
+  final int motionBlurDistanceMilli;
+
+  /// Whether the picture is smeared along an arc, and how far, in milli-degrees.
+  final int spinBlurSweepMilliDegrees;
+  final bool updateSpinBlur;
+
+  /// Whether the picture is smeared along its radii, and how far, in basis points.
+  final int zoomBlurAmountBasisPoints;
+  final bool updateZoomBlur;
+
+  /// Whether bright areas are lifted into a glow, and how far and how much.
+  final int glowRadiusMilli;
+  final int glowAmountBasisPoints;
+  final bool updateGlow;
+
+  /// Whether the frame carries film grain, and how strong and how coarse.
+  final int grainAmountBasisPoints;
+  final int grainSizeHundredths;
+  final bool updateGrain;
+
+  /// Whether the shadows are lifted and the highlights rolled, and how far each.
+  final int shadowLiftBasisPoints;
+  final int highlightRecoverBasisPoints;
+  final bool updateShadowHighlight;
+
+  /// Local contrast: how much of each pixel's difference from its wide
+  /// neighbourhood to add back, in basis points of 1.0.
+  final int clarityAmountBasisPoints;
+
+  /// Radius of that neighbourhood, in milli-pixels of the composition.
+  final int clarityRadiusMilli;
+  final bool updateClarity;
+
+  /// Block edge for the pixelate look, in milli-pixels of the composition.
+  final int pixelateSizeMilli;
+  final bool updatePixelate;
+
+  /// How far a displaced band of the glitch look may travel, in milli-pixels of
+  /// the composition, and how tall the bands are, in thousandths of the picture
+  /// height.
+  final int glitchDistanceMilli;
+  final int glitchBandMilli;
+  final bool updateGlitch;
+
+  /// How much of the sobel gradient the edge detector keeps, in basis points.
+  final int edgeDetectAmountBasisPoints;
+  final bool updateEdgeDetect;
+
+  /// How dark the pencil lines of the sketch go, in basis points.
+  final int sketchAmountBasisPoints;
+  final bool updateSketch;
+
+  /// How far the tape look separates chroma from luma, in milli-pixels, and how
+  /// strongly its scanlines darken alternate rows, in basis points.
+  final int vhsChromaShiftMilli;
+  final int vhsScanlineBasisPoints;
+  final bool updateVhs;
+
+  /// Which way the streak runs, in milli-degrees clockwise from the right.
+  final int motionBlurAngleMilliDegrees;
+
+  /// The clip's effect stack in evaluation order, as `effect_kind_code` values.
+  ///
+  /// A bypass mask is meaningless without the order it indexes, so the stack
+  /// travels with the mask. Without this the UI could only guess which bit is
+  /// which effect, and a wrong guess switches off a grade nobody asked about.
+  final Uint8List effectStack;
+
+  /// Whether an update writes `effect_stack` as the clip's whole stack.
+  ///
+  /// Writing it whole is the only way to say "in this order" or "without that
+  /// one": the per-kind flags can change values and add, never reorder or
+  /// remove.
+  final bool updateEffectStack;
+
+  /// One bit per entry of `effect_stack`, set when that entry is switched off.
+  final int effectBypassedMask;
+  final bool updateEffectBypass;
   final bool updateBrightness;
   final bool updateContrast;
   final bool updateSaturation;
   final bool updateGaussianBlur;
+  final bool updateExposure;
+  final bool updateTemperature;
+  final bool updateTint;
+  final bool updateVibrance;
+  final bool updateVignette;
+  final bool updateSharpen;
+  final bool updatePosterize;
+  final bool updateHueRotate;
+  final bool updateMotionBlur;
   final int transitionInKind;
   final RationalTimeView transitionInDuration;
+
+  /// How the incoming join spends its time: `0` steady, `1` accelerating,
+  /// `2` settling, `3` deliberate. A number rather than a string because the
+  /// panel selects it from a fixed list, and a code cannot be misspelled.
+  final int transitionInEasing;
   final int transitionOutKind;
   final RationalTimeView transitionOutDuration;
+  final int transitionOutEasing;
   final bool updateTransitionIn;
   final bool updateTransitionOut;
 
@@ -1266,18 +2797,125 @@ class ProjectTimelineVisualSettingsView {
     required this.cropRightBasisPoints,
     required this.cropBottomBasisPoints,
     required this.opacityBasisPoints,
+    required this.blendKind,
+    required this.updateBlend,
+    required this.adjustment,
+    required this.updateAdjustment,
+    required this.maskShapeKind,
+    required this.maskCentreXBasisPoints,
+    required this.maskCentreYBasisPoints,
+    required this.maskWidthBasisPoints,
+    required this.maskHeightBasisPoints,
+    required this.maskRotationMilliDegrees,
+    required this.maskFeatherBasisPoints,
+    required this.maskInverted,
+    required this.updateMask,
+    required this.chromaKeyPresent,
+    required this.keyRed,
+    required this.keyGreen,
+    required this.keyBlue,
+    required this.keySimilarityBasisPoints,
+    required this.keySmoothnessBasisPoints,
+    required this.keySpillBasisPoints,
+    required this.updateChromaKey,
+    required this.cornerPinPresent,
+    required this.cornerPinTopLeftXBasisPoints,
+    required this.cornerPinTopLeftYBasisPoints,
+    required this.cornerPinTopRightXBasisPoints,
+    required this.cornerPinTopRightYBasisPoints,
+    required this.cornerPinBottomRightXBasisPoints,
+    required this.cornerPinBottomRightYBasisPoints,
+    required this.cornerPinBottomLeftXBasisPoints,
+    required this.cornerPinBottomLeftYBasisPoints,
+    required this.updateCornerPin,
+    required this.curveMaster,
+    required this.curveRed,
+    required this.curveGreen,
+    required this.curveBlue,
+    required this.updateCurves,
+    required this.wheelShadowsBlueAmber,
+    required this.wheelShadowsGreenMagenta,
+    required this.wheelShadowsLumaCodes,
+    required this.wheelMidtonesBlueAmber,
+    required this.wheelMidtonesGreenMagenta,
+    required this.wheelMidtonesLumaCodes,
+    required this.wheelHighlightsBlueAmber,
+    required this.wheelHighlightsGreenMagenta,
+    required this.wheelHighlightsLumaCodes,
+    required this.updateWheels,
+    required this.lutName,
+    required this.lutAmountBasisPoints,
+    required this.updateLut,
+    required this.shaderName,
+    required this.shaderAmountBasisPoints,
+    required this.shaderParametersMilli,
+    required this.updateShader,
     required this.brightnessAmountMilli,
     required this.contrastAmountMilli,
     required this.saturationAmountMilli,
     required this.gaussianBlurRadiusMilli,
+    required this.exposureStopsMilli,
+    required this.temperatureAmountMilli,
+    required this.tintAmountMilli,
+    required this.vibranceAmountMilli,
+    required this.vignetteAmountMilli,
+    required this.sharpenAmountMilli,
+    required this.sharpenRadiusMilli,
+    required this.posterizeLevels,
+    required this.hueRotateDegreesMilli,
+    required this.motionBlurDistanceMilli,
+    required this.spinBlurSweepMilliDegrees,
+    required this.updateSpinBlur,
+    required this.zoomBlurAmountBasisPoints,
+    required this.updateZoomBlur,
+    required this.glowRadiusMilli,
+    required this.glowAmountBasisPoints,
+    required this.updateGlow,
+    required this.grainAmountBasisPoints,
+    required this.grainSizeHundredths,
+    required this.updateGrain,
+    required this.shadowLiftBasisPoints,
+    required this.highlightRecoverBasisPoints,
+    required this.updateShadowHighlight,
+    required this.clarityAmountBasisPoints,
+    required this.clarityRadiusMilli,
+    required this.updateClarity,
+    required this.pixelateSizeMilli,
+    required this.updatePixelate,
+    required this.glitchDistanceMilli,
+    required this.glitchBandMilli,
+    required this.updateGlitch,
+    required this.edgeDetectAmountBasisPoints,
+    required this.updateEdgeDetect,
+    required this.sketchAmountBasisPoints,
+    required this.updateSketch,
+    required this.vhsChromaShiftMilli,
+    required this.vhsScanlineBasisPoints,
+    required this.updateVhs,
+    required this.motionBlurAngleMilliDegrees,
+    required this.effectStack,
+    required this.updateEffectStack,
+    required this.effectBypassedMask,
+    required this.updateEffectBypass,
     required this.updateBrightness,
     required this.updateContrast,
     required this.updateSaturation,
     required this.updateGaussianBlur,
+    required this.updateExposure,
+    required this.updateTemperature,
+    required this.updateTint,
+    required this.updateVibrance,
+    required this.updateVignette,
+    required this.updateSharpen,
+    required this.updatePosterize,
+    required this.updateHueRotate,
+    required this.updateMotionBlur,
     required this.transitionInKind,
     required this.transitionInDuration,
+    required this.transitionInEasing,
     required this.transitionOutKind,
     required this.transitionOutDuration,
+    required this.transitionOutEasing,
     required this.updateTransitionIn,
     required this.updateTransitionOut,
     this.audio,
@@ -1297,18 +2935,125 @@ class ProjectTimelineVisualSettingsView {
       cropRightBasisPoints.hashCode ^
       cropBottomBasisPoints.hashCode ^
       opacityBasisPoints.hashCode ^
+      blendKind.hashCode ^
+      updateBlend.hashCode ^
+      adjustment.hashCode ^
+      updateAdjustment.hashCode ^
+      maskShapeKind.hashCode ^
+      maskCentreXBasisPoints.hashCode ^
+      maskCentreYBasisPoints.hashCode ^
+      maskWidthBasisPoints.hashCode ^
+      maskHeightBasisPoints.hashCode ^
+      maskRotationMilliDegrees.hashCode ^
+      maskFeatherBasisPoints.hashCode ^
+      maskInverted.hashCode ^
+      updateMask.hashCode ^
+      chromaKeyPresent.hashCode ^
+      keyRed.hashCode ^
+      keyGreen.hashCode ^
+      keyBlue.hashCode ^
+      keySimilarityBasisPoints.hashCode ^
+      keySmoothnessBasisPoints.hashCode ^
+      keySpillBasisPoints.hashCode ^
+      updateChromaKey.hashCode ^
+      cornerPinPresent.hashCode ^
+      cornerPinTopLeftXBasisPoints.hashCode ^
+      cornerPinTopLeftYBasisPoints.hashCode ^
+      cornerPinTopRightXBasisPoints.hashCode ^
+      cornerPinTopRightYBasisPoints.hashCode ^
+      cornerPinBottomRightXBasisPoints.hashCode ^
+      cornerPinBottomRightYBasisPoints.hashCode ^
+      cornerPinBottomLeftXBasisPoints.hashCode ^
+      cornerPinBottomLeftYBasisPoints.hashCode ^
+      updateCornerPin.hashCode ^
+      curveMaster.hashCode ^
+      curveRed.hashCode ^
+      curveGreen.hashCode ^
+      curveBlue.hashCode ^
+      updateCurves.hashCode ^
+      wheelShadowsBlueAmber.hashCode ^
+      wheelShadowsGreenMagenta.hashCode ^
+      wheelShadowsLumaCodes.hashCode ^
+      wheelMidtonesBlueAmber.hashCode ^
+      wheelMidtonesGreenMagenta.hashCode ^
+      wheelMidtonesLumaCodes.hashCode ^
+      wheelHighlightsBlueAmber.hashCode ^
+      wheelHighlightsGreenMagenta.hashCode ^
+      wheelHighlightsLumaCodes.hashCode ^
+      updateWheels.hashCode ^
+      lutName.hashCode ^
+      lutAmountBasisPoints.hashCode ^
+      updateLut.hashCode ^
+      shaderName.hashCode ^
+      shaderAmountBasisPoints.hashCode ^
+      shaderParametersMilli.hashCode ^
+      updateShader.hashCode ^
       brightnessAmountMilli.hashCode ^
       contrastAmountMilli.hashCode ^
       saturationAmountMilli.hashCode ^
       gaussianBlurRadiusMilli.hashCode ^
+      exposureStopsMilli.hashCode ^
+      temperatureAmountMilli.hashCode ^
+      tintAmountMilli.hashCode ^
+      vibranceAmountMilli.hashCode ^
+      vignetteAmountMilli.hashCode ^
+      sharpenAmountMilli.hashCode ^
+      sharpenRadiusMilli.hashCode ^
+      posterizeLevels.hashCode ^
+      hueRotateDegreesMilli.hashCode ^
+      motionBlurDistanceMilli.hashCode ^
+      spinBlurSweepMilliDegrees.hashCode ^
+      updateSpinBlur.hashCode ^
+      zoomBlurAmountBasisPoints.hashCode ^
+      updateZoomBlur.hashCode ^
+      glowRadiusMilli.hashCode ^
+      glowAmountBasisPoints.hashCode ^
+      updateGlow.hashCode ^
+      grainAmountBasisPoints.hashCode ^
+      grainSizeHundredths.hashCode ^
+      updateGrain.hashCode ^
+      shadowLiftBasisPoints.hashCode ^
+      highlightRecoverBasisPoints.hashCode ^
+      updateShadowHighlight.hashCode ^
+      clarityAmountBasisPoints.hashCode ^
+      clarityRadiusMilli.hashCode ^
+      updateClarity.hashCode ^
+      pixelateSizeMilli.hashCode ^
+      updatePixelate.hashCode ^
+      glitchDistanceMilli.hashCode ^
+      glitchBandMilli.hashCode ^
+      updateGlitch.hashCode ^
+      edgeDetectAmountBasisPoints.hashCode ^
+      updateEdgeDetect.hashCode ^
+      sketchAmountBasisPoints.hashCode ^
+      updateSketch.hashCode ^
+      vhsChromaShiftMilli.hashCode ^
+      vhsScanlineBasisPoints.hashCode ^
+      updateVhs.hashCode ^
+      motionBlurAngleMilliDegrees.hashCode ^
+      effectStack.hashCode ^
+      updateEffectStack.hashCode ^
+      effectBypassedMask.hashCode ^
+      updateEffectBypass.hashCode ^
       updateBrightness.hashCode ^
       updateContrast.hashCode ^
       updateSaturation.hashCode ^
       updateGaussianBlur.hashCode ^
+      updateExposure.hashCode ^
+      updateTemperature.hashCode ^
+      updateTint.hashCode ^
+      updateVibrance.hashCode ^
+      updateVignette.hashCode ^
+      updateSharpen.hashCode ^
+      updatePosterize.hashCode ^
+      updateHueRotate.hashCode ^
+      updateMotionBlur.hashCode ^
       transitionInKind.hashCode ^
       transitionInDuration.hashCode ^
+      transitionInEasing.hashCode ^
       transitionOutKind.hashCode ^
       transitionOutDuration.hashCode ^
+      transitionOutEasing.hashCode ^
       updateTransitionIn.hashCode ^
       updateTransitionOut.hashCode ^
       audio.hashCode;
@@ -1330,18 +3075,131 @@ class ProjectTimelineVisualSettingsView {
           cropRightBasisPoints == other.cropRightBasisPoints &&
           cropBottomBasisPoints == other.cropBottomBasisPoints &&
           opacityBasisPoints == other.opacityBasisPoints &&
+          blendKind == other.blendKind &&
+          updateBlend == other.updateBlend &&
+          adjustment == other.adjustment &&
+          updateAdjustment == other.updateAdjustment &&
+          maskShapeKind == other.maskShapeKind &&
+          maskCentreXBasisPoints == other.maskCentreXBasisPoints &&
+          maskCentreYBasisPoints == other.maskCentreYBasisPoints &&
+          maskWidthBasisPoints == other.maskWidthBasisPoints &&
+          maskHeightBasisPoints == other.maskHeightBasisPoints &&
+          maskRotationMilliDegrees == other.maskRotationMilliDegrees &&
+          maskFeatherBasisPoints == other.maskFeatherBasisPoints &&
+          maskInverted == other.maskInverted &&
+          updateMask == other.updateMask &&
+          chromaKeyPresent == other.chromaKeyPresent &&
+          keyRed == other.keyRed &&
+          keyGreen == other.keyGreen &&
+          keyBlue == other.keyBlue &&
+          keySimilarityBasisPoints == other.keySimilarityBasisPoints &&
+          keySmoothnessBasisPoints == other.keySmoothnessBasisPoints &&
+          keySpillBasisPoints == other.keySpillBasisPoints &&
+          updateChromaKey == other.updateChromaKey &&
+          cornerPinPresent == other.cornerPinPresent &&
+          cornerPinTopLeftXBasisPoints == other.cornerPinTopLeftXBasisPoints &&
+          cornerPinTopLeftYBasisPoints == other.cornerPinTopLeftYBasisPoints &&
+          cornerPinTopRightXBasisPoints ==
+              other.cornerPinTopRightXBasisPoints &&
+          cornerPinTopRightYBasisPoints ==
+              other.cornerPinTopRightYBasisPoints &&
+          cornerPinBottomRightXBasisPoints ==
+              other.cornerPinBottomRightXBasisPoints &&
+          cornerPinBottomRightYBasisPoints ==
+              other.cornerPinBottomRightYBasisPoints &&
+          cornerPinBottomLeftXBasisPoints ==
+              other.cornerPinBottomLeftXBasisPoints &&
+          cornerPinBottomLeftYBasisPoints ==
+              other.cornerPinBottomLeftYBasisPoints &&
+          updateCornerPin == other.updateCornerPin &&
+          curveMaster == other.curveMaster &&
+          curveRed == other.curveRed &&
+          curveGreen == other.curveGreen &&
+          curveBlue == other.curveBlue &&
+          updateCurves == other.updateCurves &&
+          wheelShadowsBlueAmber == other.wheelShadowsBlueAmber &&
+          wheelShadowsGreenMagenta == other.wheelShadowsGreenMagenta &&
+          wheelShadowsLumaCodes == other.wheelShadowsLumaCodes &&
+          wheelMidtonesBlueAmber == other.wheelMidtonesBlueAmber &&
+          wheelMidtonesGreenMagenta == other.wheelMidtonesGreenMagenta &&
+          wheelMidtonesLumaCodes == other.wheelMidtonesLumaCodes &&
+          wheelHighlightsBlueAmber == other.wheelHighlightsBlueAmber &&
+          wheelHighlightsGreenMagenta == other.wheelHighlightsGreenMagenta &&
+          wheelHighlightsLumaCodes == other.wheelHighlightsLumaCodes &&
+          updateWheels == other.updateWheels &&
+          lutName == other.lutName &&
+          lutAmountBasisPoints == other.lutAmountBasisPoints &&
+          updateLut == other.updateLut &&
+          shaderName == other.shaderName &&
+          shaderAmountBasisPoints == other.shaderAmountBasisPoints &&
+          shaderParametersMilli == other.shaderParametersMilli &&
+          updateShader == other.updateShader &&
           brightnessAmountMilli == other.brightnessAmountMilli &&
           contrastAmountMilli == other.contrastAmountMilli &&
           saturationAmountMilli == other.saturationAmountMilli &&
           gaussianBlurRadiusMilli == other.gaussianBlurRadiusMilli &&
+          exposureStopsMilli == other.exposureStopsMilli &&
+          temperatureAmountMilli == other.temperatureAmountMilli &&
+          tintAmountMilli == other.tintAmountMilli &&
+          vibranceAmountMilli == other.vibranceAmountMilli &&
+          vignetteAmountMilli == other.vignetteAmountMilli &&
+          sharpenAmountMilli == other.sharpenAmountMilli &&
+          sharpenRadiusMilli == other.sharpenRadiusMilli &&
+          posterizeLevels == other.posterizeLevels &&
+          hueRotateDegreesMilli == other.hueRotateDegreesMilli &&
+          motionBlurDistanceMilli == other.motionBlurDistanceMilli &&
+          spinBlurSweepMilliDegrees == other.spinBlurSweepMilliDegrees &&
+          updateSpinBlur == other.updateSpinBlur &&
+          zoomBlurAmountBasisPoints == other.zoomBlurAmountBasisPoints &&
+          updateZoomBlur == other.updateZoomBlur &&
+          glowRadiusMilli == other.glowRadiusMilli &&
+          glowAmountBasisPoints == other.glowAmountBasisPoints &&
+          updateGlow == other.updateGlow &&
+          grainAmountBasisPoints == other.grainAmountBasisPoints &&
+          grainSizeHundredths == other.grainSizeHundredths &&
+          updateGrain == other.updateGrain &&
+          shadowLiftBasisPoints == other.shadowLiftBasisPoints &&
+          highlightRecoverBasisPoints == other.highlightRecoverBasisPoints &&
+          updateShadowHighlight == other.updateShadowHighlight &&
+          clarityAmountBasisPoints == other.clarityAmountBasisPoints &&
+          clarityRadiusMilli == other.clarityRadiusMilli &&
+          updateClarity == other.updateClarity &&
+          pixelateSizeMilli == other.pixelateSizeMilli &&
+          updatePixelate == other.updatePixelate &&
+          glitchDistanceMilli == other.glitchDistanceMilli &&
+          glitchBandMilli == other.glitchBandMilli &&
+          updateGlitch == other.updateGlitch &&
+          edgeDetectAmountBasisPoints == other.edgeDetectAmountBasisPoints &&
+          updateEdgeDetect == other.updateEdgeDetect &&
+          sketchAmountBasisPoints == other.sketchAmountBasisPoints &&
+          updateSketch == other.updateSketch &&
+          vhsChromaShiftMilli == other.vhsChromaShiftMilli &&
+          vhsScanlineBasisPoints == other.vhsScanlineBasisPoints &&
+          updateVhs == other.updateVhs &&
+          motionBlurAngleMilliDegrees == other.motionBlurAngleMilliDegrees &&
+          effectStack == other.effectStack &&
+          updateEffectStack == other.updateEffectStack &&
+          effectBypassedMask == other.effectBypassedMask &&
+          updateEffectBypass == other.updateEffectBypass &&
           updateBrightness == other.updateBrightness &&
           updateContrast == other.updateContrast &&
           updateSaturation == other.updateSaturation &&
           updateGaussianBlur == other.updateGaussianBlur &&
+          updateExposure == other.updateExposure &&
+          updateTemperature == other.updateTemperature &&
+          updateTint == other.updateTint &&
+          updateVibrance == other.updateVibrance &&
+          updateVignette == other.updateVignette &&
+          updateSharpen == other.updateSharpen &&
+          updatePosterize == other.updatePosterize &&
+          updateHueRotate == other.updateHueRotate &&
+          updateMotionBlur == other.updateMotionBlur &&
           transitionInKind == other.transitionInKind &&
           transitionInDuration == other.transitionInDuration &&
+          transitionInEasing == other.transitionInEasing &&
           transitionOutKind == other.transitionOutKind &&
           transitionOutDuration == other.transitionOutDuration &&
+          transitionOutEasing == other.transitionOutEasing &&
           updateTransitionIn == other.updateTransitionIn &&
           updateTransitionOut == other.updateTransitionOut &&
           audio == other.audio;
@@ -1747,7 +3605,14 @@ enum TextVerticalAnchorView { top, center, bottom }
 
 enum TextWeightView { regular, medium, semibold, bold }
 
-enum TimelineClipContentKindView { media, text, caption }
+enum TimelineClipContentKindView {
+  media,
+  text,
+  caption,
+
+  /// A clip whose content is a sequence, named by [`ProjectTimelineClipView::sequence_id`].
+  compound,
+}
 
 enum TimelineSnapMovingAnchorView { none, start, end }
 
@@ -1764,3 +3629,44 @@ enum TimelineSnapTargetKindView {
 enum TimelineTrackKindView { video, audio, text, caption }
 
 enum TimelineTrimEdgeView { start, end }
+
+/// One frame's histogram, waveform and vectorscope.
+///
+/// One audio track's held levels.
+///
+/// The hold is what a person reads: a peak that only described the current block
+/// would be gone before the eye arrived. `peak_db` is the loudest sample since the
+/// last reset and `rms_db` the loudest block average, both in dBFS with -120 for
+/// silence. `clipped_samples` counts samples at or above full scale, because one
+/// clipped sample in a minute and a block of nothing but clipping are different
+/// reports.
+class TrackLevelView {
+  final String trackId;
+  final double peakDb;
+  final double rmsDb;
+  final int clippedSamples;
+
+  const TrackLevelView({
+    required this.trackId,
+    required this.peakDb,
+    required this.rmsDb,
+    required this.clippedSamples,
+  });
+
+  @override
+  int get hashCode =>
+      trackId.hashCode ^
+      peakDb.hashCode ^
+      rmsDb.hashCode ^
+      clippedSamples.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TrackLevelView &&
+          runtimeType == other.runtimeType &&
+          trackId == other.trackId &&
+          peakDb == other.peakDb &&
+          rmsDb == other.rmsDb &&
+          clippedSamples == other.clippedSamples;
+}

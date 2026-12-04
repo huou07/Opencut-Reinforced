@@ -114,6 +114,36 @@ pub fn rasterize_motion_frame_with_images(
     rasterize_with(frame, images, &mut text)
 }
 
+/// Rasterises with a caller-owned text engine.
+///
+/// [`rasterize_motion_frame_with_images`] builds a `TextRasterizer` per call, which
+/// parses the eight bundled faces. That is the right trade for a one-off still and
+/// the wrong one for a sequence of frames or for a measurement lane that wants to
+/// time the rasteriser rather than the font database. A caller that already holds
+/// an engine passes it here; the pixels are identical either way, because the
+/// engine carries no cross-frame state beyond its glyph cache.
+pub fn rasterize_motion_frame_with_text(
+    frame: &MotionFrame,
+    images: &BTreeMap<String, MotionImage>,
+    text: &mut TextRasterizer,
+) -> Result<RasterizedMotionFrame, MotionRasterError> {
+    rasterize_with(frame, images, text)
+}
+
+/// Rasterises a frame and reports where each node's ink landed.
+///
+/// The pixels are identical to [`rasterize_motion_frame`]; the extra answer is the
+/// box each node actually covered, which is what a scene audit needs. An authoring
+/// tool can then say "this label leaves the frame" or "this block sits in the
+/// subtitle band" without decoding a PNG and guessing thresholds.
+pub fn rasterize_motion_frame_with_ink(
+    frame: &MotionFrame,
+    images: &BTreeMap<String, MotionImage>,
+) -> Result<(RasterizedMotionFrame, BTreeMap<String, InkExtent>), MotionRasterError> {
+    let mut text = TextRasterizer::new();
+    rasterize_with_ink(frame, images, &mut text)
+}
+
 /// Rasterises one frame with a caller-owned text engine.
 ///
 /// A sequence keeps one engine per worker, so the bundled font database is loaded
@@ -125,6 +155,26 @@ fn rasterize_with(
     images: &BTreeMap<String, MotionImage>,
     text: &mut TextRasterizer,
 ) -> Result<RasterizedMotionFrame, MotionRasterError> {
+    // The ordinary path asks for no ink, so it does not pay for the question: the
+    // canvas keeps no map and `blend` skips the attribution branch entirely.
+    let (frame, _ink) = rasterize_impl(frame, images, text, false)?;
+    Ok(frame)
+}
+
+fn rasterize_with_ink(
+    frame: &MotionFrame,
+    images: &BTreeMap<String, MotionImage>,
+    text: &mut TextRasterizer,
+) -> Result<(RasterizedMotionFrame, BTreeMap<String, InkExtent>), MotionRasterError> {
+    rasterize_impl(frame, images, text, true)
+}
+
+fn rasterize_impl(
+    frame: &MotionFrame,
+    images: &BTreeMap<String, MotionImage>,
+    text: &mut TextRasterizer,
+    wants_ink: bool,
+) -> Result<(RasterizedMotionFrame, BTreeMap<String, InkExtent>), MotionRasterError> {
     let width = frame.canvas.width;
     let height = frame.canvas.height;
     if width == 0 || height == 0 || width.saturating_mul(height) > MAX_MOTION_CANVAS_PIXELS {
@@ -135,15 +185,33 @@ fn rasterize_with(
         width,
         height,
         pixels: vec![0; byte_len],
+        ink: wants_ink.then(BTreeMap::new),
+        drawing: None,
     };
     for instruction in &frame.instructions {
+        // Only a node that draws its own pixels is attributed; a group is a
+        // container, and charging its children's ink to it would report a box the
+        // author cannot act on. The box is accumulated in the canvas and written
+        // into the map once, when the instruction is finished.
+        canvas.drawing = wants_ink.then(InkExtent::default);
         draw_instruction(&mut canvas, text, instruction, images)?;
+        if let (Some(extent), Some(ink)) = (canvas.drawing.take(), canvas.ink.as_mut()) {
+            // A node that drew nothing anywhere keeps no entry, which is what the
+            // per-pixel path produced: it only ever created an entry on a draw.
+            if extent.bounds().is_some() {
+                ink.insert(instruction.node_id.clone(), extent);
+            }
+        }
     }
-    Ok(RasterizedMotionFrame {
-        width,
-        height,
-        pixels: canvas.pixels,
-    })
+    let ink = canvas.ink.take().unwrap_or_default();
+    Ok((
+        RasterizedMotionFrame {
+            width,
+            height,
+            pixels: canvas.pixels,
+        },
+        ink,
+    ))
 }
 
 use crate::text::TextRasterizer;
@@ -152,16 +220,39 @@ pub(crate) struct Canvas {
     width: u32,
     height: u32,
     pixels: Vec<u8>,
+    /// Set when the caller wants to know where each node's ink landed. `None`
+    /// for a plain render, so the ordinary path pays nothing for the question.
+    ink: Option<BTreeMap<String, InkExtent>>,
+    /// The box the node currently being drawn has covered so far.
+    ///
+    /// Kept as one plain value for the duration of an instruction rather than
+    /// looked up per pixel. It used to be `ink.entry(node.clone())` inside
+    /// `blend`, which cloned a `String` and walked a `BTreeMap` **once per
+    /// blended pixel** — on a 1080p frame of full-bleed cards that is millions of
+    /// allocations per frame and it was the single largest cost in rasterising a
+    /// real explainer. The box is written back to `ink` when the instruction
+    /// finishes, so the reported extents are identical.
+    drawing: Option<InkExtent>,
 }
 
 impl Canvas {
+    pub(crate) fn height_pixels(&self) -> u32 {
+        self.height
+    }
+
     /// Source-over blend of one straight-alpha colour onto the canvas.
     pub(crate) fn blend(&mut self, x: i64, y: i64, color: [f64; 4]) {
-        if x < 0 || y < 0 || x >= self.width as i64 || y >= self.height as i64 {
-            return;
-        }
         let source_alpha = color[3].clamp(0.0, 1.0);
         if source_alpha <= 0.0 {
+            return;
+        }
+        let inside = x >= 0 && y >= 0 && x < self.width as i64 && y < self.height as i64;
+        // Recorded before the bounds check, so ink that falls outside the canvas
+        // is described instead of silently dropped.
+        if let Some(ink) = self.drawing.as_mut() {
+            ink.grow(x, y, inside);
+        }
+        if !inside {
             return;
         }
         let offset = ((y as usize * self.width as usize) + x as usize) * 4;
@@ -181,6 +272,104 @@ impl Canvas {
             destination[channel] = (blended * 255.0).round().clamp(0.0, 255.0) as u8;
         }
         destination[3] = (out_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+    }
+
+    /// A blend of a colour onto a destination pixel that is known to be inside
+    /// the canvas, with the ink bookkeeping left to the caller.
+    ///
+    /// The scan loops test the bounds themselves — they have to, to skip a shape
+    /// that reaches past an edge — so going through [`Self::blend`] repeated that
+    /// comparison for every pixel and re-derived the offset from the coordinates.
+    #[inline]
+    fn blend_inside(&mut self, offset: usize, color: [f64; 4]) {
+        let source_alpha = color[3].clamp(0.0, 1.0);
+        let destination = &mut self.pixels[offset..offset + 4];
+        // An opaque source is the overwhelmingly common case — a card, a
+        // full-bleed background — and it is exactly a store: the source-over
+        // formula with `source_alpha = 1` reduces to `out = source` for every
+        // channel and for alpha, with no division and no rounding. It cannot move
+        // a stored pixel, because `round(x/255*255) == x` for every `u8`.
+        if source_alpha >= 1.0 {
+            destination[0] = (color[0].clamp(0.0, 1.0) * 255.0).round() as u8;
+            destination[1] = (color[1].clamp(0.0, 1.0) * 255.0).round() as u8;
+            destination[2] = (color[2].clamp(0.0, 1.0) * 255.0).round() as u8;
+            destination[3] = 255;
+            return;
+        }
+        let destination_alpha = destination[3] as f64 / 255.0;
+        let out_alpha = source_alpha + destination_alpha * (1.0 - source_alpha);
+        if out_alpha <= 0.0 {
+            destination.copy_from_slice(&[0, 0, 0, 0]);
+            return;
+        }
+        for channel in 0..3 {
+            let source = color[channel].clamp(0.0, 1.0);
+            let existing = destination[channel] as f64 / 255.0;
+            let blended = (source * source_alpha
+                + existing * destination_alpha * (1.0 - source_alpha))
+                / out_alpha;
+            destination[channel] = (blended * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+        destination[3] = (out_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+    }
+}
+
+/// The axis-aligned box a node's ink actually covered, in canvas pixels.
+///
+/// This is the answer a scene author needs and an evaluated node box cannot give:
+/// the box a text node declares is a character-count estimate, so "does this
+/// title collide with that label" or "is anything in the subtitle band" cannot be
+/// answered from it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InkExtent {
+    /// Canvas pixels, signed: a node can reach past an edge, and where it lands
+    /// outside is the answer a scene audit needs. Clamping here would turn
+    /// "40 px past the right edge" into "ends exactly at the edge".
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+    /// Pixels inside the canvas the node touched. Zero means it drew nothing
+    /// visible at all — invisible, or entirely out of frame.
+    pub pixels: u32,
+    /// Pixels the node would have covered outside the canvas.
+    pub clipped_pixels: u32,
+}
+
+impl Default for InkExtent {
+    fn default() -> Self {
+        Self {
+            left: i32::MAX,
+            top: i32::MAX,
+            right: i32::MIN,
+            bottom: i32::MIN,
+            pixels: 0,
+            clipped_pixels: 0,
+        }
+    }
+}
+
+impl InkExtent {
+    fn grow(&mut self, x: i64, y: i64, inside: bool) {
+        let x = i32::try_from(x).unwrap_or(if x < 0 { i32::MIN } else { i32::MAX });
+        let y = i32::try_from(y).unwrap_or(if y < 0 { i32::MIN } else { i32::MAX });
+        self.left = self.left.min(x);
+        self.top = self.top.min(y);
+        self.right = self.right.max(x + 1);
+        self.bottom = self.bottom.max(y + 1);
+        if inside {
+            self.pixels = self.pixels.saturating_add(1);
+        } else {
+            self.clipped_pixels = self.clipped_pixels.saturating_add(1);
+        }
+    }
+
+    /// The box in canvas pixels, or `None` when the node drew nothing anywhere.
+    pub fn bounds(&self) -> Option<(i32, i32, i32, i32)> {
+        if self.left > self.right || self.top > self.bottom {
+            return None;
+        }
+        Some((self.left, self.top, self.right, self.bottom))
     }
 }
 
@@ -228,7 +417,7 @@ fn gradient_color(
     ]
 }
 
-fn rgba(color: MotionColor, opacity: f64) -> [f64; 4] {
+pub(crate) fn rgba(color: MotionColor, opacity: f64) -> [f64; 4] {
     [
         color.red as f64 / 255.0,
         color.green as f64 / 255.0,
@@ -299,15 +488,45 @@ fn draw_instruction(
             let max_x = (center_x + reach).ceil() as i64;
             let min_y = (center_y - reach).floor() as i64;
             let max_y = (center_y + reach).ceil() as i64;
+            // Narrower scan bounds, so a rotated shape only walks the rows and
+            // columns that can hold it instead of the whole circumscribed square.
+            // The rotated footprint's half-extent along an axis is
+            // `|w/2·cos| + |h/2·sin|`, which for an unrotated rectangle is exactly
+            // `w/2`: the common case shrinks from a square of side 2·reach to the
+            // box itself, and the rotated case shrinks to its real footprint.
+            let (sin, cos) = if instruction.rotation_degrees == 0.0 {
+                (0.0, 1.0)
+            } else {
+                instruction.rotation_degrees.to_radians().sin_cos()
+            };
+            let extent_x = (half_width * cos).abs() + (half_height * sin).abs();
+            let extent_y = (half_width * sin).abs() + (half_height * cos).abs();
+            // Clamped to the circumscribed square, so a degenerate extent can never
+            // make the scan wider than the one that used to run.
+            let min_x = min_x.max((center_x - extent_x - 1.0).floor() as i64);
+            let max_x = max_x.min((center_x + extent_x + 1.0).ceil() as i64);
+            let min_y = min_y.max((center_y - extent_y - 1.0).floor() as i64);
+            let max_y = max_y.min((center_y + extent_y + 1.0).ceil() as i64);
             for y in min_y..=max_y {
+                // The cosine and the sine of the inverse rotation are computed once
+                // for the whole shape above; a pixel only needs the four products and
+                // two sums that apply them. The same arithmetic in the same order as
+                // before, so a pixel on a boundary lands on the same side of it.
+                let dy = y as f64 + 0.5 - center_y;
+                // A scan starts outside the canvas whenever the shape reaches past
+                // an edge, so the row's byte offset is only formed for a row that
+                // exists: `y as usize` on a negative row is an enormous index, and
+                // forming it unconditionally did overflow the multiply in a debug
+                // build even though the value was never used.
+                let row_offset = (y >= 0
+                    && y < canvas.height as i64
+                    && min_x >= 0
+                    && max_x < canvas.width as i64)
+                    .then(|| y as usize * canvas.width as usize * 4);
                 for x in min_x..=max_x {
-                    let (local_x, local_y) = unrotate(
-                        x as f64 + 0.5,
-                        y as f64 + 0.5,
-                        center_x,
-                        center_y,
-                        instruction.rotation_degrees,
-                    );
+                    let dx = x as f64 + 0.5 - center_x;
+                    let local_x = dx * cos + dy * sin;
+                    let local_y = -dx * sin + dy * cos;
                     let inside = match instruction.kind {
                         MotionNodeKind::Rectangle if corner_radius > 0.0 => {
                             rounded_rectangle_contains(
@@ -337,25 +556,39 @@ fn draw_instruction(
                     let on_stroke = stroke_width > 0.0
                         && (local_x.abs() >= half_width - stroke_width
                             || local_y.abs() >= half_height - stroke_width);
-                    match (on_stroke, stroke, fill) {
-                        (true, Some(stroke), _) => canvas.blend(x, y, stroke),
-                        (false, _, Some(fill)) => {
-                            let color = match gradient {
-                                Some((from, to, direction)) => gradient_color(
-                                    from,
-                                    to,
-                                    direction,
-                                    local_x,
-                                    local_y,
-                                    half_width,
-                                    half_height,
-                                ),
-                                None => fill,
-                            };
-                            canvas.blend(x, y, color);
+                    let color = match (on_stroke, stroke, fill) {
+                        (true, Some(stroke), _) => Some(stroke),
+                        (false, _, Some(fill)) => Some(match gradient {
+                            Some((from, to, direction)) => gradient_color(
+                                from,
+                                to,
+                                direction,
+                                local_x,
+                                local_y,
+                                half_width,
+                                half_height,
+                            ),
+                            None => fill,
+                        }),
+                        (true, None, Some(fill)) => Some(fill),
+                        _ => None,
+                    };
+                    let Some(color) = color else {
+                        continue;
+                    };
+                    // Outside the canvas the blend only has to record ink; inside it,
+                    // the byte offset is known, so neither the bounds test nor the
+                    // coordinate-to-offset arithmetic is repeated.
+                    if let (Some(row_offset), true) =
+                        (row_offset, x >= 0 && x < canvas.width as i64)
+                    {
+                        let offset = row_offset + x as usize * 4;
+                        if let Some(ink) = canvas.drawing.as_mut() {
+                            ink.grow(x, y, true);
                         }
-                        (true, None, Some(fill)) => canvas.blend(x, y, fill),
-                        _ => {}
+                        canvas.blend_inside(offset, color);
+                    } else {
+                        canvas.blend(x, y, color);
                     }
                 }
             }
@@ -412,11 +645,17 @@ fn draw_instruction(
             }
         }
         MotionNodeKind::Image => {
-            if let Some(image) = instruction
-                .asset_id
-                .as_ref()
-                .and_then(|asset_id| images.get(asset_id))
-            {
+            // A sequence frame is keyed `<asset_id>#<index>`, and the index was resolved
+            // when the instruction was built. A still is keyed by its bare asset id, so
+            // the two searches are one lookup with a different key rather than two
+            // branches that could disagree about what a missing frame means.
+            let key = instruction.asset_id.as_ref().map(|asset_id| {
+                instruction
+                    .frame_index
+                    .map(|index| crate::motion_image::sequence_frame_key(asset_id, index))
+                    .unwrap_or_else(|| asset_id.clone())
+            });
+            if let Some(image) = key.as_ref().and_then(|key| images.get(key)) {
                 return draw_motion_image(canvas, instruction, image);
             }
             // No decoded asset for this identity: a bordered box with a cross, so a
@@ -456,6 +695,12 @@ fn draw_instruction(
                     }
                 }
             }
+        }
+        MotionNodeKind::Path => {
+            let Some(path) = instruction.path.as_ref() else {
+                return Ok(());
+            };
+            crate::motion_path::draw_motion_path(canvas, instruction, path);
         }
         MotionNodeKind::Text => {
             let Some(content) = &instruction.text else {
@@ -634,6 +879,12 @@ pub enum MotionSequenceError {
     InvalidFrameRate,
     /// A frame failed to evaluate or rasterise.
     Frame(MotionRasterError),
+    /// Somebody asked the sweep to stop before it reached the end.
+    ///
+    /// Its own variant rather than a raster error, because "I was told to stop" and "the canvas
+    /// could not be drawn" lead a surface to different sentences — and a cancellation reported as
+    /// a defect sends a person looking for a bug that is not there.
+    Cancelled,
 }
 
 impl MotionSequenceError {
@@ -641,6 +892,7 @@ impl MotionSequenceError {
         match self {
             Self::InvalidFrameRate => "MOTION_INVALID_FRAME_RATE",
             Self::Frame(error) => error.code(),
+            Self::Cancelled => "MOTION_CANCELLED",
         }
     }
 }
@@ -689,6 +941,39 @@ pub fn for_each_motion_frame_with_images<F>(
     frame_rate_numerator: u32,
     frame_rate_denominator: u32,
     images: &BTreeMap<String, MotionImage>,
+    visitor: F,
+) -> Result<u64, MotionSequenceError>
+where
+    F: FnMut(u64, &RasterizedMotionFrame) -> Result<(), MotionRasterError>,
+{
+    for_each_motion_frame_cancellable(
+        scene,
+        frame_rate_numerator,
+        frame_rate_denominator,
+        images,
+        None,
+        visitor,
+    )
+}
+
+/// The same sweep, with a flag an outside caller can raise to stop it.
+///
+/// The sequence already had a cancel flag: `visit_in_order` raises it when the visitor fails or a
+/// worker stops delivering, so the rasterisers never outlive the encode. What it did NOT have was
+/// a way for a PERSON to raise it — a job that wanted to stop could only stop by failing. This
+/// takes the flag the job manager already hands out (`JobContext::shared_cancellation_flag`) and
+/// checks it before each frame, so a cancelled render stops between frames rather than mid-frame:
+/// the frame being drawn is finished into the visitor, which then refuses the next one.
+///
+/// A cancelled sweep answers [`MotionSequenceError::Cancelled`] rather than a raster error, because
+/// "somebody asked me to stop" and "the canvas could not be drawn" are different answers and a
+/// surface that could not tell them apart would report a cancellation as a defect.
+pub fn for_each_motion_frame_cancellable<F>(
+    scene: &MotionScene,
+    frame_rate_numerator: u32,
+    frame_rate_denominator: u32,
+    images: &BTreeMap<String, MotionImage>,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
     mut visitor: F,
 ) -> Result<u64, MotionSequenceError>
 where
@@ -699,6 +984,46 @@ where
         return Ok(0);
     }
     let workers = raster_worker_count(frames, scene.canvas.width, scene.canvas.height);
+    // The frame counter is the one place both sweeps pass through, so the check lives in the
+    // wrapped visitor rather than in each of them: a cancel between frames, never mid-frame.
+    let mut visitor = |index: u64, frame: &RasterizedMotionFrame| {
+        if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
+            return Err(MotionRasterError::InvalidCanvas);
+        }
+        visitor(index, frame)
+    };
+    let result = run_motion_sweep(
+        scene,
+        frame_rate_numerator,
+        frame_rate_denominator,
+        images,
+        frames,
+        workers,
+        &mut visitor,
+    );
+    match result {
+        Err(MotionSequenceError::Frame(MotionRasterError::InvalidCanvas))
+            if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) =>
+        {
+            Err(MotionSequenceError::Cancelled)
+        }
+        other => other,
+    }
+}
+
+/// Runs the sweep with the visitor already wrapped by the caller.
+fn run_motion_sweep<F>(
+    scene: &MotionScene,
+    frame_rate_numerator: u32,
+    frame_rate_denominator: u32,
+    images: &BTreeMap<String, MotionImage>,
+    frames: u64,
+    workers: usize,
+    visitor: &mut F,
+) -> Result<u64, MotionSequenceError>
+where
+    F: FnMut(u64, &RasterizedMotionFrame) -> Result<(), MotionRasterError>,
+{
     if workers <= 1 {
         return sweep_on_one_thread(
             scene,
@@ -748,11 +1073,25 @@ where
             });
         }
         drop(sender);
-        visit_in_order(receiver, frames, &cancelled, &mut visitor)
+        visit_in_order(receiver, frames, &cancelled, visitor)
     })
 }
 
 /// The number of frames `[0, duration)` produces at an exact rate.
+/// How many frames a scene draws at one rate.
+///
+/// Public because a CALLER that reports progress needs the total before the first frame
+/// exists: `for_each_motion_frame_with_images` knows it internally, and a surface that had to
+/// derive it again would be a second copy of the rounding rule — the one that decides whether a
+/// partial final frame is drawn.
+pub fn motion_frame_count(
+    scene: &MotionScene,
+    frame_rate_numerator: u32,
+    frame_rate_denominator: u32,
+) -> Result<u64, MotionSequenceError> {
+    sequence_frame_count(scene, frame_rate_numerator, frame_rate_denominator)
+}
+
 fn sequence_frame_count(
     scene: &MotionScene,
     frame_rate_numerator: u32,
@@ -1000,6 +1339,76 @@ pub fn encode_png(width: u32, height: u32, pixels: &[u8]) -> Result<Vec<u8>, Mot
     Ok(bytes)
 }
 
+/// A PNG picture, decoded to packed RGBA.
+///
+/// The sibling of [`encode_png`], for the verbs that take a picture IN: a shader has to
+/// be drawable over somebody's frame, and the frame's first form is a file. Only eight-bit
+/// RGBA and RGB are accepted — a sixteen-bit or palette picture would have to be
+/// converted, and a silent conversion is a picture the person did not hand over.
+pub fn decode_png(path: &std::path::Path) -> Result<DecodedPng, MotionRasterError> {
+    let file = std::fs::File::open(path).map_err(|_| MotionRasterError::InvalidCanvas)?;
+    let decoder = png::Decoder::new(std::io::BufReader::new(file));
+    let mut reader = decoder
+        .read_info()
+        .map_err(|_| MotionRasterError::InvalidCanvas)?;
+    let mut buffer = vec![0; reader.output_buffer_size()];
+    let info = reader
+        .next_frame(&mut buffer)
+        .map_err(|_| MotionRasterError::InvalidCanvas)?;
+    if info.bit_depth != png::BitDepth::Eight {
+        return Err(MotionRasterError::InvalidCanvas);
+    }
+    let (width, height) = (info.width, info.height);
+    let pixels = match info.color_type {
+        png::ColorType::Rgba => buffer[..info.buffer_size()].to_vec(),
+        // An RGB picture has no alpha, and an image with no alpha is opaque. Inventing
+        // a different answer here would make a shader's `texel.a` a surprise.
+        png::ColorType::Rgb => {
+            let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+            for pixel in buffer[..info.buffer_size()].as_chunks::<3>().0 {
+                rgba.extend_from_slice(pixel);
+                rgba.push(u8::MAX);
+            }
+            rgba
+        }
+        _ => return Err(MotionRasterError::InvalidCanvas),
+    };
+    if pixels.len() != width as usize * height as usize * 4 {
+        return Err(MotionRasterError::InvalidCanvas);
+    }
+    Ok(DecodedPng {
+        width,
+        height,
+        pixels,
+    })
+}
+
+/// A picture read back from a file, ready to be drawn over.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DecodedPng {
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+}
+
+impl DecodedPng {
+    pub const fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub const fn height(&self) -> u32 {
+        self.height
+    }
+
+    pub fn pixels(&self) -> &[u8] {
+        &self.pixels
+    }
+
+    pub fn into_pixels(self) -> Vec<u8> {
+        self.pixels
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1007,7 +1416,7 @@ mod tests {
 
     /// A small scene with one node per kind the rasteriser draws, all inside a
     /// 64x64 canvas so a test can name exact pixels.
-    fn scene() -> MotionScene {
+    pub(super) fn scene() -> MotionScene {
         let scene = serde_json::json!({
             "format": "opencut-reinforced-motion-scene",
             "schema_version": 1,
@@ -1653,5 +2062,284 @@ mod tests {
     #[test]
     fn rasterising_the_same_frame_twice_produces_identical_pixels() {
         assert_eq!(raster().pixels(), raster().pixels());
+    }
+}
+
+#[cfg(test)]
+mod ink_extent_tests {
+    use super::*;
+    use or_motion::{MotionScene, parse_motion_scene};
+
+    fn scene_with(nodes: serde_json::Value) -> MotionScene {
+        let value = serde_json::json!({
+            "format": "opencut-reinforced-motion-scene",
+            "schema_version": 1,
+            "scene_id": "11111111-1111-4111-8111-111111111111",
+            "name": "ink",
+            "duration": {"numerator": 1, "denominator": 1},
+            "canvas": {"width": 200, "height": 100},
+            "assets": [],
+            "nodes": nodes,
+            "animations": [],
+        });
+        parse_motion_scene(value.to_string().as_bytes()).expect("a valid probe scene")
+    }
+
+    fn text_node(id: &str, content: &str, x: f64, y: f64) -> serde_json::Value {
+        serde_json::json!({
+            "node_id": id,
+            "kind": "text",
+            "text": content,
+            "position": {"x": x, "y": y},
+            "font_size": 24,
+            "fill": {"red": 255, "green": 255, "blue": 255, "alpha": 255}
+        })
+    }
+
+    fn ink_of(scene: &MotionScene) -> BTreeMap<String, InkExtent> {
+        let frame =
+            or_motion::evaluate_scene(scene, or_core::RationalTime::new(0, 1).unwrap()).unwrap();
+        let (_canvas, ink) = rasterize_motion_frame_with_ink(&frame, &BTreeMap::new()).unwrap();
+        ink
+    }
+
+    #[test]
+    fn ink_reports_where_the_pixels_are_not_where_the_box_is() {
+        let scene = scene_with(serde_json::json!([text_node("t", "HELLO", 20.0, 20.0)]));
+        let ink = ink_of(&scene);
+        let extent = ink.get("t").expect("the text node drew something");
+        let (left, top, right, bottom) = extent.bounds().unwrap();
+        assert!(extent.pixels > 0, "the node painted pixels");
+        assert_eq!(extent.clipped_pixels, 0, "nothing left the canvas");
+        assert!(left >= 20 && top >= 20, "ink starts at the declared origin");
+        assert!(right > left && bottom > top, "the box is not empty");
+        // The declared box is a character-count estimate (5 x 24 x 0.56 = 67 px);
+        // real shaped ink for "HELLO" is wider, which is exactly why an audit needs
+        // the measurement instead of the estimate.
+        assert_ne!(
+            right - left,
+            (5.0 * 24.0 * 0.56) as i32,
+            "ink width is measured, not estimated"
+        );
+    }
+
+    #[test]
+    fn ink_outside_the_frame_is_reported_instead_of_clamped() {
+        // Text placed near the right edge paints where no pixel exists. Clamping
+        // would report "ends exactly at the edge", which reads as a clean fit.
+        let scene = scene_with(serde_json::json!([text_node("t", "BOOM", 190.0, 20.0)]));
+        let ink = ink_of(&scene);
+        let extent = ink.get("t").expect("some of the text is on canvas");
+        let (_, _, right, _) = extent.bounds().unwrap();
+        assert!(
+            right > 200,
+            "the ink box records the overflow past the 200 px canvas: {right}"
+        );
+        assert!(
+            extent.clipped_pixels > 0,
+            "pixels that fell outside are counted"
+        );
+    }
+
+    #[test]
+    fn a_full_bleed_shape_inks_every_pixel_and_clips_none() {
+        // The cheap path writes ink for a pixel the scan proved inside the canvas
+        // without going through `blend`; this is the lane that says that shortcut
+        // reports the same box. A 200x100 canvas covered by one rectangle must
+        // report exactly the canvas, with nothing counted as clipped.
+        let scene = scene_with(serde_json::json!([serde_json::json!({
+            "node_id": "bg",
+            "kind": "rectangle",
+            "position": {"x": 0, "y": 0},
+            "size": {"width": 200, "height": 100},
+            "fill": {"red": 20, "green": 40, "blue": 60, "alpha": 255}
+        })]));
+        let ink = ink_of(&scene);
+        let extent = ink.get("bg").expect("the background drew");
+        assert_eq!(extent.bounds(), Some((0, 0, 200, 100)));
+        assert_eq!(extent.pixels, 200 * 100);
+        assert_eq!(extent.clipped_pixels, 0);
+    }
+
+    #[test]
+    fn a_shape_that_overhangs_an_edge_counts_what_it_lost() {
+        // The same shortcut, on the path where the scan starts outside the canvas:
+        // a negative row and a negative column must be counted as clipped ink and
+        // must never be turned into a pixel offset.
+        let scene = scene_with(serde_json::json!([serde_json::json!({
+            "node_id": "bg",
+            "kind": "rectangle",
+            "position": {"x": -20, "y": -10},
+            "size": {"width": 100, "height": 60},
+            "fill": {"red": 200, "green": 0, "blue": 0, "alpha": 255}
+        })]));
+        let ink = ink_of(&scene);
+        let extent = ink.get("bg").expect("part of the shape is on canvas");
+        assert_eq!(extent.bounds(), Some((-20, -10, 80, 50)));
+        assert_eq!(extent.pixels, 80 * 50);
+        assert_eq!(extent.clipped_pixels, 100 * 60 - 80 * 50);
+    }
+
+    #[test]
+    fn a_rotated_shape_paints_past_its_unrotated_band() {
+        // The scan bounds are the rotated footprint, `|w/2*cos| + |h/2*sin|` by
+        // `|w/2*sin| + |h/2*cos|`. This lane is what proves the narrowing is not a
+        // *clip*: a long thin bar rotated 45 degrees reaches higher and lower than
+        // its own height, so a bound computed from the unrotated box would cut its
+        // tips off. The bar is deliberately long (400x6) so the tip stands well
+        // outside an unrotated band of +/- 3 rows.
+        // A canvas that holds the rotated bar whole, so the ink box is a property of
+        // the projection rather than of the canvas edge.
+        let value = serde_json::json!({
+            "format": "opencut-reinforced-motion-scene",
+            "schema_version": 1,
+            "scene_id": "22222222-2222-4222-8222-222222222222",
+            "name": "rotated bar",
+            "duration": {"numerator": 1, "denominator": 1},
+            "canvas": {"width": 400, "height": 400},
+            "assets": [],
+            "nodes": [{
+                "node_id": "bar",
+                "kind": "rectangle",
+                "position": {"x": 0, "y": 197},
+                "size": {"width": 400, "height": 6},
+                "rotation_degrees": 45,
+                "fill": {"red": 255, "green": 255, "blue": 255, "alpha": 255}
+            }],
+            "animations": [],
+        });
+        let scene =
+            or_motion::parse_motion_scene(value.to_string().as_bytes()).expect("a valid scene");
+        let frame =
+            or_motion::evaluate_scene(&scene, or_core::RationalTime::new(0, 1).unwrap()).unwrap();
+        let canvas = rasterize_motion_frame(&frame).unwrap();
+        let ink = ink_of(&scene);
+        let extent = ink.get("bar").expect("the bar drew");
+        let (_, top, _, bottom) = extent.bounds().unwrap();
+        // A 400 px bar at 45 degrees spans about +/- 141 px vertically around its
+        // centre, and the node's own box only occupies 6 rows; if the projection
+        // were missing, `top` and `bottom` would sit within a few pixels of it.
+        assert!(
+            bottom - top > 250,
+            "the rotated tips were cut: {top}..{bottom}"
+        );
+        // And the pixels exist out there, not merely the recorded box.
+        let row = u32::try_from(top + 4).expect("a row inside the ink");
+        let inked = (0..canvas.width())
+            .filter(|x| canvas.pixel(*x, row).is_some_and(|pixel| pixel[3] > 0))
+            .count();
+        assert!(inked > 0, "no pixels on the topmost inked row");
+    }
+
+    #[test]
+    fn the_ordinary_path_and_the_ink_path_produce_the_same_pixels() {
+        // The optimisation moved ink bookkeeping out of `blend` for the ordinary
+        // path entirely. That is only safe if asking for ink cannot change a pixel,
+        // so this lane renders the same frame both ways and compares bytes rather
+        // than a sample.
+        let scene = scene_with(serde_json::json!([
+            serde_json::json!({
+                "node_id": "card",
+                "kind": "rectangle",
+                "position": {"x": 10, "y": 10},
+                "size": {"width": 120, "height": 80},
+                "rotation_degrees": 20,
+                "corner_radius": 12,
+                "fill": {"red": 30, "green": 90, "blue": 150, "alpha": 200},
+                "stroke": {"red": 255, "green": 255, "blue": 255, "alpha": 255},
+                "stroke_width": 3
+            }),
+            text_node("t", "INK", 20.0, 100.0)
+        ]));
+        let frame =
+            or_motion::evaluate_scene(&scene, or_core::RationalTime::new(0, 1).unwrap()).unwrap();
+        let plain = rasterize_motion_frame(&frame).unwrap();
+        let (inked, ink) = rasterize_motion_frame_with_ink(&frame, &BTreeMap::new()).unwrap();
+        assert_eq!(plain.pixels(), inked.pixels());
+        assert!(ink.contains_key("card"), "the card is attributed");
+        assert!(ink.contains_key("t"), "the text is attributed");
+    }
+
+    #[test]
+    fn a_node_that_draws_nothing_has_no_bounds() {
+        let scene = scene_with(serde_json::json!([serde_json::json!({
+            "node_id": "hidden",
+            "kind": "text",
+            "text": "GONE",
+            "position": {"x": 20, "y": 20},
+            "font_size": 24,
+            "opacity": 0.0,
+            "fill": {"red": 255, "green": 255, "blue": 255, "alpha": 255}
+        })]));
+        let ink = ink_of(&scene);
+        let extent = ink.get("hidden").copied().unwrap_or_default();
+        assert_eq!(extent.pixels, 0);
+        assert_eq!(extent.bounds(), None);
+    }
+}
+
+/// A cancellation stops the sweep between frames and says so.
+#[cfg(test)]
+mod cancellation_tests {
+    use super::{
+        MotionScene, MotionSequenceError, for_each_motion_frame_cancellable, motion_frame_count,
+    };
+    use std::sync::atomic::AtomicBool;
+
+    fn scene() -> MotionScene {
+        super::tests::scene()
+    }
+
+    /// A cancelled sweep stops early and answers `Cancelled` rather than a raster error.
+    ///
+    /// The distinction is the whole point: a surface that could not tell "somebody asked me to
+    /// stop" from "the canvas could not be drawn" would report a cancellation as a defect.
+    #[test]
+    fn a_cancelled_sweep_stops_early_and_says_it_was_cancelled() {
+        let scene = scene();
+        let flag = AtomicBool::new(true);
+        let mut visited = 0_u64;
+        let error = for_each_motion_frame_cancellable(
+            &scene,
+            30,
+            1,
+            &std::collections::BTreeMap::new(),
+            Some(&flag),
+            |_, _| {
+                visited += 1;
+                Ok(())
+            },
+        )
+        .expect_err("a sweep asked to stop before its first frame must not report success");
+        assert_eq!(error, MotionSequenceError::Cancelled);
+        assert_eq!(visited, 0, "no frame should have been handed over");
+    }
+
+    /// With the flag down the same call draws every frame, so the branch above is not simply
+    /// "the cancellable entry never draws".
+    #[test]
+    fn a_sweep_with_the_flag_down_draws_every_frame() {
+        let scene = scene();
+        let flag = AtomicBool::new(false);
+        let mut visited = 0_u64;
+        let drawn = for_each_motion_frame_cancellable(
+            &scene,
+            30,
+            1,
+            &std::collections::BTreeMap::new(),
+            Some(&flag),
+            |_, _| {
+                visited += 1;
+                Ok(())
+            },
+        )
+        .expect("an uncancelled sweep draws");
+        assert!(drawn > 1, "the fixture must produce more than one frame");
+        assert_eq!(drawn, visited);
+        let total = motion_frame_count(&scene, 30, 1).expect("the count");
+        assert_eq!(
+            total, drawn,
+            "the published count must match what was drawn"
+        );
     }
 }

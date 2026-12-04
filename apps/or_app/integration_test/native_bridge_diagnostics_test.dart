@@ -21,10 +21,15 @@ void main() {
     const coreGateway = RustCoreGateway();
 
     final appInfo = await coreGateway.appInfo();
+    // The licence is part of the identity a client reads: `or version --json` answers it,
+    // the bridge answers it, and this lane compares them. It was added on 2026-12-02 when
+    // the product moved to GPL-3.0-or-later, and the lane failed on macOS the first time it
+    // ran afterwards -- which is the lane doing its job, one platform late.
     expect({
       'name': appInfo.name,
       'version': appInfo.version,
       'core_api_version': appInfo.coreApiVersion,
+      'license': appInfo.license,
     }, expected['app_info']);
 
     final health = await coreGateway.health();

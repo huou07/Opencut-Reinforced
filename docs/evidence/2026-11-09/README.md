@@ -153,7 +153,6 @@ host, the version and the argument vector that produced the file.
 The two sidecar records committed in this revision:
 
 | Fixture | Bytes | Record |
-| --- | --- | --- |
 | `scripts/ui_scenarios/companion-lottie-badge.mp4` | 17,868 | `lottie`, `Lottie renderer`, version `1.0.9`, manifest `scripts/lottie-render/or-badge.json` |
 | `scripts/ui_scenarios/companion-gltf-cube.mp4` | 65,826 | `gltf`, `glTF renderer`, version `0.137.0`, manifest `scripts/gltf-render/or-cube.gltf` |
 
@@ -239,8 +238,6 @@ Fixtures were verified on all three hosts before measuring:
 Every package below was rebuilt at `e49cb478`, so the version stamp and the
 catalog inside match the revision the journeys and benchmarks ran on.
 
-| Package | Size (bytes) | SHA-256 |
-| --- | --- | --- |
 | `dist/Opencut-Reinforced-0.1.27-arm64.dmg` | 37,528,456 | `f06878928dd76d5db181e0fa5e30b66b61b7196013579addcbcc231603b0e26c` |
 | `dist/opencut-reinforced_0.1.27_amd64.deb` (Debian) | 23,443,656 | `743120c26e3d8c0e090e6f6c44c6f64e94fafdeccbf6ac6b73c232546306a55f` |
 | `dist/opencut-reinforced-0.1.27-x86_64.flatpak` (Debian) | 9,710,634 | `c91dc520cd5d49f2f3cc1ef70e211b980f59251a9c7b98dd2d7226dc574ca87f` |

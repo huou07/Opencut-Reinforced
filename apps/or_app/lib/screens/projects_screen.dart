@@ -6,6 +6,7 @@ import '../project/project_gateway.dart';
 import '../project/recent_projects.dart';
 import '../widgets/or_widgets.dart';
 import 'recent_projects_list.dart';
+import 'workspace_panel.dart';
 
 class ProjectsScreen extends StatelessWidget {
   const ProjectsScreen({
@@ -22,6 +23,11 @@ class ProjectsScreen extends StatelessWidget {
     required this.recentProjectsLoaded,
     required this.recentProjectsUnavailable,
     required this.onOpenRecentProject,
+    this.workspace,
+    this.workspaceLoading = false,
+    this.workspaceError,
+    this.workspaceFindings = const [],
+    this.onOpenWorkspaceProject,
   });
 
   final ProjectReadModel? project;
@@ -36,6 +42,17 @@ class ProjectsScreen extends StatelessWidget {
   final bool recentProjectsLoaded;
   final bool recentProjectsUnavailable;
   final ValueChanged<RecentProject> onOpenRecentProject;
+
+  /// The workspace the active project belongs to.
+  ///
+  /// Belongs here rather than in a destination of its own: a series is a way of
+  /// looking at projects, and a multi-project workspace that lived in another tab
+  /// would be a place a person has to remember to visit.
+  final WorkspaceTree? workspace;
+  final bool workspaceLoading;
+  final String? workspaceError;
+  final List<String> workspaceFindings;
+  final ValueChanged<WorkspaceProjectItem>? onOpenWorkspaceProject;
 
   @override
   Widget build(BuildContext context) {
@@ -101,6 +118,19 @@ class ProjectsScreen extends StatelessWidget {
               ),
             ),
           const SizedBox(height: OrSpacing.x6),
+          if (workspace case final tree?)
+            OrPanel(
+              title: 'Workspace',
+              padding: EdgeInsets.zero,
+              child: WorkspacePanel(
+                tree: tree,
+                loading: workspaceLoading,
+                error: workspaceError,
+                findings: workspaceFindings,
+                onOpenProject: onOpenWorkspaceProject,
+              ),
+            ),
+          if (workspace != null) const SizedBox(height: OrSpacing.x6),
           OrPanel(
             title: 'Recent Projects',
             padding: EdgeInsets.zero,

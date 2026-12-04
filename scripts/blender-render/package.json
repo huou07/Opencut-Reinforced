@@ -1,0 +1,5 @@
+{
+ "name": "or-blender-fixture",
+ "private": true,
+ "description": "Not a package: this file exists so the fixture folder has the same shape as its siblings."
+}

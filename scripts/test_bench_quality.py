@@ -28,8 +28,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "bench_quality.py"
-THRESHOLD_KINDS = ("threshold_ms", "threshold_p95_ms", "threshold_fps",
-                   "threshold_ratio", "threshold_loaded_p95_ms")
+THRESHOLD_KINDS = ("threshold_ms", "threshold_p50_ms", "threshold_p95_ms",
+                   "threshold_fps", "threshold_ratio", "threshold_loaded_p95_ms")
 
 
 def load(scoped: bool = True):

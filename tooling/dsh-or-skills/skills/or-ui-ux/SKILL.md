@@ -12,6 +12,7 @@ into this repository.
 ## Authorities
 
 - `docs/design/design-language.md` — tokens, hard visual rules, shell, motion.
+- `docs/design/README.md` — the design domain index, if you need another surface.
 - `docs/design/ux-invariants.md` — behaviour that must not regress, and the
   evidence a UI change needs.
 - `docs/features/workspace-ui.md` — where controls live and interaction parity.

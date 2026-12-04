@@ -287,7 +287,9 @@ def run_quiet(command: list[str], timeout: float = 120.0) -> tuple[int, str]:
 
 
 def parse_codec_lists(source: Path) -> dict[str, list[str]]:
-    text = source.read_text()
+    # The Rust source this reads carries non-ASCII comments; a host whose
+    # default encoding is cp1252 must not be asked to guess.
+    text = source.read_text(encoding="utf-8", errors="replace")
     lists: dict[str, list[str]] = {}
     for name in (
         "IMPORT_VIDEO_CODECS",

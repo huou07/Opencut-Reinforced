@@ -1,0 +1,160 @@
+{
+  "name": "blend-mode",
+  "harness": "or_ui",
+  "description": "Picks a compositing mode in the inspector from the chip row, applies it, and proves the choice reached the project by reading the saved file. A passing run means a person can composite a layer without the CLI, and that reopening the clip returns the mode it was given rather than Normal.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "budget_ms": 600000,
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Blend GUI"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Import a video",
+      "budget_ms": 20000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-import-media"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "long720",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Insert",
+      "budget_ms": 15000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      }
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-blend-multiply"
+      },
+      "scroll": "inspector-scroll",
+      "dy": -300,
+      "steps": 12
+    },
+    {
+      "op": "shot",
+      "name": "before-blend"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "inspector-blend-multiply"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-visual-apply"
+      },
+      "scroll": "inspector-scroll",
+      "dy": 300,
+      "steps": 14
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "inspector-visual-apply"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1200
+    },
+    {
+      "op": "expect_absent",
+      "key": "inspector-error"
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_file",
+      "name_regex": "\\.orproj$"
+    },
+    {
+      "op": "shot",
+      "name": "after-blend"
+    },
+    {
+      "op": "tree",
+      "name": "after-blend"
+    }
+  ],
+  "hosts": [
+    "macos",
+    "linux",
+    "windows"
+  ]
+}

@@ -112,6 +112,198 @@ impl fmt::Display for CaptionImportError {
 
 impl Error for CaptionImportError {}
 
+/// How much of a file the format sniff reads before giving up.
+///
+/// Every signature this looks for appears in the file header, so a bounded
+/// prefix is enough and keeps the rejection path from scanning megabytes.
+const FOREIGN_FORMAT_SNIFF_BYTES: usize = 256 * 1024;
+
+/// How many leading lines the line-oriented signatures are matched against.
+const FOREIGN_FORMAT_SNIFF_LINES: usize = 400;
+
+/// Maps a `subtitler` parse error onto the code the user sees.
+///
+/// The dependency is compiled with only the SubRip and WebVTT features, so every
+/// other family it can name — ASS/SSA, TTML/iTT/DFXP, SBV, LRC, SAMI, MPL2,
+/// MicroDVD, SubViewer, SCC, EBU STL — reaches this path as
+/// `ParseError::UnknownFormat`, indistinguishable from a file that is not a
+/// subtitle at all. R7 of `docs/specs/features/text-captions/spec.md` requires
+/// `CAPTION_FORMAT_UNSUPPORTED` for a recognised-but-unsupported format, so an
+/// unknown-format failure is sniffed once for those signatures while every other
+/// parse failure (a real SubRip file with broken timings, for example) keeps the
+/// generic `CAPTION_FILE_INVALID`.
+fn import_error_for(bytes: &[u8], error: &subtitler::error::ParseError) -> CaptionImportError {
+    match error {
+        subtitler::error::ParseError::UnknownFormat
+            if looks_like_foreign_subtitle_format(bytes) =>
+        {
+            CaptionImportError::UnsupportedFormat
+        }
+        _ => CaptionImportError::InvalidFile,
+    }
+}
+
+/// Reports whether a file carries the signature of a subtitle family this build
+/// does not import.
+///
+/// The signatures are the ones the pinned `subtitler` crate itself uses, so a
+/// file this recognises would have parsed had its feature been enabled.
+fn looks_like_foreign_subtitle_format(bytes: &[u8]) -> bool {
+    // EBU STL is binary: a 1024-byte GSI block followed by 128-byte TTIs.
+    if bytes.len() >= 1024 && (bytes.len() - 1024).is_multiple_of(128) {
+        let tti_count = usize::from(u16::from_be_bytes([bytes[1], bytes[2]]));
+        if bytes[0] < 32 && tti_count > 0 && tti_count == (bytes.len() - 1024) / 128 {
+            return true;
+        }
+    }
+    let Some(text) = subtitler::encoding::try_decode_for_detection(
+        &bytes[..bytes.len().min(FOREIGN_FORMAT_SNIFF_BYTES)],
+    ) else {
+        return false;
+    };
+    let head = text.trim_start_matches('\u{feff}');
+    if head.starts_with("Scenarist_SCC") {
+        return true;
+    }
+    // ASS and SSA share the `[Script Info]` header and differ only in the styles
+    // section name, which both spellings of the marker cover.
+    if head.contains("[Script Info]")
+        && (head.contains("[Events]") || head.contains("V4+ Styles") || head.contains("V4 Styles"))
+    {
+        return true;
+    }
+    // TTML, iTT and DFXP are all XML with a TTML namespace.
+    if head.contains("<tt")
+        && (head.contains("http://www.w3.org/ns/ttml")
+            || head.contains("ttml/profile/imsc1")
+            || head.contains("http://www.w3.org/2006/04/ttaf1")
+            || head.contains("http://www.w3.org/2006/10/ttaf1"))
+    {
+        return true;
+    }
+    if head.contains("<SAMI>") || head.contains("<Sync") {
+        return true;
+    }
+    text.lines()
+        .take(FOREIGN_FORMAT_SNIFF_LINES)
+        .map(str::trim)
+        .any(|line| {
+            looks_like_sbv_line(line)
+                || looks_like_mpl2_line(line)
+                || looks_like_lrc_line(line)
+                || looks_like_microdvd_line(line)
+                || looks_like_subviewer_line(line)
+        })
+}
+
+/// SBV: `h:mm:ss.mmm,h:mm:ss.mmm,text`.
+fn looks_like_sbv_line(line: &str) -> bool {
+    let mut parts = line.splitn(3, ',');
+    let (Some(start), Some(end), Some(text)) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    !text.trim().is_empty()
+        && start.starts_with(|c: char| c.is_ascii_digit())
+        && start.contains(':')
+        && start.contains('.')
+        && end.contains(':')
+        && end.contains('.')
+}
+
+/// MPL2: `[startFrame][endFrame]text`.
+fn looks_like_mpl2_line(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix('[') else {
+        return false;
+    };
+    let Some((start, rest)) = rest.split_once("][") else {
+        return false;
+    };
+    let Some((end, text)) = rest.split_once(']') else {
+        return false;
+    };
+    !text.trim().is_empty()
+        && !start.is_empty()
+        && !end.is_empty()
+        && start.bytes().all(|b| b.is_ascii_digit())
+        && end.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// LRC: a `[mm:ss.xx]` timestamp line.
+fn looks_like_lrc_line(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix('[') else {
+        return false;
+    };
+    let Some((stamp, _)) = rest.split_once(']') else {
+        return false;
+    };
+    let Some((minutes, rest)) = stamp.split_once(':') else {
+        return false;
+    };
+    let Some((seconds, fraction)) = rest.split_once('.') else {
+        return false;
+    };
+    !minutes.is_empty()
+        && !seconds.is_empty()
+        && !fraction.is_empty()
+        && minutes.bytes().all(|b| b.is_ascii_digit())
+        && seconds.bytes().all(|b| b.is_ascii_digit())
+        && fraction.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// MicroDVD: `{startFrame}{endFrame}text`.
+fn looks_like_microdvd_line(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix('{') else {
+        return false;
+    };
+    let Some((start, rest)) = rest.split_once("}{") else {
+        return false;
+    };
+    let Some((end, text)) = rest.split_once('}') else {
+        return false;
+    };
+    !text.trim().is_empty()
+        && !start.is_empty()
+        && !end.is_empty()
+        && start.bytes().all(|b| b.is_ascii_digit())
+        && end.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// SubViewer: a bare `h:mm:ss.cc,h:mm:ss.cc` timing line.
+fn looks_like_subviewer_line(line: &str) -> bool {
+    let Some((start, end)) = line.split_once(',') else {
+        return false;
+    };
+    if start.contains(',') || end.contains(',') || !end.starts_with(|c: char| c.is_ascii_digit()) {
+        return false;
+    }
+    looks_like_subviewer_time(start) && looks_like_subviewer_time(end)
+}
+
+/// `h:mm:ss.cc` with one or two hour digits, exactly as SubViewer writes it.
+fn looks_like_subviewer_time(stamp: &str) -> bool {
+    let mut parts = stamp.split(':');
+    let (Some(hours), Some(minutes), Some(seconds)) = (parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    if parts.next().is_some() {
+        return false;
+    }
+    let Some((seconds, fraction)) = seconds.split_once('.') else {
+        return false;
+    };
+    let digits = |value: &str, max: usize| {
+        !value.is_empty() && value.len() <= max && value.bytes().all(|b| b.is_ascii_digit())
+    };
+    digits(hours, 2)
+        && minutes.len() == 2
+        && minutes.bytes().all(|b| b.is_ascii_digit())
+        && seconds.len() == 2
+        && seconds.bytes().all(|b| b.is_ascii_digit())
+        && fraction.len() == 2
+        && fraction.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// Parses common subtitle files into bounded, exact-time caption values.
 ///
 /// Formatting and cue placement are retained only as a warning count because
@@ -120,7 +312,7 @@ pub fn parse_caption_file(bytes: &[u8]) -> Result<CaptionImportPlan, CaptionImpo
     if bytes.len() > MAX_CAPTION_FILE_BYTES {
         return Err(CaptionImportError::FileTooLarge);
     }
-    let file = subtitler::parse_bytes(bytes).map_err(|_| CaptionImportError::InvalidFile)?;
+    let file = subtitler::parse_bytes(bytes).map_err(|error| import_error_for(bytes, &error))?;
     let format = match file.format() {
         Format::Srt => CaptionFileFormat::Srt,
         Format::Vtt => CaptionFileFormat::WebVtt,
@@ -279,6 +471,78 @@ mod tests {
             parse_caption_file(too_many.as_bytes()),
             Err(CaptionImportError::TooManyCues)
         );
+    }
+
+    #[test]
+    fn reports_a_recognised_but_unsupported_subtitle_format() {
+        // R7: a subtitle family this build does not import must say so instead of
+        // collapsing into the generic "could not be parsed" failure.
+        let ass = b"[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name\nStyle: Default\n\n[Events]\nFormat: Layer, Start, End, Style, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,Hello there\n";
+        assert_eq!(
+            parse_caption_file(ass),
+            Err(CaptionImportError::UnsupportedFormat)
+        );
+        let ttml = br#"<?xml version="1.0" encoding="utf-8"?><tt xmlns="http://www.w3.org/ns/ttml"><body><div><p begin="0:00:01.000" end="0:00:02.000">Hello</p></div></body></tt>"#;
+        assert_eq!(
+            parse_caption_file(ttml),
+            Err(CaptionImportError::UnsupportedFormat)
+        );
+        let sbv = b"0:00:01.000,0:00:02.000,Hello there\n";
+        assert_eq!(
+            parse_caption_file(sbv),
+            Err(CaptionImportError::UnsupportedFormat)
+        );
+        let microdvd = b"{25}{50}Hello there\n";
+        assert_eq!(
+            parse_caption_file(microdvd),
+            Err(CaptionImportError::UnsupportedFormat)
+        );
+        let mpl2 = b"[100][200]Hello there\n";
+        assert_eq!(
+            parse_caption_file(mpl2),
+            Err(CaptionImportError::UnsupportedFormat)
+        );
+        let lrc = b"[00:01.50]Hello there\n";
+        assert_eq!(
+            parse_caption_file(lrc),
+            Err(CaptionImportError::UnsupportedFormat)
+        );
+        let sami = b"<SAMI><BODY><SYNC Start=1000><P>Hello\n";
+        assert_eq!(
+            parse_caption_file(sami),
+            Err(CaptionImportError::UnsupportedFormat)
+        );
+        let scc = b"Scenarist_SCC V1.0\n\n00:00:01:00\t9420 9420\n";
+        assert_eq!(
+            parse_caption_file(scc),
+            Err(CaptionImportError::UnsupportedFormat)
+        );
+    }
+
+    #[test]
+    fn keeps_the_generic_failure_for_text_that_is_not_a_subtitle() {
+        assert_eq!(
+            parse_caption_file(b"just some notes\nwith no timings at all\n"),
+            Err(CaptionImportError::InvalidFile)
+        );
+        assert_eq!(
+            parse_caption_file(b""),
+            Err(CaptionImportError::InvalidFile)
+        );
+        // A SubRip file whose timings are broken is a SubRip failure, not an
+        // unsupported-format report.
+        assert_eq!(
+            parse_caption_file(b"1\nnot a timecode\nHello\n"),
+            Err(CaptionImportError::InvalidFile)
+        );
+    }
+
+    #[test]
+    fn foreign_format_signatures_do_not_capture_supported_files() {
+        let srt = b"1\n00:00:01,000 --> 00:00:02,000\nHello\n";
+        assert!(parse_caption_file(srt).is_ok());
+        let vtt = b"WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n";
+        assert!(parse_caption_file(vtt).is_ok());
     }
 
     #[test]

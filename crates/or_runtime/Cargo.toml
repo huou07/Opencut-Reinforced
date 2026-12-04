@@ -7,3 +7,6 @@ license.workspace = true
 
 [dependencies]
 or_core = { path = "../or_core" }
+
+[lints]
+workspace = true

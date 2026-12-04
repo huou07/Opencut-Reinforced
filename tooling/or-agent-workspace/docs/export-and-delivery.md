@@ -15,6 +15,20 @@ it, then export once.
 
 ## Render the sequence
 
+Two settings decide what the file *is*, and a project created by
+`project create` has neither:
+
+- **Sequence frame rate.** Export refuses a project without one
+  (`SEQUENCE_FRAME_RATE_REQUIRED`) because it cannot know how many frames the
+  timeline holds. Set it with `timeline set-frame-rate --rate 30/1` before the
+  first export of a new project.
+- **Sequence canvas.** Without one, the export shape comes from the first clip,
+  so a project whose first clip is a phone video exports portrait. Set it with
+  `timeline set-canvas --width 1920 --height 1080` when the finished video has a
+  shape of its own.
+
+Read both with `timeline settings`; it reports what the project actually holds.
+
 ```sh
 tools/or export start --attach project.json \
   --destination "$PWD/work/exports/intro.mp4" \

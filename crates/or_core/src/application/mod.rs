@@ -1,7 +1,7 @@
 use crate::{
     ClipContent, ClipId, MAX_TIMELINE_MARKER_LABEL_BYTES, MarkerId, MediaId, MediaItem,
-    ProjectDocument, ProjectId, ProjectInstanceId, ProjectRevision, RationalRate, RationalTime,
-    TimeRange, TimelineClip, TimelineTrack, TrackId,
+    ProjectDocument, ProjectId, ProjectInstanceId, ProjectRevision, RationalTime, TimeRange,
+    TimelineClip, TimelineTrack, TrackId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -24,6 +24,7 @@ const TIMELINE_CLIP_INSERT_ID: &str = "timeline.clip.insert";
 const TIMELINE_CLIP_INSERT_CONTENT_ID: &str = "timeline.clip.insert_content";
 const TIMELINE_CAPTIONS_IMPORT_ID: &str = "timeline.captions.import";
 const TIMELINE_CLIP_MOVE_ID: &str = "timeline.clip.move";
+const TIMELINE_CLIPS_LINK_ID: &str = "timeline.clips.link";
 const TIMELINE_CLIPS_MOVE_ID: &str = "timeline.clips.move";
 const TIMELINE_CLIP_UPDATE_ID: &str = "timeline.clip.update";
 const TIMELINE_CLIP_DELETE_ID: &str = "timeline.clip.delete";
@@ -44,7 +45,20 @@ const TIMELINE_SNAP_ID: &str = "timeline.snap";
 const TIMELINE_MARKERS_ID: &str = "timeline.markers";
 const TIMELINE_SEQUENCE_SET_FRAME_RATE_ID: &str = "timeline.sequence.set_frame_rate";
 const TIMELINE_SEQUENCE_SET_CANVAS_ID: &str = "timeline.sequence.set_canvas";
+const TIMELINE_SEQUENCE_SET_SHUTTER_ID: &str = "timeline.sequence.set_shutter";
+const TIMELINE_MASTER_SET_ID: &str = "timeline.master.set";
+const TIMELINE_BUSES_SET_ID: &str = "timeline.buses.set";
+const TIMELINE_SEQUENCES_CREATE_ID: &str = "timeline.sequences.create";
+const TIMELINE_SEQUENCES_RENAME_ID: &str = "timeline.sequences.rename";
+const TIMELINE_SEQUENCES_REMOVE_ID: &str = "timeline.sequences.remove";
+const TIMELINE_SEQUENCES_COMMAND_ID: &str = "timeline.sequences.command";
+const SHADER_ADD_ID: &str = "shader.add";
+const SHADER_UPDATE_ID: &str = "shader.update";
+const SHADER_REMOVE_ID: &str = "shader.remove";
 const TIMELINE_SEQUENCE_SETTINGS_ID: &str = "timeline.sequence.settings";
+const PROJECT_SEQUENCES_ID: &str = "project.sequences";
+const PROJECT_SEQUENCE_TIMELINE_ID: &str = "project.sequence.timeline";
+const PROJECT_SHADERS_ID: &str = "project.shaders";
 const OPERATION_SCHEMA_VERSION: u64 = 1;
 pub const MAX_MEDIA_PAGE_SIZE: usize = 100;
 pub const MAX_TIMELINE_CLIP_PAGE_SIZE: usize = 100;
@@ -123,6 +137,8 @@ mod export_profile_tests {
             quality: ExportQuality::default(),
             short_side: None,
             performance: crate::ExportPerformance::default(),
+            transparent_background: None,
+            reuse_from: None,
         })
         .unwrap();
         assert_eq!(value["request"]["quality"], "quality");
@@ -268,6 +284,26 @@ impl ExportResponse {
             error_code: code.into(),
             message: message.into(),
             job: None,
+        }
+    }
+
+    /// Answers a status request, carrying the job's own refusal code when the job
+    /// failed.
+    ///
+    /// `succeeded` stays true because the QUESTION was answered; the code is what
+    /// lets a surface name the refusal instead of printing the engine text the
+    /// record kept beside it. Without it a failed export reached the job centre as
+    /// an empty code and a sentence written for whoever wrote the encoder.
+    pub fn status(message: impl Into<String>, job: crate::JobSnapshot) -> Self {
+        let code = match job.state {
+            crate::JobState::Failed => job.failure_code.clone().unwrap_or_default(),
+            _ => String::new(),
+        };
+        Self {
+            succeeded: true,
+            error_code: code,
+            message: message.into(),
+            job: Some(job),
         }
     }
 }
@@ -545,66 +581,8 @@ impl ProjectSession {
         let command_id = envelope.command_id;
         let schema_version = envelope.schema_version;
         let before_revision = self.project_revision();
-        let change_set = match command_id.as_str() {
-            PROJECT_RENAME_ID => {
-                let call = CommandCall {
-                    command_id: command_id.clone(),
-                    schema_version,
-                    arguments: envelope.arguments,
-                };
-                self.apply_forward_commands(std::slice::from_ref(&call))?.1
-            }
-            HISTORY_UNDO_ID => {
-                parse_empty_arguments(envelope.arguments)?;
-                self.apply_history(HistoryDirection::Undo)?.2
-            }
-            HISTORY_REDO_ID => {
-                parse_empty_arguments(envelope.arguments)?;
-                self.apply_history(HistoryDirection::Redo)?.2
-            }
-            MEDIA_ADD_ID => self.apply_media_add(envelope.arguments)?,
-            MEDIA_REMOVE_ID => self.apply_media_remove(envelope.arguments)?,
-            MEDIA_RELINK_ID => self.apply_media_relink(envelope.arguments)?,
-            TIMELINE_TRACK_ADD_ID => {
-                self.apply_timeline_track_add(envelope.arguments, schema_version)?
-            }
-            TIMELINE_TRACK_REMOVE_ID => self.apply_timeline_track_remove(envelope.arguments)?,
-            TIMELINE_TRACK_SET_STATE_ID => {
-                self.apply_timeline_track_set_state(envelope.arguments)?
-            }
-            TIMELINE_TRACK_MOVE_ID => self.apply_timeline_track_move(envelope.arguments)?,
-            TIMELINE_CLIP_INSERT_ID => self.apply_timeline_clip_insert(envelope.arguments)?,
-            TIMELINE_CLIP_INSERT_CONTENT_ID => {
-                self.apply_timeline_clip_insert_content(envelope.arguments)?
-            }
-            TIMELINE_CAPTIONS_IMPORT_ID => {
-                self.apply_timeline_captions_import(envelope.arguments)?
-            }
-            TIMELINE_CLIP_MOVE_ID => self.apply_timeline_clip_move(envelope.arguments)?,
-            TIMELINE_CLIPS_MOVE_ID => self.apply_timeline_clips_move(envelope.arguments)?,
-            TIMELINE_CLIP_UPDATE_ID => self.apply_timeline_clip_update(envelope.arguments)?,
-            TIMELINE_CLIP_DELETE_ID => self.apply_timeline_clip_delete(envelope.arguments)?,
-            TIMELINE_CLIP_TRIM_ID => self.apply_timeline_clip_trim(envelope.arguments)?,
-            TIMELINE_CLIP_SPLIT_ID => self.apply_timeline_clip_split(envelope.arguments)?,
-            TIMELINE_CLIP_DUCK_ID => self.apply_timeline_clip_duck(envelope.arguments)?,
-            TIMELINE_CLIP_SLIP_ID => self.apply_timeline_clip_slip(envelope.arguments)?,
-            TIMELINE_CLIP_ROLL_ID => self.apply_timeline_clip_roll(envelope.arguments)?,
-            TIMELINE_CLIP_SLIDE_ID => self.apply_timeline_clip_slide(envelope.arguments)?,
-            TIMELINE_CLIP_RIPPLE_DELETE_ID => {
-                self.apply_timeline_clip_ripple_delete(envelope.arguments)?
-            }
-            TIMELINE_MARKER_ADD_ID => self.apply_timeline_marker_add(envelope.arguments)?,
-            TIMELINE_MARKER_MOVE_ID => self.apply_timeline_marker_move(envelope.arguments)?,
-            TIMELINE_MARKER_RENAME_ID => self.apply_timeline_marker_rename(envelope.arguments)?,
-            TIMELINE_MARKER_DELETE_ID => self.apply_timeline_marker_delete(envelope.arguments)?,
-            TIMELINE_SEQUENCE_SET_FRAME_RATE_ID => {
-                self.apply_timeline_sequence_set_frame_rate(envelope.arguments)?
-            }
-            TIMELINE_SEQUENCE_SET_CANVAS_ID => {
-                self.apply_timeline_sequence_set_canvas(envelope.arguments)?
-            }
-            _ => return Err(OperationError::new(OperationErrorCode::UnknownCommand)),
-        };
+        let change_set =
+            self.dispatch_command(command_id.as_str(), schema_version, envelope.arguments)?;
 
         let after_revision = self.project_revision();
         Ok(CommandResult {
@@ -617,6 +595,85 @@ impl ProjectSession {
             changed: !change_set.is_empty(),
             change_set,
         })
+    }
+
+    /// Runs one already-validated command and answers its change set.
+    ///
+    /// Split out of [`Self::execute_command`] so the scoped sequence command can run an
+    /// ordinary timeline command against a held sequence through the SAME table. Two
+    /// tables would be two rule sets that could disagree; this is one.
+    pub(super) fn dispatch_command(
+        &mut self,
+        command_id: &str,
+        schema_version: u64,
+        arguments: Value,
+    ) -> Result<ChangeSet, OperationError> {
+        let change_set = match command_id {
+            PROJECT_RENAME_ID => {
+                let call = CommandCall {
+                    command_id: command_id.to_owned(),
+                    schema_version,
+                    arguments,
+                };
+                self.apply_forward_commands(std::slice::from_ref(&call))?.1
+            }
+            HISTORY_UNDO_ID => {
+                parse_empty_arguments(arguments)?;
+                self.apply_history(HistoryDirection::Undo)?.2
+            }
+            HISTORY_REDO_ID => {
+                parse_empty_arguments(arguments)?;
+                self.apply_history(HistoryDirection::Redo)?.2
+            }
+            MEDIA_ADD_ID => self.apply_media_add(arguments)?,
+            MEDIA_REMOVE_ID => self.apply_media_remove(arguments)?,
+            MEDIA_RELINK_ID => self.apply_media_relink(arguments)?,
+            TIMELINE_TRACK_ADD_ID => self.apply_timeline_track_add(arguments, schema_version)?,
+            TIMELINE_TRACK_REMOVE_ID => self.apply_timeline_track_remove(arguments)?,
+            TIMELINE_TRACK_SET_STATE_ID => self.apply_timeline_track_set_state(arguments)?,
+            TIMELINE_TRACK_MOVE_ID => self.apply_timeline_track_move(arguments)?,
+            TIMELINE_CLIP_INSERT_ID => self.apply_timeline_clip_insert(arguments)?,
+            TIMELINE_CLIP_INSERT_CONTENT_ID => {
+                self.apply_timeline_clip_insert_content(arguments)?
+            }
+            TIMELINE_CAPTIONS_IMPORT_ID => self.apply_timeline_captions_import(arguments)?,
+            TIMELINE_CLIP_MOVE_ID => self.apply_timeline_clip_move(arguments)?,
+            TIMELINE_CLIPS_MOVE_ID => self.apply_timeline_clips_move(arguments)?,
+            TIMELINE_CLIP_UPDATE_ID => self.apply_timeline_clip_update(arguments)?,
+            TIMELINE_CLIP_DELETE_ID => self.apply_timeline_clip_delete(arguments)?,
+            TIMELINE_CLIP_TRIM_ID => self.apply_timeline_clip_trim(arguments)?,
+            TIMELINE_CLIPS_LINK_ID => self.apply_timeline_clips_link(arguments)?,
+            TIMELINE_CLIP_SPLIT_ID => self.apply_timeline_clip_split(arguments)?,
+            TIMELINE_CLIP_DUCK_ID => self.apply_timeline_clip_duck(arguments)?,
+            TIMELINE_CLIP_SLIP_ID => self.apply_timeline_clip_slip(arguments)?,
+            TIMELINE_CLIP_ROLL_ID => self.apply_timeline_clip_roll(arguments)?,
+            TIMELINE_CLIP_SLIDE_ID => self.apply_timeline_clip_slide(arguments)?,
+            TIMELINE_CLIP_RIPPLE_DELETE_ID => self.apply_timeline_clip_ripple_delete(arguments)?,
+            TIMELINE_MARKER_ADD_ID => self.apply_timeline_marker_add(arguments)?,
+            TIMELINE_MARKER_MOVE_ID => self.apply_timeline_marker_move(arguments)?,
+            TIMELINE_MARKER_RENAME_ID => self.apply_timeline_marker_rename(arguments)?,
+            TIMELINE_MARKER_DELETE_ID => self.apply_timeline_marker_delete(arguments)?,
+            TIMELINE_SEQUENCE_SET_FRAME_RATE_ID => {
+                self.apply_timeline_sequence_set_frame_rate(arguments)?
+            }
+            TIMELINE_SEQUENCE_SET_SHUTTER_ID => {
+                self.apply_timeline_sequence_set_shutter(arguments)?
+            }
+            TIMELINE_SEQUENCE_SET_CANVAS_ID => {
+                self.apply_timeline_sequence_set_canvas(arguments)?
+            }
+            TIMELINE_MASTER_SET_ID => self.apply_timeline_master_set(arguments)?,
+            TIMELINE_BUSES_SET_ID => self.apply_timeline_buses_set(arguments)?,
+            TIMELINE_SEQUENCES_CREATE_ID => self.apply_timeline_sequences_create(arguments)?,
+            TIMELINE_SEQUENCES_RENAME_ID => self.apply_timeline_sequences_rename(arguments)?,
+            TIMELINE_SEQUENCES_REMOVE_ID => self.apply_timeline_sequences_remove(arguments)?,
+            TIMELINE_SEQUENCES_COMMAND_ID => self.apply_timeline_sequences_command(arguments)?,
+            SHADER_ADD_ID => self.apply_shader_add(arguments)?,
+            SHADER_UPDATE_ID => self.apply_shader_update(arguments)?,
+            SHADER_REMOVE_ID => self.apply_shader_remove(arguments)?,
+            _ => return Err(OperationError::new(OperationErrorCode::UnknownCommand)),
+        };
+        Ok(change_set)
     }
 
     /// Evaluates a command group in staged state and commits its net change atomically.
@@ -698,6 +755,9 @@ impl ProjectSession {
             timeline_snap: None,
             timeline_marker_page: None,
             timeline_sequence_settings: None,
+            project_sequences: None,
+            sequence_timeline: None,
+            project_shaders: None,
         };
 
         if result.query_id == PROJECT_SUMMARY_ID {
@@ -736,6 +796,79 @@ impl ProjectSession {
             result.timeline_sequence_settings = Some(Box::new(TimelineSequenceSettings {
                 sequence_frame_rate: self.project.timeline().sequence_frame_rate(),
                 sequence_canvas: self.project.timeline().sequence_canvas(),
+                shutter: self.project.timeline().shutter(),
+                master: self.project.timeline().master().clone(),
+                buses: self.project.timeline().buses().to_vec(),
+            }));
+        } else if result.query_id == PROJECT_SEQUENCES_ID {
+            if !is_empty_object(&envelope.arguments) {
+                return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+            }
+            result.project_sequences = Some(
+                self.project
+                    .sequences()
+                    .iter()
+                    .map(|sequence| SequenceSummary {
+                        id: sequence.id(),
+                        name: sequence.name().to_owned(),
+                        tracks: sequence.timeline().tracks().len(),
+                        clips: sequence
+                            .timeline()
+                            .tracks()
+                            .iter()
+                            .map(|track| track.clips().len())
+                            .sum(),
+                        sequence_frame_rate: sequence.timeline().sequence_frame_rate(),
+                        sequence_canvas: sequence.timeline().sequence_canvas(),
+                    })
+                    .collect(),
+            );
+        } else if result.query_id == PROJECT_SHADERS_ID {
+            if !is_empty_object(&envelope.arguments) {
+                return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+            }
+            result.project_shaders = Some(
+                self.project
+                    .shaders()
+                    .iter()
+                    .map(|shader| ShaderSummary {
+                        id: shader.id(),
+                        name: shader.name().to_owned(),
+                        source: shader.source().to_owned(),
+                    })
+                    .collect(),
+            );
+        } else if result.query_id == PROJECT_SEQUENCE_TIMELINE_ID {
+            let arguments: ProjectSequenceTimelineArguments =
+                serde_json::from_value(envelope.arguments)
+                    .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+            let sequence = self
+                .project
+                .sequence(arguments.sequence_id)
+                .ok_or_else(|| OperationError::new(OperationErrorCode::TimelineSequenceNotFound))?;
+            result.sequence_timeline = Some(Box::new(SequenceTimelineView {
+                sequence_id: sequence.id(),
+                name: sequence.name().to_owned(),
+                sequence_frame_rate: sequence.timeline().sequence_frame_rate(),
+                sequence_canvas: sequence.timeline().sequence_canvas(),
+                shutter: sequence.timeline().shutter(),
+                tracks: sequence
+                    .timeline()
+                    .tracks()
+                    .iter()
+                    .map(|track| SequenceTrackView {
+                        track_id: track.id(),
+                        kind: track.kind(),
+                        state: track.state().clone(),
+                        clips: track.clips().iter().map(TimelineClipState::from).collect(),
+                    })
+                    .collect(),
+                markers: sequence
+                    .timeline()
+                    .markers()
+                    .iter()
+                    .map(TimelineMarkerState::from)
+                    .collect(),
             }));
         } else {
             return Err(OperationError::new(OperationErrorCode::UnknownQuery));
@@ -791,8 +924,7 @@ impl ProjectSession {
 
         // All validation, staging, revision checks, and history allocation are complete.
         self.project.rename_for_command(staged_name, after_revision);
-        self.history.undo.push(history_entry);
-        self.history.redo.clear();
+        self.history.push_undo(history_entry);
         Ok((after_revision, change_set))
     }
 }
@@ -833,10 +965,45 @@ enum TimelineSnapMode {
     Trim { edge: TimelineTrimEdge },
 }
 
+/// How many undoable edits a session keeps.
+///
+/// The stack held every edit since the project was opened, and a `ChangeSet` carries the DOCUMENT
+/// state a gesture replaced — a whole-track move stores every clip on the track — so a long
+/// session's history grew without limit. Measured on this host: 500 whole-set moves of 100 clips
+/// took a session from 39 MB to 147 MB of RSS, about 190 KB per move, and nothing ever released it.
+///
+/// 500 is a depth a person can still reason about (undo a few minutes of work) and a bound the
+/// memory can hold: at ~190 KB per expensive gesture that is ~95 MB worst case, and a rename costs
+/// nothing. The oldest entry is dropped rather than refused, because refusing an edit to protect
+/// its history would trade a real edit for an imaginary undo.
+const MAX_HISTORY_DEPTH: usize = 500;
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct SessionHistory {
     undo: Vec<ChangeSet>,
     redo: Vec<ChangeSet>,
+}
+
+impl SessionHistory {
+    /// Records one edit, dropping the OLDEST when the stack is full.
+    ///
+    /// One method rather than a `MAX_HISTORY_DEPTH` check at each of the forty push sites: a bound
+    /// applied in forty places is a bound that will be right in thirty-nine of them.
+    fn push_undo(&mut self, entry: ChangeSet) {
+        // The oldest goes first, so the depth is the bound and the newest edit is always
+        // undoable.
+        if self.undo.len() >= MAX_HISTORY_DEPTH {
+            self.undo.remove(0);
+        }
+        self.undo.push(entry);
+        self.redo.clear();
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectSequenceTimelineArguments {
+    sequence_id: crate::SequenceId,
 }
 
 #[derive(Deserialize)]

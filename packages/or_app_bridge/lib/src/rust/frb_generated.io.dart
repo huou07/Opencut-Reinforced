@@ -4,13 +4,20 @@
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
 import 'api.dart';
+import 'api/asset_library.dart';
+import 'api/effect_library.dart';
 import 'api/external_tools.dart';
 import 'api/motion.dart';
 import 'api/motion_library.dart';
 import 'api/performance.dart';
 import 'api/project.dart';
 import 'api/project_animation.dart';
+import 'api/project_tracking.dart';
+import 'api/timeline.dart';
+import 'api/user_asset.dart';
 import 'api/views.dart';
+import 'api/workspace.dart';
+import 'api/workspace_session.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -74,10 +81,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppInfo dco_decode_app_info(dynamic raw);
 
   @protected
+  AssetBytesView dco_decode_asset_bytes_view(dynamic raw);
+
+  @protected
+  AssetEntryView dco_decode_asset_entry_view(dynamic raw);
+
+  @protected
+  AssetQuery dco_decode_asset_query(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  AssetBytesView dco_decode_box_autoadd_asset_bytes_view(dynamic raw);
+
+  @protected
+  AssetEntryView dco_decode_box_autoadd_asset_entry_view(dynamic raw);
+
+  @protected
+  AssetQuery dco_decode_box_autoadd_asset_query(dynamic raw);
+
+  @protected
   bool dco_decode_box_autoadd_bool(dynamic raw);
+
+  @protected
+  DeliveryReceiptView dco_decode_box_autoadd_delivery_receipt_view(dynamic raw);
+
+  @protected
+  double dco_decode_box_autoadd_f_32(dynamic raw);
 
   @protected
   double dco_decode_box_autoadd_f_64(dynamic raw);
@@ -86,14 +117,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_box_autoadd_i_32(dynamic raw);
 
   @protected
+  LoudnessTargetView dco_decode_box_autoadd_loudness_target_view(dynamic raw);
+
+  @protected
+  LoudnessView dco_decode_box_autoadd_loudness_view(dynamic raw);
+
+  @protected
   MediaArtifactBytesView dco_decode_box_autoadd_media_artifact_bytes_view(
     dynamic raw,
   );
 
   @protected
+  PresetTermsInput dco_decode_box_autoadd_preset_terms_input(dynamic raw);
+
+  @protected
+  PreviewScopesView dco_decode_box_autoadd_preview_scopes_view(dynamic raw);
+
+  @protected
   ProjectClipAnimationView dco_decode_box_autoadd_project_clip_animation_view(
     dynamic raw,
   );
+
+  @protected
+  ProjectLoudnessCorrectionView
+  dco_decode_box_autoadd_project_loudness_correction_view(dynamic raw);
 
   @protected
   ProjectTextBackgroundView dco_decode_box_autoadd_project_text_background_view(
@@ -134,10 +181,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SequenceCanvasView dco_decode_box_autoadd_sequence_canvas_view(dynamic raw);
 
   @protected
+  TrackLevelView dco_decode_box_autoadd_track_level_view(dynamic raw);
+
+  @protected
+  TransitionReferenceView dco_decode_box_autoadd_transition_reference_view(
+    dynamic raw,
+  );
+
+  @protected
+  int dco_decode_box_autoadd_u_16(dynamic raw);
+
+  @protected
   int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
   BigInt dco_decode_box_autoadd_u_64(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_u_8(dynamic raw);
+
+  @protected
+  UserAssetLicenceInput dco_decode_box_autoadd_user_asset_licence_input(
+    dynamic raw,
+  );
+
+  @protected
+  UserAssetView dco_decode_box_autoadd_user_asset_view(dynamic raw);
 
   @protected
   Capability dco_decode_capability(dynamic raw);
@@ -146,7 +215,37 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CaptionFileFormatView dco_decode_caption_file_format_view(dynamic raw);
 
   @protected
+  CompanionRunView dco_decode_companion_run_view(dynamic raw);
+
+  @protected
   DecoderProbeView dco_decode_decoder_probe_view(dynamic raw);
+
+  @protected
+  DeliveryDifferenceView dco_decode_delivery_difference_view(dynamic raw);
+
+  @protected
+  DeliveryReceiptView dco_decode_delivery_receipt_view(dynamic raw);
+
+  @protected
+  EffectCatalogEntryView dco_decode_effect_catalog_entry_view(dynamic raw);
+
+  @protected
+  EffectParameterValueView dco_decode_effect_parameter_value_view(dynamic raw);
+
+  @protected
+  EffectPresetEntryView dco_decode_effect_preset_entry_view(dynamic raw);
+
+  @protected
+  EffectPresetSaveView dco_decode_effect_preset_save_view(dynamic raw);
+
+  @protected
+  EffectPresetView dco_decode_effect_preset_view(dynamic raw);
+
+  @protected
+  EffectPreviewView dco_decode_effect_preview_view(dynamic raw);
+
+  @protected
+  EffectUsageView dco_decode_effect_usage_view(dynamic raw);
 
   @protected
   EncoderProbeView dco_decode_encoder_probe_view(dynamic raw);
@@ -188,10 +287,39 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
+  List<AssetEntryView> dco_decode_list_asset_entry_view(dynamic raw);
+
+  @protected
   List<Capability> dco_decode_list_capability(dynamic raw);
 
   @protected
+  List<CompanionRunView> dco_decode_list_companion_run_view(dynamic raw);
+
+  @protected
   List<DecoderProbeView> dco_decode_list_decoder_probe_view(dynamic raw);
+
+  @protected
+  List<DeliveryDifferenceView> dco_decode_list_delivery_difference_view(
+    dynamic raw,
+  );
+
+  @protected
+  List<EffectCatalogEntryView> dco_decode_list_effect_catalog_entry_view(
+    dynamic raw,
+  );
+
+  @protected
+  List<EffectParameterValueView> dco_decode_list_effect_parameter_value_view(
+    dynamic raw,
+  );
+
+  @protected
+  List<EffectPresetEntryView> dco_decode_list_effect_preset_entry_view(
+    dynamic raw,
+  );
+
+  @protected
+  List<EffectPresetView> dco_decode_list_effect_preset_view(dynamic raw);
 
   @protected
   List<EncoderProbeView> dco_decode_list_encoder_probe_view(dynamic raw);
@@ -216,13 +344,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MotionSceneNodeView> dco_decode_list_motion_scene_node_view(dynamic raw);
 
   @protected
+  Float32List dco_decode_list_prim_f_32_strict(dynamic raw);
+
+  @protected
   List<double> dco_decode_list_prim_f_64_loose(dynamic raw);
 
   @protected
   Float64List dco_decode_list_prim_f_64_strict(dynamic raw);
 
   @protected
+  Int32List dco_decode_list_prim_i_32_strict(dynamic raw);
+
+  @protected
+  Uint32List dco_decode_list_prim_u_32_strict(dynamic raw);
+
+  @protected
+  List<int> dco_decode_list_prim_u_8_loose(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  List<ProjectAudioBusView> dco_decode_list_project_audio_bus_view(dynamic raw);
 
   @protected
   List<ProjectCaptionCueView> dco_decode_list_project_caption_cue_view(
@@ -230,12 +373,39 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ProjectCompositionDependencyView>
+  dco_decode_list_project_composition_dependency_view(dynamic raw);
+
+  @protected
+  List<ProjectCompositionView> dco_decode_list_project_composition_view(
+    dynamic raw,
+  );
+
+  @protected
   List<ProjectKeyframeView> dco_decode_list_project_keyframe_view(dynamic raw);
+
+  @protected
+  List<ProjectLutView> dco_decode_list_project_lut_view(dynamic raw);
 
   @protected
   List<ProjectMediaItemView> dco_decode_list_project_media_item_view(
     dynamic raw,
   );
+
+  @protected
+  List<ProjectMissingMediaSkipView>
+  dco_decode_list_project_missing_media_skip_view(dynamic raw);
+
+  @protected
+  List<ProjectSequenceTrackView> dco_decode_list_project_sequence_track_view(
+    dynamic raw,
+  );
+
+  @protected
+  List<ProjectSequenceView> dco_decode_list_project_sequence_view(dynamic raw);
+
+  @protected
+  List<ProjectShaderView> dco_decode_list_project_shader_view(dynamic raw);
 
   @protected
   List<ProjectTimelineClipView> dco_decode_list_project_timeline_clip_view(
@@ -259,6 +429,47 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   List<ProjectTranscriptionModelOptionView>
   dco_decode_list_project_transcription_model_option_view(dynamic raw);
+
+  @protected
+  List<(String, String)> dco_decode_list_record_string_string(dynamic raw);
+
+  @protected
+  List<RememberedGroup> dco_decode_list_remembered_group(dynamic raw);
+
+  @protected
+  List<RememberedTab> dco_decode_list_remembered_tab(dynamic raw);
+
+  @protected
+  List<TrackLevelView> dco_decode_list_track_level_view(dynamic raw);
+
+  @protected
+  List<TransitionPresetView> dco_decode_list_transition_preset_view(
+    dynamic raw,
+  );
+
+  @protected
+  List<UserAssetView> dco_decode_list_user_asset_view(dynamic raw);
+
+  @protected
+  List<WorkspaceFindingView> dco_decode_list_workspace_finding_view(
+    dynamic raw,
+  );
+
+  @protected
+  List<WorkspaceGroupRecord> dco_decode_list_workspace_group_record(
+    dynamic raw,
+  );
+
+  @protected
+  List<WorkspaceProjectRecord> dco_decode_list_workspace_project_record(
+    dynamic raw,
+  );
+
+  @protected
+  LoudnessTargetView dco_decode_loudness_target_view(dynamic raw);
+
+  @protected
+  LoudnessView dco_decode_loudness_view(dynamic raw);
 
   @protected
   MediaArtifactBytesView dco_decode_media_artifact_bytes_view(dynamic raw);
@@ -316,7 +527,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  AssetBytesView? dco_decode_opt_box_autoadd_asset_bytes_view(dynamic raw);
+
+  @protected
+  AssetEntryView? dco_decode_opt_box_autoadd_asset_entry_view(dynamic raw);
+
+  @protected
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
+
+  @protected
+  DeliveryReceiptView? dco_decode_opt_box_autoadd_delivery_receipt_view(
+    dynamic raw,
+  );
+
+  @protected
+  double? dco_decode_opt_box_autoadd_f_32(dynamic raw);
 
   @protected
   double? dco_decode_opt_box_autoadd_f_64(dynamic raw);
@@ -325,9 +550,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? dco_decode_opt_box_autoadd_i_32(dynamic raw);
 
   @protected
+  LoudnessTargetView? dco_decode_opt_box_autoadd_loudness_target_view(
+    dynamic raw,
+  );
+
+  @protected
+  LoudnessView? dco_decode_opt_box_autoadd_loudness_view(dynamic raw);
+
+  @protected
   MediaArtifactBytesView? dco_decode_opt_box_autoadd_media_artifact_bytes_view(
     dynamic raw,
   );
+
+  @protected
+  PreviewScopesView? dco_decode_opt_box_autoadd_preview_scopes_view(
+    dynamic raw,
+  );
+
+  @protected
+  ProjectLoudnessCorrectionView?
+  dco_decode_opt_box_autoadd_project_loudness_correction_view(dynamic raw);
 
   @protected
   ProjectTextBackgroundView?
@@ -360,13 +602,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  TrackLevelView? dco_decode_opt_box_autoadd_track_level_view(dynamic raw);
+
+  @protected
+  TransitionReferenceView? dco_decode_opt_box_autoadd_transition_reference_view(
+    dynamic raw,
+  );
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_16(dynamic raw);
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
   BigInt? dco_decode_opt_box_autoadd_u_64(dynamic raw);
 
   @protected
+  int? dco_decode_opt_box_autoadd_u_8(dynamic raw);
+
+  @protected
+  UserAssetView? dco_decode_opt_box_autoadd_user_asset_view(dynamic raw);
+
+  @protected
+  Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
+
+  @protected
   PerformanceReportView dco_decode_performance_report_view(dynamic raw);
+
+  @protected
+  PresetTermsInput dco_decode_preset_terms_input(dynamic raw);
 
   @protected
   PreviewFrameStepView dco_decode_preview_frame_step_view(dynamic raw);
@@ -377,10 +642,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PreviewScopesView dco_decode_preview_scopes_view(dynamic raw);
+
+  @protected
   ProjectActionResult dco_decode_project_action_result(dynamic raw);
 
   @protected
+  ProjectAudioBusView dco_decode_project_audio_bus_view(dynamic raw);
+
+  @protected
   ProjectBridgeError dco_decode_project_bridge_error(dynamic raw);
+
+  @protected
+  ProjectBusResult dco_decode_project_bus_result(dynamic raw);
 
   @protected
   ProjectCaptionCueView dco_decode_project_caption_cue_view(dynamic raw);
@@ -393,6 +667,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectClipAnimationView dco_decode_project_clip_animation_view(dynamic raw);
 
   @protected
+  ProjectClipTrackingView dco_decode_project_clip_tracking_view(dynamic raw);
+
+  @protected
+  ProjectCompositionDependencyView
+  dco_decode_project_composition_dependency_view(dynamic raw);
+
+  @protected
+  ProjectCompositionRefreshView dco_decode_project_composition_refresh_view(
+    dynamic raw,
+  );
+
+  @protected
+  ProjectCompositionView dco_decode_project_composition_view(dynamic raw);
+
+  @protected
   ProjectExportJobView dco_decode_project_export_job_view(dynamic raw);
 
   @protected
@@ -402,10 +691,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectKeyframeView dco_decode_project_keyframe_view(dynamic raw);
 
   @protected
+  ProjectLoudnessCorrectionView dco_decode_project_loudness_correction_view(
+    dynamic raw,
+  );
+
+  @protected
+  ProjectLutView dco_decode_project_lut_view(dynamic raw);
+
+  @protected
   ProjectMediaItemView dco_decode_project_media_item_view(dynamic raw);
 
   @protected
   ProjectMediaPageView dco_decode_project_media_page_view(dynamic raw);
+
+  @protected
+  ProjectMissingMediaRelinkView dco_decode_project_missing_media_relink_view(
+    dynamic raw,
+  );
+
+  @protected
+  ProjectMissingMediaSkipView dco_decode_project_missing_media_skip_view(
+    dynamic raw,
+  );
 
   @protected
   ProjectModelDownloadView dco_decode_project_model_download_view(dynamic raw);
@@ -417,6 +724,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectPreviewStateView dco_decode_project_preview_state_view(dynamic raw);
+
+  @protected
+  ProjectSequenceListView dco_decode_project_sequence_list_view(dynamic raw);
+
+  @protected
+  ProjectSequenceTimelineView dco_decode_project_sequence_timeline_view(
+    dynamic raw,
+  );
+
+  @protected
+  ProjectSequenceTrackView dco_decode_project_sequence_track_view(dynamic raw);
+
+  @protected
+  ProjectSequenceView dco_decode_project_sequence_view(dynamic raw);
+
+  @protected
+  ProjectShaderListView dco_decode_project_shader_list_view(dynamic raw);
+
+  @protected
+  ProjectShaderView dco_decode_project_shader_view(dynamic raw);
 
   @protected
   ProjectTextBackgroundView dco_decode_project_text_background_view(
@@ -511,10 +838,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RationalTimeView dco_decode_rational_time_view(dynamic raw);
 
   @protected
+  (String, String) dco_decode_record_string_string(dynamic raw);
+
+  @protected
   RecoveryActionResult dco_decode_recovery_action_result(dynamic raw);
 
   @protected
   RecoveryInspectionView dco_decode_recovery_inspection_view(dynamic raw);
+
+  @protected
+  RememberedGroup dco_decode_remembered_group(dynamic raw);
+
+  @protected
+  RememberedSession dco_decode_remembered_session(dynamic raw);
+
+  @protected
+  RememberedTab dco_decode_remembered_tab(dynamic raw);
 
   @protected
   SequenceCanvasView dco_decode_sequence_canvas_view(dynamic raw);
@@ -555,6 +894,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TimelineTrimEdgeView dco_decode_timeline_trim_edge_view(dynamic raw);
 
   @protected
+  TrackLevelView dco_decode_track_level_view(dynamic raw);
+
+  @protected
+  TransitionPresetSaveView dco_decode_transition_preset_save_view(dynamic raw);
+
+  @protected
+  TransitionPresetView dco_decode_transition_preset_view(dynamic raw);
+
+  @protected
+  TransitionReferenceView dco_decode_transition_reference_view(dynamic raw);
+
+  @protected
   int dco_decode_u_16(dynamic raw);
 
   @protected
@@ -570,7 +921,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void dco_decode_unit(dynamic raw);
 
   @protected
+  UserAssetLicenceInput dco_decode_user_asset_licence_input(dynamic raw);
+
+  @protected
+  UserAssetResult dco_decode_user_asset_result(dynamic raw);
+
+  @protected
+  UserAssetView dco_decode_user_asset_view(dynamic raw);
+
+  @protected
   BigInt dco_decode_usize(dynamic raw);
+
+  @protected
+  WorkspaceFindingView dco_decode_workspace_finding_view(dynamic raw);
+
+  @protected
+  WorkspaceGroupRecord dco_decode_workspace_group_record(dynamic raw);
+
+  @protected
+  WorkspaceProjectRecord dco_decode_workspace_project_record(dynamic raw);
+
+  @protected
+  WorkspaceView dco_decode_workspace_view(dynamic raw);
 
   @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
@@ -618,10 +990,40 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppInfo sse_decode_app_info(SseDeserializer deserializer);
 
   @protected
+  AssetBytesView sse_decode_asset_bytes_view(SseDeserializer deserializer);
+
+  @protected
+  AssetEntryView sse_decode_asset_entry_view(SseDeserializer deserializer);
+
+  @protected
+  AssetQuery sse_decode_asset_query(SseDeserializer deserializer);
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  AssetBytesView sse_decode_box_autoadd_asset_bytes_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AssetEntryView sse_decode_box_autoadd_asset_entry_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AssetQuery sse_decode_box_autoadd_asset_query(SseDeserializer deserializer);
+
+  @protected
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  DeliveryReceiptView sse_decode_box_autoadd_delivery_receipt_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  double sse_decode_box_autoadd_f_32(SseDeserializer deserializer);
 
   @protected
   double sse_decode_box_autoadd_f_64(SseDeserializer deserializer);
@@ -630,12 +1032,38 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int sse_decode_box_autoadd_i_32(SseDeserializer deserializer);
 
   @protected
+  LoudnessTargetView sse_decode_box_autoadd_loudness_target_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LoudnessView sse_decode_box_autoadd_loudness_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   MediaArtifactBytesView sse_decode_box_autoadd_media_artifact_bytes_view(
     SseDeserializer deserializer,
   );
 
   @protected
+  PresetTermsInput sse_decode_box_autoadd_preset_terms_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PreviewScopesView sse_decode_box_autoadd_preview_scopes_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ProjectClipAnimationView sse_decode_box_autoadd_project_clip_animation_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectLoudnessCorrectionView
+  sse_decode_box_autoadd_project_loudness_correction_view(
     SseDeserializer deserializer,
   );
 
@@ -692,10 +1120,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  TrackLevelView sse_decode_box_autoadd_track_level_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TransitionReferenceView sse_decode_box_autoadd_transition_reference_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  int sse_decode_box_autoadd_u_16(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
   BigInt sse_decode_box_autoadd_u_64(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_box_autoadd_u_8(SseDeserializer deserializer);
+
+  @protected
+  UserAssetLicenceInput sse_decode_box_autoadd_user_asset_licence_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  UserAssetView sse_decode_box_autoadd_user_asset_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   Capability sse_decode_capability(SseDeserializer deserializer);
@@ -706,7 +1160,51 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  CompanionRunView sse_decode_companion_run_view(SseDeserializer deserializer);
+
+  @protected
   DecoderProbeView sse_decode_decoder_probe_view(SseDeserializer deserializer);
+
+  @protected
+  DeliveryDifferenceView sse_decode_delivery_difference_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DeliveryReceiptView sse_decode_delivery_receipt_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  EffectCatalogEntryView sse_decode_effect_catalog_entry_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  EffectParameterValueView sse_decode_effect_parameter_value_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  EffectPresetEntryView sse_decode_effect_preset_entry_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  EffectPresetSaveView sse_decode_effect_preset_save_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  EffectPresetView sse_decode_effect_preset_view(SseDeserializer deserializer);
+
+  @protected
+  EffectPreviewView sse_decode_effect_preview_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  EffectUsageView sse_decode_effect_usage_view(SseDeserializer deserializer);
 
   @protected
   EncoderProbeView sse_decode_encoder_probe_view(SseDeserializer deserializer);
@@ -752,10 +1250,45 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
+  List<AssetEntryView> sse_decode_list_asset_entry_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<Capability> sse_decode_list_capability(SseDeserializer deserializer);
 
   @protected
+  List<CompanionRunView> sse_decode_list_companion_run_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<DecoderProbeView> sse_decode_list_decoder_probe_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<DeliveryDifferenceView> sse_decode_list_delivery_difference_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<EffectCatalogEntryView> sse_decode_list_effect_catalog_entry_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<EffectParameterValueView> sse_decode_list_effect_parameter_value_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<EffectPresetEntryView> sse_decode_list_effect_preset_entry_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<EffectPresetView> sse_decode_list_effect_preset_view(
     SseDeserializer deserializer,
   );
 
@@ -790,16 +1323,44 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  Float32List sse_decode_list_prim_f_32_strict(SseDeserializer deserializer);
+
+  @protected
   List<double> sse_decode_list_prim_f_64_loose(SseDeserializer deserializer);
 
   @protected
   Float64List sse_decode_list_prim_f_64_strict(SseDeserializer deserializer);
 
   @protected
+  Int32List sse_decode_list_prim_i_32_strict(SseDeserializer deserializer);
+
+  @protected
+  Uint32List sse_decode_list_prim_u_32_strict(SseDeserializer deserializer);
+
+  @protected
+  List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer);
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<ProjectAudioBusView> sse_decode_list_project_audio_bus_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ProjectCaptionCueView> sse_decode_list_project_caption_cue_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ProjectCompositionDependencyView>
+  sse_decode_list_project_composition_dependency_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ProjectCompositionView> sse_decode_list_project_composition_view(
     SseDeserializer deserializer,
   );
 
@@ -809,7 +1370,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ProjectLutView> sse_decode_list_project_lut_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ProjectMediaItemView> sse_decode_list_project_media_item_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ProjectMissingMediaSkipView>
+  sse_decode_list_project_missing_media_skip_view(SseDeserializer deserializer);
+
+  @protected
+  List<ProjectSequenceTrackView> sse_decode_list_project_sequence_track_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ProjectSequenceView> sse_decode_list_project_sequence_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ProjectShaderView> sse_decode_list_project_shader_view(
     SseDeserializer deserializer,
   );
 
@@ -837,6 +1422,59 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   sse_decode_list_project_transcription_model_option_view(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<(String, String)> sse_decode_list_record_string_string(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<RememberedGroup> sse_decode_list_remembered_group(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<RememberedTab> sse_decode_list_remembered_tab(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<TrackLevelView> sse_decode_list_track_level_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<TransitionPresetView> sse_decode_list_transition_preset_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<UserAssetView> sse_decode_list_user_asset_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<WorkspaceFindingView> sse_decode_list_workspace_finding_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<WorkspaceGroupRecord> sse_decode_list_workspace_group_record(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<WorkspaceProjectRecord> sse_decode_list_workspace_project_record(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LoudnessTargetView sse_decode_loudness_target_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LoudnessView sse_decode_loudness_view(SseDeserializer deserializer);
 
   @protected
   MediaArtifactBytesView sse_decode_media_artifact_bytes_view(
@@ -918,7 +1556,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  AssetBytesView? sse_decode_opt_box_autoadd_asset_bytes_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AssetEntryView? sse_decode_opt_box_autoadd_asset_entry_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  DeliveryReceiptView? sse_decode_opt_box_autoadd_delivery_receipt_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  double? sse_decode_opt_box_autoadd_f_32(SseDeserializer deserializer);
 
   @protected
   double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer);
@@ -927,7 +1583,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? sse_decode_opt_box_autoadd_i_32(SseDeserializer deserializer);
 
   @protected
+  LoudnessTargetView? sse_decode_opt_box_autoadd_loudness_target_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LoudnessView? sse_decode_opt_box_autoadd_loudness_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   MediaArtifactBytesView? sse_decode_opt_box_autoadd_media_artifact_bytes_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PreviewScopesView? sse_decode_opt_box_autoadd_preview_scopes_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectLoudnessCorrectionView?
+  sse_decode_opt_box_autoadd_project_loudness_correction_view(
     SseDeserializer deserializer,
   );
 
@@ -976,15 +1653,42 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  TrackLevelView? sse_decode_opt_box_autoadd_track_level_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TransitionReferenceView? sse_decode_opt_box_autoadd_transition_reference_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_16(SseDeserializer deserializer);
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
   BigInt? sse_decode_opt_box_autoadd_u_64(SseDeserializer deserializer);
 
   @protected
+  int? sse_decode_opt_box_autoadd_u_8(SseDeserializer deserializer);
+
+  @protected
+  UserAssetView? sse_decode_opt_box_autoadd_user_asset_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
   PerformanceReportView sse_decode_performance_report_view(
     SseDeserializer deserializer,
   );
+
+  @protected
+  PresetTermsInput sse_decode_preset_terms_input(SseDeserializer deserializer);
 
   @protected
   PreviewFrameStepView sse_decode_preview_frame_step_view(
@@ -997,7 +1701,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PreviewScopesView sse_decode_preview_scopes_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ProjectActionResult sse_decode_project_action_result(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectAudioBusView sse_decode_project_audio_bus_view(
     SseDeserializer deserializer,
   );
 
@@ -1005,6 +1719,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectBridgeError sse_decode_project_bridge_error(
     SseDeserializer deserializer,
   );
+
+  @protected
+  ProjectBusResult sse_decode_project_bus_result(SseDeserializer deserializer);
 
   @protected
   ProjectCaptionCueView sse_decode_project_caption_cue_view(
@@ -1017,6 +1734,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectClipAnimationView sse_decode_project_clip_animation_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectClipTrackingView sse_decode_project_clip_tracking_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectCompositionDependencyView
+  sse_decode_project_composition_dependency_view(SseDeserializer deserializer);
+
+  @protected
+  ProjectCompositionRefreshView sse_decode_project_composition_refresh_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectCompositionView sse_decode_project_composition_view(
     SseDeserializer deserializer,
   );
 
@@ -1036,12 +1772,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ProjectLoudnessCorrectionView sse_decode_project_loudness_correction_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectLutView sse_decode_project_lut_view(SseDeserializer deserializer);
+
+  @protected
   ProjectMediaItemView sse_decode_project_media_item_view(
     SseDeserializer deserializer,
   );
 
   @protected
   ProjectMediaPageView sse_decode_project_media_page_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectMissingMediaRelinkView sse_decode_project_missing_media_relink_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectMissingMediaSkipView sse_decode_project_missing_media_skip_view(
     SseDeserializer deserializer,
   );
 
@@ -1057,6 +1811,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectPreviewStateView sse_decode_project_preview_state_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectSequenceListView sse_decode_project_sequence_list_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectSequenceTimelineView sse_decode_project_sequence_timeline_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectSequenceTrackView sse_decode_project_sequence_track_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectSequenceView sse_decode_project_sequence_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectShaderListView sse_decode_project_shader_list_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectShaderView sse_decode_project_shader_view(
     SseDeserializer deserializer,
   );
 
@@ -1167,6 +1951,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RationalTimeView sse_decode_rational_time_view(SseDeserializer deserializer);
 
   @protected
+  (String, String) sse_decode_record_string_string(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RecoveryActionResult sse_decode_recovery_action_result(
     SseDeserializer deserializer,
   );
@@ -1175,6 +1964,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RecoveryInspectionView sse_decode_recovery_inspection_view(
     SseDeserializer deserializer,
   );
+
+  @protected
+  RememberedGroup sse_decode_remembered_group(SseDeserializer deserializer);
+
+  @protected
+  RememberedSession sse_decode_remembered_session(SseDeserializer deserializer);
+
+  @protected
+  RememberedTab sse_decode_remembered_tab(SseDeserializer deserializer);
 
   @protected
   SequenceCanvasView sse_decode_sequence_canvas_view(
@@ -1225,6 +2023,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  TrackLevelView sse_decode_track_level_view(SseDeserializer deserializer);
+
+  @protected
+  TransitionPresetSaveView sse_decode_transition_preset_save_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TransitionPresetView sse_decode_transition_preset_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TransitionReferenceView sse_decode_transition_reference_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int sse_decode_u_16(SseDeserializer deserializer);
 
   @protected
@@ -1240,7 +2056,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_decode_unit(SseDeserializer deserializer);
 
   @protected
+  UserAssetLicenceInput sse_decode_user_asset_licence_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  UserAssetResult sse_decode_user_asset_result(SseDeserializer deserializer);
+
+  @protected
+  UserAssetView sse_decode_user_asset_view(SseDeserializer deserializer);
+
+  @protected
   BigInt sse_decode_usize(SseDeserializer deserializer);
+
+  @protected
+  WorkspaceFindingView sse_decode_workspace_finding_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  WorkspaceGroupRecord sse_decode_workspace_group_record(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  WorkspaceProjectRecord sse_decode_workspace_project_record(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  WorkspaceView sse_decode_workspace_view(SseDeserializer deserializer);
 
   @protected
   void sse_encode_AnyhowException(
@@ -1295,10 +2140,52 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_app_info(AppInfo self, SseSerializer serializer);
 
   @protected
+  void sse_encode_asset_bytes_view(
+    AssetBytesView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_asset_entry_view(
+    AssetEntryView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_asset_query(AssetQuery self, SseSerializer serializer);
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_asset_bytes_view(
+    AssetBytesView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_asset_entry_view(
+    AssetEntryView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_asset_query(
+    AssetQuery self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_delivery_receipt_view(
+    DeliveryReceiptView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_f_32(double self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer);
@@ -1307,14 +2194,44 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_i_32(int self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_loudness_target_view(
+    LoudnessTargetView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_loudness_view(
+    LoudnessView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_media_artifact_bytes_view(
     MediaArtifactBytesView self,
     SseSerializer serializer,
   );
 
   @protected
+  void sse_encode_box_autoadd_preset_terms_input(
+    PresetTermsInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_preview_scopes_view(
+    PreviewScopesView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_project_clip_animation_view(
     ProjectClipAnimationView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_project_loudness_correction_view(
+    ProjectLoudnessCorrectionView self,
     SseSerializer serializer,
   );
 
@@ -1379,10 +2296,40 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_track_level_view(
+    TrackLevelView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_transition_reference_view(
+    TransitionReferenceView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_u_16(int self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_u_64(BigInt self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_u_8(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_user_asset_licence_input(
+    UserAssetLicenceInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_user_asset_view(
+    UserAssetView self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_capability(Capability self, SseSerializer serializer);
@@ -1394,8 +2341,68 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_companion_run_view(
+    CompanionRunView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_decoder_probe_view(
     DecoderProbeView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_delivery_difference_view(
+    DeliveryDifferenceView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_delivery_receipt_view(
+    DeliveryReceiptView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_effect_catalog_entry_view(
+    EffectCatalogEntryView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_effect_parameter_value_view(
+    EffectParameterValueView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_effect_preset_entry_view(
+    EffectPresetEntryView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_effect_preset_save_view(
+    EffectPresetSaveView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_effect_preset_view(
+    EffectPresetView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_effect_preview_view(
+    EffectPreviewView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_effect_usage_view(
+    EffectUsageView self,
     SseSerializer serializer,
   );
 
@@ -1457,14 +2464,56 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_asset_entry_view(
+    List<AssetEntryView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_capability(
     List<Capability> self,
     SseSerializer serializer,
   );
 
   @protected
+  void sse_encode_list_companion_run_view(
+    List<CompanionRunView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_decoder_probe_view(
     List<DecoderProbeView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_delivery_difference_view(
+    List<DeliveryDifferenceView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_effect_catalog_entry_view(
+    List<EffectCatalogEntryView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_effect_parameter_value_view(
+    List<EffectParameterValueView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_effect_preset_entry_view(
+    List<EffectPresetEntryView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_effect_preset_view(
+    List<EffectPresetView> self,
     SseSerializer serializer,
   );
 
@@ -1505,6 +2554,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_prim_f_32_strict(
+    Float32List self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_f_64_loose(
     List<double> self,
     SseSerializer serializer,
@@ -1517,8 +2572,29 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_prim_i_32_strict(
+    Int32List self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prim_u_32_strict(
+    Uint32List self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prim_u_8_loose(List<int> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_project_audio_bus_view(
+    List<ProjectAudioBusView> self,
     SseSerializer serializer,
   );
 
@@ -1529,14 +2605,56 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_project_composition_dependency_view(
+    List<ProjectCompositionDependencyView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_project_composition_view(
+    List<ProjectCompositionView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_project_keyframe_view(
     List<ProjectKeyframeView> self,
     SseSerializer serializer,
   );
 
   @protected
+  void sse_encode_list_project_lut_view(
+    List<ProjectLutView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_project_media_item_view(
     List<ProjectMediaItemView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_project_missing_media_skip_view(
+    List<ProjectMissingMediaSkipView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_project_sequence_track_view(
+    List<ProjectSequenceTrackView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_project_sequence_view(
+    List<ProjectSequenceView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_project_shader_view(
+    List<ProjectShaderView> self,
     SseSerializer serializer,
   );
 
@@ -1569,6 +2687,69 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<ProjectTranscriptionModelOptionView> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_record_string_string(
+    List<(String, String)> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_remembered_group(
+    List<RememberedGroup> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_remembered_tab(
+    List<RememberedTab> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_track_level_view(
+    List<TrackLevelView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_transition_preset_view(
+    List<TransitionPresetView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_user_asset_view(
+    List<UserAssetView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_workspace_finding_view(
+    List<WorkspaceFindingView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_workspace_group_record(
+    List<WorkspaceGroupRecord> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_workspace_project_record(
+    List<WorkspaceProjectRecord> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_loudness_target_view(
+    LoudnessTargetView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_loudness_view(LoudnessView self, SseSerializer serializer);
 
   @protected
   void sse_encode_media_artifact_bytes_view(
@@ -1670,7 +2851,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_asset_bytes_view(
+    AssetBytesView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_asset_entry_view(
+    AssetEntryView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_delivery_receipt_view(
+    DeliveryReceiptView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_f_32(double? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer);
@@ -1679,8 +2881,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_i_32(int? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_loudness_target_view(
+    LoudnessTargetView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_loudness_view(
+    LoudnessView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_media_artifact_bytes_view(
     MediaArtifactBytesView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_preview_scopes_view(
+    PreviewScopesView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_project_loudness_correction_view(
+    ProjectLoudnessCorrectionView? self,
     SseSerializer serializer,
   );
 
@@ -1733,14 +2959,50 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_track_level_view(
+    TrackLevelView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_transition_reference_view(
+    TransitionReferenceView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_16(int? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_u_64(BigInt? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_u_8(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_user_asset_view(
+    UserAssetView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_list_prim_u_8_strict(
+    Uint8List? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_performance_report_view(
     PerformanceReportView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_preset_terms_input(
+    PresetTermsInput self,
     SseSerializer serializer,
   );
 
@@ -1757,14 +3019,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_preview_scopes_view(
+    PreviewScopesView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_project_action_result(
     ProjectActionResult self,
     SseSerializer serializer,
   );
 
   @protected
+  void sse_encode_project_audio_bus_view(
+    ProjectAudioBusView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_project_bridge_error(
     ProjectBridgeError self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_bus_result(
+    ProjectBusResult self,
     SseSerializer serializer,
   );
 
@@ -1787,6 +3067,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_project_clip_tracking_view(
+    ProjectClipTrackingView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_composition_dependency_view(
+    ProjectCompositionDependencyView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_composition_refresh_view(
+    ProjectCompositionRefreshView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_composition_view(
+    ProjectCompositionView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_project_export_job_view(
     ProjectExportJobView self,
     SseSerializer serializer,
@@ -1805,6 +3109,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_project_loudness_correction_view(
+    ProjectLoudnessCorrectionView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_lut_view(
+    ProjectLutView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_project_media_item_view(
     ProjectMediaItemView self,
     SseSerializer serializer,
@@ -1813,6 +3129,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_media_page_view(
     ProjectMediaPageView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_missing_media_relink_view(
+    ProjectMissingMediaRelinkView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_missing_media_skip_view(
+    ProjectMissingMediaSkipView self,
     SseSerializer serializer,
   );
 
@@ -1831,6 +3159,42 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_preview_state_view(
     ProjectPreviewStateView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_sequence_list_view(
+    ProjectSequenceListView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_sequence_timeline_view(
+    ProjectSequenceTimelineView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_sequence_track_view(
+    ProjectSequenceTrackView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_sequence_view(
+    ProjectSequenceView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_shader_list_view(
+    ProjectShaderListView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_shader_view(
+    ProjectShaderView self,
     SseSerializer serializer,
   );
 
@@ -1964,6 +3328,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_record_string_string(
+    (String, String) self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_recovery_action_result(
     RecoveryActionResult self,
     SseSerializer serializer,
@@ -1974,6 +3344,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     RecoveryInspectionView self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_remembered_group(
+    RememberedGroup self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_remembered_session(
+    RememberedSession self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_remembered_tab(RememberedTab self, SseSerializer serializer);
 
   @protected
   void sse_encode_sequence_canvas_view(
@@ -2036,6 +3421,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_track_level_view(
+    TrackLevelView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_transition_preset_save_view(
+    TransitionPresetSaveView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_transition_preset_view(
+    TransitionPresetView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_transition_reference_view(
+    TransitionReferenceView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_u_16(int self, SseSerializer serializer);
 
   @protected
@@ -2051,7 +3460,43 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_unit(void self, SseSerializer serializer);
 
   @protected
+  void sse_encode_user_asset_licence_input(
+    UserAssetLicenceInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_user_asset_result(
+    UserAssetResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_user_asset_view(UserAssetView self, SseSerializer serializer);
+
+  @protected
   void sse_encode_usize(BigInt self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_workspace_finding_view(
+    WorkspaceFindingView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_workspace_group_record(
+    WorkspaceGroupRecord self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_workspace_project_record(
+    WorkspaceProjectRecord self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_workspace_view(WorkspaceView self, SseSerializer serializer);
 }
 
 // Section: wire_class

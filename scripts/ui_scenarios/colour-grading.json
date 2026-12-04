@@ -1,0 +1,217 @@
+{
+  "name": "colour-grading",
+  "harness": "or_ui",
+  "description": "Grades a clip from the inspector: exposure, temperature, vibrance, a vignette, a hue rotation, a posterise and a sharpen, applies them in one command, saves, and proves every one reached the project file. A passing run means grading is reachable without the CLI and that a field a person typed is the value the project keeps.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "budget_ms": 600000,
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Grading"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Import a video",
+      "budget_ms": 20000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-import-media"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "long720",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Insert",
+      "budget_ms": 15000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 800
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-visual-exposure"
+      },
+      "scroll": "inspector-scroll",
+      "dy": -300,
+      "steps": 14
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "inspector-visual-exposure"
+      },
+      "value": "1.5"
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-visual-temperature"
+      },
+      "scroll": "inspector-scroll",
+      "dy": -200,
+      "steps": 10
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "inspector-visual-temperature"
+      },
+      "value": "30"
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-visual-vibrance"
+      },
+      "scroll": "inspector-scroll",
+      "dy": -200,
+      "steps": 10
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "inspector-visual-vibrance"
+      },
+      "value": "40"
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-visual-vignette"
+      },
+      "scroll": "inspector-scroll",
+      "dy": -200,
+      "steps": 10
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "inspector-visual-vignette"
+      },
+      "value": "50"
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-visual-posterize_levels"
+      },
+      "scroll": "inspector-scroll",
+      "dy": -200,
+      "steps": 10
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "inspector-visual-posterize_levels"
+      },
+      "value": "8"
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-visual-apply"
+      },
+      "scroll": "inspector-scroll",
+      "dy": 300,
+      "steps": 16
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "inspector-visual-apply"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1500
+    },
+    {
+      "op": "expect_absent",
+      "key": "inspector-error"
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "shot",
+      "name": "graded"
+    },
+    {
+      "op": "tree",
+      "name": "graded"
+    }
+  ],
+  "hosts": [
+    "macos",
+    "linux",
+    "windows"
+  ]
+}

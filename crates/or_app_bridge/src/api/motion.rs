@@ -157,6 +157,63 @@ pub fn materialize_motion_scene_from_code(
     )
 }
 
+/// The code path, told about each frame and given a way to be stopped.
+///
+/// The job a composition row starts goes through this one, so a render from a row is the SAME
+/// render a person gets by hand — same tokeniser, same canvas, same encoder — with two facts
+/// leaving it as it runs. Splitting it would be a second implementation of a materialisation, and
+/// the two would disagree the first time either grew a rule.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn materialize_motion_scene_from_code_told(
+    source_path: &str,
+    output_path: &Path,
+    frame_rate_numerator: u32,
+    frame_rate_denominator: u32,
+    width: u32,
+    height: u32,
+    title: &str,
+    progress: &mut dyn FnMut(u64, u64),
+    cancelled: Option<&std::sync::atomic::AtomicBool>,
+) -> MotionMaterializationView {
+    let source = match std::fs::read(source_path) {
+        Ok(source) => source,
+        Err(error) => {
+            return failure(
+                "MOTION_SOURCE_UNREADABLE",
+                format!("The code source could not be read: {error}"),
+                output_path,
+            );
+        }
+    };
+    let options = or_motion::CodeSceneOptions {
+        title: if title.trim().is_empty() {
+            "Illustration".to_owned()
+        } else {
+            title.to_owned()
+        },
+        canvas: or_motion::MotionCanvas { width, height },
+        ..or_motion::CodeSceneOptions::default()
+    };
+    let language = or_motion::CodeLanguage::from_path(source_path);
+    let scene = match or_motion::scene_from_source(&source, language, &options) {
+        Ok(scene) => scene,
+        Err(error) => return failure(error.code(), error.code().to_owned(), output_path),
+    };
+    materialize_parsed_scene_told(
+        &scene,
+        output_path,
+        frame_rate_numerator,
+        frame_rate_denominator,
+        width,
+        height,
+        &BTreeMap::new(),
+        Some(MaterializationSink {
+            progress,
+            cancelled,
+        }),
+    )
+}
+
 fn output_directory_of(scene_path: &str) -> PathBuf {
     Path::new(scene_path)
         .parent()
@@ -174,6 +231,45 @@ fn materialize_parsed_scene(
     height: u32,
     images: &BTreeMap<String, MotionImage>,
 ) -> MotionMaterializationView {
+    materialize_parsed_scene_told(
+        scene,
+        output,
+        frame_rate_numerator,
+        frame_rate_denominator,
+        width,
+        height,
+        images,
+        None,
+    )
+}
+
+/// One frame of a materialisation, as somebody outside the encoder needs to hear it.
+///
+/// Two facts and no more. A progress report needs `index` and the total, which the caller knows
+/// before the first frame (`or_render::motion_frame_count`). Asking "should I stop" BETWEEN frames
+/// rather than inside one is what makes a cancelled render leave a whole frame's worth of work
+/// finished instead of half a buffer.
+pub(crate) struct MaterializationSink<'a> {
+    pub(crate) progress: &'a mut dyn FnMut(u64, u64),
+    pub(crate) cancelled: Option<&'a std::sync::atomic::AtomicBool>,
+}
+
+/// The shared materialiser, told about each frame as it is written.
+///
+/// `sink` is `None` for every existing caller: a render nobody is watching has nothing to report
+/// to, and threading an `Option` keeps the old behaviour byte for byte because the writer, the
+/// rasteriser and the order are untouched.
+#[allow(clippy::too_many_arguments)]
+fn materialize_parsed_scene_told(
+    scene: &or_motion::MotionScene,
+    output: &Path,
+    frame_rate_numerator: u32,
+    frame_rate_denominator: u32,
+    width: u32,
+    height: u32,
+    images: &BTreeMap<String, MotionImage>,
+    mut sink: Option<MaterializationSink<'_>>,
+) -> MotionMaterializationView {
     if frame_rate_numerator == 0 || frame_rate_denominator == 0 {
         return failure(
             "MOTION_INVALID_FRAME_RATE",
@@ -181,7 +277,38 @@ fn materialize_parsed_scene(
             output,
         );
     }
-    let validation = validate_scene(scene);
+    let mut validation = validate_scene(scene);
+    // A character the bundled faces lack draws nothing, so materialising it would
+    // write a picture with a character missing and report success. Refused here,
+    // where the author is still looking at the scene, with the code point named.
+    for node in &scene.nodes {
+        let Some(text) = node.text.as_deref() else {
+            continue;
+        };
+        if text.trim().is_empty() {
+            continue;
+        }
+        let missing = or_render::TextRasterizer::new()
+            .uncovered_characters(text, or_core::TextFormatting::default());
+        if missing.is_empty() {
+            continue;
+        }
+        validation.ok = false;
+        validation.errors.push(or_motion::MotionDiagnostic {
+            code: "MOTION_UNRENDERABLE_TEXT".to_owned(),
+            path: format!("nodes[{}]", node.node_id),
+            message: format!(
+                "{} would draw nothing: {} {} not in the bundled faces",
+                text,
+                missing
+                    .iter()
+                    .map(|entry| entry.code_point.clone())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                if missing.len() == 1 { "is" } else { "are" },
+            ),
+        });
+    }
     if !validation.ok {
         let first = validation
             .errors
@@ -241,17 +368,28 @@ fn materialize_parsed_scene(
     // type describes rasterisation only, so an encoder failure is carried out in a
     // local and reported as itself rather than being disguised as a canvas problem.
     let mut encoder_failure: Option<String> = None;
-    let encoded = or_render::for_each_motion_frame_with_images(
+    let cancelled = sink.as_ref().and_then(|told| told.cancelled);
+    let total = frame_count;
+    let encoded = or_render::for_each_motion_frame_cancellable(
         scene,
         frame_rate_numerator,
         frame_rate_denominator,
         images,
+        cancelled,
         |index, frame| {
             if encoder_failure.is_some() {
                 return Err(or_render::MotionRasterError::InvalidCanvas);
             }
             match writer.write_video_frame(frame.pixels(), frame.width(), frame.height(), index) {
-                Ok(()) => Ok(()),
+                Ok(()) => {
+                    // AFTER the frame is in the encoder, not before: progress that runs ahead of
+                    // the work is progress a person cannot trust, and the whole point of a bar is
+                    // that it can be believed.
+                    if let Some(told) = sink.as_mut() {
+                        (told.progress)(index + 1, total);
+                    }
+                    Ok(())
+                }
                 Err(error) => {
                     encoder_failure = Some(error.to_string());
                     Err(or_render::MotionRasterError::InvalidCanvas)
@@ -321,19 +459,19 @@ mod tests {
         serde_json::to_string(&scene).expect("a scene serialises")
     }
 
-    fn scene_file(name: &str, source: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!(
-            "or-motion-bridge-{}-{name}.json",
-            std::process::id()
-        ));
-        std::fs::write(&path, source).unwrap();
-        path
+    /// A scene file inside a folder that removes itself, returned with its guard.
+    fn scene_file(name: &str, source: &str) -> (or_scratch::Scratch, PathBuf) {
+        let guard = or_scratch::Scratch::new(name);
+        let path = guard.join(&format!("scene-{name}.json"));
+        std::fs::write(&path, source).expect("the fixture writes");
+        (guard, path)
     }
 
     #[test]
     fn refuses_code_it_cannot_read_or_build() {
-        let missing = std::env::temp_dir().join("or-motion-bridge-no-source.rs");
-        let output = std::env::temp_dir().join("or-motion-bridge-no-source.mkv");
+        let home = or_scratch::Scratch::new("no-source");
+        let missing = home.join("absent.rs");
+        let output = home.join("absent.mkv");
         let view = materialize_motion_scene_from_code(
             missing.display().to_string(),
             output.display().to_string(),
@@ -351,12 +489,11 @@ mod tests {
     #[test]
     #[ignore = "encodes with the codec-enabled FFmpeg profile; run with the lane's helper"]
     fn materialises_a_scene_built_from_code() {
-        let source = scene_file(
+        let (_guard_sample, source) = scene_file(
             "motion_sample.rs",
             "fn main() {\n    let edit = \"make the timeline feel direct\";\n    println!(\"Hello, {edit}!\");\n}\n",
         );
-        let output =
-            std::env::temp_dir().join(format!("or-motion-from-code-{}.mkv", std::process::id()));
+        let output = _guard_sample.join("from-code.mkv");
         let _ = std::fs::remove_file(&output);
         let view = materialize_motion_scene_from_code(
             source.display().to_string(),
@@ -395,8 +532,8 @@ mod tests {
 
     #[test]
     fn refuses_a_frame_rate_it_cannot_materialise() {
-        let scene = scene_file("rate", &scene_source());
-        let output = std::env::temp_dir().join("or-motion-bridge-rate.mkv");
+        let (_guardrate, scene) = scene_file("rate", &scene_source());
+        let output = _guardrate.join("rate.mkv");
         let view = materialize_motion_scene(
             scene.display().to_string(),
             output.display().to_string(),
@@ -413,8 +550,9 @@ mod tests {
 
     #[test]
     fn refuses_a_scene_it_cannot_read_or_validate() {
-        let missing = std::env::temp_dir().join("or-motion-bridge-missing.json");
-        let output = std::env::temp_dir().join("or-motion-bridge-missing.mkv");
+        let home = or_scratch::Scratch::new("missing");
+        let missing = home.join("absent.json");
+        let output = home.join("absent.mkv");
         let view = materialize_motion_scene(
             missing.display().to_string(),
             output.display().to_string(),
@@ -425,7 +563,7 @@ mod tests {
         );
         assert_eq!(view.code, "MOTION_SCENE_UNREADABLE");
 
-        let invalid = scene_file("invalid", "{\"format\":\"not-a-scene\"}");
+        let (_guardinvalid, invalid) = scene_file("invalid", "{\"format\":\"not-a-scene\"}");
         let view = materialize_motion_scene(
             invalid.display().to_string(),
             output.display().to_string(),
@@ -464,9 +602,10 @@ mod tests {
             },
         )
         .expect("the throughput source builds a scene");
-        let path = scene_file("throughput", &serde_json::to_string(&scene).unwrap());
-        let output =
-            std::env::temp_dir().join(format!("or-motion-throughput-{}.mkv", std::process::id()));
+        let (_guardthroughput, path) =
+            scene_file("throughput", &serde_json::to_string(&scene).unwrap());
+        let home = or_scratch::Scratch::new("throughput-output");
+        let output = home.join("throughput.mkv");
         let _ = std::fs::remove_file(&output);
         let started = std::time::Instant::now();
         let view = materialize_motion_scene(
@@ -493,12 +632,76 @@ mod tests {
         let _ = std::fs::remove_file(&output);
     }
 
+    /// The row the mission's opening report is measured against: a real authored
+    /// scene, materialised end to end through the client the product calls — the
+    /// same worker pool, the same software encoder, the same file.
+    ///
+    /// It exists because "about eight minutes for a ten-minute video" is a report
+    /// about *this* path and cannot be checked against a rasteriser microbenchmark
+    /// alone: the pool, the encoder and the writer are part of the wall time. The
+    /// row prints the per-frame cost and the projected wall time for a
+    /// forty-minute-long explainer, both derived from the frames it actually
+    /// wrote rather than from a model.
+    #[test]
+    #[ignore = "measures throughput; run with the lane's helper and --release"]
+    fn measures_authored_scene_materialisation() {
+        let path = match std::env::var("OR_MOTION_MATERIALISE_SCENE") {
+            Ok(path) => PathBuf::from(path),
+            Err(_) => {
+                println!("OR_MOTION_MATERIALISE skipped: OR_MOTION_MATERIALISE_SCENE is unset");
+                return;
+            }
+        };
+        let rate_numerator: u32 = std::env::var("OR_MOTION_MATERIALISE_RATE")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(30);
+        let width: u32 = std::env::var("OR_MOTION_MATERIALISE_WIDTH")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(1920);
+        let height: u32 = std::env::var("OR_MOTION_MATERIALISE_HEIGHT")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(1080);
+        let home = or_scratch::Scratch::new("authored-output");
+        let output = home.join("authored.mkv");
+        let _ = std::fs::remove_file(&output);
+        let started = std::time::Instant::now();
+        let view = materialize_motion_scene(
+            path.display().to_string(),
+            output.display().to_string(),
+            rate_numerator,
+            1,
+            width,
+            height,
+        );
+        let elapsed = started.elapsed().as_secs_f64();
+        assert!(view.succeeded, "{}: {}", view.code, view.message);
+        // A ten-minute video at thirty frames per second, as a wall time derived
+        // from this run's own per-frame cost.
+        let per_frame = elapsed / view.frame_count.max(1) as f64;
+        println!(
+            "OR_MOTION_MATERIALISE scene={} frames={} seconds={elapsed:.3} ms_per_frame={:.3} \
+             fps={:.1} projected_10min_s={:.1} bytes={} canvas={}x{}",
+            path.display(),
+            view.frame_count,
+            per_frame * 1_000.0,
+            view.frame_count as f64 / elapsed.max(f64::EPSILON),
+            per_frame * 18_000.0,
+            view.bytes_written,
+            view.width,
+            view.height,
+        );
+        let _ = std::fs::remove_file(&output);
+    }
+
     #[test]
     #[ignore = "encodes with the codec-enabled FFmpeg profile; run with the lane's helper"]
     fn materialises_a_scene_into_a_video_through_the_software_encoder() {
-        let scene = scene_file("encode", &scene_source());
-        let output =
-            std::env::temp_dir().join(format!("or-motion-bridge-{}.mkv", std::process::id()));
+        let (_guardencode, scene) = scene_file("encode", &scene_source());
+        let home = or_scratch::Scratch::new("encode-output");
+        let output = home.join("encode.mkv");
         let _ = std::fs::remove_file(&output);
         let view = materialize_motion_scene(
             scene.display().to_string(),

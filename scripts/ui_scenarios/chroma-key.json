@@ -1,0 +1,179 @@
+{
+  "name": "chroma-key",
+  "harness": "or_ui",
+  "description": "Turns on a chroma key from the inspector, exercises a screen swatch and the matte sliders, applies, saves and proves the key reached the project. A passing run means a person can key a green screen without the CLI, and that a clip with no key starts with the section off.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "budget_ms": 600000,
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Key GUI"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Import a video",
+      "budget_ms": 20000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-import-media"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "long720",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Insert",
+      "budget_ms": 15000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      }
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-key-enable"
+      },
+      "scroll": "inspector-scroll",
+      "dy": -300,
+      "steps": 14
+    },
+    {
+      "op": "expect_absent",
+      "key": "inspector-key-swatch-green"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "inspector-key-enable"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-key-swatch-green"
+      },
+      "scroll": "inspector-scroll",
+      "dy": 120,
+      "steps": 10
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "inspector-key-swatch-green"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "shot",
+      "name": "key-on"
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "inspector-visual-apply"
+      },
+      "scroll": "inspector-scroll",
+      "dy": 300,
+      "steps": 16
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "inspector-visual-apply"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1200
+    },
+    {
+      "op": "expect_absent",
+      "key": "inspector-error"
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "shot",
+      "name": "applied"
+    },
+    {
+      "op": "tree",
+      "name": "applied"
+    }
+  ],
+  "hosts": [
+    "macos",
+    "linux",
+    "windows"
+  ]
+}

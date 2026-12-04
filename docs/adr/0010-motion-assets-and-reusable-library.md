@@ -100,12 +100,13 @@ built on the existing materialise-first path first.
    project schema change. Saving a selection or a whole scene captures it into
    the library with a preview and a category.
 
-7. **Agents get the library through the existing MCP boundary.** `or mcp` adds
-   `motion_asset_list`, `motion_asset_save` and `motion_asset_insert`, and
-   `motion_insert_scene` accepts `asset_id` plus parameter values. Every call
-   still attaches to the running app, still validates in `or_motion`, and still
-   mutates only through ordinary commands. The agent workspace documents the
-   library in its Motion guide.
+7. **Agents get the library through the existing CLI boundary.** `or motion
+   asset list|save|insert` and `or motion publish` are the surface: every call
+   attaches to the running app, validates in `or_motion`, and mutates only through
+   ordinary commands. The agent workspace documents the library in its Motion
+   guide. (This entry originally added four MCP tools for the same verbs; they
+   were removed once the CLI covered them, because two descriptions of one verb
+   drift — see the note in [features/assistant.md](../features/assistant.md).)
 
 ## Delivery phases
 

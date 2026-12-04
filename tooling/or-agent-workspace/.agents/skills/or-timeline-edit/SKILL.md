@@ -40,10 +40,13 @@ Workspace guide: `docs/timeline-editing.md`.
   call rewrites the full state, so pass only the fields you mean to change.
 - `move-clips` shifts a whole group by one delta in one undo entry.
   `set-canvas` sets the output shape; odd or extreme sizes are refused.
+  `set-shutter` sets how long each frame is exposed: `--basis-points 0` closes it,
+  5000 is a 180° shutter. It costs one render per sample, so do not set it on a
+  delivery nobody asked to be smeared.
 - Styling text or captions is `set-text` (font, size, colour, anchor, offset,
   background). Do not fake a setting with a trim, split or duplicate.
-- When this workspace has no `project.json` to attach through, use the matching
-  `mcp__or__*` tool and say so.
+- When this workspace has no `project.json` to attach through, run the same verb
+  through `mcp__or__run_cli` and say so.
 - A refused edit is information: re-read, retry once with valid values, then
   report.
 

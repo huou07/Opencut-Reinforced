@@ -3,6 +3,14 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+/// A change to the editor preferences, applied to the value the file holds.
+///
+/// Surfaces pass a change rather than a whole value: Settings, the Performance
+/// panel and the editor's own switches all write one file, so a surface that
+/// sent the copy it read when it opened would erase whatever another surface
+/// wrote in between. See [EditorSettingsStore.update].
+typedef EditorSettingsChange = EditorSettings Function(EditorSettings current);
+
 /// Presentation preferences for the editor shell.
 ///
 /// These are not project state: hiding a control never changes an edit, and the
@@ -66,6 +74,8 @@ class EditorSettings {
     bool? showGuides,
     bool? tipsDismissed,
     String? performanceProfile,
+    String? preferredH264Encoder,
+    bool clearPreferredH264Encoder = false,
     String? graphicsBackend,
     String? hardwareFingerprint,
     DateTime? hardwareCheckedAt,
@@ -75,23 +85,20 @@ class EditorSettings {
     showGuides: showGuides ?? this.showGuides,
     tipsDismissed: tipsDismissed ?? this.tipsDismissed,
     performanceProfile: performanceProfile ?? this.performanceProfile,
-    preferredH264Encoder: preferredH264Encoder,
+    // Carried rather than reset: only the Performance panel has an opinion
+    // about the encoder, and a screen that toggles a guide must not clear it.
+    preferredH264Encoder: clearPreferredH264Encoder
+        ? null
+        : (preferredH264Encoder ?? this.preferredH264Encoder),
     graphicsBackend: graphicsBackend ?? this.graphicsBackend,
     hardwareFingerprint: hardwareFingerprint ?? this.hardwareFingerprint,
     hardwareCheckedAt: hardwareCheckedAt ?? this.hardwareCheckedAt,
   );
 
   /// Sets or clears the encoder override without touching the other fields.
-  EditorSettings withPreferredH264Encoder(String? encoder) => EditorSettings(
-    showInspector: showInspector,
-    simpleMode: simpleMode,
-    showGuides: showGuides,
-    tipsDismissed: tipsDismissed,
-    performanceProfile: performanceProfile,
+  EditorSettings withPreferredH264Encoder(String? encoder) => copyWith(
     preferredH264Encoder: encoder,
-    graphicsBackend: graphicsBackend,
-    hardwareFingerprint: hardwareFingerprint,
-    hardwareCheckedAt: hardwareCheckedAt,
+    clearPreferredH264Encoder: encoder == null,
   );
 
   Map<String, Object?> toJson() => {
@@ -155,6 +162,16 @@ class EditorSettingsStore {
   final Future<void> Function(EditorSettings settings)? saver;
   Future<void> _pending = Future<void>.value();
 
+  /// The value this store last read or wrote.
+  ///
+  /// One window owns one store, and three surfaces write it: Settings, the
+  /// Performance panel and the editor's own guide switches. A surface that
+  /// cached the file in `initState` and merged its change into that copy would
+  /// write back a value another surface had already replaced — so the store,
+  /// not the screen, is the authority. Null until the first read.
+  EditorSettings? get lastKnown => _lastKnown;
+  EditorSettings? _lastKnown;
+
   Future<File> settingsFile() async {
     final support = await _supportDirectory();
     return File('${support.path}${Platform.pathSeparator}editor-settings.json');
@@ -164,21 +181,39 @@ class EditorSettingsStore {
     final read = loader;
     if (read != null) {
       try {
-        return await read();
+        return _lastKnown = await read();
       } catch (_) {
         return const EditorSettings();
       }
     }
     try {
       final file = await settingsFile();
-      if (!await file.exists()) return const EditorSettings();
-      return EditorSettings.fromJson(jsonDecode(await file.readAsString()));
+      if (!await file.exists()) return _lastKnown = const EditorSettings();
+      return _lastKnown = EditorSettings.fromJson(
+        jsonDecode(await file.readAsString()),
+      );
     } catch (_) {
       return const EditorSettings();
     }
   }
 
+  /// Applies [change] to the value the file currently holds and saves it.
+  ///
+  /// This is the only safe way for a surface to change one preference: several
+  /// surfaces write this file, so a caller that merged into a copy it read
+  /// earlier would overwrite whatever another surface wrote in between. The
+  /// change sees the freshest value this store knows and never a partial one.
+  Future<EditorSettings> update(EditorSettingsChange change) async {
+    final current = _lastKnown ?? await load();
+    final next = change(current);
+    await save(next);
+    return next;
+  }
+
   Future<void> save(EditorSettings settings) {
+    // Stated before the write, so a surface that saves and then rebuilds reads
+    // its own change rather than waiting for the next load.
+    _lastKnown = settings;
     final write0 = saver;
     if (write0 != null) {
       return _pending = write0(settings);

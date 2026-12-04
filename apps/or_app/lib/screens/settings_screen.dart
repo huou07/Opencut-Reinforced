@@ -44,13 +44,30 @@ class SettingsScreen extends StatefulWidget {
     required this.project,
     required this.onCopyDescriptor,
     required this.onOpenEditorPreview,
+    this.editorSettingsStore,
+    this.narrationSettingsStore,
     this.initialSection = SettingsSection.appearance,
     this.onManageSpeechModels,
     this.assistant,
+    this.pickCompanionInput,
   });
 
   final CoreGateway gateway;
   final ProjectReadModel? project;
+
+  /// The window's one store for editor preferences.
+  ///
+  /// Every surface that reads or writes this file shares this instance, so a
+  /// value saved here is the value the editor starts from when it is shown
+  /// again; a private store per screen would put two copies of one file behind
+  /// one window.
+  final EditorSettingsStore? editorSettingsStore;
+
+  /// The window's one store for narration preferences.
+  ///
+  /// Injected so a test can point it at a directory it owns; the app leaves it
+  /// null and gets the store that reads the real file.
+  final NarrationSettingsStore? narrationSettingsStore;
   final VoidCallback onCopyDescriptor;
   final VoidCallback onOpenEditorPreview;
   final SettingsSection initialSection;
@@ -60,6 +77,13 @@ class SettingsScreen extends StatefulWidget {
   /// making the user find the panel first.
   final AssistantController? assistant;
 
+  /// The file dialog a companion job uses when it cannot start without a file.
+  ///
+  /// Null on a host with no picker; the companion row then says so rather than
+  /// offering a button that could never finish.
+  final Future<String?> Function(String label, List<String> extensions)?
+  pickCompanionInput;
+
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
@@ -67,8 +91,10 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   SettingsSection _selected = SettingsSection.appearance;
   late Future<_Diagnostics> _diagnostics = _loadDiagnostics();
-  final NarrationSettingsStore _narrationStore = NarrationSettingsStore();
-  final EditorSettingsStore _editorStore = EditorSettingsStore();
+  late final NarrationSettingsStore _narrationStore =
+      widget.narrationSettingsStore ?? NarrationSettingsStore();
+  late final EditorSettingsStore _editorStore =
+      widget.editorSettingsStore ?? EditorSettingsStore();
   NarrationSettings? _narration;
   EditorSettings _editorSettings = const EditorSettings();
 
@@ -90,10 +116,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (mounted) setState(() => _narration = settings);
   }
 
-  Future<void> _saveNarration(NarrationSettings settings) async {
-    setState(() => _narration = settings);
+  /// Saves a change to the narration preferences, not a whole copy of them.
+  ///
+  /// The voiceover dialog and the installed agent tools write the same file, so
+  /// the value this screen read when it opened is not what the file holds now.
+  /// [NarrationSettingsStore.update] applies the change to the file's value.
+  Future<void> _saveNarration(
+    NarrationSettings Function(NarrationSettings current) change,
+  ) async {
+    setState(
+      () => _narration = change(_narration ?? const NarrationSettings()),
+    );
     try {
-      await _narrationStore.save(settings);
+      final saved = await _narrationStore.update(change);
+      if (mounted) setState(() => _narration = saved);
     } catch (_) {
       if (mounted) {
         OrSnackBar.show(context, 'The narration settings could not be saved.');
@@ -101,10 +137,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Future<void> _saveEditor(EditorSettings next) async {
-    setState(() => _editorSettings = next);
+  /// Applies a change to the editor preferences, not a whole copy of them.
+  ///
+  /// The editor and the Performance panel write the same file, so the value
+  /// this screen read when it opened is not what the file holds now.
+  /// [EditorSettingsStore.update] applies the change to the file's value.
+  Future<void> _saveEditor(EditorSettingsChange change) async {
+    setState(() => _editorSettings = change(_editorSettings));
     try {
-      await _editorStore.save(next);
+      final saved = await _editorStore.update(change);
+      if (mounted) setState(() => _editorSettings = saved);
     } catch (_) {
       if (mounted) {
         OrSnackBar.show(context, 'The editor preference could not be saved.');
@@ -113,7 +155,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _setShowInspector(bool show) =>
-      _saveEditor(_editorSettings.copyWith(showInspector: show));
+      _saveEditor((current) => current.copyWith(showInspector: show));
 
   /// The voice surface is app-level, so it is reachable without an open
   /// project; the same file is what `tools/voiceover.mjs` follows.
@@ -268,7 +310,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: OrSpacing.x3),
             const ExportCapabilityPanel(),
             const SizedBox(height: OrSpacing.x3),
-            const ExternalToolsPanel(),
+            ExternalToolsPanel(
+              pickJobInput: widget.pickCompanionInput == null
+                  ? null
+                  : (tool) => widget.pickCompanionInput!(
+                      tool.jobInputLabel ?? 'input',
+                      tool.jobInputExtensions,
+                    ),
+            ),
             const SizedBox(height: OrSpacing.x3),
             const RuntimeSetupPanel(),
           ],
@@ -453,7 +502,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: OrSpacing.x2),
           CloudVoiceSettingsPanel(
             settings: narration ?? const NarrationSettings(),
-            onChanged: (settings) => unawaited(_saveNarration(settings)),
+            onAzureRegionChanged: (region) => unawaited(
+              _saveNarration(
+                (current) => current.copyWith(azureRegion: region),
+              ),
+            ),
           ),
         ],
       ),
@@ -483,7 +536,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               value: _editorSettings.simpleMode,
               onChanged: (value) => unawaited(
-                _saveEditor(_editorSettings.copyWith(simpleMode: value)),
+                _saveEditor((current) => current.copyWith(simpleMode: value)),
               ),
             ),
           ),
@@ -501,7 +554,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onChanged: _editorSettings.simpleMode
                   ? (value) => unawaited(
                       _saveEditor(
-                        _editorSettings.copyWith(tipsDismissed: !value),
+                        (current) => current.copyWith(tipsDismissed: !value),
                       ),
                     )
                   : null,
@@ -519,7 +572,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               value: _editorSettings.showGuides,
               onChanged: (value) => unawaited(
-                _saveEditor(_editorSettings.copyWith(showGuides: value)),
+                _saveEditor((current) => current.copyWith(showGuides: value)),
               ),
             ),
           ),
@@ -739,6 +792,10 @@ class _DiagnosticsView extends StatelessWidget {
           label: 'Core API version',
           value: '${diagnostics.appInfo.coreApiVersion}',
         ),
+        // The licence is a fact a person may need to READ OFF THE APP, not only off the
+        // repository: GPLv3 obligations belong to whoever redistributes this build, and
+        // they are not in a position to answer that from the About text otherwise.
+        _DiagnosticRow(label: 'Licence', value: diagnostics.appInfo.license),
         _DiagnosticRow(label: 'Health', value: diagnostics.health.status),
         const Padding(
           padding: EdgeInsets.only(top: OrSpacing.x3, bottom: OrSpacing.x2),

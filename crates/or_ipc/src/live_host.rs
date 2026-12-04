@@ -25,9 +25,15 @@ impl ProjectSessionIdentity {
 
 /// Runtime extension for application operations that need desktop media services.
 pub trait ExportRequestHandler: Send + Sync {
+    /// Renders one export request.
+    ///
+    /// The project's path travels with the request because an export resolves
+    /// things stored beside the project — its lookup tables, for one — and a
+    /// `ProjectSession` is state, not a location.
     fn handle_export_request(
         &self,
         session: &ProjectSession,
+        project_path: Option<&Path>,
         request: ExportRequest,
     ) -> ExportResponse;
 }
@@ -278,8 +284,32 @@ impl LiveProjectHost {
             .map_err(Into::into)
     }
 
+    /// The render snapshot of the project as it stands in this session.
+    ///
+    /// A delivered file carries `<output>.snapshot.json`, and the question a
+    /// re-delivery asks is "has this project moved on since" — which needs the same
+    /// digest the delivery wrote. Read from the SESSION rather than the file, because
+    /// the file is the last save: an edit made a minute ago would compare as
+    /// unchanged, and "unchanged" is the answer that ships the old picture again.
+    pub fn render_snapshot(&self) -> Result<or_core::RenderSnapshot, LiveProjectHostError> {
+        Ok(or_core::RenderSnapshot::of(
+            self.lock_open()?.session.session().project(),
+        ))
+    }
+
     pub fn is_dirty(&self) -> Result<bool, LiveProjectHostError> {
         Ok(self.lock_open()?.session.is_dirty())
+    }
+
+    /// The file this host's session was opened from.
+    ///
+    /// A caller that stores something beside the project — the LUT folder, for
+    /// one — needs the same path the session reads, not a guess from the
+    /// descriptor.
+    pub fn project_path(&self) -> Option<PathBuf> {
+        self.lock_open()
+            .ok()
+            .map(|state| state.session.project_path().to_path_buf())
     }
 
     pub fn descriptor_path(&self) -> Option<PathBuf> {
@@ -366,9 +396,11 @@ impl LiveProjectHostState {
         match request {
             ApplicationRequest::Export(export_request) => {
                 if let Some(handler) = &self.export_handler {
-                    ApplicationResponse::Export(
-                        handler.handle_export_request(self.session.session(), export_request),
-                    )
+                    ApplicationResponse::Export(handler.handle_export_request(
+                        self.session.session(),
+                        Some(self.session.project_path()),
+                        export_request,
+                    ))
                 } else {
                     ApplicationResponse::Export(ExportResponse::failure(
                         "EXPORT_RUNTIME_UNAVAILABLE",

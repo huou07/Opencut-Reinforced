@@ -11,9 +11,12 @@ import 'project/project_gateway.dart';
 import 'project/recent_projects.dart';
 import 'project/rust_project_gateway.dart';
 import 'rust_core_gateway.dart';
+import 'production/delivery_memory.dart';
 import 'production/editor_settings.dart';
 import 'project/export_capability.dart';
+import 'screens/workspace_panel.dart';
 import 'shell/app_shell.dart';
+import 'shell/session_restore.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -108,7 +111,18 @@ class OrApp extends StatelessWidget {
     this.audioCleanupDirectory,
     this.editorSettingsStore,
     this.exportCapabilityCache,
+    this.sessionStore,
+    this.deliveryMemoryStore,
+    this.deliveryProbe = deliveryLooksReusable,
+    this.workspaceRoot,
+    this.workspaceReader,
   });
+
+  /// Finds the workspace folder a project belongs to. Null uses the real lookup.
+  final String? Function(String projectPath)? workspaceRoot;
+
+  /// Reads a workspace folder. Null uses the bridge.
+  final Future<WorkspaceReadResult> Function(String root)? workspaceReader;
 
   final CoreGateway gateway;
   final ProjectGateway? projectGateway;
@@ -126,6 +140,18 @@ class OrApp extends StatelessWidget {
   /// with no H.264 encoder without a real engine.
   final ExportCapabilityCache? exportCapabilityCache;
 
+  /// Where the window remembers its open tabs. Injectable so a test restores a
+  /// workspace without a plugin.
+  final SessionStore? sessionStore;
+
+  /// Where a project's last delivered sequence folder is remembered. Injectable so
+  /// a test does not read the developer's own support directory.
+  final DeliveryMemoryStore? deliveryMemoryStore;
+
+  /// Whether a remembered delivery folder still looks like one. Injectable for the
+  /// same reason as the store.
+  final Future<bool> Function(String path) deliveryProbe;
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -142,6 +168,11 @@ class OrApp extends StatelessWidget {
         audioCleanupDirectory: audioCleanupDirectory,
         editorSettingsStore: editorSettingsStore,
         exportCapabilityCache: exportCapabilityCache,
+        sessionStore: sessionStore,
+        deliveryMemoryStore: deliveryMemoryStore,
+        deliveryProbe: deliveryProbe,
+        workspaceRoot: workspaceRoot ?? workspaceForProjectPath,
+        workspaceReader: workspaceReader ?? readWorkspaceFromBridge,
       ),
     );
   }

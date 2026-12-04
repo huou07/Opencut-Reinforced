@@ -21,3 +21,11 @@ windows-sys = { version = "0.61.2", features = [
   "Win32_System_IO",
   "Win32_System_SystemServices",
 ] }
+
+[dev-dependencies]
+# A scratch folder that removes itself, used by the sweep lane and the lanes that need a
+# real project file on disk. A dev dependency: nothing in the shipped library stages files.
+or_scratch = { path = "../or_scratch" }
+
+[lints]
+workspace = true

@@ -1,4 +1,5 @@
-//! Timeline clip animation: keyframes for the transform channels and opacity.
+//! Timeline clip animation: keyframes for the transform channels, opacity and
+//! the mask's placement.
 //!
 //! The view carries every channel in one value so the inspector can add,
 //! remove and re-ease keyframes with a single update, which keeps one user
@@ -28,6 +29,11 @@ pub struct ProjectClipAnimationView {
     pub scale_x_milli: Vec<ProjectKeyframeView>,
     pub scale_y_milli: Vec<ProjectKeyframeView>,
     pub rotation_milli_degrees: Vec<ProjectKeyframeView>,
+    pub mask_centre_x_basis_points: Vec<ProjectKeyframeView>,
+    pub mask_centre_y_basis_points: Vec<ProjectKeyframeView>,
+    pub mask_width_basis_points: Vec<ProjectKeyframeView>,
+    pub mask_height_basis_points: Vec<ProjectKeyframeView>,
+    pub mask_rotation_milli_degrees: Vec<ProjectKeyframeView>,
 }
 
 impl ProjectHostHandle {
@@ -98,6 +104,11 @@ fn animation_view(animation: &ClipAnimation) -> ProjectClipAnimationView {
         scale_x_milli: keyframes_view(&animation.scale_x_milli),
         scale_y_milli: keyframes_view(&animation.scale_y_milli),
         rotation_milli_degrees: keyframes_view(&animation.rotation_milli_degrees),
+        mask_centre_x_basis_points: keyframes_view(&animation.mask_centre_x_basis_points),
+        mask_centre_y_basis_points: keyframes_view(&animation.mask_centre_y_basis_points),
+        mask_width_basis_points: keyframes_view(&animation.mask_width_basis_points),
+        mask_height_basis_points: keyframes_view(&animation.mask_height_basis_points),
+        mask_rotation_milli_degrees: keyframes_view(&animation.mask_rotation_milli_degrees),
     }
 }
 
@@ -123,6 +134,11 @@ fn animation_from_view(
         scale_x_milli: keyframes_from_view(view.scale_x_milli)?,
         scale_y_milli: keyframes_from_view(view.scale_y_milli)?,
         rotation_milli_degrees: keyframes_from_view(view.rotation_milli_degrees)?,
+        mask_centre_x_basis_points: keyframes_from_view(view.mask_centre_x_basis_points)?,
+        mask_centre_y_basis_points: keyframes_from_view(view.mask_centre_y_basis_points)?,
+        mask_width_basis_points: keyframes_from_view(view.mask_width_basis_points)?,
+        mask_height_basis_points: keyframes_from_view(view.mask_height_basis_points)?,
+        mask_rotation_milli_degrees: keyframes_from_view(view.mask_rotation_milli_degrees)?,
     })
 }
 

@@ -1,0 +1,93 @@
+{
+  "name": "recovery-discard",
+  "harness": "or_ui",
+  "description": "Discard on the recovery prompt throws the crash's checkpoint away and opens the saved revision, so the recovered track and marker never appear. The choice is explicit, not an automatic apply.",
+  "precondition": "none; the sidecar is staged beside the staged project",
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "fixtures": [
+    "copy:crates/or_core/tests/fixtures/recovery-candidate.orproj",
+    "recovery:crates/or_core/tests/fixtures/recovery-candidate.or-recovery"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-open-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Recovery checkpoint found",
+      "budget_ms": 30000
+    },
+    {
+      "op": "shot",
+      "name": "checkpoint-offered"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Discard",
+        "within": {
+          "type": "AlertDialog"
+        }
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "No timeline tracks",
+      "budget_ms": 45000
+    },
+    {
+      "op": "expect_absent",
+      "text": "Marker Recovered edit"
+    },
+    {
+      "op": "tree",
+      "name": "discarded"
+    },
+    {
+      "op": "shot",
+      "name": "discarded"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "workspace-close"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Quick actions",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^(home|projects)-open-project$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "No timeline tracks",
+      "budget_ms": 45000
+    },
+    {
+      "op": "expect_absent",
+      "text": "Recovery checkpoint found"
+    },
+    {
+      "op": "shot",
+      "name": "reopened-plain"
+    }
+  ]
+}

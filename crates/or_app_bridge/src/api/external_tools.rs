@@ -7,6 +7,7 @@
 //! here installs, downloads or sends anything.
 
 use or_core::{Platform, ToolDescriptor, ToolState, tool, tools_for};
+use or_tools::process::{self, CompanionRun};
 use or_tools::{launch, statuses};
 
 /// One catalog entry plus what this machine answered.
@@ -44,6 +45,12 @@ pub struct ExternalToolView {
     pub detail: String,
     /// True when OR may launch this tool right now.
     pub launchable: bool,
+    /// The one-click job this tool offers, when it has one.
+    pub job_label: Option<String>,
+    /// The file that job must be given first, when it cannot run without one.
+    pub job_input_label: Option<String>,
+    /// Extensions the picker offers for that file, without the dot.
+    pub job_input_extensions: Vec<String>,
 }
 
 /// What happened when a person asked to open a companion.
@@ -92,6 +99,22 @@ fn view(descriptor: &ToolDescriptor, platform: Platform) -> ExternalToolView {
         version: status.version,
         executable: status.executable,
         detail: status.detail,
+        job_label: descriptor.job.map(|job| job.label.to_owned()),
+        job_input_label: descriptor
+            .job
+            .and_then(|job| job.input)
+            .map(|input| input.label.to_owned()),
+        job_input_extensions: descriptor
+            .job
+            .and_then(|job| job.input)
+            .map(|input| {
+                input
+                    .extensions
+                    .iter()
+                    .map(|ext| (*ext).to_owned())
+                    .collect()
+            })
+            .unwrap_or_default(),
     }
 }
 
@@ -138,6 +161,107 @@ pub fn launch_external_tool(id: String) -> Result<ExternalToolLaunch, String> {
     })
 }
 
+/// A companion's background run, as the panel shows it.
+#[derive(Clone, Debug)]
+pub struct CompanionRunView {
+    pub id: String,
+    pub running: bool,
+    pub pid: u32,
+    /// The command a person would type to repeat this run.
+    pub command: String,
+    pub output: Option<String>,
+    pub log: String,
+    pub elapsed_seconds: u64,
+    pub exit_code: Option<i32>,
+    /// The last line the tool printed.
+    pub last_line: String,
+    /// One sentence: running, finished, or stopped without a word.
+    pub detail: String,
+}
+
+fn run_view(run: CompanionRun) -> CompanionRunView {
+    CompanionRunView {
+        id: run.id,
+        running: run.running,
+        pid: run.pid,
+        command: run.command,
+        output: run.output,
+        log: run.log,
+        elapsed_seconds: run.elapsed_seconds,
+        exit_code: run.exit_code,
+        last_line: run.last_line,
+        detail: run.detail,
+    }
+}
+
+/// Every companion that has run on this machine, with what it is doing now.
+///
+/// The panel reads this on open and while a run is in flight, so a job started
+/// by `or tools start` shows up in the app and a job started by a button is
+/// visible to the CLI: one record, two surfaces.
+pub fn companion_runs() -> Vec<CompanionRunView> {
+    process::runs(&process::companion_root())
+        .into_iter()
+        .map(run_view)
+        .collect()
+}
+
+/// Starts a companion's one-click job in the background.
+///
+/// The catalog states the command and the file it writes; the caller names only
+/// the tool, so no screen builds a command line.
+pub fn start_companion_job(id: String) -> Result<CompanionRunView, String> {
+    process::start(&id, &[]).map(run_view)
+}
+
+/// What the file a job would render actually holds, when the tool can be asked.
+///
+/// A `.riv` may carry several artboards and, on each, both an animation and a state
+/// machine, so "render it" is a choice the person has not made yet. A panel that started
+/// the job anyway would render one of several answers and never say which. A format that
+/// holds exactly one thing answers `None`, which is not an error.
+pub fn describe_companion_input(id: String, input_path: String) -> Result<Option<String>, String> {
+    process::describe_input(&id, std::path::Path::new(&input_path))
+}
+
+/// Starts a job that needs one file, with the file the person picked.
+///
+/// The file is passed through untouched: OR never copies or moves a source the
+/// person owns. A job that declares no file ignores this and runs as usual.
+pub fn start_companion_job_with_input(
+    id: String,
+    input_path: String,
+) -> Result<CompanionRunView, String> {
+    process::start_job(&id, Some(std::path::Path::new(&input_path))).map(run_view)
+}
+
+/// Starts a job with the file the person picked AND what they chose about it.
+///
+/// A `.riv` holding four artboards needs to be told which one; the choices travel as the
+/// names the program accepts, so a panel never builds a command line and a new choice is
+/// a field here rather than a string a screen concatenates.
+#[allow(clippy::too_many_arguments)]
+pub fn start_companion_job_with_choices(
+    id: String,
+    input_path: String,
+    artboard: Option<String>,
+    state_machine: Option<String>,
+    animation: Option<String>,
+) -> Result<CompanionRunView, String> {
+    let choices = process::JobChoices {
+        artboard,
+        state_machine,
+        animation,
+    };
+    process::start_job_with_choices(&id, Some(std::path::Path::new(&input_path)), &choices)
+        .map(run_view)
+}
+
+/// Stops whatever that tool is running here.
+pub fn stop_companion_job(id: String) -> Result<CompanionRunView, String> {
+    process::stop(&id).map(run_view)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{check_external_tool, list_external_tools};
@@ -167,6 +291,47 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_job_says_which_file_it_needs_and_a_jobless_tool_says_nothing() {
+        let tools = list_external_tools();
+        let lottie = tools
+            .iter()
+            .find(|tool| tool.id == "lottie")
+            .expect("the Lottie renderer is in the catalog");
+        assert_eq!(
+            lottie.job_input_label.as_deref(),
+            Some("Lottie animation"),
+            "the row must ask for the animation by name"
+        );
+        assert_eq!(lottie.job_input_extensions, vec!["json".to_owned()]);
+        // The FFmpeg job compresses a clip the user picks, so it must ask for
+        // one; a tool with no job at all must not.
+        let ffmpeg = tools
+            .iter()
+            .find(|tool| tool.id == "ffmpeg")
+            .expect("ffmpeg is in the catalog");
+        assert_eq!(
+            ffmpeg.job_input_label.as_deref(),
+            Some("Video"),
+            "the compress job must ask for the clip it compresses"
+        );
+        assert!(
+            ffmpeg
+                .job_input_extensions
+                .iter()
+                .any(|extension| extension == "mp4"),
+            "the clip picker must offer the formats the job accepts"
+        );
+        let node = tools
+            .iter()
+            .find(|tool| tool.id == "node")
+            .expect("Node.js is in the catalog");
+        assert!(
+            node.job_label.is_none() && node.job_input_label.is_none(),
+            "a tool with no job must not describe one or ask for a file"
+        );
     }
 
     #[test]

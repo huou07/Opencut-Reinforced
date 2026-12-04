@@ -7,6 +7,60 @@ packages (`dev-<sha>`) are debug builds produced from `main`, expire after a
 short window, and are not production installers. Nothing below is a stability
 or compatibility promise.
 
+## 2026-12-03 — 0.1.32, and the end of MIT
+
+**The repository is GPL-3.0-or-later from 2026-12-02 onward. Everything before it is
+MIT.** The owner chose that boundary deliberately: the licence on a commit is the one
+that applied when it was written, so no earlier snapshot is retroactively relicensed
+and nothing in the history is withdrawn. GPLv3 terms apply to this version and every
+later one.
+
+The copyright check behind it: the history's commit identities are the owner, the DSH
+ACP workers and agents he ran on his own machines, and GitHub's dependabot — no pull
+request from another person was ever merged (every one of the 19 merge sources is
+`huou07/*`), so the owner is the only human copyright holder and can make the change.
+
+**Version 0.1.32.** 0.1.30 and 0.1.31 were version bumps that were never tagged or
+published; 0.1.29 remains the published line. See
+`docs/reference/release.md`, which now says that in as many words rather than leaving a
+reader to infer it from the tag list.
+
+Also in this stretch, and unrelated to the licence:
+
+- **`or version` reports the licence** it is distributed under, as an SPDX string, so a
+  script or a support exchange does not have to open the repository to answer it.
+- **The documentation tree is two routing levels instead of four.** Platforms are one
+  page per OS; evidence is written by the day and read by MONTH
+  (`docs/evidence/YYYY-MM/README.md`), and `docs/evidence/README.md` went from 140 KB to
+  1.3 KB. The reason was not size: **55 December receipts were reachable from no index**
+  while the routing gate reported PASS, because evidence pages are exempt from the
+  must-route rule — an exemption that is right about the receipts and was wrong about the
+  index to them. `scripts/check_doc_routing.py` now fails a dated folder with no month
+  index, and a receipt its month index does not list.
+
+## 2026-12-02 — licence change
+
+**The repository is now GPL-3.0-or-later.** It was MIT up to and including
+2026-12-01. Code from before the change is relicensed under the new terms by the
+copyright holder; there is no dual licence and no per-file relicensing work,
+because one holder owns the whole tree.
+
+What this means in practice:
+
+- Use, study, share and modify OR freely. A DISTRIBUTED modified version must
+  carry the same licence and offer its corresponding source.
+- The product's dependencies, media, fonts and companion engines keep their own
+  terms. Permissively licensed components remain compatible; GPL-2.0-only
+  components are not, and `src/tools` such as the Linux FFmpeg build are checked
+  against that rule — see `docs/reference/security-licensing.md`.
+- `scripts/licence_audit.py`'s permissive allowlist is unchanged and is now a
+  CONSERVATIVE FLOOR rather than the licence rule. A GPL-3.0 crate would fail it
+  while being compatible with the product; that change has to be deliberate.
+
+The `LICENSE` file now carries the full GNU GPL version 3 text (674 lines plus a
+copyright header naming the program and the year), and `scripts/check-repo.sh`
+checks for that text, not for the word "MIT".
+
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once stable
 releases exist. See [docs/reference/release.md](docs/reference/release.md) for how a release is

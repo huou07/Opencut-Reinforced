@@ -8,7 +8,7 @@ import '../widgets/or_widgets.dart';
 /// Where one piece of bundled content came from and what its licence allows.
 ///
 /// Every library entry in this app is either generated on the device or is
-/// covered by a licence that permits redistribution in an MIT product. The
+/// covered by a licence compatible with this product's GPLv3-or-later terms. The
 /// credits below are the source of that claim: they are shown in the app, not
 /// only in a repository file, because a person choosing a font or a sound is
 /// entitled to know what they may do with it.
@@ -86,7 +86,7 @@ const List<ContentCredit> generatedCredits = [
     id: 'templates',
     name: 'Project templates and text looks',
     kind: 'Project content',
-    licence: 'MIT, same as the app',
+    licence: 'Same as the app (GPLv3-or-later)',
     source: 'authored for Opencut Reinforced',
     allows:
         'Anything. A template is a starting project; the video you make from '
@@ -96,7 +96,7 @@ const List<ContentCredit> generatedCredits = [
     id: 'motion',
     name: 'Motion scenes and assets',
     kind: 'Project content',
-    licence: 'MIT, same as the app',
+    licence: 'Same as the app (GPLv3-or-later)',
     source: 'authored for Opencut Reinforced',
     allows: 'Anything, including reuse in another project.',
   ),

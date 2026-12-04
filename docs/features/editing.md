@@ -1,6 +1,6 @@
 # Feature — Timeline Editing
 
-Last reviewed: 2026-11-02
+Last reviewed: 2026-11-25
 
 Scope: the editing core — tracks, clips, exact-time operations, selection,
 snapping, undo, and the interaction surface that drives them.
@@ -30,11 +30,18 @@ Every operation below is a validated command on the shared path and produces one
 
 Every row is reachable from the `or` CLI (`timeline ...`, `media ...`), including
 the group move (`timeline move-clips`), playback rate, reverse and freeze
-(`timeline set-clip-playback`), and the sequence canvas (`timeline set-canvas`),
+(`timeline set-clip-playback`), the sequence canvas (`timeline set-canvas`) and
+its shutter (`timeline set-shutter`),
 so an agent edit and an inspector edit share one validated path.
 
 Time is exact and half-open. A split takes an exact interior point and Rust
-generates the right-clip ID. Ripple delete shifts only later clips on the same
+generates the right-clip ID. **Reverse is picture-only:** a reversed clip plays
+silent, because the mixer walks a decoded window forward and a backwards picture
+cannot carry a forward soundtrack. The clip
+keeps its audio, so playing it forwards again restores the sound; the inspector,
+the context menu, the palette and the shortcut all state the consequence and ask
+before applying it when the clip's media carries an audio stream (owner decision
+2026-11-15, spec AC13). Ripple delete shifts only later clips on the same
 track. Trim uses an absolute timeline edge. Freeze is one boolean on media
 content that keeps the real `source_range`, so unfreezing restores footage and
 trim/split behave normally; preview maps every offset to `source_start`.
@@ -53,11 +60,33 @@ trim/split behave normally; preview maps every offset to `source_start`.
   project-instance guards; a snap shows visible ruler feedback before dispatch.
 - Pages are bounded (at most 100 clips per track page) with explicit "load more".
 
+## Linked clips
+
+A link group is a set of clips that move and trim together — the ordinary case is
+a picture and the sound that came with it. The group id lives on the clips, so a
+clip is in at most one group.
+
+- Dragging one member dispatches ONE command for the whole group, so one undo puts
+  the picture and its sound back together.
+- The strip draws a bracket around the union of a group's spans, across tracks,
+  keyed `timeline-link-join-<id>`. A group with only one member loaded draws none:
+  that is paging, not a pairing.
+- Relinking a clip that is already in a group MOVES it and clears the group it
+  left in the same change. Before that, the abandoned member named a group of one
+  — a project the file reader refuses, written by the command that wrote it.
+- Unlinking clears every member, not only the clips named, for the same reason.
+- A ripple trim of a member is refused with `TIMELINE_LINKED_RIPPLE_UNSUPPORTED`
+  rather than approximated: closing the gap would shift clips the person did not
+  select.
+- There is deliberately no per-kind rule. Two picture clips or two sound clips
+  link as well as a pair, and a restriction the model cannot state would refuse a
+  pairing the engine holds.
+
 ## Deferred
 
 The graph editor and effect-parameter keyframes (transform and opacity
 keyframes ship; see [effects-audio.md](effects-audio.md)), nested/compound
-clips, linked-clip semantics, speed ramps, multicam, adjustment layers. Do not add these without an approved
+clips, speed ramps, multicam, adjustment layers. Do not add these without an approved
 scope and typed migration rules.
 
 ## Where
@@ -69,5 +98,6 @@ scope and typed migration rules.
 ## Related
 
 - [workspace-ui.md](workspace-ui.md) — where these controls live
+- [specs/features/editing/spec.md](../specs/features/editing/spec.md) — the normative contract this document describes
 - [preview-playback.md](preview-playback.md) — playback of the result
 - [architecture/control-plane.md](../architecture/control-plane.md)

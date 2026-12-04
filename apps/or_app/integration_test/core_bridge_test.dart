@@ -16,13 +16,18 @@ import 'package:flutter/material.dart'
         TextFormField;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:or_app/library/asset_bytes_write.dart';
+import 'package:or_app/library/sound_library.dart';
 import 'package:or_app/main.dart';
 import 'package:or_app/project/export_profile.dart';
 import 'package:or_app/project/project_file_picker.dart';
 import 'package:or_app/project/project_gateway.dart';
 import 'package:or_app/project/rust_project_gateway.dart';
 import 'package:or_app/rust_core_gateway.dart';
+import 'package:or_app/screens/viewer_transform_overlay.dart'
+    show withTransform;
 import 'package:or_app_bridge/or_app_bridge.dart' show RustLib;
+import 'package:or_app_bridge/or_app_bridge.dart' as rust show renderAssetBytes;
 import 'package:or_viewer_texture/or_viewer_texture.dart';
 
 void main() {
@@ -482,6 +487,62 @@ void main() {
     expect(updated.succeeded, isTrue);
     current = updated.view!;
 
+    // A fader move is not a settings dialog. The volume slider reads the clip,
+    // changes one number and writes it back, so the stage rack has to survive a
+    // write that never mentioned it: until 2026-11-21 the slider rebuilt the
+    // value from five fields, which cleared the room and the shift.
+    final staged = await gateway.updateTimelineClipAudioSettings(
+      session,
+      current,
+      trackId: track.trackId,
+      clipId: clip.clipId,
+      settings:
+          (await gateway.getTimelineClipAudioSettings(
+            session,
+            current,
+            trackId: track.trackId,
+            clipId: clip.clipId,
+          )).copyWith(
+            reverb: const ProjectTimelineReverb(
+              decayMilliseconds: 1300,
+              mixHundredths: 2200,
+              sizeHundredths: 4200,
+              dampingHundredths: 3600,
+            ),
+            pitch: const ProjectTimelinePitch(
+              semitonesHundredths: -400,
+              mixHundredths: 10000,
+            ),
+          ),
+    );
+    expect(staged.succeeded, isTrue, reason: staged.message);
+    current = staged.view!;
+    final loudness = await gateway.getTimelineClipAudioSettings(
+      session,
+      current,
+      trackId: track.trackId,
+      clipId: clip.clipId,
+    );
+    final quieter = await gateway.updateTimelineClipAudioSettings(
+      session,
+      current,
+      trackId: track.trackId,
+      clipId: clip.clipId,
+      settings: loudness.copyWith(gainMilliDecibels: -8000),
+    );
+    expect(quieter.succeeded, isTrue, reason: quieter.message);
+    current = quieter.view!;
+    final afterFader = await gateway.getTimelineClipAudioSettings(
+      session,
+      current,
+      trackId: track.trackId,
+      clipId: clip.clipId,
+    );
+    expect(afterFader.gainMilliDecibels, -8000);
+    expect(afterFader.panBasisPoints, -3750);
+    expect(afterFader.reverb?.mixHundredths, 2200);
+    expect(afterFader.pitch?.semitonesHundredths, -400);
+
     final rateUpdated = await gateway.updateTimelineClipPlaybackRate(
       session,
       current,
@@ -558,12 +619,139 @@ void main() {
       trackId: reopenedTrack.trackId,
       clipId: reopenedClip.clipId,
     );
-    expect(reopened.gainMilliDecibels, -6250);
+    // The fader moved once more after the room and the shift were set, and the
+    // file holds all three: a slider that clears a stage is visible here, not
+    // only in the widget.
+    expect(reopened.gainMilliDecibels, -8000);
     expect(reopened.panBasisPoints, -3750);
+    expect(reopened.reverb?.mixHundredths, 2200);
+    expect(reopened.pitch?.semitonesHundredths, -400);
     expect(reopened.fadeIn.canonical, '1/8');
     expect(reopened.fadeOut.canonical, '1/16');
     expect(reopenedClip.playbackRate.canonical, '2/1');
     expect(reopenedClip.timelineDuration.canonical, '1/8');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a catalogue sound renders, lands on a timeline, and reopens', (
+    tester,
+  ) async {
+    // The library tab and the CLI now take their bytes from one renderer, so
+    // the bytes have to survive the whole path a person takes: render, check
+    // against the catalogue's digest, import as media, insert on an audio
+    // track, save and reopen. A renderer that produced a plausible WAV with
+    // the wrong length would pass a header check here and fail this lane.
+    final directory = Directory.systemTemp.createTempSync('or-sfx-bridge-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final view = await rust.renderAssetBytes(id: 'or-sfx-whoosh');
+    expect(view, isNotNull);
+    expect(view!.id, 'or-sfx-whoosh');
+    expect(view.matches, isTrue, reason: 'the build broke its own catalogue');
+    expect(view.fileName, 'or-sfx-whoosh.wav');
+
+    final effect = soundEffectById('or-sfx-whoosh');
+    expect(effect, isNotNull);
+    final plan = planAssetBytesWrite(
+      id: effect!.id,
+      label: effect.name,
+      rendered: view,
+    );
+    expect(plan.writes, isTrue, reason: plan.refusal);
+    final audioPath =
+        '${directory.path}${Platform.pathSeparator}${plan.fileName}';
+    await File(audioPath).writeAsBytes(plan.bytes!, flush: true);
+
+    const gateway = RustProjectGateway();
+    final projectPath = '${directory.path}/sfx-project.orproj';
+    var session = await gateway.createProject(projectPath, 'Whoosh');
+    var current = await gateway.summary(session);
+    final imported = await gateway.importCatalogueAsset(
+      session,
+      current,
+      audioPath,
+      assetId: 'or-sfx-whoosh',
+    );
+    expect(imported.succeeded, isTrue, reason: imported.message);
+    current = imported.view!;
+    final media = (await gateway.listMediaPage(
+      session,
+      offset: 0,
+      limit: 10,
+    )).items.single;
+    // 700 ms of mono PCM at 48 kHz is what the catalogue records, so the
+    // probe's own reading is the second opinion on the digest.
+    expect(media.audioDetails, isNotNull);
+    expect(media.duration, isNotNull);
+    // The project records which catalogue entry the bytes are, so the credit a
+    // licence owes is answerable from the file rather than from a list.
+    expect(media.assetId, 'or-sfx-whoosh');
+    expect(media.assetCredit, 'Sound generated by Opencut Reinforced.');
+
+    final addedTrack = await gateway.addTimelineTrack(
+      session,
+      current,
+      ProjectTimelineTrackKind.audio,
+    );
+    expect(addedTrack.succeeded, isTrue);
+    current = addedTrack.view!;
+    final track = (await gateway.listTimelineTracks(session)).items.single;
+    final inserted = await gateway.insertTimelineClip(
+      session,
+      current,
+      trackId: track.trackId,
+      mediaId: media.mediaId,
+      timelineStart: ProjectRationalTime(BigInt.zero, 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      duration: ProjectRationalTime(BigInt.from(7), 10),
+    );
+    expect(inserted.succeeded, isTrue, reason: inserted.message);
+    current = inserted.view!;
+    expect((await gateway.save(session)).succeeded, isTrue);
+    await gateway.close(session, discardUnsaved: false);
+
+    session = await gateway.openProject(projectPath);
+    addTearDown(() => gateway.close(session, discardUnsaved: true));
+    final reopenedTrack = (await gateway.listTimelineTracks(session))
+        .items
+        .single;
+    final reopenedClip = (await gateway.listTimelineClips(
+      session,
+      trackId: reopenedTrack.trackId,
+      offset: 0,
+      limit: 10,
+    )).items.single;
+    expect(reopenedClip.timelineDuration.canonical, '7/10');
+    expect(reopenedClip.mediaId, media.mediaId);
+    // The credit survives save and reopen because it is written into the
+    // project, and it survives a MOVE because a relink that says nothing about
+    // the catalogue keeps what the project already recorded.
+    final reopenedMedia = (await gateway.listMediaPage(
+      session,
+      offset: 0,
+      limit: 10,
+    )).items.single;
+    expect(reopenedMedia.assetId, 'or-sfx-whoosh');
+    expect(reopenedMedia.assetCredit, 'Sound generated by Opencut Reinforced.');
+    final movedPath = '${directory.path}/moved-whoosh.wav';
+    await File(audioPath).copy(movedPath);
+    final reopenedSummary = await gateway.summary(session);
+    final moved = await gateway.relinkMedia(
+      session,
+      reopenedSummary,
+      reopenedMedia.mediaId,
+      movedPath,
+    );
+    expect(moved.succeeded, isTrue, reason: moved.message);
+    final afterMove = (await gateway.listMediaPage(
+      session,
+      offset: 0,
+      limit: 10,
+    )).items.single;
+    expect(
+      afterMove.assetId,
+      'or-sfx-whoosh',
+      reason: 'a move must not delete the credit a licence requires',
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -1176,6 +1364,31 @@ void main() {
         cropRightBasisPoints: 500,
         cropBottomBasisPoints: 1500,
         opacityBasisPoints: 6250,
+        // A compositing mode, a mask and a key: the three fields a viewer move
+        // used to reset, because the gateway wrote them unconditionally with the
+        // defaults a hand-written copy carried.
+        blend: ProjectTimelineBlend.screen,
+        mask: const ProjectTimelineMask(
+          shape: ProjectMaskShape.ellipse,
+          centreXBasisPoints: 3000,
+          centreYBasisPoints: 7000,
+          widthBasisPoints: 4000,
+          heightBasisPoints: 2500,
+          rotationMilliDegrees: 15000,
+          featherBasisPoints: 800,
+          inverted: true,
+        ),
+        chromaKey: const ProjectTimelineChromaKey(
+          red: 12,
+          green: 200,
+          blue: 30,
+          similarityBasisPoints: 2500,
+          smoothnessBasisPoints: 900,
+          spillBasisPoints: 4000,
+        ),
+        updateBlend: true,
+        updateMask: true,
+        updateChromaKey: true,
         brightnessAmountMilli: 500,
         contrastAmountMilli: 1250,
         saturationAmountMilli: 750,
@@ -1249,6 +1462,9 @@ void main() {
       expect(updatedVisual.contrastAmountMilli, 1250);
       expect(updatedVisual.saturationAmountMilli, 750);
       expect(updatedVisual.gaussianBlurRadiusMilli, 1000);
+      expect(updatedVisual.blend, ProjectTimelineBlend.screen);
+      expect(updatedVisual.mask, visualSettings.mask);
+      expect(updatedVisual.chromaKey, visualSettings.chromaKey);
       expect(
         updatedVisual.transitionIn,
         ProjectTimelineTransition.crossDissolve,
@@ -1256,6 +1472,84 @@ void main() {
       expect(updatedVisual.transitionInDuration!.canonical, '1/2');
       expect(updatedVisual.transitionOut, ProjectTimelineTransition.wipe);
       expect(updatedVisual.transitionOutDuration!.canonical, '1/4');
+
+      // A viewer move states a position and nothing else. Until 2026-11-21 it
+      // also stored the mask, the blend mode and the key colour of a value it
+      // rebuilt by hand, so dragging a graded clip cleared its grade. This is the
+      // same command the overlay sends: no `update*` flag, so nothing but the
+      // transform may change.
+      final nudged = await gateway.updateTimelineClipVisualSettings(
+        session,
+        current,
+        trackId: track.trackId,
+        clipId: clip.clipId,
+        settings: withTransform(
+          updatedVisual,
+          xMilliCanvas: updatedVisual.xMilliCanvas + 120,
+        ),
+      );
+      expect(nudged.succeeded, isTrue);
+      current = nudged.view!;
+      expect(current.revision, BigInt.from(14));
+      final movedVisual = await gateway.getTimelineClipVisualSettings(
+        session,
+        current,
+        trackId: track.trackId,
+        clipId: clip.clipId,
+      );
+      expect(movedVisual.xMilliCanvas, updatedVisual.xMilliCanvas + 120);
+      expect(movedVisual.blend, ProjectTimelineBlend.screen);
+      expect(movedVisual.mask, updatedVisual.mask);
+      expect(movedVisual.chromaKey, updatedVisual.chromaKey);
+      expect(movedVisual.brightnessAmountMilli, 500);
+      // The rest of the update is a full statement either way, so the value the
+      // move carried is what the clip holds: the move must not have changed the
+      // transform it was not asked about either.
+      expect(movedVisual.scaleXMilli, updatedVisual.scaleXMilli);
+      expect(
+        movedVisual.rotationMilliDegrees,
+        updatedVisual.rotationMilliDegrees,
+      );
+
+      // A pixelate applied to a clip that does not carry one yet is the append
+      // arm of the same command. Until 2026-11-22 the bridge's table of "which
+      // effect did this caller name" stopped one kind short of the last one it
+      // could build, so this call answered success and stored nothing: the size
+      // was in the view, the clip was unchanged, and the only symptom was a
+      // picture that never changed.
+      final pixelated = await gateway.updateTimelineClipVisualSettings(
+        session,
+        current,
+        trackId: track.trackId,
+        clipId: clip.clipId,
+        settings: movedVisual.copyWith(
+          pixelateSizeMilli: 24000,
+          modifiedEffects: {ProjectTimelineEffectKind.pixelate},
+        ),
+      );
+      expect(pixelated.succeeded, isTrue);
+      current = pixelated.view!;
+      expect(current.revision, BigInt.from(15));
+      final blockVisual = await gateway.getTimelineClipVisualSettings(
+        session,
+        current,
+        trackId: track.trackId,
+        clipId: clip.clipId,
+      );
+      expect(
+        blockVisual.pixelateSizeMilli,
+        24000,
+        reason: 'a named block size must reach the clip',
+      );
+      expect(
+        blockVisual.effectStack,
+        contains(ProjectTimelineEffectKind.pixelate.index + 1),
+        reason: 'the pixelate must be an entry in the stack, not only a value',
+      );
+      // And it keeps what it did not name.
+      expect(blockVisual.brightnessAmountMilli, 500);
+      expect(blockVisual.blend, ProjectTimelineBlend.screen);
+
       final trackState = await gateway.setTimelineTrackState(
         session,
         current,
@@ -1269,7 +1563,7 @@ void main() {
       );
       expect(trackState.succeeded, isTrue);
       current = trackState.view!;
-      expect(current.revision, BigInt.from(14));
+      expect(current.revision, BigInt.from(16));
       final updatedTrack = (await gateway.listTimelineTracks(session))
           .items
           .single;
@@ -1283,7 +1577,7 @@ void main() {
 
       final saved = await gateway.save(session);
       expect(saved.succeeded, isTrue);
-      expect(saved.view?.revision, BigInt.from(14));
+      expect(saved.view?.revision, BigInt.from(16));
       expect(saved.view?.dirty, isFalse);
       await gateway.close(session, discardUnsaved: false);
 
@@ -1291,7 +1585,7 @@ void main() {
       final reopened = await gateway.summary(reopenedSession);
       expect(reopened.projectId, originalProjectId);
       expect(reopened.projectInstanceId, isNot(originalInstanceId));
-      expect(reopened.revision, BigInt.from(14));
+      expect(reopened.revision, BigInt.from(16));
       expect(reopened.dirty, isFalse);
       final reopenedTracks = await gateway.listTimelineTracks(reopenedSession);
       expect(reopenedTracks.items.single.trackId, track.trackId);
@@ -1305,7 +1599,7 @@ void main() {
         trackId: track.trackId,
         clipId: clip.clipId,
       );
-      expect(reopenedVisual.xMilliCanvas, visualSettings.xMilliCanvas);
+      expect(reopenedVisual.xMilliCanvas, visualSettings.xMilliCanvas + 120);
       expect(reopenedVisual.yMilliCanvas, visualSettings.yMilliCanvas);
       expect(reopenedVisual.scaleXMilli, visualSettings.scaleXMilli);
       expect(reopenedVisual.scaleYMilli, visualSettings.scaleYMilli);
@@ -1345,6 +1639,17 @@ void main() {
       expect(reopenedVisual.contrastAmountMilli, 1250);
       expect(reopenedVisual.saturationAmountMilli, 750);
       expect(reopenedVisual.gaussianBlurRadiusMilli, 1000);
+      expect(reopenedVisual.blend, ProjectTimelineBlend.screen);
+      // The pixelate survived the save and the reopen, which is the half a
+      // bridge-only lane cannot see: the entry was in the stack, so it is in
+      // the file.
+      expect(reopenedVisual.pixelateSizeMilli, 24000);
+      expect(
+        reopenedVisual.effectStack,
+        contains(ProjectTimelineEffectKind.pixelate.index + 1),
+      );
+      expect(reopenedVisual.mask, visualSettings.mask);
+      expect(reopenedVisual.chromaKey, visualSettings.chromaKey);
       expect(
         reopenedVisual.transitionIn,
         ProjectTimelineTransition.crossDissolve,
@@ -1689,6 +1994,9 @@ class _NativeProjectPicker implements ProjectFilePicker {
   bool get supportsExport => true;
 
   @override
+  Future<List<String>> openMediaFolderPaths() async => const [];
+
+  @override
   Future<String?> openProjectPath() async => openPath;
 
   @override
@@ -1718,6 +2026,12 @@ class _NativeProjectPicker implements ProjectFilePicker {
 
   @override
   Future<String?> openCaptionFile() async => null;
+
+  @override
+  Future<String?> openCompanionInput({
+    required String label,
+    required List<String> extensions,
+  }) async => null;
 
   @override
   Future<void> cleanupCaptionFile(String path) async {}
@@ -1781,6 +2095,13 @@ Uint8List _silentWave({required int sampleRate, required int frames}) {
 }
 
 class _ObservedRustProjectGateway implements ProjectGateway {
+  @override
+  Future<ProjectMissingMediaRelinkResult> relinkMissingMedia(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    List<String> candidatePaths,
+  ) => _gateway.relinkMissingMedia(session, current, candidatePaths);
+
   int reversedCalls = 0;
   bool? lastReversed;
   int frozenCalls = 0;
@@ -1821,6 +2142,17 @@ class _ObservedRustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
     ProjectRationalTime position,
   ) => _gateway.previewSeek(session, position);
+
+  @override
+  Future<ProjectPreviewState> previewResetMeters(
+    ProjectSessionHandle session,
+  ) => _gateway.previewResetMeters(session);
+
+  @override
+  Future<ProjectLoudnessCorrection?> previewLoudnessCorrection(
+    ProjectSessionHandle session, {
+    ProjectLoudnessTarget target = ProjectLoudnessTarget.broadcast,
+  }) => _gateway.previewLoudnessCorrection(session, target: target);
 
   @override
   Future<ProjectPreviewState> previewPlay(ProjectSessionHandle session) =>
@@ -1875,7 +2207,23 @@ class _ObservedRustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session, {
     required int offset,
     required int limit,
-  }) => _gateway.listMediaPage(session, offset: offset, limit: limit);
+    String? query,
+  }) => _gateway.listMediaPage(
+    session,
+    offset: offset,
+    limit: limit,
+    query: query,
+  );
+
+  @override
+  Future<List<String>> projectAssetCredits(ProjectSessionHandle session) =>
+      _gateway.projectAssetCredits(session);
+
+  @override
+  Future<DeliveryReceipt?> deliveryReceipt(
+    ProjectSessionHandle session,
+    String destination,
+  ) => _gateway.deliveryReceipt(session, destination);
 
   @override
   Future<ProjectTimelineTracks> listTimelineTracks(
@@ -1962,6 +2310,44 @@ class _ObservedRustProjectGateway implements ProjectGateway {
     current,
     trackId: trackId,
     clipId: clipId,
+  );
+
+  @override
+  Future<Uint8List?> previewClipTransition(
+    ProjectSessionHandle handle,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required String kind,
+    required int progressBasisPoints,
+    int width = 192,
+    int height = 108,
+  }) => _gateway.previewClipTransition(
+    handle,
+    current,
+    trackId: trackId,
+    clipId: clipId,
+    kind: kind,
+    progressBasisPoints: progressBasisPoints,
+    width: width,
+    height: height,
+  );
+
+  @override
+  Future<ProjectClipTracking> trackTimelineClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required bool stabilise,
+    int strideFrames = 1,
+  }) => _gateway.trackTimelineClip(
+    session,
+    current,
+    trackId: trackId,
+    clipId: clipId,
+    stabilise: stabilise,
+    strideFrames: strideFrames,
   );
 
   @override
@@ -2181,6 +2567,68 @@ class _ObservedRustProjectGateway implements ProjectGateway {
   ) => _gateway.removeTimelineTrack(session, current, trackId);
 
   @override
+  Future<List<ProjectComposition>> listCompositions(
+    ProjectSessionHandle session,
+  ) => _gateway.listCompositions(session);
+
+  @override
+  Future<List<ProjectCompositionDependency>> compositionDependencies(
+    ProjectSessionHandle session,
+    String id,
+  ) => _gateway.compositionDependencies(session, id);
+
+  @override
+  Future<ProjectCompositionRefresh> refreshComposition(
+    ProjectSessionHandle session,
+    String id,
+  ) => _gateway.refreshComposition(session, id);
+
+  @override
+  Future<ProjectBusResult> updateTimelineBusRoom(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String busId,
+    required int roomDecayMilliseconds,
+    required int roomMixHundredths,
+  }) => _gateway.updateTimelineBusRoom(
+    session,
+    current,
+    busId: busId,
+    roomDecayMilliseconds: roomDecayMilliseconds,
+    roomMixHundredths: roomMixHundredths,
+  );
+
+  @override
+  Future<ProjectBusResult> setTimelineBusState(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String busId,
+    required bool muted,
+    required bool solo,
+  }) => _gateway.setTimelineBusState(
+    session,
+    current,
+    busId: busId,
+    muted: muted,
+    solo: solo,
+  );
+
+  @override
+  Future<ProjectBusResult> addTimelineBus(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String name,
+    required int roomDecayMilliseconds,
+    required int roomMixHundredths,
+  }) => _gateway.addTimelineBus(
+    session,
+    current,
+    name: name,
+    roomDecayMilliseconds: roomDecayMilliseconds,
+    roomMixHundredths: roomMixHundredths,
+  );
+
+  @override
   Future<ProjectActionResult> setTimelineTrackState(
     ProjectSessionHandle session,
     ProjectReadModel current, {
@@ -2269,6 +2717,19 @@ class _ObservedRustProjectGateway implements ProjectGateway {
     ProjectReadModel current,
     String clipId,
   ) => _gateway.deleteTimelineClip(session, current, clipId);
+
+  @override
+  Future<ProjectActionResult> linkTimelineClips(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required List<String> clipIds,
+    bool unlink = false,
+  }) => _gateway.linkTimelineClips(
+    session,
+    current,
+    clipIds: clipIds,
+    unlink: unlink,
+  );
 
   @override
   Future<AudioCleanupOutcome> cleanUpAudio(
@@ -2479,6 +2940,14 @@ class _ObservedRustProjectGateway implements ProjectGateway {
   ) => _gateway.importMedia(session, current, path);
 
   @override
+  Future<ProjectActionResult> importCatalogueAsset(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String path, {
+    required String assetId,
+  }) => _gateway.importCatalogueAsset(session, current, path, assetId: assetId);
+
+  @override
   Future<ProjectActionResult> relinkMedia(
     ProjectSessionHandle session,
     ProjectReadModel current,
@@ -2503,6 +2972,57 @@ class _ObservedRustProjectGateway implements ProjectGateway {
   ) => _gateway.autosaveCheckpoint(session);
 
   @override
+  Future<BigInt?> exportSizeBound({
+    required String profile,
+    required int width,
+    required int height,
+    required String quality,
+    required BigInt frames,
+    required BigInt frameRateNumerator,
+    required BigInt frameRateDenominator,
+  }) async {
+    // Mirrors `or_core::export_size_bound`: a rate-controlled profile is
+    // bounded by its TARGET bitrate over the duration, a sequence by a tenth of
+    // a byte per pixel per frame, a lossless encode by three hundredths (both
+    // figures come from this tree's own measured exports), and a stem by its
+    // PCM rate. A fake that answered one number for every profile would let a
+    // dialog that ignored the profile pass.
+    if (frames <= BigInt.zero ||
+        frameRateNumerator <= BigInt.zero ||
+        frameRateDenominator <= BigInt.zero) {
+      return null;
+    }
+    final raw = BigInt.from(width) * BigInt.from(height);
+    final seconds = frames * frameRateDenominator ~/ frameRateNumerator;
+    // One branch per shape of the answer, mirroring `export_size_bound`:
+    // a sequence and a lossless encode count frames, a rate-controlled one
+    // counts seconds against a bitrate, and a stem counts seconds of PCM. A
+    // fake that answered the same number for every profile would let a dialog
+    // that ignored the profile pass.
+    if (profile == 'png_sequence') {
+      return raw ~/ BigInt.from(10) * frames;
+    }
+    if (profile == 'wav_pcm_s16le' || profile == 'wav' || profile == 'audio') {
+      return BigInt.from(48_000 * 2 * 16) * seconds ~/ BigInt.from(8);
+    }
+    if (profile == 'matroska_ffv1_pcm_s16le' ||
+        profile == 'ffv1' ||
+        profile == 'mkv') {
+      return raw * BigInt.from(4) ~/ BigInt.from(100) * frames +
+          BigInt.from(48_000 * 2 * 16) * seconds ~/ BigInt.from(8);
+    }
+    final scaled = raw * BigInt.from(3);
+    final base = scaled < BigInt.from(500_000)
+        ? BigInt.from(500_000)
+        : (scaled > BigInt.from(12_000_000) ? BigInt.from(12_000_000) : scaled);
+    final bits = quality == 'speed' ? base : base + base ~/ BigInt.from(2);
+    final audio = profile == 'webm' || profile == 'webm_vp9_opus'
+        ? BigInt.from(128_000)
+        : BigInt.from(192_000);
+    return (bits + audio) * seconds ~/ BigInt.from(8);
+  }
+
+  @override
   Future<ProjectExportJob> startExport(
     ProjectSessionHandle session,
     ProjectReadModel current,
@@ -2511,6 +3031,9 @@ class _ObservedRustProjectGateway implements ProjectGateway {
     int? shortSide,
     String? performanceProfile,
     String? preferredH264Encoder,
+    String? profile,
+    bool? transparentBackground,
+    String? reuseFrom,
   }) => _gateway.startExport(
     session,
     current,
@@ -2519,6 +3042,9 @@ class _ObservedRustProjectGateway implements ProjectGateway {
     shortSide: shortSide,
     performanceProfile: performanceProfile,
     preferredH264Encoder: preferredH264Encoder,
+    profile: profile,
+    transparentBackground: transparentBackground,
+    reuseFrom: reuseFrom,
   );
 
   @override
@@ -2532,6 +3058,30 @@ class _ObservedRustProjectGateway implements ProjectGateway {
     ProjectReadModel current,
     ProjectSequenceCanvas? canvas,
   ) => _gateway.setTimelineSequenceCanvas(session, current, canvas);
+
+  @override
+  Future<ProjectActionResult> setTimelineSequenceShutter(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    int fractionBasisPoints,
+  ) => _gateway.setTimelineSequenceShutter(
+    session,
+    current,
+    fractionBasisPoints,
+  );
+
+  @override
+  Future<ProjectActionResult> setTimelineMaster(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required int gainMillidecibels,
+    required int? ceilingMillidecibels,
+  }) => _gateway.setTimelineMaster(
+    session,
+    current,
+    gainMillidecibels: gainMillidecibels,
+    ceilingMillidecibels: ceilingMillidecibels,
+  );
 
   @override
   Future<ProjectPreviewState> previewSetSpeed(
@@ -2582,4 +3132,7 @@ class _ObservedRustProjectGateway implements ProjectGateway {
   @override
   Future<ProjectRecoveryActionResult> discardRecovery(String path) =>
       _gateway.discardRecovery(path);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

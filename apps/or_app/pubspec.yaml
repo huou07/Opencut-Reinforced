@@ -1,7 +1,7 @@
 name: or_app
 description: Opencut Reinforced application shell.
 publish_to: none
-version: 0.1.29+30
+version: 0.1.32+33
 
 environment:
   sdk: ^3.13.4
@@ -22,6 +22,10 @@ hooks:
     or_app_bridge:
       android_ffmpeg_install_root: android/.ffmpeg-install
       macos_ffmpeg_install_root: .dart_tool/macos-ffmpeg-install
+      # Where the desktop Windows bridge build finds the FFmpeg this repository built.
+      # `scripts/stage_windows_ffmpeg.ps1` stages it there; a developer can point it at
+      # another prefix by editing this line.
+      windows_ffmpeg_install_root: .dart_tool/windows-ffmpeg-install
 
 dev_dependencies:
   flutter_test:

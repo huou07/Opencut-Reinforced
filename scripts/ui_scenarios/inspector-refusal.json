@@ -1,0 +1,117 @@
+{
+  "name": "inspector-refusal",
+  "harness": "macos",
+  "description": "A field the inspector cannot convert when Apply is pressed must say why on screen, next to the button that refused, without the person having to discover that the inspector scrolls. The clearing half is the widget test 'an Apply that cannot convert a field says so next to the button'.",
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Inspector refusal"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "No timeline tracks",
+      "budget_ms": 20000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-import-media"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "long720",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Insert Clip",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Video track V1, 1 clip",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      }
+    },
+    {
+      "op": "pump",
+      "frames": 60
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "inspector-visual-x"
+      },
+      "value": "."
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "inspector-visual-apply"
+      }
+    },
+    {
+      "op": "pump",
+      "frames": 30
+    },
+    {
+      "op": "wait",
+      "text": "Enter values within the supported ranges. Percentages may use decimals.",
+      "budget_ms": 5000
+    },
+    {
+      "op": "shot",
+      "name": "refused"
+    },
+    {
+      "op": "tree",
+      "name": "refused"
+    }
+  ]
+}

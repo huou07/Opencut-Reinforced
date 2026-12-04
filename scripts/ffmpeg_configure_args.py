@@ -14,6 +14,7 @@ Only the folded (`>-`) block form is handled, which is what the workflow uses.
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 GROUPS = (
     "FFMPEG_COMMON_CONFIGURE_ARGS",
@@ -23,7 +24,7 @@ GROUPS = (
 
 
 def read_groups(path: str) -> dict[str, str]:
-    lines = open(path, encoding="utf-8").read().splitlines()
+    lines = Path(path).read_text(encoding="utf-8").splitlines()
     groups: dict[str, str] = {}
     index = 0
     while index < len(lines):

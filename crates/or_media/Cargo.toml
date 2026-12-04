@@ -13,5 +13,22 @@ ffmpeg-the-third = { version = "=6.0.0", default-features = false, features = [
     "software-scaling",
 ] }
 or_core = { path = "../or_core" }
+# The image-sequence profile writes PNG frames directly. The same encoder
+# `or_render` uses for MotionScene stills, pinned to the same version so the
+# tree carries one PNG implementation.
+png = "=0.17.16"
 or_runtime = { path = "../or_runtime" }
 serde_json = "1.0.151"
+# SVG stays in-process: an imported vector file is rasterised by the app itself
+# rather than by a companion tool the owner would have to install.
+resvg = { version = "0.49.0", default-features = false, features = ["text"] }
+
+[dev-dependencies]
+png = "=0.17.16"
+# A lane that writes frames needs somewhere for them to go; this host's 7.7 GB `/tmp`
+# tmpfs filled with leftover `or-*` folders because that answer used to be "a fixed
+# path, never removed". `or_scratch` removes itself on the way out.
+or_scratch = { path = "../or_scratch" }
+
+[lints]
+workspace = true

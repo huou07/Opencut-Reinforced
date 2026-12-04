@@ -20,6 +20,8 @@ mod asset;
 mod code;
 mod edit;
 mod library;
+pub mod lottie;
+pub mod svg;
 
 pub use asset::*;
 pub use edit::*;
@@ -43,7 +45,14 @@ pub const MOTION_SCENE_FORMAT: &str = "opencut-reinforced-motion-scene";
 /// height, tracking) and the optional text box. They are additive: a version 1
 /// document parses unchanged and renders exactly as it did, which is why the
 /// upgrade needs no migration step.
-pub const MOTION_SCENE_SCHEMA_VERSION: u32 = 4;
+///
+/// Version 6 added PER-KEYFRAME easing: a keyframe may carry its own `easing` or
+/// `easing_curve`, which governs the segment that STARTS at it, falling back to
+/// the animation's own easing when absent. A Lottie keyframe stores its curve on
+/// the segment rather than on the track, so without this an imported animation
+/// would have to flatten every segment to one curve. The keys are additive: a
+/// version 1-5 document parses unchanged and renders exactly as before.
+pub const MOTION_SCENE_SCHEMA_VERSION: u32 = 7;
 /// The oldest schema this crate still reads.
 pub const MIN_MOTION_SCENE_SCHEMA_VERSION: u32 = 1;
 /// The largest scene this accepts. A scene is authored text, not media, so this is
@@ -73,6 +82,16 @@ pub const MAX_MOTION_LETTER_SPACING: f64 = 200.0;
 /// shape's own shorter side; a larger value is clamped when it is drawn so a
 /// resize cannot turn a rounded card into an invalid scene.
 pub const MAX_MOTION_CORNER_RADIUS: f64 = 4_096.0;
+
+/// The most segments one vector path may hold. This is a drawing, not a map: a
+/// thousand segments is already a very detailed logo, and the bound is what keeps
+/// rasterising it a predictable amount of work.
+pub const MAX_MOTION_PATH_SEGMENTS: usize = 4_096;
+
+/// How far from the canvas origin a path coordinate may sit. Generous for a large
+/// canvas, tight enough that flattening a curve cannot produce arithmetic that
+/// overflows.
+pub const MAX_MOTION_PATH_COORDINATE: f64 = 100_000.0;
 
 /// The whole scene document.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -138,6 +157,126 @@ pub struct MotionCanvas {
     pub height: u32,
 }
 
+/// The most frames a sequence asset may name.
+///
+/// Thirty seconds at 20 fps, sixty at 10, two minutes at 5 — the bound is on the COUNT,
+/// and the rate decides how long that is. A longer sequence is not refused because wanting
+/// one is unreasonable; it is refused because a scene file naming thousands of pictures is
+/// a scene nothing opens quickly on a machine where they are stills.
+///
+/// The count and the DECODED bound are two ends of one budget and neither alone is enough:
+/// 600 frames of 1280x720 passes this and fails [`MAX_MOTION_SEQUENCE_PIXELS`], and 90
+/// frames of 4096x4096 passes the pixel bound and would have been refused here at 600. A
+/// sequence must satisfy both, and the pair is why a 720p animation has ~190 frames of
+/// room while a thumbnail strip could name far more.
+pub const MAX_MOTION_SEQUENCE_FRAMES: u32 = 600;
+
+/// A FOLDER of numbered pictures, sampled by scene time.
+///
+/// This is how an animation reaches a scene. A scene is a document of typed nodes that
+/// rasterises on the CPU, and the product refuses a second renderer (ADR 0020, 0025), so
+/// what a scene can hold from such a tool is the frames it produced — not a player.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MotionAssetFrames {
+    /// How many frames the folder holds. The first frame is `0`.
+    pub count: u32,
+    pub frame_rate_numerator: u32,
+    pub frame_rate_denominator: u32,
+    /// One `printf`-style conversion of the width a person's own exporter used, for
+    /// example `frame-%04d.png`. Exactly one `%0Nd` is permitted: anything richer is a
+    /// pattern language nobody needs to learn to render a folder, and a second
+    /// conversion would make "the frame at time t" ambiguous.
+    pub pattern: String,
+}
+
+impl MotionAssetFrames {
+    /// Whether `pattern` names exactly one zero-padded integer.
+    pub fn pattern_is_one_conversion(pattern: &str) -> bool {
+        let mut seen = 0_usize;
+        let mut rest = pattern;
+        while let Some(at) = rest.find('%') {
+            let after = &rest[at + 1..];
+            // A `%%` is a literal percent sign, not a conversion.
+            if let Some(stripped) = after.strip_prefix('%') {
+                rest = stripped;
+                continue;
+            }
+            let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
+            if digits.is_empty() || !after[digits.len()..].starts_with('d') {
+                return false;
+            }
+            seen += 1;
+            if seen > 1 {
+                return false;
+            }
+            rest = &after[digits.len() + 1..];
+        }
+        seen == 1
+    }
+
+    /// The file name for `index`, clamped into the sequence.
+    pub fn file_name(&self, index: u32) -> String {
+        // Clamped on purpose: a scene time past the end draws the LAST frame, and this is
+        // the function the reader uses to name the file for that time. A caller naming a
+        // file that must EXIST — the import, staging `first_index + index` — needs
+        // `exact_file_name`, because clamping there reads the last frame repeatedly and
+        // reports a file the person can see as missing.
+        let index = index.min(self.count.saturating_sub(1));
+        self.exact_file_name(index)
+    }
+
+    /// The name of the frame at exactly this index, with no clamping.
+    ///
+    /// For a caller naming a file it expects to exist. `count` is not consulted: a folder
+    /// numbered from five with three frames asks for 5, 6 and 7, and none of those is
+    /// `count - 1`.
+    pub fn exact_file_name(&self, index: u32) -> String {
+        let Some(at) = self.pattern.find('%') else {
+            return self.pattern.clone();
+        };
+        let after = &self.pattern[at + 1..];
+        let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
+        if digits.is_empty() {
+            return self.pattern.clone();
+        }
+        let width: usize = digits.parse().unwrap_or(0);
+        let mut name = String::with_capacity(self.pattern.len() + width);
+        name.push_str(&self.pattern[..at]);
+        name.push_str(&format!("{index:0width$}"));
+        name.push_str(&after[digits.len() + 1..]);
+        name
+    }
+
+    /// Which frame a scene time selects, clamped to the last frame.
+    pub fn index_at(&self, time: RationalTime) -> u32 {
+        if self.count == 0 || self.frame_rate_numerator == 0 || self.frame_rate_denominator == 0 {
+            return 0;
+        }
+        // Seconds as a rational, then frames: this keeps the arithmetic in integers so
+        // two runs of the same scene pick the same frame.
+        //
+        // (num/den) seconds × (rate_num/rate_den) frames per second = num·rate_num /
+        // (den·rate_den) frames. The two products are kept apart because a rate whose
+        // numerator and denominator are swapped is the same kind of mistake as a time
+        // base read upside down, and it reads as one when the terms are named.
+        let frames_numerator = i128::from(time.numerator()) * i128::from(self.frame_rate_numerator);
+        let frames_denominator =
+            i128::from(time.denominator()) * i128::from(self.frame_rate_denominator);
+        if frames_denominator == 0 {
+            return 0;
+        }
+        let index = frames_numerator / frames_denominator;
+        if index <= 0 {
+            0
+        } else if index >= i128::from(self.count) {
+            self.count - 1
+        } else {
+            index as u32
+        }
+    }
+}
+
 /// A scene-local asset reference. It is an identity, never a URL: rendering must
 /// not require the network, and a missing asset is a diagnostic rather than a
 /// fetch.
@@ -149,8 +288,13 @@ pub struct MotionAsset {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
     /// A scene-local or project-relative path. Absolute URLs are refused by
-    /// validation, because they would make rendering depend on a network.
+    /// validation, because they would make rendering depend on a network. When
+    /// `frames` is present this names the FOLDER the frames live in.
     pub path: String,
+    /// Present when this asset is a numbered SEQUENCE rather than one still. A scene
+    /// holds what a tool produced, not the tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frames: Option<MotionAssetFrames>,
 }
 
 /// A point in canvas pixels.
@@ -196,6 +340,10 @@ pub enum MotionNodeKind {
     Ellipse,
     Arrow,
     Image,
+    /// A free-form vector path: straight lines and quadratic or cubic curves, drawn
+    /// from typed numbers rather than a path string. It exists so an imported SVG
+    /// stays a drawing a person can edit instead of a bitmap.
+    Path,
 }
 
 /// The bundled families a text node may name. A locked set: the renderer ships
@@ -307,6 +455,113 @@ pub struct MotionNode {
     /// A two-stop fill that replaces `fill` on a shape. Absent means a flat fill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gradient: Option<MotionGradient>,
+    /// The geometry of a path node. Absent on every other kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<MotionPath>,
+}
+
+/// One typed drawing segment of a vector path, in canvas pixels.
+///
+/// Typed rather than an SVG `d` string on purpose: a string would need a parser at
+/// render time, and a value an editor can change is what makes an imported drawing
+/// editable rather than a picture of one.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum MotionPathSegment {
+    /// Starts a new contour.
+    MoveTo {
+        x: f64,
+        y: f64,
+    },
+    LineTo {
+        x: f64,
+        y: f64,
+    },
+    /// A quadratic curve: one control point, then the end point.
+    QuadTo {
+        cx: f64,
+        cy: f64,
+        x: f64,
+        y: f64,
+    },
+    /// A cubic curve: two control points, then the end point.
+    CubicTo {
+        c1x: f64,
+        c1y: f64,
+        c2x: f64,
+        c2y: f64,
+        x: f64,
+        y: f64,
+    },
+    /// Closes the current contour back to its first point.
+    Close,
+}
+
+impl MotionPathSegment {
+    /// Every coordinate this segment carries, in x/y pairs.
+    pub fn coordinates(&self) -> Vec<(f64, f64)> {
+        match *self {
+            Self::MoveTo { x, y } | Self::LineTo { x, y } => vec![(x, y)],
+            Self::QuadTo { cx, cy, x, y } => vec![(cx, cy), (x, y)],
+            Self::CubicTo {
+                c1x,
+                c1y,
+                c2x,
+                c2y,
+                x,
+                y,
+            } => vec![(c1x, c1y), (c2x, c2y), (x, y)],
+            Self::Close => Vec::new(),
+        }
+    }
+}
+
+/// Whether a filled path's overlaps count once or cancel out.
+///
+/// `nonzero` is SVG's default and what most artwork means; `even_odd` is what a
+/// ring or a letter with a hole draws with. Kept explicit because the difference is
+/// visible: a ring drawn either way is a disc drawn the other.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MotionFillRule {
+    #[default]
+    NonZero,
+    EvenOdd,
+}
+
+/// A vector path a node draws.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MotionPath {
+    /// Segments in document order. The first one that draws must be a `move_to`.
+    pub segments: Vec<MotionPathSegment>,
+    #[serde(default)]
+    pub fill_rule: MotionFillRule,
+}
+
+impl MotionPath {
+    /// The box the geometry occupies, or `None` when the path draws nothing.
+    ///
+    /// Control points are included. A control point is not on the curve, so this box
+    /// can be larger than the ink; it is never smaller, which is the property a
+    /// selection outline and a culling test both need.
+    pub fn bounds(&self) -> Option<(f64, f64, f64, f64)> {
+        let mut min_x = f64::INFINITY;
+        let mut min_y = f64::INFINITY;
+        let mut max_x = f64::NEG_INFINITY;
+        let mut max_y = f64::NEG_INFINITY;
+        let mut any = false;
+        for segment in &self.segments {
+            for (x, y) in segment.coordinates() {
+                any = true;
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+            }
+        }
+        any.then_some((min_x, min_y, max_x, max_y))
+    }
 }
 
 /// A two-stop linear gradient across a shape's own box.
@@ -353,6 +608,11 @@ pub enum MotionEasing {
     EaseInOut,
     EaseOutBack,
     EaseOutBounce,
+    /// A step: the segment holds its start value until the exact end, then jumps.
+    /// This is what a Lottie `h: 1` keyframe means, and it is a value rather than
+    /// an approximation because a fast curve would still draw motion nobody asked
+    /// for.
+    Hold,
 }
 
 /// One keyframe: an exact time and a value.
@@ -361,6 +621,14 @@ pub enum MotionEasing {
 pub struct MotionKeyframe {
     pub at: RationalTime,
     pub value: f64,
+    /// The easing of the segment that starts at THIS keyframe. Absent means the
+    /// animation's own `easing`/`easing_curve` governs, which is why a version 5
+    /// document keeps its exact behaviour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub easing: Option<MotionEasing>,
+    /// A per-segment cubic Bézier curve, with the same rules as the animation's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub easing_curve: Option<[f64; 4]>,
 }
 
 /// One animated property of one node.
@@ -572,6 +840,36 @@ pub fn validate_scene(scene: &MotionScene) -> MotionValidation {
                 "assets must be scene-local or project-relative, never a remote URL",
             ));
         }
+        if let Some(frames) = &asset.frames {
+            let frames_path = format!("{path}/frames");
+            if frames.count == 0 {
+                errors.push(MotionDiagnostic::new(
+                    "MOTION_INVALID_SEQUENCE_COUNT",
+                    format!("{frames_path}/count"),
+                    "a sequence needs at least one frame",
+                ));
+            } else if frames.count > MAX_MOTION_SEQUENCE_FRAMES {
+                errors.push(MotionDiagnostic::new(
+                    "MOTION_SEQUENCE_TOO_LONG",
+                    format!("{frames_path}/count"),
+                    format!("a sequence may hold at most {MAX_MOTION_SEQUENCE_FRAMES} frames"),
+                ));
+            }
+            if frames.frame_rate_numerator == 0 || frames.frame_rate_denominator == 0 {
+                errors.push(MotionDiagnostic::new(
+                    "MOTION_INVALID_SEQUENCE_RATE",
+                    format!("{frames_path}/frame_rate_numerator"),
+                    "a sequence needs a frame rate greater than zero",
+                ));
+            }
+            if !MotionAssetFrames::pattern_is_one_conversion(&frames.pattern) {
+                errors.push(MotionDiagnostic::new(
+                    "MOTION_INVALID_SEQUENCE_PATTERN",
+                    format!("{frames_path}/pattern"),
+                    "a sequence pattern needs exactly one %0Nd conversion, such as frame-%04d.png",
+                ));
+            }
+        }
     }
 
     let mut node_ids: Vec<String> = Vec::new();
@@ -621,16 +919,15 @@ pub fn validate_scene(scene: &MotionScene) -> MotionValidation {
         } else {
             animated.push((animation.node_id.clone(), animation.property));
         }
-        if let Some(curve) = animation.easing_curve {
-            let finite = curve.iter().all(|value| value.is_finite());
-            let in_range = (0.0..=1.0).contains(&curve[0]) && (0.0..=1.0).contains(&curve[2]);
-            if !finite || !in_range {
-                errors.push(MotionDiagnostic::new(
-                    "MOTION_INVALID_EASING_CURVE",
-                    format!("{path}/easing_curve"),
-                    "an easing curve needs four finite numbers with both x components between 0 and 1",
-                ));
-            }
+        if animation
+            .easing_curve
+            .is_some_and(|curve| !easing_curve_is_valid(curve))
+        {
+            errors.push(MotionDiagnostic::new(
+                "MOTION_INVALID_EASING_CURVE",
+                format!("{path}/easing_curve"),
+                EASING_CURVE_RULE,
+            ));
         }
         if animation.keyframes.is_empty() {
             errors.push(MotionDiagnostic::new(
@@ -672,6 +969,19 @@ pub fn validate_scene(scene: &MotionScene) -> MotionValidation {
                 ));
             }
             previous = Some(keyframe.at);
+            // A keyframe's own curve governs the segment starting at it, so it is
+            // held to the same rule as the animation's: it must stay a function of
+            // time, or two hosts stepping the same frame would disagree.
+            if keyframe
+                .easing_curve
+                .is_some_and(|curve| !easing_curve_is_valid(curve))
+            {
+                errors.push(MotionDiagnostic::new(
+                    "MOTION_INVALID_EASING_CURVE",
+                    format!("{keyframe_path}/easing_curve"),
+                    EASING_CURVE_RULE,
+                ));
+            }
             if animation.property == MotionProperty::Opacity
                 && !(0.0..=1.0).contains(&keyframe.value)
             {
@@ -746,6 +1056,7 @@ fn node_kind_name(kind: MotionNodeKind) -> &'static str {
         MotionNodeKind::Ellipse => "ellipse",
         MotionNodeKind::Arrow => "arrow",
         MotionNodeKind::Image => "image",
+        MotionNodeKind::Path => "path",
     }
 }
 
@@ -921,6 +1232,63 @@ fn walk_nodes(
                     ));
                 }
             }
+            MotionNodeKind::Path => {
+                let Some(path) = &node.path else {
+                    errors.push(MotionDiagnostic::new(
+                        "MOTION_MISSING_PATH",
+                        format!("{node_path}/path"),
+                        "a path node needs segments",
+                    ));
+                    continue;
+                };
+                if path.segments.is_empty() {
+                    errors.push(MotionDiagnostic::new(
+                        "MOTION_MISSING_PATH",
+                        format!("{node_path}/path/segments"),
+                        "a path node needs at least one segment",
+                    ));
+                }
+                if path.segments.len() > MAX_MOTION_PATH_SEGMENTS {
+                    errors.push(MotionDiagnostic::new(
+                        "MOTION_PATH_TOO_LARGE",
+                        format!("{node_path}/path/segments"),
+                        format!("a path may hold at most {MAX_MOTION_PATH_SEGMENTS} segments"),
+                    ));
+                }
+                // A path draws relative to a contour, so the first segment that
+                // draws must start one. Without this a scene would have to be drawn
+                // from an implicit (0,0), which is a coordinate nobody wrote.
+                if path
+                    .segments
+                    .iter()
+                    .find(|segment| !matches!(segment, MotionPathSegment::Close))
+                    .is_some_and(|segment| !matches!(segment, MotionPathSegment::MoveTo { .. }))
+                {
+                    errors.push(MotionDiagnostic::new(
+                        "MOTION_PATH_WITHOUT_START",
+                        format!("{node_path}/path/segments/0"),
+                        "a path must start with a move_to segment",
+                    ));
+                }
+                for (segment_index, segment) in path.segments.iter().enumerate() {
+                    for (x, y) in segment.coordinates() {
+                        if !x.is_finite()
+                            || !y.is_finite()
+                            || x.abs() > MAX_MOTION_PATH_COORDINATE
+                            || y.abs() > MAX_MOTION_PATH_COORDINATE
+                        {
+                            errors.push(MotionDiagnostic::new(
+                                "MOTION_PATH_COORDINATE_INVALID",
+                                format!("{node_path}/path/segments/{segment_index}"),
+                                format!(
+                                    "path coordinates must be finite and within ±{MAX_MOTION_PATH_COORDINATE}"
+                                ),
+                            ));
+                            break;
+                        }
+                    }
+                }
+            }
             MotionNodeKind::Image => match &node.asset_id {
                 None => errors.push(MotionDiagnostic::new(
                     "MOTION_MISSING_ASSET",
@@ -946,6 +1314,20 @@ fn walk_nodes(
                 "MOTION_INVALID_OPACITY",
                 format!("{node_path}/opacity"),
                 "opacity must be between 0 and 1",
+            ));
+        }
+        if node.kind == MotionNodeKind::Path && node.size.is_some() {
+            errors.push(MotionDiagnostic::new(
+                "MOTION_PATH_WITH_SIZE",
+                format!("{node_path}/size"),
+                "a path is drawn from its segments, so a size would be ignored; scale it instead",
+            ));
+        }
+        if node.kind != MotionNodeKind::Path && node.path.is_some() {
+            errors.push(MotionDiagnostic::new(
+                "MOTION_PATH_ON_NON_PATH",
+                format!("{node_path}/path"),
+                "only a path node carries path geometry",
             ));
         }
         if node.stroke_width.is_some_and(|width| width < 0.0) {
@@ -1234,6 +1616,7 @@ mod tests {
                 asset_id: "diagram".to_owned(),
                 sha256: Some("a".repeat(64)),
                 path: "assets/diagram.png".to_owned(),
+                frames: None,
             }],
             nodes: vec![
                 MotionNode {
@@ -1264,6 +1647,7 @@ mod tests {
                     letter_spacing: None,
                     corner_radius: None,
                     gradient: None,
+                    path: None,
                 },
                 MotionNode {
                     node_id: "callout".to_owned(),
@@ -1296,6 +1680,7 @@ mod tests {
                         letter_spacing: None,
                         corner_radius: None,
                         gradient: None,
+                        path: None,
                     }]),
                     text: None,
                     position: None,
@@ -1316,6 +1701,7 @@ mod tests {
                     letter_spacing: None,
                     corner_radius: None,
                     gradient: None,
+                    path: None,
                 },
                 MotionNode {
                     node_id: "diagram".to_owned(),
@@ -1343,6 +1729,7 @@ mod tests {
                     letter_spacing: None,
                     corner_radius: None,
                     gradient: None,
+                    path: None,
                 },
             ],
             animations: vec![MotionAnimation {
@@ -1352,10 +1739,14 @@ mod tests {
                     MotionKeyframe {
                         at: RationalTime::new(0, 1).unwrap(),
                         value: 0.0,
+                        easing: None,
+                        easing_curve: None,
                     },
                     MotionKeyframe {
                         at: RationalTime::new(1, 1).unwrap(),
                         value: 1.0,
+                        easing: None,
+                        easing_curve: None,
                     },
                 ],
                 easing: MotionEasing::EaseOut,
@@ -1638,6 +2029,300 @@ mod tests {
         assert!(!validation.ok);
     }
 
+    /// A scene with one node of the given kind and shape, at schema version 5.
+    fn scene_with_node(node: serde_json::Value) -> MotionScene {
+        let scene = serde_json::json!({
+            "format": "opencut-reinforced-motion-scene",
+            "schema_version": 5,
+            "scene_id": "6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f",
+            "name": "Path",
+            "duration": {"numerator": 2, "denominator": 1},
+            "canvas": {"width": 1920, "height": 1080},
+            "assets": [],
+            "nodes": [node],
+            "animations": []
+        });
+        parse_motion_scene(&serde_json::to_vec(&scene).unwrap()).expect("the scene parses")
+    }
+
+    fn path_node(segments: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({
+            "node_id": "shape",
+            "kind": "path",
+            "fill": {"red": 255, "green": 255, "blue": 255},
+            "path": {"segments": segments}
+        })
+    }
+
+    fn codes(scene: &MotionScene) -> Vec<String> {
+        validate_scene(scene)
+            .errors
+            .iter()
+            .map(|error| error.code.clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_path_with_drawn_geometry_is_valid() {
+        let scene = scene_with_node(path_node(serde_json::json!([
+            {"op": "move_to", "x": 10, "y": 10},
+            {"op": "line_to", "x": 90, "y": 10},
+            {"op": "close"}
+        ])));
+        assert!(validate_scene(&scene).ok, "{:?}", codes(&scene));
+        // And it reaches the renderer as geometry, not as an empty instruction.
+        let frame = evaluate_scene(&scene, RationalTime::new(0, 1).unwrap()).unwrap();
+        let instruction = frame
+            .instructions
+            .iter()
+            .find(|instruction| instruction.node_id == "shape")
+            .expect("the node is drawn");
+        assert_eq!(instruction.kind, MotionNodeKind::Path);
+        assert_eq!(instruction.path.as_ref().unwrap().segments.len(), 3);
+    }
+
+    #[test]
+    fn a_path_node_without_geometry_is_refused() {
+        let scene = scene_with_node(serde_json::json!({
+            "node_id": "shape",
+            "kind": "path",
+            "fill": {"red": 255, "green": 255, "blue": 255}
+        }));
+        assert!(
+            codes(&scene).contains(&"MOTION_MISSING_PATH".to_owned()),
+            "{:?}",
+            codes(&scene)
+        );
+    }
+
+    #[test]
+    fn a_path_that_starts_without_a_move_is_refused() {
+        // A path has to name the point it starts at; drawing from an implicit (0,0)
+        // is a coordinate nobody wrote.
+        let scene = scene_with_node(path_node(serde_json::json!([
+            {"op": "line_to", "x": 90, "y": 10},
+            {"op": "line_to", "x": 90, "y": 90}
+        ])));
+        assert!(
+            codes(&scene).contains(&"MOTION_PATH_WITHOUT_START".to_owned()),
+            "{:?}",
+            codes(&scene)
+        );
+    }
+
+    #[test]
+    fn a_path_coordinate_outside_the_bound_is_refused() {
+        let scene = scene_with_node(path_node(serde_json::json!([
+            {"op": "move_to", "x": 10, "y": 10},
+            {"op": "line_to", "x": 1.0e9, "y": 10}
+        ])));
+        assert!(
+            codes(&scene).contains(&"MOTION_PATH_COORDINATE_INVALID".to_owned()),
+            "{:?}",
+            codes(&scene)
+        );
+    }
+
+    #[test]
+    fn a_path_holding_too_many_segments_is_refused() {
+        let mut segments = vec![serde_json::json!({"op": "move_to", "x": 0, "y": 0})];
+        for index in 0..=MAX_MOTION_PATH_SEGMENTS {
+            segments.push(serde_json::json!({
+                "op": "line_to",
+                "x": (index % 100) as f64,
+                "y": (index % 100) as f64
+            }));
+        }
+        let scene = scene_with_node(path_node(serde_json::json!(segments)));
+        assert!(
+            codes(&scene).contains(&"MOTION_PATH_TOO_LARGE".to_owned()),
+            "{:?}",
+            codes(&scene).into_iter().take(3).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn a_size_on_a_path_is_refused_because_it_would_be_ignored() {
+        // Silently ignoring a value is the defect this code is here to prevent: the
+        // author would set a size, see nothing change, and have no way to tell why.
+        let scene = scene_with_node(serde_json::json!({
+            "node_id": "shape",
+            "kind": "path",
+            "size": {"width": 100, "height": 100},
+            "fill": {"red": 255, "green": 255, "blue": 255},
+            "path": {"segments": [
+                {"op": "move_to", "x": 10, "y": 10},
+                {"op": "line_to", "x": 90, "y": 10}
+            ]}
+        }));
+        assert!(
+            codes(&scene).contains(&"MOTION_PATH_WITH_SIZE".to_owned()),
+            "{:?}",
+            codes(&scene)
+        );
+    }
+
+    #[test]
+    fn geometry_on_a_non_path_node_is_refused() {
+        let scene = scene_with_node(serde_json::json!({
+            "node_id": "card",
+            "kind": "rectangle",
+            "size": {"width": 100, "height": 100},
+            "fill": {"red": 255, "green": 255, "blue": 255},
+            "path": {"segments": [{"op": "move_to", "x": 0, "y": 0}]}
+        }));
+        assert!(
+            codes(&scene).contains(&"MOTION_PATH_ON_NON_PATH".to_owned()),
+            "{:?}",
+            codes(&scene)
+        );
+    }
+
+    #[test]
+    fn a_paths_bounds_include_its_control_points() {
+        // The box is allowed to be larger than the ink and must never be smaller:
+        // a selection outline that cuts through a curve is a lie about the shape.
+        let segments = vec![
+            MotionPathSegment::MoveTo { x: 10.0, y: 10.0 },
+            MotionPathSegment::CubicTo {
+                c1x: 50.0,
+                c1y: 0.0,
+                c2x: 90.0,
+                c2y: 30.0,
+                x: 100.0,
+                y: 10.0,
+            },
+        ];
+        let path = MotionPath {
+            segments,
+            fill_rule: MotionFillRule::default(),
+        };
+        let (min_x, min_y, max_x, max_y) = path.bounds().expect("it has geometry");
+        assert_eq!((min_x, min_y), (10.0, 0.0));
+        assert_eq!((max_x, max_y), (100.0, 30.0));
+    }
+
+    #[test]
+    fn an_empty_path_has_no_bounds() {
+        let path = MotionPath::default();
+        assert!(path.bounds().is_none());
+    }
+
+    #[test]
+    fn a_version_four_scene_still_parses_and_validates() {
+        // Version 5 is additive: a document written before paths existed must read
+        // exactly as it did, which is the promise every schema bump here makes.
+        let scene = serde_json::json!({
+            "format": "opencut-reinforced-motion-scene",
+            "schema_version": 4,
+            "scene_id": "6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f",
+            "name": "Historical",
+            "duration": {"numerator": 2, "denominator": 1},
+            "canvas": {"width": 1920, "height": 1080},
+            "assets": [],
+            "nodes": [{
+                "node_id": "card",
+                "kind": "rectangle",
+                "position": {"x": 10, "y": 10},
+                "size": {"width": 200, "height": 100},
+                "fill": {"red": 32, "green": 64, "blue": 128}
+            }],
+            "animations": []
+        });
+        let parsed = parse_motion_scene(&serde_json::to_vec(&scene).unwrap()).expect("it parses");
+        assert_eq!(parsed.schema_version, 4);
+        assert!(validate_scene(&parsed).ok);
+        // And serialising it back does not invent a `path` key on a rectangle.
+        let encoded = serde_json::to_string(&parsed).unwrap();
+        assert!(!encoded.contains("\"path\""), "{encoded}");
+    }
+
+    #[test]
+    fn a_keyframe_easing_governs_only_the_segment_that_starts_at_it() {
+        // A Lottie keyframe stores its curve on the SEGMENT, not on the track, so a
+        // per-keyframe value is what an imported animation needs to keep its own
+        // timing. This asserts the two halves of that: the first segment follows its
+        // own curve, and the second falls back to the animation's named easing.
+        let scene = MotionScene {
+            animations: vec![MotionAnimation {
+                node_id: "code".to_owned(),
+                property: MotionProperty::Opacity,
+                keyframes: vec![
+                    MotionKeyframe {
+                        at: RationalTime::new(0, 1).unwrap(),
+                        value: 0.0,
+                        easing: None,
+                        // A strong ease-out: way past half its span by mid-segment.
+                        easing_curve: Some([0.0, 0.9, 0.2, 1.0]),
+                    },
+                    MotionKeyframe {
+                        at: RationalTime::new(2, 1).unwrap(),
+                        value: 1.0,
+                        easing: None,
+                        easing_curve: None,
+                    },
+                    MotionKeyframe {
+                        at: RationalTime::new(4, 1).unwrap(),
+                        value: 0.0,
+                        easing: None,
+                        easing_curve: None,
+                    },
+                ],
+                easing: MotionEasing::Linear,
+                easing_curve: None,
+            }],
+            ..scene()
+        };
+        assert!(validate_scene(&scene).ok);
+        let at = |seconds: i64| {
+            evaluate_scene(&scene, RationalTime::new(seconds, 1).unwrap())
+                .unwrap()
+                .instructions
+                .iter()
+                .find(|instruction| instruction.kind == MotionNodeKind::Text)
+                .map(|instruction| instruction.opacity)
+                .unwrap()
+        };
+        // The first segment is half over at 1 s and follows the curve, not `linear`.
+        let expected = ease_curve([0.0, 0.9, 0.2, 1.0], 0.5);
+        assert!((at(1) - expected).abs() < 0.000_1, "{}", at(1));
+        assert!(
+            at(1) > 0.5,
+            "a curve keyframe must beat the linear midpoint"
+        );
+        // The second segment carries no curve of its own, so the track's LINEAR
+        // easing runs it: exactly half way from 1.0 down to 0.0 at 3 s.
+        assert!((at(3) - 0.5).abs() < 0.000_1, "{}", at(3));
+    }
+
+    #[test]
+    fn a_keyframe_curve_that_is_not_a_function_of_time_is_refused_by_its_own_path() {
+        let mut value = serde_json::to_value(scene()).unwrap();
+        value["animations"][0]["keyframes"][0]["easing_curve"] =
+            serde_json::json!([0.0, 0.9, 1.4, 1.0]);
+        let parsed = parse_motion_scene(&serde_json::to_vec(&value).unwrap()).unwrap();
+        let validation = validate_scene(&parsed);
+        assert!(!validation.ok);
+        assert_eq!(validation.errors[0].code, "MOTION_INVALID_EASING_CURVE");
+        assert_eq!(
+            validation.errors[0].path, "/animations/0/keyframes/0/easing_curve",
+            "the diagnostic must name the KEYFRAME, not the track"
+        );
+    }
+
+    #[test]
+    fn a_version_five_scene_still_parses_and_does_not_grow_a_keyframe_easing_key() {
+        // Version 6 is additive: a version 5 keyframe has no `easing` and no
+        // `easing_curve`, and writing it back must not invent either.
+        let mut value = serde_json::to_value(scene()).unwrap();
+        value["schema_version"] = serde_json::json!(5);
+        let parsed = parse_motion_scene(&serde_json::to_vec(&value).unwrap()).expect("it parses");
+        assert_eq!(parsed.schema_version, 5);
+        assert!(validate_scene(&parsed).ok);
+        let encoded = serde_json::to_string(&parsed).unwrap();
+        assert!(!encoded.contains("\"easing_curve\""), "{encoded}");
+    }
+
     #[test]
     fn a_duplicate_node_id_anywhere_in_the_tree_is_refused() {
         let mut value = serde_json::to_value(scene()).unwrap();
@@ -1835,10 +2520,14 @@ mod tests {
                     MotionKeyframe {
                         at: RationalTime::new(0, 1).unwrap(),
                         value: 0.0,
+                        easing: None,
+                        easing_curve: None,
                     },
                     MotionKeyframe {
                         at: RationalTime::new(2, 1).unwrap(),
                         value: 100.0,
+                        easing: None,
+                        easing_curve: None,
                     },
                 ],
                 easing: MotionEasing::Linear,
@@ -1851,10 +2540,14 @@ mod tests {
                     MotionKeyframe {
                         at: RationalTime::new(0, 1).unwrap(),
                         value: 1.0,
+                        easing: None,
+                        easing_curve: None,
                     },
                     MotionKeyframe {
                         at: RationalTime::new(2, 1).unwrap(),
                         value: 2.0,
+                        easing: None,
+                        easing_curve: None,
                     },
                 ],
                 easing: MotionEasing::Linear,
@@ -1867,10 +2560,14 @@ mod tests {
                     MotionKeyframe {
                         at: RationalTime::new(0, 1).unwrap(),
                         value: 1.0,
+                        easing: None,
+                        easing_curve: None,
                     },
                     MotionKeyframe {
                         at: RationalTime::new(2, 1).unwrap(),
                         value: 2.0,
+                        easing: None,
+                        easing_curve: None,
                     },
                 ],
                 easing: MotionEasing::Linear,
@@ -2058,6 +2755,16 @@ pub struct MotionInstruction {
     /// A two-stop fill that replaces `fill` when the shape is drawn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gradient: Option<MotionGradient>,
+    /// The geometry of a path instruction, already resolved from the node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<MotionPath>,
+    /// Which frame of a SEQUENCE asset this instruction draws.
+    ///
+    /// Resolved here rather than in the rasteriser so the rasteriser stays a function of
+    /// the instruction: a renderer that had to consult the scene clock and the asset's
+    /// rate would be a second place the same frame number is decided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_index: Option<u32>,
 }
 
 /// Everything a renderer draws for one exact time.
@@ -2130,20 +2837,32 @@ pub fn evaluate_scene(
     })
 }
 
+/// The sentence a malformed easing curve is refused with. One string, so the
+/// animation, a keyframe's segment and the camera cannot drift apart in wording.
+const EASING_CURVE_RULE: &str =
+    "an easing curve needs four finite numbers with both x components between 0 and 1";
+
+/// Whether a curve is a function of time: finite, with both x components inside
+/// `0..=1`. The y components are free, which is what an overshoot needs.
+fn easing_curve_is_valid(curve: [f64; 4]) -> bool {
+    curve.iter().all(|value| value.is_finite())
+        && (0.0..=1.0).contains(&curve[0])
+        && (0.0..=1.0).contains(&curve[2])
+}
+
 fn validate_camera(scene: &MotionScene, errors: &mut Vec<MotionDiagnostic>) {
     let Some(camera) = &scene.camera else {
         return;
     };
-    if let Some(curve) = camera.easing_curve {
-        let finite = curve.iter().all(|value| value.is_finite());
-        let in_range = (0.0..=1.0).contains(&curve[0]) && (0.0..=1.0).contains(&curve[2]);
-        if !finite || !in_range {
-            errors.push(MotionDiagnostic::new(
-                "MOTION_INVALID_EASING_CURVE",
-                "/camera/easing_curve",
-                "an easing curve needs four finite numbers with both x components between 0 and 1",
-            ));
-        }
+    if camera
+        .easing_curve
+        .is_some_and(|curve| !easing_curve_is_valid(curve))
+    {
+        errors.push(MotionDiagnostic::new(
+            "MOTION_INVALID_EASING_CURVE",
+            "/camera/easing_curve",
+            EASING_CURVE_RULE,
+        ));
     }
     if camera.keyframes.len() > MAX_MOTION_KEYFRAMES {
         errors.push(MotionDiagnostic::new(
@@ -2349,6 +3068,16 @@ fn resolve_node(
     // shape's geometry, so the property does not silently do nothing on text.
     let font_size = node.font_size.map(|size| size * scale);
 
+    // Which frame of a sequence this node draws. Resolved HERE, from the scene time and
+    // the asset's own rate, so the rasteriser never has to know what time it is.
+    let frame_index = node.asset_id.as_ref().and_then(|asset_id| {
+        let asset = scene
+            .assets
+            .iter()
+            .find(|asset| &asset.asset_id == asset_id)?;
+        asset.frames.as_ref().map(|frames| frames.index_at(time))
+    });
+
     MotionInstruction {
         node_id: node.node_id.clone(),
         kind: node.kind,
@@ -2373,6 +3102,8 @@ fn resolve_node(
         letter_spacing: node.letter_spacing,
         corner_radius: node.corner_radius,
         gradient: node.gradient,
+        path: node.path.clone(),
+        frame_index,
     }
 }
 
@@ -2399,9 +3130,15 @@ pub fn sample_animation(animation: &MotionAnimation, time: RationalTime) -> Opti
             let span = end.at.checked_sub(start.at).ok()?;
             let offset = time.checked_sub(start.at).ok()?;
             let progress = ratio(offset, span);
-            let eased = match animation.easing_curve {
+            // A segment's own easing wins over the track's: a keyframe carries the
+            // curve that governs the span STARTING at it, which is how a Lottie
+            // keyframe stores its curve. Absent keys fall back to the animation's,
+            // so a version 5 document keeps exactly the curve it always had.
+            let curve = start.easing_curve.or(animation.easing_curve);
+            let named = start.easing.unwrap_or(animation.easing);
+            let eased = match curve {
                 Some(curve) => ease_curve(curve, progress),
-                None => ease(animation.easing, progress),
+                None => ease(named, progress),
             };
             return Some(start.value + (end.value - start.value) * eased);
         }
@@ -2458,6 +3195,16 @@ pub fn ease_curve(curve: [f64; 4], progress: f64) -> f64 {
 pub fn ease(easing: MotionEasing, progress: f64) -> f64 {
     let progress = progress.clamp(0.0, 1.0);
     match easing {
+        // The exact end of the segment is the first instant the new value holds,
+        // which is what "hold until then" means; every instant before it, including
+        // progress 0.999, is still the start value.
+        MotionEasing::Hold => {
+            if progress >= 1.0 {
+                1.0
+            } else {
+                0.0
+            }
+        }
         MotionEasing::Linear => progress,
         MotionEasing::EaseIn => progress * progress,
         MotionEasing::EaseOut => 1.0 - (1.0 - progress) * (1.0 - progress),
@@ -2492,5 +3239,301 @@ pub fn ease(easing: MotionEasing, progress: f64) -> f64 {
                 N1 * shifted * shifted + 0.984_375
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod sequence_asset_tests {
+    use super::*;
+
+    /// A minimal image node: `MotionNode` has no `Default`, deliberately — every field
+    /// has a meaning for some kind and a default would invite writing one that means
+    /// nothing.
+    fn image_node() -> MotionNode {
+        MotionNode {
+            node_id: "pic".to_owned(),
+            kind: MotionNodeKind::Image,
+            children: None,
+            text: None,
+            position: None,
+            size: Some(MotionSize {
+                width: 64.0,
+                height: 64.0,
+            }),
+            end: None,
+            fill: None,
+            stroke: None,
+            stroke_width: None,
+            font_size: None,
+            asset_id: None,
+            opacity: None,
+            rotation_degrees: None,
+            spans: None,
+            font: None,
+            font_weight: None,
+            text_align: None,
+            line_height: None,
+            letter_spacing: None,
+            corner_radius: None,
+            gradient: None,
+            path: None,
+        }
+    }
+
+    fn frames() -> MotionAssetFrames {
+        MotionAssetFrames {
+            count: 6,
+            frame_rate_numerator: 30,
+            frame_rate_denominator: 1,
+            pattern: "frame-%04d.png".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_pattern_needs_exactly_one_conversion() {
+        assert!(MotionAssetFrames::pattern_is_one_conversion(
+            "frame-%04d.png"
+        ));
+        assert!(
+            !MotionAssetFrames::pattern_is_one_conversion("%d.png"),
+            "a conversion with no width would make frame 0 and frame 00 the same name, \
+             so the pattern must state how wide the index is"
+        );
+        assert!(MotionAssetFrames::pattern_is_one_conversion("%01d.png"));
+        assert!(!MotionAssetFrames::pattern_is_one_conversion("frame.png"));
+        assert!(
+            !MotionAssetFrames::pattern_is_one_conversion("%04d-%04d.png"),
+            "two conversions make the frame at a time ambiguous"
+        );
+        assert!(
+            !MotionAssetFrames::pattern_is_one_conversion("%04x.png"),
+            "only a decimal conversion names a frame"
+        );
+        assert!(
+            MotionAssetFrames::pattern_is_one_conversion("100%%-%02d.png"),
+            "an escaped percent is a literal, not a conversion"
+        );
+    }
+
+    #[test]
+    fn a_frame_name_has_the_width_the_pattern_asked_for() {
+        assert_eq!(frames().file_name(0), "frame-0000.png");
+        assert_eq!(frames().file_name(5), "frame-0005.png");
+    }
+
+    #[test]
+    fn an_index_past_the_end_holds_the_last_frame() {
+        // Clamped rather than refused: a scene may be longer than the animation it
+        // embeds, and a tail that draws nothing is worse than a tail that holds.
+        assert_eq!(frames().file_name(99), "frame-0005.png");
+    }
+
+    #[test]
+    fn a_time_selects_the_frame_its_rate_implies() {
+        let frames = frames();
+        assert_eq!(frames.index_at(RationalTime::new(0, 1).unwrap()), 0);
+        // 1/30 s is frame 1 at 30 fps.
+        assert_eq!(frames.index_at(RationalTime::new(1, 30).unwrap()), 1);
+        assert_eq!(frames.index_at(RationalTime::new(5, 30).unwrap()), 5);
+        // Past the end stays on the last frame.
+        assert_eq!(frames.index_at(RationalTime::new(10, 1).unwrap()), 5);
+        // A negative time is the first frame, never an underflow.
+        assert_eq!(frames.index_at(RationalTime::new(-1, 30).unwrap()), 0);
+    }
+
+    #[test]
+    fn a_sequence_with_no_frames_is_refused() {
+        // A sequence of zero frames would make `file_name` clamp to a negative index and
+        // `index_at` answer 0 for a folder that holds nothing, so the refusal has to
+        // happen before either can be asked.
+        let mut scene = MotionScene {
+            format: MOTION_SCENE_FORMAT.to_owned(),
+            schema_version: MOTION_SCENE_SCHEMA_VERSION,
+            scene_id: "6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f".to_owned(),
+            name: "Sequence".to_owned(),
+            duration: RationalTime::new(4, 1).unwrap(),
+            canvas: MotionCanvas {
+                width: 1920,
+                height: 1080,
+            },
+            assets: Vec::new(),
+            nodes: Vec::new(),
+            animations: Vec::new(),
+            camera: None,
+        };
+        scene.assets.push(MotionAsset {
+            asset_id: "anim".to_owned(),
+            sha256: None,
+            path: "frames".to_owned(),
+            frames: Some(MotionAssetFrames {
+                count: 0,
+                ..frames()
+            }),
+        });
+        let validation = validate_scene(&scene);
+        assert!(
+            validation
+                .errors
+                .iter()
+                .any(|error| error.code == "MOTION_INVALID_SEQUENCE_COUNT"),
+            "an empty sequence is refused: {:?}",
+            validation.errors
+        );
+    }
+
+    #[test]
+    fn a_scene_that_names_six_hundred_and_one_frames_is_refused() {
+        let mut scene = MotionScene {
+            format: MOTION_SCENE_FORMAT.to_owned(),
+            schema_version: MOTION_SCENE_SCHEMA_VERSION,
+            scene_id: "6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f".to_owned(),
+            name: "Sequence".to_owned(),
+            duration: RationalTime::new(4, 1).unwrap(),
+            canvas: MotionCanvas {
+                width: 1920,
+                height: 1080,
+            },
+            assets: Vec::new(),
+            nodes: Vec::new(),
+            animations: Vec::new(),
+            camera: None,
+        };
+        scene.assets.push(MotionAsset {
+            asset_id: "anim".to_owned(),
+            sha256: None,
+            path: "frames".to_owned(),
+            frames: Some(MotionAssetFrames {
+                count: MAX_MOTION_SEQUENCE_FRAMES + 1,
+                ..frames()
+            }),
+        });
+        let validation = validate_scene(&scene);
+        assert!(
+            validation
+                .errors
+                .iter()
+                .any(|error| error.code == "MOTION_SEQUENCE_TOO_LONG"),
+            "a sequence past the bound is refused: {:?}",
+            validation.errors
+        );
+    }
+
+    #[test]
+    fn a_pattern_a_renderer_could_not_read_is_refused() {
+        let mut scene = MotionScene {
+            format: MOTION_SCENE_FORMAT.to_owned(),
+            schema_version: MOTION_SCENE_SCHEMA_VERSION,
+            scene_id: "6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f".to_owned(),
+            name: "Sequence".to_owned(),
+            duration: RationalTime::new(4, 1).unwrap(),
+            canvas: MotionCanvas {
+                width: 1920,
+                height: 1080,
+            },
+            assets: Vec::new(),
+            nodes: Vec::new(),
+            animations: Vec::new(),
+            camera: None,
+        };
+        scene.assets.push(MotionAsset {
+            asset_id: "anim".to_owned(),
+            sha256: None,
+            path: "frames".to_owned(),
+            frames: Some(MotionAssetFrames {
+                pattern: "frame.png".to_owned(),
+                ..frames()
+            }),
+        });
+        let validation = validate_scene(&scene);
+        assert!(
+            validation
+                .errors
+                .iter()
+                .any(|error| error.code == "MOTION_INVALID_SEQUENCE_PATTERN"),
+            "a pattern with no conversion is refused: {:?}",
+            validation.errors
+        );
+    }
+
+    #[test]
+    fn a_frame_index_reaches_the_instruction_the_rasteriser_reads() {
+        let mut scene = MotionScene {
+            format: MOTION_SCENE_FORMAT.to_owned(),
+            schema_version: MOTION_SCENE_SCHEMA_VERSION,
+            scene_id: "6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f".to_owned(),
+            name: "Sequence".to_owned(),
+            duration: RationalTime::new(4, 1).unwrap(),
+            canvas: MotionCanvas {
+                width: 1920,
+                height: 1080,
+            },
+            assets: Vec::new(),
+            nodes: Vec::new(),
+            animations: Vec::new(),
+            camera: None,
+        };
+        scene.assets.push(MotionAsset {
+            asset_id: "anim".to_owned(),
+            sha256: None,
+            path: "frames".to_owned(),
+            frames: Some(frames()),
+        });
+        scene.nodes.push(crate::MotionNode {
+            node_id: "pic".to_owned(),
+            kind: MotionNodeKind::Image,
+            asset_id: Some("anim".to_owned()),
+            ..image_node()
+        });
+        let frame =
+            evaluate_scene(&scene, RationalTime::new(2, 30).unwrap()).expect("the scene evaluates");
+        let instruction = frame
+            .instructions
+            .iter()
+            .find(|instruction| instruction.node_id == "pic")
+            .expect("the image node is drawn");
+        assert_eq!(
+            instruction.frame_index,
+            Some(2),
+            "2/30 s at 30 fps is frame 2, resolved here rather than by the rasteriser"
+        );
+    }
+
+    #[test]
+    fn a_still_asset_carries_no_frame_index() {
+        let mut scene = MotionScene {
+            format: MOTION_SCENE_FORMAT.to_owned(),
+            schema_version: MOTION_SCENE_SCHEMA_VERSION,
+            scene_id: "6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f".to_owned(),
+            name: "Still".to_owned(),
+            duration: RationalTime::new(4, 1).unwrap(),
+            canvas: MotionCanvas {
+                width: 1920,
+                height: 1080,
+            },
+            assets: Vec::new(),
+            nodes: Vec::new(),
+            animations: Vec::new(),
+            camera: None,
+        };
+        scene.assets.push(MotionAsset {
+            asset_id: "still".to_owned(),
+            sha256: None,
+            path: "logo.png".to_owned(),
+            frames: None,
+        });
+        scene.nodes.push(crate::MotionNode {
+            node_id: "pic".to_owned(),
+            kind: MotionNodeKind::Image,
+            asset_id: Some("still".to_owned()),
+            ..image_node()
+        });
+        let frame =
+            evaluate_scene(&scene, RationalTime::new(2, 30).unwrap()).expect("the scene evaluates");
+        let instruction = frame
+            .instructions
+            .iter()
+            .find(|instruction| instruction.node_id == "pic")
+            .expect("the image node is drawn");
+        assert_eq!(instruction.frame_index, None, "a still has no frame index");
     }
 }

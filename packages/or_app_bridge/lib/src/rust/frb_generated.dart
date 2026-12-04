@@ -4,13 +4,20 @@
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
 import 'api.dart';
+import 'api/asset_library.dart';
+import 'api/effect_library.dart';
 import 'api/external_tools.dart';
 import 'api/motion.dart';
 import 'api/motion_library.dart';
 import 'api/performance.dart';
 import 'api/project.dart';
 import 'api/project_animation.dart';
+import 'api/project_tracking.dart';
+import 'api/timeline.dart';
+import 'api/user_asset.dart';
 import 'api/views.dart';
+import 'api/workspace.dart';
+import 'api/workspace_session.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -74,7 +81,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -756491860;
+  int get rustContentHash => 468085009;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -86,6 +93,43 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 }
 
 abstract class RustLibApi extends BaseApi {
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleAddSequenceMarker({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required PlatformInt64 timelineTimeNumerator,
+    required int timelineTimeDenominator,
+    required String label,
+  });
+
+  Future<ProjectActionResult> crateApiProjectProjectHostHandleAddSequenceTrack({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required TimelineTrackKindView kind,
+  });
+
+  Future<ProjectActionResult> crateApiProjectProjectHostHandleAddShader({
+    required ProjectHostHandle that,
+    required String name,
+    required String source,
+  });
+
+  Future<ProjectBusResult> crateApiProjectProjectHostHandleAddTimelineBus({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String name,
+    required int roomDecayMilliseconds,
+    required int roomMixHundredths,
+  });
+
   Future<ProjectActionResult>
   crateApiProjectProjectHostHandleAddTimelineMarker({
     required ProjectHostHandle that,
@@ -114,6 +158,14 @@ abstract class RustLibApi extends BaseApi {
   crateApiProjectProjectHostHandleBeginTranscriptionModelDownload({
     required ProjectHostHandle that,
     required String modelId,
+  });
+
+  Future<ProjectExportJobView>
+  crateApiProjectProjectHostHandleCancelCompositionRender({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required String jobId,
   });
 
   Future<ProjectExportJobView> crateApiProjectProjectHostHandleCancelExport({
@@ -153,6 +205,44 @@ abstract class RustLibApi extends BaseApi {
     required bool discardRecoveryCheckpoint,
   });
 
+  Future<List<ProjectCompositionDependencyView>>
+  crateApiProjectProjectHostHandleCompositionDependencies({
+    required ProjectHostHandle that,
+    required String id,
+  });
+
+  Future<BigInt> crateApiProjectProjectHostHandleCompositionFingerprint({
+    required ProjectHostHandle that,
+  });
+
+  Future<ProjectExportJobView>
+  crateApiProjectProjectHostHandleCompositionRenderStatus({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required String jobId,
+  });
+
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleCreateTimelineSequence({
+    required ProjectHostHandle that,
+    required String name,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+    required int canvasWidth,
+    required int canvasHeight,
+  });
+
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleDeleteSequenceMarker({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String markerId,
+  });
+
   Future<ProjectActionResult>
   crateApiProjectProjectHostHandleDeleteTimelineClip({
     required ProjectHostHandle that,
@@ -169,6 +259,11 @@ abstract class RustLibApi extends BaseApi {
     required String projectInstanceId,
     required BigInt expectedRevision,
     required String markerId,
+  });
+
+  Future<DeliveryReceiptView?> crateApiProjectProjectHostHandleDeliveryReceipt({
+    required ProjectHostHandle that,
+    required String destination,
   });
 
   Future<ProjectActionResult> crateApiProjectProjectHostHandleDuckTimelineClip({
@@ -244,6 +339,16 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleImportMediaRecording({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String path,
+    String? assetId,
+  });
+
+  Future<ProjectActionResult>
   crateApiProjectProjectHostHandleImportReviewedTimelineCaptions({
     required ProjectHostHandle that,
     required String projectId,
@@ -259,6 +364,36 @@ abstract class RustLibApi extends BaseApi {
     required String projectInstanceId,
     required BigInt expectedRevision,
     required String path,
+  });
+
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleInsertSequenceCaptionClip({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+    required PlatformInt64 timelineStartNumerator,
+    required int timelineStartDenominator,
+    required PlatformInt64 timelineDurationNumerator,
+    required int timelineDurationDenominator,
+    required String text,
+  });
+
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleInsertSequenceTextClip({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+    required PlatformInt64 timelineStartNumerator,
+    required int timelineStartDenominator,
+    required PlatformInt64 timelineDurationNumerator,
+    required int timelineDurationDenominator,
+    required String text,
   });
 
   Future<ProjectActionResult>
@@ -280,6 +415,20 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleInsertTimelineCompoundClip({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String trackId,
+    required String sequenceId,
+    required PlatformInt64 timelineStartNumerator,
+    required int timelineStartDenominator,
+    required PlatformInt64 timelineDurationNumerator,
+    required int timelineDurationDenominator,
+  });
+
+  Future<ProjectActionResult>
   crateApiProjectProjectHostHandleInsertTimelineTextClip({
     required ProjectHostHandle that,
     required String projectId,
@@ -295,10 +444,30 @@ abstract class RustLibApi extends BaseApi {
     required ProjectTextFormattingView formatting,
   });
 
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleLinkTimelineClips({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required List<String> clipIds,
+    required bool unlink,
+  });
+
+  Future<List<ProjectCompositionView>>
+  crateApiProjectProjectHostHandleListCompositions({
+    required ProjectHostHandle that,
+  });
+
+  Future<List<ProjectLutView>> crateApiProjectProjectHostHandleListLuts({
+    required ProjectHostHandle that,
+  });
+
   Future<ProjectMediaPageView> crateApiProjectProjectHostHandleListMediaPage({
     required ProjectHostHandle that,
     required BigInt offset,
     required BigInt limit,
+    String? query,
   });
 
   Future<ProjectTimelineClipPageView>
@@ -319,6 +488,54 @@ abstract class RustLibApi extends BaseApi {
   Future<ProjectTimelineTracksView>
   crateApiProjectProjectHostHandleListTimelineTracks({
     required ProjectHostHandle that,
+  });
+
+  Future<ProjectActionResult> crateApiProjectProjectHostHandleMoveSequenceClip({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required String trackId,
+    required PlatformInt64 timelineStartNumerator,
+    required int timelineStartDenominator,
+  });
+
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleMoveSequenceClips({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+    required List<String> clipIds,
+    required PlatformInt64 deltaNumerator,
+    required int deltaDenominator,
+  });
+
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleMoveSequenceMarker({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String markerId,
+    required PlatformInt64 timelineTimeNumerator,
+    required int timelineTimeDenominator,
+  });
+
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleMoveSequenceTrack({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+    required int toIndex,
   });
 
   Future<ProjectActionResult> crateApiProjectProjectHostHandleMoveTimelineClip({
@@ -370,10 +587,30 @@ abstract class RustLibApi extends BaseApi {
     required BigInt requestId,
   });
 
+  Future<EffectPreviewView>
+  crateApiProjectProjectHostHandlePreviewClipTransition({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String trackId,
+    required String clipId,
+    required String kind,
+    required int progressBasisPoints,
+    required int width,
+    required int height,
+  });
+
   Future<ProjectPreviewStateView>
   crateApiProjectProjectHostHandlePreviewCompletePrepared({
     required ProjectHostHandle that,
     required BigInt requestId,
+  });
+
+  Future<ProjectLoudnessCorrectionView?>
+  crateApiProjectProjectHostHandlePreviewLoudnessCorrection({
+    required ProjectHostHandle that,
+    LoudnessTargetView? target,
   });
 
   Future<ProjectPreviewStateView> crateApiProjectProjectHostHandlePreviewPause({
@@ -389,6 +626,11 @@ abstract class RustLibApi extends BaseApi {
     required ProjectHostHandle that,
     required PreviewPreparationActionView action,
     RationalTimeView? position,
+  });
+
+  Future<ProjectPreviewStateView>
+  crateApiProjectProjectHostHandlePreviewResetMeters({
+    required ProjectHostHandle that,
   });
 
   Future<ProjectPreviewStateView> crateApiProjectProjectHostHandlePreviewSeek({
@@ -421,6 +663,19 @@ abstract class RustLibApi extends BaseApi {
     required String path,
   });
 
+  Future<List<String>> crateApiProjectProjectHostHandleProjectAssetCredits({
+    required ProjectHostHandle that,
+  });
+
+  Future<ProjectSequenceListView>
+  crateApiProjectProjectHostHandleProjectSequences({
+    required ProjectHostHandle that,
+  });
+
+  Future<ProjectShaderListView> crateApiProjectProjectHostHandleProjectShaders({
+    required ProjectHostHandle that,
+  });
+
   Future<MediaArtifactBytesView?>
   crateApiProjectProjectHostHandleReadMediaArtifact({
     required ProjectHostHandle that,
@@ -435,6 +690,12 @@ abstract class RustLibApi extends BaseApi {
     required BigInt expectedRevision,
   });
 
+  Future<ProjectCompositionRefreshView>
+  crateApiProjectProjectHostHandleRefreshComposition({
+    required ProjectHostHandle that,
+    required String id,
+  });
+
   Future<ProjectActionResult> crateApiProjectProjectHostHandleRelinkMedia({
     required ProjectHostHandle that,
     required String projectId,
@@ -444,12 +705,63 @@ abstract class RustLibApi extends BaseApi {
     required String path,
   });
 
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleRelinkMediaRecording({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String mediaId,
+    required String path,
+    String? assetId,
+  });
+
+  Future<ProjectMissingMediaRelinkView>
+  crateApiProjectProjectHostHandleRelinkMissingMedia({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required List<String> candidates,
+  });
+
   Future<ProjectActionResult> crateApiProjectProjectHostHandleRemoveMedia({
     required ProjectHostHandle that,
     required String projectId,
     required String projectInstanceId,
     required BigInt expectedRevision,
     required String mediaId,
+  });
+
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleRemoveSequenceClip({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+  });
+
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleRemoveSequenceTrack({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+  });
+
+  Future<ProjectActionResult> crateApiProjectProjectHostHandleRemoveShader({
+    required ProjectHostHandle that,
+    required String shaderId,
+  });
+
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleRemoveTimelineSequence({
+    required ProjectHostHandle that,
+    required String sequenceId,
   });
 
   Future<ProjectActionResult>
@@ -476,6 +788,17 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleRenameSequenceMarker({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String markerId,
+    required String label,
+  });
+
+  Future<ProjectActionResult>
   crateApiProjectProjectHostHandleRenameTimelineMarker({
     required ProjectHostHandle that,
     required String projectId,
@@ -483,6 +806,21 @@ abstract class RustLibApi extends BaseApi {
     required BigInt expectedRevision,
     required String markerId,
     required String label,
+  });
+
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleRenameTimelineSequence({
+    required ProjectHostHandle that,
+    required String sequenceId,
+    required String name,
+  });
+
+  Future<ProjectExportJobView>
+  crateApiProjectProjectHostHandleRenderComposition({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required String linkId,
   });
 
   Future<MediaArtifactRequestView>
@@ -511,12 +849,33 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleRippleDeleteSequenceClip({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+  });
+
+  Future<ProjectActionResult>
   crateApiProjectProjectHostHandleRippleDeleteTimelineClip({
     required ProjectHostHandle that,
     required String projectId,
     required String projectInstanceId,
     required BigInt expectedRevision,
     required String clipId,
+  });
+
+  Future<ProjectActionResult> crateApiProjectProjectHostHandleRollSequenceClip({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required PlatformInt64 deltaNumerator,
+    required int deltaDenominator,
   });
 
   Future<ProjectActionResult> crateApiProjectProjectHostHandleRollTimelineClip({
@@ -529,6 +888,17 @@ abstract class RustLibApi extends BaseApi {
     required int deltaDenominator,
   });
 
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleRunSequenceCommand({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String commandId,
+    required String arguments,
+  });
+
   Future<ProjectActionResult> crateApiProjectProjectHostHandleSave({
     required ProjectHostHandle that,
   });
@@ -537,6 +907,53 @@ abstract class RustLibApi extends BaseApi {
   crateApiProjectProjectHostHandleSelectTranscriptionModel({
     required ProjectHostHandle that,
     required String modelId,
+  });
+
+  Future<ProjectSequenceTimelineView>
+  crateApiProjectProjectHostHandleSequenceTimeline({
+    required ProjectHostHandle that,
+    required String sequenceId,
+  });
+
+  Future<bool> crateApiProjectProjectHostHandleSetCompositionAutoRefresh({
+    required ProjectHostHandle that,
+    required String id,
+    required bool watching,
+  });
+
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleSetSequenceOutput({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    int? canvasWidth,
+    int? canvasHeight,
+    int? frameRateNumerator,
+    int? frameRateDenominator,
+    int? shutterBasisPoints,
+  });
+
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleSetSequenceTrackState({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+    required ProjectTimelineTrackStateView state,
+  });
+
+  Future<ProjectBusResult> crateApiProjectProjectHostHandleSetTimelineBusState({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String busId,
+    required bool muted,
+    required bool solo,
   });
 
   Future<ProjectActionResult>
@@ -562,6 +979,16 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleSetTimelineMaster({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required int gainMillidecibels,
+    int? ceilingMillidecibels,
+  });
+
+  Future<ProjectActionResult>
   crateApiProjectProjectHostHandleSetTimelineSequenceCanvas({
     required ProjectHostHandle that,
     required String projectId,
@@ -581,6 +1008,15 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleSetTimelineSequenceShutter({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required int fractionBasisPoints,
+  });
+
+  Future<ProjectActionResult>
   crateApiProjectProjectHostHandleSetTimelineTrackState({
     required ProjectHostHandle that,
     required String projectId,
@@ -588,6 +1024,18 @@ abstract class RustLibApi extends BaseApi {
     required BigInt expectedRevision,
     required String trackId,
     required ProjectTimelineTrackStateView state,
+  });
+
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleSlideSequenceClip({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required PlatformInt64 deltaNumerator,
+    required int deltaDenominator,
   });
 
   Future<ProjectActionResult>
@@ -601,6 +1049,17 @@ abstract class RustLibApi extends BaseApi {
     required int deltaDenominator,
   });
 
+  Future<ProjectActionResult> crateApiProjectProjectHostHandleSlipSequenceClip({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required PlatformInt64 deltaNumerator,
+    required int deltaDenominator,
+  });
+
   Future<ProjectActionResult> crateApiProjectProjectHostHandleSlipTimelineClip({
     required ProjectHostHandle that,
     required String projectId,
@@ -609,6 +1068,18 @@ abstract class RustLibApi extends BaseApi {
     required String clipId,
     required PlatformInt64 deltaNumerator,
     required int deltaDenominator,
+  });
+
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleSplitSequenceClip({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required PlatformInt64 timelineTimeNumerator,
+    required int timelineTimeDenominator,
   });
 
   Future<ProjectActionResult>
@@ -632,6 +1103,9 @@ abstract class RustLibApi extends BaseApi {
     int? shortSide,
     String? performanceProfile,
     String? preferredH264Encoder,
+    String? profile,
+    bool? transparentBackground,
+    String? reuseFrom,
   });
 
   Future<ProjectTranscriptionJobView>
@@ -661,6 +1135,18 @@ abstract class RustLibApi extends BaseApi {
     required ProjectHostHandle that,
   });
 
+  Future<ProjectClipTrackingView>
+  crateApiProjectProjectHostHandleTrackTimelineClip({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String trackId,
+    required String clipId,
+    required bool stabilise,
+    required int strideFrames,
+  });
+
   Future<ProjectTranscriptionJobView>
   crateApiProjectProjectHostHandleTranscriptionJob({
     required ProjectHostHandle that,
@@ -683,6 +1169,19 @@ abstract class RustLibApi extends BaseApi {
     required String jobId,
   });
 
+  Future<ProjectActionResult> crateApiProjectProjectHostHandleTrimSequenceClip({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required String edge,
+    required PlatformInt64 timelineTimeNumerator,
+    required int timelineTimeDenominator,
+    required bool ripple,
+  });
+
   Future<ProjectActionResult> crateApiProjectProjectHostHandleTrimTimelineClip({
     required ProjectHostHandle that,
     required String projectId,
@@ -700,6 +1199,39 @@ abstract class RustLibApi extends BaseApi {
     required String projectId,
     required String projectInstanceId,
     required BigInt expectedRevision,
+  });
+
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleUpdateSequenceTextClip({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required PlatformInt64 timelineDurationNumerator,
+    required int timelineDurationDenominator,
+    required TimelineClipContentKindView contentKind,
+    required String text,
+    required ProjectTextFormattingView formatting,
+  });
+
+  Future<ProjectActionResult> crateApiProjectProjectHostHandleUpdateShader({
+    required ProjectHostHandle that,
+    required String shaderId,
+    required String name,
+    required String source,
+  });
+
+  Future<ProjectBusResult>
+  crateApiProjectProjectHostHandleUpdateTimelineBusRoom({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String busId,
+    required int roomDecayMilliseconds,
+    required int roomMixHundredths,
   });
 
   Future<ProjectActionResult>
@@ -761,10 +1293,47 @@ abstract class RustLibApi extends BaseApi {
     required ProjectTextFormattingView formatting,
   });
 
+  Future<UserAssetResult> crateApiUserAssetAddUserAsset({
+    required String root,
+    required String path,
+    required String name,
+    required String kind,
+    required String summary,
+    required UserAssetLicenceInput licence,
+    required String attribution,
+    required String origin,
+    required String author,
+  });
+
+  Future<UserAssetResult> crateApiUserAssetAddUserAssetBytes({
+    required String root,
+    required String fileName,
+    required List<int> bytes,
+    required String name,
+    required String kind,
+    required String summary,
+    required UserAssetLicenceInput licence,
+    required String attribution,
+    required String origin,
+    required String author,
+  });
+
   Future<AppInfo> crateApiAppInfo();
 
   Future<RecoveryActionResult> crateApiProjectApplyRecovery({
     required String path,
+  });
+
+  Future<List<String>> crateApiAssetLibraryAssetLibraryCredits({
+    required List<String> ids,
+  });
+
+  Future<AssetEntryView?> crateApiAssetLibraryAssetLibraryEntry({
+    required String id,
+  });
+
+  Future<String> crateApiAssetLibraryAssetLibraryLicenceSummary({
+    required String id,
   });
 
   Future<List<Capability>> crateApiCapabilities();
@@ -773,14 +1342,38 @@ abstract class RustLibApi extends BaseApi {
     required String id,
   });
 
+  Future<List<CompanionRunView>> crateApiExternalToolsCompanionRuns();
+
   Future<ProjectHostHandle> crateApiProjectCreateProject({
     required String path,
     required String name,
   });
 
+  Future<bool> crateApiEffectLibraryDeleteEffectPreset({required String name});
+
+  Future<bool> crateApiEffectLibraryDeleteTransitionPreset({
+    required String name,
+  });
+
+  Future<UserAssetResult> crateApiUserAssetDeleteUserAsset({
+    required String root,
+    required String id,
+  });
+
+  Future<String?> crateApiExternalToolsDescribeCompanionInput({
+    required String id,
+    required String inputPath,
+  });
+
   Future<RecoveryActionResult> crateApiProjectDiscardRecovery({
     required String path,
   });
+
+  Future<List<(String, String)>> crateApiEffectLibraryEffectCategories();
+
+  Future<String> crateApiEffectLibraryEffectPresetRoot();
+
+  Future<EffectUsageView> crateApiEffectLibraryEffectUsage();
 
   Future<EncodingPlanView> crateApiPerformanceEncodingPlan({
     required String profile,
@@ -788,6 +1381,16 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<ExportCapabilityView> crateApiProjectExportCapabilities();
+
+  BigInt? crateApiPerformanceExportSizeBound({
+    required String profile,
+    required int width,
+    required int height,
+    required String quality,
+    required BigInt frames,
+    required BigInt frameRateNumerator,
+    required BigInt frameRateDenominator,
+  });
 
   Future<HealthStatus> crateApiHealth();
 
@@ -799,7 +1402,34 @@ abstract class RustLibApi extends BaseApi {
     required String id,
   });
 
+  Future<List<EffectPresetView>> crateApiEffectLibraryListEffectPresets();
+
+  Future<List<EffectCatalogEntryView>> crateApiEffectLibraryListEffects({
+    required String query,
+    String? category,
+    String? target,
+  });
+
   Future<List<ExternalToolView>> crateApiExternalToolsListExternalTools();
+
+  Future<List<TransitionPresetView>>
+  crateApiEffectLibraryListTransitionPresets();
+
+  Future<List<WorkspaceProjectRecord>>
+  crateApiWorkspaceLoadWorkspaceGroupProjects({
+    required String root,
+    required String group,
+  });
+
+  Future<RememberedSession> crateApiWorkspaceSessionLoadWorkspaceSession({
+    required String path,
+  });
+
+  Future<WorkspaceView> crateApiWorkspaceLoadWorkspaceView({
+    required String root,
+  });
+
+  Future<LoudnessTargetView> crateApiViewsLoudnessTargetViewDefault();
 
   Future<MotionMaterializationView> crateApiMotionMaterializeMotionScene({
     required String scenePath,
@@ -830,6 +1460,22 @@ abstract class RustLibApi extends BaseApi {
     required int width,
     required int height,
     required int seconds,
+  });
+
+  Future<MotionAssetView> crateApiMotionLibraryMotionAssetImportSequence({
+    required String root,
+    required String sourcePath,
+    required String name,
+    required List<String> tags,
+    required int width,
+    required int height,
+    required int seconds,
+    required int count,
+    required int firstIndex,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+    required String pattern,
+    String? category,
   });
 
   Future<MotionAssetView> crateApiMotionLibraryMotionAssetLoad({
@@ -944,16 +1590,126 @@ abstract class RustLibApi extends BaseApi {
 
   Future<ProjectHostHandle> crateApiProjectOpenProject({required String path});
 
+  Future<ProjectHostHandle> crateApiProjectOpenProjectInProcess({
+    required String path,
+  });
+
   Future<PerformanceReportView> crateApiPerformancePerformanceReport();
+
+  Future<PresetTermsInput> crateApiEffectLibraryPresetTermsInputDefault();
+
+  Future<EffectPreviewView> crateApiEffectLibraryPreviewEffect({
+    required String id,
+    required int width,
+    required int height,
+  });
+
+  Future<EffectPreviewView> crateApiEffectLibraryPreviewTransition({
+    required String kind,
+    required int progressBasisPoints,
+    required int width,
+    required int height,
+  });
 
   Future<ProjectClipAnimationView>
   crateApiProjectAnimationProjectClipAnimationViewDefault();
 
   Future<List<String>> crateApiExternalToolsReadyExternalTools();
 
+  Future<EffectUsageView> crateApiEffectLibraryRecordEffectUse({
+    required String id,
+  });
+
+  Future<AssetBytesView?> crateApiAssetLibraryRenderAssetBytes({
+    required String id,
+  });
+
+  Future<EffectPresetSaveView> crateApiEffectLibrarySaveEffectPreset({
+    required ProjectHostHandle handle,
+    required String trackId,
+    required String clipId,
+    required String name,
+    required PresetTermsInput terms,
+  });
+
+  Future<TransitionPresetSaveView> crateApiEffectLibrarySaveTransitionPreset({
+    required ProjectHostHandle handle,
+    required String trackId,
+    required String clipId,
+    required String name,
+    required bool outgoing,
+    required PresetTermsInput terms,
+  });
+
+  Future<void> crateApiWorkspaceSessionSaveWorkspaceSession({
+    required String path,
+    required List<RememberedTab> tabs,
+    required String activeProjectId,
+    required List<RememberedGroup> groups,
+  });
+
+  Future<List<WorkspaceFindingView>> crateApiWorkspaceScanWorkspaceView({
+    required String root,
+  });
+
+  Future<List<AssetEntryView>> crateApiAssetLibrarySearchAssetLibrary({
+    required AssetQuery query,
+  });
+
   Future<void> crateApiPerformanceSetGraphicsPreference({
     required String backend,
   });
+
+  Future<CompanionRunView> crateApiExternalToolsStartCompanionJob({
+    required String id,
+  });
+
+  Future<CompanionRunView> crateApiExternalToolsStartCompanionJobWithChoices({
+    required String id,
+    required String inputPath,
+    String? artboard,
+    String? stateMachine,
+    String? animation,
+  });
+
+  Future<CompanionRunView> crateApiExternalToolsStartCompanionJobWithInput({
+    required String id,
+    required String inputPath,
+  });
+
+  Future<CompanionRunView> crateApiExternalToolsStopCompanionJob({
+    required String id,
+  });
+
+  Future<EffectUsageView> crateApiEffectLibraryToggleEffectFavourite({
+    required String id,
+  });
+
+  Future<String> crateApiEffectLibraryTransitionPresetRoot();
+
+  Future<TransitionReferenceView?> crateApiEffectLibraryTransitionReferenceFor({
+    required String name,
+  });
+
+  Future<Uint8List?> crateApiUserAssetUserAssetBytes({
+    required String root,
+    required String id,
+  });
+
+  Future<List<String>> crateApiUserAssetUserAssetCredits({
+    required String root,
+  });
+
+  Future<UserAssetView?> crateApiUserAssetUserAssetEntry({
+    required String root,
+    required String id,
+  });
+
+  Future<List<UserAssetView>> crateApiUserAssetUserAssetLibrary({
+    required String root,
+  });
+
+  Future<String> crateApiUserAssetUserAssetLibraryRoot();
 
   RustArcIncrementStrongCountFnType
   get rust_arc_increment_strong_count_ProjectHostHandle;
@@ -972,6 +1728,241 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required super.generalizedFrbRustBinding,
     required super.portManager,
   });
+
+  @override
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleAddSequenceMarker({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required PlatformInt64 timelineTimeNumerator,
+    required int timelineTimeDenominator,
+    required String label,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(sequenceId, serializer);
+          sse_encode_i_64(timelineTimeNumerator, serializer);
+          sse_encode_u_32(timelineTimeDenominator, serializer);
+          sse_encode_String(label, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 1,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleAddSequenceMarkerConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          sequenceId,
+          timelineTimeNumerator,
+          timelineTimeDenominator,
+          label,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleAddSequenceMarkerConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_add_sequence_marker",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "sequenceId",
+          "timelineTimeNumerator",
+          "timelineTimeDenominator",
+          "label",
+        ],
+      );
+
+  @override
+  Future<ProjectActionResult> crateApiProjectProjectHostHandleAddSequenceTrack({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required TimelineTrackKindView kind,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(sequenceId, serializer);
+          sse_encode_timeline_track_kind_view(kind, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 2,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleAddSequenceTrackConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          sequenceId,
+          kind,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleAddSequenceTrackConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_add_sequence_track",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "sequenceId",
+          "kind",
+        ],
+      );
+
+  @override
+  Future<ProjectActionResult> crateApiProjectProjectHostHandleAddShader({
+    required ProjectHostHandle that,
+    required String name,
+    required String source,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(name, serializer);
+          sse_encode_String(source, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 3,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleAddShaderConstMeta,
+        argValues: [that, name, source],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiProjectProjectHostHandleAddShaderConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_add_shader",
+        argNames: ["that", "name", "source"],
+      );
+
+  @override
+  Future<ProjectBusResult> crateApiProjectProjectHostHandleAddTimelineBus({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String name,
+    required int roomDecayMilliseconds,
+    required int roomMixHundredths,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(name, serializer);
+          sse_encode_u_16(roomDecayMilliseconds, serializer);
+          sse_encode_u_16(roomMixHundredths, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 4,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_bus_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleAddTimelineBusConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          name,
+          roomDecayMilliseconds,
+          roomMixHundredths,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiProjectProjectHostHandleAddTimelineBusConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_add_timeline_bus",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "name",
+          "roomDecayMilliseconds",
+          "roomMixHundredths",
+        ],
+      );
 
   @override
   Future<ProjectActionResult>
@@ -1001,7 +1992,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 1,
+            funcId: 5,
             port: port_,
           );
         },
@@ -1062,7 +2053,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 2,
+            funcId: 6,
             port: port_,
           );
         },
@@ -1106,7 +2097,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 3,
+            funcId: 7,
             port: port_,
           );
         },
@@ -1146,7 +2137,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 4,
+            funcId: 8,
             port: port_,
           );
         },
@@ -1170,6 +2161,51 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<ProjectExportJobView>
+  crateApiProjectProjectHostHandleCancelCompositionRender({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required String jobId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_String(jobId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 9,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_export_job_view,
+          decodeErrorData: null,
+        ),
+        constMeta:
+            kCrateApiProjectProjectHostHandleCancelCompositionRenderConstMeta,
+        argValues: [that, projectId, projectInstanceId, jobId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleCancelCompositionRenderConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_cancel_composition_render",
+        argNames: ["that", "projectId", "projectInstanceId", "jobId"],
+      );
+
+  @override
   Future<ProjectExportJobView> crateApiProjectProjectHostHandleCancelExport({
     required ProjectHostHandle that,
     required String projectId,
@@ -1190,7 +2226,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 5,
+            funcId: 10,
             port: port_,
           );
         },
@@ -1228,7 +2264,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 6,
+            funcId: 11,
             port: port_,
           );
         },
@@ -1269,7 +2305,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 7,
+            funcId: 12,
             port: port_,
           );
         },
@@ -1315,7 +2351,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 8,
+            funcId: 13,
             port: port_,
           );
         },
@@ -1359,7 +2395,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 9,
+            funcId: 14,
             port: port_,
           );
         },
@@ -1401,7 +2437,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 15,
             port: port_,
           );
         },
@@ -1420,6 +2456,257 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(
         debugName: "ProjectHostHandle_close",
         argNames: ["that", "discardUnsaved", "discardRecoveryCheckpoint"],
+      );
+
+  @override
+  Future<List<ProjectCompositionDependencyView>>
+  crateApiProjectProjectHostHandleCompositionDependencies({
+    required ProjectHostHandle that,
+    required String id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 16,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_list_project_composition_dependency_view,
+          decodeErrorData: sse_decode_project_bridge_error,
+        ),
+        constMeta:
+            kCrateApiProjectProjectHostHandleCompositionDependenciesConstMeta,
+        argValues: [that, id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleCompositionDependenciesConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_composition_dependencies",
+        argNames: ["that", "id"],
+      );
+
+  @override
+  Future<BigInt> crateApiProjectProjectHostHandleCompositionFingerprint({
+    required ProjectHostHandle that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 17,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_u_64,
+          decodeErrorData: sse_decode_project_bridge_error,
+        ),
+        constMeta:
+            kCrateApiProjectProjectHostHandleCompositionFingerprintConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleCompositionFingerprintConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_composition_fingerprint",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<ProjectExportJobView>
+  crateApiProjectProjectHostHandleCompositionRenderStatus({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required String jobId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_String(jobId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 18,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_export_job_view,
+          decodeErrorData: null,
+        ),
+        constMeta:
+            kCrateApiProjectProjectHostHandleCompositionRenderStatusConstMeta,
+        argValues: [that, projectId, projectInstanceId, jobId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleCompositionRenderStatusConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_composition_render_status",
+        argNames: ["that", "projectId", "projectInstanceId", "jobId"],
+      );
+
+  @override
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleCreateTimelineSequence({
+    required ProjectHostHandle that,
+    required String name,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+    required int canvasWidth,
+    required int canvasHeight,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(name, serializer);
+          sse_encode_u_32(frameRateNumerator, serializer);
+          sse_encode_u_32(frameRateDenominator, serializer);
+          sse_encode_u_32(canvasWidth, serializer);
+          sse_encode_u_32(canvasHeight, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 19,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta:
+            kCrateApiProjectProjectHostHandleCreateTimelineSequenceConstMeta,
+        argValues: [
+          that,
+          name,
+          frameRateNumerator,
+          frameRateDenominator,
+          canvasWidth,
+          canvasHeight,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleCreateTimelineSequenceConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_create_timeline_sequence",
+        argNames: [
+          "that",
+          "name",
+          "frameRateNumerator",
+          "frameRateDenominator",
+          "canvasWidth",
+          "canvasHeight",
+        ],
+      );
+
+  @override
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleDeleteSequenceMarker({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String markerId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(sequenceId, serializer);
+          sse_encode_String(markerId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 20,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta:
+            kCrateApiProjectProjectHostHandleDeleteSequenceMarkerConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          sequenceId,
+          markerId,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleDeleteSequenceMarkerConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_delete_sequence_marker",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "sequenceId",
+          "markerId",
+        ],
       );
 
   @override
@@ -1446,7 +2733,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 21,
             port: port_,
           );
         },
@@ -1504,7 +2791,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 22,
             port: port_,
           );
         },
@@ -1540,6 +2827,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<DeliveryReceiptView?> crateApiProjectProjectHostHandleDeliveryReceipt({
+    required ProjectHostHandle that,
+    required String destination,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(destination, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 23,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_delivery_receipt_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleDeliveryReceiptConstMeta,
+        argValues: [that, destination],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiProjectProjectHostHandleDeliveryReceiptConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_delivery_receipt",
+        argNames: ["that", "destination"],
+      );
+
+  @override
   Future<ProjectActionResult> crateApiProjectProjectHostHandleDuckTimelineClip({
     required ProjectHostHandle that,
     required String projectId,
@@ -1568,7 +2893,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 13,
+            funcId: 24,
             port: port_,
           );
         },
@@ -1629,7 +2954,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 25,
             port: port_,
           );
         },
@@ -1676,7 +3001,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 26,
             port: port_,
           );
         },
@@ -1731,7 +3056,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 16,
+            funcId: 27,
             port: port_,
           );
         },
@@ -1780,7 +3105,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 17,
+            funcId: 28,
             port: port_,
           );
         },
@@ -1843,7 +3168,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 18,
+            funcId: 29,
             port: port_,
           );
         },
@@ -1906,7 +3231,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 19,
+            funcId: 30,
             port: port_,
           );
         },
@@ -1966,7 +3291,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 20,
+            funcId: 31,
             port: port_,
           );
         },
@@ -1995,6 +3320,69 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleImportMediaRecording({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String path,
+    String? assetId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(path, serializer);
+          sse_encode_opt_String(assetId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 32,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta:
+            kCrateApiProjectProjectHostHandleImportMediaRecordingConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          path,
+          assetId,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleImportMediaRecordingConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_import_media_recording",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "path",
+          "assetId",
+        ],
+      );
+
+  @override
+  Future<ProjectActionResult>
   crateApiProjectProjectHostHandleImportReviewedTimelineCaptions({
     required ProjectHostHandle that,
     required String projectId,
@@ -2017,7 +3405,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 33,
             port: port_,
           );
         },
@@ -2070,7 +3458,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 22,
+            funcId: 34,
             port: port_,
           );
         },
@@ -2096,6 +3484,172 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "projectInstanceId",
           "expectedRevision",
           "path",
+        ],
+      );
+
+  @override
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleInsertSequenceCaptionClip({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+    required PlatformInt64 timelineStartNumerator,
+    required int timelineStartDenominator,
+    required PlatformInt64 timelineDurationNumerator,
+    required int timelineDurationDenominator,
+    required String text,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(sequenceId, serializer);
+          sse_encode_String(trackId, serializer);
+          sse_encode_i_64(timelineStartNumerator, serializer);
+          sse_encode_u_32(timelineStartDenominator, serializer);
+          sse_encode_i_64(timelineDurationNumerator, serializer);
+          sse_encode_u_32(timelineDurationDenominator, serializer);
+          sse_encode_String(text, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 35,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta:
+            kCrateApiProjectProjectHostHandleInsertSequenceCaptionClipConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          sequenceId,
+          trackId,
+          timelineStartNumerator,
+          timelineStartDenominator,
+          timelineDurationNumerator,
+          timelineDurationDenominator,
+          text,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleInsertSequenceCaptionClipConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_insert_sequence_caption_clip",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "sequenceId",
+          "trackId",
+          "timelineStartNumerator",
+          "timelineStartDenominator",
+          "timelineDurationNumerator",
+          "timelineDurationDenominator",
+          "text",
+        ],
+      );
+
+  @override
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleInsertSequenceTextClip({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+    required PlatformInt64 timelineStartNumerator,
+    required int timelineStartDenominator,
+    required PlatformInt64 timelineDurationNumerator,
+    required int timelineDurationDenominator,
+    required String text,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(sequenceId, serializer);
+          sse_encode_String(trackId, serializer);
+          sse_encode_i_64(timelineStartNumerator, serializer);
+          sse_encode_u_32(timelineStartDenominator, serializer);
+          sse_encode_i_64(timelineDurationNumerator, serializer);
+          sse_encode_u_32(timelineDurationDenominator, serializer);
+          sse_encode_String(text, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 36,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta:
+            kCrateApiProjectProjectHostHandleInsertSequenceTextClipConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          sequenceId,
+          trackId,
+          timelineStartNumerator,
+          timelineStartDenominator,
+          timelineDurationNumerator,
+          timelineDurationDenominator,
+          text,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleInsertSequenceTextClipConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_insert_sequence_text_clip",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "sequenceId",
+          "trackId",
+          "timelineStartNumerator",
+          "timelineStartDenominator",
+          "timelineDurationNumerator",
+          "timelineDurationDenominator",
+          "text",
         ],
       );
 
@@ -2141,7 +3695,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 37,
             port: port_,
           );
         },
@@ -2195,6 +3749,85 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleInsertTimelineCompoundClip({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String trackId,
+    required String sequenceId,
+    required PlatformInt64 timelineStartNumerator,
+    required int timelineStartDenominator,
+    required PlatformInt64 timelineDurationNumerator,
+    required int timelineDurationDenominator,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(trackId, serializer);
+          sse_encode_String(sequenceId, serializer);
+          sse_encode_i_64(timelineStartNumerator, serializer);
+          sse_encode_u_32(timelineStartDenominator, serializer);
+          sse_encode_i_64(timelineDurationNumerator, serializer);
+          sse_encode_u_32(timelineDurationDenominator, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 38,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta:
+            kCrateApiProjectProjectHostHandleInsertTimelineCompoundClipConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          trackId,
+          sequenceId,
+          timelineStartNumerator,
+          timelineStartDenominator,
+          timelineDurationNumerator,
+          timelineDurationDenominator,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleInsertTimelineCompoundClipConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_insert_timeline_compound_clip",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "trackId",
+          "sequenceId",
+          "timelineStartNumerator",
+          "timelineStartDenominator",
+          "timelineDurationNumerator",
+          "timelineDurationDenominator",
+        ],
+      );
+
+  @override
+  Future<ProjectActionResult>
   crateApiProjectProjectHostHandleInsertTimelineTextClip({
     required ProjectHostHandle that,
     required String projectId,
@@ -2234,7 +3867,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 39,
             port: port_,
           );
         },
@@ -2284,10 +3917,147 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleLinkTimelineClips({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required List<String> clipIds,
+    required bool unlink,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_list_String(clipIds, serializer);
+          sse_encode_bool(unlink, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 40,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleLinkTimelineClipsConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          clipIds,
+          unlink,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleLinkTimelineClipsConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_link_timeline_clips",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "clipIds",
+          "unlink",
+        ],
+      );
+
+  @override
+  Future<List<ProjectCompositionView>>
+  crateApiProjectProjectHostHandleListCompositions({
+    required ProjectHostHandle that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 41,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_project_composition_view,
+          decodeErrorData: sse_decode_project_bridge_error,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleListCompositionsConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleListCompositionsConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_list_compositions",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<List<ProjectLutView>> crateApiProjectProjectHostHandleListLuts({
+    required ProjectHostHandle that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 42,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_project_lut_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleListLutsConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiProjectProjectHostHandleListLutsConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_list_luts",
+        argNames: ["that"],
+      );
+
+  @override
   Future<ProjectMediaPageView> crateApiProjectProjectHostHandleListMediaPage({
     required ProjectHostHandle that,
     required BigInt offset,
     required BigInt limit,
+    String? query,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -2299,10 +4069,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_u_64(offset, serializer);
           sse_encode_u_64(limit, serializer);
+          sse_encode_opt_String(query, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 43,
             port: port_,
           );
         },
@@ -2311,7 +4082,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_project_bridge_error,
         ),
         constMeta: kCrateApiProjectProjectHostHandleListMediaPageConstMeta,
-        argValues: [that, offset, limit],
+        argValues: [that, offset, limit, query],
         apiImpl: this,
       ),
     );
@@ -2320,7 +4091,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiProjectProjectHostHandleListMediaPageConstMeta =>
       const TaskConstMeta(
         debugName: "ProjectHostHandle_list_media_page",
-        argNames: ["that", "offset", "limit"],
+        argNames: ["that", "offset", "limit", "query"],
       );
 
   @override
@@ -2345,7 +4116,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 26,
+            funcId: 44,
             port: port_,
           );
         },
@@ -2387,7 +4158,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 27,
+            funcId: 45,
             port: port_,
           );
         },
@@ -2426,7 +4197,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 28,
+            funcId: 46,
             port: port_,
           );
         },
@@ -2446,6 +4217,289 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(
         debugName: "ProjectHostHandle_list_timeline_tracks",
         argNames: ["that"],
+      );
+
+  @override
+  Future<ProjectActionResult> crateApiProjectProjectHostHandleMoveSequenceClip({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required String trackId,
+    required PlatformInt64 timelineStartNumerator,
+    required int timelineStartDenominator,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(sequenceId, serializer);
+          sse_encode_String(clipId, serializer);
+          sse_encode_String(trackId, serializer);
+          sse_encode_i_64(timelineStartNumerator, serializer);
+          sse_encode_u_32(timelineStartDenominator, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 47,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleMoveSequenceClipConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          sequenceId,
+          clipId,
+          trackId,
+          timelineStartNumerator,
+          timelineStartDenominator,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleMoveSequenceClipConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_move_sequence_clip",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "sequenceId",
+          "clipId",
+          "trackId",
+          "timelineStartNumerator",
+          "timelineStartDenominator",
+        ],
+      );
+
+  @override
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleMoveSequenceClips({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+    required List<String> clipIds,
+    required PlatformInt64 deltaNumerator,
+    required int deltaDenominator,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(sequenceId, serializer);
+          sse_encode_String(trackId, serializer);
+          sse_encode_list_String(clipIds, serializer);
+          sse_encode_i_64(deltaNumerator, serializer);
+          sse_encode_u_32(deltaDenominator, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 48,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleMoveSequenceClipsConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          sequenceId,
+          trackId,
+          clipIds,
+          deltaNumerator,
+          deltaDenominator,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleMoveSequenceClipsConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_move_sequence_clips",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "sequenceId",
+          "trackId",
+          "clipIds",
+          "deltaNumerator",
+          "deltaDenominator",
+        ],
+      );
+
+  @override
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleMoveSequenceMarker({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String markerId,
+    required PlatformInt64 timelineTimeNumerator,
+    required int timelineTimeDenominator,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(sequenceId, serializer);
+          sse_encode_String(markerId, serializer);
+          sse_encode_i_64(timelineTimeNumerator, serializer);
+          sse_encode_u_32(timelineTimeDenominator, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 49,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleMoveSequenceMarkerConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          sequenceId,
+          markerId,
+          timelineTimeNumerator,
+          timelineTimeDenominator,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleMoveSequenceMarkerConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_move_sequence_marker",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "sequenceId",
+          "markerId",
+          "timelineTimeNumerator",
+          "timelineTimeDenominator",
+        ],
+      );
+
+  @override
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleMoveSequenceTrack({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+    required int toIndex,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(sequenceId, serializer);
+          sse_encode_String(trackId, serializer);
+          sse_encode_u_32(toIndex, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 50,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleMoveSequenceTrackConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          sequenceId,
+          trackId,
+          toIndex,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleMoveSequenceTrackConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_move_sequence_track",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "sequenceId",
+          "trackId",
+          "toIndex",
+        ],
       );
 
   @override
@@ -2477,7 +4531,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 29,
+            funcId: 51,
             port: port_,
           );
         },
@@ -2547,7 +4601,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 30,
+            funcId: 52,
             port: port_,
           );
         },
@@ -2615,7 +4669,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 31,
+            funcId: 53,
             port: port_,
           );
         },
@@ -2679,7 +4733,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 32,
+            funcId: 54,
             port: port_,
           );
         },
@@ -2732,7 +4786,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 33,
+            funcId: 55,
             port: port_,
           );
         },
@@ -2756,6 +4810,85 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<EffectPreviewView>
+  crateApiProjectProjectHostHandlePreviewClipTransition({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String trackId,
+    required String clipId,
+    required String kind,
+    required int progressBasisPoints,
+    required int width,
+    required int height,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(trackId, serializer);
+          sse_encode_String(clipId, serializer);
+          sse_encode_String(kind, serializer);
+          sse_encode_u_16(progressBasisPoints, serializer);
+          sse_encode_u_32(width, serializer);
+          sse_encode_u_32(height, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 56,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_effect_preview_view,
+          decodeErrorData: null,
+        ),
+        constMeta:
+            kCrateApiProjectProjectHostHandlePreviewClipTransitionConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          trackId,
+          clipId,
+          kind,
+          progressBasisPoints,
+          width,
+          height,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandlePreviewClipTransitionConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_preview_clip_transition",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "trackId",
+          "clipId",
+          "kind",
+          "progressBasisPoints",
+          "width",
+          "height",
+        ],
+      );
+
+  @override
   Future<ProjectPreviewStateView>
   crateApiProjectProjectHostHandlePreviewCompletePrepared({
     required ProjectHostHandle that,
@@ -2773,7 +4906,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 34,
+            funcId: 57,
             port: port_,
           );
         },
@@ -2797,6 +4930,48 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<ProjectLoudnessCorrectionView?>
+  crateApiProjectProjectHostHandlePreviewLoudnessCorrection({
+    required ProjectHostHandle that,
+    LoudnessTargetView? target,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_opt_box_autoadd_loudness_target_view(target, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 58,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_opt_box_autoadd_project_loudness_correction_view,
+          decodeErrorData: sse_decode_project_bridge_error,
+        ),
+        constMeta:
+            kCrateApiProjectProjectHostHandlePreviewLoudnessCorrectionConstMeta,
+        argValues: [that, target],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandlePreviewLoudnessCorrectionConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_preview_loudness_correction",
+        argNames: ["that", "target"],
+      );
+
+  @override
   Future<ProjectPreviewStateView> crateApiProjectProjectHostHandlePreviewPause({
     required ProjectHostHandle that,
   }) {
@@ -2811,7 +4986,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 35,
+            funcId: 59,
             port: port_,
           );
         },
@@ -2847,7 +5022,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 36,
+            funcId: 60,
             port: port_,
           );
         },
@@ -2888,7 +5063,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 37,
+            funcId: 61,
             port: port_,
           );
         },
@@ -2910,6 +5085,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<ProjectPreviewStateView>
+  crateApiProjectProjectHostHandlePreviewResetMeters({
+    required ProjectHostHandle that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 62,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_preview_state_view,
+          decodeErrorData: sse_decode_project_bridge_error,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandlePreviewResetMetersConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandlePreviewResetMetersConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_preview_reset_meters",
+        argNames: ["that"],
+      );
+
+  @override
   Future<ProjectPreviewStateView> crateApiProjectProjectHostHandlePreviewSeek({
     required ProjectHostHandle that,
     required RationalTimeView position,
@@ -2926,7 +5139,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 38,
+            funcId: 63,
             port: port_,
           );
         },
@@ -2965,7 +5178,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 39,
+            funcId: 64,
             port: port_,
           );
         },
@@ -3001,7 +5214,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 40,
+            funcId: 65,
             port: port_,
           );
         },
@@ -3039,7 +5252,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 41,
+            funcId: 66,
             port: port_,
           );
         },
@@ -3075,7 +5288,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 42,
+            funcId: 67,
             port: port_,
           );
         },
@@ -3114,7 +5327,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 43,
+            funcId: 68,
             port: port_,
           );
         },
@@ -3138,6 +5351,118 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<List<String>> crateApiProjectProjectHostHandleProjectAssetCredits({
+    required ProjectHostHandle that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 69,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_String,
+          decodeErrorData: null,
+        ),
+        constMeta:
+            kCrateApiProjectProjectHostHandleProjectAssetCreditsConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleProjectAssetCreditsConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_project_asset_credits",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<ProjectSequenceListView>
+  crateApiProjectProjectHostHandleProjectSequences({
+    required ProjectHostHandle that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 70,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_sequence_list_view,
+          decodeErrorData: sse_decode_project_bridge_error,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleProjectSequencesConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleProjectSequencesConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_project_sequences",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<ProjectShaderListView> crateApiProjectProjectHostHandleProjectShaders({
+    required ProjectHostHandle that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 71,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_shader_list_view,
+          decodeErrorData: sse_decode_project_bridge_error,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleProjectShadersConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiProjectProjectHostHandleProjectShadersConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_project_shaders",
+        argNames: ["that"],
+      );
+
+  @override
   Future<MediaArtifactBytesView?>
   crateApiProjectProjectHostHandleReadMediaArtifact({
     required ProjectHostHandle that,
@@ -3157,7 +5482,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 44,
+            funcId: 72,
             port: port_,
           );
         },
@@ -3201,7 +5526,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 45,
+            funcId: 73,
             port: port_,
           );
         },
@@ -3225,6 +5550,46 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "projectInstanceId",
           "expectedRevision",
         ],
+      );
+
+  @override
+  Future<ProjectCompositionRefreshView>
+  crateApiProjectProjectHostHandleRefreshComposition({
+    required ProjectHostHandle that,
+    required String id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 74,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_composition_refresh_view,
+          decodeErrorData: sse_decode_project_bridge_error,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleRefreshCompositionConstMeta,
+        argValues: [that, id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleRefreshCompositionConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_refresh_composition",
+        argNames: ["that", "id"],
       );
 
   @override
@@ -3252,7 +5617,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 46,
+            funcId: 75,
             port: port_,
           );
         },
@@ -3288,6 +5653,131 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleRelinkMediaRecording({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String mediaId,
+    required String path,
+    String? assetId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(mediaId, serializer);
+          sse_encode_String(path, serializer);
+          sse_encode_opt_String(assetId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 76,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta:
+            kCrateApiProjectProjectHostHandleRelinkMediaRecordingConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          mediaId,
+          path,
+          assetId,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleRelinkMediaRecordingConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_relink_media_recording",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "mediaId",
+          "path",
+          "assetId",
+        ],
+      );
+
+  @override
+  Future<ProjectMissingMediaRelinkView>
+  crateApiProjectProjectHostHandleRelinkMissingMedia({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required List<String> candidates,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_list_String(candidates, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 77,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_missing_media_relink_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleRelinkMissingMediaConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          candidates,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleRelinkMissingMediaConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_relink_missing_media",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "candidates",
+        ],
+      );
+
+  @override
   Future<ProjectActionResult> crateApiProjectProjectHostHandleRemoveMedia({
     required ProjectHostHandle that,
     required String projectId,
@@ -3310,7 +5800,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 47,
+            funcId: 78,
             port: port_,
           );
         },
@@ -3345,6 +5835,210 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleRemoveSequenceClip({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(sequenceId, serializer);
+          sse_encode_String(clipId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 79,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleRemoveSequenceClipConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          sequenceId,
+          clipId,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleRemoveSequenceClipConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_remove_sequence_clip",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "sequenceId",
+          "clipId",
+        ],
+      );
+
+  @override
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleRemoveSequenceTrack({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(sequenceId, serializer);
+          sse_encode_String(trackId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 80,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta:
+            kCrateApiProjectProjectHostHandleRemoveSequenceTrackConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          sequenceId,
+          trackId,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleRemoveSequenceTrackConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_remove_sequence_track",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "sequenceId",
+          "trackId",
+        ],
+      );
+
+  @override
+  Future<ProjectActionResult> crateApiProjectProjectHostHandleRemoveShader({
+    required ProjectHostHandle that,
+    required String shaderId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(shaderId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 81,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleRemoveShaderConstMeta,
+        argValues: [that, shaderId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiProjectProjectHostHandleRemoveShaderConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_remove_shader",
+        argNames: ["that", "shaderId"],
+      );
+
+  @override
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleRemoveTimelineSequence({
+    required ProjectHostHandle that,
+    required String sequenceId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(sequenceId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 82,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta:
+            kCrateApiProjectProjectHostHandleRemoveTimelineSequenceConstMeta,
+        argValues: [that, sequenceId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleRemoveTimelineSequenceConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_remove_timeline_sequence",
+        argNames: ["that", "sequenceId"],
+      );
+
+  @override
+  Future<ProjectActionResult>
   crateApiProjectProjectHostHandleRemoveTimelineTrack({
     required ProjectHostHandle that,
     required String projectId,
@@ -3367,7 +6061,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 48,
+            funcId: 83,
             port: port_,
           );
         },
@@ -3420,7 +6114,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 49,
+            funcId: 84,
             port: port_,
           );
         },
@@ -3466,7 +6160,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 50,
+            funcId: 85,
             port: port_,
           );
         },
@@ -3490,6 +6184,73 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "projectInstanceId",
           "expectedRevision",
           "name",
+        ],
+      );
+
+  @override
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleRenameSequenceMarker({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String markerId,
+    required String label,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(sequenceId, serializer);
+          sse_encode_String(markerId, serializer);
+          sse_encode_String(label, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 86,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta:
+            kCrateApiProjectProjectHostHandleRenameSequenceMarkerConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          sequenceId,
+          markerId,
+          label,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleRenameSequenceMarkerConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_rename_sequence_marker",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "sequenceId",
+          "markerId",
+          "label",
         ],
       );
 
@@ -3519,7 +6280,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 51,
+            funcId: 87,
             port: port_,
           );
         },
@@ -3557,6 +6318,93 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleRenameTimelineSequence({
+    required ProjectHostHandle that,
+    required String sequenceId,
+    required String name,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(sequenceId, serializer);
+          sse_encode_String(name, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 88,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta:
+            kCrateApiProjectProjectHostHandleRenameTimelineSequenceConstMeta,
+        argValues: [that, sequenceId, name],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleRenameTimelineSequenceConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_rename_timeline_sequence",
+        argNames: ["that", "sequenceId", "name"],
+      );
+
+  @override
+  Future<ProjectExportJobView>
+  crateApiProjectProjectHostHandleRenderComposition({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required String linkId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_String(linkId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 89,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_export_job_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleRenderCompositionConstMeta,
+        argValues: [that, projectId, projectInstanceId, linkId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleRenderCompositionConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_render_composition",
+        argNames: ["that", "projectId", "projectInstanceId", "linkId"],
+      );
+
+  @override
   Future<MediaArtifactRequestView>
   crateApiProjectProjectHostHandleRequestMediaThumbnail({
     required ProjectHostHandle that,
@@ -3574,7 +6422,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 52,
+            funcId: 90,
             port: port_,
           );
         },
@@ -3615,7 +6463,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 53,
+            funcId: 91,
             port: port_,
           );
         },
@@ -3670,7 +6518,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 54,
+            funcId: 92,
             port: port_,
           );
         },
@@ -3715,6 +6563,69 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleRippleDeleteSequenceClip({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(sequenceId, serializer);
+          sse_encode_String(clipId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 93,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta:
+            kCrateApiProjectProjectHostHandleRippleDeleteSequenceClipConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          sequenceId,
+          clipId,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleRippleDeleteSequenceClipConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_ripple_delete_sequence_clip",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "sequenceId",
+          "clipId",
+        ],
+      );
+
+  @override
+  Future<ProjectActionResult>
   crateApiProjectProjectHostHandleRippleDeleteTimelineClip({
     required ProjectHostHandle that,
     required String projectId,
@@ -3737,7 +6648,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 55,
+            funcId: 94,
             port: port_,
           );
         },
@@ -3773,6 +6684,75 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<ProjectActionResult> crateApiProjectProjectHostHandleRollSequenceClip({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required PlatformInt64 deltaNumerator,
+    required int deltaDenominator,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(sequenceId, serializer);
+          sse_encode_String(clipId, serializer);
+          sse_encode_i_64(deltaNumerator, serializer);
+          sse_encode_u_32(deltaDenominator, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 95,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleRollSequenceClipConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          sequenceId,
+          clipId,
+          deltaNumerator,
+          deltaDenominator,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleRollSequenceClipConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_roll_sequence_clip",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "sequenceId",
+          "clipId",
+          "deltaNumerator",
+          "deltaDenominator",
+        ],
+      );
+
+  @override
   Future<ProjectActionResult> crateApiProjectProjectHostHandleRollTimelineClip({
     required ProjectHostHandle that,
     required String projectId,
@@ -3799,7 +6779,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 56,
+            funcId: 96,
             port: port_,
           );
         },
@@ -3838,6 +6818,72 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleRunSequenceCommand({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String commandId,
+    required String arguments,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(sequenceId, serializer);
+          sse_encode_String(commandId, serializer);
+          sse_encode_String(arguments, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 97,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleRunSequenceCommandConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          sequenceId,
+          commandId,
+          arguments,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleRunSequenceCommandConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_run_sequence_command",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "sequenceId",
+          "commandId",
+          "arguments",
+        ],
+      );
+
+  @override
   Future<ProjectActionResult> crateApiProjectProjectHostHandleSave({
     required ProjectHostHandle that,
   }) {
@@ -3852,7 +6898,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 57,
+            funcId: 98,
             port: port_,
           );
         },
@@ -3891,7 +6937,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 58,
+            funcId: 99,
             port: port_,
           );
         },
@@ -3912,6 +6958,302 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(
         debugName: "ProjectHostHandle_select_transcription_model",
         argNames: ["that", "modelId"],
+      );
+
+  @override
+  Future<ProjectSequenceTimelineView>
+  crateApiProjectProjectHostHandleSequenceTimeline({
+    required ProjectHostHandle that,
+    required String sequenceId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(sequenceId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 100,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_sequence_timeline_view,
+          decodeErrorData: sse_decode_project_bridge_error,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleSequenceTimelineConstMeta,
+        argValues: [that, sequenceId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleSequenceTimelineConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_sequence_timeline",
+        argNames: ["that", "sequenceId"],
+      );
+
+  @override
+  Future<bool> crateApiProjectProjectHostHandleSetCompositionAutoRefresh({
+    required ProjectHostHandle that,
+    required String id,
+    required bool watching,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(id, serializer);
+          sse_encode_bool(watching, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 101,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_project_bridge_error,
+        ),
+        constMeta:
+            kCrateApiProjectProjectHostHandleSetCompositionAutoRefreshConstMeta,
+        argValues: [that, id, watching],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleSetCompositionAutoRefreshConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_set_composition_auto_refresh",
+        argNames: ["that", "id", "watching"],
+      );
+
+  @override
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleSetSequenceOutput({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    int? canvasWidth,
+    int? canvasHeight,
+    int? frameRateNumerator,
+    int? frameRateDenominator,
+    int? shutterBasisPoints,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(sequenceId, serializer);
+          sse_encode_opt_box_autoadd_u_32(canvasWidth, serializer);
+          sse_encode_opt_box_autoadd_u_32(canvasHeight, serializer);
+          sse_encode_opt_box_autoadd_u_32(frameRateNumerator, serializer);
+          sse_encode_opt_box_autoadd_u_32(frameRateDenominator, serializer);
+          sse_encode_opt_box_autoadd_u_16(shutterBasisPoints, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 102,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleSetSequenceOutputConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          sequenceId,
+          canvasWidth,
+          canvasHeight,
+          frameRateNumerator,
+          frameRateDenominator,
+          shutterBasisPoints,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleSetSequenceOutputConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_set_sequence_output",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "sequenceId",
+          "canvasWidth",
+          "canvasHeight",
+          "frameRateNumerator",
+          "frameRateDenominator",
+          "shutterBasisPoints",
+        ],
+      );
+
+  @override
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleSetSequenceTrackState({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+    required ProjectTimelineTrackStateView state,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(sequenceId, serializer);
+          sse_encode_String(trackId, serializer);
+          sse_encode_box_autoadd_project_timeline_track_state_view(
+            state,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 103,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta:
+            kCrateApiProjectProjectHostHandleSetSequenceTrackStateConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          sequenceId,
+          trackId,
+          state,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleSetSequenceTrackStateConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_set_sequence_track_state",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "sequenceId",
+          "trackId",
+          "state",
+        ],
+      );
+
+  @override
+  Future<ProjectBusResult> crateApiProjectProjectHostHandleSetTimelineBusState({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String busId,
+    required bool muted,
+    required bool solo,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(busId, serializer);
+          sse_encode_bool(muted, serializer);
+          sse_encode_bool(solo, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 104,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_bus_result,
+          decodeErrorData: null,
+        ),
+        constMeta:
+            kCrateApiProjectProjectHostHandleSetTimelineBusStateConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          busId,
+          muted,
+          solo,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleSetTimelineBusStateConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_set_timeline_bus_state",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "busId",
+          "muted",
+          "solo",
+        ],
       );
 
   @override
@@ -3942,7 +7284,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 59,
+            funcId: 105,
             port: port_,
           );
         },
@@ -4009,7 +7351,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 60,
+            funcId: 106,
             port: port_,
           );
         },
@@ -4050,6 +7392,68 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleSetTimelineMaster({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required int gainMillidecibels,
+    int? ceilingMillidecibels,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_i_32(gainMillidecibels, serializer);
+          sse_encode_opt_box_autoadd_i_32(ceilingMillidecibels, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 107,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleSetTimelineMasterConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          gainMillidecibels,
+          ceilingMillidecibels,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleSetTimelineMasterConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_set_timeline_master",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "gainMillidecibels",
+          "ceilingMillidecibels",
+        ],
+      );
+
+  @override
+  Future<ProjectActionResult>
   crateApiProjectProjectHostHandleSetTimelineSequenceCanvas({
     required ProjectHostHandle that,
     required String projectId,
@@ -4074,7 +7478,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 61,
+            funcId: 108,
             port: port_,
           );
         },
@@ -4138,7 +7542,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 62,
+            funcId: 109,
             port: port_,
           );
         },
@@ -4175,6 +7579,65 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleSetTimelineSequenceShutter({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required int fractionBasisPoints,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_u_16(fractionBasisPoints, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 110,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta:
+            kCrateApiProjectProjectHostHandleSetTimelineSequenceShutterConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          fractionBasisPoints,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleSetTimelineSequenceShutterConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_set_timeline_sequence_shutter",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "fractionBasisPoints",
+        ],
+      );
+
+  @override
+  Future<ProjectActionResult>
   crateApiProjectProjectHostHandleSetTimelineTrackState({
     required ProjectHostHandle that,
     required String projectId,
@@ -4202,7 +7665,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 63,
+            funcId: 111,
             port: port_,
           );
         },
@@ -4241,6 +7704,76 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleSlideSequenceClip({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required PlatformInt64 deltaNumerator,
+    required int deltaDenominator,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(sequenceId, serializer);
+          sse_encode_String(clipId, serializer);
+          sse_encode_i_64(deltaNumerator, serializer);
+          sse_encode_u_32(deltaDenominator, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 112,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleSlideSequenceClipConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          sequenceId,
+          clipId,
+          deltaNumerator,
+          deltaDenominator,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleSlideSequenceClipConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_slide_sequence_clip",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "sequenceId",
+          "clipId",
+          "deltaNumerator",
+          "deltaDenominator",
+        ],
+      );
+
+  @override
+  Future<ProjectActionResult>
   crateApiProjectProjectHostHandleSlideTimelineClip({
     required ProjectHostHandle that,
     required String projectId,
@@ -4267,7 +7800,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 64,
+            funcId: 113,
             port: port_,
           );
         },
@@ -4306,6 +7839,75 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<ProjectActionResult> crateApiProjectProjectHostHandleSlipSequenceClip({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required PlatformInt64 deltaNumerator,
+    required int deltaDenominator,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(sequenceId, serializer);
+          sse_encode_String(clipId, serializer);
+          sse_encode_i_64(deltaNumerator, serializer);
+          sse_encode_u_32(deltaDenominator, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 114,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleSlipSequenceClipConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          sequenceId,
+          clipId,
+          deltaNumerator,
+          deltaDenominator,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleSlipSequenceClipConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_slip_sequence_clip",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "sequenceId",
+          "clipId",
+          "deltaNumerator",
+          "deltaDenominator",
+        ],
+      );
+
+  @override
   Future<ProjectActionResult> crateApiProjectProjectHostHandleSlipTimelineClip({
     required ProjectHostHandle that,
     required String projectId,
@@ -4332,7 +7934,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 65,
+            funcId: 115,
             port: port_,
           );
         },
@@ -4372,6 +7974,76 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleSplitSequenceClip({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required PlatformInt64 timelineTimeNumerator,
+    required int timelineTimeDenominator,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(sequenceId, serializer);
+          sse_encode_String(clipId, serializer);
+          sse_encode_i_64(timelineTimeNumerator, serializer);
+          sse_encode_u_32(timelineTimeDenominator, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 116,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleSplitSequenceClipConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          sequenceId,
+          clipId,
+          timelineTimeNumerator,
+          timelineTimeDenominator,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleSplitSequenceClipConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_split_sequence_clip",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "sequenceId",
+          "clipId",
+          "timelineTimeNumerator",
+          "timelineTimeDenominator",
+        ],
+      );
+
+  @override
+  Future<ProjectActionResult>
   crateApiProjectProjectHostHandleSplitTimelineClip({
     required ProjectHostHandle that,
     required String projectId,
@@ -4398,7 +8070,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 66,
+            funcId: 117,
             port: port_,
           );
         },
@@ -4447,6 +8119,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     int? shortSide,
     String? performanceProfile,
     String? preferredH264Encoder,
+    String? profile,
+    bool? transparentBackground,
+    String? reuseFrom,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -4464,10 +8139,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_opt_box_autoadd_u_32(shortSide, serializer);
           sse_encode_opt_String(performanceProfile, serializer);
           sse_encode_opt_String(preferredH264Encoder, serializer);
+          sse_encode_opt_String(profile, serializer);
+          sse_encode_opt_box_autoadd_bool(transparentBackground, serializer);
+          sse_encode_opt_String(reuseFrom, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 67,
+            funcId: 118,
             port: port_,
           );
         },
@@ -4486,6 +8164,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           shortSide,
           performanceProfile,
           preferredH264Encoder,
+          profile,
+          transparentBackground,
+          reuseFrom,
         ],
         apiImpl: this,
       ),
@@ -4505,6 +8186,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "shortSide",
           "performanceProfile",
           "preferredH264Encoder",
+          "profile",
+          "transparentBackground",
+          "reuseFrom",
         ],
       );
 
@@ -4532,7 +8216,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 68,
+            funcId: 119,
             port: port_,
           );
         },
@@ -4584,7 +8268,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 69,
+              funcId: 120,
               port: port_,
             );
           },
@@ -4629,7 +8313,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 70,
+              funcId: 121,
               port: port_,
             );
           },
@@ -4669,7 +8353,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 71,
+            funcId: 122,
             port: port_,
           );
         },
@@ -4706,7 +8390,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 72,
+            funcId: 123,
             port: port_,
           );
         },
@@ -4730,6 +8414,76 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<ProjectClipTrackingView>
+  crateApiProjectProjectHostHandleTrackTimelineClip({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String trackId,
+    required String clipId,
+    required bool stabilise,
+    required int strideFrames,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(trackId, serializer);
+          sse_encode_String(clipId, serializer);
+          sse_encode_bool(stabilise, serializer);
+          sse_encode_u_32(strideFrames, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 124,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_clip_tracking_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleTrackTimelineClipConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          trackId,
+          clipId,
+          stabilise,
+          strideFrames,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleTrackTimelineClipConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_track_timeline_clip",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "trackId",
+          "clipId",
+          "stabilise",
+          "strideFrames",
+        ],
+      );
+
+  @override
   Future<ProjectTranscriptionJobView>
   crateApiProjectProjectHostHandleTranscriptionJob({
     required ProjectHostHandle that,
@@ -4747,7 +8501,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 73,
+            funcId: 125,
             port: port_,
           );
         },
@@ -4785,7 +8539,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 74,
+            funcId: 126,
             port: port_,
           );
         },
@@ -4823,7 +8577,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 75,
+            funcId: 127,
             port: port_,
           );
         },
@@ -4865,7 +8619,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 76,
+            funcId: 128,
             port: port_,
           );
         },
@@ -4887,6 +8641,83 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(
         debugName: "ProjectHostHandle_transcription_proposal",
         argNames: ["that", "jobId"],
+      );
+
+  @override
+  Future<ProjectActionResult> crateApiProjectProjectHostHandleTrimSequenceClip({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required String edge,
+    required PlatformInt64 timelineTimeNumerator,
+    required int timelineTimeDenominator,
+    required bool ripple,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(sequenceId, serializer);
+          sse_encode_String(clipId, serializer);
+          sse_encode_String(edge, serializer);
+          sse_encode_i_64(timelineTimeNumerator, serializer);
+          sse_encode_u_32(timelineTimeDenominator, serializer);
+          sse_encode_bool(ripple, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 129,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleTrimSequenceClipConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          sequenceId,
+          clipId,
+          edge,
+          timelineTimeNumerator,
+          timelineTimeDenominator,
+          ripple,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleTrimSequenceClipConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_trim_sequence_clip",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "sequenceId",
+          "clipId",
+          "edge",
+          "timelineTimeNumerator",
+          "timelineTimeDenominator",
+          "ripple",
+        ],
       );
 
   @override
@@ -4920,7 +8751,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 77,
+            funcId: 130,
             port: port_,
           );
         },
@@ -4983,7 +8814,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 78,
+            funcId: 131,
             port: port_,
           );
         },
@@ -5006,6 +8837,201 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "projectId",
           "projectInstanceId",
           "expectedRevision",
+        ],
+      );
+
+  @override
+  Future<ProjectActionResult>
+  crateApiProjectProjectHostHandleUpdateSequenceTextClip({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required PlatformInt64 timelineDurationNumerator,
+    required int timelineDurationDenominator,
+    required TimelineClipContentKindView contentKind,
+    required String text,
+    required ProjectTextFormattingView formatting,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(sequenceId, serializer);
+          sse_encode_String(clipId, serializer);
+          sse_encode_i_64(timelineDurationNumerator, serializer);
+          sse_encode_u_32(timelineDurationDenominator, serializer);
+          sse_encode_timeline_clip_content_kind_view(contentKind, serializer);
+          sse_encode_String(text, serializer);
+          sse_encode_box_autoadd_project_text_formatting_view(
+            formatting,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 132,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta:
+            kCrateApiProjectProjectHostHandleUpdateSequenceTextClipConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          sequenceId,
+          clipId,
+          timelineDurationNumerator,
+          timelineDurationDenominator,
+          contentKind,
+          text,
+          formatting,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleUpdateSequenceTextClipConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_update_sequence_text_clip",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "sequenceId",
+          "clipId",
+          "timelineDurationNumerator",
+          "timelineDurationDenominator",
+          "contentKind",
+          "text",
+          "formatting",
+        ],
+      );
+
+  @override
+  Future<ProjectActionResult> crateApiProjectProjectHostHandleUpdateShader({
+    required ProjectHostHandle that,
+    required String shaderId,
+    required String name,
+    required String source,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(shaderId, serializer);
+          sse_encode_String(name, serializer);
+          sse_encode_String(source, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 133,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_action_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiProjectProjectHostHandleUpdateShaderConstMeta,
+        argValues: [that, shaderId, name, source],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiProjectProjectHostHandleUpdateShaderConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_update_shader",
+        argNames: ["that", "shaderId", "name", "source"],
+      );
+
+  @override
+  Future<ProjectBusResult>
+  crateApiProjectProjectHostHandleUpdateTimelineBusRoom({
+    required ProjectHostHandle that,
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String busId,
+    required int roomDecayMilliseconds,
+    required int roomMixHundredths,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            that,
+            serializer,
+          );
+          sse_encode_String(projectId, serializer);
+          sse_encode_String(projectInstanceId, serializer);
+          sse_encode_u_64(expectedRevision, serializer);
+          sse_encode_String(busId, serializer);
+          sse_encode_u_16(roomDecayMilliseconds, serializer);
+          sse_encode_u_16(roomMixHundredths, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 134,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_bus_result,
+          decodeErrorData: null,
+        ),
+        constMeta:
+            kCrateApiProjectProjectHostHandleUpdateTimelineBusRoomConstMeta,
+        argValues: [
+          that,
+          projectId,
+          projectInstanceId,
+          expectedRevision,
+          busId,
+          roomDecayMilliseconds,
+          roomMixHundredths,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiProjectProjectHostHandleUpdateTimelineBusRoomConstMeta =>
+      const TaskConstMeta(
+        debugName: "ProjectHostHandle_update_timeline_bus_room",
+        argNames: [
+          "that",
+          "projectId",
+          "projectInstanceId",
+          "expectedRevision",
+          "busId",
+          "roomDecayMilliseconds",
+          "roomMixHundredths",
         ],
       );
 
@@ -5040,7 +9066,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 79,
+            funcId: 135,
             port: port_,
           );
         },
@@ -5110,7 +9136,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 80,
+            funcId: 136,
             port: port_,
           );
         },
@@ -5177,7 +9203,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 81,
+            funcId: 137,
             port: port_,
           );
         },
@@ -5247,7 +9273,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 82,
+            funcId: 138,
             port: port_,
           );
         },
@@ -5325,7 +9351,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 83,
+            funcId: 139,
             port: port_,
           );
         },
@@ -5373,6 +9399,148 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<UserAssetResult> crateApiUserAssetAddUserAsset({
+    required String root,
+    required String path,
+    required String name,
+    required String kind,
+    required String summary,
+    required UserAssetLicenceInput licence,
+    required String attribution,
+    required String origin,
+    required String author,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(root, serializer);
+          sse_encode_String(path, serializer);
+          sse_encode_String(name, serializer);
+          sse_encode_String(kind, serializer);
+          sse_encode_String(summary, serializer);
+          sse_encode_box_autoadd_user_asset_licence_input(licence, serializer);
+          sse_encode_String(attribution, serializer);
+          sse_encode_String(origin, serializer);
+          sse_encode_String(author, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 140,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_user_asset_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiUserAssetAddUserAssetConstMeta,
+        argValues: [
+          root,
+          path,
+          name,
+          kind,
+          summary,
+          licence,
+          attribution,
+          origin,
+          author,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiUserAssetAddUserAssetConstMeta =>
+      const TaskConstMeta(
+        debugName: "add_user_asset",
+        argNames: [
+          "root",
+          "path",
+          "name",
+          "kind",
+          "summary",
+          "licence",
+          "attribution",
+          "origin",
+          "author",
+        ],
+      );
+
+  @override
+  Future<UserAssetResult> crateApiUserAssetAddUserAssetBytes({
+    required String root,
+    required String fileName,
+    required List<int> bytes,
+    required String name,
+    required String kind,
+    required String summary,
+    required UserAssetLicenceInput licence,
+    required String attribution,
+    required String origin,
+    required String author,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(root, serializer);
+          sse_encode_String(fileName, serializer);
+          sse_encode_list_prim_u_8_loose(bytes, serializer);
+          sse_encode_String(name, serializer);
+          sse_encode_String(kind, serializer);
+          sse_encode_String(summary, serializer);
+          sse_encode_box_autoadd_user_asset_licence_input(licence, serializer);
+          sse_encode_String(attribution, serializer);
+          sse_encode_String(origin, serializer);
+          sse_encode_String(author, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 141,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_user_asset_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiUserAssetAddUserAssetBytesConstMeta,
+        argValues: [
+          root,
+          fileName,
+          bytes,
+          name,
+          kind,
+          summary,
+          licence,
+          attribution,
+          origin,
+          author,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiUserAssetAddUserAssetBytesConstMeta =>
+      const TaskConstMeta(
+        debugName: "add_user_asset_bytes",
+        argNames: [
+          "root",
+          "fileName",
+          "bytes",
+          "name",
+          "kind",
+          "summary",
+          "licence",
+          "attribution",
+          "origin",
+          "author",
+        ],
+      );
+
+  @override
   Future<AppInfo> crateApiAppInfo() {
     return handler.executeNormal(
       NormalTask(
@@ -5381,7 +9549,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 84,
+            funcId: 142,
             port: port_,
           );
         },
@@ -5411,7 +9579,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 85,
+            funcId: 143,
             port: port_,
           );
         },
@@ -5430,6 +9598,102 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "apply_recovery", argNames: ["path"]);
 
   @override
+  Future<List<String>> crateApiAssetLibraryAssetLibraryCredits({
+    required List<String> ids,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_list_String(ids, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 144,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiAssetLibraryAssetLibraryCreditsConstMeta,
+        argValues: [ids],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAssetLibraryAssetLibraryCreditsConstMeta =>
+      const TaskConstMeta(
+        debugName: "asset_library_credits",
+        argNames: ["ids"],
+      );
+
+  @override
+  Future<AssetEntryView?> crateApiAssetLibraryAssetLibraryEntry({
+    required String id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 145,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_asset_entry_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiAssetLibraryAssetLibraryEntryConstMeta,
+        argValues: [id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAssetLibraryAssetLibraryEntryConstMeta =>
+      const TaskConstMeta(debugName: "asset_library_entry", argNames: ["id"]);
+
+  @override
+  Future<String> crateApiAssetLibraryAssetLibraryLicenceSummary({
+    required String id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 146,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiAssetLibraryAssetLibraryLicenceSummaryConstMeta,
+        argValues: [id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAssetLibraryAssetLibraryLicenceSummaryConstMeta =>
+      const TaskConstMeta(
+        debugName: "asset_library_licence_summary",
+        argNames: ["id"],
+      );
+
+  @override
   Future<List<Capability>> crateApiCapabilities() {
     return handler.executeNormal(
       NormalTask(
@@ -5438,7 +9702,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 86,
+            funcId: 147,
             port: port_,
           );
         },
@@ -5468,7 +9732,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 87,
+            funcId: 148,
             port: port_,
           );
         },
@@ -5487,6 +9751,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "check_external_tool", argNames: ["id"]);
 
   @override
+  Future<List<CompanionRunView>> crateApiExternalToolsCompanionRuns() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 149,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_companion_run_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiExternalToolsCompanionRunsConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiExternalToolsCompanionRunsConstMeta =>
+      const TaskConstMeta(debugName: "companion_runs", argNames: []);
+
+  @override
   Future<ProjectHostHandle> crateApiProjectCreateProject({
     required String path,
     required String name,
@@ -5500,7 +9791,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 88,
+            funcId: 150,
             port: port_,
           );
         },
@@ -5523,6 +9814,140 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<bool> crateApiEffectLibraryDeleteEffectPreset({required String name}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(name, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 151,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEffectLibraryDeleteEffectPresetConstMeta,
+        argValues: [name],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEffectLibraryDeleteEffectPresetConstMeta =>
+      const TaskConstMeta(
+        debugName: "delete_effect_preset",
+        argNames: ["name"],
+      );
+
+  @override
+  Future<bool> crateApiEffectLibraryDeleteTransitionPreset({
+    required String name,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(name, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 152,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEffectLibraryDeleteTransitionPresetConstMeta,
+        argValues: [name],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEffectLibraryDeleteTransitionPresetConstMeta =>
+      const TaskConstMeta(
+        debugName: "delete_transition_preset",
+        argNames: ["name"],
+      );
+
+  @override
+  Future<UserAssetResult> crateApiUserAssetDeleteUserAsset({
+    required String root,
+    required String id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(root, serializer);
+          sse_encode_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 153,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_user_asset_result,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiUserAssetDeleteUserAssetConstMeta,
+        argValues: [root, id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiUserAssetDeleteUserAssetConstMeta =>
+      const TaskConstMeta(
+        debugName: "delete_user_asset",
+        argNames: ["root", "id"],
+      );
+
+  @override
+  Future<String?> crateApiExternalToolsDescribeCompanionInput({
+    required String id,
+    required String inputPath,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(id, serializer);
+          sse_encode_String(inputPath, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 154,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiExternalToolsDescribeCompanionInputConstMeta,
+        argValues: [id, inputPath],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiExternalToolsDescribeCompanionInputConstMeta =>
+      const TaskConstMeta(
+        debugName: "describe_companion_input",
+        argNames: ["id", "inputPath"],
+      );
+
+  @override
   Future<RecoveryActionResult> crateApiProjectDiscardRecovery({
     required String path,
   }) {
@@ -5534,7 +9959,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 89,
+            funcId: 155,
             port: port_,
           );
         },
@@ -5553,6 +9978,87 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "discard_recovery", argNames: ["path"]);
 
   @override
+  Future<List<(String, String)>> crateApiEffectLibraryEffectCategories() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 156,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_record_string_string,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEffectLibraryEffectCategoriesConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEffectLibraryEffectCategoriesConstMeta =>
+      const TaskConstMeta(debugName: "effect_categories", argNames: []);
+
+  @override
+  Future<String> crateApiEffectLibraryEffectPresetRoot() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 157,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEffectLibraryEffectPresetRootConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEffectLibraryEffectPresetRootConstMeta =>
+      const TaskConstMeta(debugName: "effect_preset_root", argNames: []);
+
+  @override
+  Future<EffectUsageView> crateApiEffectLibraryEffectUsage() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 158,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_effect_usage_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEffectLibraryEffectUsageConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEffectLibraryEffectUsageConstMeta =>
+      const TaskConstMeta(debugName: "effect_usage", argNames: []);
+
+  @override
   Future<EncodingPlanView> crateApiPerformanceEncodingPlan({
     required String profile,
     String? preferredH264Encoder,
@@ -5566,7 +10072,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 90,
+            funcId: 159,
             port: port_,
           );
         },
@@ -5596,7 +10102,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 91,
+            funcId: 160,
             port: port_,
           );
         },
@@ -5615,6 +10121,66 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "export_capabilities", argNames: []);
 
   @override
+  BigInt? crateApiPerformanceExportSizeBound({
+    required String profile,
+    required int width,
+    required int height,
+    required String quality,
+    required BigInt frames,
+    required BigInt frameRateNumerator,
+    required BigInt frameRateDenominator,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(profile, serializer);
+          sse_encode_u_32(width, serializer);
+          sse_encode_u_32(height, serializer);
+          sse_encode_String(quality, serializer);
+          sse_encode_u_64(frames, serializer);
+          sse_encode_u_64(frameRateNumerator, serializer);
+          sse_encode_u_64(frameRateDenominator, serializer);
+          return pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 161,
+          )!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_u_64,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiPerformanceExportSizeBoundConstMeta,
+        argValues: [
+          profile,
+          width,
+          height,
+          quality,
+          frames,
+          frameRateNumerator,
+          frameRateDenominator,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiPerformanceExportSizeBoundConstMeta =>
+      const TaskConstMeta(
+        debugName: "export_size_bound",
+        argNames: [
+          "profile",
+          "width",
+          "height",
+          "quality",
+          "frames",
+          "frameRateNumerator",
+          "frameRateDenominator",
+        ],
+      );
+
+  @override
   Future<HealthStatus> crateApiHealth() {
     return handler.executeNormal(
       NormalTask(
@@ -5623,7 +10189,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 92,
+            funcId: 162,
             port: port_,
           );
         },
@@ -5653,7 +10219,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 93,
+            funcId: 163,
             port: port_,
           );
         },
@@ -5683,7 +10249,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 94,
+            funcId: 164,
             port: port_,
           );
         },
@@ -5702,6 +10268,70 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "launch_external_tool", argNames: ["id"]);
 
   @override
+  Future<List<EffectPresetView>> crateApiEffectLibraryListEffectPresets() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 165,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_effect_preset_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEffectLibraryListEffectPresetsConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEffectLibraryListEffectPresetsConstMeta =>
+      const TaskConstMeta(debugName: "list_effect_presets", argNames: []);
+
+  @override
+  Future<List<EffectCatalogEntryView>> crateApiEffectLibraryListEffects({
+    required String query,
+    String? category,
+    String? target,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(query, serializer);
+          sse_encode_opt_String(category, serializer);
+          sse_encode_opt_String(target, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 166,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_effect_catalog_entry_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEffectLibraryListEffectsConstMeta,
+        argValues: [query, category, target],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEffectLibraryListEffectsConstMeta =>
+      const TaskConstMeta(
+        debugName: "list_effects",
+        argNames: ["query", "category", "target"],
+      );
+
+  @override
   Future<List<ExternalToolView>> crateApiExternalToolsListExternalTools() {
     return handler.executeNormal(
       NormalTask(
@@ -5710,7 +10340,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 95,
+            funcId: 167,
             port: port_,
           );
         },
@@ -5727,6 +10357,163 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiExternalToolsListExternalToolsConstMeta =>
       const TaskConstMeta(debugName: "list_external_tools", argNames: []);
+
+  @override
+  Future<List<TransitionPresetView>>
+  crateApiEffectLibraryListTransitionPresets() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 168,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_transition_preset_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEffectLibraryListTransitionPresetsConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEffectLibraryListTransitionPresetsConstMeta =>
+      const TaskConstMeta(debugName: "list_transition_presets", argNames: []);
+
+  @override
+  Future<List<WorkspaceProjectRecord>>
+  crateApiWorkspaceLoadWorkspaceGroupProjects({
+    required String root,
+    required String group,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(root, serializer);
+          sse_encode_String(group, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 169,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_workspace_project_record,
+          decodeErrorData: sse_decode_project_bridge_error,
+        ),
+        constMeta: kCrateApiWorkspaceLoadWorkspaceGroupProjectsConstMeta,
+        argValues: [root, group],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiWorkspaceLoadWorkspaceGroupProjectsConstMeta =>
+      const TaskConstMeta(
+        debugName: "load_workspace_group_projects",
+        argNames: ["root", "group"],
+      );
+
+  @override
+  Future<RememberedSession> crateApiWorkspaceSessionLoadWorkspaceSession({
+    required String path,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(path, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 170,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_remembered_session,
+          decodeErrorData: sse_decode_project_bridge_error,
+        ),
+        constMeta: kCrateApiWorkspaceSessionLoadWorkspaceSessionConstMeta,
+        argValues: [path],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiWorkspaceSessionLoadWorkspaceSessionConstMeta =>
+      const TaskConstMeta(
+        debugName: "load_workspace_session",
+        argNames: ["path"],
+      );
+
+  @override
+  Future<WorkspaceView> crateApiWorkspaceLoadWorkspaceView({
+    required String root,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(root, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 171,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_workspace_view,
+          decodeErrorData: sse_decode_project_bridge_error,
+        ),
+        constMeta: kCrateApiWorkspaceLoadWorkspaceViewConstMeta,
+        argValues: [root],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiWorkspaceLoadWorkspaceViewConstMeta =>
+      const TaskConstMeta(debugName: "load_workspace_view", argNames: ["root"]);
+
+  @override
+  Future<LoudnessTargetView> crateApiViewsLoudnessTargetViewDefault() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 172,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_loudness_target_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiViewsLoudnessTargetViewDefaultConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiViewsLoudnessTargetViewDefaultConstMeta =>
+      const TaskConstMeta(
+        debugName: "loudness_target_view_default",
+        argNames: [],
+      );
 
   @override
   Future<MotionMaterializationView> crateApiMotionMaterializeMotionScene({
@@ -5750,7 +10537,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 96,
+            funcId: 173,
             port: port_,
           );
         },
@@ -5810,7 +10597,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 97,
+            funcId: 174,
             port: port_,
           );
         },
@@ -5873,7 +10660,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 98,
+            funcId: 175,
             port: port_,
           );
         },
@@ -5913,6 +10700,91 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<MotionAssetView> crateApiMotionLibraryMotionAssetImportSequence({
+    required String root,
+    required String sourcePath,
+    required String name,
+    required List<String> tags,
+    required int width,
+    required int height,
+    required int seconds,
+    required int count,
+    required int firstIndex,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+    required String pattern,
+    String? category,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(root, serializer);
+          sse_encode_String(sourcePath, serializer);
+          sse_encode_String(name, serializer);
+          sse_encode_list_String(tags, serializer);
+          sse_encode_u_32(width, serializer);
+          sse_encode_u_32(height, serializer);
+          sse_encode_u_32(seconds, serializer);
+          sse_encode_u_32(count, serializer);
+          sse_encode_u_32(firstIndex, serializer);
+          sse_encode_u_32(frameRateNumerator, serializer);
+          sse_encode_u_32(frameRateDenominator, serializer);
+          sse_encode_String(pattern, serializer);
+          sse_encode_opt_String(category, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 176,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_motion_asset_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiMotionLibraryMotionAssetImportSequenceConstMeta,
+        argValues: [
+          root,
+          sourcePath,
+          name,
+          tags,
+          width,
+          height,
+          seconds,
+          count,
+          firstIndex,
+          frameRateNumerator,
+          frameRateDenominator,
+          pattern,
+          category,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiMotionLibraryMotionAssetImportSequenceConstMeta =>
+      const TaskConstMeta(
+        debugName: "motion_asset_import_sequence",
+        argNames: [
+          "root",
+          "sourcePath",
+          "name",
+          "tags",
+          "width",
+          "height",
+          "seconds",
+          "count",
+          "firstIndex",
+          "frameRateNumerator",
+          "frameRateDenominator",
+          "pattern",
+          "category",
+        ],
+      );
+
+  @override
   Future<MotionAssetView> crateApiMotionLibraryMotionAssetLoad({
     required String root,
     required String assetId,
@@ -5926,7 +10798,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 99,
+            funcId: 177,
             port: port_,
           );
         },
@@ -5974,7 +10846,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 100,
+            funcId: 178,
             port: port_,
           );
         },
@@ -6027,7 +10899,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 101,
+            funcId: 179,
             port: port_,
           );
         },
@@ -6064,7 +10936,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 102,
+            funcId: 180,
             port: port_,
           );
         },
@@ -6105,7 +10977,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 103,
+            funcId: 181,
             port: port_,
           );
         },
@@ -6138,7 +11010,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 104,
+            funcId: 182,
             port: port_,
           );
         },
@@ -6180,7 +11052,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 105,
+            funcId: 183,
             port: port_,
           );
         },
@@ -6247,7 +11119,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 106,
+            funcId: 184,
             port: port_,
           );
         },
@@ -6306,7 +11178,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 107,
+            funcId: 185,
             port: port_,
           );
         },
@@ -6341,7 +11213,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 108,
+            funcId: 186,
             port: port_,
           );
         },
@@ -6387,7 +11259,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 109,
+            funcId: 187,
             port: port_,
           );
         },
@@ -6442,7 +11314,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 110,
+            funcId: 188,
             port: port_,
           );
         },
@@ -6479,7 +11351,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 111,
+            funcId: 189,
             port: port_,
           );
         },
@@ -6514,7 +11386,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 112,
+            funcId: 190,
             port: port_,
           );
         },
@@ -6553,7 +11425,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 113,
+            funcId: 191,
             port: port_,
           );
         },
@@ -6584,7 +11456,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 114,
+            funcId: 192,
             port: port_,
           );
         },
@@ -6604,6 +11476,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "open_project", argNames: ["path"]);
 
   @override
+  Future<ProjectHostHandle> crateApiProjectOpenProjectInProcess({
+    required String path,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(path, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 193,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle,
+          decodeErrorData: sse_decode_project_bridge_error,
+        ),
+        constMeta: kCrateApiProjectOpenProjectInProcessConstMeta,
+        argValues: [path],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiProjectOpenProjectInProcessConstMeta =>
+      const TaskConstMeta(
+        debugName: "open_project_in_process",
+        argNames: ["path"],
+      );
+
+  @override
   Future<PerformanceReportView> crateApiPerformancePerformanceReport() {
     return handler.executeNormal(
       NormalTask(
@@ -6612,7 +11518,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 115,
+            funcId: 194,
             port: port_,
           );
         },
@@ -6631,6 +11537,112 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "performance_report", argNames: []);
 
   @override
+  Future<PresetTermsInput> crateApiEffectLibraryPresetTermsInputDefault() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 195,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_preset_terms_input,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEffectLibraryPresetTermsInputDefaultConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEffectLibraryPresetTermsInputDefaultConstMeta =>
+      const TaskConstMeta(
+        debugName: "preset_terms_input_default",
+        argNames: [],
+      );
+
+  @override
+  Future<EffectPreviewView> crateApiEffectLibraryPreviewEffect({
+    required String id,
+    required int width,
+    required int height,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(id, serializer);
+          sse_encode_u_32(width, serializer);
+          sse_encode_u_32(height, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 196,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_effect_preview_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEffectLibraryPreviewEffectConstMeta,
+        argValues: [id, width, height],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEffectLibraryPreviewEffectConstMeta =>
+      const TaskConstMeta(
+        debugName: "preview_effect",
+        argNames: ["id", "width", "height"],
+      );
+
+  @override
+  Future<EffectPreviewView> crateApiEffectLibraryPreviewTransition({
+    required String kind,
+    required int progressBasisPoints,
+    required int width,
+    required int height,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(kind, serializer);
+          sse_encode_u_16(progressBasisPoints, serializer);
+          sse_encode_u_32(width, serializer);
+          sse_encode_u_32(height, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 197,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_effect_preview_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEffectLibraryPreviewTransitionConstMeta,
+        argValues: [kind, progressBasisPoints, width, height],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEffectLibraryPreviewTransitionConstMeta =>
+      const TaskConstMeta(
+        debugName: "preview_transition",
+        argNames: ["kind", "progressBasisPoints", "width", "height"],
+      );
+
+  @override
   Future<ProjectClipAnimationView>
   crateApiProjectAnimationProjectClipAnimationViewDefault() {
     return handler.executeNormal(
@@ -6640,7 +11652,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 116,
+            funcId: 198,
             port: port_,
           );
         },
@@ -6672,7 +11684,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 117,
+            funcId: 199,
             port: port_,
           );
         },
@@ -6691,6 +11703,258 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "ready_external_tools", argNames: []);
 
   @override
+  Future<EffectUsageView> crateApiEffectLibraryRecordEffectUse({
+    required String id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 200,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_effect_usage_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEffectLibraryRecordEffectUseConstMeta,
+        argValues: [id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEffectLibraryRecordEffectUseConstMeta =>
+      const TaskConstMeta(debugName: "record_effect_use", argNames: ["id"]);
+
+  @override
+  Future<AssetBytesView?> crateApiAssetLibraryRenderAssetBytes({
+    required String id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 201,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_asset_bytes_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiAssetLibraryRenderAssetBytesConstMeta,
+        argValues: [id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAssetLibraryRenderAssetBytesConstMeta =>
+      const TaskConstMeta(debugName: "render_asset_bytes", argNames: ["id"]);
+
+  @override
+  Future<EffectPresetSaveView> crateApiEffectLibrarySaveEffectPreset({
+    required ProjectHostHandle handle,
+    required String trackId,
+    required String clipId,
+    required String name,
+    required PresetTermsInput terms,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            handle,
+            serializer,
+          );
+          sse_encode_String(trackId, serializer);
+          sse_encode_String(clipId, serializer);
+          sse_encode_String(name, serializer);
+          sse_encode_box_autoadd_preset_terms_input(terms, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 202,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_effect_preset_save_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEffectLibrarySaveEffectPresetConstMeta,
+        argValues: [handle, trackId, clipId, name, terms],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEffectLibrarySaveEffectPresetConstMeta =>
+      const TaskConstMeta(
+        debugName: "save_effect_preset",
+        argNames: ["handle", "trackId", "clipId", "name", "terms"],
+      );
+
+  @override
+  Future<TransitionPresetSaveView> crateApiEffectLibrarySaveTransitionPreset({
+    required ProjectHostHandle handle,
+    required String trackId,
+    required String clipId,
+    required String name,
+    required bool outgoing,
+    required PresetTermsInput terms,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerProjectHostHandle(
+            handle,
+            serializer,
+          );
+          sse_encode_String(trackId, serializer);
+          sse_encode_String(clipId, serializer);
+          sse_encode_String(name, serializer);
+          sse_encode_bool(outgoing, serializer);
+          sse_encode_box_autoadd_preset_terms_input(terms, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 203,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_transition_preset_save_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEffectLibrarySaveTransitionPresetConstMeta,
+        argValues: [handle, trackId, clipId, name, outgoing, terms],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEffectLibrarySaveTransitionPresetConstMeta =>
+      const TaskConstMeta(
+        debugName: "save_transition_preset",
+        argNames: ["handle", "trackId", "clipId", "name", "outgoing", "terms"],
+      );
+
+  @override
+  Future<void> crateApiWorkspaceSessionSaveWorkspaceSession({
+    required String path,
+    required List<RememberedTab> tabs,
+    required String activeProjectId,
+    required List<RememberedGroup> groups,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(path, serializer);
+          sse_encode_list_remembered_tab(tabs, serializer);
+          sse_encode_String(activeProjectId, serializer);
+          sse_encode_list_remembered_group(groups, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 204,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_project_bridge_error,
+        ),
+        constMeta: kCrateApiWorkspaceSessionSaveWorkspaceSessionConstMeta,
+        argValues: [path, tabs, activeProjectId, groups],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiWorkspaceSessionSaveWorkspaceSessionConstMeta =>
+      const TaskConstMeta(
+        debugName: "save_workspace_session",
+        argNames: ["path", "tabs", "activeProjectId", "groups"],
+      );
+
+  @override
+  Future<List<WorkspaceFindingView>> crateApiWorkspaceScanWorkspaceView({
+    required String root,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(root, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 205,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_workspace_finding_view,
+          decodeErrorData: sse_decode_project_bridge_error,
+        ),
+        constMeta: kCrateApiWorkspaceScanWorkspaceViewConstMeta,
+        argValues: [root],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiWorkspaceScanWorkspaceViewConstMeta =>
+      const TaskConstMeta(debugName: "scan_workspace_view", argNames: ["root"]);
+
+  @override
+  Future<List<AssetEntryView>> crateApiAssetLibrarySearchAssetLibrary({
+    required AssetQuery query,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_box_autoadd_asset_query(query, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 206,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_asset_entry_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiAssetLibrarySearchAssetLibraryConstMeta,
+        argValues: [query],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAssetLibrarySearchAssetLibraryConstMeta =>
+      const TaskConstMeta(
+        debugName: "search_asset_library",
+        argNames: ["query"],
+      );
+
+  @override
   Future<void> crateApiPerformanceSetGraphicsPreference({
     required String backend,
   }) {
@@ -6702,7 +11966,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 118,
+            funcId: 207,
             port: port_,
           );
         },
@@ -6722,6 +11986,394 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         debugName: "set_graphics_preference",
         argNames: ["backend"],
       );
+
+  @override
+  Future<CompanionRunView> crateApiExternalToolsStartCompanionJob({
+    required String id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 208,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_companion_run_view,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiExternalToolsStartCompanionJobConstMeta,
+        argValues: [id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiExternalToolsStartCompanionJobConstMeta =>
+      const TaskConstMeta(debugName: "start_companion_job", argNames: ["id"]);
+
+  @override
+  Future<CompanionRunView> crateApiExternalToolsStartCompanionJobWithChoices({
+    required String id,
+    required String inputPath,
+    String? artboard,
+    String? stateMachine,
+    String? animation,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(id, serializer);
+          sse_encode_String(inputPath, serializer);
+          sse_encode_opt_String(artboard, serializer);
+          sse_encode_opt_String(stateMachine, serializer);
+          sse_encode_opt_String(animation, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 209,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_companion_run_view,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiExternalToolsStartCompanionJobWithChoicesConstMeta,
+        argValues: [id, inputPath, artboard, stateMachine, animation],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiExternalToolsStartCompanionJobWithChoicesConstMeta =>
+      const TaskConstMeta(
+        debugName: "start_companion_job_with_choices",
+        argNames: ["id", "inputPath", "artboard", "stateMachine", "animation"],
+      );
+
+  @override
+  Future<CompanionRunView> crateApiExternalToolsStartCompanionJobWithInput({
+    required String id,
+    required String inputPath,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(id, serializer);
+          sse_encode_String(inputPath, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 210,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_companion_run_view,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiExternalToolsStartCompanionJobWithInputConstMeta,
+        argValues: [id, inputPath],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiExternalToolsStartCompanionJobWithInputConstMeta =>
+      const TaskConstMeta(
+        debugName: "start_companion_job_with_input",
+        argNames: ["id", "inputPath"],
+      );
+
+  @override
+  Future<CompanionRunView> crateApiExternalToolsStopCompanionJob({
+    required String id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 211,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_companion_run_view,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiExternalToolsStopCompanionJobConstMeta,
+        argValues: [id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiExternalToolsStopCompanionJobConstMeta =>
+      const TaskConstMeta(debugName: "stop_companion_job", argNames: ["id"]);
+
+  @override
+  Future<EffectUsageView> crateApiEffectLibraryToggleEffectFavourite({
+    required String id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 212,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_effect_usage_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEffectLibraryToggleEffectFavouriteConstMeta,
+        argValues: [id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEffectLibraryToggleEffectFavouriteConstMeta =>
+      const TaskConstMeta(
+        debugName: "toggle_effect_favourite",
+        argNames: ["id"],
+      );
+
+  @override
+  Future<String> crateApiEffectLibraryTransitionPresetRoot() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 213,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEffectLibraryTransitionPresetRootConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEffectLibraryTransitionPresetRootConstMeta =>
+      const TaskConstMeta(debugName: "transition_preset_root", argNames: []);
+
+  @override
+  Future<TransitionReferenceView?> crateApiEffectLibraryTransitionReferenceFor({
+    required String name,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(name, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 214,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_opt_box_autoadd_transition_reference_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEffectLibraryTransitionReferenceForConstMeta,
+        argValues: [name],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEffectLibraryTransitionReferenceForConstMeta =>
+      const TaskConstMeta(
+        debugName: "transition_reference_for",
+        argNames: ["name"],
+      );
+
+  @override
+  Future<Uint8List?> crateApiUserAssetUserAssetBytes({
+    required String root,
+    required String id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(root, serializer);
+          sse_encode_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 215,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_list_prim_u_8_strict,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiUserAssetUserAssetBytesConstMeta,
+        argValues: [root, id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiUserAssetUserAssetBytesConstMeta =>
+      const TaskConstMeta(
+        debugName: "user_asset_bytes",
+        argNames: ["root", "id"],
+      );
+
+  @override
+  Future<List<String>> crateApiUserAssetUserAssetCredits({
+    required String root,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(root, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 216,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiUserAssetUserAssetCreditsConstMeta,
+        argValues: [root],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiUserAssetUserAssetCreditsConstMeta =>
+      const TaskConstMeta(debugName: "user_asset_credits", argNames: ["root"]);
+
+  @override
+  Future<UserAssetView?> crateApiUserAssetUserAssetEntry({
+    required String root,
+    required String id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(root, serializer);
+          sse_encode_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 217,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_user_asset_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiUserAssetUserAssetEntryConstMeta,
+        argValues: [root, id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiUserAssetUserAssetEntryConstMeta =>
+      const TaskConstMeta(
+        debugName: "user_asset_entry",
+        argNames: ["root", "id"],
+      );
+
+  @override
+  Future<List<UserAssetView>> crateApiUserAssetUserAssetLibrary({
+    required String root,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(root, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 218,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_user_asset_view,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiUserAssetUserAssetLibraryConstMeta,
+        argValues: [root],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiUserAssetUserAssetLibraryConstMeta =>
+      const TaskConstMeta(debugName: "user_asset_library", argNames: ["root"]);
+
+  @override
+  Future<String> crateApiUserAssetUserAssetLibraryRoot() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 219,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiUserAssetUserAssetLibraryRootConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiUserAssetUserAssetLibraryRootConstMeta =>
+      const TaskConstMeta(debugName: "user_asset_library_root", argNames: []);
 
   RustArcIncrementStrongCountFnType
   get rust_arc_increment_strong_count_ProjectHostHandle => wire
@@ -6797,12 +12449,68 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   AppInfo dco_decode_app_info(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return AppInfo(
       name: dco_decode_String(arr[0]),
       version: dco_decode_String(arr[1]),
       coreApiVersion: dco_decode_u_32(arr[2]),
+      license: dco_decode_String(arr[3]),
+    );
+  }
+
+  @protected
+  AssetBytesView dco_decode_asset_bytes_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return AssetBytesView(
+      id: dco_decode_String(arr[0]),
+      bytes: dco_decode_list_prim_u_8_strict(arr[1]),
+      sha256: dco_decode_String(arr[2]),
+      recordedSha256: dco_decode_String(arr[3]),
+      matches: dco_decode_opt_box_autoadd_bool(arr[4]),
+      fileName: dco_decode_String(arr[5]),
+    );
+  }
+
+  @protected
+  AssetEntryView dco_decode_asset_entry_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 16)
+      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
+    return AssetEntryView(
+      id: dco_decode_String(arr[0]),
+      label: dco_decode_String(arr[1]),
+      kind: dco_decode_String(arr[2]),
+      summary: dco_decode_String(arr[3]),
+      tags: dco_decode_list_String(arr[4]),
+      licence: dco_decode_String(arr[5]),
+      needsCredit: dco_decode_bool(arr[6]),
+      commercialUse: dco_decode_bool(arr[7]),
+      derivatives: dco_decode_bool(arr[8]),
+      shareAlike: dco_decode_bool(arr[9]),
+      attribution: dco_decode_String(arr[10]),
+      origin: dco_decode_String(arr[11]),
+      author: dco_decode_String(arr[12]),
+      sha256: dco_decode_String(arr[13]),
+      bytes: dco_decode_u_64(arr[14]),
+      generated: dco_decode_bool(arr[15]),
+    );
+  }
+
+  @protected
+  AssetQuery dco_decode_asset_query(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return AssetQuery(
+      text: dco_decode_String(arr[0]),
+      kind: dco_decode_String(arr[1]),
+      commercialOnly: dco_decode_bool(arr[2]),
     );
   }
 
@@ -6813,9 +12521,41 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AssetBytesView dco_decode_box_autoadd_asset_bytes_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_asset_bytes_view(raw);
+  }
+
+  @protected
+  AssetEntryView dco_decode_box_autoadd_asset_entry_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_asset_entry_view(raw);
+  }
+
+  @protected
+  AssetQuery dco_decode_box_autoadd_asset_query(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_asset_query(raw);
+  }
+
+  @protected
   bool dco_decode_box_autoadd_bool(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as bool;
+  }
+
+  @protected
+  DeliveryReceiptView dco_decode_box_autoadd_delivery_receipt_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_delivery_receipt_view(raw);
+  }
+
+  @protected
+  double dco_decode_box_autoadd_f_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as double;
   }
 
   @protected
@@ -6831,6 +12571,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  LoudnessTargetView dco_decode_box_autoadd_loudness_target_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_loudness_target_view(raw);
+  }
+
+  @protected
+  LoudnessView dco_decode_box_autoadd_loudness_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_loudness_view(raw);
+  }
+
+  @protected
   MediaArtifactBytesView dco_decode_box_autoadd_media_artifact_bytes_view(
     dynamic raw,
   ) {
@@ -6839,11 +12591,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PresetTermsInput dco_decode_box_autoadd_preset_terms_input(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_preset_terms_input(raw);
+  }
+
+  @protected
+  PreviewScopesView dco_decode_box_autoadd_preview_scopes_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_preview_scopes_view(raw);
+  }
+
+  @protected
   ProjectClipAnimationView dco_decode_box_autoadd_project_clip_animation_view(
     dynamic raw,
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_project_clip_animation_view(raw);
+  }
+
+  @protected
+  ProjectLoudnessCorrectionView
+  dco_decode_box_autoadd_project_loudness_correction_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_project_loudness_correction_view(raw);
   }
 
   @protected
@@ -6915,6 +12686,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  TrackLevelView dco_decode_box_autoadd_track_level_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_track_level_view(raw);
+  }
+
+  @protected
+  TransitionReferenceView dco_decode_box_autoadd_transition_reference_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_transition_reference_view(raw);
+  }
+
+  @protected
+  int dco_decode_box_autoadd_u_16(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
+  }
+
+  @protected
   int dco_decode_box_autoadd_u_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as int;
@@ -6924,6 +12715,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   BigInt dco_decode_box_autoadd_u_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_u_64(raw);
+  }
+
+  @protected
+  int dco_decode_box_autoadd_u_8(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
+  }
+
+  @protected
+  UserAssetLicenceInput dco_decode_box_autoadd_user_asset_licence_input(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_user_asset_licence_input(raw);
+  }
+
+  @protected
+  UserAssetView dco_decode_box_autoadd_user_asset_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_user_asset_view(raw);
   }
 
   @protected
@@ -6945,6 +12756,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  CompanionRunView dco_decode_companion_run_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    return CompanionRunView(
+      id: dco_decode_String(arr[0]),
+      running: dco_decode_bool(arr[1]),
+      pid: dco_decode_u_32(arr[2]),
+      command: dco_decode_String(arr[3]),
+      output: dco_decode_opt_String(arr[4]),
+      log: dco_decode_String(arr[5]),
+      elapsedSeconds: dco_decode_u_64(arr[6]),
+      exitCode: dco_decode_opt_box_autoadd_i_32(arr[7]),
+      lastLine: dco_decode_String(arr[8]),
+      detail: dco_decode_String(arr[9]),
+    );
+  }
+
+  @protected
   DecoderProbeView dco_decode_decoder_probe_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -6953,6 +12784,158 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return DecoderProbeView(
       name: dco_decode_String(arr[0]),
       present: dco_decode_bool(arr[1]),
+    );
+  }
+
+  @protected
+  DeliveryDifferenceView dco_decode_delivery_difference_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return DeliveryDifferenceView(
+      clipId: dco_decode_String(arr[0]),
+      kind: dco_decode_String(arr[1]),
+      track: dco_decode_u_32(arr[2]),
+      clip: dco_decode_u_32(arr[3]),
+    );
+  }
+
+  @protected
+  DeliveryReceiptView dco_decode_delivery_receipt_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    return DeliveryReceiptView(
+      path: dco_decode_String(arr[0]),
+      sidecar: dco_decode_String(arr[1]),
+      readable: dco_decode_bool(arr[2]),
+      clips: dco_decode_usize(arr[3]),
+      digest: dco_decode_String(arr[4]),
+      currentDigest: dco_decode_String(arr[5]),
+      belongsToThisProject: dco_decode_bool(arr[6]),
+      differences: dco_decode_list_delivery_difference_view(arr[7]),
+      sequenceDifferences: dco_decode_list_String(arr[8]),
+      compared: dco_decode_bool(arr[9]),
+    );
+  }
+
+  @protected
+  EffectCatalogEntryView dco_decode_effect_catalog_entry_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
+    return EffectCatalogEntryView(
+      id: dco_decode_String(arr[0]),
+      label: dco_decode_String(arr[1]),
+      category: dco_decode_String(arr[2]),
+      categoryLabel: dco_decode_String(arr[3]),
+      target: dco_decode_String(arr[4]),
+      summary: dco_decode_String(arr[5]),
+      tags: dco_decode_list_String(arr[6]),
+      amountMilli: dco_decode_opt_box_autoadd_i_32(arr[7]),
+      radiusMilli: dco_decode_opt_box_autoadd_u_32(arr[8]),
+      levels: dco_decode_opt_box_autoadd_u_8(arr[9]),
+      parameters: dco_decode_list_effect_parameter_value_view(arr[10]),
+    );
+  }
+
+  @protected
+  EffectParameterValueView dco_decode_effect_parameter_value_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return EffectParameterValueView(
+      name: dco_decode_String(arr[0]),
+      label: dco_decode_String(arr[1]),
+      min: dco_decode_i_64(arr[2]),
+      max: dco_decode_i_64(arr[3]),
+      unit: dco_decode_String(arr[4]),
+      value: dco_decode_i_64(arr[5]),
+    );
+  }
+
+  @protected
+  EffectPresetEntryView dco_decode_effect_preset_entry_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return EffectPresetEntryView(
+      id: dco_decode_String(arr[0]),
+      amountMilli: dco_decode_opt_box_autoadd_i_32(arr[1]),
+      radiusMilli: dco_decode_opt_box_autoadd_u_32(arr[2]),
+      levels: dco_decode_opt_box_autoadd_u_8(arr[3]),
+      bypassed: dco_decode_bool(arr[4]),
+    );
+  }
+
+  @protected
+  EffectPresetSaveView dco_decode_effect_preset_save_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return EffectPresetSaveView(
+      ok: dco_decode_bool(arr[0]),
+      code: dco_decode_String(arr[1]),
+      message: dco_decode_String(arr[2]),
+      file: dco_decode_String(arr[3]),
+    );
+  }
+
+  @protected
+  EffectPresetView dco_decode_effect_preset_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 14)
+      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
+    return EffectPresetView(
+      name: dco_decode_String(arr[0]),
+      slug: dco_decode_String(arr[1]),
+      effectCount: dco_decode_u_32(arr[2]),
+      bypassedCount: dco_decode_u_32(arr[3]),
+      blend: dco_decode_String(arr[4]),
+      summary: dco_decode_String(arr[5]),
+      effects: dco_decode_list_effect_preset_entry_view(arr[6]),
+      licence: dco_decode_String(arr[7]),
+      needsCredit: dco_decode_bool(arr[8]),
+      commercialUse: dco_decode_bool(arr[9]),
+      author: dco_decode_String(arr[10]),
+      origin: dco_decode_String(arr[11]),
+      source: dco_decode_String(arr[12]),
+      attribution: dco_decode_String(arr[13]),
+    );
+  }
+
+  @protected
+  EffectPreviewView dco_decode_effect_preview_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return EffectPreviewView(
+      ok: dco_decode_bool(arr[0]),
+      code: dco_decode_String(arr[1]),
+      message: dco_decode_String(arr[2]),
+      png: dco_decode_list_prim_u_8_strict(arr[3]),
+      width: dco_decode_u_32(arr[4]),
+      height: dco_decode_u_32(arr[5]),
+    );
+  }
+
+  @protected
+  EffectUsageView dco_decode_effect_usage_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return EffectUsageView(
+      favourites: dco_decode_list_String(arr[0]),
+      recent: dco_decode_list_String(arr[1]),
     );
   }
 
@@ -7021,8 +13004,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ExternalToolView dco_decode_external_tool_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 24)
-      throw Exception('unexpected arr length: expect 24 but see ${arr.length}');
+    if (arr.length != 27)
+      throw Exception('unexpected arr length: expect 27 but see ${arr.length}');
     return ExternalToolView(
       id: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
@@ -7048,6 +13031,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       executable: dco_decode_opt_String(arr[21]),
       detail: dco_decode_String(arr[22]),
       launchable: dco_decode_bool(arr[23]),
+      jobLabel: dco_decode_opt_String(arr[24]),
+      jobInputLabel: dco_decode_opt_String(arr[25]),
+      jobInputExtensions: dco_decode_list_String(arr[26]),
     );
   }
 
@@ -7103,15 +13089,73 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<AssetEntryView> dco_decode_list_asset_entry_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_asset_entry_view).toList();
+  }
+
+  @protected
   List<Capability> dco_decode_list_capability(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_capability).toList();
   }
 
   @protected
+  List<CompanionRunView> dco_decode_list_companion_run_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_companion_run_view).toList();
+  }
+
+  @protected
   List<DecoderProbeView> dco_decode_list_decoder_probe_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_decoder_probe_view).toList();
+  }
+
+  @protected
+  List<DeliveryDifferenceView> dco_decode_list_delivery_difference_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_delivery_difference_view)
+        .toList();
+  }
+
+  @protected
+  List<EffectCatalogEntryView> dco_decode_list_effect_catalog_entry_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_effect_catalog_entry_view)
+        .toList();
+  }
+
+  @protected
+  List<EffectParameterValueView> dco_decode_list_effect_parameter_value_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_effect_parameter_value_view)
+        .toList();
+  }
+
+  @protected
+  List<EffectPresetEntryView> dco_decode_list_effect_preset_entry_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_effect_preset_entry_view)
+        .toList();
+  }
+
+  @protected
+  List<EffectPresetView> dco_decode_list_effect_preset_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_effect_preset_view).toList();
   }
 
   @protected
@@ -7163,6 +13207,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Float32List dco_decode_list_prim_f_32_strict(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as Float32List;
+  }
+
+  @protected
   List<double> dco_decode_list_prim_f_64_loose(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as List<double>;
@@ -7175,9 +13225,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Int32List dco_decode_list_prim_i_32_strict(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as Int32List;
+  }
+
+  @protected
+  Uint32List dco_decode_list_prim_u_32_strict(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as Uint32List;
+  }
+
+  @protected
+  List<int> dco_decode_list_prim_u_8_loose(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as List<int>;
+  }
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as Uint8List;
+  }
+
+  @protected
+  List<ProjectAudioBusView> dco_decode_list_project_audio_bus_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_project_audio_bus_view)
+        .toList();
   }
 
   @protected
@@ -7191,11 +13269,36 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ProjectCompositionDependencyView>
+  dco_decode_list_project_composition_dependency_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_project_composition_dependency_view)
+        .toList();
+  }
+
+  @protected
+  List<ProjectCompositionView> dco_decode_list_project_composition_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_project_composition_view)
+        .toList();
+  }
+
+  @protected
   List<ProjectKeyframeView> dco_decode_list_project_keyframe_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>)
         .map(dco_decode_project_keyframe_view)
         .toList();
+  }
+
+  @protected
+  List<ProjectLutView> dco_decode_list_project_lut_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_project_lut_view).toList();
   }
 
   @protected
@@ -7206,6 +13309,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return (raw as List<dynamic>)
         .map(dco_decode_project_media_item_view)
         .toList();
+  }
+
+  @protected
+  List<ProjectMissingMediaSkipView>
+  dco_decode_list_project_missing_media_skip_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_project_missing_media_skip_view)
+        .toList();
+  }
+
+  @protected
+  List<ProjectSequenceTrackView> dco_decode_list_project_sequence_track_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_project_sequence_track_view)
+        .toList();
+  }
+
+  @protected
+  List<ProjectSequenceView> dco_decode_list_project_sequence_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_project_sequence_view)
+        .toList();
+  }
+
+  @protected
+  List<ProjectShaderView> dco_decode_list_project_shader_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_project_shader_view).toList();
   }
 
   @protected
@@ -7254,6 +13390,98 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return (raw as List<dynamic>)
         .map(dco_decode_project_transcription_model_option_view)
         .toList();
+  }
+
+  @protected
+  List<(String, String)> dco_decode_list_record_string_string(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_record_string_string).toList();
+  }
+
+  @protected
+  List<RememberedGroup> dco_decode_list_remembered_group(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_remembered_group).toList();
+  }
+
+  @protected
+  List<RememberedTab> dco_decode_list_remembered_tab(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_remembered_tab).toList();
+  }
+
+  @protected
+  List<TrackLevelView> dco_decode_list_track_level_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_track_level_view).toList();
+  }
+
+  @protected
+  List<TransitionPresetView> dco_decode_list_transition_preset_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_transition_preset_view)
+        .toList();
+  }
+
+  @protected
+  List<UserAssetView> dco_decode_list_user_asset_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_user_asset_view).toList();
+  }
+
+  @protected
+  List<WorkspaceFindingView> dco_decode_list_workspace_finding_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_workspace_finding_view)
+        .toList();
+  }
+
+  @protected
+  List<WorkspaceGroupRecord> dco_decode_list_workspace_group_record(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_workspace_group_record)
+        .toList();
+  }
+
+  @protected
+  List<WorkspaceProjectRecord> dco_decode_list_workspace_project_record(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_workspace_project_record)
+        .toList();
+  }
+
+  @protected
+  LoudnessTargetView dco_decode_loudness_target_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return LoudnessTargetView.values[raw as int];
+  }
+
+  @protected
+  LoudnessView dco_decode_loudness_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return LoudnessView(
+      integratedLufs: dco_decode_opt_box_autoadd_f_32(arr[0]),
+      broadcastDistanceLu: dco_decode_opt_box_autoadd_f_32(arr[1]),
+      streamingDistanceLu: dco_decode_opt_box_autoadd_f_32(arr[2]),
+      peakDbfs: dco_decode_f_32(arr[3]),
+      truePeakDbtp: dco_decode_opt_box_autoadd_f_32(arr[4]),
+      measuredBlocks: dco_decode_u_32(arr[5]),
+    );
   }
 
   @protected
@@ -7539,9 +13767,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AssetBytesView? dco_decode_opt_box_autoadd_asset_bytes_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_asset_bytes_view(raw);
+  }
+
+  @protected
+  AssetEntryView? dco_decode_opt_box_autoadd_asset_entry_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_asset_entry_view(raw);
+  }
+
+  @protected
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_bool(raw);
+  }
+
+  @protected
+  DeliveryReceiptView? dco_decode_opt_box_autoadd_delivery_receipt_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_delivery_receipt_view(raw);
+  }
+
+  @protected
+  double? dco_decode_opt_box_autoadd_f_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_f_32(raw);
   }
 
   @protected
@@ -7557,6 +13813,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  LoudnessTargetView? dco_decode_opt_box_autoadd_loudness_target_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_loudness_target_view(raw);
+  }
+
+  @protected
+  LoudnessView? dco_decode_opt_box_autoadd_loudness_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_loudness_view(raw);
+  }
+
+  @protected
   MediaArtifactBytesView? dco_decode_opt_box_autoadd_media_artifact_bytes_view(
     dynamic raw,
   ) {
@@ -7564,6 +13836,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return raw == null
         ? null
         : dco_decode_box_autoadd_media_artifact_bytes_view(raw);
+  }
+
+  @protected
+  PreviewScopesView? dco_decode_opt_box_autoadd_preview_scopes_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_preview_scopes_view(raw);
+  }
+
+  @protected
+  ProjectLoudnessCorrectionView?
+  dco_decode_opt_box_autoadd_project_loudness_correction_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_project_loudness_correction_view(raw);
   }
 
   @protected
@@ -7631,6 +13920,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  TrackLevelView? dco_decode_opt_box_autoadd_track_level_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_track_level_view(raw);
+  }
+
+  @protected
+  TransitionReferenceView? dco_decode_opt_box_autoadd_transition_reference_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_transition_reference_view(raw);
+  }
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_16(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_u_16(raw);
+  }
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_u_32(raw);
@@ -7640,6 +13951,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   BigInt? dco_decode_opt_box_autoadd_u_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_u_64(raw);
+  }
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_8(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_u_8(raw);
+  }
+
+  @protected
+  UserAssetView? dco_decode_opt_box_autoadd_user_asset_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_user_asset_view(raw);
+  }
+
+  @protected
+  Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_list_prim_u_8_strict(raw);
   }
 
   @protected
@@ -7666,6 +13995,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PresetTermsInput dco_decode_preset_terms_input(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return PresetTermsInput(
+      licence: dco_decode_String(arr[0]),
+      author: dco_decode_String(arr[1]),
+      origin: dco_decode_String(arr[2]),
+      source: dco_decode_String(arr[3]),
+    );
+  }
+
+  @protected
   PreviewFrameStepView dco_decode_preview_frame_step_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return PreviewFrameStepView.values[raw as int];
@@ -7677,6 +14020,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return PreviewPreparationActionView.values[raw as int];
+  }
+
+  @protected
+  PreviewScopesView dco_decode_preview_scopes_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 14)
+      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
+    return PreviewScopesView(
+      luma: dco_decode_list_prim_u_32_strict(arr[0]),
+      red: dco_decode_list_prim_u_32_strict(arr[1]),
+      green: dco_decode_list_prim_u_32_strict(arr[2]),
+      blue: dco_decode_list_prim_u_32_strict(arr[3]),
+      waveform: dco_decode_list_prim_u_32_strict(arr[4]),
+      waveformColumns: dco_decode_u_32(arr[5]),
+      waveformBands: dco_decode_u_32(arr[6]),
+      vectorscope: dco_decode_list_prim_u_32_strict(arr[7]),
+      vectorscopeSize: dco_decode_u_32(arr[8]),
+      pixels: dco_decode_u_32(arr[9]),
+      peakLevel: dco_decode_u_32(arr[10]),
+      peakCount: dco_decode_u_32(arr[11]),
+      clippedLow: dco_decode_u_32(arr[12]),
+      clippedHigh: dco_decode_u_32(arr[13]),
+    );
   }
 
   @protected
@@ -7694,6 +14061,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ProjectAudioBusView dco_decode_project_audio_bus_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    return ProjectAudioBusView(
+      id: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+      summary: dco_decode_String(arr[2]),
+      roomDecayMilliseconds: dco_decode_u_16(arr[3]),
+      roomMixHundredths: dco_decode_u_16(arr[4]),
+      muted: dco_decode_bool(arr[5]),
+      solo: dco_decode_bool(arr[6]),
+      gainMillidecibels: dco_decode_i_32(arr[7]),
+      panBasisPoints: dco_decode_i_16(arr[8]),
+    );
+  }
+
+  @protected
   ProjectBridgeError dco_decode_project_bridge_error(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -7702,6 +14088,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return ProjectBridgeError(
       code: dco_decode_String(arr[0]),
       message: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
+  ProjectBusResult dco_decode_project_bus_result(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return ProjectBusResult(
+      succeeded: dco_decode_bool(arr[0]),
+      errorCode: dco_decode_String(arr[1]),
+      message: dco_decode_String(arr[2]),
+      busId: dco_decode_String(arr[3]),
     );
   }
 
@@ -7739,8 +14139,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectClipAnimationView dco_decode_project_clip_animation_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return ProjectClipAnimationView(
       opacityBasisPoints: dco_decode_list_project_keyframe_view(arr[0]),
       xMilliCanvas: dco_decode_list_project_keyframe_view(arr[1]),
@@ -7748,6 +14148,86 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       scaleXMilli: dco_decode_list_project_keyframe_view(arr[3]),
       scaleYMilli: dco_decode_list_project_keyframe_view(arr[4]),
       rotationMilliDegrees: dco_decode_list_project_keyframe_view(arr[5]),
+      maskCentreXBasisPoints: dco_decode_list_project_keyframe_view(arr[6]),
+      maskCentreYBasisPoints: dco_decode_list_project_keyframe_view(arr[7]),
+      maskWidthBasisPoints: dco_decode_list_project_keyframe_view(arr[8]),
+      maskHeightBasisPoints: dco_decode_list_project_keyframe_view(arr[9]),
+      maskRotationMilliDegrees: dco_decode_list_project_keyframe_view(arr[10]),
+    );
+  }
+
+  @protected
+  ProjectClipTrackingView dco_decode_project_clip_tracking_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 12)
+      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    return ProjectClipTrackingView(
+      succeeded: dco_decode_bool(arr[0]),
+      errorCode: dco_decode_String(arr[1]),
+      message: dco_decode_String(arr[2]),
+      keyframes: dco_decode_u_32(arr[3]),
+      movedPixelsX: dco_decode_f_32(arr[4]),
+      movedPixelsY: dco_decode_f_32(arr[5]),
+      measuredFrames: dco_decode_u_32(arr[6]),
+      sourceWidth: dco_decode_u_32(arr[7]),
+      sourceHeight: dco_decode_u_32(arr[8]),
+      workingFactor: dco_decode_u_32(arr[9]),
+      gaps: dco_decode_u_32(arr[10]),
+      steady: dco_decode_bool(arr[11]),
+    );
+  }
+
+  @protected
+  ProjectCompositionDependencyView
+  dco_decode_project_composition_dependency_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return ProjectCompositionDependencyView(
+      path: dco_decode_String(arr[0]),
+      digest: dco_decode_String(arr[1]),
+      changed: dco_decode_bool(arr[2]),
+      missing: dco_decode_bool(arr[3]),
+    );
+  }
+
+  @protected
+  ProjectCompositionRefreshView dco_decode_project_composition_refresh_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    return ProjectCompositionRefreshView(
+      id: dco_decode_String(arr[0]),
+      rendered: dco_decode_bool(arr[1]),
+      refusal: dco_decode_String(arr[2]),
+      state: dco_decode_String(arr[3]),
+      output: dco_decode_String(arr[4]),
+      frameCount: dco_decode_u_64(arr[5]),
+      bytesWritten: dco_decode_u_64(arr[6]),
+    );
+  }
+
+  @protected
+  ProjectCompositionView dco_decode_project_composition_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    return ProjectCompositionView(
+      id: dco_decode_String(arr[0]),
+      mediaId: dco_decode_String(arr[1]),
+      sourceKind: dco_decode_String(arr[2]),
+      source: dco_decode_String(arr[3]),
+      output: dco_decode_String(arr[4]),
+      state: dco_decode_String(arr[5]),
+      detail: dco_decode_String(arr[6]),
+      dependencies: dco_decode_u_32(arr[7]),
+      autoRefresh: dco_decode_bool(arr[8]),
     );
   }
 
@@ -7800,11 +14280,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ProjectLoudnessCorrectionView dco_decode_project_loudness_correction_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    return ProjectLoudnessCorrectionView(
+      target: dco_decode_loudness_target_view(arr[0]),
+      measuredLufs: dco_decode_f_32(arr[1]),
+      distanceLu: dco_decode_f_32(arr[2]),
+      gainMillidecibels: dco_decode_i_32(arr[3]),
+      clamped: dco_decode_bool(arr[4]),
+      limiterEngaged: dco_decode_bool(arr[5]),
+      actionable: dco_decode_bool(arr[6]),
+      summary: dco_decode_String(arr[7]),
+    );
+  }
+
+  @protected
+  ProjectLutView dco_decode_project_lut_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return ProjectLutView(
+      name: dco_decode_String(arr[0]),
+      size: dco_decode_u_32(arr[1]),
+      is3D: dco_decode_bool(arr[2]),
+    );
+  }
+
+  @protected
   ProjectMediaItemView dco_decode_project_media_item_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 16)
-      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
+    if (arr.length != 19)
+      throw Exception('unexpected arr length: expect 19 but see ${arr.length}');
     return ProjectMediaItemView(
       mediaId: dco_decode_String(arr[0]),
       sourceUri: dco_decode_String(arr[1]),
@@ -7819,12 +14332,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       provenanceManifest: dco_decode_opt_String(arr[10]),
       provenanceOutput: dco_decode_opt_String(arr[11]),
       provenanceRecord: dco_decode_opt_String(arr[12]),
-      containerDuration: dco_decode_opt_box_autoadd_rational_time_view(arr[13]),
+      sourceAvailable: dco_decode_bool(arr[13]),
+      assetId: dco_decode_opt_String(arr[14]),
+      assetCredit: dco_decode_opt_String(arr[15]),
+      containerDuration: dco_decode_opt_box_autoadd_rational_time_view(arr[16]),
       firstVideoDuration: dco_decode_opt_box_autoadd_rational_time_view(
-        arr[14],
+        arr[17],
       ),
       firstAudioDuration: dco_decode_opt_box_autoadd_rational_time_view(
-        arr[15],
+        arr[18],
       ),
     );
   }
@@ -7844,6 +14360,38 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       offset: dco_decode_u_64(arr[5]),
       limit: dco_decode_u_64(arr[6]),
       nextOffset: dco_decode_opt_box_autoadd_u_64(arr[7]),
+    );
+  }
+
+  @protected
+  ProjectMissingMediaRelinkView dco_decode_project_missing_media_relink_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return ProjectMissingMediaRelinkView(
+      succeeded: dco_decode_bool(arr[0]),
+      errorCode: dco_decode_String(arr[1]),
+      errorMessage: dco_decode_String(arr[2]),
+      relinked: dco_decode_list_String(arr[3]),
+      skipped: dco_decode_list_project_missing_media_skip_view(arr[4]),
+    );
+  }
+
+  @protected
+  ProjectMissingMediaSkipView dco_decode_project_missing_media_skip_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return ProjectMissingMediaSkipView(
+      mediaId: dco_decode_String(arr[0]),
+      reason: dco_decode_String(arr[1]),
+      candidates: dco_decode_list_String(arr[2]),
     );
   }
 
@@ -7882,8 +14430,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectPreviewStateView dco_decode_project_preview_state_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 11)
-      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
+    if (arr.length != 19)
+      throw Exception('unexpected arr length: expect 19 but see ${arr.length}');
     return ProjectPreviewStateView(
       position: dco_decode_rational_time_view(arr[0]),
       presentedTime: dco_decode_opt_box_autoadd_rational_time_view(arr[1]),
@@ -7896,6 +14444,107 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       height: dco_decode_u_32(arr[8]),
       errorCode: dco_decode_opt_String(arr[9]),
       errorMessage: dco_decode_opt_String(arr[10]),
+      scopes: dco_decode_opt_box_autoadd_preview_scopes_view(arr[11]),
+      carriesSound: dco_decode_bool(arr[12]),
+      trackLevels: dco_decode_list_track_level_view(arr[13]),
+      masterLevels: dco_decode_opt_box_autoadd_track_level_view(arr[14]),
+      busLevels: dco_decode_list_track_level_view(arr[15]),
+      loudness: dco_decode_opt_box_autoadd_loudness_view(arr[16]),
+      spectrumDb: dco_decode_list_prim_f_32_strict(arr[17]),
+      spectrumEdgesHz: dco_decode_list_prim_f_32_strict(arr[18]),
+    );
+  }
+
+  @protected
+  ProjectSequenceListView dco_decode_project_sequence_list_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return ProjectSequenceListView(
+      projectId: dco_decode_String(arr[0]),
+      projectInstanceId: dco_decode_String(arr[1]),
+      projectRevision: dco_decode_u_64(arr[2]),
+      items: dco_decode_list_project_sequence_view(arr[3]),
+    );
+  }
+
+  @protected
+  ProjectSequenceTimelineView dco_decode_project_sequence_timeline_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    return ProjectSequenceTimelineView(
+      projectId: dco_decode_String(arr[0]),
+      projectInstanceId: dco_decode_String(arr[1]),
+      projectRevision: dco_decode_u_64(arr[2]),
+      sequenceId: dco_decode_String(arr[3]),
+      name: dco_decode_String(arr[4]),
+      sequenceFrameRate: dco_decode_opt_box_autoadd_rational_rate_view(arr[5]),
+      sequenceCanvas: dco_decode_opt_box_autoadd_sequence_canvas_view(arr[6]),
+      tracks: dco_decode_list_project_sequence_track_view(arr[7]),
+      markers: dco_decode_list_project_timeline_marker_view(arr[8]),
+      shutterBasisPoints: dco_decode_u_16(arr[9]),
+    );
+  }
+
+  @protected
+  ProjectSequenceTrackView dco_decode_project_sequence_track_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return ProjectSequenceTrackView(
+      trackId: dco_decode_String(arr[0]),
+      kind: dco_decode_timeline_track_kind_view(arr[1]),
+      state: dco_decode_project_timeline_track_state_view(arr[2]),
+      clips: dco_decode_list_project_timeline_clip_view(arr[3]),
+    );
+  }
+
+  @protected
+  ProjectSequenceView dco_decode_project_sequence_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return ProjectSequenceView(
+      id: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+      tracks: dco_decode_u_64(arr[2]),
+      clips: dco_decode_u_64(arr[3]),
+      sequenceFrameRate: dco_decode_opt_box_autoadd_rational_rate_view(arr[4]),
+      sequenceCanvas: dco_decode_opt_box_autoadd_sequence_canvas_view(arr[5]),
+    );
+  }
+
+  @protected
+  ProjectShaderListView dco_decode_project_shader_list_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return ProjectShaderListView(
+      projectId: dco_decode_String(arr[0]),
+      projectInstanceId: dco_decode_String(arr[1]),
+      projectRevision: dco_decode_u_64(arr[2]),
+      items: dco_decode_list_project_shader_view(arr[3]),
+    );
+  }
+
+  @protected
+  ProjectShaderView dco_decode_project_shader_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return ProjectShaderView(
+      id: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+      source: dco_decode_String(arr[2]),
     );
   }
 
@@ -7958,14 +14607,64 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   dco_decode_project_timeline_audio_settings_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 55)
+      throw Exception('unexpected arr length: expect 55 but see ${arr.length}');
     return ProjectTimelineAudioSettingsView(
       gainMillidecibels: dco_decode_i_32(arr[0]),
       panBasisPoints: dco_decode_i_16(arr[1]),
       fadeIn: dco_decode_rational_time_view(arr[2]),
       fadeOut: dco_decode_rational_time_view(arr[3]),
       noiseReductionDecibels: dco_decode_u_32(arr[4]),
+      eqPresent: dco_decode_bool(arr[5]),
+      eqLowFrequencyHz: dco_decode_u_16(arr[6]),
+      eqLowGainMillidecibels: dco_decode_i_16(arr[7]),
+      eqMidFrequencyHz: dco_decode_u_16(arr[8]),
+      eqMidGainMillidecibels: dco_decode_i_16(arr[9]),
+      eqMidQHundredths: dco_decode_u_16(arr[10]),
+      eqHighFrequencyHz: dco_decode_u_16(arr[11]),
+      eqHighGainMillidecibels: dco_decode_i_16(arr[12]),
+      updateEq: dco_decode_bool(arr[13]),
+      compressorPresent: dco_decode_bool(arr[14]),
+      compressorThresholdMillidecibels: dco_decode_i_32(arr[15]),
+      compressorRatioHundredths: dco_decode_u_16(arr[16]),
+      compressorAttackMilliseconds: dco_decode_u_16(arr[17]),
+      compressorReleaseMilliseconds: dco_decode_u_16(arr[18]),
+      compressorMakeupMillidecibels: dco_decode_i_16(arr[19]),
+      updateCompressor: dco_decode_bool(arr[20]),
+      echoPresent: dco_decode_bool(arr[21]),
+      echoDelayMilliseconds: dco_decode_u_16(arr[22]),
+      echoFeedbackHundredths: dco_decode_u_16(arr[23]),
+      echoMixHundredths: dco_decode_u_16(arr[24]),
+      echoDampingHz: dco_decode_u_16(arr[25]),
+      updateEcho: dco_decode_bool(arr[26]),
+      gainCurvePresent: dco_decode_bool(arr[27]),
+      gainCurve: dco_decode_String(arr[28]),
+      updateGainCurve: dco_decode_bool(arr[29]),
+      panCurvePresent: dco_decode_bool(arr[30]),
+      panCurve: dco_decode_String(arr[31]),
+      updatePanCurve: dco_decode_bool(arr[32]),
+      voiceEnhancePresent: dco_decode_bool(arr[33]),
+      humHz: dco_decode_u_16(arr[34]),
+      deEssHundredths: dco_decode_u_8(arr[35]),
+      deReverbHundredths: dco_decode_u_8(arr[36]),
+      updateVoiceEnhance: dco_decode_bool(arr[37]),
+      reverbPresent: dco_decode_bool(arr[38]),
+      reverbDecayMilliseconds: dco_decode_u_16(arr[39]),
+      reverbMixHundredths: dco_decode_u_16(arr[40]),
+      reverbSizeHundredths: dco_decode_u_16(arr[41]),
+      reverbDampingHundredths: dco_decode_u_16(arr[42]),
+      updateReverb: dco_decode_bool(arr[43]),
+      chorusPresent: dco_decode_bool(arr[44]),
+      chorusRateMillihertz: dco_decode_u_16(arr[45]),
+      chorusDepthHundredthsMs: dco_decode_u_16(arr[46]),
+      chorusMixHundredths: dco_decode_u_16(arr[47]),
+      chorusVoices: dco_decode_u_8(arr[48]),
+      updateChorus: dco_decode_bool(arr[49]),
+      pitchPresent: dco_decode_bool(arr[50]),
+      pitchSemitonesHundredths: dco_decode_i_16(arr[51]),
+      pitchMixHundredths: dco_decode_u_16(arr[52]),
+      pitchPreserveFormants: dco_decode_bool(arr[53]),
+      updatePitch: dco_decode_bool(arr[54]),
     );
   }
 
@@ -7994,23 +14693,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectTimelineClipView dco_decode_project_timeline_clip_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 12)
-      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    if (arr.length != 17)
+      throw Exception('unexpected arr length: expect 17 but see ${arr.length}');
     return ProjectTimelineClipView(
       clipId: dco_decode_String(arr[0]),
-      contentKind: dco_decode_timeline_clip_content_kind_view(arr[1]),
-      playbackRate: dco_decode_rational_rate_view(arr[2]),
-      reversed: dco_decode_bool(arr[3]),
-      frozen: dco_decode_bool(arr[4]),
-      mediaId: dco_decode_opt_String(arr[5]),
-      text: dco_decode_opt_String(arr[6]),
+      link: dco_decode_opt_String(arr[1]),
+      contentKind: dco_decode_timeline_clip_content_kind_view(arr[2]),
+      mediaName: dco_decode_opt_String(arr[3]),
+      playbackRate: dco_decode_rational_rate_view(arr[4]),
+      reversed: dco_decode_bool(arr[5]),
+      hasAudio: dco_decode_bool(arr[6]),
+      frozen: dco_decode_bool(arr[7]),
+      mediaId: dco_decode_opt_String(arr[8]),
+      text: dco_decode_opt_String(arr[9]),
       formatting: dco_decode_opt_box_autoadd_project_text_formatting_view(
-        arr[7],
+        arr[10],
       ),
-      timelineStart: dco_decode_rational_time_view(arr[8]),
-      timelineDuration: dco_decode_rational_time_view(arr[9]),
-      sourceStart: dco_decode_opt_box_autoadd_rational_time_view(arr[10]),
-      animated: dco_decode_bool(arr[11]),
+      timelineStart: dco_decode_rational_time_view(arr[11]),
+      timelineDuration: dco_decode_rational_time_view(arr[12]),
+      sourceStart: dco_decode_opt_box_autoadd_rational_time_view(arr[13]),
+      animated: dco_decode_bool(arr[14]),
+      sequenceId: dco_decode_opt_String(arr[15]),
+      sequenceName: dco_decode_opt_String(arr[16]),
     );
   }
 
@@ -8054,14 +14758,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   dco_decode_project_timeline_sequence_settings_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return ProjectTimelineSequenceSettingsView(
       projectId: dco_decode_String(arr[0]),
       projectInstanceId: dco_decode_String(arr[1]),
       projectRevision: dco_decode_u_64(arr[2]),
       sequenceFrameRate: dco_decode_opt_box_autoadd_rational_rate_view(arr[3]),
       sequenceCanvas: dco_decode_opt_box_autoadd_sequence_canvas_view(arr[4]),
+      shutterBasisPoints: dco_decode_u_16(arr[5]),
+      masterGainMillidecibels: dco_decode_i_32(arr[6]),
+      masterCeilingMillidecibels: dco_decode_opt_box_autoadd_i_32(arr[7]),
     );
   }
 
@@ -8093,13 +14800,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 14)
+      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
     return ProjectTimelineTrackStateView(
       locked: dco_decode_bool(arr[0]),
       visible: dco_decode_bool(arr[1]),
       muted: dco_decode_bool(arr[2]),
       solo: dco_decode_bool(arr[3]),
+      gainMillidecibels: dco_decode_i_32(arr[4]),
+      panBasisPoints: dco_decode_i_16(arr[5]),
+      effects: dco_decode_list_effect_preset_entry_view(arr[6]),
+      updateEffects: dco_decode_bool(arr[7]),
+      bus: dco_decode_opt_String(arr[8]),
+      updateBus: dco_decode_bool(arr[9]),
+      sendBasisPoints: dco_decode_u_16(arr[10]),
+      updateSend: dco_decode_bool(arr[11]),
+      sendIsPreFader: dco_decode_bool(arr[12]),
+      updateSendPreFader: dco_decode_bool(arr[13]),
     );
   }
 
@@ -8123,13 +14840,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return ProjectTimelineTracksView(
       projectId: dco_decode_String(arr[0]),
       projectInstanceId: dco_decode_String(arr[1]),
       projectRevision: dco_decode_u_64(arr[2]),
       items: dco_decode_list_project_timeline_track_view(arr[3]),
+      buses: dco_decode_list_project_audio_bus_view(arr[4]),
     );
   }
 
@@ -8138,8 +14856,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   dco_decode_project_timeline_visual_settings_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 27)
-      throw Exception('unexpected arr length: expect 27 but see ${arr.length}');
+    if (arr.length != 134)
+      throw Exception(
+        'unexpected arr length: expect 134 but see ${arr.length}',
+      );
     return ProjectTimelineVisualSettingsView(
       xMilliCanvas: dco_decode_i_32(arr[0]),
       yMilliCanvas: dco_decode_i_32(arr[1]),
@@ -8153,22 +14873,129 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       cropRightBasisPoints: dco_decode_u_16(arr[9]),
       cropBottomBasisPoints: dco_decode_u_16(arr[10]),
       opacityBasisPoints: dco_decode_u_16(arr[11]),
-      brightnessAmountMilli: dco_decode_i_16(arr[12]),
-      contrastAmountMilli: dco_decode_u_16(arr[13]),
-      saturationAmountMilli: dco_decode_u_16(arr[14]),
-      gaussianBlurRadiusMilli: dco_decode_u_32(arr[15]),
-      updateBrightness: dco_decode_bool(arr[16]),
-      updateContrast: dco_decode_bool(arr[17]),
-      updateSaturation: dco_decode_bool(arr[18]),
-      updateGaussianBlur: dco_decode_bool(arr[19]),
-      transitionInKind: dco_decode_u_8(arr[20]),
-      transitionInDuration: dco_decode_rational_time_view(arr[21]),
-      transitionOutKind: dco_decode_u_8(arr[22]),
-      transitionOutDuration: dco_decode_rational_time_view(arr[23]),
-      updateTransitionIn: dco_decode_bool(arr[24]),
-      updateTransitionOut: dco_decode_bool(arr[25]),
+      blendKind: dco_decode_u_8(arr[12]),
+      updateBlend: dco_decode_bool(arr[13]),
+      adjustment: dco_decode_bool(arr[14]),
+      updateAdjustment: dco_decode_bool(arr[15]),
+      maskShapeKind: dco_decode_u_8(arr[16]),
+      maskCentreXBasisPoints: dco_decode_u_16(arr[17]),
+      maskCentreYBasisPoints: dco_decode_u_16(arr[18]),
+      maskWidthBasisPoints: dco_decode_u_16(arr[19]),
+      maskHeightBasisPoints: dco_decode_u_16(arr[20]),
+      maskRotationMilliDegrees: dco_decode_i_32(arr[21]),
+      maskFeatherBasisPoints: dco_decode_u_16(arr[22]),
+      maskInverted: dco_decode_bool(arr[23]),
+      updateMask: dco_decode_bool(arr[24]),
+      chromaKeyPresent: dco_decode_bool(arr[25]),
+      keyRed: dco_decode_u_8(arr[26]),
+      keyGreen: dco_decode_u_8(arr[27]),
+      keyBlue: dco_decode_u_8(arr[28]),
+      keySimilarityBasisPoints: dco_decode_u_16(arr[29]),
+      keySmoothnessBasisPoints: dco_decode_u_16(arr[30]),
+      keySpillBasisPoints: dco_decode_u_16(arr[31]),
+      updateChromaKey: dco_decode_bool(arr[32]),
+      cornerPinPresent: dco_decode_bool(arr[33]),
+      cornerPinTopLeftXBasisPoints: dco_decode_i_32(arr[34]),
+      cornerPinTopLeftYBasisPoints: dco_decode_i_32(arr[35]),
+      cornerPinTopRightXBasisPoints: dco_decode_i_32(arr[36]),
+      cornerPinTopRightYBasisPoints: dco_decode_i_32(arr[37]),
+      cornerPinBottomRightXBasisPoints: dco_decode_i_32(arr[38]),
+      cornerPinBottomRightYBasisPoints: dco_decode_i_32(arr[39]),
+      cornerPinBottomLeftXBasisPoints: dco_decode_i_32(arr[40]),
+      cornerPinBottomLeftYBasisPoints: dco_decode_i_32(arr[41]),
+      updateCornerPin: dco_decode_bool(arr[42]),
+      curveMaster: dco_decode_String(arr[43]),
+      curveRed: dco_decode_String(arr[44]),
+      curveGreen: dco_decode_String(arr[45]),
+      curveBlue: dco_decode_String(arr[46]),
+      updateCurves: dco_decode_bool(arr[47]),
+      wheelShadowsBlueAmber: dco_decode_i_16(arr[48]),
+      wheelShadowsGreenMagenta: dco_decode_i_16(arr[49]),
+      wheelShadowsLumaCodes: dco_decode_i_16(arr[50]),
+      wheelMidtonesBlueAmber: dco_decode_i_16(arr[51]),
+      wheelMidtonesGreenMagenta: dco_decode_i_16(arr[52]),
+      wheelMidtonesLumaCodes: dco_decode_i_16(arr[53]),
+      wheelHighlightsBlueAmber: dco_decode_i_16(arr[54]),
+      wheelHighlightsGreenMagenta: dco_decode_i_16(arr[55]),
+      wheelHighlightsLumaCodes: dco_decode_i_16(arr[56]),
+      updateWheels: dco_decode_bool(arr[57]),
+      lutName: dco_decode_String(arr[58]),
+      lutAmountBasisPoints: dco_decode_u_16(arr[59]),
+      updateLut: dco_decode_bool(arr[60]),
+      shaderName: dco_decode_String(arr[61]),
+      shaderAmountBasisPoints: dco_decode_u_16(arr[62]),
+      shaderParametersMilli: dco_decode_list_prim_i_32_strict(arr[63]),
+      updateShader: dco_decode_bool(arr[64]),
+      brightnessAmountMilli: dco_decode_i_16(arr[65]),
+      contrastAmountMilli: dco_decode_u_16(arr[66]),
+      saturationAmountMilli: dco_decode_u_16(arr[67]),
+      gaussianBlurRadiusMilli: dco_decode_u_32(arr[68]),
+      exposureStopsMilli: dco_decode_i_16(arr[69]),
+      temperatureAmountMilli: dco_decode_i_16(arr[70]),
+      tintAmountMilli: dco_decode_i_16(arr[71]),
+      vibranceAmountMilli: dco_decode_i_16(arr[72]),
+      vignetteAmountMilli: dco_decode_u_16(arr[73]),
+      sharpenAmountMilli: dco_decode_u_16(arr[74]),
+      sharpenRadiusMilli: dco_decode_u_32(arr[75]),
+      posterizeLevels: dco_decode_u_8(arr[76]),
+      hueRotateDegreesMilli: dco_decode_i_32(arr[77]),
+      motionBlurDistanceMilli: dco_decode_u_32(arr[78]),
+      spinBlurSweepMilliDegrees: dco_decode_i_32(arr[79]),
+      updateSpinBlur: dco_decode_bool(arr[80]),
+      zoomBlurAmountBasisPoints: dco_decode_u_16(arr[81]),
+      updateZoomBlur: dco_decode_bool(arr[82]),
+      glowRadiusMilli: dco_decode_u_32(arr[83]),
+      glowAmountBasisPoints: dco_decode_u_16(arr[84]),
+      updateGlow: dco_decode_bool(arr[85]),
+      grainAmountBasisPoints: dco_decode_u_16(arr[86]),
+      grainSizeHundredths: dco_decode_u_8(arr[87]),
+      updateGrain: dco_decode_bool(arr[88]),
+      shadowLiftBasisPoints: dco_decode_u_16(arr[89]),
+      highlightRecoverBasisPoints: dco_decode_u_16(arr[90]),
+      updateShadowHighlight: dco_decode_bool(arr[91]),
+      clarityAmountBasisPoints: dco_decode_u_16(arr[92]),
+      clarityRadiusMilli: dco_decode_u_32(arr[93]),
+      updateClarity: dco_decode_bool(arr[94]),
+      pixelateSizeMilli: dco_decode_u_32(arr[95]),
+      updatePixelate: dco_decode_bool(arr[96]),
+      glitchDistanceMilli: dco_decode_u_32(arr[97]),
+      glitchBandMilli: dco_decode_u_32(arr[98]),
+      updateGlitch: dco_decode_bool(arr[99]),
+      edgeDetectAmountBasisPoints: dco_decode_u_16(arr[100]),
+      updateEdgeDetect: dco_decode_bool(arr[101]),
+      sketchAmountBasisPoints: dco_decode_u_16(arr[102]),
+      updateSketch: dco_decode_bool(arr[103]),
+      vhsChromaShiftMilli: dco_decode_u_32(arr[104]),
+      vhsScanlineBasisPoints: dco_decode_u_16(arr[105]),
+      updateVhs: dco_decode_bool(arr[106]),
+      motionBlurAngleMilliDegrees: dco_decode_i_32(arr[107]),
+      effectStack: dco_decode_list_prim_u_8_strict(arr[108]),
+      updateEffectStack: dco_decode_bool(arr[109]),
+      effectBypassedMask: dco_decode_u_32(arr[110]),
+      updateEffectBypass: dco_decode_bool(arr[111]),
+      updateBrightness: dco_decode_bool(arr[112]),
+      updateContrast: dco_decode_bool(arr[113]),
+      updateSaturation: dco_decode_bool(arr[114]),
+      updateGaussianBlur: dco_decode_bool(arr[115]),
+      updateExposure: dco_decode_bool(arr[116]),
+      updateTemperature: dco_decode_bool(arr[117]),
+      updateTint: dco_decode_bool(arr[118]),
+      updateVibrance: dco_decode_bool(arr[119]),
+      updateVignette: dco_decode_bool(arr[120]),
+      updateSharpen: dco_decode_bool(arr[121]),
+      updatePosterize: dco_decode_bool(arr[122]),
+      updateHueRotate: dco_decode_bool(arr[123]),
+      updateMotionBlur: dco_decode_bool(arr[124]),
+      transitionInKind: dco_decode_u_8(arr[125]),
+      transitionInDuration: dco_decode_rational_time_view(arr[126]),
+      transitionInEasing: dco_decode_u_8(arr[127]),
+      transitionOutKind: dco_decode_u_8(arr[128]),
+      transitionOutDuration: dco_decode_rational_time_view(arr[129]),
+      transitionOutEasing: dco_decode_u_8(arr[130]),
+      updateTransitionIn: dco_decode_bool(arr[131]),
+      updateTransitionOut: dco_decode_bool(arr[132]),
       audio: dco_decode_opt_box_autoadd_project_timeline_audio_settings_view(
-        arr[26],
+        arr[133],
       ),
     );
   }
@@ -8313,6 +15140,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  (String, String) dco_decode_record_string_string(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2) {
+      throw Exception('Expected 2 elements, got ${arr.length}');
+    }
+    return (dco_decode_String(arr[0]), dco_decode_String(arr[1]));
+  }
+
+  @protected
   RecoveryActionResult dco_decode_recovery_action_result(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -8339,6 +15176,50 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       recoveryName: dco_decode_String(arr[4]),
       conflictReason: dco_decode_String(arr[5]),
       message: dco_decode_String(arr[6]),
+    );
+  }
+
+  @protected
+  RememberedGroup dco_decode_remembered_group(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return RememberedGroup(
+      id: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+      collapsed: dco_decode_bool(arr[2]),
+    );
+  }
+
+  @protected
+  RememberedSession dco_decode_remembered_session(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return RememberedSession(
+      tabs: dco_decode_list_remembered_tab(arr[0]),
+      activeProjectId: dco_decode_String(arr[1]),
+      groups: dco_decode_list_remembered_group(arr[2]),
+    );
+  }
+
+  @protected
+  RememberedTab dco_decode_remembered_tab(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    return RememberedTab(
+      projectId: dco_decode_String(arr[0]),
+      path: dco_decode_String(arr[1]),
+      playhead: dco_decode_String(arr[2]),
+      selectedClipId: dco_decode_opt_String(arr[3]),
+      selectedTrackId: dco_decode_opt_String(arr[4]),
+      scrollPixels: dco_decode_i_64(arr[5]),
+      zoomPerMille: dco_decode_i_64(arr[6]),
+      groupId: dco_decode_String(arr[7]),
     );
   }
 
@@ -8417,6 +15298,75 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  TrackLevelView dco_decode_track_level_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return TrackLevelView(
+      trackId: dco_decode_String(arr[0]),
+      peakDb: dco_decode_f_32(arr[1]),
+      rmsDb: dco_decode_f_32(arr[2]),
+      clippedSamples: dco_decode_u_32(arr[3]),
+    );
+  }
+
+  @protected
+  TransitionPresetSaveView dco_decode_transition_preset_save_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return TransitionPresetSaveView(
+      ok: dco_decode_bool(arr[0]),
+      code: dco_decode_String(arr[1]),
+      message: dco_decode_String(arr[2]),
+      file: dco_decode_String(arr[3]),
+    );
+  }
+
+  @protected
+  TransitionPresetView dco_decode_transition_preset_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 18)
+      throw Exception('unexpected arr length: expect 18 but see ${arr.length}');
+    return TransitionPresetView(
+      name: dco_decode_String(arr[0]),
+      slug: dco_decode_String(arr[1]),
+      kind: dco_decode_String(arr[2]),
+      kindLabel: dco_decode_String(arr[3]),
+      durationNumerator: dco_decode_i_64(arr[4]),
+      durationDenominator: dco_decode_u_32(arr[5]),
+      easing: dco_decode_u_8(arr[6]),
+      easingLabel: dco_decode_String(arr[7]),
+      summary: dco_decode_String(arr[8]),
+      side: dco_decode_String(arr[9]),
+      sideLabel: dco_decode_String(arr[10]),
+      licence: dco_decode_String(arr[11]),
+      needsCredit: dco_decode_bool(arr[12]),
+      commercialUse: dco_decode_bool(arr[13]),
+      author: dco_decode_String(arr[14]),
+      origin: dco_decode_String(arr[15]),
+      source: dco_decode_String(arr[16]),
+      attribution: dco_decode_String(arr[17]),
+    );
+  }
+
+  @protected
+  TransitionReferenceView dco_decode_transition_reference_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return TransitionReferenceView(
+      kind: dco_decode_String(arr[0]),
+      durationNumerator: dco_decode_i_64(arr[1]),
+      durationDenominator: dco_decode_u_32(arr[2]),
+    );
+  }
+
+  @protected
   int dco_decode_u_16(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as int;
@@ -8447,9 +15397,125 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  UserAssetLicenceInput dco_decode_user_asset_licence_input(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return UserAssetLicenceInput(
+      name: dco_decode_String(arr[0]),
+      requiresAttribution: dco_decode_bool(arr[1]),
+      allowsCommercialUse: dco_decode_bool(arr[2]),
+      allowsDerivatives: dco_decode_bool(arr[3]),
+      shareAlike: dco_decode_bool(arr[4]),
+    );
+  }
+
+  @protected
+  UserAssetResult dco_decode_user_asset_result(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return UserAssetResult(
+      succeeded: dco_decode_bool(arr[0]),
+      errorCode: dco_decode_String(arr[1]),
+      message: dco_decode_String(arr[2]),
+      asset: dco_decode_opt_box_autoadd_user_asset_view(arr[3]),
+    );
+  }
+
+  @protected
+  UserAssetView dco_decode_user_asset_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 17)
+      throw Exception('unexpected arr length: expect 17 but see ${arr.length}');
+    return UserAssetView(
+      id: dco_decode_String(arr[0]),
+      label: dco_decode_String(arr[1]),
+      kind: dco_decode_String(arr[2]),
+      summary: dco_decode_String(arr[3]),
+      licence: dco_decode_String(arr[4]),
+      needsCredit: dco_decode_bool(arr[5]),
+      commercialUse: dco_decode_bool(arr[6]),
+      derivatives: dco_decode_bool(arr[7]),
+      shareAlike: dco_decode_bool(arr[8]),
+      attribution: dco_decode_String(arr[9]),
+      origin: dco_decode_String(arr[10]),
+      author: dco_decode_String(arr[11]),
+      sha256: dco_decode_String(arr[12]),
+      bytes: dco_decode_u_64(arr[13]),
+      file: dco_decode_String(arr[14]),
+      state: dco_decode_String(arr[15]),
+      stateMessage: dco_decode_String(arr[16]),
+    );
+  }
+
+  @protected
   BigInt dco_decode_usize(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dcoDecodeU64(raw);
+  }
+
+  @protected
+  WorkspaceFindingView dco_decode_workspace_finding_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return WorkspaceFindingView(
+      kind: dco_decode_String(arr[0]),
+      message: dco_decode_String(arr[1]),
+      path: dco_decode_String(arr[2]),
+    );
+  }
+
+  @protected
+  WorkspaceGroupRecord dco_decode_workspace_group_record(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return WorkspaceGroupRecord(
+      groupId: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+      path: dco_decode_String(arr[2]),
+      tags: dco_decode_list_String(arr[3]),
+      projectCount: dco_decode_u_32(arr[4]),
+    );
+  }
+
+  @protected
+  WorkspaceProjectRecord dco_decode_workspace_project_record(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return WorkspaceProjectRecord(
+      projectId: dco_decode_String(arr[0]),
+      path: dco_decode_String(arr[1]),
+      groupId: dco_decode_String(arr[2]),
+      forkedFrom: dco_decode_String(arr[3]),
+      forkedAtRevision: dco_decode_String(arr[4]),
+    );
+  }
+
+  @protected
+  WorkspaceView dco_decode_workspace_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    return WorkspaceView(
+      workspaceId: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+      root: dco_decode_String(arr[2]),
+      groups: dco_decode_list_workspace_group_record(arr[3]),
+      projects: dco_decode_list_workspace_project_record(arr[4]),
+      looseProjects: dco_decode_list_workspace_project_record(arr[5]),
+      projectCount: dco_decode_u_32(arr[6]),
+    );
   }
 
   @protected
@@ -8538,10 +15604,83 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_name = sse_decode_String(deserializer);
     var var_version = sse_decode_String(deserializer);
     var var_coreApiVersion = sse_decode_u_32(deserializer);
+    var var_license = sse_decode_String(deserializer);
     return AppInfo(
       name: var_name,
       version: var_version,
       coreApiVersion: var_coreApiVersion,
+      license: var_license,
+    );
+  }
+
+  @protected
+  AssetBytesView sse_decode_asset_bytes_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_bytes = sse_decode_list_prim_u_8_strict(deserializer);
+    var var_sha256 = sse_decode_String(deserializer);
+    var var_recordedSha256 = sse_decode_String(deserializer);
+    var var_matches = sse_decode_opt_box_autoadd_bool(deserializer);
+    var var_fileName = sse_decode_String(deserializer);
+    return AssetBytesView(
+      id: var_id,
+      bytes: var_bytes,
+      sha256: var_sha256,
+      recordedSha256: var_recordedSha256,
+      matches: var_matches,
+      fileName: var_fileName,
+    );
+  }
+
+  @protected
+  AssetEntryView sse_decode_asset_entry_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_label = sse_decode_String(deserializer);
+    var var_kind = sse_decode_String(deserializer);
+    var var_summary = sse_decode_String(deserializer);
+    var var_tags = sse_decode_list_String(deserializer);
+    var var_licence = sse_decode_String(deserializer);
+    var var_needsCredit = sse_decode_bool(deserializer);
+    var var_commercialUse = sse_decode_bool(deserializer);
+    var var_derivatives = sse_decode_bool(deserializer);
+    var var_shareAlike = sse_decode_bool(deserializer);
+    var var_attribution = sse_decode_String(deserializer);
+    var var_origin = sse_decode_String(deserializer);
+    var var_author = sse_decode_String(deserializer);
+    var var_sha256 = sse_decode_String(deserializer);
+    var var_bytes = sse_decode_u_64(deserializer);
+    var var_generated = sse_decode_bool(deserializer);
+    return AssetEntryView(
+      id: var_id,
+      label: var_label,
+      kind: var_kind,
+      summary: var_summary,
+      tags: var_tags,
+      licence: var_licence,
+      needsCredit: var_needsCredit,
+      commercialUse: var_commercialUse,
+      derivatives: var_derivatives,
+      shareAlike: var_shareAlike,
+      attribution: var_attribution,
+      origin: var_origin,
+      author: var_author,
+      sha256: var_sha256,
+      bytes: var_bytes,
+      generated: var_generated,
+    );
+  }
+
+  @protected
+  AssetQuery sse_decode_asset_query(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_text = sse_decode_String(deserializer);
+    var var_kind = sse_decode_String(deserializer);
+    var var_commercialOnly = sse_decode_bool(deserializer);
+    return AssetQuery(
+      text: var_text,
+      kind: var_kind,
+      commercialOnly: var_commercialOnly,
     );
   }
 
@@ -8552,9 +15691,45 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AssetBytesView sse_decode_box_autoadd_asset_bytes_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_asset_bytes_view(deserializer));
+  }
+
+  @protected
+  AssetEntryView sse_decode_box_autoadd_asset_entry_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_asset_entry_view(deserializer));
+  }
+
+  @protected
+  AssetQuery sse_decode_box_autoadd_asset_query(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_asset_query(deserializer));
+  }
+
+  @protected
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_bool(deserializer));
+  }
+
+  @protected
+  DeliveryReceiptView sse_decode_box_autoadd_delivery_receipt_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_delivery_receipt_view(deserializer));
+  }
+
+  @protected
+  double sse_decode_box_autoadd_f_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_f_32(deserializer));
   }
 
   @protected
@@ -8570,6 +15745,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  LoudnessTargetView sse_decode_box_autoadd_loudness_target_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_loudness_target_view(deserializer));
+  }
+
+  @protected
+  LoudnessView sse_decode_box_autoadd_loudness_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_loudness_view(deserializer));
+  }
+
+  @protected
   MediaArtifactBytesView sse_decode_box_autoadd_media_artifact_bytes_view(
     SseDeserializer deserializer,
   ) {
@@ -8578,11 +15769,36 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PresetTermsInput sse_decode_box_autoadd_preset_terms_input(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_preset_terms_input(deserializer));
+  }
+
+  @protected
+  PreviewScopesView sse_decode_box_autoadd_preview_scopes_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_preview_scopes_view(deserializer));
+  }
+
+  @protected
   ProjectClipAnimationView sse_decode_box_autoadd_project_clip_animation_view(
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_project_clip_animation_view(deserializer));
+  }
+
+  @protected
+  ProjectLoudnessCorrectionView
+  sse_decode_box_autoadd_project_loudness_correction_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_project_loudness_correction_view(deserializer));
   }
 
   @protected
@@ -8670,6 +15886,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  TrackLevelView sse_decode_box_autoadd_track_level_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_track_level_view(deserializer));
+  }
+
+  @protected
+  TransitionReferenceView sse_decode_box_autoadd_transition_reference_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_transition_reference_view(deserializer));
+  }
+
+  @protected
+  int sse_decode_box_autoadd_u_16(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_u_16(deserializer));
+  }
+
+  @protected
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_u_32(deserializer));
@@ -8679,6 +15917,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   BigInt sse_decode_box_autoadd_u_64(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_u_64(deserializer));
+  }
+
+  @protected
+  int sse_decode_box_autoadd_u_8(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_u_8(deserializer));
+  }
+
+  @protected
+  UserAssetLicenceInput sse_decode_box_autoadd_user_asset_licence_input(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_user_asset_licence_input(deserializer));
+  }
+
+  @protected
+  UserAssetView sse_decode_box_autoadd_user_asset_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_user_asset_view(deserializer));
   }
 
   @protected
@@ -8699,11 +15959,240 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  CompanionRunView sse_decode_companion_run_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_running = sse_decode_bool(deserializer);
+    var var_pid = sse_decode_u_32(deserializer);
+    var var_command = sse_decode_String(deserializer);
+    var var_output = sse_decode_opt_String(deserializer);
+    var var_log = sse_decode_String(deserializer);
+    var var_elapsedSeconds = sse_decode_u_64(deserializer);
+    var var_exitCode = sse_decode_opt_box_autoadd_i_32(deserializer);
+    var var_lastLine = sse_decode_String(deserializer);
+    var var_detail = sse_decode_String(deserializer);
+    return CompanionRunView(
+      id: var_id,
+      running: var_running,
+      pid: var_pid,
+      command: var_command,
+      output: var_output,
+      log: var_log,
+      elapsedSeconds: var_elapsedSeconds,
+      exitCode: var_exitCode,
+      lastLine: var_lastLine,
+      detail: var_detail,
+    );
+  }
+
+  @protected
   DecoderProbeView sse_decode_decoder_probe_view(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_name = sse_decode_String(deserializer);
     var var_present = sse_decode_bool(deserializer);
     return DecoderProbeView(name: var_name, present: var_present);
+  }
+
+  @protected
+  DeliveryDifferenceView sse_decode_delivery_difference_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_clipId = sse_decode_String(deserializer);
+    var var_kind = sse_decode_String(deserializer);
+    var var_track = sse_decode_u_32(deserializer);
+    var var_clip = sse_decode_u_32(deserializer);
+    return DeliveryDifferenceView(
+      clipId: var_clipId,
+      kind: var_kind,
+      track: var_track,
+      clip: var_clip,
+    );
+  }
+
+  @protected
+  DeliveryReceiptView sse_decode_delivery_receipt_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_path = sse_decode_String(deserializer);
+    var var_sidecar = sse_decode_String(deserializer);
+    var var_readable = sse_decode_bool(deserializer);
+    var var_clips = sse_decode_usize(deserializer);
+    var var_digest = sse_decode_String(deserializer);
+    var var_currentDigest = sse_decode_String(deserializer);
+    var var_belongsToThisProject = sse_decode_bool(deserializer);
+    var var_differences = sse_decode_list_delivery_difference_view(
+      deserializer,
+    );
+    var var_sequenceDifferences = sse_decode_list_String(deserializer);
+    var var_compared = sse_decode_bool(deserializer);
+    return DeliveryReceiptView(
+      path: var_path,
+      sidecar: var_sidecar,
+      readable: var_readable,
+      clips: var_clips,
+      digest: var_digest,
+      currentDigest: var_currentDigest,
+      belongsToThisProject: var_belongsToThisProject,
+      differences: var_differences,
+      sequenceDifferences: var_sequenceDifferences,
+      compared: var_compared,
+    );
+  }
+
+  @protected
+  EffectCatalogEntryView sse_decode_effect_catalog_entry_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_label = sse_decode_String(deserializer);
+    var var_category = sse_decode_String(deserializer);
+    var var_categoryLabel = sse_decode_String(deserializer);
+    var var_target = sse_decode_String(deserializer);
+    var var_summary = sse_decode_String(deserializer);
+    var var_tags = sse_decode_list_String(deserializer);
+    var var_amountMilli = sse_decode_opt_box_autoadd_i_32(deserializer);
+    var var_radiusMilli = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_levels = sse_decode_opt_box_autoadd_u_8(deserializer);
+    var var_parameters = sse_decode_list_effect_parameter_value_view(
+      deserializer,
+    );
+    return EffectCatalogEntryView(
+      id: var_id,
+      label: var_label,
+      category: var_category,
+      categoryLabel: var_categoryLabel,
+      target: var_target,
+      summary: var_summary,
+      tags: var_tags,
+      amountMilli: var_amountMilli,
+      radiusMilli: var_radiusMilli,
+      levels: var_levels,
+      parameters: var_parameters,
+    );
+  }
+
+  @protected
+  EffectParameterValueView sse_decode_effect_parameter_value_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_label = sse_decode_String(deserializer);
+    var var_min = sse_decode_i_64(deserializer);
+    var var_max = sse_decode_i_64(deserializer);
+    var var_unit = sse_decode_String(deserializer);
+    var var_value = sse_decode_i_64(deserializer);
+    return EffectParameterValueView(
+      name: var_name,
+      label: var_label,
+      min: var_min,
+      max: var_max,
+      unit: var_unit,
+      value: var_value,
+    );
+  }
+
+  @protected
+  EffectPresetEntryView sse_decode_effect_preset_entry_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_amountMilli = sse_decode_opt_box_autoadd_i_32(deserializer);
+    var var_radiusMilli = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_levels = sse_decode_opt_box_autoadd_u_8(deserializer);
+    var var_bypassed = sse_decode_bool(deserializer);
+    return EffectPresetEntryView(
+      id: var_id,
+      amountMilli: var_amountMilli,
+      radiusMilli: var_radiusMilli,
+      levels: var_levels,
+      bypassed: var_bypassed,
+    );
+  }
+
+  @protected
+  EffectPresetSaveView sse_decode_effect_preset_save_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_ok = sse_decode_bool(deserializer);
+    var var_code = sse_decode_String(deserializer);
+    var var_message = sse_decode_String(deserializer);
+    var var_file = sse_decode_String(deserializer);
+    return EffectPresetSaveView(
+      ok: var_ok,
+      code: var_code,
+      message: var_message,
+      file: var_file,
+    );
+  }
+
+  @protected
+  EffectPresetView sse_decode_effect_preset_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_slug = sse_decode_String(deserializer);
+    var var_effectCount = sse_decode_u_32(deserializer);
+    var var_bypassedCount = sse_decode_u_32(deserializer);
+    var var_blend = sse_decode_String(deserializer);
+    var var_summary = sse_decode_String(deserializer);
+    var var_effects = sse_decode_list_effect_preset_entry_view(deserializer);
+    var var_licence = sse_decode_String(deserializer);
+    var var_needsCredit = sse_decode_bool(deserializer);
+    var var_commercialUse = sse_decode_bool(deserializer);
+    var var_author = sse_decode_String(deserializer);
+    var var_origin = sse_decode_String(deserializer);
+    var var_source = sse_decode_String(deserializer);
+    var var_attribution = sse_decode_String(deserializer);
+    return EffectPresetView(
+      name: var_name,
+      slug: var_slug,
+      effectCount: var_effectCount,
+      bypassedCount: var_bypassedCount,
+      blend: var_blend,
+      summary: var_summary,
+      effects: var_effects,
+      licence: var_licence,
+      needsCredit: var_needsCredit,
+      commercialUse: var_commercialUse,
+      author: var_author,
+      origin: var_origin,
+      source: var_source,
+      attribution: var_attribution,
+    );
+  }
+
+  @protected
+  EffectPreviewView sse_decode_effect_preview_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_ok = sse_decode_bool(deserializer);
+    var var_code = sse_decode_String(deserializer);
+    var var_message = sse_decode_String(deserializer);
+    var var_png = sse_decode_list_prim_u_8_strict(deserializer);
+    var var_width = sse_decode_u_32(deserializer);
+    var var_height = sse_decode_u_32(deserializer);
+    return EffectPreviewView(
+      ok: var_ok,
+      code: var_code,
+      message: var_message,
+      png: var_png,
+      width: var_width,
+      height: var_height,
+    );
+  }
+
+  @protected
+  EffectUsageView sse_decode_effect_usage_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_favourites = sse_decode_list_String(deserializer);
+    var var_recent = sse_decode_list_String(deserializer);
+    return EffectUsageView(favourites: var_favourites, recent: var_recent);
   }
 
   @protected
@@ -8804,6 +16293,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_executable = sse_decode_opt_String(deserializer);
     var var_detail = sse_decode_String(deserializer);
     var var_launchable = sse_decode_bool(deserializer);
+    var var_jobLabel = sse_decode_opt_String(deserializer);
+    var var_jobInputLabel = sse_decode_opt_String(deserializer);
+    var var_jobInputExtensions = sse_decode_list_String(deserializer);
     return ExternalToolView(
       id: var_id,
       name: var_name,
@@ -8829,6 +16321,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       executable: var_executable,
       detail: var_detail,
       launchable: var_launchable,
+      jobLabel: var_jobLabel,
+      jobInputLabel: var_jobInputLabel,
+      jobInputExtensions: var_jobInputExtensions,
     );
   }
 
@@ -8889,6 +16384,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<AssetEntryView> sse_decode_list_asset_entry_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <AssetEntryView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_asset_entry_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<Capability> sse_decode_list_capability(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -8896,6 +16405,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <Capability>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_capability(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<CompanionRunView> sse_decode_list_companion_run_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <CompanionRunView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_companion_run_view(deserializer));
     }
     return ans_;
   }
@@ -8910,6 +16433,76 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <DecoderProbeView>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_decoder_probe_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<DeliveryDifferenceView> sse_decode_list_delivery_difference_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <DeliveryDifferenceView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_delivery_difference_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<EffectCatalogEntryView> sse_decode_list_effect_catalog_entry_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <EffectCatalogEntryView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_effect_catalog_entry_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<EffectParameterValueView> sse_decode_list_effect_parameter_value_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <EffectParameterValueView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_effect_parameter_value_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<EffectPresetEntryView> sse_decode_list_effect_preset_entry_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <EffectPresetEntryView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_effect_preset_entry_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<EffectPresetView> sse_decode_list_effect_preset_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <EffectPresetView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_effect_preset_view(deserializer));
     }
     return ans_;
   }
@@ -8999,6 +16592,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Float32List sse_decode_list_prim_f_32_strict(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var len_ = sse_decode_i_32(deserializer);
+    return deserializer.buffer.getFloat32List(len_);
+  }
+
+  @protected
   List<double> sse_decode_list_prim_f_64_loose(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
@@ -9013,10 +16613,45 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Int32List sse_decode_list_prim_i_32_strict(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var len_ = sse_decode_i_32(deserializer);
+    return deserializer.buffer.getInt32List(len_);
+  }
+
+  @protected
+  Uint32List sse_decode_list_prim_u_32_strict(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var len_ = sse_decode_i_32(deserializer);
+    return deserializer.buffer.getUint32List(len_);
+  }
+
+  @protected
+  List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var len_ = sse_decode_i_32(deserializer);
+    return deserializer.buffer.getUint8List(len_);
+  }
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
     return deserializer.buffer.getUint8List(len_);
+  }
+
+  @protected
+  List<ProjectAudioBusView> sse_decode_list_project_audio_bus_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ProjectAudioBusView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_project_audio_bus_view(deserializer));
+    }
+    return ans_;
   }
 
   @protected
@@ -9029,6 +16664,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <ProjectCaptionCueView>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_project_caption_cue_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<ProjectCompositionDependencyView>
+  sse_decode_list_project_composition_dependency_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ProjectCompositionDependencyView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_project_composition_dependency_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<ProjectCompositionView> sse_decode_list_project_composition_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ProjectCompositionView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_project_composition_view(deserializer));
     }
     return ans_;
   }
@@ -9048,6 +16712,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ProjectLutView> sse_decode_list_project_lut_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ProjectLutView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_project_lut_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<ProjectMediaItemView> sse_decode_list_project_media_item_view(
     SseDeserializer deserializer,
   ) {
@@ -9057,6 +16735,63 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <ProjectMediaItemView>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_project_media_item_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<ProjectMissingMediaSkipView>
+  sse_decode_list_project_missing_media_skip_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ProjectMissingMediaSkipView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_project_missing_media_skip_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<ProjectSequenceTrackView> sse_decode_list_project_sequence_track_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ProjectSequenceTrackView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_project_sequence_track_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<ProjectSequenceView> sse_decode_list_project_sequence_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ProjectSequenceView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_project_sequence_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<ProjectShaderView> sse_decode_list_project_shader_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ProjectShaderView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_project_shader_view(deserializer));
     }
     return ans_;
   }
@@ -9133,6 +16868,160 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
     }
     return ans_;
+  }
+
+  @protected
+  List<(String, String)> sse_decode_list_record_string_string(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <(String, String)>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_record_string_string(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<RememberedGroup> sse_decode_list_remembered_group(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <RememberedGroup>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_remembered_group(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<RememberedTab> sse_decode_list_remembered_tab(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <RememberedTab>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_remembered_tab(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<TrackLevelView> sse_decode_list_track_level_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <TrackLevelView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_track_level_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<TransitionPresetView> sse_decode_list_transition_preset_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <TransitionPresetView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_transition_preset_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<UserAssetView> sse_decode_list_user_asset_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <UserAssetView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_user_asset_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<WorkspaceFindingView> sse_decode_list_workspace_finding_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <WorkspaceFindingView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_workspace_finding_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<WorkspaceGroupRecord> sse_decode_list_workspace_group_record(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <WorkspaceGroupRecord>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_workspace_group_record(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<WorkspaceProjectRecord> sse_decode_list_workspace_project_record(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <WorkspaceProjectRecord>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_workspace_project_record(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  LoudnessTargetView sse_decode_loudness_target_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return LoudnessTargetView.values[inner];
+  }
+
+  @protected
+  LoudnessView sse_decode_loudness_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_integratedLufs = sse_decode_opt_box_autoadd_f_32(deserializer);
+    var var_broadcastDistanceLu = sse_decode_opt_box_autoadd_f_32(deserializer);
+    var var_streamingDistanceLu = sse_decode_opt_box_autoadd_f_32(deserializer);
+    var var_peakDbfs = sse_decode_f_32(deserializer);
+    var var_truePeakDbtp = sse_decode_opt_box_autoadd_f_32(deserializer);
+    var var_measuredBlocks = sse_decode_u_32(deserializer);
+    return LoudnessView(
+      integratedLufs: var_integratedLufs,
+      broadcastDistanceLu: var_broadcastDistanceLu,
+      streamingDistanceLu: var_streamingDistanceLu,
+      peakDbfs: var_peakDbfs,
+      truePeakDbtp: var_truePeakDbtp,
+      measuredBlocks: var_measuredBlocks,
+    );
   }
 
   @protected
@@ -9530,11 +17419,61 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AssetBytesView? sse_decode_opt_box_autoadd_asset_bytes_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_asset_bytes_view(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  AssetEntryView? sse_decode_opt_box_autoadd_asset_entry_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_asset_entry_view(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_bool(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  DeliveryReceiptView? sse_decode_opt_box_autoadd_delivery_receipt_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_delivery_receipt_view(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  double? sse_decode_opt_box_autoadd_f_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_f_32(deserializer));
     } else {
       return null;
     }
@@ -9563,6 +17502,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  LoudnessTargetView? sse_decode_opt_box_autoadd_loudness_target_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_loudness_target_view(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  LoudnessView? sse_decode_opt_box_autoadd_loudness_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_loudness_view(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   MediaArtifactBytesView? sse_decode_opt_box_autoadd_media_artifact_bytes_view(
     SseDeserializer deserializer,
   ) {
@@ -9570,6 +17535,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_media_artifact_bytes_view(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  PreviewScopesView? sse_decode_opt_box_autoadd_preview_scopes_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_preview_scopes_view(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  ProjectLoudnessCorrectionView?
+  sse_decode_opt_box_autoadd_project_loudness_correction_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_project_loudness_correction_view(
+        deserializer,
+      ));
     } else {
       return null;
     }
@@ -9692,6 +17686,43 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  TrackLevelView? sse_decode_opt_box_autoadd_track_level_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_track_level_view(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  TransitionReferenceView? sse_decode_opt_box_autoadd_transition_reference_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_transition_reference_view(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_16(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_u_16(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -9708,6 +17739,41 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_u_64(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_8(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_u_8(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  UserAssetView? sse_decode_opt_box_autoadd_user_asset_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_user_asset_view(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_list_prim_u_8_strict(deserializer));
     } else {
       return null;
     }
@@ -9749,6 +17815,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PresetTermsInput sse_decode_preset_terms_input(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_licence = sse_decode_String(deserializer);
+    var var_author = sse_decode_String(deserializer);
+    var var_origin = sse_decode_String(deserializer);
+    var var_source = sse_decode_String(deserializer);
+    return PresetTermsInput(
+      licence: var_licence,
+      author: var_author,
+      origin: var_origin,
+      source: var_source,
+    );
+  }
+
+  @protected
   PreviewFrameStepView sse_decode_preview_frame_step_view(
     SseDeserializer deserializer,
   ) {
@@ -9764,6 +17845,43 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
     return PreviewPreparationActionView.values[inner];
+  }
+
+  @protected
+  PreviewScopesView sse_decode_preview_scopes_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_luma = sse_decode_list_prim_u_32_strict(deserializer);
+    var var_red = sse_decode_list_prim_u_32_strict(deserializer);
+    var var_green = sse_decode_list_prim_u_32_strict(deserializer);
+    var var_blue = sse_decode_list_prim_u_32_strict(deserializer);
+    var var_waveform = sse_decode_list_prim_u_32_strict(deserializer);
+    var var_waveformColumns = sse_decode_u_32(deserializer);
+    var var_waveformBands = sse_decode_u_32(deserializer);
+    var var_vectorscope = sse_decode_list_prim_u_32_strict(deserializer);
+    var var_vectorscopeSize = sse_decode_u_32(deserializer);
+    var var_pixels = sse_decode_u_32(deserializer);
+    var var_peakLevel = sse_decode_u_32(deserializer);
+    var var_peakCount = sse_decode_u_32(deserializer);
+    var var_clippedLow = sse_decode_u_32(deserializer);
+    var var_clippedHigh = sse_decode_u_32(deserializer);
+    return PreviewScopesView(
+      luma: var_luma,
+      red: var_red,
+      green: var_green,
+      blue: var_blue,
+      waveform: var_waveform,
+      waveformColumns: var_waveformColumns,
+      waveformBands: var_waveformBands,
+      vectorscope: var_vectorscope,
+      vectorscopeSize: var_vectorscopeSize,
+      pixels: var_pixels,
+      peakLevel: var_peakLevel,
+      peakCount: var_peakCount,
+      clippedLow: var_clippedLow,
+      clippedHigh: var_clippedHigh,
+    );
   }
 
   @protected
@@ -9784,6 +17902,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ProjectAudioBusView sse_decode_project_audio_bus_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_summary = sse_decode_String(deserializer);
+    var var_roomDecayMilliseconds = sse_decode_u_16(deserializer);
+    var var_roomMixHundredths = sse_decode_u_16(deserializer);
+    var var_muted = sse_decode_bool(deserializer);
+    var var_solo = sse_decode_bool(deserializer);
+    var var_gainMillidecibels = sse_decode_i_32(deserializer);
+    var var_panBasisPoints = sse_decode_i_16(deserializer);
+    return ProjectAudioBusView(
+      id: var_id,
+      name: var_name,
+      summary: var_summary,
+      roomDecayMilliseconds: var_roomDecayMilliseconds,
+      roomMixHundredths: var_roomMixHundredths,
+      muted: var_muted,
+      solo: var_solo,
+      gainMillidecibels: var_gainMillidecibels,
+      panBasisPoints: var_panBasisPoints,
+    );
+  }
+
+  @protected
   ProjectBridgeError sse_decode_project_bridge_error(
     SseDeserializer deserializer,
   ) {
@@ -9791,6 +17936,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_code = sse_decode_String(deserializer);
     var var_message = sse_decode_String(deserializer);
     return ProjectBridgeError(code: var_code, message: var_message);
+  }
+
+  @protected
+  ProjectBusResult sse_decode_project_bus_result(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_succeeded = sse_decode_bool(deserializer);
+    var var_errorCode = sse_decode_String(deserializer);
+    var var_message = sse_decode_String(deserializer);
+    var var_busId = sse_decode_String(deserializer);
+    return ProjectBusResult(
+      succeeded: var_succeeded,
+      errorCode: var_errorCode,
+      message: var_message,
+      busId: var_busId,
+    );
   }
 
   @protected
@@ -9843,6 +18003,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_rotationMilliDegrees = sse_decode_list_project_keyframe_view(
       deserializer,
     );
+    var var_maskCentreXBasisPoints = sse_decode_list_project_keyframe_view(
+      deserializer,
+    );
+    var var_maskCentreYBasisPoints = sse_decode_list_project_keyframe_view(
+      deserializer,
+    );
+    var var_maskWidthBasisPoints = sse_decode_list_project_keyframe_view(
+      deserializer,
+    );
+    var var_maskHeightBasisPoints = sse_decode_list_project_keyframe_view(
+      deserializer,
+    );
+    var var_maskRotationMilliDegrees = sse_decode_list_project_keyframe_view(
+      deserializer,
+    );
     return ProjectClipAnimationView(
       opacityBasisPoints: var_opacityBasisPoints,
       xMilliCanvas: var_xMilliCanvas,
@@ -9850,6 +18025,110 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       scaleXMilli: var_scaleXMilli,
       scaleYMilli: var_scaleYMilli,
       rotationMilliDegrees: var_rotationMilliDegrees,
+      maskCentreXBasisPoints: var_maskCentreXBasisPoints,
+      maskCentreYBasisPoints: var_maskCentreYBasisPoints,
+      maskWidthBasisPoints: var_maskWidthBasisPoints,
+      maskHeightBasisPoints: var_maskHeightBasisPoints,
+      maskRotationMilliDegrees: var_maskRotationMilliDegrees,
+    );
+  }
+
+  @protected
+  ProjectClipTrackingView sse_decode_project_clip_tracking_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_succeeded = sse_decode_bool(deserializer);
+    var var_errorCode = sse_decode_String(deserializer);
+    var var_message = sse_decode_String(deserializer);
+    var var_keyframes = sse_decode_u_32(deserializer);
+    var var_movedPixelsX = sse_decode_f_32(deserializer);
+    var var_movedPixelsY = sse_decode_f_32(deserializer);
+    var var_measuredFrames = sse_decode_u_32(deserializer);
+    var var_sourceWidth = sse_decode_u_32(deserializer);
+    var var_sourceHeight = sse_decode_u_32(deserializer);
+    var var_workingFactor = sse_decode_u_32(deserializer);
+    var var_gaps = sse_decode_u_32(deserializer);
+    var var_steady = sse_decode_bool(deserializer);
+    return ProjectClipTrackingView(
+      succeeded: var_succeeded,
+      errorCode: var_errorCode,
+      message: var_message,
+      keyframes: var_keyframes,
+      movedPixelsX: var_movedPixelsX,
+      movedPixelsY: var_movedPixelsY,
+      measuredFrames: var_measuredFrames,
+      sourceWidth: var_sourceWidth,
+      sourceHeight: var_sourceHeight,
+      workingFactor: var_workingFactor,
+      gaps: var_gaps,
+      steady: var_steady,
+    );
+  }
+
+  @protected
+  ProjectCompositionDependencyView
+  sse_decode_project_composition_dependency_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_path = sse_decode_String(deserializer);
+    var var_digest = sse_decode_String(deserializer);
+    var var_changed = sse_decode_bool(deserializer);
+    var var_missing = sse_decode_bool(deserializer);
+    return ProjectCompositionDependencyView(
+      path: var_path,
+      digest: var_digest,
+      changed: var_changed,
+      missing: var_missing,
+    );
+  }
+
+  @protected
+  ProjectCompositionRefreshView sse_decode_project_composition_refresh_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_rendered = sse_decode_bool(deserializer);
+    var var_refusal = sse_decode_String(deserializer);
+    var var_state = sse_decode_String(deserializer);
+    var var_output = sse_decode_String(deserializer);
+    var var_frameCount = sse_decode_u_64(deserializer);
+    var var_bytesWritten = sse_decode_u_64(deserializer);
+    return ProjectCompositionRefreshView(
+      id: var_id,
+      rendered: var_rendered,
+      refusal: var_refusal,
+      state: var_state,
+      output: var_output,
+      frameCount: var_frameCount,
+      bytesWritten: var_bytesWritten,
+    );
+  }
+
+  @protected
+  ProjectCompositionView sse_decode_project_composition_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_mediaId = sse_decode_String(deserializer);
+    var var_sourceKind = sse_decode_String(deserializer);
+    var var_source = sse_decode_String(deserializer);
+    var var_output = sse_decode_String(deserializer);
+    var var_state = sse_decode_String(deserializer);
+    var var_detail = sse_decode_String(deserializer);
+    var var_dependencies = sse_decode_u_32(deserializer);
+    var var_autoRefresh = sse_decode_bool(deserializer);
+    return ProjectCompositionView(
+      id: var_id,
+      mediaId: var_mediaId,
+      sourceKind: var_sourceKind,
+      source: var_source,
+      output: var_output,
+      state: var_state,
+      detail: var_detail,
+      dependencies: var_dependencies,
+      autoRefresh: var_autoRefresh,
     );
   }
 
@@ -9917,6 +18196,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ProjectLoudnessCorrectionView sse_decode_project_loudness_correction_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_target = sse_decode_loudness_target_view(deserializer);
+    var var_measuredLufs = sse_decode_f_32(deserializer);
+    var var_distanceLu = sse_decode_f_32(deserializer);
+    var var_gainMillidecibels = sse_decode_i_32(deserializer);
+    var var_clamped = sse_decode_bool(deserializer);
+    var var_limiterEngaged = sse_decode_bool(deserializer);
+    var var_actionable = sse_decode_bool(deserializer);
+    var var_summary = sse_decode_String(deserializer);
+    return ProjectLoudnessCorrectionView(
+      target: var_target,
+      measuredLufs: var_measuredLufs,
+      distanceLu: var_distanceLu,
+      gainMillidecibels: var_gainMillidecibels,
+      clamped: var_clamped,
+      limiterEngaged: var_limiterEngaged,
+      actionable: var_actionable,
+      summary: var_summary,
+    );
+  }
+
+  @protected
+  ProjectLutView sse_decode_project_lut_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_size = sse_decode_u_32(deserializer);
+    var var_is3D = sse_decode_bool(deserializer);
+    return ProjectLutView(name: var_name, size: var_size, is3D: var_is3D);
+  }
+
+  @protected
   ProjectMediaItemView sse_decode_project_media_item_view(
     SseDeserializer deserializer,
   ) {
@@ -9934,6 +18247,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_provenanceManifest = sse_decode_opt_String(deserializer);
     var var_provenanceOutput = sse_decode_opt_String(deserializer);
     var var_provenanceRecord = sse_decode_opt_String(deserializer);
+    var var_sourceAvailable = sse_decode_bool(deserializer);
+    var var_assetId = sse_decode_opt_String(deserializer);
+    var var_assetCredit = sse_decode_opt_String(deserializer);
     var var_containerDuration = sse_decode_opt_box_autoadd_rational_time_view(
       deserializer,
     );
@@ -9957,6 +18273,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       provenanceManifest: var_provenanceManifest,
       provenanceOutput: var_provenanceOutput,
       provenanceRecord: var_provenanceRecord,
+      sourceAvailable: var_sourceAvailable,
+      assetId: var_assetId,
+      assetCredit: var_assetCredit,
       containerDuration: var_containerDuration,
       firstVideoDuration: var_firstVideoDuration,
       firstAudioDuration: var_firstAudioDuration,
@@ -9985,6 +18304,42 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       offset: var_offset,
       limit: var_limit,
       nextOffset: var_nextOffset,
+    );
+  }
+
+  @protected
+  ProjectMissingMediaRelinkView sse_decode_project_missing_media_relink_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_succeeded = sse_decode_bool(deserializer);
+    var var_errorCode = sse_decode_String(deserializer);
+    var var_errorMessage = sse_decode_String(deserializer);
+    var var_relinked = sse_decode_list_String(deserializer);
+    var var_skipped = sse_decode_list_project_missing_media_skip_view(
+      deserializer,
+    );
+    return ProjectMissingMediaRelinkView(
+      succeeded: var_succeeded,
+      errorCode: var_errorCode,
+      errorMessage: var_errorMessage,
+      relinked: var_relinked,
+      skipped: var_skipped,
+    );
+  }
+
+  @protected
+  ProjectMissingMediaSkipView sse_decode_project_missing_media_skip_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_mediaId = sse_decode_String(deserializer);
+    var var_reason = sse_decode_String(deserializer);
+    var var_candidates = sse_decode_list_String(deserializer);
+    return ProjectMissingMediaSkipView(
+      mediaId: var_mediaId,
+      reason: var_reason,
+      candidates: var_candidates,
     );
   }
 
@@ -10046,6 +18401,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_height = sse_decode_u_32(deserializer);
     var var_errorCode = sse_decode_opt_String(deserializer);
     var var_errorMessage = sse_decode_opt_String(deserializer);
+    var var_scopes = sse_decode_opt_box_autoadd_preview_scopes_view(
+      deserializer,
+    );
+    var var_carriesSound = sse_decode_bool(deserializer);
+    var var_trackLevels = sse_decode_list_track_level_view(deserializer);
+    var var_masterLevels = sse_decode_opt_box_autoadd_track_level_view(
+      deserializer,
+    );
+    var var_busLevels = sse_decode_list_track_level_view(deserializer);
+    var var_loudness = sse_decode_opt_box_autoadd_loudness_view(deserializer);
+    var var_spectrumDb = sse_decode_list_prim_f_32_strict(deserializer);
+    var var_spectrumEdgesHz = sse_decode_list_prim_f_32_strict(deserializer);
     return ProjectPreviewStateView(
       position: var_position,
       presentedTime: var_presentedTime,
@@ -10058,7 +18425,137 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       height: var_height,
       errorCode: var_errorCode,
       errorMessage: var_errorMessage,
+      scopes: var_scopes,
+      carriesSound: var_carriesSound,
+      trackLevels: var_trackLevels,
+      masterLevels: var_masterLevels,
+      busLevels: var_busLevels,
+      loudness: var_loudness,
+      spectrumDb: var_spectrumDb,
+      spectrumEdgesHz: var_spectrumEdgesHz,
     );
+  }
+
+  @protected
+  ProjectSequenceListView sse_decode_project_sequence_list_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_projectId = sse_decode_String(deserializer);
+    var var_projectInstanceId = sse_decode_String(deserializer);
+    var var_projectRevision = sse_decode_u_64(deserializer);
+    var var_items = sse_decode_list_project_sequence_view(deserializer);
+    return ProjectSequenceListView(
+      projectId: var_projectId,
+      projectInstanceId: var_projectInstanceId,
+      projectRevision: var_projectRevision,
+      items: var_items,
+    );
+  }
+
+  @protected
+  ProjectSequenceTimelineView sse_decode_project_sequence_timeline_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_projectId = sse_decode_String(deserializer);
+    var var_projectInstanceId = sse_decode_String(deserializer);
+    var var_projectRevision = sse_decode_u_64(deserializer);
+    var var_sequenceId = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_sequenceFrameRate = sse_decode_opt_box_autoadd_rational_rate_view(
+      deserializer,
+    );
+    var var_sequenceCanvas = sse_decode_opt_box_autoadd_sequence_canvas_view(
+      deserializer,
+    );
+    var var_tracks = sse_decode_list_project_sequence_track_view(deserializer);
+    var var_markers = sse_decode_list_project_timeline_marker_view(
+      deserializer,
+    );
+    var var_shutterBasisPoints = sse_decode_u_16(deserializer);
+    return ProjectSequenceTimelineView(
+      projectId: var_projectId,
+      projectInstanceId: var_projectInstanceId,
+      projectRevision: var_projectRevision,
+      sequenceId: var_sequenceId,
+      name: var_name,
+      sequenceFrameRate: var_sequenceFrameRate,
+      sequenceCanvas: var_sequenceCanvas,
+      tracks: var_tracks,
+      markers: var_markers,
+      shutterBasisPoints: var_shutterBasisPoints,
+    );
+  }
+
+  @protected
+  ProjectSequenceTrackView sse_decode_project_sequence_track_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_trackId = sse_decode_String(deserializer);
+    var var_kind = sse_decode_timeline_track_kind_view(deserializer);
+    var var_state = sse_decode_project_timeline_track_state_view(deserializer);
+    var var_clips = sse_decode_list_project_timeline_clip_view(deserializer);
+    return ProjectSequenceTrackView(
+      trackId: var_trackId,
+      kind: var_kind,
+      state: var_state,
+      clips: var_clips,
+    );
+  }
+
+  @protected
+  ProjectSequenceView sse_decode_project_sequence_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_tracks = sse_decode_u_64(deserializer);
+    var var_clips = sse_decode_u_64(deserializer);
+    var var_sequenceFrameRate = sse_decode_opt_box_autoadd_rational_rate_view(
+      deserializer,
+    );
+    var var_sequenceCanvas = sse_decode_opt_box_autoadd_sequence_canvas_view(
+      deserializer,
+    );
+    return ProjectSequenceView(
+      id: var_id,
+      name: var_name,
+      tracks: var_tracks,
+      clips: var_clips,
+      sequenceFrameRate: var_sequenceFrameRate,
+      sequenceCanvas: var_sequenceCanvas,
+    );
+  }
+
+  @protected
+  ProjectShaderListView sse_decode_project_shader_list_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_projectId = sse_decode_String(deserializer);
+    var var_projectInstanceId = sse_decode_String(deserializer);
+    var var_projectRevision = sse_decode_u_64(deserializer);
+    var var_items = sse_decode_list_project_shader_view(deserializer);
+    return ProjectShaderListView(
+      projectId: var_projectId,
+      projectInstanceId: var_projectInstanceId,
+      projectRevision: var_projectRevision,
+      items: var_items,
+    );
+  }
+
+  @protected
+  ProjectShaderView sse_decode_project_shader_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_source = sse_decode_String(deserializer);
+    return ProjectShaderView(id: var_id, name: var_name, source: var_source);
   }
 
   @protected
@@ -10136,12 +18633,112 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_fadeIn = sse_decode_rational_time_view(deserializer);
     var var_fadeOut = sse_decode_rational_time_view(deserializer);
     var var_noiseReductionDecibels = sse_decode_u_32(deserializer);
+    var var_eqPresent = sse_decode_bool(deserializer);
+    var var_eqLowFrequencyHz = sse_decode_u_16(deserializer);
+    var var_eqLowGainMillidecibels = sse_decode_i_16(deserializer);
+    var var_eqMidFrequencyHz = sse_decode_u_16(deserializer);
+    var var_eqMidGainMillidecibels = sse_decode_i_16(deserializer);
+    var var_eqMidQHundredths = sse_decode_u_16(deserializer);
+    var var_eqHighFrequencyHz = sse_decode_u_16(deserializer);
+    var var_eqHighGainMillidecibels = sse_decode_i_16(deserializer);
+    var var_updateEq = sse_decode_bool(deserializer);
+    var var_compressorPresent = sse_decode_bool(deserializer);
+    var var_compressorThresholdMillidecibels = sse_decode_i_32(deserializer);
+    var var_compressorRatioHundredths = sse_decode_u_16(deserializer);
+    var var_compressorAttackMilliseconds = sse_decode_u_16(deserializer);
+    var var_compressorReleaseMilliseconds = sse_decode_u_16(deserializer);
+    var var_compressorMakeupMillidecibels = sse_decode_i_16(deserializer);
+    var var_updateCompressor = sse_decode_bool(deserializer);
+    var var_echoPresent = sse_decode_bool(deserializer);
+    var var_echoDelayMilliseconds = sse_decode_u_16(deserializer);
+    var var_echoFeedbackHundredths = sse_decode_u_16(deserializer);
+    var var_echoMixHundredths = sse_decode_u_16(deserializer);
+    var var_echoDampingHz = sse_decode_u_16(deserializer);
+    var var_updateEcho = sse_decode_bool(deserializer);
+    var var_gainCurvePresent = sse_decode_bool(deserializer);
+    var var_gainCurve = sse_decode_String(deserializer);
+    var var_updateGainCurve = sse_decode_bool(deserializer);
+    var var_panCurvePresent = sse_decode_bool(deserializer);
+    var var_panCurve = sse_decode_String(deserializer);
+    var var_updatePanCurve = sse_decode_bool(deserializer);
+    var var_voiceEnhancePresent = sse_decode_bool(deserializer);
+    var var_humHz = sse_decode_u_16(deserializer);
+    var var_deEssHundredths = sse_decode_u_8(deserializer);
+    var var_deReverbHundredths = sse_decode_u_8(deserializer);
+    var var_updateVoiceEnhance = sse_decode_bool(deserializer);
+    var var_reverbPresent = sse_decode_bool(deserializer);
+    var var_reverbDecayMilliseconds = sse_decode_u_16(deserializer);
+    var var_reverbMixHundredths = sse_decode_u_16(deserializer);
+    var var_reverbSizeHundredths = sse_decode_u_16(deserializer);
+    var var_reverbDampingHundredths = sse_decode_u_16(deserializer);
+    var var_updateReverb = sse_decode_bool(deserializer);
+    var var_chorusPresent = sse_decode_bool(deserializer);
+    var var_chorusRateMillihertz = sse_decode_u_16(deserializer);
+    var var_chorusDepthHundredthsMs = sse_decode_u_16(deserializer);
+    var var_chorusMixHundredths = sse_decode_u_16(deserializer);
+    var var_chorusVoices = sse_decode_u_8(deserializer);
+    var var_updateChorus = sse_decode_bool(deserializer);
+    var var_pitchPresent = sse_decode_bool(deserializer);
+    var var_pitchSemitonesHundredths = sse_decode_i_16(deserializer);
+    var var_pitchMixHundredths = sse_decode_u_16(deserializer);
+    var var_pitchPreserveFormants = sse_decode_bool(deserializer);
+    var var_updatePitch = sse_decode_bool(deserializer);
     return ProjectTimelineAudioSettingsView(
       gainMillidecibels: var_gainMillidecibels,
       panBasisPoints: var_panBasisPoints,
       fadeIn: var_fadeIn,
       fadeOut: var_fadeOut,
       noiseReductionDecibels: var_noiseReductionDecibels,
+      eqPresent: var_eqPresent,
+      eqLowFrequencyHz: var_eqLowFrequencyHz,
+      eqLowGainMillidecibels: var_eqLowGainMillidecibels,
+      eqMidFrequencyHz: var_eqMidFrequencyHz,
+      eqMidGainMillidecibels: var_eqMidGainMillidecibels,
+      eqMidQHundredths: var_eqMidQHundredths,
+      eqHighFrequencyHz: var_eqHighFrequencyHz,
+      eqHighGainMillidecibels: var_eqHighGainMillidecibels,
+      updateEq: var_updateEq,
+      compressorPresent: var_compressorPresent,
+      compressorThresholdMillidecibels: var_compressorThresholdMillidecibels,
+      compressorRatioHundredths: var_compressorRatioHundredths,
+      compressorAttackMilliseconds: var_compressorAttackMilliseconds,
+      compressorReleaseMilliseconds: var_compressorReleaseMilliseconds,
+      compressorMakeupMillidecibels: var_compressorMakeupMillidecibels,
+      updateCompressor: var_updateCompressor,
+      echoPresent: var_echoPresent,
+      echoDelayMilliseconds: var_echoDelayMilliseconds,
+      echoFeedbackHundredths: var_echoFeedbackHundredths,
+      echoMixHundredths: var_echoMixHundredths,
+      echoDampingHz: var_echoDampingHz,
+      updateEcho: var_updateEcho,
+      gainCurvePresent: var_gainCurvePresent,
+      gainCurve: var_gainCurve,
+      updateGainCurve: var_updateGainCurve,
+      panCurvePresent: var_panCurvePresent,
+      panCurve: var_panCurve,
+      updatePanCurve: var_updatePanCurve,
+      voiceEnhancePresent: var_voiceEnhancePresent,
+      humHz: var_humHz,
+      deEssHundredths: var_deEssHundredths,
+      deReverbHundredths: var_deReverbHundredths,
+      updateVoiceEnhance: var_updateVoiceEnhance,
+      reverbPresent: var_reverbPresent,
+      reverbDecayMilliseconds: var_reverbDecayMilliseconds,
+      reverbMixHundredths: var_reverbMixHundredths,
+      reverbSizeHundredths: var_reverbSizeHundredths,
+      reverbDampingHundredths: var_reverbDampingHundredths,
+      updateReverb: var_updateReverb,
+      chorusPresent: var_chorusPresent,
+      chorusRateMillihertz: var_chorusRateMillihertz,
+      chorusDepthHundredthsMs: var_chorusDepthHundredthsMs,
+      chorusMixHundredths: var_chorusMixHundredths,
+      chorusVoices: var_chorusVoices,
+      updateChorus: var_updateChorus,
+      pitchPresent: var_pitchPresent,
+      pitchSemitonesHundredths: var_pitchSemitonesHundredths,
+      pitchMixHundredths: var_pitchMixHundredths,
+      pitchPreserveFormants: var_pitchPreserveFormants,
+      updatePitch: var_updatePitch,
     );
   }
 
@@ -10178,11 +18775,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_clipId = sse_decode_String(deserializer);
+    var var_link = sse_decode_opt_String(deserializer);
     var var_contentKind = sse_decode_timeline_clip_content_kind_view(
       deserializer,
     );
+    var var_mediaName = sse_decode_opt_String(deserializer);
     var var_playbackRate = sse_decode_rational_rate_view(deserializer);
     var var_reversed = sse_decode_bool(deserializer);
+    var var_hasAudio = sse_decode_bool(deserializer);
     var var_frozen = sse_decode_bool(deserializer);
     var var_mediaId = sse_decode_opt_String(deserializer);
     var var_text = sse_decode_opt_String(deserializer);
@@ -10194,11 +18794,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deserializer,
     );
     var var_animated = sse_decode_bool(deserializer);
+    var var_sequenceId = sse_decode_opt_String(deserializer);
+    var var_sequenceName = sse_decode_opt_String(deserializer);
     return ProjectTimelineClipView(
       clipId: var_clipId,
+      link: var_link,
       contentKind: var_contentKind,
+      mediaName: var_mediaName,
       playbackRate: var_playbackRate,
       reversed: var_reversed,
+      hasAudio: var_hasAudio,
       frozen: var_frozen,
       mediaId: var_mediaId,
       text: var_text,
@@ -10207,6 +18812,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       timelineDuration: var_timelineDuration,
       sourceStart: var_sourceStart,
       animated: var_animated,
+      sequenceId: var_sequenceId,
+      sequenceName: var_sequenceName,
     );
   }
 
@@ -10265,12 +18872,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_sequenceCanvas = sse_decode_opt_box_autoadd_sequence_canvas_view(
       deserializer,
     );
+    var var_shutterBasisPoints = sse_decode_u_16(deserializer);
+    var var_masterGainMillidecibels = sse_decode_i_32(deserializer);
+    var var_masterCeilingMillidecibels = sse_decode_opt_box_autoadd_i_32(
+      deserializer,
+    );
     return ProjectTimelineSequenceSettingsView(
       projectId: var_projectId,
       projectInstanceId: var_projectInstanceId,
       projectRevision: var_projectRevision,
       sequenceFrameRate: var_sequenceFrameRate,
       sequenceCanvas: var_sequenceCanvas,
+      shutterBasisPoints: var_shutterBasisPoints,
+      masterGainMillidecibels: var_masterGainMillidecibels,
+      masterCeilingMillidecibels: var_masterCeilingMillidecibels,
     );
   }
 
@@ -10320,11 +18935,31 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_visible = sse_decode_bool(deserializer);
     var var_muted = sse_decode_bool(deserializer);
     var var_solo = sse_decode_bool(deserializer);
+    var var_gainMillidecibels = sse_decode_i_32(deserializer);
+    var var_panBasisPoints = sse_decode_i_16(deserializer);
+    var var_effects = sse_decode_list_effect_preset_entry_view(deserializer);
+    var var_updateEffects = sse_decode_bool(deserializer);
+    var var_bus = sse_decode_opt_String(deserializer);
+    var var_updateBus = sse_decode_bool(deserializer);
+    var var_sendBasisPoints = sse_decode_u_16(deserializer);
+    var var_updateSend = sse_decode_bool(deserializer);
+    var var_sendIsPreFader = sse_decode_bool(deserializer);
+    var var_updateSendPreFader = sse_decode_bool(deserializer);
     return ProjectTimelineTrackStateView(
       locked: var_locked,
       visible: var_visible,
       muted: var_muted,
       solo: var_solo,
+      gainMillidecibels: var_gainMillidecibels,
+      panBasisPoints: var_panBasisPoints,
+      effects: var_effects,
+      updateEffects: var_updateEffects,
+      bus: var_bus,
+      updateBus: var_updateBus,
+      sendBasisPoints: var_sendBasisPoints,
+      updateSend: var_updateSend,
+      sendIsPreFader: var_sendIsPreFader,
+      updateSendPreFader: var_updateSendPreFader,
     );
   }
 
@@ -10354,11 +18989,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_projectInstanceId = sse_decode_String(deserializer);
     var var_projectRevision = sse_decode_u_64(deserializer);
     var var_items = sse_decode_list_project_timeline_track_view(deserializer);
+    var var_buses = sse_decode_list_project_audio_bus_view(deserializer);
     return ProjectTimelineTracksView(
       projectId: var_projectId,
       projectInstanceId: var_projectInstanceId,
       projectRevision: var_projectRevision,
       items: var_items,
+      buses: var_buses,
     );
   }
 
@@ -10380,18 +19017,127 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_cropRightBasisPoints = sse_decode_u_16(deserializer);
     var var_cropBottomBasisPoints = sse_decode_u_16(deserializer);
     var var_opacityBasisPoints = sse_decode_u_16(deserializer);
+    var var_blendKind = sse_decode_u_8(deserializer);
+    var var_updateBlend = sse_decode_bool(deserializer);
+    var var_adjustment = sse_decode_bool(deserializer);
+    var var_updateAdjustment = sse_decode_bool(deserializer);
+    var var_maskShapeKind = sse_decode_u_8(deserializer);
+    var var_maskCentreXBasisPoints = sse_decode_u_16(deserializer);
+    var var_maskCentreYBasisPoints = sse_decode_u_16(deserializer);
+    var var_maskWidthBasisPoints = sse_decode_u_16(deserializer);
+    var var_maskHeightBasisPoints = sse_decode_u_16(deserializer);
+    var var_maskRotationMilliDegrees = sse_decode_i_32(deserializer);
+    var var_maskFeatherBasisPoints = sse_decode_u_16(deserializer);
+    var var_maskInverted = sse_decode_bool(deserializer);
+    var var_updateMask = sse_decode_bool(deserializer);
+    var var_chromaKeyPresent = sse_decode_bool(deserializer);
+    var var_keyRed = sse_decode_u_8(deserializer);
+    var var_keyGreen = sse_decode_u_8(deserializer);
+    var var_keyBlue = sse_decode_u_8(deserializer);
+    var var_keySimilarityBasisPoints = sse_decode_u_16(deserializer);
+    var var_keySmoothnessBasisPoints = sse_decode_u_16(deserializer);
+    var var_keySpillBasisPoints = sse_decode_u_16(deserializer);
+    var var_updateChromaKey = sse_decode_bool(deserializer);
+    var var_cornerPinPresent = sse_decode_bool(deserializer);
+    var var_cornerPinTopLeftXBasisPoints = sse_decode_i_32(deserializer);
+    var var_cornerPinTopLeftYBasisPoints = sse_decode_i_32(deserializer);
+    var var_cornerPinTopRightXBasisPoints = sse_decode_i_32(deserializer);
+    var var_cornerPinTopRightYBasisPoints = sse_decode_i_32(deserializer);
+    var var_cornerPinBottomRightXBasisPoints = sse_decode_i_32(deserializer);
+    var var_cornerPinBottomRightYBasisPoints = sse_decode_i_32(deserializer);
+    var var_cornerPinBottomLeftXBasisPoints = sse_decode_i_32(deserializer);
+    var var_cornerPinBottomLeftYBasisPoints = sse_decode_i_32(deserializer);
+    var var_updateCornerPin = sse_decode_bool(deserializer);
+    var var_curveMaster = sse_decode_String(deserializer);
+    var var_curveRed = sse_decode_String(deserializer);
+    var var_curveGreen = sse_decode_String(deserializer);
+    var var_curveBlue = sse_decode_String(deserializer);
+    var var_updateCurves = sse_decode_bool(deserializer);
+    var var_wheelShadowsBlueAmber = sse_decode_i_16(deserializer);
+    var var_wheelShadowsGreenMagenta = sse_decode_i_16(deserializer);
+    var var_wheelShadowsLumaCodes = sse_decode_i_16(deserializer);
+    var var_wheelMidtonesBlueAmber = sse_decode_i_16(deserializer);
+    var var_wheelMidtonesGreenMagenta = sse_decode_i_16(deserializer);
+    var var_wheelMidtonesLumaCodes = sse_decode_i_16(deserializer);
+    var var_wheelHighlightsBlueAmber = sse_decode_i_16(deserializer);
+    var var_wheelHighlightsGreenMagenta = sse_decode_i_16(deserializer);
+    var var_wheelHighlightsLumaCodes = sse_decode_i_16(deserializer);
+    var var_updateWheels = sse_decode_bool(deserializer);
+    var var_lutName = sse_decode_String(deserializer);
+    var var_lutAmountBasisPoints = sse_decode_u_16(deserializer);
+    var var_updateLut = sse_decode_bool(deserializer);
+    var var_shaderName = sse_decode_String(deserializer);
+    var var_shaderAmountBasisPoints = sse_decode_u_16(deserializer);
+    var var_shaderParametersMilli = sse_decode_list_prim_i_32_strict(
+      deserializer,
+    );
+    var var_updateShader = sse_decode_bool(deserializer);
     var var_brightnessAmountMilli = sse_decode_i_16(deserializer);
     var var_contrastAmountMilli = sse_decode_u_16(deserializer);
     var var_saturationAmountMilli = sse_decode_u_16(deserializer);
     var var_gaussianBlurRadiusMilli = sse_decode_u_32(deserializer);
+    var var_exposureStopsMilli = sse_decode_i_16(deserializer);
+    var var_temperatureAmountMilli = sse_decode_i_16(deserializer);
+    var var_tintAmountMilli = sse_decode_i_16(deserializer);
+    var var_vibranceAmountMilli = sse_decode_i_16(deserializer);
+    var var_vignetteAmountMilli = sse_decode_u_16(deserializer);
+    var var_sharpenAmountMilli = sse_decode_u_16(deserializer);
+    var var_sharpenRadiusMilli = sse_decode_u_32(deserializer);
+    var var_posterizeLevels = sse_decode_u_8(deserializer);
+    var var_hueRotateDegreesMilli = sse_decode_i_32(deserializer);
+    var var_motionBlurDistanceMilli = sse_decode_u_32(deserializer);
+    var var_spinBlurSweepMilliDegrees = sse_decode_i_32(deserializer);
+    var var_updateSpinBlur = sse_decode_bool(deserializer);
+    var var_zoomBlurAmountBasisPoints = sse_decode_u_16(deserializer);
+    var var_updateZoomBlur = sse_decode_bool(deserializer);
+    var var_glowRadiusMilli = sse_decode_u_32(deserializer);
+    var var_glowAmountBasisPoints = sse_decode_u_16(deserializer);
+    var var_updateGlow = sse_decode_bool(deserializer);
+    var var_grainAmountBasisPoints = sse_decode_u_16(deserializer);
+    var var_grainSizeHundredths = sse_decode_u_8(deserializer);
+    var var_updateGrain = sse_decode_bool(deserializer);
+    var var_shadowLiftBasisPoints = sse_decode_u_16(deserializer);
+    var var_highlightRecoverBasisPoints = sse_decode_u_16(deserializer);
+    var var_updateShadowHighlight = sse_decode_bool(deserializer);
+    var var_clarityAmountBasisPoints = sse_decode_u_16(deserializer);
+    var var_clarityRadiusMilli = sse_decode_u_32(deserializer);
+    var var_updateClarity = sse_decode_bool(deserializer);
+    var var_pixelateSizeMilli = sse_decode_u_32(deserializer);
+    var var_updatePixelate = sse_decode_bool(deserializer);
+    var var_glitchDistanceMilli = sse_decode_u_32(deserializer);
+    var var_glitchBandMilli = sse_decode_u_32(deserializer);
+    var var_updateGlitch = sse_decode_bool(deserializer);
+    var var_edgeDetectAmountBasisPoints = sse_decode_u_16(deserializer);
+    var var_updateEdgeDetect = sse_decode_bool(deserializer);
+    var var_sketchAmountBasisPoints = sse_decode_u_16(deserializer);
+    var var_updateSketch = sse_decode_bool(deserializer);
+    var var_vhsChromaShiftMilli = sse_decode_u_32(deserializer);
+    var var_vhsScanlineBasisPoints = sse_decode_u_16(deserializer);
+    var var_updateVhs = sse_decode_bool(deserializer);
+    var var_motionBlurAngleMilliDegrees = sse_decode_i_32(deserializer);
+    var var_effectStack = sse_decode_list_prim_u_8_strict(deserializer);
+    var var_updateEffectStack = sse_decode_bool(deserializer);
+    var var_effectBypassedMask = sse_decode_u_32(deserializer);
+    var var_updateEffectBypass = sse_decode_bool(deserializer);
     var var_updateBrightness = sse_decode_bool(deserializer);
     var var_updateContrast = sse_decode_bool(deserializer);
     var var_updateSaturation = sse_decode_bool(deserializer);
     var var_updateGaussianBlur = sse_decode_bool(deserializer);
+    var var_updateExposure = sse_decode_bool(deserializer);
+    var var_updateTemperature = sse_decode_bool(deserializer);
+    var var_updateTint = sse_decode_bool(deserializer);
+    var var_updateVibrance = sse_decode_bool(deserializer);
+    var var_updateVignette = sse_decode_bool(deserializer);
+    var var_updateSharpen = sse_decode_bool(deserializer);
+    var var_updatePosterize = sse_decode_bool(deserializer);
+    var var_updateHueRotate = sse_decode_bool(deserializer);
+    var var_updateMotionBlur = sse_decode_bool(deserializer);
     var var_transitionInKind = sse_decode_u_8(deserializer);
     var var_transitionInDuration = sse_decode_rational_time_view(deserializer);
+    var var_transitionInEasing = sse_decode_u_8(deserializer);
     var var_transitionOutKind = sse_decode_u_8(deserializer);
     var var_transitionOutDuration = sse_decode_rational_time_view(deserializer);
+    var var_transitionOutEasing = sse_decode_u_8(deserializer);
     var var_updateTransitionIn = sse_decode_bool(deserializer);
     var var_updateTransitionOut = sse_decode_bool(deserializer);
     var var_audio =
@@ -10411,18 +19157,125 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       cropRightBasisPoints: var_cropRightBasisPoints,
       cropBottomBasisPoints: var_cropBottomBasisPoints,
       opacityBasisPoints: var_opacityBasisPoints,
+      blendKind: var_blendKind,
+      updateBlend: var_updateBlend,
+      adjustment: var_adjustment,
+      updateAdjustment: var_updateAdjustment,
+      maskShapeKind: var_maskShapeKind,
+      maskCentreXBasisPoints: var_maskCentreXBasisPoints,
+      maskCentreYBasisPoints: var_maskCentreYBasisPoints,
+      maskWidthBasisPoints: var_maskWidthBasisPoints,
+      maskHeightBasisPoints: var_maskHeightBasisPoints,
+      maskRotationMilliDegrees: var_maskRotationMilliDegrees,
+      maskFeatherBasisPoints: var_maskFeatherBasisPoints,
+      maskInverted: var_maskInverted,
+      updateMask: var_updateMask,
+      chromaKeyPresent: var_chromaKeyPresent,
+      keyRed: var_keyRed,
+      keyGreen: var_keyGreen,
+      keyBlue: var_keyBlue,
+      keySimilarityBasisPoints: var_keySimilarityBasisPoints,
+      keySmoothnessBasisPoints: var_keySmoothnessBasisPoints,
+      keySpillBasisPoints: var_keySpillBasisPoints,
+      updateChromaKey: var_updateChromaKey,
+      cornerPinPresent: var_cornerPinPresent,
+      cornerPinTopLeftXBasisPoints: var_cornerPinTopLeftXBasisPoints,
+      cornerPinTopLeftYBasisPoints: var_cornerPinTopLeftYBasisPoints,
+      cornerPinTopRightXBasisPoints: var_cornerPinTopRightXBasisPoints,
+      cornerPinTopRightYBasisPoints: var_cornerPinTopRightYBasisPoints,
+      cornerPinBottomRightXBasisPoints: var_cornerPinBottomRightXBasisPoints,
+      cornerPinBottomRightYBasisPoints: var_cornerPinBottomRightYBasisPoints,
+      cornerPinBottomLeftXBasisPoints: var_cornerPinBottomLeftXBasisPoints,
+      cornerPinBottomLeftYBasisPoints: var_cornerPinBottomLeftYBasisPoints,
+      updateCornerPin: var_updateCornerPin,
+      curveMaster: var_curveMaster,
+      curveRed: var_curveRed,
+      curveGreen: var_curveGreen,
+      curveBlue: var_curveBlue,
+      updateCurves: var_updateCurves,
+      wheelShadowsBlueAmber: var_wheelShadowsBlueAmber,
+      wheelShadowsGreenMagenta: var_wheelShadowsGreenMagenta,
+      wheelShadowsLumaCodes: var_wheelShadowsLumaCodes,
+      wheelMidtonesBlueAmber: var_wheelMidtonesBlueAmber,
+      wheelMidtonesGreenMagenta: var_wheelMidtonesGreenMagenta,
+      wheelMidtonesLumaCodes: var_wheelMidtonesLumaCodes,
+      wheelHighlightsBlueAmber: var_wheelHighlightsBlueAmber,
+      wheelHighlightsGreenMagenta: var_wheelHighlightsGreenMagenta,
+      wheelHighlightsLumaCodes: var_wheelHighlightsLumaCodes,
+      updateWheels: var_updateWheels,
+      lutName: var_lutName,
+      lutAmountBasisPoints: var_lutAmountBasisPoints,
+      updateLut: var_updateLut,
+      shaderName: var_shaderName,
+      shaderAmountBasisPoints: var_shaderAmountBasisPoints,
+      shaderParametersMilli: var_shaderParametersMilli,
+      updateShader: var_updateShader,
       brightnessAmountMilli: var_brightnessAmountMilli,
       contrastAmountMilli: var_contrastAmountMilli,
       saturationAmountMilli: var_saturationAmountMilli,
       gaussianBlurRadiusMilli: var_gaussianBlurRadiusMilli,
+      exposureStopsMilli: var_exposureStopsMilli,
+      temperatureAmountMilli: var_temperatureAmountMilli,
+      tintAmountMilli: var_tintAmountMilli,
+      vibranceAmountMilli: var_vibranceAmountMilli,
+      vignetteAmountMilli: var_vignetteAmountMilli,
+      sharpenAmountMilli: var_sharpenAmountMilli,
+      sharpenRadiusMilli: var_sharpenRadiusMilli,
+      posterizeLevels: var_posterizeLevels,
+      hueRotateDegreesMilli: var_hueRotateDegreesMilli,
+      motionBlurDistanceMilli: var_motionBlurDistanceMilli,
+      spinBlurSweepMilliDegrees: var_spinBlurSweepMilliDegrees,
+      updateSpinBlur: var_updateSpinBlur,
+      zoomBlurAmountBasisPoints: var_zoomBlurAmountBasisPoints,
+      updateZoomBlur: var_updateZoomBlur,
+      glowRadiusMilli: var_glowRadiusMilli,
+      glowAmountBasisPoints: var_glowAmountBasisPoints,
+      updateGlow: var_updateGlow,
+      grainAmountBasisPoints: var_grainAmountBasisPoints,
+      grainSizeHundredths: var_grainSizeHundredths,
+      updateGrain: var_updateGrain,
+      shadowLiftBasisPoints: var_shadowLiftBasisPoints,
+      highlightRecoverBasisPoints: var_highlightRecoverBasisPoints,
+      updateShadowHighlight: var_updateShadowHighlight,
+      clarityAmountBasisPoints: var_clarityAmountBasisPoints,
+      clarityRadiusMilli: var_clarityRadiusMilli,
+      updateClarity: var_updateClarity,
+      pixelateSizeMilli: var_pixelateSizeMilli,
+      updatePixelate: var_updatePixelate,
+      glitchDistanceMilli: var_glitchDistanceMilli,
+      glitchBandMilli: var_glitchBandMilli,
+      updateGlitch: var_updateGlitch,
+      edgeDetectAmountBasisPoints: var_edgeDetectAmountBasisPoints,
+      updateEdgeDetect: var_updateEdgeDetect,
+      sketchAmountBasisPoints: var_sketchAmountBasisPoints,
+      updateSketch: var_updateSketch,
+      vhsChromaShiftMilli: var_vhsChromaShiftMilli,
+      vhsScanlineBasisPoints: var_vhsScanlineBasisPoints,
+      updateVhs: var_updateVhs,
+      motionBlurAngleMilliDegrees: var_motionBlurAngleMilliDegrees,
+      effectStack: var_effectStack,
+      updateEffectStack: var_updateEffectStack,
+      effectBypassedMask: var_effectBypassedMask,
+      updateEffectBypass: var_updateEffectBypass,
       updateBrightness: var_updateBrightness,
       updateContrast: var_updateContrast,
       updateSaturation: var_updateSaturation,
       updateGaussianBlur: var_updateGaussianBlur,
+      updateExposure: var_updateExposure,
+      updateTemperature: var_updateTemperature,
+      updateTint: var_updateTint,
+      updateVibrance: var_updateVibrance,
+      updateVignette: var_updateVignette,
+      updateSharpen: var_updateSharpen,
+      updatePosterize: var_updatePosterize,
+      updateHueRotate: var_updateHueRotate,
+      updateMotionBlur: var_updateMotionBlur,
       transitionInKind: var_transitionInKind,
       transitionInDuration: var_transitionInDuration,
+      transitionInEasing: var_transitionInEasing,
       transitionOutKind: var_transitionOutKind,
       transitionOutDuration: var_transitionOutDuration,
+      transitionOutEasing: var_transitionOutEasing,
       updateTransitionIn: var_updateTransitionIn,
       updateTransitionOut: var_updateTransitionOut,
       audio: var_audio,
@@ -10599,6 +19452,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  (String, String) sse_decode_record_string_string(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_field0 = sse_decode_String(deserializer);
+    var var_field1 = sse_decode_String(deserializer);
+    return (var_field0, var_field1);
+  }
+
+  @protected
   RecoveryActionResult sse_decode_recovery_action_result(
     SseDeserializer deserializer,
   ) {
@@ -10633,6 +19496,57 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       recoveryName: var_recoveryName,
       conflictReason: var_conflictReason,
       message: var_message,
+    );
+  }
+
+  @protected
+  RememberedGroup sse_decode_remembered_group(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_collapsed = sse_decode_bool(deserializer);
+    return RememberedGroup(
+      id: var_id,
+      name: var_name,
+      collapsed: var_collapsed,
+    );
+  }
+
+  @protected
+  RememberedSession sse_decode_remembered_session(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_tabs = sse_decode_list_remembered_tab(deserializer);
+    var var_activeProjectId = sse_decode_String(deserializer);
+    var var_groups = sse_decode_list_remembered_group(deserializer);
+    return RememberedSession(
+      tabs: var_tabs,
+      activeProjectId: var_activeProjectId,
+      groups: var_groups,
+    );
+  }
+
+  @protected
+  RememberedTab sse_decode_remembered_tab(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_projectId = sse_decode_String(deserializer);
+    var var_path = sse_decode_String(deserializer);
+    var var_playhead = sse_decode_String(deserializer);
+    var var_selectedClipId = sse_decode_opt_String(deserializer);
+    var var_selectedTrackId = sse_decode_opt_String(deserializer);
+    var var_scrollPixels = sse_decode_i_64(deserializer);
+    var var_zoomPerMille = sse_decode_i_64(deserializer);
+    var var_groupId = sse_decode_String(deserializer);
+    return RememberedTab(
+      projectId: var_projectId,
+      path: var_path,
+      playhead: var_playhead,
+      selectedClipId: var_selectedClipId,
+      selectedTrackId: var_selectedTrackId,
+      scrollPixels: var_scrollPixels,
+      zoomPerMille: var_zoomPerMille,
+      groupId: var_groupId,
     );
   }
 
@@ -10726,6 +19640,98 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  TrackLevelView sse_decode_track_level_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_trackId = sse_decode_String(deserializer);
+    var var_peakDb = sse_decode_f_32(deserializer);
+    var var_rmsDb = sse_decode_f_32(deserializer);
+    var var_clippedSamples = sse_decode_u_32(deserializer);
+    return TrackLevelView(
+      trackId: var_trackId,
+      peakDb: var_peakDb,
+      rmsDb: var_rmsDb,
+      clippedSamples: var_clippedSamples,
+    );
+  }
+
+  @protected
+  TransitionPresetSaveView sse_decode_transition_preset_save_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_ok = sse_decode_bool(deserializer);
+    var var_code = sse_decode_String(deserializer);
+    var var_message = sse_decode_String(deserializer);
+    var var_file = sse_decode_String(deserializer);
+    return TransitionPresetSaveView(
+      ok: var_ok,
+      code: var_code,
+      message: var_message,
+      file: var_file,
+    );
+  }
+
+  @protected
+  TransitionPresetView sse_decode_transition_preset_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_slug = sse_decode_String(deserializer);
+    var var_kind = sse_decode_String(deserializer);
+    var var_kindLabel = sse_decode_String(deserializer);
+    var var_durationNumerator = sse_decode_i_64(deserializer);
+    var var_durationDenominator = sse_decode_u_32(deserializer);
+    var var_easing = sse_decode_u_8(deserializer);
+    var var_easingLabel = sse_decode_String(deserializer);
+    var var_summary = sse_decode_String(deserializer);
+    var var_side = sse_decode_String(deserializer);
+    var var_sideLabel = sse_decode_String(deserializer);
+    var var_licence = sse_decode_String(deserializer);
+    var var_needsCredit = sse_decode_bool(deserializer);
+    var var_commercialUse = sse_decode_bool(deserializer);
+    var var_author = sse_decode_String(deserializer);
+    var var_origin = sse_decode_String(deserializer);
+    var var_source = sse_decode_String(deserializer);
+    var var_attribution = sse_decode_String(deserializer);
+    return TransitionPresetView(
+      name: var_name,
+      slug: var_slug,
+      kind: var_kind,
+      kindLabel: var_kindLabel,
+      durationNumerator: var_durationNumerator,
+      durationDenominator: var_durationDenominator,
+      easing: var_easing,
+      easingLabel: var_easingLabel,
+      summary: var_summary,
+      side: var_side,
+      sideLabel: var_sideLabel,
+      licence: var_licence,
+      needsCredit: var_needsCredit,
+      commercialUse: var_commercialUse,
+      author: var_author,
+      origin: var_origin,
+      source: var_source,
+      attribution: var_attribution,
+    );
+  }
+
+  @protected
+  TransitionReferenceView sse_decode_transition_reference_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_kind = sse_decode_String(deserializer);
+    var var_durationNumerator = sse_decode_i_64(deserializer);
+    var var_durationDenominator = sse_decode_u_32(deserializer);
+    return TransitionReferenceView(
+      kind: var_kind,
+      durationNumerator: var_durationNumerator,
+      durationDenominator: var_durationDenominator,
+    );
+  }
+
+  @protected
   int sse_decode_u_16(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getUint16();
@@ -10755,9 +19761,160 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  UserAssetLicenceInput sse_decode_user_asset_licence_input(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_requiresAttribution = sse_decode_bool(deserializer);
+    var var_allowsCommercialUse = sse_decode_bool(deserializer);
+    var var_allowsDerivatives = sse_decode_bool(deserializer);
+    var var_shareAlike = sse_decode_bool(deserializer);
+    return UserAssetLicenceInput(
+      name: var_name,
+      requiresAttribution: var_requiresAttribution,
+      allowsCommercialUse: var_allowsCommercialUse,
+      allowsDerivatives: var_allowsDerivatives,
+      shareAlike: var_shareAlike,
+    );
+  }
+
+  @protected
+  UserAssetResult sse_decode_user_asset_result(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_succeeded = sse_decode_bool(deserializer);
+    var var_errorCode = sse_decode_String(deserializer);
+    var var_message = sse_decode_String(deserializer);
+    var var_asset = sse_decode_opt_box_autoadd_user_asset_view(deserializer);
+    return UserAssetResult(
+      succeeded: var_succeeded,
+      errorCode: var_errorCode,
+      message: var_message,
+      asset: var_asset,
+    );
+  }
+
+  @protected
+  UserAssetView sse_decode_user_asset_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_label = sse_decode_String(deserializer);
+    var var_kind = sse_decode_String(deserializer);
+    var var_summary = sse_decode_String(deserializer);
+    var var_licence = sse_decode_String(deserializer);
+    var var_needsCredit = sse_decode_bool(deserializer);
+    var var_commercialUse = sse_decode_bool(deserializer);
+    var var_derivatives = sse_decode_bool(deserializer);
+    var var_shareAlike = sse_decode_bool(deserializer);
+    var var_attribution = sse_decode_String(deserializer);
+    var var_origin = sse_decode_String(deserializer);
+    var var_author = sse_decode_String(deserializer);
+    var var_sha256 = sse_decode_String(deserializer);
+    var var_bytes = sse_decode_u_64(deserializer);
+    var var_file = sse_decode_String(deserializer);
+    var var_state = sse_decode_String(deserializer);
+    var var_stateMessage = sse_decode_String(deserializer);
+    return UserAssetView(
+      id: var_id,
+      label: var_label,
+      kind: var_kind,
+      summary: var_summary,
+      licence: var_licence,
+      needsCredit: var_needsCredit,
+      commercialUse: var_commercialUse,
+      derivatives: var_derivatives,
+      shareAlike: var_shareAlike,
+      attribution: var_attribution,
+      origin: var_origin,
+      author: var_author,
+      sha256: var_sha256,
+      bytes: var_bytes,
+      file: var_file,
+      state: var_state,
+      stateMessage: var_stateMessage,
+    );
+  }
+
+  @protected
   BigInt sse_decode_usize(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getBigUint64();
+  }
+
+  @protected
+  WorkspaceFindingView sse_decode_workspace_finding_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_kind = sse_decode_String(deserializer);
+    var var_message = sse_decode_String(deserializer);
+    var var_path = sse_decode_String(deserializer);
+    return WorkspaceFindingView(
+      kind: var_kind,
+      message: var_message,
+      path: var_path,
+    );
+  }
+
+  @protected
+  WorkspaceGroupRecord sse_decode_workspace_group_record(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_groupId = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_path = sse_decode_String(deserializer);
+    var var_tags = sse_decode_list_String(deserializer);
+    var var_projectCount = sse_decode_u_32(deserializer);
+    return WorkspaceGroupRecord(
+      groupId: var_groupId,
+      name: var_name,
+      path: var_path,
+      tags: var_tags,
+      projectCount: var_projectCount,
+    );
+  }
+
+  @protected
+  WorkspaceProjectRecord sse_decode_workspace_project_record(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_projectId = sse_decode_String(deserializer);
+    var var_path = sse_decode_String(deserializer);
+    var var_groupId = sse_decode_String(deserializer);
+    var var_forkedFrom = sse_decode_String(deserializer);
+    var var_forkedAtRevision = sse_decode_String(deserializer);
+    return WorkspaceProjectRecord(
+      projectId: var_projectId,
+      path: var_path,
+      groupId: var_groupId,
+      forkedFrom: var_forkedFrom,
+      forkedAtRevision: var_forkedAtRevision,
+    );
+  }
+
+  @protected
+  WorkspaceView sse_decode_workspace_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_workspaceId = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_root = sse_decode_String(deserializer);
+    var var_groups = sse_decode_list_workspace_group_record(deserializer);
+    var var_projects = sse_decode_list_workspace_project_record(deserializer);
+    var var_looseProjects = sse_decode_list_workspace_project_record(
+      deserializer,
+    );
+    var var_projectCount = sse_decode_u_32(deserializer);
+    return WorkspaceView(
+      workspaceId: var_workspaceId,
+      name: var_name,
+      root: var_root,
+      groups: var_groups,
+      projects: var_projects,
+      looseProjects: var_looseProjects,
+      projectCount: var_projectCount,
+    );
   }
 
   @protected
@@ -10867,6 +20024,53 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.name, serializer);
     sse_encode_String(self.version, serializer);
     sse_encode_u_32(self.coreApiVersion, serializer);
+    sse_encode_String(self.license, serializer);
+  }
+
+  @protected
+  void sse_encode_asset_bytes_view(
+    AssetBytesView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_list_prim_u_8_strict(self.bytes, serializer);
+    sse_encode_String(self.sha256, serializer);
+    sse_encode_String(self.recordedSha256, serializer);
+    sse_encode_opt_box_autoadd_bool(self.matches, serializer);
+    sse_encode_String(self.fileName, serializer);
+  }
+
+  @protected
+  void sse_encode_asset_entry_view(
+    AssetEntryView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.label, serializer);
+    sse_encode_String(self.kind, serializer);
+    sse_encode_String(self.summary, serializer);
+    sse_encode_list_String(self.tags, serializer);
+    sse_encode_String(self.licence, serializer);
+    sse_encode_bool(self.needsCredit, serializer);
+    sse_encode_bool(self.commercialUse, serializer);
+    sse_encode_bool(self.derivatives, serializer);
+    sse_encode_bool(self.shareAlike, serializer);
+    sse_encode_String(self.attribution, serializer);
+    sse_encode_String(self.origin, serializer);
+    sse_encode_String(self.author, serializer);
+    sse_encode_String(self.sha256, serializer);
+    sse_encode_u_64(self.bytes, serializer);
+    sse_encode_bool(self.generated, serializer);
+  }
+
+  @protected
+  void sse_encode_asset_query(AssetQuery self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.text, serializer);
+    sse_encode_String(self.kind, serializer);
+    sse_encode_bool(self.commercialOnly, serializer);
   }
 
   @protected
@@ -10876,9 +20080,51 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_asset_bytes_view(
+    AssetBytesView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_asset_bytes_view(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_asset_entry_view(
+    AssetEntryView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_asset_entry_view(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_asset_query(
+    AssetQuery self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_asset_query(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_bool(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_delivery_receipt_view(
+    DeliveryReceiptView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_delivery_receipt_view(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_f_32(double self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_f_32(self, serializer);
   }
 
   @protected
@@ -10894,6 +20140,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_loudness_target_view(
+    LoudnessTargetView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_loudness_target_view(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_loudness_view(
+    LoudnessView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_loudness_view(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_media_artifact_bytes_view(
     MediaArtifactBytesView self,
     SseSerializer serializer,
@@ -10903,12 +20167,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_preset_terms_input(
+    PresetTermsInput self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_preset_terms_input(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_preview_scopes_view(
+    PreviewScopesView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_preview_scopes_view(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_project_clip_animation_view(
     ProjectClipAnimationView self,
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_project_clip_animation_view(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_project_loudness_correction_view(
+    ProjectLoudnessCorrectionView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_project_loudness_correction_view(self, serializer);
   }
 
   @protected
@@ -11002,6 +20293,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_track_level_view(
+    TrackLevelView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_track_level_view(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_transition_reference_view(
+    TransitionReferenceView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_transition_reference_view(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_u_16(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_16(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self, serializer);
@@ -11011,6 +20326,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_box_autoadd_u_64(BigInt self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_64(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_u_8(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_8(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_user_asset_licence_input(
+    UserAssetLicenceInput self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_user_asset_licence_input(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_user_asset_view(
+    UserAssetView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_user_asset_view(self, serializer);
   }
 
   @protected
@@ -11030,6 +20369,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_companion_run_view(
+    CompanionRunView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_bool(self.running, serializer);
+    sse_encode_u_32(self.pid, serializer);
+    sse_encode_String(self.command, serializer);
+    sse_encode_opt_String(self.output, serializer);
+    sse_encode_String(self.log, serializer);
+    sse_encode_u_64(self.elapsedSeconds, serializer);
+    sse_encode_opt_box_autoadd_i_32(self.exitCode, serializer);
+    sse_encode_String(self.lastLine, serializer);
+    sse_encode_String(self.detail, serializer);
+  }
+
+  @protected
   void sse_encode_decoder_probe_view(
     DecoderProbeView self,
     SseSerializer serializer,
@@ -11037,6 +20394,140 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.name, serializer);
     sse_encode_bool(self.present, serializer);
+  }
+
+  @protected
+  void sse_encode_delivery_difference_view(
+    DeliveryDifferenceView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.clipId, serializer);
+    sse_encode_String(self.kind, serializer);
+    sse_encode_u_32(self.track, serializer);
+    sse_encode_u_32(self.clip, serializer);
+  }
+
+  @protected
+  void sse_encode_delivery_receipt_view(
+    DeliveryReceiptView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.path, serializer);
+    sse_encode_String(self.sidecar, serializer);
+    sse_encode_bool(self.readable, serializer);
+    sse_encode_usize(self.clips, serializer);
+    sse_encode_String(self.digest, serializer);
+    sse_encode_String(self.currentDigest, serializer);
+    sse_encode_bool(self.belongsToThisProject, serializer);
+    sse_encode_list_delivery_difference_view(self.differences, serializer);
+    sse_encode_list_String(self.sequenceDifferences, serializer);
+    sse_encode_bool(self.compared, serializer);
+  }
+
+  @protected
+  void sse_encode_effect_catalog_entry_view(
+    EffectCatalogEntryView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.label, serializer);
+    sse_encode_String(self.category, serializer);
+    sse_encode_String(self.categoryLabel, serializer);
+    sse_encode_String(self.target, serializer);
+    sse_encode_String(self.summary, serializer);
+    sse_encode_list_String(self.tags, serializer);
+    sse_encode_opt_box_autoadd_i_32(self.amountMilli, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.radiusMilli, serializer);
+    sse_encode_opt_box_autoadd_u_8(self.levels, serializer);
+    sse_encode_list_effect_parameter_value_view(self.parameters, serializer);
+  }
+
+  @protected
+  void sse_encode_effect_parameter_value_view(
+    EffectParameterValueView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.label, serializer);
+    sse_encode_i_64(self.min, serializer);
+    sse_encode_i_64(self.max, serializer);
+    sse_encode_String(self.unit, serializer);
+    sse_encode_i_64(self.value, serializer);
+  }
+
+  @protected
+  void sse_encode_effect_preset_entry_view(
+    EffectPresetEntryView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_opt_box_autoadd_i_32(self.amountMilli, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.radiusMilli, serializer);
+    sse_encode_opt_box_autoadd_u_8(self.levels, serializer);
+    sse_encode_bool(self.bypassed, serializer);
+  }
+
+  @protected
+  void sse_encode_effect_preset_save_view(
+    EffectPresetSaveView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.ok, serializer);
+    sse_encode_String(self.code, serializer);
+    sse_encode_String(self.message, serializer);
+    sse_encode_String(self.file, serializer);
+  }
+
+  @protected
+  void sse_encode_effect_preset_view(
+    EffectPresetView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.slug, serializer);
+    sse_encode_u_32(self.effectCount, serializer);
+    sse_encode_u_32(self.bypassedCount, serializer);
+    sse_encode_String(self.blend, serializer);
+    sse_encode_String(self.summary, serializer);
+    sse_encode_list_effect_preset_entry_view(self.effects, serializer);
+    sse_encode_String(self.licence, serializer);
+    sse_encode_bool(self.needsCredit, serializer);
+    sse_encode_bool(self.commercialUse, serializer);
+    sse_encode_String(self.author, serializer);
+    sse_encode_String(self.origin, serializer);
+    sse_encode_String(self.source, serializer);
+    sse_encode_String(self.attribution, serializer);
+  }
+
+  @protected
+  void sse_encode_effect_preview_view(
+    EffectPreviewView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.ok, serializer);
+    sse_encode_String(self.code, serializer);
+    sse_encode_String(self.message, serializer);
+    sse_encode_list_prim_u_8_strict(self.png, serializer);
+    sse_encode_u_32(self.width, serializer);
+    sse_encode_u_32(self.height, serializer);
+  }
+
+  @protected
+  void sse_encode_effect_usage_view(
+    EffectUsageView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_String(self.favourites, serializer);
+    sse_encode_list_String(self.recent, serializer);
   }
 
   @protected
@@ -11122,6 +20613,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.executable, serializer);
     sse_encode_String(self.detail, serializer);
     sse_encode_bool(self.launchable, serializer);
+    sse_encode_opt_String(self.jobLabel, serializer);
+    sse_encode_opt_String(self.jobInputLabel, serializer);
+    sse_encode_list_String(self.jobInputExtensions, serializer);
   }
 
   @protected
@@ -11179,6 +20673,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_asset_entry_view(
+    List<AssetEntryView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_asset_entry_view(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_capability(
     List<Capability> self,
     SseSerializer serializer,
@@ -11191,6 +20697,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_companion_run_view(
+    List<CompanionRunView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_companion_run_view(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_decoder_probe_view(
     List<DecoderProbeView> self,
     SseSerializer serializer,
@@ -11199,6 +20717,66 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_decoder_probe_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_delivery_difference_view(
+    List<DeliveryDifferenceView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_delivery_difference_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_effect_catalog_entry_view(
+    List<EffectCatalogEntryView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_effect_catalog_entry_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_effect_parameter_value_view(
+    List<EffectParameterValueView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_effect_parameter_value_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_effect_preset_entry_view(
+    List<EffectPresetEntryView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_effect_preset_entry_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_effect_preset_view(
+    List<EffectPresetView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_effect_preset_view(item, serializer);
     }
   }
 
@@ -11275,6 +20853,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_prim_f_32_strict(
+    Float32List self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    serializer.buffer.putFloat32List(self);
+  }
+
+  @protected
   void sse_encode_list_prim_f_64_loose(
     List<double> self,
     SseSerializer serializer,
@@ -11297,6 +20885,38 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_prim_i_32_strict(
+    Int32List self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    serializer.buffer.putInt32List(self);
+  }
+
+  @protected
+  void sse_encode_list_prim_u_32_strict(
+    Uint32List self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    serializer.buffer.putUint32List(self);
+  }
+
+  @protected
+  void sse_encode_list_prim_u_8_loose(
+    List<int> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    serializer.buffer.putUint8List(
+      self is Uint8List ? self : Uint8List.fromList(self),
+    );
+  }
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
@@ -11304,6 +20924,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     serializer.buffer.putUint8List(self);
+  }
+
+  @protected
+  void sse_encode_list_project_audio_bus_view(
+    List<ProjectAudioBusView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_project_audio_bus_view(item, serializer);
+    }
   }
 
   @protected
@@ -11315,6 +20947,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_project_caption_cue_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_project_composition_dependency_view(
+    List<ProjectCompositionDependencyView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_project_composition_dependency_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_project_composition_view(
+    List<ProjectCompositionView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_project_composition_view(item, serializer);
     }
   }
 
@@ -11331,6 +20987,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_project_lut_view(
+    List<ProjectLutView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_project_lut_view(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_project_media_item_view(
     List<ProjectMediaItemView> self,
     SseSerializer serializer,
@@ -11339,6 +21007,54 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_project_media_item_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_project_missing_media_skip_view(
+    List<ProjectMissingMediaSkipView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_project_missing_media_skip_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_project_sequence_track_view(
+    List<ProjectSequenceTrackView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_project_sequence_track_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_project_sequence_view(
+    List<ProjectSequenceView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_project_sequence_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_project_shader_view(
+    List<ProjectShaderView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_project_shader_view(item, serializer);
     }
   }
 
@@ -11400,6 +21116,134 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     for (final item in self) {
       sse_encode_project_transcription_model_option_view(item, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_list_record_string_string(
+    List<(String, String)> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_record_string_string(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_remembered_group(
+    List<RememberedGroup> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_remembered_group(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_remembered_tab(
+    List<RememberedTab> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_remembered_tab(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_track_level_view(
+    List<TrackLevelView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_track_level_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_transition_preset_view(
+    List<TransitionPresetView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_transition_preset_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_user_asset_view(
+    List<UserAssetView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_user_asset_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_workspace_finding_view(
+    List<WorkspaceFindingView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_workspace_finding_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_workspace_group_record(
+    List<WorkspaceGroupRecord> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_workspace_group_record(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_workspace_project_record(
+    List<WorkspaceProjectRecord> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_workspace_project_record(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_loudness_target_view(
+    LoudnessTargetView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_loudness_view(LoudnessView self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_box_autoadd_f_32(self.integratedLufs, serializer);
+    sse_encode_opt_box_autoadd_f_32(self.broadcastDistanceLu, serializer);
+    sse_encode_opt_box_autoadd_f_32(self.streamingDistanceLu, serializer);
+    sse_encode_f_32(self.peakDbfs, serializer);
+    sse_encode_opt_box_autoadd_f_32(self.truePeakDbtp, serializer);
+    sse_encode_u_32(self.measuredBlocks, serializer);
   }
 
   @protected
@@ -11666,12 +21510,61 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_asset_bytes_view(
+    AssetBytesView? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_asset_bytes_view(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_asset_entry_view(
+    AssetEntryView? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_asset_entry_view(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_bool(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_delivery_receipt_view(
+    DeliveryReceiptView? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_delivery_receipt_view(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_f_32(double? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_f_32(self, serializer);
     }
   }
 
@@ -11696,6 +21589,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_loudness_target_view(
+    LoudnessTargetView? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_loudness_target_view(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_loudness_view(
+    LoudnessView? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_loudness_view(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_media_artifact_bytes_view(
     MediaArtifactBytesView? self,
     SseSerializer serializer,
@@ -11705,6 +21624,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_media_artifact_bytes_view(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_preview_scopes_view(
+    PreviewScopesView? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_preview_scopes_view(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_project_loudness_correction_view(
+    ProjectLoudnessCorrectionView? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_project_loudness_correction_view(self, serializer);
     }
   }
 
@@ -11816,6 +21761,42 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_track_level_view(
+    TrackLevelView? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_track_level_view(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_transition_reference_view(
+    TransitionReferenceView? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_transition_reference_view(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_16(int? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_u_16(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -11832,6 +21813,42 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_u_64(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_8(int? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_u_8(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_user_asset_view(
+    UserAssetView? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_user_asset_view(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_list_prim_u_8_strict(
+    Uint8List? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_list_prim_u_8_strict(self, serializer);
     }
   }
 
@@ -11857,6 +21874,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_preset_terms_input(
+    PresetTermsInput self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.licence, serializer);
+    sse_encode_String(self.author, serializer);
+    sse_encode_String(self.origin, serializer);
+    sse_encode_String(self.source, serializer);
+  }
+
+  @protected
   void sse_encode_preview_frame_step_view(
     PreviewFrameStepView self,
     SseSerializer serializer,
@@ -11875,6 +21904,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_preview_scopes_view(
+    PreviewScopesView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_prim_u_32_strict(self.luma, serializer);
+    sse_encode_list_prim_u_32_strict(self.red, serializer);
+    sse_encode_list_prim_u_32_strict(self.green, serializer);
+    sse_encode_list_prim_u_32_strict(self.blue, serializer);
+    sse_encode_list_prim_u_32_strict(self.waveform, serializer);
+    sse_encode_u_32(self.waveformColumns, serializer);
+    sse_encode_u_32(self.waveformBands, serializer);
+    sse_encode_list_prim_u_32_strict(self.vectorscope, serializer);
+    sse_encode_u_32(self.vectorscopeSize, serializer);
+    sse_encode_u_32(self.pixels, serializer);
+    sse_encode_u_32(self.peakLevel, serializer);
+    sse_encode_u_32(self.peakCount, serializer);
+    sse_encode_u_32(self.clippedLow, serializer);
+    sse_encode_u_32(self.clippedHigh, serializer);
+  }
+
+  @protected
   void sse_encode_project_action_result(
     ProjectActionResult self,
     SseSerializer serializer,
@@ -11887,6 +21938,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_project_audio_bus_view(
+    ProjectAudioBusView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.summary, serializer);
+    sse_encode_u_16(self.roomDecayMilliseconds, serializer);
+    sse_encode_u_16(self.roomMixHundredths, serializer);
+    sse_encode_bool(self.muted, serializer);
+    sse_encode_bool(self.solo, serializer);
+    sse_encode_i_32(self.gainMillidecibels, serializer);
+    sse_encode_i_16(self.panBasisPoints, serializer);
+  }
+
+  @protected
   void sse_encode_project_bridge_error(
     ProjectBridgeError self,
     SseSerializer serializer,
@@ -11894,6 +21962,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.code, serializer);
     sse_encode_String(self.message, serializer);
+  }
+
+  @protected
+  void sse_encode_project_bus_result(
+    ProjectBusResult self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.succeeded, serializer);
+    sse_encode_String(self.errorCode, serializer);
+    sse_encode_String(self.message, serializer);
+    sse_encode_String(self.busId, serializer);
   }
 
   @protected
@@ -11936,6 +22016,90 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       self.rotationMilliDegrees,
       serializer,
     );
+    sse_encode_list_project_keyframe_view(
+      self.maskCentreXBasisPoints,
+      serializer,
+    );
+    sse_encode_list_project_keyframe_view(
+      self.maskCentreYBasisPoints,
+      serializer,
+    );
+    sse_encode_list_project_keyframe_view(
+      self.maskWidthBasisPoints,
+      serializer,
+    );
+    sse_encode_list_project_keyframe_view(
+      self.maskHeightBasisPoints,
+      serializer,
+    );
+    sse_encode_list_project_keyframe_view(
+      self.maskRotationMilliDegrees,
+      serializer,
+    );
+  }
+
+  @protected
+  void sse_encode_project_clip_tracking_view(
+    ProjectClipTrackingView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.succeeded, serializer);
+    sse_encode_String(self.errorCode, serializer);
+    sse_encode_String(self.message, serializer);
+    sse_encode_u_32(self.keyframes, serializer);
+    sse_encode_f_32(self.movedPixelsX, serializer);
+    sse_encode_f_32(self.movedPixelsY, serializer);
+    sse_encode_u_32(self.measuredFrames, serializer);
+    sse_encode_u_32(self.sourceWidth, serializer);
+    sse_encode_u_32(self.sourceHeight, serializer);
+    sse_encode_u_32(self.workingFactor, serializer);
+    sse_encode_u_32(self.gaps, serializer);
+    sse_encode_bool(self.steady, serializer);
+  }
+
+  @protected
+  void sse_encode_project_composition_dependency_view(
+    ProjectCompositionDependencyView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.path, serializer);
+    sse_encode_String(self.digest, serializer);
+    sse_encode_bool(self.changed, serializer);
+    sse_encode_bool(self.missing, serializer);
+  }
+
+  @protected
+  void sse_encode_project_composition_refresh_view(
+    ProjectCompositionRefreshView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_bool(self.rendered, serializer);
+    sse_encode_String(self.refusal, serializer);
+    sse_encode_String(self.state, serializer);
+    sse_encode_String(self.output, serializer);
+    sse_encode_u_64(self.frameCount, serializer);
+    sse_encode_u_64(self.bytesWritten, serializer);
+  }
+
+  @protected
+  void sse_encode_project_composition_view(
+    ProjectCompositionView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.mediaId, serializer);
+    sse_encode_String(self.sourceKind, serializer);
+    sse_encode_String(self.source, serializer);
+    sse_encode_String(self.output, serializer);
+    sse_encode_String(self.state, serializer);
+    sse_encode_String(self.detail, serializer);
+    sse_encode_u_32(self.dependencies, serializer);
+    sse_encode_bool(self.autoRefresh, serializer);
   }
 
   @protected
@@ -11981,6 +22145,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_project_loudness_correction_view(
+    ProjectLoudnessCorrectionView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_loudness_target_view(self.target, serializer);
+    sse_encode_f_32(self.measuredLufs, serializer);
+    sse_encode_f_32(self.distanceLu, serializer);
+    sse_encode_i_32(self.gainMillidecibels, serializer);
+    sse_encode_bool(self.clamped, serializer);
+    sse_encode_bool(self.limiterEngaged, serializer);
+    sse_encode_bool(self.actionable, serializer);
+    sse_encode_String(self.summary, serializer);
+  }
+
+  @protected
+  void sse_encode_project_lut_view(
+    ProjectLutView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_u_32(self.size, serializer);
+    sse_encode_bool(self.is3D, serializer);
+  }
+
+  @protected
   void sse_encode_project_media_item_view(
     ProjectMediaItemView self,
     SseSerializer serializer,
@@ -11999,6 +22190,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.provenanceManifest, serializer);
     sse_encode_opt_String(self.provenanceOutput, serializer);
     sse_encode_opt_String(self.provenanceRecord, serializer);
+    sse_encode_bool(self.sourceAvailable, serializer);
+    sse_encode_opt_String(self.assetId, serializer);
+    sse_encode_opt_String(self.assetCredit, serializer);
     sse_encode_opt_box_autoadd_rational_time_view(
       self.containerDuration,
       serializer,
@@ -12027,6 +22221,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_64(self.offset, serializer);
     sse_encode_u_64(self.limit, serializer);
     sse_encode_opt_box_autoadd_u_64(self.nextOffset, serializer);
+  }
+
+  @protected
+  void sse_encode_project_missing_media_relink_view(
+    ProjectMissingMediaRelinkView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.succeeded, serializer);
+    sse_encode_String(self.errorCode, serializer);
+    sse_encode_String(self.errorMessage, serializer);
+    sse_encode_list_String(self.relinked, serializer);
+    sse_encode_list_project_missing_media_skip_view(self.skipped, serializer);
+  }
+
+  @protected
+  void sse_encode_project_missing_media_skip_view(
+    ProjectMissingMediaSkipView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.mediaId, serializer);
+    sse_encode_String(self.reason, serializer);
+    sse_encode_list_String(self.candidates, serializer);
   }
 
   @protected
@@ -12077,6 +22295,105 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.height, serializer);
     sse_encode_opt_String(self.errorCode, serializer);
     sse_encode_opt_String(self.errorMessage, serializer);
+    sse_encode_opt_box_autoadd_preview_scopes_view(self.scopes, serializer);
+    sse_encode_bool(self.carriesSound, serializer);
+    sse_encode_list_track_level_view(self.trackLevels, serializer);
+    sse_encode_opt_box_autoadd_track_level_view(self.masterLevels, serializer);
+    sse_encode_list_track_level_view(self.busLevels, serializer);
+    sse_encode_opt_box_autoadd_loudness_view(self.loudness, serializer);
+    sse_encode_list_prim_f_32_strict(self.spectrumDb, serializer);
+    sse_encode_list_prim_f_32_strict(self.spectrumEdgesHz, serializer);
+  }
+
+  @protected
+  void sse_encode_project_sequence_list_view(
+    ProjectSequenceListView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.projectId, serializer);
+    sse_encode_String(self.projectInstanceId, serializer);
+    sse_encode_u_64(self.projectRevision, serializer);
+    sse_encode_list_project_sequence_view(self.items, serializer);
+  }
+
+  @protected
+  void sse_encode_project_sequence_timeline_view(
+    ProjectSequenceTimelineView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.projectId, serializer);
+    sse_encode_String(self.projectInstanceId, serializer);
+    sse_encode_u_64(self.projectRevision, serializer);
+    sse_encode_String(self.sequenceId, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_opt_box_autoadd_rational_rate_view(
+      self.sequenceFrameRate,
+      serializer,
+    );
+    sse_encode_opt_box_autoadd_sequence_canvas_view(
+      self.sequenceCanvas,
+      serializer,
+    );
+    sse_encode_list_project_sequence_track_view(self.tracks, serializer);
+    sse_encode_list_project_timeline_marker_view(self.markers, serializer);
+    sse_encode_u_16(self.shutterBasisPoints, serializer);
+  }
+
+  @protected
+  void sse_encode_project_sequence_track_view(
+    ProjectSequenceTrackView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.trackId, serializer);
+    sse_encode_timeline_track_kind_view(self.kind, serializer);
+    sse_encode_project_timeline_track_state_view(self.state, serializer);
+    sse_encode_list_project_timeline_clip_view(self.clips, serializer);
+  }
+
+  @protected
+  void sse_encode_project_sequence_view(
+    ProjectSequenceView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_u_64(self.tracks, serializer);
+    sse_encode_u_64(self.clips, serializer);
+    sse_encode_opt_box_autoadd_rational_rate_view(
+      self.sequenceFrameRate,
+      serializer,
+    );
+    sse_encode_opt_box_autoadd_sequence_canvas_view(
+      self.sequenceCanvas,
+      serializer,
+    );
+  }
+
+  @protected
+  void sse_encode_project_shader_list_view(
+    ProjectShaderListView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.projectId, serializer);
+    sse_encode_String(self.projectInstanceId, serializer);
+    sse_encode_u_64(self.projectRevision, serializer);
+    sse_encode_list_project_shader_view(self.items, serializer);
+  }
+
+  @protected
+  void sse_encode_project_shader_view(
+    ProjectShaderView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.source, serializer);
   }
 
   @protected
@@ -12135,6 +22452,56 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_rational_time_view(self.fadeIn, serializer);
     sse_encode_rational_time_view(self.fadeOut, serializer);
     sse_encode_u_32(self.noiseReductionDecibels, serializer);
+    sse_encode_bool(self.eqPresent, serializer);
+    sse_encode_u_16(self.eqLowFrequencyHz, serializer);
+    sse_encode_i_16(self.eqLowGainMillidecibels, serializer);
+    sse_encode_u_16(self.eqMidFrequencyHz, serializer);
+    sse_encode_i_16(self.eqMidGainMillidecibels, serializer);
+    sse_encode_u_16(self.eqMidQHundredths, serializer);
+    sse_encode_u_16(self.eqHighFrequencyHz, serializer);
+    sse_encode_i_16(self.eqHighGainMillidecibels, serializer);
+    sse_encode_bool(self.updateEq, serializer);
+    sse_encode_bool(self.compressorPresent, serializer);
+    sse_encode_i_32(self.compressorThresholdMillidecibels, serializer);
+    sse_encode_u_16(self.compressorRatioHundredths, serializer);
+    sse_encode_u_16(self.compressorAttackMilliseconds, serializer);
+    sse_encode_u_16(self.compressorReleaseMilliseconds, serializer);
+    sse_encode_i_16(self.compressorMakeupMillidecibels, serializer);
+    sse_encode_bool(self.updateCompressor, serializer);
+    sse_encode_bool(self.echoPresent, serializer);
+    sse_encode_u_16(self.echoDelayMilliseconds, serializer);
+    sse_encode_u_16(self.echoFeedbackHundredths, serializer);
+    sse_encode_u_16(self.echoMixHundredths, serializer);
+    sse_encode_u_16(self.echoDampingHz, serializer);
+    sse_encode_bool(self.updateEcho, serializer);
+    sse_encode_bool(self.gainCurvePresent, serializer);
+    sse_encode_String(self.gainCurve, serializer);
+    sse_encode_bool(self.updateGainCurve, serializer);
+    sse_encode_bool(self.panCurvePresent, serializer);
+    sse_encode_String(self.panCurve, serializer);
+    sse_encode_bool(self.updatePanCurve, serializer);
+    sse_encode_bool(self.voiceEnhancePresent, serializer);
+    sse_encode_u_16(self.humHz, serializer);
+    sse_encode_u_8(self.deEssHundredths, serializer);
+    sse_encode_u_8(self.deReverbHundredths, serializer);
+    sse_encode_bool(self.updateVoiceEnhance, serializer);
+    sse_encode_bool(self.reverbPresent, serializer);
+    sse_encode_u_16(self.reverbDecayMilliseconds, serializer);
+    sse_encode_u_16(self.reverbMixHundredths, serializer);
+    sse_encode_u_16(self.reverbSizeHundredths, serializer);
+    sse_encode_u_16(self.reverbDampingHundredths, serializer);
+    sse_encode_bool(self.updateReverb, serializer);
+    sse_encode_bool(self.chorusPresent, serializer);
+    sse_encode_u_16(self.chorusRateMillihertz, serializer);
+    sse_encode_u_16(self.chorusDepthHundredthsMs, serializer);
+    sse_encode_u_16(self.chorusMixHundredths, serializer);
+    sse_encode_u_8(self.chorusVoices, serializer);
+    sse_encode_bool(self.updateChorus, serializer);
+    sse_encode_bool(self.pitchPresent, serializer);
+    sse_encode_i_16(self.pitchSemitonesHundredths, serializer);
+    sse_encode_u_16(self.pitchMixHundredths, serializer);
+    sse_encode_bool(self.pitchPreserveFormants, serializer);
+    sse_encode_bool(self.updatePitch, serializer);
   }
 
   @protected
@@ -12161,9 +22528,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.clipId, serializer);
+    sse_encode_opt_String(self.link, serializer);
     sse_encode_timeline_clip_content_kind_view(self.contentKind, serializer);
+    sse_encode_opt_String(self.mediaName, serializer);
     sse_encode_rational_rate_view(self.playbackRate, serializer);
     sse_encode_bool(self.reversed, serializer);
+    sse_encode_bool(self.hasAudio, serializer);
     sse_encode_bool(self.frozen, serializer);
     sse_encode_opt_String(self.mediaId, serializer);
     sse_encode_opt_String(self.text, serializer);
@@ -12175,6 +22545,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_rational_time_view(self.timelineDuration, serializer);
     sse_encode_opt_box_autoadd_rational_time_view(self.sourceStart, serializer);
     sse_encode_bool(self.animated, serializer);
+    sse_encode_opt_String(self.sequenceId, serializer);
+    sse_encode_opt_String(self.sequenceName, serializer);
   }
 
   @protected
@@ -12221,6 +22593,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       self.sequenceCanvas,
       serializer,
     );
+    sse_encode_u_16(self.shutterBasisPoints, serializer);
+    sse_encode_i_32(self.masterGainMillidecibels, serializer);
+    sse_encode_opt_box_autoadd_i_32(
+      self.masterCeilingMillidecibels,
+      serializer,
+    );
   }
 
   @protected
@@ -12253,6 +22631,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.visible, serializer);
     sse_encode_bool(self.muted, serializer);
     sse_encode_bool(self.solo, serializer);
+    sse_encode_i_32(self.gainMillidecibels, serializer);
+    sse_encode_i_16(self.panBasisPoints, serializer);
+    sse_encode_list_effect_preset_entry_view(self.effects, serializer);
+    sse_encode_bool(self.updateEffects, serializer);
+    sse_encode_opt_String(self.bus, serializer);
+    sse_encode_bool(self.updateBus, serializer);
+    sse_encode_u_16(self.sendBasisPoints, serializer);
+    sse_encode_bool(self.updateSend, serializer);
+    sse_encode_bool(self.sendIsPreFader, serializer);
+    sse_encode_bool(self.updateSendPreFader, serializer);
   }
 
   @protected
@@ -12277,6 +22665,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.projectInstanceId, serializer);
     sse_encode_u_64(self.projectRevision, serializer);
     sse_encode_list_project_timeline_track_view(self.items, serializer);
+    sse_encode_list_project_audio_bus_view(self.buses, serializer);
   }
 
   @protected
@@ -12297,18 +22686,125 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_16(self.cropRightBasisPoints, serializer);
     sse_encode_u_16(self.cropBottomBasisPoints, serializer);
     sse_encode_u_16(self.opacityBasisPoints, serializer);
+    sse_encode_u_8(self.blendKind, serializer);
+    sse_encode_bool(self.updateBlend, serializer);
+    sse_encode_bool(self.adjustment, serializer);
+    sse_encode_bool(self.updateAdjustment, serializer);
+    sse_encode_u_8(self.maskShapeKind, serializer);
+    sse_encode_u_16(self.maskCentreXBasisPoints, serializer);
+    sse_encode_u_16(self.maskCentreYBasisPoints, serializer);
+    sse_encode_u_16(self.maskWidthBasisPoints, serializer);
+    sse_encode_u_16(self.maskHeightBasisPoints, serializer);
+    sse_encode_i_32(self.maskRotationMilliDegrees, serializer);
+    sse_encode_u_16(self.maskFeatherBasisPoints, serializer);
+    sse_encode_bool(self.maskInverted, serializer);
+    sse_encode_bool(self.updateMask, serializer);
+    sse_encode_bool(self.chromaKeyPresent, serializer);
+    sse_encode_u_8(self.keyRed, serializer);
+    sse_encode_u_8(self.keyGreen, serializer);
+    sse_encode_u_8(self.keyBlue, serializer);
+    sse_encode_u_16(self.keySimilarityBasisPoints, serializer);
+    sse_encode_u_16(self.keySmoothnessBasisPoints, serializer);
+    sse_encode_u_16(self.keySpillBasisPoints, serializer);
+    sse_encode_bool(self.updateChromaKey, serializer);
+    sse_encode_bool(self.cornerPinPresent, serializer);
+    sse_encode_i_32(self.cornerPinTopLeftXBasisPoints, serializer);
+    sse_encode_i_32(self.cornerPinTopLeftYBasisPoints, serializer);
+    sse_encode_i_32(self.cornerPinTopRightXBasisPoints, serializer);
+    sse_encode_i_32(self.cornerPinTopRightYBasisPoints, serializer);
+    sse_encode_i_32(self.cornerPinBottomRightXBasisPoints, serializer);
+    sse_encode_i_32(self.cornerPinBottomRightYBasisPoints, serializer);
+    sse_encode_i_32(self.cornerPinBottomLeftXBasisPoints, serializer);
+    sse_encode_i_32(self.cornerPinBottomLeftYBasisPoints, serializer);
+    sse_encode_bool(self.updateCornerPin, serializer);
+    sse_encode_String(self.curveMaster, serializer);
+    sse_encode_String(self.curveRed, serializer);
+    sse_encode_String(self.curveGreen, serializer);
+    sse_encode_String(self.curveBlue, serializer);
+    sse_encode_bool(self.updateCurves, serializer);
+    sse_encode_i_16(self.wheelShadowsBlueAmber, serializer);
+    sse_encode_i_16(self.wheelShadowsGreenMagenta, serializer);
+    sse_encode_i_16(self.wheelShadowsLumaCodes, serializer);
+    sse_encode_i_16(self.wheelMidtonesBlueAmber, serializer);
+    sse_encode_i_16(self.wheelMidtonesGreenMagenta, serializer);
+    sse_encode_i_16(self.wheelMidtonesLumaCodes, serializer);
+    sse_encode_i_16(self.wheelHighlightsBlueAmber, serializer);
+    sse_encode_i_16(self.wheelHighlightsGreenMagenta, serializer);
+    sse_encode_i_16(self.wheelHighlightsLumaCodes, serializer);
+    sse_encode_bool(self.updateWheels, serializer);
+    sse_encode_String(self.lutName, serializer);
+    sse_encode_u_16(self.lutAmountBasisPoints, serializer);
+    sse_encode_bool(self.updateLut, serializer);
+    sse_encode_String(self.shaderName, serializer);
+    sse_encode_u_16(self.shaderAmountBasisPoints, serializer);
+    sse_encode_list_prim_i_32_strict(self.shaderParametersMilli, serializer);
+    sse_encode_bool(self.updateShader, serializer);
     sse_encode_i_16(self.brightnessAmountMilli, serializer);
     sse_encode_u_16(self.contrastAmountMilli, serializer);
     sse_encode_u_16(self.saturationAmountMilli, serializer);
     sse_encode_u_32(self.gaussianBlurRadiusMilli, serializer);
+    sse_encode_i_16(self.exposureStopsMilli, serializer);
+    sse_encode_i_16(self.temperatureAmountMilli, serializer);
+    sse_encode_i_16(self.tintAmountMilli, serializer);
+    sse_encode_i_16(self.vibranceAmountMilli, serializer);
+    sse_encode_u_16(self.vignetteAmountMilli, serializer);
+    sse_encode_u_16(self.sharpenAmountMilli, serializer);
+    sse_encode_u_32(self.sharpenRadiusMilli, serializer);
+    sse_encode_u_8(self.posterizeLevels, serializer);
+    sse_encode_i_32(self.hueRotateDegreesMilli, serializer);
+    sse_encode_u_32(self.motionBlurDistanceMilli, serializer);
+    sse_encode_i_32(self.spinBlurSweepMilliDegrees, serializer);
+    sse_encode_bool(self.updateSpinBlur, serializer);
+    sse_encode_u_16(self.zoomBlurAmountBasisPoints, serializer);
+    sse_encode_bool(self.updateZoomBlur, serializer);
+    sse_encode_u_32(self.glowRadiusMilli, serializer);
+    sse_encode_u_16(self.glowAmountBasisPoints, serializer);
+    sse_encode_bool(self.updateGlow, serializer);
+    sse_encode_u_16(self.grainAmountBasisPoints, serializer);
+    sse_encode_u_8(self.grainSizeHundredths, serializer);
+    sse_encode_bool(self.updateGrain, serializer);
+    sse_encode_u_16(self.shadowLiftBasisPoints, serializer);
+    sse_encode_u_16(self.highlightRecoverBasisPoints, serializer);
+    sse_encode_bool(self.updateShadowHighlight, serializer);
+    sse_encode_u_16(self.clarityAmountBasisPoints, serializer);
+    sse_encode_u_32(self.clarityRadiusMilli, serializer);
+    sse_encode_bool(self.updateClarity, serializer);
+    sse_encode_u_32(self.pixelateSizeMilli, serializer);
+    sse_encode_bool(self.updatePixelate, serializer);
+    sse_encode_u_32(self.glitchDistanceMilli, serializer);
+    sse_encode_u_32(self.glitchBandMilli, serializer);
+    sse_encode_bool(self.updateGlitch, serializer);
+    sse_encode_u_16(self.edgeDetectAmountBasisPoints, serializer);
+    sse_encode_bool(self.updateEdgeDetect, serializer);
+    sse_encode_u_16(self.sketchAmountBasisPoints, serializer);
+    sse_encode_bool(self.updateSketch, serializer);
+    sse_encode_u_32(self.vhsChromaShiftMilli, serializer);
+    sse_encode_u_16(self.vhsScanlineBasisPoints, serializer);
+    sse_encode_bool(self.updateVhs, serializer);
+    sse_encode_i_32(self.motionBlurAngleMilliDegrees, serializer);
+    sse_encode_list_prim_u_8_strict(self.effectStack, serializer);
+    sse_encode_bool(self.updateEffectStack, serializer);
+    sse_encode_u_32(self.effectBypassedMask, serializer);
+    sse_encode_bool(self.updateEffectBypass, serializer);
     sse_encode_bool(self.updateBrightness, serializer);
     sse_encode_bool(self.updateContrast, serializer);
     sse_encode_bool(self.updateSaturation, serializer);
     sse_encode_bool(self.updateGaussianBlur, serializer);
+    sse_encode_bool(self.updateExposure, serializer);
+    sse_encode_bool(self.updateTemperature, serializer);
+    sse_encode_bool(self.updateTint, serializer);
+    sse_encode_bool(self.updateVibrance, serializer);
+    sse_encode_bool(self.updateVignette, serializer);
+    sse_encode_bool(self.updateSharpen, serializer);
+    sse_encode_bool(self.updatePosterize, serializer);
+    sse_encode_bool(self.updateHueRotate, serializer);
+    sse_encode_bool(self.updateMotionBlur, serializer);
     sse_encode_u_8(self.transitionInKind, serializer);
     sse_encode_rational_time_view(self.transitionInDuration, serializer);
+    sse_encode_u_8(self.transitionInEasing, serializer);
     sse_encode_u_8(self.transitionOutKind, serializer);
     sse_encode_rational_time_view(self.transitionOutDuration, serializer);
+    sse_encode_u_8(self.transitionOutEasing, serializer);
     sse_encode_bool(self.updateTransitionIn, serializer);
     sse_encode_bool(self.updateTransitionOut, serializer);
     sse_encode_opt_box_autoadd_project_timeline_audio_settings_view(
@@ -12429,6 +22925,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_record_string_string(
+    (String, String) self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.$1, serializer);
+    sse_encode_String(self.$2, serializer);
+  }
+
+  @protected
   void sse_encode_recovery_action_result(
     RecoveryActionResult self,
     SseSerializer serializer,
@@ -12452,6 +22958,41 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.recoveryName, serializer);
     sse_encode_String(self.conflictReason, serializer);
     sse_encode_String(self.message, serializer);
+  }
+
+  @protected
+  void sse_encode_remembered_group(
+    RememberedGroup self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_bool(self.collapsed, serializer);
+  }
+
+  @protected
+  void sse_encode_remembered_session(
+    RememberedSession self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_remembered_tab(self.tabs, serializer);
+    sse_encode_String(self.activeProjectId, serializer);
+    sse_encode_list_remembered_group(self.groups, serializer);
+  }
+
+  @protected
+  void sse_encode_remembered_tab(RememberedTab self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.projectId, serializer);
+    sse_encode_String(self.path, serializer);
+    sse_encode_String(self.playhead, serializer);
+    sse_encode_opt_String(self.selectedClipId, serializer);
+    sse_encode_opt_String(self.selectedTrackId, serializer);
+    sse_encode_i_64(self.scrollPixels, serializer);
+    sse_encode_i_64(self.zoomPerMille, serializer);
+    sse_encode_String(self.groupId, serializer);
   }
 
   @protected
@@ -12546,6 +23087,67 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_track_level_view(
+    TrackLevelView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.trackId, serializer);
+    sse_encode_f_32(self.peakDb, serializer);
+    sse_encode_f_32(self.rmsDb, serializer);
+    sse_encode_u_32(self.clippedSamples, serializer);
+  }
+
+  @protected
+  void sse_encode_transition_preset_save_view(
+    TransitionPresetSaveView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.ok, serializer);
+    sse_encode_String(self.code, serializer);
+    sse_encode_String(self.message, serializer);
+    sse_encode_String(self.file, serializer);
+  }
+
+  @protected
+  void sse_encode_transition_preset_view(
+    TransitionPresetView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.slug, serializer);
+    sse_encode_String(self.kind, serializer);
+    sse_encode_String(self.kindLabel, serializer);
+    sse_encode_i_64(self.durationNumerator, serializer);
+    sse_encode_u_32(self.durationDenominator, serializer);
+    sse_encode_u_8(self.easing, serializer);
+    sse_encode_String(self.easingLabel, serializer);
+    sse_encode_String(self.summary, serializer);
+    sse_encode_String(self.side, serializer);
+    sse_encode_String(self.sideLabel, serializer);
+    sse_encode_String(self.licence, serializer);
+    sse_encode_bool(self.needsCredit, serializer);
+    sse_encode_bool(self.commercialUse, serializer);
+    sse_encode_String(self.author, serializer);
+    sse_encode_String(self.origin, serializer);
+    sse_encode_String(self.source, serializer);
+    sse_encode_String(self.attribution, serializer);
+  }
+
+  @protected
+  void sse_encode_transition_reference_view(
+    TransitionReferenceView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.kind, serializer);
+    sse_encode_i_64(self.durationNumerator, serializer);
+    sse_encode_u_32(self.durationDenominator, serializer);
+  }
+
+  @protected
   void sse_encode_u_16(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putUint16(self);
@@ -12575,9 +23177,108 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_user_asset_licence_input(
+    UserAssetLicenceInput self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_bool(self.requiresAttribution, serializer);
+    sse_encode_bool(self.allowsCommercialUse, serializer);
+    sse_encode_bool(self.allowsDerivatives, serializer);
+    sse_encode_bool(self.shareAlike, serializer);
+  }
+
+  @protected
+  void sse_encode_user_asset_result(
+    UserAssetResult self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.succeeded, serializer);
+    sse_encode_String(self.errorCode, serializer);
+    sse_encode_String(self.message, serializer);
+    sse_encode_opt_box_autoadd_user_asset_view(self.asset, serializer);
+  }
+
+  @protected
+  void sse_encode_user_asset_view(
+    UserAssetView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.label, serializer);
+    sse_encode_String(self.kind, serializer);
+    sse_encode_String(self.summary, serializer);
+    sse_encode_String(self.licence, serializer);
+    sse_encode_bool(self.needsCredit, serializer);
+    sse_encode_bool(self.commercialUse, serializer);
+    sse_encode_bool(self.derivatives, serializer);
+    sse_encode_bool(self.shareAlike, serializer);
+    sse_encode_String(self.attribution, serializer);
+    sse_encode_String(self.origin, serializer);
+    sse_encode_String(self.author, serializer);
+    sse_encode_String(self.sha256, serializer);
+    sse_encode_u_64(self.bytes, serializer);
+    sse_encode_String(self.file, serializer);
+    sse_encode_String(self.state, serializer);
+    sse_encode_String(self.stateMessage, serializer);
+  }
+
+  @protected
   void sse_encode_usize(BigInt self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putBigUint64(self);
+  }
+
+  @protected
+  void sse_encode_workspace_finding_view(
+    WorkspaceFindingView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.kind, serializer);
+    sse_encode_String(self.message, serializer);
+    sse_encode_String(self.path, serializer);
+  }
+
+  @protected
+  void sse_encode_workspace_group_record(
+    WorkspaceGroupRecord self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.groupId, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.path, serializer);
+    sse_encode_list_String(self.tags, serializer);
+    sse_encode_u_32(self.projectCount, serializer);
+  }
+
+  @protected
+  void sse_encode_workspace_project_record(
+    WorkspaceProjectRecord self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.projectId, serializer);
+    sse_encode_String(self.path, serializer);
+    sse_encode_String(self.groupId, serializer);
+    sse_encode_String(self.forkedFrom, serializer);
+    sse_encode_String(self.forkedAtRevision, serializer);
+  }
+
+  @protected
+  void sse_encode_workspace_view(WorkspaceView self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.workspaceId, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.root, serializer);
+    sse_encode_list_workspace_group_record(self.groups, serializer);
+    sse_encode_list_workspace_project_record(self.projects, serializer);
+    sse_encode_list_workspace_project_record(self.looseProjects, serializer);
+    sse_encode_u_32(self.projectCount, serializer);
   }
 }
 
@@ -12602,6 +23303,93 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
         .instance
         .api
         .rust_arc_decrement_strong_count_ProjectHostHandlePtr,
+  );
+
+  /// Adds a marker to the SEQUENCE a drill-in is showing.
+  ///
+  /// The panel hides **Add marker at playhead** inside a sequence, and its own comment says
+  /// why: "`record` refuses to write a marker anywhere but the project's own timeline". That
+  /// was true of the BRIDGE, not of the engine — `timeline.marker.add` is one of the twenty-
+  /// seven verbs a sequence may run — so the control was missing for a reason that did not
+  /// exist, and a shot could not be marked at all while the same operation worked from the
+  /// terminal. Found by walking the scoped verbs and asking which of them the panel offered.
+  Future<ProjectActionResult> addSequenceMarker({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required PlatformInt64 timelineTimeNumerator,
+    required int timelineTimeDenominator,
+    required String label,
+  }) => RustLib.instance.api.crateApiProjectProjectHostHandleAddSequenceMarker(
+    that: this,
+    projectId: projectId,
+    projectInstanceId: projectInstanceId,
+    expectedRevision: expectedRevision,
+    sequenceId: sequenceId,
+    timelineTimeNumerator: timelineTimeNumerator,
+    timelineTimeDenominator: timelineTimeDenominator,
+    label: label,
+  );
+
+  /// Adds a track INSIDE a held sequence.
+  ///
+  /// Its own verb rather than a caller-supplied `timeline.track.add` argument object,
+  /// because the track's ID is the ENGINE's to mint: a window that made one would need
+  /// a UUID generator for a number it never shows anybody, and two windows racing would
+  /// each believe they had picked a fresh one.
+  Future<ProjectActionResult> addSequenceTrack({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required TimelineTrackKindView kind,
+  }) => RustLib.instance.api.crateApiProjectProjectHostHandleAddSequenceTrack(
+    that: this,
+    projectId: projectId,
+    projectInstanceId: projectInstanceId,
+    expectedRevision: expectedRevision,
+    sequenceId: sequenceId,
+    kind: kind,
+  );
+
+  /// Adds a shader to the project's library.
+  ///
+  /// Its own verb rather than a field on a clip's settings: a shader is the project's,
+  /// not a clip's, and the same source can be named by many layers.
+  Future<ProjectActionResult> addShader({
+    required String name,
+    required String source,
+  }) => RustLib.instance.api.crateApiProjectProjectHostHandleAddShader(
+    that: this,
+    name: name,
+    source: source,
+  );
+
+  /// Appends a named bus, or replaces one of the same id.
+  ///
+  /// The whole set is written, so this READ-modify-writes the buses the project
+  /// holds. That is the same rule the track-state command follows: a command that
+  /// names one entry must start from the list the project has, or it erases every
+  /// entry it does not mention.
+  ///
+  /// Returns the id it wrote, so a surface can select the group it just made
+  /// instead of asking which one is new.
+  Future<ProjectBusResult> addTimelineBus({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String name,
+    required int roomDecayMilliseconds,
+    required int roomMixHundredths,
+  }) => RustLib.instance.api.crateApiProjectProjectHostHandleAddTimelineBus(
+    that: this,
+    projectId: projectId,
+    projectInstanceId: projectInstanceId,
+    expectedRevision: expectedRevision,
+    name: name,
+    roomDecayMilliseconds: roomDecayMilliseconds,
+    roomMixHundredths: roomMixHundredths,
   );
 
   Future<ProjectActionResult> addTimelineMarker({
@@ -12643,6 +23431,19 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
       .crateApiProjectProjectHostHandleBeginTranscriptionModelDownload(
         that: this,
         modelId: modelId,
+      );
+
+  /// Stops a render between frames.
+  Future<ProjectExportJobView> cancelCompositionRender({
+    required String projectId,
+    required String projectInstanceId,
+    required String jobId,
+  }) => RustLib.instance.api
+      .crateApiProjectProjectHostHandleCancelCompositionRender(
+        that: this,
+        projectId: projectId,
+        projectInstanceId: projectInstanceId,
+        jobId: jobId,
       );
 
   Future<ProjectExportJobView> cancelExport({
@@ -12706,6 +23507,87 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
     discardRecoveryCheckpoint: discardRecoveryCheckpoint,
   );
 
+  /// The files one render reads beside its own source, and which of them moved.
+  ///
+  /// Answering per link rather than with the list because the answer is only wanted
+  /// when a person asks what changed: a panel that read every dependency of every
+  /// link to draw a row would stat the whole folder on each refresh for a number the
+  /// row already carries.
+  Future<List<ProjectCompositionDependencyView>> compositionDependencies({
+    required String id,
+  }) => RustLib.instance.api
+      .crateApiProjectProjectHostHandleCompositionDependencies(
+        that: this,
+        id: id,
+      );
+
+  /// A cheap fingerprint of the composition ledger and every file it names.
+  ///
+  /// The window polls this to decide whether the panel is worth reading again. It
+  /// opens no file: a source and each of its images contribute their length and
+  /// modification time, so an unchanged folder costs a few `stat` calls rather than
+  /// a read of every byte a render consumed.
+  ///
+  /// It answers "has anything moved", NOT "is the render current" — two pictures of
+  /// the same length written inside one clock tick share a fingerprint, and that is
+  /// why the state itself still reads the bytes. A ledger that cannot be read has no
+  /// fingerprint to give, so the caller keeps whatever it last saw instead of being
+  /// told the folder changed.
+  Future<BigInt> compositionFingerprint() => RustLib.instance.api
+      .crateApiProjectProjectHostHandleCompositionFingerprint(that: this);
+
+  /// What a render started by [`Self::render_composition`] is doing.
+  Future<ProjectExportJobView> compositionRenderStatus({
+    required String projectId,
+    required String projectInstanceId,
+    required String jobId,
+  }) => RustLib.instance.api
+      .crateApiProjectProjectHostHandleCompositionRenderStatus(
+        that: this,
+        projectId: projectId,
+        projectInstanceId: projectInstanceId,
+        jobId: jobId,
+      );
+
+  /// Makes a sequence, and answers the row it made.
+  ///
+  /// A CREATION verb rather than a field on a clip: a sequence carries a timeline of
+  /// its own, and a timeline is filled clip by clip through the timeline's own
+  /// commands. The name is the person's; the id is generated here so the caller
+  /// cannot collide with one another window just made.
+  Future<ProjectActionResult> createTimelineSequence({
+    required String name,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+    required int canvasWidth,
+    required int canvasHeight,
+  }) => RustLib.instance.api
+      .crateApiProjectProjectHostHandleCreateTimelineSequence(
+        that: this,
+        name: name,
+        frameRateNumerator: frameRateNumerator,
+        frameRateDenominator: frameRateDenominator,
+        canvasWidth: canvasWidth,
+        canvasHeight: canvasHeight,
+      );
+
+  /// Deletes a marker inside the SEQUENCE a drill-in is showing.
+  Future<ProjectActionResult> deleteSequenceMarker({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String markerId,
+  }) =>
+      RustLib.instance.api.crateApiProjectProjectHostHandleDeleteSequenceMarker(
+        that: this,
+        projectId: projectId,
+        projectInstanceId: projectInstanceId,
+        expectedRevision: expectedRevision,
+        sequenceId: sequenceId,
+        markerId: markerId,
+      );
+
   Future<ProjectActionResult> deleteTimelineClip({
     required String projectId,
     required String projectInstanceId,
@@ -12731,6 +23613,26 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
         projectInstanceId: projectInstanceId,
         expectedRevision: expectedRevision,
         markerId: markerId,
+      );
+
+  /// Reads the receipt an export left beside its output, and compares it with this
+  /// project.
+  ///
+  /// The export dialog promises "a receipt named after the file is written beside
+  /// it, so you can tell later which project and which settings produced this".
+  /// The CLI could keep that promise — `or project receipt` — and the window could
+  /// not, so the one person the sentence is addressed to had to leave the app and
+  /// run a command they would have to know exists.
+  ///
+  /// The path is the delivered file (or the sequence FOLDER), not the sidecar: a
+  /// person knows what they exported, and `episode.mp4.snapshot.json` is a name the
+  /// app chose on their behalf. Answering `None` for a delivery with no receipt
+  /// distinguishes "the receipt could not be read" from "this project agrees with
+  /// it", which are different sentences to show.
+  Future<DeliveryReceiptView?> deliveryReceipt({required String destination}) =>
+      RustLib.instance.api.crateApiProjectProjectHostHandleDeliveryReceipt(
+        that: this,
+        destination: destination,
       );
 
   Future<ProjectActionResult> duckTimelineClip({
@@ -12835,6 +23737,7 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
         clipId: clipId,
       );
 
+  /// Imports one file as ordinary media, recording no catalogue asset.
   Future<ProjectActionResult> importMedia({
     required String projectId,
     required String projectInstanceId,
@@ -12847,6 +23750,28 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
     expectedRevision: expectedRevision,
     path: path,
   );
+
+  /// Imports one file, optionally recording the catalogue asset its bytes are.
+  ///
+  /// `asset_id` is what makes the credit answerable from the project: a fader, a
+  /// licence correction in a later build, or `or assets credits --project` all
+  /// need to know which entry produced a file, and the file's own bytes are the
+  /// only other witness — a witness the editor would have to hash on every open.
+  Future<ProjectActionResult> importMediaRecording({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String path,
+    String? assetId,
+  }) =>
+      RustLib.instance.api.crateApiProjectProjectHostHandleImportMediaRecording(
+        that: this,
+        projectId: projectId,
+        projectInstanceId: projectInstanceId,
+        expectedRevision: expectedRevision,
+        path: path,
+        assetId: assetId,
+      );
 
   /// Applies user-reviewed caption cues through the same validated project
   /// command used by caption-file import. The bridge never mutates project
@@ -12877,6 +23802,82 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
         projectInstanceId: projectInstanceId,
         expectedRevision: expectedRevision,
         path: path,
+      );
+
+  /// Puts a TEXT clip inside a held sequence.
+  ///
+  /// The gap this closes: the window could make a sequence, add a track to it and take
+  /// a clip out, but had no way to put one IN — so every sequence made in the window
+  /// stayed empty and a compound clip drawing it was transparent. The panel showed
+  /// "no clips" and the only door was the CLI.
+  ///
+  /// Text rather than media, deliberately: a media clip needs a `MediaId` from the
+  /// library plus a source range, and the panel that would offer those is the timeline
+  /// itself. A title is what a person can type today with nothing else on screen, and
+  /// it is enough to make a sequence stop being an empty rectangle.
+  ///
+  /// `timeline.clip.insert_content` with the engine's own settings shape — spelled
+  /// through `ClipSettings`/`VisualSettings` rather than as a JSON literal, because a
+  /// literal is a second definition of the envelope and goes stale the day a field is
+  /// added.
+  /// Puts a caption clip inside the SEQUENCE a drill-in is showing.
+  ///
+  /// The engine allows one on a caption track, exactly as it allows a title on a text track —
+  /// `timeline.clip.insert_content` is scoped and the pair `(Caption, Caption)` is one of the
+  /// four legal pairs. The bridge had only the TEXT door, so a sequence could hold a title and
+  /// never a caption, and the sequence panel listed "Caption" as a track kind it could add
+  /// while offering nothing that could then go on it: a track a person can create and never
+  /// use is worse than an absent one.
+  Future<ProjectActionResult> insertSequenceCaptionClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+    required PlatformInt64 timelineStartNumerator,
+    required int timelineStartDenominator,
+    required PlatformInt64 timelineDurationNumerator,
+    required int timelineDurationDenominator,
+    required String text,
+  }) => RustLib.instance.api
+      .crateApiProjectProjectHostHandleInsertSequenceCaptionClip(
+        that: this,
+        projectId: projectId,
+        projectInstanceId: projectInstanceId,
+        expectedRevision: expectedRevision,
+        sequenceId: sequenceId,
+        trackId: trackId,
+        timelineStartNumerator: timelineStartNumerator,
+        timelineStartDenominator: timelineStartDenominator,
+        timelineDurationNumerator: timelineDurationNumerator,
+        timelineDurationDenominator: timelineDurationDenominator,
+        text: text,
+      );
+
+  Future<ProjectActionResult> insertSequenceTextClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+    required PlatformInt64 timelineStartNumerator,
+    required int timelineStartDenominator,
+    required PlatformInt64 timelineDurationNumerator,
+    required int timelineDurationDenominator,
+    required String text,
+  }) => RustLib.instance.api
+      .crateApiProjectProjectHostHandleInsertSequenceTextClip(
+        that: this,
+        projectId: projectId,
+        projectInstanceId: projectInstanceId,
+        expectedRevision: expectedRevision,
+        sequenceId: sequenceId,
+        trackId: trackId,
+        timelineStartNumerator: timelineStartNumerator,
+        timelineStartDenominator: timelineStartDenominator,
+        timelineDurationNumerator: timelineDurationNumerator,
+        timelineDurationDenominator: timelineDurationDenominator,
+        text: text,
       );
 
   Future<ProjectActionResult> insertTimelineClip({
@@ -12910,6 +23911,35 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
     overwriteSplitClipId: overwriteSplitClipId,
   );
 
+  /// Places a compound clip: a clip whose picture is a held sequence.
+  ///
+  /// Its own verb rather than a `content` argument on the text one, because a
+  /// compound clip is not text: it has no text, no font and no formatting, and a
+  /// shared entry point would have to accept arguments it must ignore.
+  Future<ProjectActionResult> insertTimelineCompoundClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String trackId,
+    required String sequenceId,
+    required PlatformInt64 timelineStartNumerator,
+    required int timelineStartDenominator,
+    required PlatformInt64 timelineDurationNumerator,
+    required int timelineDurationDenominator,
+  }) => RustLib.instance.api
+      .crateApiProjectProjectHostHandleInsertTimelineCompoundClip(
+        that: this,
+        projectId: projectId,
+        projectInstanceId: projectInstanceId,
+        expectedRevision: expectedRevision,
+        trackId: trackId,
+        sequenceId: sequenceId,
+        timelineStartNumerator: timelineStartNumerator,
+        timelineStartDenominator: timelineStartDenominator,
+        timelineDurationNumerator: timelineDurationNumerator,
+        timelineDurationDenominator: timelineDurationDenominator,
+      );
+
   Future<ProjectActionResult> insertTimelineTextClip({
     required String projectId,
     required String projectInstanceId,
@@ -12938,13 +23968,58 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
         formatting: formatting,
       );
 
+  /// Puts the named clips in one group, or takes them out of any.
+  ///
+  /// A group is what makes a picture and its sound one gesture on the timeline.
+  /// Unlinking clears the whole group rather than the named clips, because a
+  /// clip left behind naming a group of one is a project validation refuses.
+  Future<ProjectActionResult> linkTimelineClips({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required List<String> clipIds,
+    required bool unlink,
+  }) => RustLib.instance.api.crateApiProjectProjectHostHandleLinkTimelineClips(
+    that: this,
+    projectId: projectId,
+    projectInstanceId: projectInstanceId,
+    expectedRevision: expectedRevision,
+    clipIds: clipIds,
+    unlink: unlink,
+  );
+
+  /// The composition links beside this project, with each source's current state.
+  ///
+  /// A missing ledger is an empty list rather than an error: most projects never
+  /// rendered a composition, and a bridge that failed for them would make every
+  /// caller explain a state it does not have.
+  Future<List<ProjectCompositionView>> listCompositions() => RustLib
+      .instance
+      .api
+      .crateApiProjectProjectHostHandleListCompositions(that: this);
+
+  /// Every lookup table stored beside this project.
+  ///
+  /// The folder is part of the project, so the list travels from the host that
+  /// knows the path rather than from a UI guess at the file location.
+  Future<List<ProjectLutView>> listLuts() =>
+      RustLib.instance.api.crateApiProjectProjectHostHandleListLuts(that: this);
+
+  /// A page of the library, narrowed to names containing `query` when given.
+  ///
+  /// The filter runs in the core, over the WHOLE library. It cannot run here: the
+  /// window holds fifty loaded rows and the question "is there anything else that
+  /// matches" is unanswerable from them, which is why the panel used to report an
+  /// empty search as a fact about a library it had never read.
   Future<ProjectMediaPageView> listMediaPage({
     required BigInt offset,
     required BigInt limit,
+    String? query,
   }) => RustLib.instance.api.crateApiProjectProjectHostHandleListMediaPage(
     that: this,
     offset: offset,
     limit: limit,
+    query: query,
   );
 
   Future<ProjectTimelineClipPageView> listTimelineClips({
@@ -12970,6 +24045,106 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
 
   Future<ProjectTimelineTracksView> listTimelineTracks() => RustLib.instance.api
       .crateApiProjectProjectHostHandleListTimelineTracks(that: this);
+
+  /// Moves a clip INSIDE a held sequence.
+  ///
+  /// The inner call's arguments are taken from the engine's own envelope for the same verb
+  /// (`CommandEnvelope::move_timeline_clip(...).arguments`) rather than spelled here. A
+  /// hand-written argument object is a second definition of a shape the engine publishes,
+  /// and the two go stale independently — this project has paid for that lesson more than
+  /// once. Taking the envelope's own `arguments` means a field added to `move_timeline_clip`
+  /// reaches this door the day it reaches the root one.
+  Future<ProjectActionResult> moveSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required String trackId,
+    required PlatformInt64 timelineStartNumerator,
+    required int timelineStartDenominator,
+  }) => RustLib.instance.api.crateApiProjectProjectHostHandleMoveSequenceClip(
+    that: this,
+    projectId: projectId,
+    projectInstanceId: projectInstanceId,
+    expectedRevision: expectedRevision,
+    sequenceId: sequenceId,
+    clipId: clipId,
+    trackId: trackId,
+    timelineStartNumerator: timelineStartNumerator,
+    timelineStartDenominator: timelineStartDenominator,
+  );
+
+  /// Moves SEVERAL clips INSIDE a held sequence by one delta.
+  Future<ProjectActionResult> moveSequenceClips({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+    required List<String> clipIds,
+    required PlatformInt64 deltaNumerator,
+    required int deltaDenominator,
+  }) => RustLib.instance.api.crateApiProjectProjectHostHandleMoveSequenceClips(
+    that: this,
+    projectId: projectId,
+    projectInstanceId: projectInstanceId,
+    expectedRevision: expectedRevision,
+    sequenceId: sequenceId,
+    trackId: trackId,
+    clipIds: clipIds,
+    deltaNumerator: deltaNumerator,
+    deltaDenominator: deltaDenominator,
+  );
+
+  /// Moves, renames or deletes a marker inside the SEQUENCE a drill-in is showing.
+  ///
+  /// The ruler draws a sequence's markers now, and each one's own menu offered only the ROOT
+  /// verbs: pressing Delete on a shot's marker asked the project's own timeline for a marker
+  /// with that id — which either deleted an unrelated root marker that happened to share the
+  /// id or refused as not-found, and either way the marker on screen stayed. One verb per
+  /// action, each routed through the one scoped door, because the engine already allows all
+  /// three (`timeline.marker.move|rename|delete` are scoped verbs).
+  ///
+  /// `time`, `label` and the marker are all optional and exactly one action is named: a verb
+  /// that carried all three would let a caller ask for a move and a rename at once, and the
+  /// engine has separate commands for a reason (each is one undo step).
+  Future<ProjectActionResult> moveSequenceMarker({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String markerId,
+    required PlatformInt64 timelineTimeNumerator,
+    required int timelineTimeDenominator,
+  }) => RustLib.instance.api.crateApiProjectProjectHostHandleMoveSequenceMarker(
+    that: this,
+    projectId: projectId,
+    projectInstanceId: projectInstanceId,
+    expectedRevision: expectedRevision,
+    sequenceId: sequenceId,
+    markerId: markerId,
+    timelineTimeNumerator: timelineTimeNumerator,
+    timelineTimeDenominator: timelineTimeDenominator,
+  );
+
+  /// Moves a track INSIDE a held sequence to a new position.
+  Future<ProjectActionResult> moveSequenceTrack({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+    required int toIndex,
+  }) => RustLib.instance.api.crateApiProjectProjectHostHandleMoveSequenceTrack(
+    that: this,
+    projectId: projectId,
+    projectInstanceId: projectInstanceId,
+    expectedRevision: expectedRevision,
+    sequenceId: sequenceId,
+    trackId: trackId,
+    toIndex: toIndex,
+  );
 
   Future<ProjectActionResult> moveTimelineClip({
     required String projectId,
@@ -13053,12 +24228,68 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
         requestId: requestId,
       );
 
+  /// One frame of a transition drawn over this clip's own picture.
+  ///
+  /// The picker used to draw every join over a reference swatch, which answers
+  /// "what does a burn look like" rather than "how does MY cut arrive". The
+  /// difference is not cosmetic: a dissolve over a hue sweep is legible, and a
+  /// dissolve between two nearly identical frames looks like nothing happened
+  /// at all — which is exactly what the person choosing needs to see before
+  /// they commit to it.
+  ///
+  /// The frame is the clip's own source instant, so a clip trimmed to start at
+  /// 00:12 previews the picture at 00:12. A clip whose media cannot be decoded
+  /// REFUSES instead of falling back to the reference swatch: a confident
+  /// picture of the wrong footage is worse than no picture.
+  ///
+  /// The returned size is the CLIP's aspect fitted inside the requested box,
+  /// never the box itself. Stretching a portrait clip into a 16:9 swatch would
+  /// show every join arriving over a picture the export will never draw.
+  Future<EffectPreviewView> previewClipTransition({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String trackId,
+    required String clipId,
+    required String kind,
+    required int progressBasisPoints,
+    required int width,
+    required int height,
+  }) => RustLib.instance.api
+      .crateApiProjectProjectHostHandlePreviewClipTransition(
+        that: this,
+        projectId: projectId,
+        projectInstanceId: projectInstanceId,
+        expectedRevision: expectedRevision,
+        trackId: trackId,
+        clipId: clipId,
+        kind: kind,
+        progressBasisPoints: progressBasisPoints,
+        width: width,
+        height: height,
+      );
+
   Future<ProjectPreviewStateView> previewCompletePrepared({
     required BigInt requestId,
   }) => RustLib.instance.api
       .crateApiProjectProjectHostHandlePreviewCompletePrepared(
         that: this,
         requestId: requestId,
+      );
+
+  /// What the master would have to do to land on a delivery target.
+  ///
+  /// The measurement is the one the Levels panel already shows, read from the
+  /// SAME meter: a correction computed from a second measurement would be a
+  /// recommendation about a mix nobody is listening to. `None` when nothing has
+  /// passed the loudness gate, because a programme with no audible content has
+  /// no distance from a target and "already on target" would be a lie.
+  Future<ProjectLoudnessCorrectionView?> previewLoudnessCorrection({
+    LoudnessTargetView? target,
+  }) => RustLib.instance.api
+      .crateApiProjectProjectHostHandlePreviewLoudnessCorrection(
+        that: this,
+        target: target,
       );
 
   Future<ProjectPreviewStateView> previewPause() => RustLib.instance.api
@@ -13075,6 +24306,11 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
     action: action,
     position: position,
   );
+
+  /// Forgets every track's held level, so a meter a person already acted on
+  /// stops reporting the moment they fixed.
+  Future<ProjectPreviewStateView> previewResetMeters() => RustLib.instance.api
+      .crateApiProjectProjectHostHandlePreviewResetMeters(that: this);
 
   Future<ProjectPreviewStateView> previewSeek({
     required RationalTimeView position,
@@ -13110,6 +24346,36 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
         path: path,
       );
 
+  /// The credits the open project owes, from the catalogue entries its files name.
+  ///
+  /// A project records which catalogue asset each imported file is, and
+  /// `or assets credits --project` answers that from the file on disk. Nothing in
+  /// the window asked, so the one person who needs the answer — somebody about to
+  /// publish a video whose licence obliges a credit — could only get it by
+  /// leaving the app and running a command they would have to know exists.
+  ///
+  /// Read from the SESSION rather than from the file, because the file on disk is
+  /// the last save: a sound imported a minute ago is in the session and not on
+  /// disk, and a credits list that omitted it would be wrong at exactly the
+  /// moment it is being used to decide whether a video may ship.
+  ///
+  /// Deduplicated and resolved by the catalogue rather than here, so the sentence
+  /// a person reads is the one the licence states and a correction in a later
+  /// build reaches this list too.
+  Future<List<String>> projectAssetCredits() => RustLib.instance.api
+      .crateApiProjectProjectHostHandleProjectAssetCredits(that: this);
+
+  /// Every sequence the project holds, for a picker to choose from.
+  ///
+  /// The list the sequencer UI needs and the one query that answers it: a person
+  /// cannot place a compound clip they cannot name.
+  Future<ProjectSequenceListView> projectSequences() => RustLib.instance.api
+      .crateApiProjectProjectHostHandleProjectSequences(that: this);
+
+  /// Every shader the project holds, for the editor's picker and its source field.
+  Future<ProjectShaderListView> projectShaders() => RustLib.instance.api
+      .crateApiProjectProjectHostHandleProjectShaders(that: this);
+
   Future<MediaArtifactBytesView?> readMediaArtifact({
     required MediaArtifactKindView kind,
     required String cacheKey,
@@ -13130,7 +24396,25 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
     expectedRevision: expectedRevision,
   );
 
+  /// Re-renders one link, on request.
+  ///
+  /// The media set is read first for the same reason `list_compositions` reads it: a
+  /// render whose clip is gone is DETACHED, and re-rendering it would write a file with
+  /// nowhere to land. Answering instead of rendering is the correct behaviour, not an
+  /// error, so it comes back as `rendered: false` with the reason.
+  Future<ProjectCompositionRefreshView> refreshComposition({
+    required String id,
+  }) => RustLib.instance.api.crateApiProjectProjectHostHandleRefreshComposition(
+    that: this,
+    id: id,
+  );
+
   /// Re-probes a replacement source without changing the target media identity.
+  ///
+  /// `asset_id` restates which catalogue entry the new bytes are. Absent means the
+  /// app says nothing, and the command keeps whatever credit the project recorded,
+  /// so replacing a moved file with a copy of itself at another path does not
+  /// delete a credit the licence requires.
   Future<ProjectActionResult> relinkMedia({
     required String projectId,
     required String projectInstanceId,
@@ -13146,6 +24430,53 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
     path: path,
   );
 
+  /// The same, stating the catalogue asset the replacement file is.
+  Future<ProjectActionResult> relinkMediaRecording({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String mediaId,
+    required String path,
+    String? assetId,
+  }) =>
+      RustLib.instance.api.crateApiProjectProjectHostHandleRelinkMediaRecording(
+        that: this,
+        projectId: projectId,
+        projectInstanceId: projectInstanceId,
+        expectedRevision: expectedRevision,
+        mediaId: mediaId,
+        path: path,
+        assetId: assetId,
+      );
+
+  /// Relinks every missing source to a file a folder listing offered.
+  ///
+  /// The window can reach one broken source through the row menu, which is right
+  /// for one file; a folder that moved breaks every file in it, and the CLI
+  /// answers that case in one command. This is the same command for the window,
+  /// and it decides with the same function the CLI uses:
+  /// `or_core::match_missing_source`, so the two surfaces cannot relink different
+  /// files from the same candidates.
+  ///
+  /// `candidates` is what the app's folder picker returned — a flat list of file
+  /// URIs, because that is what the picker produces — and the source each entry
+  /// belongs to is already known from the project. Each relink is dispatched with
+  /// the revision the session reports AT THAT MOMENT, because the previous one
+  /// moved it: a batch that sent the revision it started with would be refused as
+  /// a conflict from the second file on and silently fix only the first.
+  Future<ProjectMissingMediaRelinkView> relinkMissingMedia({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required List<String> candidates,
+  }) => RustLib.instance.api.crateApiProjectProjectHostHandleRelinkMissingMedia(
+    that: this,
+    projectId: projectId,
+    projectInstanceId: projectInstanceId,
+    expectedRevision: expectedRevision,
+    candidates: candidates,
+  );
+
   Future<ProjectActionResult> removeMedia({
     required String projectId,
     required String projectInstanceId,
@@ -13158,6 +24489,67 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
     expectedRevision: expectedRevision,
     mediaId: mediaId,
   );
+
+  /// Takes a clip out of a held sequence.
+  ///
+  /// `timeline.clip.delete`, which is the timeline's own delete — the name matters,
+  /// because there is no `remove` verb and a window that guessed one would get the
+  /// scoped verb's refusal ("that command cannot be run inside a sequence") for a
+  /// verb that merely does not exist.
+  Future<ProjectActionResult> removeSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+  }) => RustLib.instance.api.crateApiProjectProjectHostHandleRemoveSequenceClip(
+    that: this,
+    projectId: projectId,
+    projectInstanceId: projectInstanceId,
+    expectedRevision: expectedRevision,
+    sequenceId: sequenceId,
+    clipId: clipId,
+  );
+
+  /// Removes a track INSIDE a held sequence.
+  ///
+  /// The panel inside a drill-in draws the sequence's tracks, so its track controls must
+  /// reach the sequence: pointing them at the root verbs would remove a ROOT track that
+  /// happens to share the id, and a track id is a UUID a person never reads.
+  Future<ProjectActionResult> removeSequenceTrack({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+  }) =>
+      RustLib.instance.api.crateApiProjectProjectHostHandleRemoveSequenceTrack(
+        that: this,
+        projectId: projectId,
+        projectInstanceId: projectInstanceId,
+        expectedRevision: expectedRevision,
+        sequenceId: sequenceId,
+        trackId: trackId,
+      );
+
+  /// Removes a shader from the project's library.
+  Future<ProjectActionResult> removeShader({required String shaderId}) =>
+      RustLib.instance.api.crateApiProjectProjectHostHandleRemoveShader(
+        that: this,
+        shaderId: shaderId,
+      );
+
+  /// Removes a sequence the project holds.
+  ///
+  /// The engine refuses while a compound clip still draws it, because a project that
+  /// lost a sequence a clip names could not be saved.
+  Future<ProjectActionResult> removeTimelineSequence({
+    required String sequenceId,
+  }) => RustLib.instance.api
+      .crateApiProjectProjectHostHandleRemoveTimelineSequence(
+        that: this,
+        sequenceId: sequenceId,
+      );
 
   Future<ProjectActionResult> removeTimelineTrack({
     required String projectId,
@@ -13198,6 +24590,25 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
     name: name,
   );
 
+  /// Renames a marker inside the SEQUENCE a drill-in is showing.
+  Future<ProjectActionResult> renameSequenceMarker({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String markerId,
+    required String label,
+  }) =>
+      RustLib.instance.api.crateApiProjectProjectHostHandleRenameSequenceMarker(
+        that: this,
+        projectId: projectId,
+        projectInstanceId: projectInstanceId,
+        expectedRevision: expectedRevision,
+        sequenceId: sequenceId,
+        markerId: markerId,
+        label: label,
+      );
+
   Future<ProjectActionResult> renameTimelineMarker({
     required String projectId,
     required String projectInstanceId,
@@ -13213,6 +24624,40 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
         markerId: markerId,
         label: label,
       );
+
+  /// Gives a sequence a different name.
+  ///
+  /// A name is what a person picks a shot by, so it has to be changeable: a project whose
+  /// first guess was wrong otherwise holds three shots called "Shot A" and no way to tell
+  /// them apart. Its own verb for the reason `create_timeline_sequence` has one — the name
+  /// rule belongs to the engine and this door only carries it.
+  Future<ProjectActionResult> renameTimelineSequence({
+    required String sequenceId,
+    required String name,
+  }) => RustLib.instance.api
+      .crateApiProjectProjectHostHandleRenameTimelineSequence(
+        that: this,
+        sequenceId: sequenceId,
+        name: name,
+      );
+
+  /// Starts rendering one link, as a job.
+  ///
+  /// Its own verb rather than an argument on `refresh_composition`, because the two answer
+  /// differently: a refresh finishes before it returns and can only say what happened, while a
+  /// render hands back a job a surface can draw a bar for and stop. A row that offered only the
+  /// first had to choose between a window that freezes for the length of a render and no way to
+  /// start one at all.
+  Future<ProjectExportJobView> renderComposition({
+    required String projectId,
+    required String projectInstanceId,
+    required String linkId,
+  }) => RustLib.instance.api.crateApiProjectProjectHostHandleRenderComposition(
+    that: this,
+    projectId: projectId,
+    projectInstanceId: projectInstanceId,
+    linkId: linkId,
+  );
 
   Future<MediaArtifactRequestView> requestMediaThumbnail({
     required String mediaId,
@@ -13252,6 +24697,23 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
         targetTimeDenominator: targetTimeDenominator,
       );
 
+  /// Removes a clip INSIDE a held sequence and closes the gap it left.
+  Future<ProjectActionResult> rippleDeleteSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+  }) => RustLib.instance.api
+      .crateApiProjectProjectHostHandleRippleDeleteSequenceClip(
+        that: this,
+        projectId: projectId,
+        projectInstanceId: projectInstanceId,
+        expectedRevision: expectedRevision,
+        sequenceId: sequenceId,
+        clipId: clipId,
+      );
+
   Future<ProjectActionResult> rippleDeleteTimelineClip({
     required String projectId,
     required String projectInstanceId,
@@ -13265,6 +24727,29 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
         expectedRevision: expectedRevision,
         clipId: clipId,
       );
+
+  /// Rolls an edit point INSIDE a held sequence.
+  ///
+  /// One clip id, exactly as the root verb takes: the ENGINE finds the adjacent pair, so a
+  /// door that asked for two ids would be a second definition of which boundary is meant.
+  Future<ProjectActionResult> rollSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required PlatformInt64 deltaNumerator,
+    required int deltaDenominator,
+  }) => RustLib.instance.api.crateApiProjectProjectHostHandleRollSequenceClip(
+    that: this,
+    projectId: projectId,
+    projectInstanceId: projectInstanceId,
+    expectedRevision: expectedRevision,
+    sequenceId: sequenceId,
+    clipId: clipId,
+    deltaNumerator: deltaNumerator,
+    deltaDenominator: deltaDenominator,
+  );
 
   /// Moves the boundary between two adjacent clips by the given delta.
   Future<ProjectActionResult> rollTimelineClip({
@@ -13284,6 +24769,30 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
     deltaDenominator: deltaDenominator,
   );
 
+  /// Runs one ordinary timeline command INSIDE a held sequence.
+  ///
+  /// The scoped verb exists so the inside of a sequence is edited by the timeline's
+  /// own rules rather than by a second set of them; this is the window's door to it.
+  /// `command_id` names the inner verb and `arguments` is that verb's own argument
+  /// object, unparsed here on purpose — the engine validates it, and a bridge that
+  /// parsed the 24 shapes would be a third copy of them.
+  Future<ProjectActionResult> runSequenceCommand({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String commandId,
+    required String arguments,
+  }) => RustLib.instance.api.crateApiProjectProjectHostHandleRunSequenceCommand(
+    that: this,
+    projectId: projectId,
+    projectInstanceId: projectInstanceId,
+    expectedRevision: expectedRevision,
+    sequenceId: sequenceId,
+    commandId: commandId,
+    arguments: arguments,
+  );
+
   Future<ProjectActionResult> save() =>
       RustLib.instance.api.crateApiProjectProjectHostHandleSave(that: this);
 
@@ -13293,6 +24802,119 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
       .crateApiProjectProjectHostHandleSelectTranscriptionModel(
         that: this,
         modelId: modelId,
+      );
+
+  /// One held sequence's whole timeline, for a drill-in editor.
+  ///
+  /// The clips come with their media names, which needs the same media read the root
+  /// timeline uses: a timeline drawn with `Media <id>` where the root draws `mo1.wav`
+  /// is the defect that produced `media_name` in the first place.
+  Future<ProjectSequenceTimelineView> sequenceTimeline({
+    required String sequenceId,
+  }) => RustLib.instance.api.crateApiProjectProjectHostHandleSequenceTimeline(
+    that: this,
+    sequenceId: sequenceId,
+  );
+
+  /// Asks one render to keep itself current, or stops asking.
+  ///
+  /// The flag is a person's decision stored in the ledger, so this writes the ledger
+  /// and nothing else: no render is started, and a link that is stale right now stays
+  /// stale until something looks — the panel's own poll or `composition refresh
+  /// --auto`. Saying "watch" is not the same as saying "render", and a verb that
+  /// rendered on the way would rewrite a file the moment somebody clicked a bell.
+  Future<bool> setCompositionAutoRefresh({
+    required String id,
+    required bool watching,
+  }) => RustLib.instance.api
+      .crateApiProjectProjectHostHandleSetCompositionAutoRefresh(
+        that: this,
+        id: id,
+        watching: watching,
+      );
+
+  /// Sets a held sequence's own canvas, frame rate or shutter.
+  ///
+  /// Three values the RENDERER reads: the nested programme is built from the sequence's own
+  /// rate, canvas and shutter, so a sequence made from the window at a default 24/1 and
+  /// 1920x1080 could never be anything else — even though `timeline.sequence.set_canvas`,
+  /// `set_frame_rate` and `set_shutter` are all verbs a sequence may run. A value the
+  /// renderer applies but the window cannot reach is a value that exists in the terminal.
+  ///
+  /// `None` means "leave it alone" and stays distinct from "set it to nothing", which the
+  /// engine already spells as an outer `Some(None)` — so this door takes the same shape
+  /// rather than inventing a flag.
+  Future<ProjectActionResult> setSequenceOutput({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    int? canvasWidth,
+    int? canvasHeight,
+    int? frameRateNumerator,
+    int? frameRateDenominator,
+    int? shutterBasisPoints,
+  }) => RustLib.instance.api.crateApiProjectProjectHostHandleSetSequenceOutput(
+    that: this,
+    projectId: projectId,
+    projectInstanceId: projectInstanceId,
+    expectedRevision: expectedRevision,
+    sequenceId: sequenceId,
+    canvasWidth: canvasWidth,
+    canvasHeight: canvasHeight,
+    frameRateNumerator: frameRateNumerator,
+    frameRateDenominator: frameRateDenominator,
+    shutterBasisPoints: shutterBasisPoints,
+  );
+
+  /// Changes a track's state INSIDE a held sequence.
+  ///
+  /// The merge a partial view needs — "a fader write must not erase a grade" — is done by
+  /// the SEQUENCE's own `timeline.track.set_state`, not at this door: the track lives
+  /// inside the sequence, so its current state is only readable from that timeline, and a
+  /// merge done here would have to read the ROOT to find it.
+  Future<ProjectActionResult> setSequenceTrackState({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+    required ProjectTimelineTrackStateView state,
+  }) => RustLib.instance.api
+      .crateApiProjectProjectHostHandleSetSequenceTrackState(
+        that: this,
+        projectId: projectId,
+        projectInstanceId: projectInstanceId,
+        expectedRevision: expectedRevision,
+        sequenceId: sequenceId,
+        trackId: trackId,
+        state: state,
+      );
+
+  /// Silences a group, or auditions it, keeping everything else it holds.
+  ///
+  /// A read-modify-write of the whole set through the same command the picker's
+  /// `add` uses, so a panel and the command line cannot disagree about what a
+  /// valid bus set is. Mute and solo are set together because they are the two
+  /// halves of one question — who is heard — and a caller that could set one
+  /// without naming the other would have to read first, which is how two
+  /// surfaces come to disagree about what the mix is.
+  Future<ProjectBusResult> setTimelineBusState({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String busId,
+    required bool muted,
+    required bool solo,
+  }) =>
+      RustLib.instance.api.crateApiProjectProjectHostHandleSetTimelineBusState(
+        that: this,
+        projectId: projectId,
+        projectInstanceId: projectInstanceId,
+        expectedRevision: expectedRevision,
+        busId: busId,
+        muted: muted,
+        solo: solo,
       );
 
   /// Holds one frame for the clip's whole duration, or releases it.
@@ -13340,6 +24962,27 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
         reversed: reversed,
       );
 
+  /// Writes the programme's output stage.
+  ///
+  /// One command for the two controls, because they are one stage: a caller
+  /// that could set the gain without being able to say what the ceiling is
+  /// would have to read the current ceiling first, and a read between an edit
+  /// and its write is how two surfaces come to disagree.
+  Future<ProjectActionResult> setTimelineMaster({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required int gainMillidecibels,
+    int? ceilingMillidecibels,
+  }) => RustLib.instance.api.crateApiProjectProjectHostHandleSetTimelineMaster(
+    that: this,
+    projectId: projectId,
+    projectInstanceId: projectInstanceId,
+    expectedRevision: expectedRevision,
+    gainMillidecibels: gainMillidecibels,
+    ceilingMillidecibels: ceilingMillidecibels,
+  );
+
   Future<ProjectActionResult> setTimelineSequenceCanvas({
     required String projectId,
     required String projectInstanceId,
@@ -13370,6 +25013,25 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
         sequenceFrameRate: sequenceFrameRate,
       );
 
+  /// Sets how long each output frame's shutter stays open.
+  ///
+  /// Refused past the bound rather than clamped for the same reason the command
+  /// refuses it: a narrowed shutter would make the picture disagree with the
+  /// value the caller asked for.
+  Future<ProjectActionResult> setTimelineSequenceShutter({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required int fractionBasisPoints,
+  }) => RustLib.instance.api
+      .crateApiProjectProjectHostHandleSetTimelineSequenceShutter(
+        that: this,
+        projectId: projectId,
+        projectInstanceId: projectInstanceId,
+        expectedRevision: expectedRevision,
+        fractionBasisPoints: fractionBasisPoints,
+      );
+
   Future<ProjectActionResult> setTimelineTrackState({
     required String projectId,
     required String projectInstanceId,
@@ -13386,6 +25048,26 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
         state: state,
       );
 
+  /// Slides a clip INSIDE a held sequence, closing one gap and opening the other.
+  Future<ProjectActionResult> slideSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required PlatformInt64 deltaNumerator,
+    required int deltaDenominator,
+  }) => RustLib.instance.api.crateApiProjectProjectHostHandleSlideSequenceClip(
+    that: this,
+    projectId: projectId,
+    projectInstanceId: projectInstanceId,
+    expectedRevision: expectedRevision,
+    sequenceId: sequenceId,
+    clipId: clipId,
+    deltaNumerator: deltaNumerator,
+    deltaDenominator: deltaDenominator,
+  );
+
   /// Moves a clip in time by the given delta, letting its neighbours absorb it.
   Future<ProjectActionResult> slideTimelineClip({
     required String projectId,
@@ -13399,6 +25081,26 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
     projectId: projectId,
     projectInstanceId: projectInstanceId,
     expectedRevision: expectedRevision,
+    clipId: clipId,
+    deltaNumerator: deltaNumerator,
+    deltaDenominator: deltaDenominator,
+  );
+
+  /// Slips a clip's SOURCE inside a held sequence, leaving it where it sits.
+  Future<ProjectActionResult> slipSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required PlatformInt64 deltaNumerator,
+    required int deltaDenominator,
+  }) => RustLib.instance.api.crateApiProjectProjectHostHandleSlipSequenceClip(
+    that: this,
+    projectId: projectId,
+    projectInstanceId: projectInstanceId,
+    expectedRevision: expectedRevision,
+    sequenceId: sequenceId,
     clipId: clipId,
     deltaNumerator: deltaNumerator,
     deltaDenominator: deltaDenominator,
@@ -13420,6 +25122,30 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
     clipId: clipId,
     deltaNumerator: deltaNumerator,
     deltaDenominator: deltaDenominator,
+  );
+
+  /// Splits a clip INSIDE a held sequence at a time the person chose.
+  ///
+  /// The inner arguments come from the engine's own `split_timeline_clip` envelope rather
+  /// than being spelled here: a hand-written object is a second definition of a shape the
+  /// core publishes, and it goes stale the day the shape gains a field.
+  Future<ProjectActionResult> splitSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required PlatformInt64 timelineTimeNumerator,
+    required int timelineTimeDenominator,
+  }) => RustLib.instance.api.crateApiProjectProjectHostHandleSplitSequenceClip(
+    that: this,
+    projectId: projectId,
+    projectInstanceId: projectInstanceId,
+    expectedRevision: expectedRevision,
+    sequenceId: sequenceId,
+    clipId: clipId,
+    timelineTimeNumerator: timelineTimeNumerator,
+    timelineTimeDenominator: timelineTimeDenominator,
   );
 
   Future<ProjectActionResult> splitTimelineClip({
@@ -13448,6 +25174,9 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
     int? shortSide,
     String? performanceProfile,
     String? preferredH264Encoder,
+    String? profile,
+    bool? transparentBackground,
+    String? reuseFrom,
   }) => RustLib.instance.api.crateApiProjectProjectHostHandleStartExport(
     that: this,
     projectId: projectId,
@@ -13458,6 +25187,9 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
     shortSide: shortSide,
     performanceProfile: performanceProfile,
     preferredH264Encoder: preferredH264Encoder,
+    profile: profile,
+    transparentBackground: transparentBackground,
+    reuseFrom: reuseFrom,
   );
 
   Future<ProjectTranscriptionJobView> startTranscription({
@@ -13488,6 +25220,38 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
       RustLib.instance.api
           .crateApiProjectProjectHostHandleTimelineSequenceSettings(that: this);
 
+  /// Measures how the picture inside a clip moves, and writes it as keyframes.
+  ///
+  /// `stabilise` picks the other half of the same measurement: a track holds
+  /// the camera's own motion, a stabilisation holds the correction that undoes
+  /// it. They are the same walk over the same channels, so asking for one is
+  /// asking for the other with a subtraction, and a panel offering only the
+  /// first would leave an operator reading a shake they still had to subtract
+  /// by hand.
+  ///
+  /// The clip's existing `x_milli_canvas` and `y_milli_canvas` keyframes are
+  /// REPLACED. Merging a measured path into a hand-made one would leave two
+  /// kinds of keyframe on one channel with nothing to say which came from
+  /// where, and pressing the button twice would double the first press.
+  Future<ProjectClipTrackingView> trackTimelineClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String trackId,
+    required String clipId,
+    required bool stabilise,
+    required int strideFrames,
+  }) => RustLib.instance.api.crateApiProjectProjectHostHandleTrackTimelineClip(
+    that: this,
+    projectId: projectId,
+    projectInstanceId: projectInstanceId,
+    expectedRevision: expectedRevision,
+    trackId: trackId,
+    clipId: clipId,
+    stabilise: stabilise,
+    strideFrames: strideFrames,
+  );
+
   Future<ProjectTranscriptionJobView> transcriptionJob({
     required String jobId,
   }) => RustLib.instance.api.crateApiProjectProjectHostHandleTranscriptionJob(
@@ -13512,6 +25276,36 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
         that: this,
         jobId: jobId,
       );
+
+  /// Trims a clip's edge inside a held sequence.
+  ///
+  /// `edge` arrives as the engine's own name for it (`start`/`end`, which is what
+  /// `TimelineTrimEdge`'s `rename_all = "lowercase"` publishes), and the arguments come
+  /// from the envelope for the same reason `move_sequence_clip`'s do. `ripple` is an
+  /// explicit input rather than project state, exactly as on the root verb: an end edge is
+  /// the timeline's decision, not a mode.
+  Future<ProjectActionResult> trimSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required String edge,
+    required PlatformInt64 timelineTimeNumerator,
+    required int timelineTimeDenominator,
+    required bool ripple,
+  }) => RustLib.instance.api.crateApiProjectProjectHostHandleTrimSequenceClip(
+    that: this,
+    projectId: projectId,
+    projectInstanceId: projectInstanceId,
+    expectedRevision: expectedRevision,
+    sequenceId: sequenceId,
+    clipId: clipId,
+    edge: edge,
+    timelineTimeNumerator: timelineTimeNumerator,
+    timelineTimeDenominator: timelineTimeDenominator,
+    ripple: ripple,
+  );
 
   Future<ProjectActionResult> trimTimelineClip({
     required String projectId,
@@ -13544,6 +25338,78 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
     projectInstanceId: projectInstanceId,
     expectedRevision: expectedRevision,
   );
+
+  /// Rewrites the WORDS of a text clip INSIDE a held sequence.
+  ///
+  /// A text clip is the commonest thing a sequence holds, so this is the control most
+  /// likely to be used a level down — and the root verb reads its clip out of the ROOT
+  /// timeline, where a sequence's clip ids do not exist.
+  ///
+  /// The clip's SETTINGS (transform, effects, fades) come from the sequence itself rather
+  /// than from the caller: the dialog edits words, and a door that accepted settings would
+  /// let a text edit silently replace a grade.
+  Future<ProjectActionResult> updateSequenceTextClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required PlatformInt64 timelineDurationNumerator,
+    required int timelineDurationDenominator,
+    required TimelineClipContentKindView contentKind,
+    required String text,
+    required ProjectTextFormattingView formatting,
+  }) => RustLib.instance.api
+      .crateApiProjectProjectHostHandleUpdateSequenceTextClip(
+        that: this,
+        projectId: projectId,
+        projectInstanceId: projectInstanceId,
+        expectedRevision: expectedRevision,
+        sequenceId: sequenceId,
+        clipId: clipId,
+        timelineDurationNumerator: timelineDurationNumerator,
+        timelineDurationDenominator: timelineDurationDenominator,
+        contentKind: contentKind,
+        text: text,
+        formatting: formatting,
+      );
+
+  /// Replaces a held shader's name and source.
+  Future<ProjectActionResult> updateShader({
+    required String shaderId,
+    required String name,
+    required String source,
+  }) => RustLib.instance.api.crateApiProjectProjectHostHandleUpdateShader(
+    that: this,
+    shaderId: shaderId,
+    name: name,
+    source: source,
+  );
+
+  /// Changes the room on a group both voices already feed.
+  ///
+  /// A read-modify-WRITE of the whole set, through the same command the picker's
+  /// `add` uses, so the two cannot disagree about what a valid bus set is. Only
+  /// the room's two audible numbers are exposed here; the CLI still owns size and
+  /// damping, and saying that plainly is better than three more sliders nobody
+  /// asked for.
+  Future<ProjectBusResult> updateTimelineBusRoom({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String busId,
+    required int roomDecayMilliseconds,
+    required int roomMixHundredths,
+  }) => RustLib.instance.api
+      .crateApiProjectProjectHostHandleUpdateTimelineBusRoom(
+        that: this,
+        projectId: projectId,
+        projectInstanceId: projectInstanceId,
+        expectedRevision: expectedRevision,
+        busId: busId,
+        roomDecayMilliseconds: roomDecayMilliseconds,
+        roomMixHundredths: roomMixHundredths,
+      );
 
   Future<ProjectActionResult> updateTimelineClipAnimation({
     required String projectId,

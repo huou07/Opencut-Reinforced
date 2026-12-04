@@ -27,9 +27,9 @@ void main() {
               child: PerformancePanel(
                 gateway: gateway,
                 settings: settings,
-                onSettingsChanged: (next) {
+                onSettingsChanged: (change) {
                   saves += 1;
-                  setHostState(() => settings = next);
+                  setHostState(() => settings = change(settings));
                 },
               ),
             ),
@@ -240,8 +240,12 @@ class _FakeGateway implements CoreGateway {
   List<String> planNotes = const [];
 
   @override
-  Future<AppInfo> appInfo() async =>
-      const AppInfo(name: 'Fixture', version: '0', coreApiVersion: 1);
+  Future<AppInfo> appInfo() async => const AppInfo(
+    name: 'Fixture',
+    version: '0',
+    coreApiVersion: 1,
+    license: 'GPL-3.0-or-later',
+  );
 
   @override
   Future<HealthStatus> health() async => const HealthStatus(status: 'ok');

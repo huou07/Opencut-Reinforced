@@ -1,8 +1,8 @@
 # OR Agent Workspace
 
 Working folder for the Opencut Reinforced assistant. The open project is recorded
-in `project.json`; `tools/or` is the default way to read or change it. `mcp__or__*`
-is the fallback when the CLI cannot act. This file is an index, not a handbook.
+in `project.json`; `tools/or` is the default way to read or change it. The three
+`mcp__or__*` tools are two merged reads and an escape hatch, not a second CLI. This file is an index, not a handbook.
 
 ## Rules
 

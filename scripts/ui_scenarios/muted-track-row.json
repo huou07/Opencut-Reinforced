@@ -1,0 +1,167 @@
+{
+  "name": "muted-track-row",
+  "harness": "or_ui",
+  "description": "A muted track keeps its level row. The panel used to build its list from the clips, so muting a track made the row vanish and a person could not tell muted from deleted.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "budget_ms": 900000,
+  "hosts": [
+    "macos",
+    "linux",
+    "windows"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Projects"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Muted row"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Import a video",
+      "budget_ms": 20000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-import-media"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "long720",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Insert",
+      "budget_ms": 15000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "editor-tool-levels"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 700
+    },
+    {
+      "op": "expect_absent",
+      "selector": {
+        "key_regex": "^meter-track-V1$"
+      }
+    },
+    {
+      "op": "shot",
+      "name": "before-mute-expect"
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key_regex": "^meter-track-"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "^Silent$",
+      "budget_ms": 15000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "editor-tool-media"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-track-enabled-.*$"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 900
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "editor-tool-levels"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 800
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key_regex": "^meter-track-"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "^Silent$",
+      "budget_ms": 15000
+    },
+    {
+      "op": "shot",
+      "name": "muted-row-kept"
+    }
+  ]
+}

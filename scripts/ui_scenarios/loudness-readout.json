@@ -1,0 +1,35 @@
+{
+  "name": "loudness-readout",
+  "harness": "or_ui",
+  "description": "Plays a clip and reads the programme's integrated loudness off the Levels panel. A passing run means a person can see the number a delivery spec asks for, measured over the programme rather than over one block.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "budget_ms": 600000,
+  "steps": [
+    {"op": "tap", "selector": {"key": "nav-projects"}},
+    {"op": "tap", "selector": {"key": "projects-new-project"}},
+    {"op": "enter_text", "selector": {"key": "new-project-name"}, "value": "Loudness GUI"},
+    {"op": "tap", "selector": {"key": "confirm-new-project"}},
+    {"op": "wait_label", "label_regex": "Import a video", "budget_ms": 20000},
+    {"op": "picker", "next": "media"},
+    {"op": "tap", "selector": {"key": "timeline-empty-import-media"}},
+    {"op": "wait_label", "label_regex": "long720", "budget_ms": 30000},
+    {"op": "tap", "selector": {"key_regex": "^media-add-timeline-.*$"}},
+    {"op": "wait_label", "label_regex": "Insert", "budget_ms": 15000},
+    {"op": "tap", "selector": {"key": "timeline-confirm-insert"}},
+    {"op": "wait_label", "label_regex": "1 clip", "budget_ms": 30000},
+    {"op": "tap", "selector": {"key": "editor-tool-levels"}},
+    {"op": "pump", "ms": 800},
+    {"op": "key", "chord": "space"},
+    {"op": "wait_key", "key": "meter-loudness", "budget_ms": 30000},
+    {"op": "wait_label", "label_regex": "LUFS integrated", "budget_ms": 30000},
+    {"op": "wait_label", "label_regex": "Broadcast", "budget_ms": 30000},
+    {"op": "key", "chord": "space"},
+    {"op": "shot", "name": "loudness-readout"}
+  ]
+}

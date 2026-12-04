@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:path_provider/path_provider.dart';
+
 /// Runs a companion tool's setup or removal command inside the app.
 ///
 /// The catalog states the exact command per platform and the panel shows it so
@@ -28,20 +30,106 @@ class CompanionSetup {
       ? <String>['cmd.exe', '/c', command]
       : <String>['/bin/sh', '-lc', command];
 
-  /// The command that undoes [installCommand], when this app can know it.
+  /// The folder this app owns for a companion that other projects share.
   ///
-  /// `npm install -g x` becomes `npm uninstall -g x`. Anything else — a system
-  /// package manager, a vendor installer — is left to the tool's own removal
-  /// note, because a guessed uninstall is worse than an honest hint.
-  static String? removalFor(String? installCommand) {
+  /// A project-scoped tool such as the Lottie renderer used to need the owner
+  /// to open a terminal, find the project folder and install there. The app now
+  /// installs into one folder it owns, so the row's single button is enough.
+  ///
+  /// The rule is `~/.or/companions/<id>` and it is Rust's too
+  /// (`or_tools::process::companion_root`): the CLI and an agent start and read
+  /// the same runs, so both sides must resolve one path, and the platform
+  /// support folder is not a path the CLI can compute without a bundle id.
+  static Future<Directory> companionDirectory(String id) async {
+    final home =
+        Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'];
+    final base = home == null || home.isEmpty
+        ? '${(await getApplicationSupportDirectory()).path}/companions'
+        : '$home/.or/companions';
+    final directory = Directory('$base/$id');
+    if (!await directory.exists()) await directory.create(recursive: true);
+    return directory;
+  }
+
+  /// The install command aimed at that folder instead of a project directory.
+  ///
+  /// Only a plain `npm install <package>` is rewritten; a global install or a
+  /// vendor installer already works from anywhere and is left alone.
+  static String? projectScopedInstall(
+    String? installCommand,
+    String directory,
+  ) {
     final command = installCommand?.trim();
     if (command == null || command.isEmpty) return null;
     final match = RegExp(
+      r'^npm\s+(?:install|i|add)\s+(?!-g\s)(.+)$',
+      caseSensitive: false,
+    ).firstMatch(command);
+    if (match == null) return command;
+    return 'npm install --prefix "$directory" ${match.group(1)!.trim()}';
+  }
+
+  /// The command that undoes [installCommand], when this app can know it.
+  ///
+  /// `npm install -g x` becomes `npm uninstall -g x`, and a folder install
+  /// becomes its own folder uninstall, so a tool this panel set up can be taken
+  /// off again from the same row. Anything else — a system package manager, a
+  /// vendor installer — is left to the tool's own removal note, because a
+  /// guessed uninstall is worse than an honest hint.
+  static String? removalFor(
+    String? installCommand, {
+    bool projectScoped = false,
+    String? directory,
+  }) {
+    final command = installCommand?.trim();
+    if (command == null || command.isEmpty) return null;
+    final global = RegExp(
       r'^npm\s+(?:install|i|add)\s+-g\s+(.+)$',
       caseSensitive: false,
     ).firstMatch(command);
-    if (match == null) return null;
-    return 'npm uninstall -g ${match.group(1)!.trim()}';
+    if (global != null) {
+      return 'npm uninstall -g ${_withoutVersions(global.group(1)!)}';
+    }
+    if (!projectScoped) return null;
+    final folder = RegExp(
+      r'^npm\s+(?:install|i|add)\s+(?!-g\s)(.+)$',
+      caseSensitive: false,
+    ).firstMatch(command);
+    if (folder == null) return null;
+    final prefix = directory == null ? '' : ' --prefix "$directory"';
+    return 'npm uninstall$prefix ${_withoutVersions(folder.group(1)!)}';
+  }
+
+  /// The package names from an install command, without their version pins.
+  ///
+  /// `npm uninstall three@0.137.0` exits 0 and removes nothing: npm reads the
+  /// pin as a package that is not installed and leaves the real one in place.
+  /// The name alone undoes the install, and a scoped name keeps its leading `@`.
+  static String _withoutVersions(String packages) => packages
+      .split(RegExp(r'\s+'))
+      .where((token) => token.isNotEmpty)
+      .map((token) {
+        final at = token.lastIndexOf('@');
+        return at <= 0 ? token : token.substring(0, at);
+      })
+      .join(' ');
+
+  /// True when [removalFor] knows how to undo this install.
+  ///
+  /// The button is decided before the folder is resolved (it needs a disk
+  /// round trip), so this answers from the command alone.
+  static bool canRemove(
+    String? installCommand, {
+    required bool projectScoped,
+  }) => removalFor(installCommand, projectScoped: projectScoped) != null;
+
+  /// Removes the folder this app installed a companion into.
+  ///
+  /// Used after a successful folder uninstall: the package is gone, and the
+  /// folder exists only because this app made it.
+  static Future<void> removeCompanionDirectory(String directory) async {
+    final folder = Directory(directory);
+    if (await folder.exists()) await folder.delete(recursive: true);
   }
 
   /// Runs [command], reporting every output line as it arrives.

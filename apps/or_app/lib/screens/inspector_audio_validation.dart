@@ -30,6 +30,15 @@ ProjectTimelineAudioSettings? audioSettingsFromTexts({
   required String fadeIn,
   required String fadeOut,
   required String reduction,
+  ProjectTimelineEq? eq,
+  ProjectTimelineCompressor? compressor,
+  ProjectTimelineEcho? echo,
+  ProjectTimelineVoiceEnhance? voiceEnhance,
+  ProjectTimelineReverb? reverb,
+  ProjectTimelineChorus? chorus,
+  ProjectTimelinePitch? pitch,
+  String gainCurve = '',
+  String panCurve = '',
 }) {
   final gainValue = double.tryParse(gain.trim());
   final panValue = double.tryParse(pan.trim());
@@ -54,10 +63,28 @@ ProjectTimelineAudioSettings? audioSettingsFromTexts({
     return null;
   }
   return ProjectTimelineAudioSettings(
+    gainCurvePresent: gainCurve.isNotEmpty,
+    gainCurve: gainCurve,
+    panCurvePresent: panCurve.isNotEmpty,
+    panCurve: panCurve,
+    updateGainCurve: true,
+    updatePanCurve: true,
     gainMilliDecibels: (gainValue * 1000).round(),
     panBasisPoints: (panValue * 100).round(),
     fadeIn: fadeInValue,
     fadeOut: fadeOutValue,
     noiseReductionDecibels: reductionValue,
+    eq: eq,
+    compressor: compressor,
+    echo: echo,
+    voiceEnhance: voiceEnhance,
+    reverb: reverb,
+    chorus: chorus,
+    pitch: pitch,
+    // The panel is the caller that owns these stages, so it says so: a stage it
+    // no longer shows must be removed rather than left behind invisible.
+    updateEq: true,
+    updateCompressor: true,
+    updateEcho: true,
   );
 }

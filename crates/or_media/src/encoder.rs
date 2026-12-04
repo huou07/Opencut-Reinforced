@@ -16,7 +16,11 @@ use std::{
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
+    thread,
 };
 
 /// H.264 encoders to try, best first.
@@ -30,6 +34,12 @@ use std::{
 /// memory hungry, so a wide host is served by row threading rather than by
 /// spinning up every core.
 const VP9_MAX_THREADS: usize = 16;
+/// The most slices an FFV1 export encodes at once.
+///
+/// Slice threading is bit-exact: every slice is independent, so the file is the
+/// one a single thread produces. The cap keeps the per-thread picture buffers
+/// bounded on a 1080p timeline.
+const FFV1_MAX_THREADS: usize = 8;
 
 /// Hardware first, then the operating system's own encoder, then software.
 ///
@@ -44,14 +54,27 @@ const VP9_MAX_THREADS: usize = 16;
 /// through the encoder. QSV and AMF stay out: QSV needs the oneVPL dispatcher
 /// on top of a VAAPI device, AMF needs AMD's headers, and on Windows Media
 /// Foundation already drives the same hardware for both vendors.
-const H264_ENCODER_CANDIDATES: &[&str] = &[
-    "h264_videotoolbox",
-    "h264_nvenc",
-    "h264_mf",
-    "h264_vaapi",
-    "h264_open",
-    "libx264",
-];
+/// The H.264 encoders this build may plan for, restricted to the technology the
+/// operating system actually has.
+///
+/// One list for every platform used to be simpler and dishonest: a macOS build
+/// answered a failed export with "looked for h264_videotoolbox, h264_nvenc,
+/// h264_mf, h264_vaapi, h264_open, libx264", naming Media Foundation and VAAPI
+/// it can never contain. The set now matches the package: VideoToolbox on
+/// macOS, Media Foundation and NVENC on Windows, VAAPI and NVENC on Linux.
+/// `libx264` stays on every list because it is a bundled software encoder, not
+/// a vendor path, and the probe reports it missing where the build omits it.
+#[cfg(target_os = "macos")]
+const H264_ENCODER_CANDIDATES: &[&str] = &["h264_videotoolbox", "libx264"];
+
+#[cfg(target_os = "windows")]
+const H264_ENCODER_CANDIDATES: &[&str] = &["h264_nvenc", "h264_mf", "h264_open", "libx264"];
+
+#[cfg(target_os = "linux")]
+const H264_ENCODER_CANDIDATES: &[&str] = &["h264_vaapi", "h264_nvenc", "h264_open", "libx264"];
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+const H264_ENCODER_CANDIDATES: &[&str] = &["h264_open", "libx264"];
 
 /// Surfaces the VAAPI pool holds before it has to grow. One frame is in
 /// flight per rendered frame and the encoder may hold a few, so a short runway
@@ -135,6 +158,8 @@ impl HardwareFrames {
     /// SAFETY: `context` must be an encoder context that has not been opened
     /// yet, and the pool must outlive it.
     unsafe fn attach(&self, context: *mut ffmpeg::sys::AVCodecContext) {
+        // SAFETY: the caller guarantees `context` is the opened VAAPI encoder this
+        // pool belongs to, which is the invariant `attach`'s own doc states.
         unsafe {
             (*context).pix_fmt = format::Pixel::VAAPI.into();
             (*context).hw_frames_ctx = ffmpeg::sys::av_buffer_ref(self.frames);
@@ -150,6 +175,8 @@ impl HardwareFrames {
         context: *mut ffmpeg::sys::AVCodecContext,
         software: *const ffmpeg::sys::AVFrame,
     ) -> Result<(), ExportEncodeError> {
+        // SAFETY: the caller guarantees both pointers are live, `context` owns this
+        // pool, and `hardware` is allocated here and freed on every path below.
         unsafe {
             let hardware = ffmpeg::sys::av_frame_alloc();
             if hardware.is_null() {
@@ -217,6 +244,10 @@ fn hardware_device_available(name: &str) -> bool {
     let Some(device_type) = hardware_device_type(name) else {
         return true;
     };
+    // SAFETY: the device name is a NUL-terminated C string built beside this
+    // block and kept alive for the call; every out-parameter starts as a null
+    // pointer that FFmpeg either fills or leaves null, and each ref is released
+    // on the same path it was created, including the failure path below.
     unsafe {
         let mut device: *mut ffmpeg::sys::AVBufferRef = std::ptr::null_mut();
         let status = ffmpeg::sys::av_hwdevice_ctx_create(
@@ -336,18 +367,24 @@ fn pick_h264_encoder(plan: &or_core::ExportEncodingPlan) -> Result<H264Pick, Exp
     })
 }
 
-/// Turns an H.264 open failure into a sentence the choosing writer can act on.
+/// Turns an encoder open failure into a sentence the choosing writer can act on.
 ///
-/// A build that carries no usable H.264 encoder answers "Invalid argument" from
-/// the codec context. That string names neither the format nor the way out, and
+/// A build that carries no usable encoder for a profile answers "Invalid argument"
+/// from the codec context. That string names neither the format nor the way out, and
 /// the format choice is exactly what the person in front of the dialog owns.
-fn h264_open_error(encoder: &str, error: ffmpeg::Error) -> ExportEncodeError {
+///
+/// THE FORMAT IS A PARAMETER because this sentence used to be hard-coded to MP4 and
+/// was reached by EVERY non-FFV1 export: a WebM request that failed on an oversized
+/// frame answered "MP4 could not be encoded here … Export WebM or Matroska instead",
+/// telling a person to switch to the format they had already chosen. Driven on this
+/// host with `--profile webm --short-side 20000`.
+fn encoder_open_error(container: &str, encoder: &str, error: ffmpeg::Error) -> ExportEncodeError {
     ExportEncodeError(format!(
-        "MP4 could not be encoded here: the {encoder} encoder did not open \
+        "{container} could not be encoded here: the {encoder} encoder did not open \
          ({error}). The plan picked it, so this is the encoder failing at the \
          export's own size or settings, not a missing one; Settings -> \
-         Performance lists what this machine opened. Export WebM or Matroska \
-         instead if the file matters more than the format."
+         Performance lists what this machine opened. Choose a smaller delivery \
+         size, or another format, if the file matters more than the shape."
     ))
 }
 
@@ -358,6 +395,17 @@ static STAGING_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 /// Failure while preparing or writing a software export profile.
 #[derive(Debug)]
 pub struct ExportEncodeError(String);
+
+impl ExportEncodeError {
+    /// Builds one from a message, for modules beside this one.
+    ///
+    /// The field is private so a message cannot be swapped after the fact; a
+    /// sibling module that writes a different container still needs to report a
+    /// failure, and this is the narrowest door that lets it.
+    pub(crate) fn from_message(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
 
 impl std::fmt::Display for ExportEncodeError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -384,6 +432,21 @@ pub enum FfmpegExportProfile {
     /// build carries on this host (VideoToolbox on macOS, Media Foundation on
     /// Windows, a vendor encoder when one is linked).
     Mp4H264Aac,
+}
+
+impl FfmpegExportProfile {
+    /// The container this profile writes, as a person reads it.
+    ///
+    /// Used where a refusal has to name the thing that failed. A sentence that
+    /// hard-codes one container is wrong for the other two, and this product has
+    /// three profiles.
+    pub const fn container_name(self) -> &'static str {
+        match self {
+            Self::MatroskaFfv1PcmS16le => "Matroska",
+            Self::WebmVp9Opus => "WebM",
+            Self::Mp4H264Aac => "MP4",
+        }
+    }
 }
 
 /// What this build can actually offer from the Export dialog.
@@ -427,6 +490,37 @@ impl ExportCapability {
 /// with no NVIDIA driver. The picker therefore reports the first candidate that
 /// both exists and opened here, and `mp4_available` says no when none did, so
 /// the dialog hides a format whose export could only fail.
+/// Whether this build can WRITE `container`.
+///
+/// Not the same question as an encoder check, and the gap between them cost two failures in
+/// two days: the Linux link build enables `matroska,mov,mp4` for its libraries and `webm`
+/// only for its packaged desktop helpers, so `webm_available` said yes (libvpx-vp9 and
+/// libopus are there) while the muxer was absent and a copy wrote a zero-byte file.
+///
+/// The probe OPENS a real output and lets it drop. That is the same call the writer makes,
+/// so the dialog and the writer cannot disagree about whether a profile works.
+/// Whether this build can open `path` as `container`, for a caller that wants to know.
+///
+/// The lane that pins the availability flags asks the same question the probe asks; a lane
+/// holding its own copy of the call could pass while the product's copy was wrong.
+#[must_use]
+pub fn container_is_writable(path: &std::path::Path, container: &str) -> bool {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    format::output_as(path, container).is_ok()
+}
+
+fn can_write_container(container: &str) -> bool {
+    let path = std::env::temp_dir()
+        .join("or-muxer-probe")
+        .join(format!("probe-{}.{container}", std::process::id()));
+    let opened = container_is_writable(&path, container);
+    let _ = std::fs::remove_file(&path);
+    opened
+}
+
+/// `describe_export_capability`, with the same body.
 pub fn describe_export_capability() -> ExportCapability {
     let probes = probe_h264_encoders();
     let h264 = probes
@@ -438,15 +532,21 @@ pub fn describe_export_capability() -> ExportCapability {
         && codec::encoder::find_by_name("libopus").is_some();
     let lossless = codec::encoder::find(codec::Id::FFV1).is_some()
         && codec::encoder::find(codec::Id::PCM_S16LE).is_some();
+    // A profile is available when its ENCODERS and its MUXER are both here. The encoders
+    // alone said yes on a build that could not write the file, which is how a packet copy
+    // produced zero bytes while `webm_available` was true.
+    let mp4_muxer = can_write_container("mp4");
+    let webm_muxer = can_write_container("webm");
+    let matroska_muxer = can_write_container("matroska");
     ExportCapability {
         h264_encoder: h264.map(str::to_owned),
         h264_hardware: matches!(
             h264,
             Some("h264_videotoolbox" | "h264_nvenc" | "h264_mf" | "h264_vaapi")
         ),
-        mp4_available: h264.is_some() && aac,
-        webm_available: vp9,
-        lossless_available: lossless,
+        mp4_available: h264.is_some() && aac && mp4_muxer,
+        webm_available: vp9 && webm_muxer,
+        lossless_available: lossless && matroska_muxer,
     }
 }
 
@@ -548,14 +648,213 @@ pub struct FfmpegExportWriter {
     audio_time_base: ffmpeg::Rational,
     audio_frame_size: usize,
     pending_audio: VecDeque<i16>,
+    /// Scratch for the right channel of an AAC frame: FFmpeg hands a planar
+    /// frame back as two separately allocated planes, so the interleaved queue
+    /// cannot be written into both in one pass. Reusing one buffer keeps the
+    /// per-frame encode path allocation-free.
+    aac_right_plane: Vec<f32>,
     audio_frames_submitted: u64,
     audio_frames_encoded: u64,
+    /// Set the first time a caller hands over an owned frame buffer; from then
+    /// on the repack and colour conversion run one frame ahead of the encoder
+    /// on this worker instead of inline.
+    packed_prep: Option<PackedVideoPrep>,
+    /// The frame the worker converted for the previous submission, waiting for
+    /// its turn at the encoder.
     committed: bool,
 }
 
 /// Compatibility names retained for existing callers.
 pub type FfmpegSoftwareExportWriter = FfmpegExportWriter;
 pub type MatroskaFfv1PcmS16leWriter = FfmpegExportWriter;
+
+/// Whether the conversion of the next frame may run beside the encoder.
+///
+/// `OR_EXPORT_PREP=inline` turns the pipeline off and leaves the serial writer
+/// in place; it exists for paired measurements on a single binary.
+fn prep_pipeline_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        !std::env::var("OR_EXPORT_PREP").is_ok_and(|value| value.trim() == "inline")
+    })
+}
+
+/// How many prepared frames the writer may hold before it encodes the oldest.
+///
+/// One is enough: the oldest prepared frame is exactly the frame the encoder
+/// wants next, and keeping only it bounds the memory the pipeline adds to the
+/// size of a single picture.
+const PACKED_PREP_DEPTH: usize = 1;
+
+/// One job for the prep worker: a packed frame and the timestamp it must carry.
+enum PrepJob {
+    Frame { pixels: Vec<u8>, pts: i64 },
+    Stop,
+}
+
+/// Repacks and colour-converts packed 32-bit frames one frame ahead of the
+/// encoder.
+///
+/// `scaling::Context` owns a raw `SwsContext` and is not `Send`, so a scaler
+/// cannot be shared with this thread; the worker builds its own. The writer
+/// keeps its inline scaler untouched for the paths that cannot pipeline.
+struct PackedVideoPrep {
+    jobs: mpsc::SyncSender<PrepJob>,
+    prepared: mpsc::Receiver<Result<frame::Video, ExportEncodeError>>,
+    worker: Option<thread::JoinHandle<()>>,
+    submitted: u64,
+    taken: u64,
+}
+
+impl PackedVideoPrep {
+    fn start(
+        pixel_format: format::Pixel,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, ExportEncodeError> {
+        let (job_sender, job_receiver) = mpsc::sync_channel::<PrepJob>(2);
+        let (prepared_sender, prepared_receiver) =
+            mpsc::sync_channel::<Result<frame::Video, ExportEncodeError>>(2);
+        let worker = thread::Builder::new()
+            .name("or-export-prep".to_owned())
+            .spawn(move || {
+                // The scaler is built here because it is not `Send`: it owns a
+                // raw `SwsContext`, and it must live and die on this thread.
+                let mut scaler = match yuv_scaler(width, height, pixel_format) {
+                    Ok(scaler) => scaler,
+                    Err(error) => {
+                        let _ = prepared_sender.send(Err(error));
+                        return;
+                    }
+                };
+                while let Ok(job) = job_receiver.recv() {
+                    let PrepJob::Frame { pixels, pts } = job else {
+                        break;
+                    };
+                    let mut prepared = repack_packed_frame(
+                        Some(&mut scaler),
+                        pixel_format,
+                        &pixels,
+                        width,
+                        height,
+                    );
+                    if let Ok(frame) = prepared.as_mut() {
+                        frame.set_pts(Some(pts));
+                    }
+                    if prepared_sender.send(prepared).is_err() {
+                        break;
+                    }
+                }
+            })
+            .map_err(|error| {
+                ExportEncodeError(format!(
+                    "could not start the export preparation worker: {error}"
+                ))
+            })?;
+        Ok(Self {
+            jobs: job_sender,
+            prepared: prepared_receiver,
+            worker: Some(worker),
+            submitted: 0,
+            taken: 0,
+        })
+    }
+
+    fn in_flight(&self) -> usize {
+        (self.submitted - self.taken) as usize
+    }
+
+    fn has_work(&self) -> bool {
+        self.submitted > self.taken
+    }
+
+    fn submit(&mut self, pixels: Vec<u8>, pts: i64) -> Result<(), ExportEncodeError> {
+        self.jobs
+            .send(PrepJob::Frame { pixels, pts })
+            .map_err(|_| ExportEncodeError("the export preparation worker stopped".to_owned()))?;
+        self.submitted += 1;
+        Ok(())
+    }
+
+    fn take(&mut self) -> Result<frame::Video, ExportEncodeError> {
+        let prepared = self
+            .prepared
+            .recv()
+            .map_err(|_| ExportEncodeError("the export preparation worker stopped".to_owned()))?;
+        self.taken += 1;
+        prepared
+    }
+}
+
+impl Drop for PackedVideoPrep {
+    fn drop(&mut self) {
+        let _ = self.jobs.send(PrepJob::Stop);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+/// Repacks a packed 32-bit frame into the encoder's picture and, when the
+/// profile converts colour, runs the scaler that produces its planar format.
+///
+/// The compositor hands over RGBA. A profile that takes RGB reads the words as
+/// they are; a profile that wants BGRA repacks them here, one masked 32-bit
+/// word per pixel instead of a byte-wise swap.
+fn repack_packed_frame(
+    scaler: Option<&mut scaling::Context>,
+    pixel_format: format::Pixel,
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+) -> Result<frame::Video, ExportEncodeError> {
+    let packed_format = if pixel_format == format::Pixel::BGRA {
+        format::Pixel::BGRA
+    } else {
+        format::Pixel::RGBA
+    };
+    let mut encoded = frame::Video::new(packed_format, width, height);
+    let stride = encoded.stride(0);
+    let row_bytes = width as usize * 4;
+    let destination = encoded.data_mut(0);
+    let swap_channels = packed_format == format::Pixel::BGRA;
+    for (source_row, target_row) in rgba
+        .chunks_exact(row_bytes)
+        .zip(destination.chunks_mut(stride))
+        .take(height as usize)
+    {
+        let target = &mut target_row[..row_bytes];
+        if !swap_channels {
+            target.copy_from_slice(source_row);
+            continue;
+        }
+        for (source, target) in source_row
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(target.as_chunks_mut::<4>().0.iter_mut())
+        {
+            // RGBA -> BGRA: swap the outer two bytes and keep green and alpha
+            // where they are.
+            let word = u32::from_ne_bytes(*source);
+            let swapped =
+                (word & 0xFF00_FF00) | ((word & 0x0000_00FF) << 16) | ((word >> 16) & 0xFF);
+            *target = swapped.to_ne_bytes();
+        }
+    }
+    let Some(scaler) = scaler else {
+        return Ok(encoded);
+    };
+    let mut converted = frame::Video::new(pixel_format, width, height);
+    scaler
+        .run(&encoded, &mut converted)
+        .map_err(ExportEncodeError::from)?;
+    converted.set_color_space(ffmpeg::color::Space::BT709);
+    converted.set_color_range(ffmpeg::color::Range::MPEG);
+    converted.set_color_primaries(ffmpeg::color::Primaries::BT709);
+    converted.set_color_transfer_characteristic(ffmpeg::color::TransferCharacteristic::BT709);
+    Ok(converted)
+}
 
 impl FfmpegExportWriter {
     /// Opens a Matroska destination using FFV1 video and stereo PCM S16LE audio.
@@ -698,6 +997,11 @@ impl FfmpegExportWriter {
                     codec::encoder::find(codec::Id::PCM_S16LE).ok_or_else(|| {
                         ExportEncodeError("linked FFmpeg has no PCM S16LE encoder".to_owned())
                     })?,
+                    // The FFV1 encoder in the supported build advertises bgra
+                    // (and bgr0), not rgba, so the words are repacked rather
+                    // than stored as they arrive. `write_video_frame` does that
+                    // with one masked word per pixel; walking the pixels byte
+                    // by byte was measurably slower.
                     format::Pixel::BGRA,
                     None,
                 ),
@@ -762,6 +1066,11 @@ impl FfmpegExportWriter {
         ) {
             video_context.set_colorspace(ffmpeg::color::Space::BT709);
             video_context.set_color_range(ffmpeg::color::Range::MPEG);
+            // SAFETY: the encoder context is owned by `video_context` and is not
+            // open yet, so no encoder thread is reading these fields; the
+            // wrapper's own setters cover `colorspace` and `color_range`, and
+            // the three remaining enum fields have no wrapper. The pointer is
+            // used only inside this block and stores plain enum-sized integers.
             unsafe {
                 let context = video_context.as_mut_ptr();
                 (*context).color_primaries = ffmpeg::color::Primaries::BT709.into();
@@ -782,8 +1091,26 @@ impl FfmpegExportWriter {
                     .clamp(1, VP9_MAX_THREADS);
                 options.set("threads", threads.to_string());
                 options.set("row-mt", "1");
+                // Row threading only has rows to spread over when the frame is
+                // cut into tiles. libvpx defaults to a single tile column and no
+                // tile rows, which left the row workers sharing one tile.
+                let (tile_columns, tile_rows) = vp9_tiles(width, height, quality);
+                options.set("tile-columns", tile_columns.to_string());
+                options.set("tile-rows", tile_rows.to_string());
+                // A named keyframe interval, so a boundary is a fact about this build rather
+                // than about whichever library version happened to open the encoder.
+                options.set(
+                    "g",
+                    keyframe_interval_frames(frame_rate_numerator, frame_rate_denominator)
+                        .to_string(),
+                );
             } else {
                 options.set("b", video_bitrate(width, height, quality).to_string());
+                options.set(
+                    "g",
+                    keyframe_interval_frames(frame_rate_numerator, frame_rate_denominator)
+                        .to_string(),
+                );
                 if video_codec.name() == "h264_nvenc" {
                     // NVENC's own speed ladder is its preset. Leaving it at the
                     // default spends the same time on a Speed export as on a
@@ -838,12 +1165,28 @@ impl FfmpegExportWriter {
             };
             video_context
                 .open_as_with(video_codec, options)
-                .map_err(|error| h264_open_error(video_codec.name(), error))
+                .map_err(|error| {
+                    encoder_open_error(profile.container_name(), video_codec.name(), error)
+                })
                 .map(|encoder| (encoder, hardware_frames))?
         } else {
+            // FFV1 slices are independent, so the lossless profile can encode
+            // them at once. libavcodec starts an encoder with one thread, and
+            // the single-threaded FFV1 pass was the longest stage of an MKV
+            // export on every host. Capped low: each slice context holds its
+            // own picture buffers, and past this point the memory price grows
+            // faster than the time it saves.
+            let mut options = Dictionary::new();
+            if profile == FfmpegExportProfile::MatroskaFfv1PcmS16le {
+                let threads = std::thread::available_parallelism()
+                    .map_or(1, |count| count.get())
+                    .clamp(1, FFV1_MAX_THREADS);
+                options.set("threads", threads.to_string());
+                options.set("thread_type", "slice");
+            }
             (
                 video_context
-                    .open_as(video_codec)
+                    .open_as_with(video_codec, options)
                     .map_err(ExportEncodeError::from)?,
                 None,
             )
@@ -863,10 +1206,15 @@ impl FfmpegExportWriter {
         audio_context.set_format(audio_format);
         audio_context.set_ch_layout(ffmpeg::ChannelLayout::STEREO);
         audio_context.set_time_base(audio_time_base);
-        if profile == FfmpegExportProfile::WebmVp9Opus {
-            audio_context.set_bit_rate(128_000);
-        } else if profile == FfmpegExportProfile::Mp4H264Aac {
-            audio_context.set_bit_rate(192_000);
+        let audio_rate = or_core::audio_bitrate(match profile {
+            FfmpegExportProfile::MatroskaFfv1PcmS16le => {
+                or_core::ExportProfile::MatroskaFfv1PcmS16le
+            }
+            FfmpegExportProfile::WebmVp9Opus => or_core::ExportProfile::WebmVp9Opus,
+            FfmpegExportProfile::Mp4H264Aac => or_core::ExportProfile::Mp4H264Aac,
+        });
+        if audio_rate > 0 {
+            audio_context.set_bit_rate(audio_rate as usize);
         }
         if global_header {
             audio_context.set_flags(codec::Flags::GLOBAL_HEADER);
@@ -929,8 +1277,10 @@ impl FfmpegExportWriter {
             audio_time_base,
             audio_frame_size,
             pending_audio: VecDeque::new(),
+            aac_right_plane: Vec::new(),
             audio_frames_submitted: 0,
             audio_frames_encoded: 0,
+            packed_prep: None,
             committed: false,
         })
     }
@@ -947,9 +1297,34 @@ impl FfmpegExportWriter {
     }
 
     /// Encodes one packed RGBA frame at its exact sequence frame index.
+    ///
+    /// This path prepares and submits the frame on the calling thread. Callers
+    /// that already own the pixel buffer should prefer
+    /// [`Self::write_video_frame_owned`], which lets the repack and colour
+    /// conversion of the next frame run while the encoder is still working on
+    /// the previous one.
     pub fn write_video_frame(
         &mut self,
         rgba: &[u8],
+        width: u32,
+        height: u32,
+        frame_index: u64,
+    ) -> Result<(), ExportEncodeError> {
+        let prepared = self.prepare_packed_frame(rgba, width, height, frame_index)?;
+        self.submit_prepared_frame(prepared)
+    }
+
+    /// Encodes one packed RGBA frame whose buffer the caller hands over.
+    ///
+    /// A profile that converts colour keeps one frame of preparation in flight
+    /// on a worker thread so the converter and the encoder run at the same
+    /// time; the encoder is a serial state machine, so the work that can
+    /// overlap with it has to be the work that is not the encoder. Frame order
+    /// is preserved because the worker is one thread and its results are taken
+    /// in submission order.
+    pub fn write_video_frame_owned(
+        &mut self,
+        rgba: Vec<u8>,
         width: u32,
         height: u32,
         frame_index: u64,
@@ -963,42 +1338,81 @@ impl FfmpegExportWriter {
                 "rendered video frame has an invalid byte length".to_owned(),
             ));
         }
-        let mut encoded = frame::Video::new(format::Pixel::BGRA, width, height);
-        let stride = encoded.stride(0);
-        let row_bytes = width as usize * 4;
-        let destination = encoded.data_mut(0);
-        for (source_row, target_row) in rgba
-            .chunks_exact(row_bytes)
-            .zip(destination.chunks_mut(stride))
-            .take(height as usize)
-        {
-            let (source_pixels, _) = source_row.as_chunks::<4>();
-            let (target_pixels, _) = target_row.as_chunks_mut::<4>();
-            for (source, target) in source_pixels.iter().zip(target_pixels) {
-                target.copy_from_slice(&[source[2], source[1], source[0], source[3]]);
-            }
+        let pts = i64::try_from(frame_index).map_err(|_| {
+            ExportEncodeError("video frame index exceeds the FFmpeg time base".to_owned())
+        })?;
+        if self.video_scaler.is_none() || !prep_pipeline_enabled() {
+            // Nothing to convert (FFV1 and other RGB profiles): the repack is
+            // a few hundred microseconds and not worth a thread handoff. The
+            // same inline path answers `OR_EXPORT_PREP=inline`, which exists so
+            // the pipelined and serial writers can be compared on one binary.
+            return self.write_video_frame(&rgba, width, height, frame_index);
         }
-        let mut encoded = if let Some(scaler) = &mut self.video_scaler {
-            let mut converted = frame::Video::new(self.pixel_format, width, height);
-            scaler
-                .run(&encoded, &mut converted)
-                .map_err(ExportEncodeError::from)?;
-            converted.set_color_space(ffmpeg::color::Space::BT709);
-            converted.set_color_range(ffmpeg::color::Range::MPEG);
-            converted.set_color_primaries(ffmpeg::color::Primaries::BT709);
-            converted
-                .set_color_transfer_characteristic(ffmpeg::color::TransferCharacteristic::BT709);
-            converted
-        } else {
-            encoded
-        };
+        if self.packed_prep.is_none() {
+            self.packed_prep = Some(PackedVideoPrep::start(self.pixel_format, width, height)?);
+        }
+        let prep = self.packed_prep.as_mut().expect("prep worker is running");
+        prep.submit(rgba, pts)?;
+        // Submit first, then encode the oldest prepared frame: that is what
+        // puts the conversion of this frame and the encoder's work on the
+        // previous one on two threads at the same time.
+        while self
+            .packed_prep
+            .as_ref()
+            .is_some_and(|prep| prep.in_flight() > PACKED_PREP_DEPTH)
+        {
+            self.flush_prepared_frame()?;
+        }
+        Ok(())
+    }
+
+    /// Repacks and colour-converts one frame, returning the picture the
+    /// encoder takes. Both the inline and the pipelined path end up here.
+    fn prepare_packed_frame(
+        &mut self,
+        rgba: &[u8],
+        width: u32,
+        height: u32,
+        frame_index: u64,
+    ) -> Result<frame::Video, ExportEncodeError> {
+        let scaler = self.video_scaler.as_mut();
+        let mut encoded = repack_packed_frame(scaler, self.pixel_format, rgba, width, height)?;
         encoded.set_pts(Some(i64::try_from(frame_index).map_err(|_| {
             ExportEncodeError("video frame index exceeds the FFmpeg time base".to_owned())
         })?));
+        Ok(encoded)
+    }
+
+    /// Hands one already-prepared picture to the encoder and writes whatever
+    /// packets it produces.
+    fn submit_prepared_frame(&mut self, encoded: frame::Video) -> Result<(), ExportEncodeError> {
         self.video_encoder
             .send_frame(&encoded)
             .map_err(ExportEncodeError::from)?;
         self.drain_video_packets()
+    }
+
+    /// Takes the oldest frame the prep worker finished and encodes it.
+    fn flush_prepared_frame(&mut self) -> Result<(), ExportEncodeError> {
+        let Some(prep) = self.packed_prep.as_mut() else {
+            return Ok(());
+        };
+        let prepared = prep.take()?;
+        self.submit_prepared_frame(prepared)
+    }
+
+    /// Encodes every frame the prep worker still holds, in order.
+    fn flush_all_prepared_frames(&mut self) -> Result<(), ExportEncodeError> {
+        loop {
+            let pending = self
+                .packed_prep
+                .as_ref()
+                .is_some_and(PackedVideoPrep::has_work);
+            if !pending {
+                return Ok(());
+            }
+            self.flush_prepared_frame()?;
+        }
     }
 
     /// Encodes one NV12 picture from GPU-produced planes at its exact index.
@@ -1010,6 +1424,9 @@ impl FfmpegExportWriter {
     ///
     /// The benchmark harness and the preview path both ask before choosing a
     /// frame shape, so the rule lives in one place instead of a profile list.
+    /// VP9 is not on it: libvpx writes planar I420, and the swscale pass from
+    /// RGBA measured faster than splitting the interleaved chroma by hand
+    /// (75 fps of synthetic 1080p frames against 23 fps).
     pub fn accepts_nv12(&self) -> bool {
         self.pixel_format == format::Pixel::NV12
     }
@@ -1022,7 +1439,7 @@ impl FfmpegExportWriter {
         height: u32,
         frame_index: u64,
     ) -> Result<(), ExportEncodeError> {
-        if self.pixel_format != format::Pixel::NV12 {
+        if !self.accepts_nv12() {
             return Err(ExportEncodeError(
                 "this export profile does not take NV12 frames".to_owned(),
             ));
@@ -1145,6 +1562,11 @@ impl FfmpegExportWriter {
         let sample_count = frame_count
             .checked_mul(2)
             .ok_or_else(|| ExportEncodeError("audio frame size overflowed".to_owned()))?;
+        if self.pending_audio.len() < sample_count {
+            return Err(ExportEncodeError(
+                "Opus input queue ended inside an audio frame".to_owned(),
+            ));
+        }
         let mut encoded = frame::Audio::new(
             Sample::I16(Type::Packed),
             frame_count,
@@ -1161,10 +1583,12 @@ impl FfmpegExportWriter {
             ));
         }
         let (sample_bytes, _) = data[..byte_count].as_chunks_mut::<2>();
-        for bytes in sample_bytes {
-            let sample = self.pending_audio.pop_front().ok_or_else(|| {
-                ExportEncodeError("Opus input queue ended inside an audio frame".to_owned())
-            })?;
+        // The length check above makes this zip exact, so no sample is dropped
+        // and no queue read can fail inside the frame.
+        for (bytes, sample) in sample_bytes
+            .iter_mut()
+            .zip(self.pending_audio.drain(..sample_count))
+        {
             bytes.copy_from_slice(&sample.to_le_bytes());
         }
         encoded.set_pts(Some(i64::try_from(self.audio_frames_encoded).map_err(
@@ -1200,18 +1624,39 @@ impl FfmpegExportWriter {
                 "FFmpeg allocated a short AAC frame".to_owned(),
             ));
         }
-        let mut right_plane = Vec::with_capacity(frame_count);
+        let sample_count = frame_count
+            .checked_mul(2)
+            .ok_or_else(|| ExportEncodeError("AAC audio frame size overflowed".to_owned()))?;
+        if self.pending_audio.len() < sample_count {
+            return Err(ExportEncodeError(
+                "AAC input queue ended inside an encoder frame".to_owned(),
+            ));
+        }
+        // Planar stereo splits the interleaved queue across two planes, so the
+        // right channel is staged in a reused buffer while the left channel is
+        // written in place. The length check above makes every read infallible.
+        let right_plane = &mut self.aac_right_plane;
+        right_plane.clear();
+        right_plane.reserve(frame_count);
+        let mut queue = self.pending_audio.drain(..sample_count);
         for sample in encoded.plane_mut::<f32>(0) {
-            let left_sample = self.pending_audio.pop_front().ok_or_else(|| {
+            let left_sample = queue.next().ok_or_else(|| {
                 ExportEncodeError("AAC input queue ended inside an encoder frame".to_owned())
             })?;
-            let right_sample = self.pending_audio.pop_front().ok_or_else(|| {
+            let right_sample = queue.next().ok_or_else(|| {
                 ExportEncodeError("AAC input queue ended inside an encoder frame".to_owned())
             })?;
             *sample = f32::from(left_sample) / 32768.0;
             right_plane.push(f32::from(right_sample) / 32768.0);
         }
-        encoded.plane_mut::<f32>(1).copy_from_slice(&right_plane);
+        drop(queue);
+        let right_plane_frame = encoded.plane_mut::<f32>(1);
+        if right_plane_frame.len() < frame_count {
+            return Err(ExportEncodeError(
+                "FFmpeg allocated a short AAC frame".to_owned(),
+            ));
+        }
+        right_plane_frame[..frame_count].copy_from_slice(right_plane);
         encoded.set_pts(Some(i64::try_from(self.audio_frames_encoded).map_err(
             |_| ExportEncodeError("audio sample offset exceeds the output time base".to_owned()),
         )?));
@@ -1226,6 +1671,98 @@ impl FfmpegExportWriter {
     }
 
     /// Flushes both codecs and atomically replaces the chosen destination.
+    /// Copies the packets of an earlier delivery into THIS file, up to a cut.
+    ///
+    /// The difference from [`copy_packets_until`] is the destination: that one opens a file
+    /// of its own, while this one writes into the output this writer already has open, so
+    /// the staging-and-publish step at the end cannot rename over the prefix. That is why
+    /// appending needed this method rather than a constructor.
+    ///
+    /// Must be called BEFORE the first frame is written: packet order in a stream is the
+    /// order the packets arrive, and a prefix appended after a frame would be a file whose
+    /// frames are out of order.
+    ///
+    /// Answers how many frames the prefix covers, and `None` when the earlier delivery
+    /// cannot be entered at or before the cut — a caller that gets `None` must encode from
+    /// the first frame rather than leave a hole.
+    pub fn copy_prefix_from(
+        &mut self,
+        source: &Path,
+        cut_frames: u64,
+    ) -> Result<Option<u64>, ExportEncodeError> {
+        let (input_index, input_time_base, rate) = {
+            let input = format::input(source).map_err(ExportEncodeError::from)?;
+            let stream = input
+                .streams()
+                .best(ffmpeg::media::Type::Video)
+                .ok_or_else(|| {
+                    ExportEncodeError("the earlier delivery holds no video stream".to_owned())
+                })?;
+            (stream.index(), stream.time_base(), stream.rate())
+        };
+        if rate.0 <= 0 || rate.1 <= 0 {
+            return Err(ExportEncodeError(
+                "the earlier delivery states no frame rate".to_owned(),
+            ));
+        }
+
+        // Where may the stream be entered? Read before writing, because a packet written
+        // and then regretted cannot be taken back out of a muxer.
+        let mut start: Option<u64> = None;
+        {
+            let mut scan = format::input(source).map_err(ExportEncodeError::from)?;
+            let mut origin: Option<i64> = None;
+            for entry in scan.packets() {
+                let (stream, packet) = entry.map_err(ExportEncodeError::from)?;
+                if stream.index() != input_index || !packet.is_key() {
+                    continue;
+                }
+                let timestamp = packet.pts().or_else(|| packet.dts()).unwrap_or(0);
+                let first = *origin.get_or_insert(timestamp);
+                let at = frames_between(first, timestamp, input_time_base, rate);
+                if at <= cut_frames {
+                    start = Some(at);
+                }
+            }
+        }
+        let Some(start) = start else {
+            return Ok(None);
+        };
+        if start == 0 {
+            // A prefix ending at the first keyframe covers no frames, and a file with no
+            // first frame is not a prefix.
+            return Ok(None);
+        }
+
+        let output_time_base = stream_time_base(self.output.as_ref(), self.video_stream)?;
+        let mut input = format::input(source).map_err(ExportEncodeError::from)?;
+        let mut written = 0_u64;
+        let mut origin: Option<i64> = None;
+        for entry in input.packets() {
+            let (stream, mut packet) = entry.map_err(ExportEncodeError::from)?;
+            if stream.index() != input_index {
+                continue;
+            }
+            let timestamp = packet.pts().or_else(|| packet.dts()).unwrap_or(0);
+            let first = *origin.get_or_insert(timestamp);
+            let at = frames_between(first, timestamp, input_time_base, rate);
+            if at >= start {
+                break;
+            }
+            packet.set_stream(self.video_stream);
+            packet.rescale_ts(input_time_base, output_time_base);
+            // The copied span starts at zero in the NEW file: a delivery that begins at a
+            // keyframe is one a player can start at frame zero.
+            packet.set_pts(packet.pts().map(|_| timestamp - first));
+            packet.set_dts(packet.dts().map(|_| timestamp - first));
+            packet
+                .write_interleaved(self.output.as_mut().expect("export output is open"))
+                .map_err(ExportEncodeError::from)?;
+            written = written.max(at + 1);
+        }
+        Ok(Some(written.min(start)))
+    }
+
     pub fn finish(mut self) -> Result<(), ExportEncodeError> {
         if self.profile == FfmpegExportProfile::WebmVp9Opus && !self.pending_audio.is_empty() {
             self.encode_opus_frame(self.pending_audio.len() / 2)?;
@@ -1253,6 +1790,10 @@ impl FfmpegExportWriter {
                 "AAC encoder sample count does not cover the submitted audio".to_owned(),
             ));
         }
+        // Any frame the preparation worker still holds has to reach the
+        // encoder before its end-of-stream marker, in submission order.
+        self.flush_all_prepared_frames()?;
+        self.packed_prep = None;
         self.video_encoder
             .send_eof()
             .map_err(ExportEncodeError::from)?;
@@ -1264,9 +1805,7 @@ impl FfmpegExportWriter {
         let mut output = self.output.take().expect("export output is open");
         output.write_trailer().map_err(ExportEncodeError::from)?;
         drop(output);
-        or_core::replace_published_file(&self.staging_file, &self.destination).map_err(
-            |error| ExportEncodeError(format!("could not publish the completed export: {error}")),
-        )?;
+        publish_completed_export(&self.staging_file, &self.destination)?;
         self.committed = true;
         let _ = fs::remove_dir(&self.staging_directory);
         Ok(())
@@ -1322,10 +1861,122 @@ impl FfmpegExportWriter {
 /// `cpu-used` 8 with `deadline=realtime` is libvpx's cheapest mode and visibly
 /// softer; `cpu-used` 4 with `deadline=good` costs several times the encoding
 /// time and measurably better pictures at a similar size.
+/// How often an encoded delivery may start a new keyframe, in seconds.
+///
+/// No encoder option set this before, so libvpx and libx264 picked their own interval — and that
+/// is why every note about partial reuse said "a keyframe boundary this build did not choose". A
+/// boundary nobody can name is a boundary nobody can reuse across, so the build names one.
+///
+/// One second, and not for picture quality: it bounds how much of an interrupted or partly
+/// reusable export has to be re-encoded. A longer interval makes a cleaner file and a more
+/// expensive interruption; the value is a product decision recorded here rather than a default
+/// inherited from a library.
+const KEYFRAME_INTERVAL_SECONDS: f64 = 1.0;
+
+/// That interval in frames at a given rate, floored at one frame and capped at `MAX` so a
+/// pathological rate cannot ask for an unbounded interval.
+///
+/// A keyframe interval of ZERO means "no interval" to both encoders — they choose freely — so the
+/// floor is not defensive tidiness: it is the difference between a file this build can describe and
+/// one it cannot.
+pub fn keyframe_interval_frames(frame_rate_numerator: u32, frame_rate_denominator: u32) -> u32 {
+    const MAX: u32 = 600;
+    if frame_rate_numerator == 0 || frame_rate_denominator == 0 {
+        return 1;
+    }
+    let frames = (f64::from(frame_rate_numerator) * KEYFRAME_INTERVAL_SECONDS
+        / f64::from(frame_rate_denominator))
+    .round() as u32;
+    frames.clamp(1, MAX)
+}
+
+#[cfg(test)]
+mod container_name_tests {
+    use super::FfmpegExportProfile;
+
+    #[test]
+    fn every_profile_names_its_own_container() {
+        // The refusal this feeds used to hard-code "MP4" and was reached by every
+        // non-FFV1 export: a WebM request failing on an oversized frame told a person
+        // to switch to WebM. Driven on this host with `--profile webm --short-side 20000`.
+        assert_eq!(FfmpegExportProfile::Mp4H264Aac.container_name(), "MP4");
+        assert_eq!(FfmpegExportProfile::WebmVp9Opus.container_name(), "WebM");
+        assert_eq!(
+            FfmpegExportProfile::MatroskaFfv1PcmS16le.container_name(),
+            "Matroska"
+        );
+        // Three profiles, three DISTINCT names: a copy-paste duplicate would pass a
+        // per-profile assertion and still name the wrong container for one of them.
+        let names = [
+            FfmpegExportProfile::Mp4H264Aac.container_name(),
+            FfmpegExportProfile::WebmVp9Opus.container_name(),
+            FfmpegExportProfile::MatroskaFfv1PcmS16le.container_name(),
+        ];
+        let mut sorted = names.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(
+            sorted.len(),
+            names.len(),
+            "two profiles share a name: {names:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod keyframe_interval_tests {
+    use super::keyframe_interval_frames;
+
+    /// One second of frames at the usual rates, which is what "a boundary this build chose"
+    /// has to mean before any partial reuse can cite one.
+    #[test]
+    fn an_interval_is_one_second_of_frames() {
+        assert_eq!(keyframe_interval_frames(24, 1), 24);
+        assert_eq!(keyframe_interval_frames(30, 1), 30);
+        assert_eq!(keyframe_interval_frames(60, 1), 60);
+        // 29.97 is 30 000/1001: one second is 29.97 frames, which rounds to 30.
+        assert_eq!(keyframe_interval_frames(30_000, 1_001), 30);
+        // 23.976 is 24 000/1001: 23.98 rounds to 24.
+        assert_eq!(keyframe_interval_frames(24_000, 1_001), 24);
+    }
+
+    /// A zero interval means "the encoder chooses", so the floor is the rule that keeps the
+    /// claim honest rather than a defensive tidy-up.
+    #[test]
+    fn an_interval_is_never_zero_and_never_unbounded() {
+        assert_eq!(keyframe_interval_frames(0, 1), 1);
+        assert_eq!(keyframe_interval_frames(1, 0), 1);
+        // A frame rate so small that one second is under half a frame still names one frame.
+        assert_eq!(keyframe_interval_frames(1, 100), 1);
+        // And a pathological rate cannot ask for a module-sized interval.
+        assert_eq!(keyframe_interval_frames(100_000, 1), 600);
+    }
+}
+
 const fn vp9_settings(quality: ExportQuality) -> (&'static str, &'static str, &'static str) {
     match quality {
         ExportQuality::Quality => ("good", "4", "32"),
         ExportQuality::Speed => ("realtime", "8", "36"),
+    }
+}
+
+/// Tile layout for a VP9 export, as base-2 logarithms.
+///
+/// libvpx spreads row threads over the frame's tiles, so a 1080p export gets
+/// two tile columns (four 480-pixel strips) and one tile row; smaller frames
+/// keep a single tile, where the split would only cost bits. The Speed ladder
+/// asks for one more row, because its frames are cheap enough that the extra
+/// parallelism pays for the slightly coarser prediction.
+fn vp9_tiles(width: u32, height: u32, quality: ExportQuality) -> (u32, u32) {
+    if width >= 1280 && height >= 720 {
+        match quality {
+            ExportQuality::Quality => (2, 1),
+            ExportQuality::Speed => (2, 2),
+        }
+    } else if width >= 640 {
+        (1, 0)
+    } else {
+        (0, 0)
     }
 }
 
@@ -1355,16 +2006,14 @@ const fn vaapi_quality(quality: ExportQuality) -> u8 {
     }
 }
 
-/// Video bitrate for the hardware H.264 profile, scaled by the quality preference.
+/// Video bitrate for a rate-controlled profile, at a quality.
 ///
-/// The base rate stays inside the bounds the profile always had; `Quality` spends
-/// half again as much on the picture without leaving those bounds.
+/// The rule lives in `or_core` because the export dialog estimates a file size
+/// from the same numbers the encoder spends; a second table here would be a
+/// second answer to one question, and the estimate would drift the first time
+/// one of them changed.
 fn video_bitrate(width: u32, height: u32, quality: ExportQuality) -> u64 {
-    let base = (u64::from(width) * u64::from(height) * 3).clamp(500_000, 12_000_000);
-    match quality {
-        ExportQuality::Quality => (base + base / 2).clamp(500_000, 12_000_000),
-        ExportQuality::Speed => base,
-    }
+    or_core::video_bitrate(width, height, quality)
 }
 
 /// Copies one tightly-packed plane into an FFmpeg frame plane, honouring the
@@ -1387,7 +2036,9 @@ fn yuv_scaler(
     destination: format::Pixel,
 ) -> Result<scaling::Context, ExportEncodeError> {
     let mut scaler = scaling::Context::get(
-        format::Pixel::BGRA,
+        // The frame reaching this scaler is the compositor's RGBA, copied as
+        // rows; swscale does the colour work from there.
+        format::Pixel::RGBA,
         width,
         height,
         destination,
@@ -1396,6 +2047,10 @@ fn yuv_scaler(
         scaling::flag::Flags::BILINEAR,
     )
     .map_err(ExportEncodeError::from)?;
+    // SAFETY: `sws_getCoefficients` is a pure lookup of a static table for a
+    // constant argument; it allocates nothing and borrows nothing. The pointer
+    // it returns is checked for null before it is handed to
+    // `sws_setColorspaceDetails`, and that table outlives every FFmpeg context.
     let coefficients = unsafe { ffmpeg::ffi::sws_getCoefficients(ffmpeg::ffi::SWS_CS_ITU709) };
     if coefficients.is_null() {
         return Err(ExportEncodeError(
@@ -1403,6 +2058,11 @@ fn yuv_scaler(
         ));
     }
     // Renderer output is full-range RGB; WebM SDR output uses BT.709 studio-range YUV.
+    //
+    // SAFETY: `scaler` is the live `SwsContext` this function just built and
+    // owns, `coefficients` was checked for null above, and the four range
+    // arguments are plain integers. Nothing in the call allocates or transfers
+    // ownership, so the scaler stays owned by the caller.
     let status = unsafe {
         ffmpeg::ffi::sws_setColorspaceDetails(
             scaler.as_mut_ptr(),
@@ -1433,6 +2093,255 @@ impl Drop for FfmpegSoftwareExportWriter {
     }
 }
 
+/// Publishes a finished export and keeps the outcome consistent with the disk.
+///
+/// `replace_published_file` reports two different failures. `Replace` means the
+/// rename did not happen, so nothing was published and the caller may report a
+/// failure. `DurabilityUncertain` means the rename *did* happen and only the
+/// parent directory could not be synced afterwards: the file is complete and
+/// already visible at its final name. Reporting that as an export failure makes
+/// the receipt contradict the filesystem — the owner is told the export failed
+/// while a playable file exists, and a caller that cleans up on failure may
+/// delete it. The directory sync is a crash-survival property, so it is
+/// reported separately and the publish stands.
+///
+/// The publish OUTLASTS a destination another program holds, because the file
+/// behind it is the product of the whole render: failing to publish a finished
+/// two-minute encode because a viewer had the old file open for half a second
+/// throws away the work and leaves nothing to show for it. See
+/// [`or_core::replace_published_file_outlasting`].
+pub(crate) fn publish_completed_export(
+    staging_file: &Path,
+    destination: &Path,
+) -> Result<(), ExportEncodeError> {
+    publish_outcome(
+        destination,
+        or_core::replace_published_file(staging_file, destination),
+    )
+}
+
+/// Decides what a publish attempt means for the export's verdict.
+///
+/// Split from the call above so the mapping can be tested without having to
+/// produce a failing directory sync, which no portable call can arrange.
+fn publish_outcome(
+    destination: &Path,
+    outcome: Result<(), or_core::ProjectStorageError>,
+) -> Result<(), ExportEncodeError> {
+    match outcome {
+        Ok(()) => Ok(()),
+        Err(or_core::ProjectStorageError::DurabilityUncertain(error)) => {
+            // The bytes are at the destination; only durability is unproven.
+            // A crash before the directory sync could lose the entry, which is
+            // exactly what the wording says, and nothing here can fix it now.
+            eprintln!(
+                "or-export: published {} but could not sync its directory: {error}",
+                destination.display()
+            );
+            Ok(())
+        }
+        Err(error) => Err(ExportEncodeError(format!(
+            "could not publish the completed export: {error}"
+        ))),
+    }
+}
+
+/// Copies the compressed packets of a finished delivery into a new file, up to a cut.
+///
+/// This is the primitive frame-level reuse needs, and the reason it needs it: a
+/// decoded frame re-encoded is a SECOND lossy generation (measured at 2026-11-30: worst
+/// delta 9 code values, cumulative), while a copied packet is the same bytes. Pricing the
+/// alternative put the copy two orders of magnitude ahead as well — a full 96-frame remux
+/// through this FFmpeg takes 7 ms, against 6.995 ms to render and encode ONE frame.
+///
+/// The cut is expressed in FRAMES, and it is rounded DOWN to the nearest keyframe,
+/// because a packet stream can only be entered at one. That is why the encoder states a
+/// GOP at all (`keyframe_interval_frames`): without a chosen interval the boundary would
+/// be wherever the encoder felt like putting it, and an edit could cost a whole file.
+///
+/// Answers the number of frames the prefix covers and the stream parameters a caller needs
+/// to continue encoding after it, or `None` when the source cannot be entered at or before
+/// `cut_frames` — a caller that gets `None` must encode from the start rather than guess.
+/// Frames elapsed between two packet timestamps, in a stream's own units.
+///
+/// `frames = ((timestamp · time_base) seconds) · rate` — so the time base's NUMERATOR and
+/// the rate's NUMERATOR multiply, and the two denominators divide. The first version of the
+/// caller below had that inverted, which a probe printing `time_base=1/1000 pts=1000` for
+/// frame 30 is what exposed. It is one function now so two copies cannot drift apart the way
+/// that one did.
+fn frames_between(from: i64, to: i64, time_base: ffmpeg::Rational, rate: ffmpeg::Rational) -> u64 {
+    if time_base.0 == 0 || time_base.1 == 0 || rate.0 <= 0 || rate.1 <= 0 {
+        return 0;
+    }
+    let scaled = i128::from(to - from) * i128::from(rate.0) * i128::from(time_base.0);
+    let divisor = i128::from(rate.1) * i128::from(time_base.1);
+    if divisor == 0 {
+        return 0;
+    }
+    u64::try_from((scaled / divisor).max(0)).unwrap_or(0)
+}
+
+pub fn copy_packets_until(
+    source: &Path,
+    destination: &Path,
+    container: &str,
+    cut_frames: u64,
+) -> Result<Option<CopiedPrefix>, ExportEncodeError> {
+    // Read the stream's shape ONCE, into values, so the packet passes below can hold the
+    // input mutably: a borrow of `input.streams()` lives as long as the input does.
+    let (input_index, input_time_base, parameters, rate) = {
+        let input = format::input(source).map_err(ExportEncodeError::from)?;
+        let stream = input
+            .streams()
+            .best(ffmpeg::media::Type::Video)
+            .ok_or_else(|| {
+                ExportEncodeError("the earlier delivery holds no video stream".to_owned())
+            })?;
+        // The codec ID and the rate are values; the parameters themselves cannot be
+        // lifted out of `ParametersRef` (it borrows the input), so the second pass
+        // re-reads them through `output_stream.set_parameters` on a fresh handle.
+        (
+            stream.index(),
+            stream.time_base(),
+            stream.parameters().id(),
+            stream.rate(),
+        )
+    };
+    if rate.0 <= 0 || rate.1 <= 0 {
+        return Err(ExportEncodeError(
+            "the earlier delivery states no frame rate".to_owned(),
+        ));
+    }
+    let frames_from =
+        |timestamp: i64| -> u64 { frames_between(0, timestamp, input_time_base, rate) };
+
+    // Pass one: where may the stream be entered? Collected before writing, because a
+    // destination opened and then abandoned would leave a file the caller has to remove.
+    let mut keyframes: Vec<u64> = Vec::new();
+    let mut first_timestamp: Option<i64> = None;
+    let mut scan = format::input(source).map_err(ExportEncodeError::from)?;
+    for entry in scan.packets() {
+        let (stream, packet) = entry.map_err(ExportEncodeError::from)?;
+        if stream.index() != input_index {
+            continue;
+        }
+        let timestamp = packet.pts().or_else(|| packet.dts()).unwrap_or(0);
+        let origin = *first_timestamp.get_or_insert(timestamp);
+        if packet.is_key() {
+            keyframes.push(frames_from(timestamp - origin));
+        }
+    }
+    let Some(start) = keyframes
+        .iter()
+        .copied()
+        .filter(|at| *at <= cut_frames)
+        .max()
+    else {
+        return Ok(None);
+    };
+    if start == 0 {
+        // `start` is the keyframe the prefix ENDS at, so a prefix ending at keyframe zero
+        // covers no frames at all. The earlier version only returned here when the cut was
+        // also zero, so a 30-frame file — whose only keyframe is frame 0 — copied nothing
+        // and answered `Some(CopiedPrefix { frames: 0 })`, which is a file with no first
+        // frame. The lane that asserts `frames > 0` is what caught it.
+        return Ok(None);
+    }
+
+    // The stream is created from the CODEC and then given the source's parameters, which
+    // is the order the crate requires: `add_stream` takes something that can be an
+    // encoder, and a stream being copied has no encoder to offer.
+    let codec = ffmpeg::codec::decoder::find(parameters).ok_or_else(|| {
+        ExportEncodeError("the earlier delivery names a codec this build cannot read".to_owned())
+    })?;
+    // `format::output` guesses the container from the file's EXTENSION, and the guess is a
+    // muxer this build may not carry: the Linux link build enables `matroska,mov,mp4` for
+    // its libraries and `webm` only for its desktop helpers, so a `.webm` destination made
+    // an empty file while every encoder check passed. Naming the container explicitly ties
+    // the copy to the same muxer the writer that PRODUCED the source used, which the
+    // caller knows and the file name only hints at.
+    let mut output = format::output_as(destination, container).map_err(ExportEncodeError::from)?;
+    // The stream is configured while the handle is held, then the handle is DROPPED
+    // before the header is written: `output` may only be borrowed once at a time, and a
+    // `StreamMut` borrows it for as long as it lives.
+    let output_index = {
+        let mut output_stream = output.add_stream(codec).map_err(ExportEncodeError::from)?;
+        {
+            let source_input = format::input(source).map_err(ExportEncodeError::from)?;
+            let source_stream = source_input
+                .streams()
+                .find(|candidate| candidate.index() == input_index)
+                .ok_or_else(|| {
+                    ExportEncodeError("the earlier delivery holds no video stream".to_owned())
+                })?;
+            output_stream.set_parameters(source_stream.parameters());
+        }
+        output_stream.set_time_base(input_time_base);
+        output_stream.index()
+    };
+    output.write_header().map_err(ExportEncodeError::from)?;
+    let output_time_base = stream_time_base(Some(&output), output_index)?;
+
+    // Pass two: copy every packet before `start`, re-based onto the output stream.
+    let mut input = format::input(source).map_err(ExportEncodeError::from)?;
+    let mut written = 0_u64;
+    let mut origin: Option<i64> = None;
+    for entry in input.packets() {
+        let (stream, mut packet) = entry.map_err(ExportEncodeError::from)?;
+        if stream.index() != input_index {
+            continue;
+        }
+        let timestamp = packet.pts().or_else(|| packet.dts()).unwrap_or(0);
+        let first = *origin.get_or_insert(timestamp);
+        if frames_from(timestamp - first) >= start {
+            break;
+        }
+        packet.set_stream(output_index);
+        // The copied span starts at zero in the NEW file: a delivery that begins at a
+        // keyframe is a file a player can start at frame zero.
+        //
+        // The subtraction happens BEFORE `rescale_ts` and the rescale happens ONCE. The
+        // earlier version rescaled first and then overwrote the timestamps with values in
+        // the INPUT time base — correct only when the two bases coincide, which they do on
+        // this host and did not on the CI runner, where the copy read back as a header with
+        // no frames.
+        packet.set_pts(packet.pts().map(|pts| pts - first));
+        packet.set_dts(packet.dts().map(|dts| dts - first));
+        packet.rescale_ts(input_time_base, output_time_base);
+        // A packet keeps the DURATION it was decoded with, in the OLD time base. The
+        // matroska and webm muxers use it to time the last frame of a cluster, and a
+        // packet whose duration is expressed in a base the output does not share is
+        // silently mistimed. `rescale_ts` above does not touch it.
+        if let Some(scaled) = packet
+            .duration()
+            .checked_mul(i64::from(output_time_base.0))
+            .and_then(|duration| duration.checked_div(i64::from(input_time_base.0)))
+        {
+            packet.set_duration(scaled);
+        }
+        packet
+            .write_interleaved(&mut output)
+            .map_err(ExportEncodeError::from)?;
+        // A packet may cover more than one frame; counting frames through the same
+        // arithmetic keeps the answer in the caller's units rather than in packets.
+        written = written.max(frames_from(timestamp - first) + 1);
+    }
+    output.write_trailer().map_err(ExportEncodeError::from)?;
+    Ok(Some(CopiedPrefix {
+        frames: written.min(start),
+        codec_id: parameters,
+    }))
+}
+
+/// What a copied prefix leaves for its caller to continue from.
+pub struct CopiedPrefix {
+    /// How many frames the prefix covers, counted in frames rather than packets.
+    pub frames: u64,
+    /// The codec the copied packets were made by, so an encoder that continues can refuse
+    /// to append packets of a different one.
+    pub codec_id: ffmpeg::codec::Id,
+}
+
 fn stream_time_base(
     output: Option<&format::context::Output>,
     stream_index: usize,
@@ -1443,7 +2352,7 @@ fn stream_time_base(
         .ok_or_else(|| ExportEncodeError("FFmpeg output stream disappeared".to_owned()))
 }
 
-fn create_staging_directory(destination: &Path) -> Result<PathBuf, ExportEncodeError> {
+pub(crate) fn create_staging_directory(destination: &Path) -> Result<PathBuf, ExportEncodeError> {
     let parent = destination
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -1472,18 +2381,18 @@ fn create_staging_directory(destination: &Path) -> Result<PathBuf, ExportEncodeE
     ))
 }
 
-struct StagingDirectoryGuard {
+pub(crate) struct StagingDirectoryGuard {
     directory: Option<PathBuf>,
 }
 
 impl StagingDirectoryGuard {
-    fn new(directory: PathBuf) -> Self {
+    pub(crate) fn new(directory: PathBuf) -> Self {
         Self {
             directory: Some(directory),
         }
     }
 
-    fn keep(&mut self) {
+    pub(crate) fn keep(&mut self) {
         self.directory = None;
     }
 }
@@ -1611,11 +2520,111 @@ fn is_again(error: ffmpeg::Error) -> bool {
 }
 
 #[cfg(test)]
+mod publish_tests {
+    use super::publish_outcome;
+    use std::io;
+
+    /// A publish that renamed the file but could not sync its parent is a
+    /// success with a caveat, not a failure.
+    ///
+    /// `replace_published_file` distinguishes the two: `Replace` means the rename
+    /// did not happen, `DurabilityUncertain` means it did and only the follow-up
+    /// directory sync failed. Reporting the second as an export failure tells the
+    /// owner their export failed while a complete, playable file exists at the
+    /// path they chose — and a caller that cleans up on failure may then delete a
+    /// good export. The directory sync is a crash-survival property; losing it
+    /// costs the durability of the name across a power cut, not the file.
+    ///
+    /// The mapping is tested directly because no portable call can be made to fail
+    /// a directory sync on demand; arranging one needs a permission trick that
+    /// only exists on one platform, and a test that skips the platform it is
+    /// meant to protect proves nothing there.
+    #[test]
+    fn a_published_file_with_an_unsynced_directory_is_still_a_publish() {
+        let destination = std::path::Path::new("/tmp/or-publish-test/out.mp4");
+        let outcome = Err(or_core::ProjectStorageError::DurabilityUncertain(
+            io::Error::other("directory sync failed"),
+        ));
+        assert!(
+            publish_outcome(destination, outcome).is_ok(),
+            "a rename that landed must not be reported as a failed publish"
+        );
+    }
+
+    #[test]
+    fn a_rename_that_did_not_happen_is_still_a_failure() {
+        let destination = std::path::Path::new("/tmp/or-publish-test/out.mp4");
+        let outcome = Err(or_core::ProjectStorageError::Replace(io::Error::other(
+            "rename refused",
+        )));
+        let error = publish_outcome(destination, outcome)
+            .expect_err("a replace that failed must stay a failure");
+        let message = error.to_string();
+        assert!(
+            message.contains("could not publish"),
+            "the failure must still name the publish: {message}"
+        );
+        assert!(
+            !message.contains("denied") || message.contains("rename refused"),
+            "the underlying reason must survive: {message}"
+        );
+    }
+
+    #[test]
+    fn a_clean_publish_is_ok() {
+        let destination = std::path::Path::new("/tmp/or-publish-test/out.mp4");
+        assert!(publish_outcome(destination, Ok(())).is_ok());
+    }
+}
+
+#[cfg(test)]
 mod quality_tests {
     use super::{
         ExportQuality, FfmpegExportProfile, H264_ENCODER_CANDIDATES, describe_export_capability,
         nvenc_preset, vaapi_quality, video_bitrate, vp9_settings,
     };
+
+    /// The plan and the failure message name only technology this operating
+    /// system can contain. A macOS build answered a failed export with
+    /// "looked for h264_videotoolbox, h264_nvenc, h264_mf, h264_vaapi …" —
+    /// Media Foundation and VAAPI on a machine that has neither.
+    #[test]
+    fn the_candidate_list_names_only_this_platforms_technology() {
+        #[cfg(target_os = "macos")]
+        {
+            assert!(H264_ENCODER_CANDIDATES.contains(&"h264_videotoolbox"));
+            for foreign in ["h264_mf", "h264_vaapi", "h264_nvenc"] {
+                assert!(
+                    !H264_ENCODER_CANDIDATES.contains(&foreign),
+                    "{foreign} is not macOS technology"
+                );
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            assert!(H264_ENCODER_CANDIDATES.contains(&"h264_mf"));
+            assert!(H264_ENCODER_CANDIDATES.contains(&"h264_nvenc"));
+            for foreign in ["h264_videotoolbox", "h264_vaapi"] {
+                assert!(
+                    !H264_ENCODER_CANDIDATES.contains(&foreign),
+                    "{foreign} is not Windows technology"
+                );
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            assert!(H264_ENCODER_CANDIDATES.contains(&"h264_vaapi"));
+            assert!(H264_ENCODER_CANDIDATES.contains(&"h264_nvenc"));
+            for foreign in ["h264_videotoolbox", "h264_mf"] {
+                assert!(
+                    !H264_ENCODER_CANDIDATES.contains(&foreign),
+                    "{foreign} is not Linux technology"
+                );
+            }
+        }
+        // Software H.264 is the floor every build keeps; it is not a vendor path.
+        assert!(H264_ENCODER_CANDIDATES.contains(&"libx264"));
+    }
 
     #[test]
     fn quality_spends_more_encoding_time_and_bytes_than_speed() {

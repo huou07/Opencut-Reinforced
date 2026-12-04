@@ -1,6 +1,6 @@
 # Verification and Evidence
 
-Last reviewed: 2026-10-26
+Last reviewed: 2026-11-26
 
 Scope: which check answers which question, and how to report the result honestly.
 Pick the cheapest check that answers the question, then exercise the real path
@@ -30,15 +30,26 @@ journey; a screenshot is not a journey; a passing export job is not a valid file
 | Does the real UI do the thing? | `python3 scripts/or_ui.py run scripts/ui_scenarios/<name>.json` |
 | Does the built app work? | launch the built bundle and drive its window; see [local-macos.md](local-macos.md) |
 | Is the exported file valid? | independent probe/playback of the artifact (`ffprobe`, decode) |
+| Does a whole capability still hold end to end? | the owning `scripts/acceptance_*.sh` builder — it builds a real project, exports it and measures the delivered file, then prints one `RESULT:` line |
 | Is it fast enough? | measured workload with recorded build, fixture, backend and machine |
 
 A missing tool is `LOCAL ENVIRONMENT BLOCKED`, never a source failure.
+
+Two rules keep the ladder cheap enough to climb every increment. Report the
+single gate output, not a transcript of it: `check-repo.sh` already runs the
+link, freshness, routing, claim and dependency gates, so running those scripts
+again beside it repeats work and tells you the same thing. And run the
+accumulating checks (`check-repo.sh`, the acceptance builders) once per
+increment rather than once per edit — a re-run with no source change cannot
+change its verdict.
 
 ## Reporting
 
 Report the exact check, build, source revision, artifact and unverified states.
 Local Mac evidence is not a hosted cross-platform claim. Hosted CI remains the
-authority for native and packaged claims on other platforms.
+authority for native and packaged claims on other platforms. Report in
+Vietnamese, with command names, paths, gate output and error text quoted verbatim
+in English; the rule is in [docs-maintenance.md](docs-maintenance.md#language).
 
 ## Related
 

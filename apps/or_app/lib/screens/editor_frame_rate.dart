@@ -34,3 +34,39 @@ String frameRateLabel(ProjectRationalRate rate) {
       : value.toStringAsFixed(3);
   return '$text fps';
 }
+
+/// One choice in the sequence shutter menu.
+///
+/// The width is in ten-thousandths of one frame interval, which is the unit the
+/// engine stores; the label names the angle a camera person says instead, because
+/// "5000 basis points" means nothing to the person choosing.
+class EditorShutterChoice {
+  const EditorShutterChoice({required this.basisPoints, required this.label});
+
+  final int basisPoints;
+  final String label;
+}
+
+/// Shutters the sequence can carry.
+///
+/// The angle and the basis points are the same fact written twice here, and that
+/// is deliberate: the engine validates the number, and the menu has to show a
+/// person the angle. What is NOT duplicated is the sample count — the engine
+/// decides how many instants a frame is integrated from, and a second copy of
+/// that arithmetic in the app would be a second answer to one question.
+const editorSequenceShutterChoices = [
+  EditorShutterChoice(basisPoints: 0, label: 'Shutter closed'),
+  EditorShutterChoice(basisPoints: 2500, label: '90° shutter'),
+  EditorShutterChoice(basisPoints: 5000, label: '180° shutter'),
+  EditorShutterChoice(basisPoints: 10000, label: '360° shutter'),
+];
+
+/// Human shutter label, mirroring the engine's own wording for the two ends.
+String shutterLabel(int basisPoints) {
+  if (basisPoints <= 0) return 'Closed';
+  // Degrees of a 360-degree circle, rounded up like the engine does: a width that
+  // is not a whole number of degrees still names the angle it is closest to from
+  // above rather than claiming a narrower shutter than was chosen.
+  final degrees = (basisPoints * 360 + 9999) ~/ 10000;
+  return '$degrees°';
+}

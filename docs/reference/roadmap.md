@@ -57,12 +57,14 @@ Delivered in this increment, each with evidence under
     slowdown is FFmpeg's scaler inside the decoder (10.0, 12.6 and 18.6 ms per
     frame on the three hosts), and the Windows WebM rate is the same per-frame
     handoff ratio as Debian rather than a thread-count accident.
-30. **Lottie and glTF render outside the core (owner request, 2026-11-09).** Both
-    go through a browser sidecar (`scripts/lottie-render`, `scripts/gltf-render`)
-    with a committed fixture, a provenance record and a journey; the
-    alpha-preserving python route ships beside them. OR still owns no animation
-    or 3D runtime, which is the decision
-    [technology-review.md](technology-review.md) recorded.
+30. **Lottie, glTF and HTML render outside the core (owner request, 2026-11-09;
+    HTML added 2026-11-29).** All three go through a browser sidecar
+    (`scripts/lottie-render`, `scripts/gltf-render`, `scripts/html-render`) with a
+    committed fixture, a provenance record and a journey; the alpha-preserving
+    python route ships beside them. OR still owns no animation, 3D or JavaScript
+    runtime, which is the decision [technology-review.md](technology-review.md)
+    recorded — and the HTML adapter is the clearest case of it: a page is executed
+    by a browser in another process, never by OR.
 31. **The remaining host questions were answered where the host allows it (owner
     request, 2026-11-09).** The Windows GUI was reached through the console
     session with `schtasks /IT` and five journeys passed there; the MCP handshake
@@ -122,11 +124,18 @@ a product improvement with recorded evidence, not a library addition:
     suite at the same commit, and the bounded Linux preflight all pass.
 18. **The local acceptance gate states its own environment (owner request,
     2026-11-05).** `bash scripts/acceptance.sh` now passes every lane it can
-    select on this host (`PROJECT_ACCEPTANCE=PASS with 10 UNVERIFIED lane(s)`):
+    select on this host (`PROJECT_ACCEPTANCE=PASS with 8 UNVERIFIED lane(s)` as of 2026-11-29):
     the Linux-only preflight is UNVERIFIED off Linux instead of a traceback, the
     two media lanes that synthesise fixtures with `-f lavfi` are UNVERIFIED with
     that reason when the packaged build omits the device, and `command.create`
-    carries a measured Darwin baseline beside the Debian ceiling. The media crate
+    carries a measured Darwin baseline beside the Debian ceiling. One lane MOVES:
+    the performance budget reports `UNVERIFIED — the prebuilt release
+    motion_scene_profile binary is N min older than the newest source` whenever
+    that binary has not been rebuilt since the last Rust edit, which is the gate
+    refusing to measure a tree that no longer exists. Its own `settle` line names
+    the rebuild, and after it the row measures (78.4 ms against a 157 ms Linux
+    budget on 2026-11-29). So the count is 8 with a stale binary and 7 with a fresh
+    one, and neither number is a claim about the other lanes. The media crate
     tests and the export writer run against the pinned FFmpeg 8 through the
     `$HOME/.local/ffmpeg8` shims recorded in
     [local-macos.md](../operations/local-macos.md).

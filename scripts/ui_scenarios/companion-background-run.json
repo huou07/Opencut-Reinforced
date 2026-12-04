@@ -1,0 +1,127 @@
+{
+  "name": "companion-background-run",
+  "harness": "or_ui",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "description": "A companion job that needs a source file is started and stopped from the panel, without a terminal. Settings → Resources → FFmpeg offers a lossless FFV1 re-encode, one press asks for the clip to re-encode through the app's own file dialog, the row reports the process and the file it is writing while it runs, Stop ends it, and the row then states what the run became instead of leaving a spinner behind. FFV1 is the job because a lossless encode of a real clip is still going when the panel has drawn the Stop button: the stop path has to be observable, not assumed.",
+  "fixtures": [
+    "input:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-settings"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "settings-section-resources",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "settings-section-resources"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "companion-tools-summary",
+      "budget_ms": 90000
+    },
+    {
+      "op": "scroll_until",
+      "scroll": "settings-scroll",
+      "selector": {
+        "key": "companion-tool-ffmpeg"
+      },
+      "dy": 300,
+      "steps": 25
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "companion-tool-ffmpeg"
+      }
+    },
+    {
+      "op": "pump"
+    },
+    {
+      "op": "expect",
+      "key": "companion-tool-ffmpeg-job-label",
+      "detail": "the row says what the one-press job makes before anything runs"
+    },
+    {
+      "op": "expect_text",
+      "text": "Choose a file and run…",
+      "detail": "the button says it will ask for the clip, because the job needs one"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "companion-tool-ffmpeg-job-start"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "companion-tool-ffmpeg-job-stop",
+      "budget_ms": 30000
+    },
+    {
+      "op": "expect",
+      "label_regex": "Running for",
+      "detail": "the panel names the running process and how long it has been going"
+    },
+    {
+      "op": "expect",
+      "key": "companion-tool-ffmpeg-job-output",
+      "detail": "the run says which file it is writing, so the result is findable"
+    },
+    {
+      "op": "pump",
+      "ms": 1200
+    },
+    {
+      "op": "expect",
+      "key": "companion-tool-ffmpeg-job-last-line",
+      "detail": "the tool's own last line is shown while it runs, not a bare spinner"
+    },
+    {
+      "op": "shot",
+      "name": "run-in-flight"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "companion-tool-ffmpeg-job-stop"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "companion-tool-ffmpeg-job-start",
+      "budget_ms": 30000
+    },
+    {
+      "op": "expect",
+      "label_regex": "Stopped after",
+      "detail": "a stopped run says it was stopped, with the time it took, not a failure code the tool chose"
+    },
+    {
+      "op": "expect_absent",
+      "key": "companion-tools-error",
+      "detail": "a start and a stop leave no failure behind"
+    },
+    {
+      "op": "shot",
+      "name": "run-stopped"
+    },
+    {
+      "op": "tree",
+      "name": "run-stopped"
+    }
+  ]
+}

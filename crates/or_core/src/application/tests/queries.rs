@@ -636,3 +636,55 @@ fn timeline_snap_preconditions_and_arguments_are_strict() {
     assert_eq!(missing_clip.code, OperationErrorCode::TimelineClipNotFound);
     assert_eq!(session.project_revision(), before_revision);
 }
+
+#[test]
+fn a_track_fader_and_pan_travel_with_the_track_state() {
+    let mut session = fixed_session();
+    let text_track = TrackId::from_str(TRACK_A).unwrap();
+    session
+        .execute_command(CommandEnvelope::add_timeline_track(
+            session.project_id(),
+            session.project_instance_id(),
+            session.project_revision(),
+            text_track,
+            TrackKind::Text,
+        ))
+        .expect("a text track");
+    let mixed = TrackState::new(false, true, false, false).with_mix(-6_020, -10_000);
+    session
+        .execute_command(CommandEnvelope::set_timeline_track_state(
+            session.project_id(),
+            session.project_instance_id(),
+            session.project_revision(),
+            text_track,
+            mixed,
+        ))
+        .expect("a track fader is a legal state");
+    let stored = session
+        .project()
+        .timeline()
+        .tracks()
+        .iter()
+        .find(|track| track.id() == text_track)
+        .expect("the track")
+        .state();
+    assert_eq!(stored.gain_millidecibels(), -6_020);
+    assert_eq!(stored.pan_basis_points(), -10_000);
+
+    // Outside the mixer's range the command is refused rather than clamped:
+    // playing something other than what was asked is how a mix stops matching
+    // what the screen says.
+    let too_loud = TrackState::DEFAULT.with_mix(999_000, 0);
+    assert_eq!(
+        code(
+            &session.execute_command(CommandEnvelope::set_timeline_track_state(
+                session.project_id(),
+                session.project_instance_id(),
+                session.project_revision(),
+                text_track,
+                too_loud,
+            ))
+        ),
+        OperationErrorCode::InvalidArguments
+    );
+}

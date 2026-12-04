@@ -37,6 +37,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import sys
 from pathlib import Path
 
@@ -271,7 +272,17 @@ def main() -> int:
     parser.add_argument("--ffmpeg", default=None)
     parser.add_argument("--cargo", default=_cargo())
     parser.add_argument("--json", default=None, help="write the rows to this path")
-    parser.add_argument("--work", default=str(Path(os.environ.get("TMPDIR", "/tmp")) / "or-export-bench"))
+    # `tempfile.gettempdir()` answers `C:/Users/.../Temp` on Windows, where the
+    # literal `/tmp` this used to default to is a drive-relative path with no
+    # drive: ffmpeg wrote the fixture, but to `\\tmp\\...`, which the Rust side
+    # could not turn into a file URI, so every row reported NOT MEASURED.
+    # Its OWN directory, so the fixture it caches is never confused with the Rust benchmark's
+    # output. They shared `/tmp/or-export-bench` and a leftover `project.mkv` from that half sat
+    # in this one's cache folder; nothing corrupted, but two programs writing into one directory
+    # is the same coincidence `OR_EXPORT_BENCH_DIR` was introduced to remove on the other side.
+    parser.add_argument(
+        "--work", default=str(Path(tempfile.gettempdir()) / "or-bench-export-fixture")
+    )
     arguments = parser.parse_args()
 
     prefix = _configured_prefix()

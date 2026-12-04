@@ -19,8 +19,8 @@ use crate::{
     MAX_MOTION_CORNER_RADIUS, MAX_MOTION_KEYFRAMES, MAX_MOTION_LETTER_SPACING,
     MAX_MOTION_LINE_HEIGHT, MAX_MOTION_NODES, MAX_MOTION_TEXT_BYTES, MIN_MOTION_LETTER_SPACING,
     MIN_MOTION_LINE_HEIGHT, MotionAnimation, MotionCanvas, MotionColor, MotionEasing,
-    MotionFontFamily, MotionKeyframe, MotionNode, MotionNodeKind, MotionPoint, MotionProperty,
-    MotionScene, MotionSize, MotionTextAlignment, MotionTextWeight, validate_scene,
+    MotionFontFamily, MotionKeyframe, MotionNode, MotionNodeKind, MotionPath, MotionPoint,
+    MotionProperty, MotionScene, MotionSize, MotionTextAlignment, MotionTextWeight, validate_scene,
 };
 use or_core::RationalTime;
 use serde::{Deserialize, Serialize};
@@ -292,10 +292,19 @@ impl MotionNodeBox {
     }
 
     /// Whether the renderer draws an outline for this kind.
+    ///
+    /// A path belongs here because it draws a stroke from its own segments; it does
+    /// NOT belong in [`Self::is_resizeable`], and that is not a gap: a path's shape
+    /// comes from its coordinates, so the validator refuses a size on one. Offering
+    /// a resize handle that wrote a size nobody reads would be the silent no-op this
+    /// codebase refuses elsewhere.
     pub fn is_strokeable(&self) -> bool {
         matches!(
             self.kind,
-            MotionNodeKind::Rectangle | MotionNodeKind::Ellipse | MotionNodeKind::Arrow
+            MotionNodeKind::Rectangle
+                | MotionNodeKind::Ellipse
+                | MotionNodeKind::Arrow
+                | MotionNodeKind::Path
         )
     }
 }
@@ -695,6 +704,7 @@ pub fn apply_scene_edit(
                 letter_spacing: None,
                 corner_radius: None,
                 gradient: None,
+                path: None,
                 spans: None,
             });
         }
@@ -812,6 +822,22 @@ pub fn scene_node_boxes_at(scene: &MotionScene, time: RationalTime) -> Vec<Motio
                             height: (end.y - instruction.position.y).abs(),
                         }
                     }
+                    // A path's box is its geometry's own box: a selection outline has
+                    // to sit on the drawing, not on a nominal size nobody set. The
+                    // scale is applied because an animated scale changes what is
+                    // actually drawn, exactly as it does for a shape's size.
+                    MotionNodeKind::Path => instruction
+                        .path
+                        .as_ref()
+                        .and_then(MotionPath::bounds)
+                        .map(|(min_x, min_y, max_x, max_y)| MotionSize {
+                            width: (max_x - min_x) * instruction.scale,
+                            height: (max_y - min_y) * instruction.scale,
+                        })
+                        .unwrap_or(MotionSize {
+                            width: 0.0,
+                            height: 0.0,
+                        }),
                     MotionNodeKind::Rectangle | MotionNodeKind::Ellipse | MotionNodeKind::Image => {
                         instruction.size.unwrap_or(MotionSize {
                             width: 0.0,
@@ -819,12 +845,28 @@ pub fn scene_node_boxes_at(scene: &MotionScene, time: RationalTime) -> Vec<Motio
                         })
                     }
                 };
+                // Where the box sits is not always the node's position: a path's
+                // geometry carries its own coordinates, so its box starts at the
+                // geometry's corner or a selection outline is drawn at (0,0) over an
+                // empty part of the frame.
+                let position = match instruction.kind {
+                    MotionNodeKind::Path => instruction
+                        .path
+                        .as_ref()
+                        .and_then(MotionPath::bounds)
+                        .map(|(min_x, min_y, _, _)| MotionPoint {
+                            x: instruction.position.x + min_x * instruction.scale,
+                            y: instruction.position.y + min_y * instruction.scale,
+                        })
+                        .unwrap_or(instruction.position),
+                    _ => instruction.position,
+                };
                 MotionNodeBox {
                     animated: animated(&instruction.node_id),
                     node_id: instruction.node_id,
                     kind: instruction.kind,
                     text,
-                    position: instruction.position,
+                    position,
                     size,
                     font_size,
                     opacity: instruction.opacity,
@@ -869,6 +911,18 @@ fn raw_node_boxes(
                     height: (end.y - position.y).abs(),
                 }
             }
+            MotionNodeKind::Path => node
+                .path
+                .as_ref()
+                .and_then(MotionPath::bounds)
+                .map(|(min_x, min_y, max_x, max_y)| MotionSize {
+                    width: max_x - min_x,
+                    height: max_y - min_y,
+                })
+                .unwrap_or(MotionSize {
+                    width: 0.0,
+                    height: 0.0,
+                }),
             MotionNodeKind::Rectangle | MotionNodeKind::Ellipse | MotionNodeKind::Image => {
                 node.size.unwrap_or(MotionSize {
                     width: 0.0,
@@ -984,7 +1038,7 @@ mod tests {
     use super::*;
     use crate::{
         MOTION_SCENE_FORMAT, MOTION_SCENE_SCHEMA_VERSION, MotionAnimation, MotionEasing,
-        MotionKeyframe,
+        MotionFillRule, MotionKeyframe, MotionPath, MotionPathSegment,
     };
 
     fn white() -> MotionColor {
@@ -1003,6 +1057,98 @@ mod tests {
             blue: 90,
             alpha: 255,
         }
+    }
+
+    #[test]
+    fn a_path_offers_an_outline_but_not_a_resize_handle() {
+        // The two flags are separate for a reason and a path is the case that shows
+        // it: it draws its own stroke, and its shape comes from coordinates, so a
+        // size would be a value nothing reads.
+        let path = MotionNodeBox {
+            node_id: "shape".to_owned(),
+            kind: MotionNodeKind::Path,
+            text: String::new(),
+            position: MotionPoint { x: 0.0, y: 0.0 },
+            size: MotionSize {
+                width: 10.0,
+                height: 10.0,
+            },
+            font_size: 0.0,
+            opacity: 1.0,
+            fill: Some(white()),
+            stroke: None,
+            stroke_width: 0.0,
+            rotation_degrees: 0.0,
+            depth: 0,
+            animated: false,
+        };
+        assert!(
+            path.is_strokeable(),
+            "a path draws a stroke from its segments"
+        );
+        assert!(!path.is_resizeable(), "a path has no size to drag");
+    }
+
+    #[test]
+    fn a_paths_editor_box_sits_on_its_own_geometry() {
+        // A selection outline drawn at the node's position would sit at (0,0) while
+        // the drawing is at (40,30) — a handle a person drags that is nowhere near
+        // what they see.
+        let scene = MotionScene {
+            format: MOTION_SCENE_FORMAT.to_owned(),
+            schema_version: MOTION_SCENE_SCHEMA_VERSION,
+            scene_id: "6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f".to_owned(),
+            name: "Drawing".to_owned(),
+            duration: RationalTime::new(2, 1).unwrap(),
+            canvas: crate::MotionCanvas {
+                width: 640,
+                height: 360,
+            },
+            assets: Vec::new(),
+            nodes: vec![MotionNode {
+                node_id: "shape".to_owned(),
+                kind: MotionNodeKind::Path,
+                children: None,
+                text: None,
+                position: Some(MotionPoint { x: 100.0, y: 50.0 }),
+                size: None,
+                end: None,
+                fill: Some(white()),
+                stroke: None,
+                stroke_width: None,
+                font_size: None,
+                asset_id: None,
+                opacity: None,
+                rotation_degrees: None,
+                spans: None,
+                font: None,
+                font_weight: None,
+                text_align: None,
+                line_height: None,
+                letter_spacing: None,
+                corner_radius: None,
+                gradient: None,
+                path: Some(MotionPath {
+                    segments: vec![
+                        MotionPathSegment::MoveTo { x: 40.0, y: 30.0 },
+                        MotionPathSegment::LineTo { x: 140.0, y: 30.0 },
+                        MotionPathSegment::LineTo { x: 140.0, y: 130.0 },
+                        MotionPathSegment::Close,
+                    ],
+                    fill_rule: MotionFillRule::default(),
+                }),
+            }],
+            animations: Vec::new(),
+            camera: None,
+        };
+        let boxes = scene_node_boxes(&scene);
+        let shape = boxes
+            .iter()
+            .find(|item| item.node_id == "shape")
+            .expect("the drawing is listed");
+        assert_eq!(shape.kind, MotionNodeKind::Path);
+        assert_eq!((shape.position.x, shape.position.y), (140.0, 80.0));
+        assert_eq!((shape.size.width, shape.size.height), (100.0, 100.0));
     }
 
     fn scene() -> MotionScene {
@@ -1040,6 +1186,7 @@ mod tests {
                     letter_spacing: None,
                     corner_radius: None,
                     gradient: None,
+                    path: None,
                     spans: None,
                 },
                 MotionNode {
@@ -1070,6 +1217,7 @@ mod tests {
                         letter_spacing: None,
                         corner_radius: None,
                         gradient: None,
+                        path: None,
                         spans: None,
                     }]),
                     text: None,
@@ -1090,6 +1238,7 @@ mod tests {
                     letter_spacing: None,
                     corner_radius: None,
                     gradient: None,
+                    path: None,
                     spans: None,
                 },
             ],
@@ -1106,10 +1255,14 @@ mod tests {
                 MotionKeyframe {
                     at: RationalTime::ZERO,
                     value,
+                    easing: None,
+                    easing_curve: None,
                 },
                 MotionKeyframe {
                     at: RationalTime::new(1, 1).unwrap(),
                     value,
+                    easing: None,
+                    easing_curve: None,
                 },
             ],
             easing: MotionEasing::Linear,
@@ -1788,10 +1941,14 @@ mod tests {
                 MotionKeyframe {
                     at: RationalTime::ZERO,
                     value: 1.0,
+                    easing: None,
+                    easing_curve: None,
                 },
                 MotionKeyframe {
                     at: RationalTime::new(2, 1).unwrap(),
                     value: 0.0,
+                    easing: None,
+                    easing_curve: None,
                 },
             ],
             easing: MotionEasing::EaseInOut,
@@ -1823,6 +1980,8 @@ mod tests {
         vec![MotionKeyframe {
             at: RationalTime::ZERO,
             value: 1.0,
+            easing: None,
+            easing_curve: None,
         }]
     }
 }

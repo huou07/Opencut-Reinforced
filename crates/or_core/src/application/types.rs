@@ -27,7 +27,7 @@ pub struct QueryDescriptor {
     pub schema_version: u64,
 }
 
-pub(super) const COMMANDS: [CommandDescriptor; 30] = [
+pub(super) const COMMANDS: [CommandDescriptor; 41] = [
     CommandDescriptor {
         id: PROJECT_RENAME_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
@@ -208,9 +208,75 @@ pub(super) const COMMANDS: [CommandDescriptor; 30] = [
         mutates_project: true,
         allowed_in_transaction: false,
     },
+    CommandDescriptor {
+        id: TIMELINE_SEQUENCE_SET_SHUTTER_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: TIMELINE_MASTER_SET_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: TIMELINE_BUSES_SET_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: TIMELINE_SEQUENCES_CREATE_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: SHADER_ADD_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: SHADER_UPDATE_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: SHADER_REMOVE_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: TIMELINE_SEQUENCES_RENAME_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: TIMELINE_SEQUENCES_REMOVE_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: TIMELINE_SEQUENCES_COMMAND_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
+    CommandDescriptor {
+        id: TIMELINE_CLIPS_LINK_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+        mutates_project: true,
+        allowed_in_transaction: false,
+    },
 ];
 
-pub(super) const QUERIES: [QueryDescriptor; 8] = [
+pub(super) const QUERIES: [QueryDescriptor; 11] = [
     QueryDescriptor {
         id: PROJECT_SUMMARY_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
@@ -241,6 +307,18 @@ pub(super) const QUERIES: [QueryDescriptor; 8] = [
     },
     QueryDescriptor {
         id: TIMELINE_SEQUENCE_SETTINGS_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+    },
+    QueryDescriptor {
+        id: PROJECT_SEQUENCES_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+    },
+    QueryDescriptor {
+        id: PROJECT_SEQUENCE_TIMELINE_ID,
+        schema_version: OPERATION_SCHEMA_VERSION,
+    },
+    QueryDescriptor {
+        id: PROJECT_SHADERS_ID,
         schema_version: OPERATION_SCHEMA_VERSION,
     },
 ];
@@ -363,6 +441,29 @@ impl CommandEnvelope {
             project_instance_id,
             expected_project_revision,
             arguments: serde_json::json!({ "track_id": track_id, "state": state }),
+        }
+    }
+
+    /// Links the named clips, or takes them out of whatever group they are in.
+    pub fn set_timeline_clips_link(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        clip_ids: Vec<ClipId>,
+        link: Option<crate::LinkId>,
+        unlink: bool,
+    ) -> Self {
+        Self {
+            command_id: TIMELINE_CLIPS_LINK_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({
+                "clip_ids": clip_ids,
+                "link": link,
+                "unlink": unlink,
+            }),
         }
     }
 
@@ -883,6 +984,192 @@ impl CommandEnvelope {
         }
     }
 
+    /// Sets how long each output frame's shutter stays open.
+    ///
+    /// The width is in parts per ten thousand of one frame interval: 5 000 is the
+    /// 180-degree shutter a camera person names, and 0 closes the shutter so every
+    /// frame is a single instant.
+    pub fn set_timeline_shutter(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        fraction_basis_points: u16,
+    ) -> Self {
+        Self {
+            command_id: TIMELINE_SEQUENCE_SET_SHUTTER_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({ "fraction_basis_points": fraction_basis_points }),
+        }
+    }
+
+    pub fn set_timeline_master(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        master: crate::MasterBus,
+    ) -> Self {
+        Self {
+            command_id: TIMELINE_MASTER_SET_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({ "master": master }),
+        }
+    }
+
+    pub fn set_timeline_buses(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        buses: Vec<crate::AudioBus>,
+    ) -> Self {
+        Self {
+            command_id: TIMELINE_BUSES_SET_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({ "buses": buses }),
+        }
+    }
+
+    /// Creates an empty sequence a compound clip can then name.
+    ///
+    /// A CREATION verb rather than a whole-set one, because a sequence carries a
+    /// whole timeline and a timeline is not a command argument — it is edited clip by
+    /// clip through the same commands the root timeline uses. What a sequence needs
+    /// at birth is the three things a person decides before drawing in it: its name,
+    /// its frame rate and its canvas.
+    pub fn create_timeline_sequence(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        sequence_id: crate::SequenceId,
+        name: String,
+        frame_rate: RationalRate,
+        canvas: SequenceCanvas,
+    ) -> Self {
+        Self {
+            command_id: TIMELINE_SEQUENCES_CREATE_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({
+                "sequence_id": sequence_id,
+                "name": name,
+                "frame_rate": frame_rate,
+                "canvas": canvas,
+            }),
+        }
+    }
+
+    /// Adds a shader to the project's library.
+    ///
+    /// A CREATION verb rather than a whole-set one, for the same reason a sequence is:
+    /// one shader is added or edited at a time by a person in an editor, and posting
+    /// the whole library would make two editors overwrite each other's work.
+    pub fn add_shader(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        shader_id: crate::ShaderId,
+        name: String,
+        source: String,
+    ) -> Self {
+        Self {
+            command_id: SHADER_ADD_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({
+                "shader_id": shader_id,
+                "name": name,
+                "source": source,
+            }),
+        }
+    }
+
+    /// Replaces a held shader's name and source.
+    pub fn update_shader(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        shader_id: crate::ShaderId,
+        name: String,
+        source: String,
+    ) -> Self {
+        Self {
+            command_id: SHADER_UPDATE_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({
+                "shader_id": shader_id,
+                "name": name,
+                "source": source,
+            }),
+        }
+    }
+
+    /// Removes a shader, refusing while any layer still names it.
+    pub fn remove_shader(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        shader_id: crate::ShaderId,
+    ) -> Self {
+        Self {
+            command_id: SHADER_REMOVE_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({ "shader_id": shader_id }),
+        }
+    }
+
+    /// Removes a sequence, refusing while any compound clip still names it.
+    pub fn remove_timeline_sequence(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        sequence_id: crate::SequenceId,
+    ) -> Self {
+        Self {
+            command_id: TIMELINE_SEQUENCES_REMOVE_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({ "sequence_id": sequence_id }),
+        }
+    }
+
+    /// Gives a held sequence a different name.
+    pub fn rename_timeline_sequence(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        expected_project_revision: ProjectRevision,
+        sequence_id: crate::SequenceId,
+        name: String,
+    ) -> Self {
+        Self {
+            command_id: TIMELINE_SEQUENCES_RENAME_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            expected_project_revision,
+            arguments: serde_json::json!({ "sequence_id": sequence_id, "name": name }),
+        }
+    }
+
     pub fn undo(
         project_id: ProjectId,
         project_instance_id: ProjectInstanceId,
@@ -972,18 +1259,28 @@ impl QueryEnvelope {
         }
     }
 
+    /// A page of the library, optionally narrowed to names containing `query`.
+    ///
+    /// `query` is written only when there is one, so a request with no search stays
+    /// byte-identical to the one this build sent before searching existed — a
+    /// difference nobody would notice until a stored request stopped matching.
     pub fn media_list(
         project_id: ProjectId,
         project_instance_id: ProjectInstanceId,
         offset: usize,
         limit: usize,
+        query: Option<&str>,
     ) -> Self {
+        let mut arguments = serde_json::json!({ "offset": offset, "limit": limit });
+        if let Some(query) = query {
+            arguments["query"] = serde_json::Value::String(query.to_owned());
+        }
         Self {
             query_id: MEDIA_LIST_ID.to_owned(),
             schema_version: OPERATION_SCHEMA_VERSION,
             project_id,
             project_instance_id,
-            arguments: serde_json::json!({ "offset": offset, "limit": limit }),
+            arguments,
         }
     }
 
@@ -1109,6 +1406,43 @@ impl QueryEnvelope {
         }
     }
 
+    pub fn project_sequence_timeline(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        sequence_id: crate::SequenceId,
+    ) -> Self {
+        Self {
+            query_id: PROJECT_SEQUENCE_TIMELINE_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            arguments: serde_json::json!({ "sequence_id": sequence_id }),
+        }
+    }
+
+    pub fn project_sequences(
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+    ) -> Self {
+        Self {
+            query_id: PROJECT_SEQUENCES_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            arguments: serde_json::json!({}),
+        }
+    }
+
+    pub fn project_shaders(project_id: ProjectId, project_instance_id: ProjectInstanceId) -> Self {
+        Self {
+            query_id: PROJECT_SHADERS_ID.to_owned(),
+            schema_version: OPERATION_SCHEMA_VERSION,
+            project_id,
+            project_instance_id,
+            arguments: serde_json::json!({}),
+        }
+    }
+
     pub fn timeline_sequence_settings(
         project_id: ProjectId,
         project_instance_id: ProjectInstanceId,
@@ -1134,6 +1468,11 @@ pub struct TimelineClipState {
     pub timeline_duration: RationalTime,
     pub content: ClipContent,
     pub settings: ClipSettings,
+    /// The group this clip moves with, when it belongs to one. Absent from a
+    /// serialized clip that is not linked, so a payload written before links
+    /// existed still decodes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<crate::LinkId>,
 }
 
 impl From<&TimelineClip> for TimelineClipState {
@@ -1144,6 +1483,7 @@ impl From<&TimelineClip> for TimelineClipState {
             timeline_duration: clip.timeline_duration(),
             content: clip.content().clone(),
             settings: clip.settings().clone(),
+            link: clip.link(),
         }
     }
 }
@@ -1165,7 +1505,73 @@ impl TimelineClipState {
             self.content,
             self.settings,
         )
+        .with_link_for_command(self.link)
     }
+
+    /// This clip as a piece of an edit that re-cuts it at `head` from its own
+    /// start and keeps `duration` of it.
+    ///
+    /// Every command that shortens or divides a clip goes through here, so the
+    /// settings a piece keeps are decided in one place. Keyframes, transitions
+    /// and audio fades are measured from the clip start, so a verbatim copy is
+    /// only right for the piece that begins at frame zero; a piece cut out of
+    /// the middle rebases them onto its own span. `keeps_entrance`/`keeps_exit`
+    /// say whether the piece owns the clip's original first/last frame. Callers
+    /// that only move a boundary pass `true` to both, because the clip's outer
+    /// edges are unchanged there.
+    pub(super) fn recut(
+        &self,
+        head: RationalTime,
+        duration: RationalTime,
+        content: ClipContent,
+        keeps_entrance: bool,
+        keeps_exit: bool,
+    ) -> Self {
+        // The caller has already computed the piece's content, so it is moved in
+        // rather than cloned and replaced: a title's text is a `String`, and the
+        // old copy was allocated only to be dropped one line later.
+        Self {
+            clip_id: self.clip_id,
+            timeline_start: self.timeline_start,
+            timeline_duration: duration,
+            content,
+            // A piece of a linked clip stays in the same group: splitting a
+            // picture away from its sound is exactly what a link exists to
+            // prevent, and the pieces are the ones that must move together
+            // afterwards.
+            link: self.link,
+            settings: self
+                .settings
+                .clone()
+                .recut(head, duration, keeps_entrance, keeps_exit),
+        }
+    }
+
+    /// This clip after an edit that keeps both of its own edges but changes how
+    /// long it lasts — a speed change, a shorter title, a trim of one end.
+    ///
+    /// The clip still owns frame zero and its last frame, so its transitions and
+    /// fades stay; they are only shortened when the clip no longer has room for
+    /// them. Use this instead of passing the old settings through verbatim: a
+    /// verbatim copy is what made a legal speed change fail validation once the
+    /// shorter clip could not fit a keyframe or a transition its source had.
+    pub(super) fn reflowed(&self, duration: RationalTime, content: ClipContent) -> Self {
+        self.recut(RationalTime::ZERO, duration, content, true, true)
+    }
+}
+
+/// One track's clips before and after a move that touched more than one track.
+///
+/// A linked move changes several tracks at once, and a history entry must be
+/// exactly ONE change (`ChangeSet::stage_history_change` refuses a set of two),
+/// so the several tracks travel together in one value instead of being recorded
+/// as separate moves that undo would have to be pressed twice to reverse.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimelineTrackClipsChange {
+    pub track_id: TrackId,
+    pub before: Vec<TimelineClipState>,
+    pub after: Vec<TimelineClipState>,
 }
 
 /// Schema-v1 media-only timeline page retained for the existing Flutter bridge.
@@ -1220,6 +1626,77 @@ pub enum TimelineTrimEdge {
     End,
 }
 
+/// One held shader, in the shape a change set can carry.
+///
+/// A change set is BOTH a description for a client and the thing undo replays, so it
+/// holds the source as well as the name: a shader IS its source, and a row carrying
+/// only a name would leave undo unable to restore one that was edited.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShaderRow {
+    pub id: crate::ShaderId,
+    pub name: String,
+    pub source: String,
+}
+
+impl ShaderRow {
+    pub(crate) fn of(shader: &crate::HeldShader) -> Self {
+        Self {
+            id: shader.id(),
+            name: shader.name().to_owned(),
+            source: shader.source().to_owned(),
+        }
+    }
+
+    /// The domain shader this row describes, or `None` when the row is not one.
+    ///
+    /// Runs the same constructor a load does, so a row from a newer build cannot
+    /// restore a shader this build would refuse to open.
+    pub(crate) fn into_domain(self) -> Option<crate::HeldShader> {
+        crate::HeldShader::new(self.id, self.name, self.source)
+    }
+}
+
+/// One held sequence, in the shape a change set can carry.
+///
+/// A change set is BOTH a description for a client and the thing undo replays, so it
+/// has to hold enough to rebuild the state it replaced — a list of names would let a
+/// client redraw a picker and would leave undo unable to restore a deleted sequence.
+/// It is therefore the DURABLE shape of the sequence, which is serialisable and
+/// describes the same thing, rather than the domain value, whose timeline is not.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SequenceRow {
+    pub id: crate::SequenceId,
+    pub name: String,
+    /// The sequence's own tracks, markers and camera settings, in the same shape the
+    /// project file uses. Carried whole because a change set that described a
+    /// sequence without its contents would be a description nothing could replay.
+    pub timeline: serde_json::Value,
+}
+
+impl SequenceRow {
+    pub(crate) fn of(sequence: &crate::HeldSequence) -> Self {
+        Self {
+            id: sequence.id(),
+            name: sequence.name().to_owned(),
+            timeline: serde_json::to_value(crate::project_document::durable_sequence(sequence))
+                .expect("a held sequence has a durable shape"),
+        }
+    }
+
+    /// The domain sequence this row describes.
+    ///
+    /// `None` when the row's timeline cannot be read as one, which is what a change
+    /// set from a newer build would look like: refusing here is the same answer the
+    /// project reader gives a file it cannot hold.
+    pub(crate) fn into_domain(self) -> Option<crate::HeldSequence> {
+        let durable: crate::project_document::HeldSequenceV1 =
+            serde_json::from_value(self.timeline).ok()?;
+        crate::project_document::sequence_from_durable(durable).ok()
+    }
+}
+
 /// One canonical project-state delta produced by a command or transaction.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -1243,6 +1720,44 @@ pub enum ProjectChange {
     TimelineSequenceCanvasChanged {
         before: Option<SequenceCanvas>,
         after: Option<SequenceCanvas>,
+    },
+    /// The held-shader registry changed: which shaders exist, their names and sources.
+    ///
+    /// The rows carry the SOURCE as well, unlike a sequence row, because a shader IS its
+    /// source: a row that described only a name would be a description no undo could
+    /// replay.
+    ShadersChanged {
+        before: Vec<ShaderRow>,
+        after: Vec<ShaderRow>,
+    },
+    /// The held-sequence registry changed: which sequences exist, and their names.
+    ///
+    /// The ROWS, not the sequences: a change set travels through a history entry and
+    /// is serialisable, while a sequence carries a whole `ProjectTimeline` that is
+    /// not. What a client needs from this change is the list it can offer — an id and
+    /// a name — and what undo needs is the registry it replaced, which the history
+    /// entry holds beside this description rather than inside it.
+    TimelineSequencesChanged {
+        before: Vec<SequenceRow>,
+        after: Vec<SequenceRow>,
+    },
+    TimelineShutterChanged {
+        before: crate::ShutterInterval,
+        after: crate::ShutterInterval,
+    },
+    TimelineMasterChanged {
+        before: crate::MasterBus,
+        after: crate::MasterBus,
+    },
+    /// The project's named audio channels, replaced as a whole.
+    ///
+    /// One change rather than add/remove/rename because a bus set is one mixer
+    /// decision — a group and the tracks it holds are edited together, and an undo
+    /// that restored a removed bus but not the track reassignments would leave the
+    /// file naming a bus that is not there.
+    TimelineBusesChanged {
+        before: Vec<crate::AudioBus>,
+        after: Vec<crate::AudioBus>,
     },
     MediaAdded {
         item: MediaItem,
@@ -1345,6 +1860,48 @@ pub enum ProjectChange {
         track_id: TrackId,
         before: Vec<TimelineClipState>,
         after: Vec<TimelineClipState>,
+    },
+    /// One command linked or unlinked the named clips.
+    ///
+    /// Whole tracks rather than a set of clip ids because undo must restore the
+    /// list a track had, and a group is edited across tracks.
+    TimelineClipsLinkChanged {
+        tracks: Vec<TimelineTrackClipsChange>,
+    },
+    /// One move carried every clip linked to the one that was dragged.
+    ///
+    /// Present only when the moved clip belongs to a link group, because an
+    /// unlinked move is `TimelineClipMoved` and a reader that treats the two
+    /// alike would report one drag as two different kinds of edit.
+    TimelineClipsLinkedMoved {
+        tracks: Vec<TimelineTrackClipsChange>,
+    },
+    /// One command deleted a clip that belonged to a link group.
+    ///
+    /// Carries every track that held a member, not only the one the clip was on,
+    /// because deleting a member can change the OTHERS: a group left with a
+    /// single clip is a group of one, which the file refuses to read, so the
+    /// survivor is unlinked in the same gesture. One change means one undo puts
+    /// the clip back AND re-forms the group.
+    TimelineClipDeletedFromGroup {
+        tracks: Vec<TimelineTrackClipsChange>,
+    },
+    /// One trim reached a clip that belongs to a link group.
+    ///
+    /// Carries every track holding a member because a link says the clips are one
+    /// take: shortening only the picture leaves its sound running past it. One
+    /// change means one undo puts every member back.
+    TimelineClipsLinkedTrimmed {
+        tracks: Vec<TimelineTrackClipsChange>,
+    },
+    /// The same gesture with the gap closed on the clip's own track.
+    ///
+    /// A separate kind rather than a flag on the one above, because the two are
+    /// different edits to a person reading the change: one leaves a hole and one
+    /// closes it. It shares the whole-track staging arm, so undo still restores
+    /// every member of the group in one step.
+    TimelineClipRippleDeletedFromGroup {
+        tracks: Vec<TimelineTrackClipsChange>,
     },
     /// One ripple trim changed one clip and shifted every later clip on its track.
     ///
@@ -1452,6 +2009,56 @@ impl ChangeSet {
         Self::try_single(ProjectChange::TimelineSequenceCanvasChanged { before, after })
     }
 
+    pub(super) fn shaders_changed(
+        before: Vec<ShaderRow>,
+        after: Vec<ShaderRow>,
+    ) -> Result<Self, OperationError> {
+        if before == after {
+            return Ok(Self::default());
+        }
+        Self::try_single(ProjectChange::ShadersChanged { before, after })
+    }
+
+    pub(super) fn timeline_sequences_changed(
+        before: Vec<SequenceRow>,
+        after: Vec<SequenceRow>,
+    ) -> Result<Self, OperationError> {
+        if before == after {
+            return Ok(Self::default());
+        }
+        Self::try_single(ProjectChange::TimelineSequencesChanged { before, after })
+    }
+
+    pub(super) fn timeline_shutter_changed(
+        before: crate::ShutterInterval,
+        after: crate::ShutterInterval,
+    ) -> Result<Self, OperationError> {
+        if before == after {
+            return Ok(Self::default());
+        }
+        Self::try_single(ProjectChange::TimelineShutterChanged { before, after })
+    }
+
+    pub(super) fn timeline_buses_changed(
+        before: Vec<crate::AudioBus>,
+        after: Vec<crate::AudioBus>,
+    ) -> Result<Self, OperationError> {
+        if before == after {
+            return Ok(Self::default());
+        }
+        Self::try_single(ProjectChange::TimelineBusesChanged { before, after })
+    }
+
+    pub(super) fn timeline_master_changed(
+        before: crate::MasterBus,
+        after: crate::MasterBus,
+    ) -> Result<Self, OperationError> {
+        if before == after {
+            return Ok(Self::default());
+        }
+        Self::try_single(ProjectChange::TimelineMasterChanged { before, after })
+    }
+
     pub(super) fn stage_history_change(
         &self,
         project: &ProjectDocument,
@@ -1504,6 +2111,105 @@ impl ChangeSet {
                 Ok((
                     StagedHistoryChange::SetSequenceCanvas(target),
                     Self::timeline_sequence_canvas_changed(current, target)?,
+                ))
+            }
+            ProjectChange::ShadersChanged { before, after } => {
+                let (expected, from_rows, to_rows) = if reverse {
+                    (after.clone(), after.clone(), before.clone())
+                } else {
+                    (before.clone(), before.clone(), after.clone())
+                };
+                let current = project
+                    .shaders()
+                    .iter()
+                    .map(ShaderRow::of)
+                    .collect::<Vec<_>>();
+                if current != expected {
+                    return Err(OperationError::new(OperationErrorCode::HistoryConflict));
+                }
+                let mut target = Vec::with_capacity(to_rows.len());
+                for row in to_rows.clone() {
+                    let shader = row
+                        .into_domain()
+                        .ok_or_else(|| OperationError::new(OperationErrorCode::HistoryConflict))?;
+                    target.push(shader);
+                }
+                Ok((
+                    StagedHistoryChange::SetShaders(target),
+                    Self::shaders_changed(from_rows, to_rows)?,
+                ))
+            }
+            ProjectChange::TimelineSequencesChanged { before, after } => {
+                let (expected, from_rows, to_rows) = if reverse {
+                    (after.clone(), after.clone(), before.clone())
+                } else {
+                    (before.clone(), before.clone(), after.clone())
+                };
+                let current = project
+                    .sequences()
+                    .iter()
+                    .map(SequenceRow::of)
+                    .collect::<Vec<_>>();
+                if current != expected {
+                    return Err(OperationError::new(OperationErrorCode::HistoryConflict));
+                }
+                let mut target = Vec::with_capacity(to_rows.len());
+                for row in to_rows.clone() {
+                    // The row carries the sequence, so undo can restore one the
+                    // project no longer holds — which is the whole point of undoing a
+                    // creation.
+                    let sequence = row
+                        .into_domain()
+                        .ok_or_else(|| OperationError::new(OperationErrorCode::HistoryConflict))?;
+                    target.push(sequence);
+                }
+                Ok((
+                    StagedHistoryChange::SetSequences(target),
+                    Self::timeline_sequences_changed(from_rows, to_rows)?,
+                ))
+            }
+            ProjectChange::TimelineShutterChanged { before, after } => {
+                let (expected, target) = if reverse {
+                    (*after, *before)
+                } else {
+                    (*before, *after)
+                };
+                let current = project.timeline().shutter();
+                if current != expected {
+                    return Err(OperationError::new(OperationErrorCode::HistoryConflict));
+                }
+                Ok((
+                    StagedHistoryChange::SetShutter(target),
+                    Self::timeline_shutter_changed(current, target)?,
+                ))
+            }
+            ProjectChange::TimelineBusesChanged { before, after } => {
+                let (expected, target) = if reverse {
+                    (after.clone(), before.clone())
+                } else {
+                    (before.clone(), after.clone())
+                };
+                if project.timeline().buses() != expected.as_slice() {
+                    return Err(OperationError::new(OperationErrorCode::HistoryConflict));
+                }
+                Ok((
+                    StagedHistoryChange::SetBuses(target.clone()),
+                    Self::timeline_buses_changed(project.timeline().buses().to_vec(), target)?,
+                ))
+            }
+            ProjectChange::TimelineMasterChanged { before, after } => {
+                let (expected, target) = if reverse {
+                    (after.clone(), before.clone())
+                } else {
+                    (before.clone(), after.clone())
+                };
+                let current = project.timeline().master();
+                if *current != expected {
+                    return Err(OperationError::new(OperationErrorCode::HistoryConflict));
+                }
+                Ok((
+                    StagedHistoryChange::SetMaster(target.clone()),
+                    Self::timeline_master_changed(current.clone(), target)?,
                 ))
             }
             ProjectChange::MediaAdded { item, index } => {
@@ -1584,7 +2290,7 @@ impl ChangeSet {
                 project,
                 *track_id,
                 *track_kind,
-                *track_state,
+                track_state.clone(),
                 *index,
                 reverse,
                 true,
@@ -1630,7 +2336,7 @@ impl ChangeSet {
                 project,
                 *track_id,
                 *track_kind,
-                *track_state,
+                track_state.clone(),
                 *index,
                 reverse,
                 false,
@@ -1653,7 +2359,13 @@ impl ChangeSet {
                 track_id,
                 before,
                 after,
-            } => stage_track_state_history_change(project, *track_id, *before, *after, reverse),
+            } => stage_track_state_history_change(
+                project,
+                *track_id,
+                before.clone(),
+                after.clone(),
+                reverse,
+            ),
             ProjectChange::TimelineClipInserted {
                 track_id,
                 index,
@@ -1755,6 +2467,43 @@ impl ChangeSet {
                     })?,
                 ))
             }
+            ProjectChange::TimelineClipsLinkChanged { tracks }
+            | ProjectChange::TimelineClipsLinkedMoved { tracks }
+            | ProjectChange::TimelineClipDeletedFromGroup { tracks }
+            | ProjectChange::TimelineClipRippleDeletedFromGroup { tracks }
+            | ProjectChange::TimelineClipsLinkedTrimmed { tracks } => {
+                // Each track is checked as a WHOLE before any of it is
+                // staged: a linked move either lands on every track or on none,
+                // and a half-staged gesture would leave a picture beside the
+                // sound it no longer matches.
+                let mut staged = Vec::new();
+                staged
+                    .try_reserve(tracks.len())
+                    .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
+                for track in tracks {
+                    let track_index = find_timeline_track_index(project, track.track_id)
+                        .ok_or_else(history_conflict)?;
+                    let (expected, target) = if reverse {
+                        (&track.after, &track.before)
+                    } else {
+                        (&track.before, &track.after)
+                    };
+                    if track_states(project, track_index)? != *expected {
+                        return Err(history_conflict());
+                    }
+                    validate_track_states(
+                        project,
+                        project.timeline().tracks()[track_index].kind(),
+                        target,
+                    )
+                    .map_err(|_| history_conflict())?;
+                    staged.push((track_index, states_into_domain(target.clone())?));
+                }
+                Ok((
+                    StagedHistoryChange::ReplaceTimelineTracks { tracks: staged },
+                    Self::try_single(change.clone())?,
+                ))
+            }
             ProjectChange::TimelineClipRippleDeleted {
                 track_id,
                 index,
@@ -1854,6 +2603,11 @@ pub(super) enum StagedHistoryChange {
     Rename(String),
     SetSequenceFrameRate(Option<RationalRate>),
     SetSequenceCanvas(Option<SequenceCanvas>),
+    SetShutter(crate::ShutterInterval),
+    SetMaster(crate::MasterBus),
+    SetBuses(Vec<crate::AudioBus>),
+    SetSequences(Vec<crate::HeldSequence>),
+    SetShaders(Vec<crate::HeldShader>),
     InsertMedia {
         item: MediaItem,
         index: usize,
@@ -1911,6 +2665,10 @@ pub(super) enum StagedHistoryChange {
     ReplaceTimelineTrack {
         track_index: usize,
         clips: Vec<TimelineClip>,
+    },
+    /// Several whole tracks at once, for the one change a linked move is.
+    ReplaceTimelineTracks {
+        tracks: Vec<(usize, Vec<TimelineClip>)>,
     },
     InsertTimelineMarker {
         index: usize,
@@ -1994,13 +2752,109 @@ pub struct QueryResult {
     pub timeline_marker_page: Option<Box<TimelineMarkerPage>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeline_sequence_settings: Option<Box<TimelineSequenceSettings>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_sequences: Option<Vec<SequenceSummary>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sequence_timeline: Option<Box<SequenceTimelineView>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_shaders: Option<Vec<ShaderSummary>>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+/// One shader a project holds, with its source.
+///
+/// The source travels in the answer rather than being fetched per name, because the
+/// renderer resolves a layer's shader while it builds a frame: a second round trip per
+/// layer per frame would be a query in the middle of a render for a document that is
+/// bounded at `MAX_HELD_SHADERS` entries of at most `MAX_SHADER_SOURCE_BYTES` each.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShaderSummary {
+    pub id: crate::ShaderId,
+    pub name: String,
+    pub source: String,
+}
+
+/// One track of a held sequence, with its clips.
+///
+/// A sequence's timeline is read as ONE answer rather than through the paged root
+/// queries, because a nested timeline is resolved while a frame is being built: a
+/// page of forty clips would need the pagination loop a picker has, in the middle of
+/// a render, for a timeline the ceiling already bounds at
+/// `MAX_TIMELINE_CLIPS_PER_TRACK`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SequenceTrackView {
+    pub track_id: TrackId,
+    pub kind: TrackKind,
+    pub state: TrackState,
+    pub clips: Vec<TimelineClipState>,
+}
+
+/// One held sequence's whole timeline, for a renderer resolving a compound clip.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SequenceTimelineView {
+    pub sequence_id: crate::SequenceId,
+    pub name: String,
+    pub sequence_frame_rate: Option<RationalRate>,
+    pub sequence_canvas: Option<SequenceCanvas>,
+    /// How long each of the sequence's frames integrates for.
+    ///
+    /// Carried because a nested programme's shutter IS read — `render_with_background`
+    /// integrates the window the programme states — so a sequence authored with a 180° shutter
+    /// was drawn with none. The root answers its shutter through `timeline.sequence.settings`;
+    /// a sequence arrives in ONE answer and has no second query, so the value travels here.
+    #[serde(default)]
+    pub shutter: crate::ShutterInterval,
+    pub tracks: Vec<SequenceTrackView>,
+    /// The markers the sequence carries.
+    ///
+    /// Carried because a sequence may HAVE them — `timeline.marker.add` is one of the verbs a
+    /// sequence may run — and the window hid its marker control on the strength of a comment
+    /// about a type that does not exist in this tree. A view that cannot answer the question
+    /// is the reason a control goes missing, so the answer travels with the rest of the
+    /// sequence.
+    #[serde(default)]
+    pub markers: Vec<TimelineMarkerState>,
+}
+
+/// One held sequence as a list shows it.
+///
+/// A summary rather than the sequence: a client that wants to draw a picker needs a
+/// name and a size, and a query answer carrying every inner timeline would make
+/// listing the sequences cost as much as opening the project.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SequenceSummary {
+    pub id: crate::SequenceId,
+    pub name: String,
+    pub tracks: usize,
+    pub clips: usize,
+    pub sequence_frame_rate: Option<RationalRate>,
+    pub sequence_canvas: Option<SequenceCanvas>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TimelineSequenceSettings {
     pub sequence_frame_rate: Option<RationalRate>,
     pub sequence_canvas: Option<SequenceCanvas>,
+    /// How long each output frame integrates for. Carried here so the preview and
+    /// the export build their shutter from the settings read they already make,
+    /// rather than from a second read that could disagree with it.
+    #[serde(default)]
+    pub shutter: crate::ShutterInterval,
+    /// The programme's output stage. Carried by the settings query so a renderer
+    /// builds its program from one read rather than two that could disagree.
+    #[serde(default)]
+    pub master: crate::MasterBus,
+    /// The named channels several tracks feed, in creation order.
+    ///
+    /// Carried alongside the master for the same reason: a renderer that read the
+    /// buses in a separate query could mix a project whose bus set changed between
+    /// the two reads.
+    #[serde(default)]
+    pub buses: Vec<crate::AudioBus>,
 }
 
 /// One bounded, insertion-ordered page from the persistent media library.
@@ -2138,11 +2992,38 @@ pub enum OperationErrorCode {
     MediaInUse,
     TimelineTrackIdAlreadyExists,
     TimelineTrackNotFound,
+    /// A bus a track names is not in the project, or a bus set would leave a
+    /// track feeding one that is gone.
+    TimelineBusNotFound,
+    TimelineBusInUse,
+    /// A ripple trim was asked for while the clip belongs to a link group.
+    ///
+    /// Refused rather than approximated: closing the gap shifts every later clip
+    /// on the clip's track, and each member of the group sits on a track whose
+    /// neighbours are different, so the gesture would move clips the person never
+    /// selected.
+    TimelineLinkedRippleUnsupported,
     TimelineTrackNotEmpty,
     TimelineTrackLocked,
     TimelineClipIdAlreadyExists,
     TimelineClipNotFound,
     TimelineMediaIncompatible,
+    /// A link would hold fewer than two clips.
+    ///
+    /// A link is a promise between clips — they move and trim together — so a group of one
+    /// promises nothing, and `ProjectTimeline::validate` refuses it when the file is read. The
+    /// command refuses it where the mistake is, rather than writing a project the next save
+    /// cannot load.
+    TimelineLinkNeedsAnotherClip,
+    /// A clip's kind has no track kind it may sit on.
+    ///
+    /// Four pairs are legal — media on video or audio, text on text, caption on caption,
+    /// compound on video — and before this existed the fifth answer was
+    /// `InvalidArguments`, whose whole sentence is "operation arguments are invalid". A
+    /// person who dropped a title on a video track was told their arguments were wrong
+    /// and not which argument: found by running `timeline insert-text` against a video
+    /// track.
+    TimelineClipKindIncompatible,
     TimelineOverlap,
     /// An overwrite would have to split a clip that contains the new span, which
     /// needs the caller's fragment id exactly as `timeline.clip.split` does.
@@ -2150,8 +3031,57 @@ pub enum OperationErrorCode {
     TimelineLimitExceeded,
     TimelineMarkerIdAlreadyExists,
     TimelineMarkerNotFound,
+    /// A marker before the start of the timeline has nowhere to sit.
+    ///
+    /// Its own code because the shared "operation arguments are invalid" named neither of the
+    /// two marker inputs and did not say what would be accepted: found by running `timeline
+    /// add-marker --at -1/1`.
+    TimelineMarkerTimeInvalid,
+    /// A clip cannot begin before the timeline does.
+    ///
+    /// Distinct from `InvalidArguments` because the two send a person to different places:
+    /// "operation arguments are invalid" names no field, and a negative start is a number
+    /// they typed. The marker and split verbs were given their own codes for the same
+    /// reason; this is the clip-start half of that set.
+    TimelineClipStartInvalid,
+    /// A clip has to last some time: a zero-length clip draws nothing and overlaps nothing.
+    TimelineClipDurationInvalid,
+    /// A cut has to land strictly INSIDE the clip: at either edge one half would be empty.
+    ///
+    /// Its own code because the shared "operation arguments are invalid" did not say that the
+    /// number was a position within the clip rather than an absolute time — found by running
+    /// `timeline split-clip --at 9/1` on a two-second clip.
+    TimelineSplitPointOutsideClip,
+    /// A marker needs words, within `MAX_TIMELINE_MARKER_LABEL_BYTES`.
+    TimelineMarkerLabelInvalid,
+    /// A clip asks for more of its source than the source has.
+    ///
+    /// Its own code because the shared "operation arguments are invalid" named no field at all,
+    /// and the field it was really about is not one a person types: a 1 s clip of a 0.5 s
+    /// recording is refused, correctly, with a sentence that described none of the four numbers
+    /// involved. Found by building a 2000-clip project against a half-second fixture.
+    TimelineSourceRangeOutsideMedia,
     /// No voice clip on the selected track overlaps the music clip.
     TimelineNothingToDuck,
+    /// A compound clip names a sequence the document does not hold.
+    TimelineSequenceNotFound,
+    /// A compound clip would nest deeper than `MAX_COMPOUND_DEPTH`, or would
+    /// reach a sequence it is already inside.
+    TimelineSequenceTooDeep,
+    /// A sequence is still named by a compound clip, so it cannot be removed.
+    TimelineSequenceInUse,
+    /// The name a sequence was given is blank or longer than `MAX_SEQUENCE_NAME_BYTES`.
+    TimelineSequenceNameInvalid,
+    /// The project already holds `MAX_HELD_SEQUENCES` sequences.
+    TimelineSequenceLimitExceeded,
+    /// A sequence with that id is already held, so creating it would overwrite one.
+    TimelineSequenceIdAlreadyExists,
+    /// No shader of that id is held by the project.
+    ShaderNotFound,
+    /// A layer still names the shader, so it cannot be removed.
+    ShaderInUse,
+    /// The command asked to run inside a sequence is not one that may.
+    TimelineSequenceCommandNotAllowed,
 }
 
 /// A safe structured operation error with a stable code and optional context.
@@ -2218,6 +3148,11 @@ impl fmt::Display for OperationError {
                 "timeline track ID already exists in the project"
             }
             OperationErrorCode::TimelineTrackNotFound => "timeline track was not found",
+            OperationErrorCode::TimelineBusNotFound => "audio bus was not found",
+            OperationErrorCode::TimelineBusInUse => "audio bus is still fed by one or more tracks",
+            OperationErrorCode::TimelineLinkedRippleUnsupported => {
+                "a linked clip cannot be ripple trimmed"
+            }
             OperationErrorCode::TimelineTrackNotEmpty => {
                 "timeline track must be empty before it can be removed"
             }
@@ -2227,8 +3162,37 @@ impl fmt::Display for OperationError {
             }
             OperationErrorCode::TimelineClipNotFound => "timeline clip was not found",
             OperationErrorCode::TimelineNothingToDuck => "no voice clip overlaps the music clip",
+            OperationErrorCode::TimelineSequenceNotFound => {
+                "the sequence this command names is not held by the project"
+            }
+            OperationErrorCode::TimelineSequenceTooDeep => {
+                "the sequence this clip names nests deeper than a sequence may"
+            }
+            OperationErrorCode::TimelineSequenceInUse => {
+                "a compound clip still draws this sequence"
+            }
+            OperationErrorCode::TimelineSequenceNameInvalid => {
+                "a sequence needs a name of 1 to 200 bytes"
+            }
+            OperationErrorCode::TimelineSequenceLimitExceeded => {
+                "this project already holds as many sequences as it can"
+            }
+            OperationErrorCode::TimelineSequenceIdAlreadyExists => {
+                "a sequence with that id is already held by this project"
+            }
+            OperationErrorCode::ShaderNotFound => "the shader this edit names is not held",
+            OperationErrorCode::ShaderInUse => "a layer still draws this shader",
+            OperationErrorCode::TimelineSequenceCommandNotAllowed => {
+                "that command cannot be run inside a sequence"
+            }
             OperationErrorCode::TimelineMediaIncompatible => {
                 "media has no stream compatible with the timeline track"
+            }
+            OperationErrorCode::TimelineClipKindIncompatible => {
+                "that kind of clip cannot sit on that kind of track"
+            }
+            OperationErrorCode::TimelineLinkNeedsAnotherClip => {
+                "a link holds at least two clips, so one clip has nothing to be linked to"
             }
             OperationErrorCode::TimelineOverlap => {
                 "timeline clip overlaps another clip on the same track"
@@ -2243,6 +3207,24 @@ impl fmt::Display for OperationError {
                 "timeline marker ID already exists in the project"
             }
             OperationErrorCode::TimelineMarkerNotFound => "timeline marker was not found",
+            OperationErrorCode::TimelineMarkerTimeInvalid => {
+                "a marker cannot sit before the start of the timeline"
+            }
+            OperationErrorCode::TimelineClipStartInvalid => {
+                "a clip cannot start before the timeline does"
+            }
+            OperationErrorCode::TimelineClipDurationInvalid => {
+                "a clip needs a duration greater than zero"
+            }
+            OperationErrorCode::TimelineMarkerLabelInvalid => {
+                "a marker needs a label of 1 to 256 bytes"
+            }
+            OperationErrorCode::TimelineSplitPointOutsideClip => {
+                "a split has to land inside the clip, after its start and before its end"
+            }
+            OperationErrorCode::TimelineSourceRangeOutsideMedia => {
+                "a clip cannot use more of its source than the source has"
+            }
         };
 
         formatter.write_str(message)?;
@@ -2337,6 +3319,27 @@ pub enum ExportRequest {
         /// measured capability. Resolved once when the job starts.
         #[serde(default)]
         performance: ExportPerformance,
+        /// Whether frames are composited over transparency rather than black.
+        ///
+        /// `None` means "this profile's own answer": a folder of matte frames is
+        /// transparent because that is what it is for, and a delivery is opaque
+        /// because a codec that stores no alpha must never be handed a hole.
+        /// `Some(true)` on a profile whose encoder keeps no alpha is refused
+        /// rather than quietly delivering black, because a caller that asked for
+        /// transparency and received black frames reports success for a file
+        /// nobody wanted.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transparent_background: Option<bool>,
+        /// A previous delivery of the SAME project, whose unchanged frames may be
+        /// copied instead of re-rendered.
+        ///
+        /// Named as a path rather than as "the last export", because the engine
+        /// does not know which of several earlier deliveries a person wants, and
+        /// guessing would reuse frames from a version they did not mean. The
+        /// writer refuses a folder whose shape or frame count does not match, so a
+        /// wrong answer here costs a re-render, never a wrong file.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reuse_from: Option<String>,
     },
     Status {
         project_id: ProjectId,
@@ -2344,6 +3347,30 @@ pub enum ExportRequest {
         job_id: crate::JobId,
     },
     Cancel {
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        job_id: crate::JobId,
+    },
+    /// One render of a linked composition, started from its row.
+    ///
+    /// Its own variant rather than an `ExportRequest::Start` with a flag, because the two start
+    /// from different questions: an export names a destination and a profile, a composition render
+    /// names a LINK and takes its destination, size and rate from the row. Folding them would make
+    /// every export argument optional.
+    RenderComposition {
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        /// The `CompositionLink` whose render this is.
+        link_id: String,
+    },
+    /// The state of a composition render.
+    CompositionStatus {
+        project_id: ProjectId,
+        project_instance_id: ProjectInstanceId,
+        job_id: crate::JobId,
+    },
+    /// Stops a composition render between frames.
+    CancelComposition {
         project_id: ProjectId,
         project_instance_id: ProjectInstanceId,
         job_id: crate::JobId,
@@ -2373,6 +3400,89 @@ pub enum ExportProfile {
     WebmVp9Opus,
     /// Broadly compatible MP4 output using H.264 video and AAC audio.
     Mp4H264Aac,
+    /// Audio only: one WAV of uncompressed 48 kHz stereo 16-bit PCM.
+    ///
+    /// A stem, not a video with its picture dropped. Nothing renders a frame,
+    /// so an audio-only export costs the mix and one PCM pass — exporting a
+    /// ten-minute timeline's audio does not composite 18 000 pictures.
+    WavPcmS16le,
+    /// A folder of numbered lossless RGBA PNG frames, one per rendered frame.
+    ///
+    /// The destination is a **directory**, not a file, and the frames are what a
+    /// compositor, a grade or a matte pass takes as input: lossless, and with
+    /// alpha intact.
+    PngSequence,
+}
+
+impl ExportProfile {
+    /// How this profile is spelled on the wire.
+    ///
+    /// Derived from serde rather than written out: the enum is
+    /// `#[serde(rename_all = "snake_case")]`, so a hand-written table beside it would be a
+    /// second spelling of five words that already have one — and a record naming a
+    /// profile this build does not spell is a record no later export can compare against.
+    pub fn wire_name(self) -> String {
+        match serde_json::to_value(self) {
+            Ok(serde_json::Value::String(name)) => name,
+            _ => String::new(),
+        }
+    }
+
+    /// Whether this profile writes a picture.
+    ///
+    /// Asked instead of matching on the variants at each call site: a caller
+    /// that renders frames for a stem wastes minutes and produces an output
+    /// whose size nobody asked for.
+    pub const fn writes_video(self) -> bool {
+        !matches!(self, Self::WavPcmS16le)
+    }
+
+    /// Whether this profile writes a folder of files rather than one file.
+    ///
+    /// A directory destination is a different publication contract — the atomic
+    /// step is a folder rename, not a file rename — so a caller that assumes one
+    /// path would publish a half-sequence.
+    pub const fn writes_directory(self) -> bool {
+        matches!(self, Self::PngSequence)
+    }
+
+    /// Whether this profile carries the timeline's audio.
+    pub const fn carries_audio(self) -> bool {
+        !matches!(self, Self::PngSequence)
+    }
+
+    /// Whether this profile's encoder keeps the picture's alpha channel.
+    ///
+    /// The distinction decides whether a transparent background can reach the
+    /// file at all. The lossless Matroska profile stores BGRA and keeps it; the
+    /// PNG sequence stores RGBA and keeps it; H.264 and VP9 are YUV formats with
+    /// no alpha plane, so a frame composited over transparency and handed to one
+    /// of them arrives black where it should have arrived absent.
+    pub const fn stores_alpha(self) -> bool {
+        matches!(self, Self::MatroskaFfv1PcmS16le | Self::PngSequence)
+    }
+
+    /// Whether frames are composited over transparency when the caller does not
+    /// say otherwise.
+    ///
+    /// A sequence is a matte pass — the one format whose purpose is to be laid
+    /// over something — so it defaults to transparent. Everything else defaults
+    /// to the opaque background it has always had: an export is a finished
+    /// picture, and a hole in it is a defect rather than an option.
+    pub const fn default_transparent_background(self) -> bool {
+        self.writes_directory()
+    }
+
+    /// The file extension this profile produces.
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::MatroskaFfv1PcmS16le => "mkv",
+            Self::WebmVp9Opus => "webm",
+            Self::Mp4H264Aac => "mp4",
+            Self::WavPcmS16le => "wav",
+            Self::PngSequence => "png",
+        }
+    }
 }
 
 /// What a lossy export may spend on quality.
@@ -2390,4 +3500,15 @@ pub enum ExportQuality {
     Quality,
     /// Spend the least time: fastest encode, smaller file, visible artefacts.
     Speed,
+}
+
+impl ExportQuality {
+    /// How this quality is spelled on the wire, derived from serde for the same reason
+    /// [`ExportProfile::wire_name`] is.
+    pub fn wire_name(self) -> String {
+        match serde_json::to_value(self) {
+            Ok(serde_json::Value::String(name)) => name,
+            _ => String::new(),
+        }
+    }
 }

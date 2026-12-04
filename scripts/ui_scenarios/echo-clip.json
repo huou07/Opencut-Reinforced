@@ -1,0 +1,45 @@
+{
+  "name": "echo-clip",
+  "harness": "or_ui",
+  "description": "Turns on the echo in the inspector, sets its delay and mix, applies, and proves both reached the project. A passing run means a person can add a delay line to a clip without the CLI, and that reopening the clip returns the stage it was given rather than none.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "budget_ms": 600000,
+  "steps": [
+    {"op": "tap", "selector": {"key": "nav-projects"}},
+    {"op": "tap", "selector": {"key": "projects-new-project"}},
+    {"op": "enter_text", "selector": {"key": "new-project-name"}, "value": "Echo GUI"},
+    {"op": "tap", "selector": {"key": "confirm-new-project"}},
+    {"op": "wait_label", "label_regex": "Import a video", "budget_ms": 20000},
+    {"op": "picker", "next": "media"},
+    {"op": "tap", "selector": {"key": "timeline-empty-import-media"}},
+    {"op": "wait_label", "label_regex": "long720", "budget_ms": 30000},
+    {"op": "tap", "selector": {"key_regex": "^media-add-timeline-.*$"}},
+    {"op": "wait_label", "label_regex": "Insert", "budget_ms": 15000},
+    {"op": "tap", "selector": {"key": "timeline-confirm-insert"}},
+    {"op": "wait_label", "label_regex": "1 clip", "budget_ms": 30000},
+    {"op": "tap", "selector": {"key_regex": "^timeline-clip-[0-9a-f-]+$"}},
+    {"op": "pump", "ms": 800},
+    {"op": "scroll_until", "selector": {"key": "inspector-echo-toggle"}, "scroll": "inspector-scroll", "dy": -320, "steps": 24},
+    {"op": "shot", "name": "echo-off"},
+    {"op": "tap", "selector": {"key": "inspector-echo-toggle"}},
+    {"op": "pump", "ms": 400},
+    {"op": "scroll_until", "selector": {"key": "inspector-echo_delay_ms"}, "scroll": "inspector-scroll", "dy": -160, "steps": 12},
+    {"op": "enter_text", "selector": {"key": "inspector-echo_delay_ms"}, "value": "180"},
+    {"op": "scroll_until", "selector": {"key": "inspector-echo_mix"}, "scroll": "inspector-scroll", "dy": -160, "steps": 12},
+    {"op": "enter_text", "selector": {"key": "inspector-echo_mix"}, "value": "45"},
+    {"op": "scroll_until", "selector": {"key": "inspector-visual-apply"}, "dy": 300, "steps": 16},
+    {"op": "tap", "selector": {"key": "inspector-visual-apply"}},
+    {"op": "pump", "ms": 1500},
+    {"op": "expect_absent", "selector": {"key": "inspector-error"}},
+    {"op": "key", "chord": "cmd+s"},
+    {"op": "wait_label", "label_regex": "Saved", "budget_ms": 30000},
+    {"op": "expect_file_json", "name_regex": "\\.orproj$", "path": "project.timeline.tracks.0.clips.0.settings.value.audio.echo.delay_milliseconds", "value": 180},
+    {"op": "expect_file_json", "name_regex": "\\.orproj$", "path": "project.timeline.tracks.0.clips.0.settings.value.audio.echo.mix_hundredths", "value": 4500}
+  ]
+}

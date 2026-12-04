@@ -291,6 +291,70 @@ pub fn motion_asset_import_image(
     }
 }
 
+/// Imports a FOLDER of numbered frames as one asset.
+///
+/// The still importer above reads one file; this one reads a directory. Both end at the
+/// same place — a library entry whose scene draws a picture — because what a person wants
+/// from either is a picture in a scene, and the difference is whether it moves.
+#[allow(clippy::too_many_arguments)]
+pub fn motion_asset_import_sequence(
+    root: String,
+    source_path: String,
+    name: String,
+    tags: Vec<String>,
+    width: u32,
+    height: u32,
+    seconds: u32,
+    count: u32,
+    first_index: u32,
+    frame_rate_numerator: u32,
+    frame_rate_denominator: u32,
+    pattern: String,
+    // The still door has taken an explicit category since it shipped; a sequence could only
+    // ever be classified from its name, so a person importing an animation had no way to
+    // say what it was.
+    category: Option<String>,
+) -> MotionAssetView {
+    let library = match open_library(&root) {
+        Ok(library) => library,
+        Err(error) => return asset_failure(error.code(), error.to_string()),
+    };
+    let category = match parse_category(category.as_deref()) {
+        Ok(category) => category,
+        Err(message) => return asset_failure("MOTION_LIBRARY_INVALID_CATEGORY", message),
+    };
+    let duration = match or_core::RationalTime::new(i64::from(seconds.max(1)), 1) {
+        Ok(duration) => duration,
+        Err(_) => return asset_failure("MOTION_INVALID_DURATION", "seconds must be positive"),
+    };
+    let frames = or_motion::MotionAssetFrames {
+        count,
+        frame_rate_numerator,
+        frame_rate_denominator,
+        pattern,
+    };
+    let document = match library.import_sequence(or_motion::MotionSequenceImport {
+        source: Path::new(&source_path),
+        name: &name,
+        category,
+        tags,
+        canvas: MotionCanvas {
+            width: width.max(1),
+            height: height.max(1),
+        },
+        duration,
+        frames: &frames,
+        first_index,
+    }) {
+        Ok(document) => document,
+        Err(error) => return asset_failure(error.code(), error.to_string()),
+    };
+    match load_view(&root, &document.asset_id) {
+        Ok(view) => view,
+        Err(error) => asset_failure(error.code(), error.to_string()),
+    }
+}
+
 /// Instantiates one asset into a scene, with its parameter values applied.
 pub fn motion_asset_scene(
     root: String,
@@ -395,8 +459,12 @@ pub fn motion_scene_new(name: String, width: u32, height: u32, seconds: u32) -> 
     if !validate_scene(&scene).ok {
         return scene_failure("MOTION_INVALID_SCENE", "the scene did not validate");
     }
-    // An empty scene has no image assets, so the temporary library is unused.
-    match MotionLibrary::open(std::env::temp_dir().join("or-motion-empty")) {
+    // An empty scene carries no image assets, so this library only has to exist for
+    // the preview render. Two things were wrong with the fixed name it used to open
+    // (`temp_dir()/or-motion-empty`): every call shared one directory, so two "new
+    // scene" requests at once wrote into the same place, and nothing ever removed it.
+    let scratch = TransientDirectory::new();
+    match MotionLibrary::open(scratch.path()) {
         Ok(library) => scene_view(&scene, &library),
         Err(error) => scene_failure(error.code(), error.to_string()),
     }
@@ -627,18 +695,71 @@ pub fn motion_scene_read(root: String, path: String) -> MotionSceneView {
             "The scene file is larger than the 8 MiB scene limit.",
         );
     }
-    let text = match std::fs::read_to_string(source) {
-        Ok(text) => text,
-        Err(_) => {
-            return scene_failure(
-                "MOTION_SCENE_UNREADABLE",
-                "The scene file could not be read as UTF-8 JSON.",
-            );
+    // An SVG opens here too, and what comes back is EDITABLE GEOMETRY rather than a
+    // picture of the artwork: every shape is a path node with numbers a person can
+    // move. A Lottie (plain or dotLottie) opens here as well, and comes back as
+    // editable SHAPES with editable tracks. The formats share this entry point on
+    // purpose — the panel has one "open a scene" control, and a second verb for a
+    // second extension is how a product ends up with two things a user has to know.
+    let extension = source
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase);
+    let scene = if extension.as_deref() == Some("svg") {
+        let bytes = match std::fs::read(source) {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                return scene_failure("MOTION_SVG_UNREADABLE", "The drawing could not be read.");
+            }
+        };
+        let name = source
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .filter(|stem| !stem.is_empty())
+            .unwrap_or("Drawing")
+            .to_owned();
+        match or_motion::svg::scene_from_svg(&bytes, &name, 3_000) {
+            Ok(imported) => imported.scene,
+            Err(error) => return scene_failure(error.code(), error.message()),
         }
-    };
-    let scene = match parse_scene(&text) {
-        Ok(scene) => scene,
-        Err((code, message)) => return scene_failure(&code, message),
+    } else if matches!(extension.as_deref(), Some("lottie" | "json")) && is_lottie_document(source)
+    {
+        // A Lottie is a `.json` file, and so is a scene, so the two are told apart by
+        // looking for the keys only one of them has rather than by the extension
+        // alone: a scene saved as `.json` must keep opening as a scene.
+        let bytes = match std::fs::read(source) {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                return scene_failure(
+                    "MOTION_LOTTIE_UNREADABLE",
+                    "The animation could not be read.",
+                );
+            }
+        };
+        let name = source
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .filter(|stem| !stem.is_empty())
+            .unwrap_or("Animation")
+            .to_owned();
+        match or_motion::lottie::scene_from_lottie(&bytes, &name, None) {
+            Ok(imported) => imported.scene,
+            Err(error) => return scene_failure(error.code(), error.message()),
+        }
+    } else {
+        let text = match std::fs::read_to_string(source) {
+            Ok(text) => text,
+            Err(_) => {
+                return scene_failure(
+                    "MOTION_SCENE_UNREADABLE",
+                    "The scene file could not be read as UTF-8 JSON.",
+                );
+            }
+        };
+        match parse_scene(&text) {
+            Ok(scene) => scene,
+            Err((code, message)) => return scene_failure(&code, message),
+        }
     };
     let source_directory = source
         .parent()
@@ -672,12 +793,13 @@ pub fn motion_scene_materialize(
         Ok(scene) => scene,
         Err((code, message)) => return materialize_failure(&code, message, &output_path),
     };
-    let scratch = scratch_directory();
+    let scratch = TransientDirectory::new();
+    let scratch_path = scratch.path();
     let result = (|| {
         let prepared = library
-            .prepare_scene_assets(&scene, &scratch)
+            .prepare_scene_assets(&scene, scratch_path)
             .map_err(|error| (error.code().to_owned(), error.to_string()))?;
-        let scene_path = scratch.join("scene.ormotion.json");
+        let scene_path = scratch_path.join("scene.ormotion.json");
         let encoded = serde_json::to_vec_pretty(&prepared)
             .map_err(|error| ("MOTION_INVALID_SCENE".to_owned(), error.to_string()))?;
         std::fs::write(&scene_path, encoded)
@@ -691,7 +813,6 @@ pub fn motion_scene_materialize(
             height,
         ))
     })();
-    let _ = std::fs::remove_dir_all(&scratch);
     match result {
         Ok(view) => {
             if view.succeeded {
@@ -1011,6 +1132,7 @@ fn node_kind_name(kind: or_motion::MotionNodeKind) -> String {
         or_motion::MotionNodeKind::Ellipse => "ellipse",
         or_motion::MotionNodeKind::Arrow => "arrow",
         or_motion::MotionNodeKind::Image => "image",
+        or_motion::MotionNodeKind::Path => "path",
     }
     .to_owned()
 }
@@ -1020,12 +1142,13 @@ fn render_preview(
     library: &MotionLibrary,
     at_milliseconds: i64,
 ) -> Result<(Vec<u8>, u32, u32), (String, String)> {
-    let scratch = scratch_directory();
-    let result = (|| {
+    let scratch = TransientDirectory::new();
+    let scratch = scratch.path();
+    (|| {
         let prepared = library
-            .prepare_scene_assets(scene, &scratch)
+            .prepare_scene_assets(scene, scratch)
             .map_err(|error| (error.code().to_owned(), error.to_string()))?;
-        let images = or_render::load_motion_scene_images(&prepared, &scratch)
+        let images = or_render::load_motion_scene_images(&prepared, scratch)
             .map_err(|error| (error.code().to_owned(), error.to_string()))?;
         let at = or_core::RationalTime::new(at_milliseconds.max(0), 1000).map_err(|_| {
             (
@@ -1040,9 +1163,7 @@ fn render_preview(
         let png = encode_png(canvas.width(), canvas.height(), canvas.pixels())
             .map_err(|error| (error.code().to_owned(), error.code().to_owned()))?;
         Ok((png, canvas.width(), canvas.height()))
-    })();
-    let _ = std::fs::remove_dir_all(&scratch);
-    result
+    })()
 }
 
 fn parse_category(value: Option<&str>) -> Result<Option<MotionAssetCategory>, String> {
@@ -1061,6 +1182,40 @@ fn parse_values(values_json: &str) -> Result<BTreeMap<String, MotionParameterVal
     }
     serde_json::from_str(values_json)
         .map_err(|error| format!("values must be a JSON object: {error}"))
+}
+
+/// Whether a file is a Lottie animation rather than a scene.
+///
+/// Both are JSON, so the extension cannot decide it: a `.lottie` container always is
+/// one, and a `.json` is one when it carries `layers` without the scene's own format
+/// marker. Reading is a bounded peek — a file too large to be a scene is not read here
+/// at all, and the caller's own size guard reports that.
+fn is_lottie_document(source: &std::path::Path) -> bool {
+    if source
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("lottie"))
+    {
+        return true;
+    }
+    const PEEK: u64 = 64 * 1024;
+    let mut head = Vec::new();
+    match std::fs::File::open(source) {
+        Ok(file) => {
+            use std::io::Read;
+            if file.take(PEEK).read_to_end(&mut head).is_err() {
+                return false;
+            }
+        }
+        Err(_) => return false,
+    }
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&head) else {
+        // A truncated peek cannot be parsed whole; fall back to a textual test that a
+        // scene's own marker is absent and a Lottie's layers key is present.
+        let text = String::from_utf8_lossy(&head);
+        return !text.contains("opencut-reinforced-motion-scene") && text.contains("\"layers\"");
+    };
+    value.get("layers").is_some() && value.get("format").is_none()
 }
 
 fn parse_scene(scene_json: &str) -> Result<MotionScene, (String, String)> {
@@ -1107,8 +1262,34 @@ fn open_library(root: &str) -> Result<MotionLibrary, MotionLibraryError> {
     MotionLibrary::open(root)
 }
 
-fn scratch_directory() -> PathBuf {
-    std::env::temp_dir().join(format!("or-motion-bridge-{}", uuid::Uuid::new_v4()))
+/// A working directory for one render, which removes itself.
+///
+/// This is PRODUCT code, not a lane, and it used to be the single largest source of
+/// leftover folders on this host: every preview render minted
+/// `temp_dir()/or-motion-bridge-<uuid>`, and the four subdirectories
+/// `MotionLibrary::prepare_scene_assets` creates were only removed on the path that
+/// reached the end of `render_preview` — an early `?` returned through `result` and
+/// the folder stayed. A person dragging a slider renders continuously, so this is the
+/// one place where a leak grows while the product is being used.
+///
+/// `Drop` is what makes it hold for every early return, and there is no `?` to
+/// forget.
+struct TransientDirectory(PathBuf);
+
+impl TransientDirectory {
+    fn new() -> Self {
+        Self(std::env::temp_dir().join(format!("or-motion-render-{}", uuid::Uuid::new_v4())))
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TransientDirectory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 fn asset_failure(code: &str, message: impl Into<String>) -> MotionAssetView {
@@ -1172,6 +1353,91 @@ fn materialize_failure(
 
 #[cfg(test)]
 mod tests {
+    /// A scene that names a FOLDER of frames previews at a different picture per time.
+    ///
+    /// This is the seam a person actually crosses: the panel hands the bridge a scene and
+    /// a millisecond, and the bridge has to stage the folder, decode the frames and pick
+    /// one. Every one of those steps is somebody else's code, so the lane's job is to
+    /// prove they compose.
+    #[test]
+    fn a_scene_with_a_frame_sequence_previews_a_different_picture_per_time() {
+        let scratch = or_scratch::Scratch::new("motion-seq-preview");
+        let root = scratch.path().to_string_lossy().into_owned();
+        std::fs::create_dir_all(scratch.path().join("anim")).expect("the frames folder is made");
+        // Three 8x6 frames whose red channel is the frame number times 60, written by the
+        // renderer's own encoder so the fixture is a real PNG.
+        for index in 0..3_u8 {
+            let mut pixels = Vec::new();
+            for _ in 0..(8 * 6) {
+                pixels.extend_from_slice(&[index * 60, 0, 0, 255]);
+            }
+            let png = or_render::encode_png(8, 6, &pixels).expect("the frame encodes");
+            std::fs::write(
+                scratch
+                    .path()
+                    .join("anim")
+                    .join(format!("frame-{index:04}.png")),
+                png,
+            )
+            .expect("the frame is written");
+        }
+        let scene = serde_json::json!({
+            "format": or_motion::MOTION_SCENE_FORMAT,
+            "schema_version": or_motion::MOTION_SCENE_SCHEMA_VERSION,
+            "scene_id": "6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f",
+            "name": "Sequence",
+            "duration": { "numerator": 4, "denominator": 1 },
+            "canvas": { "width": 8, "height": 6 },
+            "assets": [{
+                "asset_id": "anim",
+                "path": "anim",
+                "frames": {
+                    "count": 3,
+                    "frame_rate_numerator": 30,
+                    "frame_rate_denominator": 1,
+                    "pattern": "frame-%04d.png"
+                }
+            }],
+            "nodes": [{
+                "node_id": "pic",
+                "kind": "image",
+                "asset_id": "anim",
+                "size": { "width": 8.0, "height": 6.0 }
+            }],
+            "animations": []
+        });
+        let scene_json = serde_json::to_string(&scene).expect("the scene encodes");
+        let first = motion_scene_preview(root.clone(), scene_json.clone(), 0);
+        assert!(
+            first.ok,
+            "the first preview renders: {} {}",
+            first.code, first.message
+        );
+        // 40 ms is frame 1 at 30 fps — 1.2 frames, floored. 33 ms would be frame 0, which
+        // is the closest a millisecond clock gets to 1/30 s and is NOT frame 1; a lane
+        // written against 33 would have compared frame 0 with itself and passed.
+        let second = motion_scene_preview(root.clone(), scene_json.clone(), 40);
+        assert!(
+            second.ok,
+            "the second preview renders: {} {}",
+            second.code, second.message
+        );
+        let third = motion_scene_preview(root, scene_json, 2_000);
+        assert!(
+            third.ok,
+            "the tail preview renders: {} {}",
+            third.code, third.message
+        );
+        assert_ne!(
+            first.png, second.png,
+            "40 ms into the scene draws a different frame from 0"
+        );
+        assert_ne!(
+            second.png, third.png,
+            "the tail draws a different frame again"
+        );
+    }
+
     use super::*;
     use or_core::MediaSourceRef;
     use or_media::SoftwareMediaDecoder;
@@ -1201,20 +1467,20 @@ mod tests {
         }
     }
 
-    /// A file URI for a native path. Windows needs the drive letter behind the
-    /// third slash and backslashes turned into separators; Unix already starts
-    /// with one. A project travels between platforms, so the same helper has to
-    /// produce a URI that both accept.
+    /// A file URI for a native path, through the same conversion the app uses.
+    ///
+    /// Hand-rolled here until 2026-11-13, and it turned out to be a smaller copy
+    /// of a solved problem: it percent-encoded only spaces, so a path containing
+    /// `#`, `%` or a non-ASCII character produced a URI that meant something else.
+    /// `MediaSourceRef::from_file_path` already handles the drive letter, the
+    /// separators and every reserved character, and is what production calls, so a
+    /// test that builds its own fixture source can be wrong about the thing under
+    /// test.
     fn file_uri(path: &Path) -> String {
-        let path = path
-            .to_string_lossy()
-            .replace('\\', "/")
-            .replace(' ', "%20");
-        if path.starts_with('/') {
-            format!("file://{path}")
-        } else {
-            format!("file:///{path}")
-        }
+        MediaSourceRef::from_file_path(path)
+            .expect("a template still path is absolute")
+            .uri()
+            .to_owned()
     }
 
     fn first_frame_pixels(path: &Path) -> Vec<u8> {
@@ -1404,6 +1670,203 @@ mod tests {
         let bad_category = motion_asset_save(root, "{}".to_owned(), Some("nope".to_owned()));
         assert!(!bad_category.ok);
         assert_eq!(bad_category.code, "MOTION_ASSET_INVALID_JSON");
+    }
+
+    #[test]
+    fn opening_an_svg_gives_an_editable_scene_rather_than_a_picture() {
+        let directory = TempDirectory::new();
+        let root = directory.0.join("library").display().to_string();
+        let drawing = directory.0.join("logo.svg");
+        fs::write(
+            &drawing,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60">
+  <rect x="4" y="4" width="50" height="52" fill="#204080"/>
+  <circle cx="90" cy="30" r="26" fill="#e0a020"/>
+</svg>"##,
+        )
+        .unwrap();
+        let view = motion_scene_read(root, drawing.display().to_string());
+        assert!(view.ok, "{:?}", view.message);
+        assert_eq!((view.width, view.height), (120, 60));
+        // The point of the whole increment: the canvas receives path nodes with
+        // geometry, so a person can move a point rather than being handed a bitmap.
+        assert_eq!(view.nodes.len(), 2);
+        for node in &view.nodes {
+            assert_eq!(node.kind, "path", "{:?}", node.node_id);
+        }
+        let scene: serde_json::Value = serde_json::from_str(&view.scene_json).unwrap();
+        let segments = scene["nodes"][0]["path"]["segments"].as_array().unwrap();
+        assert_eq!(segments[0]["op"], "move_to");
+        // And it renders: a preview that came back empty would mean the geometry
+        // parsed but never drew.
+        assert_eq!(&view.preview_png[..8], b"\x89PNG\r\n\x1a\n");
+
+        // The preview is not blank: the square's own colour is somewhere in it.
+        let frame = or_motion::evaluate_scene(
+            &or_motion::parse_motion_scene(view.scene_json.as_bytes()).unwrap(),
+            or_core::RationalTime::new(0, 1).unwrap(),
+        )
+        .unwrap();
+        let raster = or_render::motion::rasterize_motion_frame(&frame).unwrap();
+        let pixels = raster.pixels();
+        let has_square = pixels
+            .chunks(4)
+            .any(|pixel| pixel[0] == 0x20 && pixel[1] == 0x40 && pixel[2] == 0x80);
+        assert!(has_square, "the square's own colour is not in the frame");
+    }
+
+    #[test]
+    fn opening_a_lottie_gives_an_editable_scene_with_its_tracks() {
+        let directory = TempDirectory::new();
+        let root = directory.0.join("library").display().to_string();
+        let animation = directory.0.join("badge.json");
+        fs::write(
+            &animation,
+            include_str!("../../../../scripts/lottie-render/or-badge.json"),
+        )
+        .unwrap();
+        let view = motion_scene_read(root, animation.display().to_string());
+        assert!(view.ok, "{:?}", view.message);
+        assert_eq!((view.width, view.height), (640, 360));
+        // The difference from playing the file through a renderer: the panel receives
+        // nodes and tracks, so a person can move the card and re-time the turn.
+        assert_eq!(view.nodes.len(), 1);
+        let scene: serde_json::Value = serde_json::from_str(&view.scene_json).unwrap();
+        assert_eq!(scene["nodes"][0]["kind"], "rectangle");
+        let tracks = scene["animations"].as_array().unwrap();
+        assert!(!tracks.is_empty(), "the badge animates");
+        assert!(
+            tracks.iter().any(|track| track["property"] == "rotation"),
+            "{tracks:?}"
+        );
+        // And the two ends draw differently, which is what makes it an animation rather
+        // than a still that happens to carry keyframes.
+        assert_eq!(&view.preview_png[..8], b"\x89PNG\r\n\x1a\n");
+    }
+
+    #[test]
+    fn opening_a_dotlottie_container_gives_the_same_scene() {
+        let directory = TempDirectory::new();
+        let root = directory.0.join("library").display().to_string();
+        // A stored (uncompressed) zip of the one animation, which is a valid dotLottie
+        // container and exercises the container route rather than the JSON one.
+        let animation = include_bytes!("../../../../scripts/lottie-render/or-badge.json");
+        let container = directory.0.join("badge.lottie");
+        fs::write(
+            &container,
+            stored_container("animations/badge.json", animation),
+        )
+        .unwrap();
+        let view = motion_scene_read(root, container.display().to_string());
+        assert!(view.ok, "{:?}", view.message);
+        assert_eq!(view.nodes.len(), 1);
+        assert_eq!((view.width, view.height), (640, 360));
+    }
+
+    /// A zip of one stored member, which is what a `.lottie` container is.
+    fn stored_container(name: &str, body: &[u8]) -> Vec<u8> {
+        fn crc32(bytes: &[u8]) -> u32 {
+            let mut crc = 0xffff_ffffu32;
+            for byte in bytes {
+                crc ^= u32::from(*byte);
+                for _ in 0..8 {
+                    let mask = (crc & 1).wrapping_neg();
+                    crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+                }
+            }
+            !crc
+        }
+        let mut out = Vec::new();
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // stored
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&crc32(body).to_le_bytes());
+        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(body);
+        let directory_offset = out.len() as u32;
+        let mut directory = Vec::new();
+        directory.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        directory.extend_from_slice(&20u16.to_le_bytes());
+        directory.extend_from_slice(&20u16.to_le_bytes());
+        directory.extend_from_slice(&0u16.to_le_bytes());
+        directory.extend_from_slice(&0u16.to_le_bytes());
+        directory.extend_from_slice(&0u16.to_le_bytes());
+        directory.extend_from_slice(&0u16.to_le_bytes());
+        directory.extend_from_slice(&crc32(body).to_le_bytes());
+        directory.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        directory.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        directory.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        directory.extend_from_slice(&0u16.to_le_bytes());
+        directory.extend_from_slice(&0u16.to_le_bytes());
+        directory.extend_from_slice(&0u16.to_le_bytes());
+        directory.extend_from_slice(&0u16.to_le_bytes());
+        directory.extend_from_slice(&0u32.to_le_bytes());
+        directory.extend_from_slice(&0u32.to_le_bytes());
+        directory.extend_from_slice(name.as_bytes());
+        let directory_size = directory.len() as u32;
+        out.extend_from_slice(&directory);
+        out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&directory_size.to_le_bytes());
+        out.extend_from_slice(&directory_offset.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn opening_a_broken_drawing_answers_with_its_own_code() {
+        let directory = TempDirectory::new();
+        let root = directory.0.join("library").display().to_string();
+        let drawing = directory.0.join("broken.svg");
+        fs::write(&drawing, "<svg").unwrap();
+        let view = motion_scene_read(root, drawing.display().to_string());
+        assert!(!view.ok);
+        assert_eq!(view.code, "MOTION_SVG_UNREADABLE");
+    }
+
+    #[test]
+    fn opening_a_scene_file_still_takes_the_json_route() {
+        // The two formats share one entry point, so the proof that a `.svg` did not
+        // break the `.json` path belongs beside the SVG lanes.
+        let directory = TempDirectory::new();
+        let root = directory.0.join("library").display().to_string();
+        let scene_path = directory.0.join("card.ormotion.json");
+        fs::write(
+            &scene_path,
+            serde_json::to_vec(&serde_json::json!({
+                "format": "opencut-reinforced-motion-scene",
+                "schema_version": 5,
+                "scene_id": "6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f",
+                "name": "Card",
+                "duration": {"numerator": 2, "denominator": 1},
+                "canvas": {"width": 320, "height": 180},
+                "assets": [],
+                "nodes": [{
+                    "node_id": "card",
+                    "kind": "rectangle",
+                    "position": {"x": 10, "y": 10},
+                    "size": {"width": 100, "height": 60},
+                    "fill": {"red": 40, "green": 80, "blue": 160}
+                }],
+                "animations": []
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let view = motion_scene_read(root, scene_path.display().to_string());
+        assert!(view.ok, "{:?}", view.message);
+        assert_eq!(view.nodes.len(), 1);
+        assert_eq!(view.nodes[0].kind, "rectangle");
     }
 
     #[test]

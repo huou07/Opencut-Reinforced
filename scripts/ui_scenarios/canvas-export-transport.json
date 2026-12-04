@@ -106,7 +106,7 @@
   },
   {
    "op": "wait_label",
-   "label_regex": "1080 × 1920",
+   "label_regex": "1080 \u00d7 1920",
    "budget_ms": 20000
   },
   {
@@ -170,13 +170,20 @@
   {
    "op": "tap",
    "selector": {
-    "key": "export-resolution"
+    "key": "export-advanced-toggle"
    }
   },
   {
    "op": "tap",
    "selector": {
-    "key": "export-resolution-720"
+    "key": "export-resolution"
+   }
+  },
+  {
+   "op": "tap",
+   "_why": "By label, not by key: `export-resolution-<n>` is the key of the DropdownMenuItem as the CLOSED field renders it, and that copy sits under the open popup, so a tap on it lands on the menu and the step would report success without choosing anything. The popup's own row is matched by the text it draws. Reproduced 2026-11-23 through the harness's not_hittable refusal.",
+   "selector": {
+    "text": "720p"
    }
   },
   {

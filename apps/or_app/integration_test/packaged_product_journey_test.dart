@@ -295,10 +295,14 @@ Future<void> _createAndEdit(WidgetTester tester, _JourneyPicker picker) async {
     'project save control readiness',
   );
   await tester.tap(saveButton);
+  // A save that never settles is either a refused write or a control that never reported
+  // success, and the wait said neither. `_saveDiagnostic` already existed for exactly this
+  // and was not being passed.
   await _pumpUntil(
     tester,
     () => _projectSaved(tester, saveButton),
     'project save',
+    diagnostic: () => _saveDiagnostic(tester, saveButton),
   );
   await tester.tap(find.byKey(const ValueKey('workspace-close')));
   await _pumpUntil(
@@ -346,12 +350,32 @@ Future<void> _reopenAndExport(
   final recentProject = find.byKey(
     ValueKey('recent-project-${picker.projectPath}'),
   );
+  // THE APP RESTORES ITS TABS. `fd3dc2df` gave the tab row a session model so the row
+  // survives the window closing, and a restart therefore reopens the project the window
+  // had open instead of showing the start screen — which is what the shell is FOR.
+  //
+  // This wait used to require a recent-project ROW, which only the start screen has, and
+  // it timed out on three platforms while the app sat on a perfectly good editor showing
+  // `Packaged Journey Edited` with `workspace_*6 timeline-clip-*4`. The diagnostic added
+  // to prove that is worth keeping: it is what turned "timed out" into a screen name.
   await _pumpUntil(
     tester,
-    () => recentProject.evaluate().isNotEmpty,
-    'project history after application restart',
+    () =>
+        recentProject.evaluate().isNotEmpty ||
+        _keyPrefixCount(tester, 'workspace-') > 0,
+    'the start screen or the restored workspace after a restart',
+    diagnostic: () =>
+        'home_${_keyPrefixCount(tester, 'home-')} '
+        'recent_${_keyPrefixCount(tester, 'recent-project-')} '
+        'workspace_${_keyPrefixCount(tester, 'workspace-')} '
+        'timeline_${_keyPrefixCount(tester, 'timeline-clip-')} '
+        'project_file=${File(picker.projectPath).existsSync()} '
+        'texts=${_visibleTexts(tester)}',
   );
-  await _openRecentProject(tester, recentProject);
+  // Only the start screen has a row to open; a restored workspace is already open.
+  if (recentProject.evaluate().isNotEmpty) {
+    await _openRecentProject(tester, recentProject);
+  }
   await _pumpUntil(
     tester,
     () =>
@@ -375,11 +399,33 @@ Future<void> _reopenAndExport(
     () => find.text('Export video').evaluate().isNotEmpty,
     'export profile selection',
   );
+  // ASK FOR WEBM, because the destination this journey exports to ends in `.webm`.
+  //
+  // The dialog starts on the PLATFORM DEFAULT, and the engine refuses a named profile whose
+  // extension contradicts the destination -- a correct refusal, since a correct container
+  // behind the wrong file name reads as corrupt to every program that opens by extension.
+  // On the Linux lane the default happened to agree with the extension and the journey
+  // passed; where H.264 is unavailable the default is WebM and it passed; a runner whose
+  // default is MP4 with a `.webm` destination got
+  // `INVALID_EXPORT_PROFILE` and waited ten minutes for a render that was refused at once.
+  //
+  // Picking the intent EXPLICITLY is what a person does when the default is not what they
+  // want, and it makes the journey independent of which encoder the runner has.
+  final smaller = find.byKey(const ValueKey('export-intent-smaller'));
+  if (smaller.evaluate().isNotEmpty) {
+    await tester.tap(smaller);
+    await tester.pumpAndSettle();
+  }
   final exportTimer = Stopwatch()..start();
   await tester.tap(find.text('Continue'));
   // 720 frames of 1080p VP9 encode in ~95 s on the Linux lane and in over
   // three minutes on a two-core Windows runner, so the bound has to cover the
   // slowest host we ship while still failing an export that stops advancing.
+  //
+  // The LIGHT journey exports 48 frames of 320x180 and finishes in seconds, but it keeps
+  // the same bound: the wait measures "has it stopped advancing", not "how fast is this
+  // machine", and a shorter bound on a shared runner would turn a slow machine into a
+  // failure. The cost of a generous bound is only paid when something is actually wrong.
   await _pumpUntil(
     tester,
     () => find.text('Export complete').evaluate().isNotEmpty,
@@ -592,13 +638,26 @@ Future<void> _preserveProjectAcrossMissingProbe(
     () => find.text('Export video').evaluate().isNotEmpty,
     'failed export profile selection',
   );
+  // The same platform-default problem as the first export: this phase's destination ends in
+  // `.webm`, and the dialog's default is MP4 wherever H.264 is available.
+  final failedSmaller = find.byKey(const ValueKey('export-intent-smaller'));
+  if (failedSmaller.evaluate().isNotEmpty) {
+    await tester.tap(failedSmaller);
+    await tester.pumpAndSettle();
+  }
   await tester.tap(find.text('Continue'));
+  // The app renders the CODE's sentence, not the engine's message: `EXPORT_DESTINATION_NOT_WRITABLE`
+  // draws "That folder cannot be written to. Choose one inside your home folder, such as
+  // Videos." The lane looked for the engine's own words ("Export destination is a folder"),
+  // which is the text a person has not been shown since the sentence tables landed — so it
+  // waited for a string that could never appear while a perfectly correct refusal was on
+  // screen. This is the third lane in this journey to have outlived a message it asserts on.
+  final folderRefusal = 'That folder cannot be written to';
   await _pumpUntil(
     tester,
-    () => find
-        .textContaining('Export destination is a folder')
-        .evaluate()
-        .isNotEmpty,
+    () =>
+        find.textContaining(folderRefusal).evaluate().isNotEmpty ||
+        find.textContaining('cannot be replaced').evaluate().isNotEmpty,
     'failed replacement feedback',
     attempts: 1800,
     diagnostic: () => 'status="${_exportStatusText(tester)}"',
@@ -828,6 +887,9 @@ Future<void> _waitForMediaAddToTimelineButton(
 }
 
 class _JourneyPicker implements ProjectFilePicker {
+  @override
+  Future<List<String>> openMediaFolderPaths() async => const [];
+
   _JourneyPicker({
     required this.projectPath,
     required this.mediaPaths,
@@ -887,6 +949,12 @@ class _JourneyPicker implements ProjectFilePicker {
   Future<String?> openCaptionFile() async => null;
 
   @override
+  Future<String?> openCompanionInput({
+    required String label,
+    required List<String> extensions,
+  }) async => null;
+
+  @override
   Future<void> cleanupCaptionFile(String path) async {}
 
   @override
@@ -941,6 +1009,32 @@ Future<void> _openTitleEditor(WidgetTester tester, String clipId) async {
 /// scroll extent is only ~133 px, so the row is reachable — but gesture drags
 /// and `ensureVisible` both left it where it was. Scroll the page by its
 /// position and tap, the way the row would be reached by hand.
+/// How many widgets carry a key that starts with `prefix`.
+///
+/// `_pumpUntil`'s diagnostic hook takes a string, so a count is the cheapest fact that says
+/// whether the list was empty, short, or showing a different project.
+/// The first few strings a person would read on the screen, which says WHICH screen.
+String _visibleTexts(WidgetTester tester) {
+  final seen = <String>[];
+  for (final text in tester.widgetList<Text>(find.byType(Text))) {
+    final value = text.data;
+    if (value != null && value.trim().isNotEmpty) {
+      seen.add(value.trim());
+    }
+    if (seen.length == 16) break;
+  }
+  return seen.isEmpty ? 'none' : seen.join(' / ');
+}
+
+int _keyPrefixCount(WidgetTester tester, String prefix) => tester
+    .widgetList<Widget>(
+      find.byWidgetPredicate((widget) {
+        final key = widget.key;
+        return key is ValueKey<String> && key.value.startsWith(prefix);
+      }),
+    )
+    .length;
+
 Future<void> _openRecentProject(WidgetTester tester, Finder row) async {
   final scrollable = find.descendant(
     of: find.byKey(const ValueKey('home-scroll')),

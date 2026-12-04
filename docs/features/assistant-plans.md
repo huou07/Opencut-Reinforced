@@ -101,3 +101,9 @@ a silently partial one.
   or copied from elsewhere; nothing here requires a cloud provider.
 - The debug UI harness proves the journey on macOS. Linux and Windows runs are
   recorded separately when those hosts are exercised.
+
+## Related
+
+- [../specs/features/assistant-plans/spec.md](../specs/features/assistant-plans/spec.md) — the normative contract this document describes
+- [assistant.md](assistant.md)
+- [editing.md](editing.md)

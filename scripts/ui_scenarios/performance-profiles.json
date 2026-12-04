@@ -34,8 +34,9 @@
     },
     {
       "op": "wait_label",
-      "label_regex": "Nothing is pinned",
-      "budget_ms": 20000
+      "label_regex": "(Nothing is pinned|Pinned:)",
+      "budget_ms": 20000,
+      "detail": "the pin line has to be readable, whichever state this machine is in; the owner pinned Metal on this host, so asserting the empty state made the journey fail on a correct screen"
     },
     {
       "op": "shot",

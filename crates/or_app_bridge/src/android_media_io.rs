@@ -36,6 +36,9 @@ pub extern "C" fn or_media_register_seekable_fd(uri: *const c_char, fd: i32) -> 
     if uri.is_null() || fd < 0 {
         return false;
     }
+    // SAFETY: the caller passes a NUL-terminated C string it owns for the
+    // duration of the call, which is the JNI contract for this entry point; the
+    // borrow does not escape this function.
     let Ok(uri) = unsafe { CStr::from_ptr(uri) }.to_str() else {
         return false;
     };
@@ -44,6 +47,9 @@ pub extern "C" fn or_media_register_seekable_fd(uri: *const c_char, fd: i32) -> 
     };
     // The caller keeps its descriptor open through this call. Duplicate it so
     // closing the provider descriptor cannot invalidate FFmpeg's later reads.
+    // SAFETY: `fd` is a live, owned descriptor the caller keeps open through
+    // this call, which was checked above; the borrow lasts only until the clone
+    // is made, so the original stays the caller's to close.
     let borrowed = unsafe { BorrowedFd::borrow_raw(fd) };
     let Ok(owned) = borrowed.try_clone_to_owned() else {
         return false;
@@ -82,6 +88,9 @@ pub extern "C" fn or_media_unregister_seekable_fd(uri: *const c_char) -> bool {
     if uri.is_null() {
         return false;
     }
+    // SAFETY: the caller passes a NUL-terminated C string it owns for the
+    // duration of the call, which is the JNI contract for this entry point; the
+    // borrow does not escape this function.
     let Ok(uri) = unsafe { CStr::from_ptr(uri) }.to_str() else {
         return false;
     };

@@ -13,13 +13,34 @@ void main(List<String> args) async {
         Platform.isMacOS && input.config.code.targetOS == OS.macOS
         ? input.userDefines.path('macos_ffmpeg_install_root')
         : null;
+    // Windows needs the same treatment macOS gets, and for the same reason: the desktop
+    // build links a FFmpeg prefix this repository built, and `ffmpeg-sys-the-third` falls
+    // through to vcpkg (absent) and then pkg-config (which finds nothing, because the
+    // prefix is not on the machine's PKG_CONFIG_PATH). Measured on the Windows host
+    // 2026-12-04: `flutter test` answered "failed to run custom build command for
+    // ffmpeg-sys-the-third ... Could not find Vcpkg tree" while `cargo build` in a shell
+    // that had FFMPEG_DIR set succeeded in 7 minutes -- the difference was the hook, which
+    // did not tell cargo where FFmpeg was.
+    final windowsFfmpegInstallUri =
+        Platform.isWindows && input.config.code.targetOS == OS.windows
+        ? input.userDefines.path('windows_ffmpeg_install_root')
+        : null;
     String? macOsFfmpegInstallRoot;
+    String? windowsFfmpegInstallRoot;
     if (macOsFfmpegInstallUri != null) {
       final ffmpegDirectory = Directory.fromUri(macOsFfmpegInstallUri);
       if (await ffmpegDirectory.exists()) {
         macOsFfmpegInstallRoot = await ffmpegDirectory.resolveSymbolicLinks();
         output.dependencies.add(macOsFfmpegInstallUri);
         output.dependencies.add(Directory(macOsFfmpegInstallRoot).uri);
+      }
+    }
+    if (windowsFfmpegInstallUri != null) {
+      final ffmpegDirectory = Directory.fromUri(windowsFfmpegInstallUri);
+      if (await ffmpegDirectory.exists()) {
+        windowsFfmpegInstallRoot = await ffmpegDirectory.resolveSymbolicLinks();
+        output.dependencies.add(windowsFfmpegInstallUri);
+        output.dependencies.add(Directory(windowsFfmpegInstallRoot).uri);
       }
     }
     if (targetTriple != null) {
@@ -50,9 +71,11 @@ void main(List<String> args) async {
           ffmpegInstallRoot?.toFilePath(),
         ),
         ..._macOsCargoArguments(macOsFfmpegInstallRoot),
+        ..._windowsCargoArguments(windowsFfmpegInstallRoot),
       ],
       extraCargoEnvironmentVariables: {
         ..._macOsCargoEnvironment(macOsFfmpegInstallRoot),
+        ..._windowsCargoEnvironment(windowsFfmpegInstallRoot),
         ..._targetCargoEnvironment(
           targetTriple,
           ffmpegInstallRoot?.toFilePath(),
@@ -233,6 +256,37 @@ List<String> _macOsCargoArguments(String? ffmpegRoot) {
     'env.PKG_CONFIG_LIBDIR.value=${_tomlString(pkgConfigPath)}',
     '--config',
     'env.PKG_CONFIG_LIBDIR.force=true',
+  ];
+}
+
+/// The Windows desktop bridge build needs to be TOLD where FFmpeg is.
+///
+/// `ffmpeg-sys-the-third` tries `FFMPEG_DIR`, then vcpkg, then pkg-config. On a Windows
+/// host with none of the three the build script fails with "Could not find Vcpkg tree",
+/// which is true and names the wrong tool: the prefix is right there, the build was never
+/// told. MSVC wants the `.lib` folder on `LIB` for the LINK step and the headers on
+/// `INCLUDE`, so both are set as well as `FFMPEG_DIR`.
+Map<String, String> _windowsCargoEnvironment(String? ffmpegRoot) {
+  if (!Platform.isWindows || ffmpegRoot == null) return const {};
+  final lib = '$ffmpegRoot\\lib';
+  final include = '$ffmpegRoot\\include';
+  const pathKey = 'PATH';
+  final path = Platform.environment[pathKey];
+  return {
+    'FFMPEG_DIR': ffmpegRoot,
+    'LIB': lib,
+    'INCLUDE': include,
+    if (path != null) pathKey: '$ffmpegRoot\\bin;$path',
+  };
+}
+
+List<String> _windowsCargoArguments(String? ffmpegRoot) {
+  if (ffmpegRoot == null) return const [];
+  return <String>[
+    '--config',
+    'env.FFMPEG_DIR.value=${_tomlString(ffmpegRoot)}',
+    '--config',
+    'env.FFMPEG_DIR.force=true',
   ];
 }
 

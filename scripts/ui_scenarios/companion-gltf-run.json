@@ -1,0 +1,118 @@
+{
+  "name": "companion-gltf-run",
+  "harness": "or_ui",
+  "description": "The glTF renderer's job from the panel: it asks for a model, renders a frame sequence and stitches it into one WebM clip, all from one button.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "fixtures": [
+    "input:scripts/gltf-render/or-cube.gltf"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-settings"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "settings-section-resources",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "settings-section-resources"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "companion-tools-summary",
+      "budget_ms": 90000
+    },
+    {
+      "op": "scroll_until",
+      "scroll": "settings-scroll",
+      "selector": {
+        "key": "companion-tool-gltf"
+      },
+      "dy": 300,
+      "steps": 25
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "companion-tool-gltf"
+      }
+    },
+    {
+      "op": "pump"
+    },
+    {
+      "op": "expect",
+      "key": "companion-tool-gltf-job-label",
+      "detail": "the row says what the render makes before anything runs"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Render a glTF model to a WebM clip",
+      "budget_ms": 8000
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Starting asks for the glTF model file",
+      "budget_ms": 8000
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Choose a file and run",
+      "budget_ms": 8000
+    },
+    {
+      "op": "shot",
+      "name": "gltf-job-ready"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "companion-tool-gltf-job-start"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "companion-tool-gltf-job-stop",
+      "budget_ms": 60000
+    },
+    {
+      "op": "wait_key",
+      "key": "companion-tool-gltf-job-start",
+      "budget_ms": 300000
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Finished successfully after|Failed with exit code",
+      "budget_ms": 300000
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Writes:",
+      "budget_ms": 8000
+    },
+    {
+      "op": "expect_absent",
+      "selector": {
+        "key": "companion-tools-error"
+      }
+    },
+    {
+      "op": "shot",
+      "name": "gltf-job-finished"
+    },
+    {
+      "op": "tree",
+      "name": "gltf-job-finished"
+    }
+  ]
+}

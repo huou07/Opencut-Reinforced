@@ -8,8 +8,9 @@ import 'motion.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `asset_failure`, `asset_view`, `entry_view`, `library_view`, `load_view`, `materialize_failure`, `node_kind_name`, `node_views`, `open_library`, `parameter_view`, `parse_category`, `parse_scene`, `parse_values`, `render_preview`, `scene_failure`, `scene_view`, `scratch_directory`, `sha256_hex`, `write_provenance`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `asset_failure`, `asset_view`, `entry_view`, `is_lottie_document`, `library_view`, `load_view`, `materialize_failure`, `new`, `node_kind_name`, `node_views`, `open_library`, `parameter_view`, `parse_category`, `parse_scene`, `parse_values`, `path`, `render_preview`, `scene_failure`, `scene_view`, `sha256_hex`, `write_provenance`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `TransientDirectory`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `drop`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<MotionAssetLibraryView> motionLibrary({required String root}) =>
     RustLib.instance.api.crateApiMotionLibraryMotionLibrary(root: root);
@@ -59,6 +60,41 @@ Future<MotionAssetView> motionAssetImportImage({
   width: width,
   height: height,
   seconds: seconds,
+);
+
+/// Imports a FOLDER of numbered frames as one asset.
+///
+/// The still importer above reads one file; this one reads a directory. Both end at the
+/// same place — a library entry whose scene draws a picture — because what a person wants
+/// from either is a picture in a scene, and the difference is whether it moves.
+Future<MotionAssetView> motionAssetImportSequence({
+  required String root,
+  required String sourcePath,
+  required String name,
+  required List<String> tags,
+  required int width,
+  required int height,
+  required int seconds,
+  required int count,
+  required int firstIndex,
+  required int frameRateNumerator,
+  required int frameRateDenominator,
+  required String pattern,
+  String? category,
+}) => RustLib.instance.api.crateApiMotionLibraryMotionAssetImportSequence(
+  root: root,
+  sourcePath: sourcePath,
+  name: name,
+  tags: tags,
+  width: width,
+  height: height,
+  seconds: seconds,
+  count: count,
+  firstIndex: firstIndex,
+  frameRateNumerator: frameRateNumerator,
+  frameRateDenominator: frameRateDenominator,
+  pattern: pattern,
+  category: category,
 );
 
 /// Instantiates one asset into a scene, with its parameter values applied.

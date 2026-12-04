@@ -3,6 +3,7 @@
 use super::super::*;
 use super::support::*;
 use super::*;
+use crate::RationalRate;
 use serde_json::{Value, json};
 use std::str::FromStr;
 
@@ -215,6 +216,72 @@ fn catalogs_are_exact_unique_and_deterministic() {
                 mutates_project: true,
                 allowed_in_transaction: false,
             },
+            CommandDescriptor {
+                id: "timeline.sequence.set_shutter",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
+                id: "timeline.master.set",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
+                id: "timeline.buses.set",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
+                id: "timeline.sequences.create",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
+                id: "shader.add",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
+                id: "shader.update",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
+                id: "shader.remove",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
+                id: "timeline.sequences.rename",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
+                id: "timeline.sequences.remove",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
+                id: "timeline.sequences.command",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
+            CommandDescriptor {
+                id: "timeline.clips.link",
+                schema_version: 1,
+                mutates_project: true,
+                allowed_in_transaction: false,
+            },
         ]
     );
     assert_eq!(
@@ -252,11 +319,27 @@ fn catalogs_are_exact_unique_and_deterministic() {
                 id: "timeline.sequence.settings",
                 schema_version: 1,
             },
+            QueryDescriptor {
+                id: "project.sequences",
+                schema_version: 1,
+            },
+            QueryDescriptor {
+                id: "project.sequence.timeline",
+                schema_version: 1,
+            },
+            QueryDescriptor {
+                id: "project.shaders",
+                schema_version: 1,
+            },
         ]
     );
     assert_eq!(command_catalog(), command_catalog());
-    assert_eq!(COMMANDS.len(), 30);
-    assert_eq!(QUERIES.len(), 8);
+    // NOT `assert_eq!(COMMANDS.len(), N)`: the array's length is in its TYPE, so that
+    // assertion could only ever fail by changing the type — and it did, six times in
+    // this project, each time needing the same edit and each time telling nobody
+    // anything the equality above had not already said. What actually needs guarding
+    // is that the list above and the catalog agree, which the comparison does.
+    assert_eq!(QUERIES.len(), 11);
 }
 
 #[test]

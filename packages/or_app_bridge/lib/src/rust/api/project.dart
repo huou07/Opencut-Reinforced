@@ -4,13 +4,16 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'effect_library.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'project_animation.dart';
+import 'project_tracking.dart';
+import 'timeline.dart';
 import 'views.dart';
 
-// These functions are ignored because they are not marked as `pub`: `action_error`, `action_operation_error`, `audio_settings_view`, `cache_artifact_kind`, `cache_unavailable_error`, `caption_time_error`, `command`, `dispatch_command`, `effect_from_view`, `effect_kind_code`, `effect_kind_modified`, `effects_from_view`, `ensure_decoders_available`, `ensure_visual_settings_snapshot`, `event_view`, `export_captions_at_revision`, `export_job_view`, `failed`, `find_timeline_clip_state`, `forward_events`, `forward_media_artifact_events`, `from_request`, `handle_export_application_request`, `host_error`, `invalid_arguments`, `invalid_timeline_id`, `media_artifact_event_view`, `media_item_view`, `media_provenance`, `operation_bridge_error`, `operation_error_code`, `parse_export_identity`, `parse_session_identity`, `prepare_import_source`, `probe_import_source`, `project_session_error`, `project_view`, `query`, `rational_rate_view`, `rational_time_millis`, `rational_time_view`, `read_bounded_caption_file`, `recovery_action_error`, `recovery_conflict_name`, `request_identity`, `revision_conflict_error`, `start_project_host`, `text_clip_content`, `text_formatting_from_view`, `text_formatting_view`, `time_from_view`, `timeline_arguments_error`, `timeline_clip_page_view`, `timeline_clip_view`, `timeline_command`, `timeline_marker_page_view`, `timeline_marker_query_arguments_error`, `timeline_marker_view`, `timeline_query_arguments_error`, `timeline_snap_view`, `timeline_track_view`, `transcription_failure`, `transcription_job`, `transcription_service_failure`, `transition_from_view`, `transition_kind_code`, `unexpected_response_error`, `unsupported_audio_settings`, `unsupported_visual_settings`, `view_from_query`, `visual_settings_view`, `write_caption_file_atomically`
+// These functions are ignored because they are not marked as `pub`: `action_error`, `action_operation_error`, `audio_settings_view`, `cache_artifact_kind`, `cache_unavailable_error`, `caption_time_error`, `clip_in_track`, `command`, `compositions_against`, `compositions_dependencies`, `compositions_fingerprint`, `compositions_refresh_told`, `compositions_refresh`, `dispatch_command`, `dispatch_composition_render`, `duration_label`, `effect_entries_view`, `effect_from_view`, `effect_kind_code`, `effect_kind_modified`, `effects_from_view`, `ensure_decoders_available`, `ensure_visual_settings_snapshot`, `event_view`, `export_captions_at_revision`, `export_job_view`, `export_profile_for_extension`, `export_profile_for_wire`, `failed`, `find_timeline_clip_state`, `format_automation_curve`, `format_curve`, `forward_events`, `forward_media_artifact_events`, `from_request`, `handle_composition_job_request`, `handle_export_application_request`, `hex_digit`, `host_error`, `invalid_arguments`, `invalid_timeline_id`, `media_artifact_event_view`, `media_display_name`, `media_ids`, `media_item_view`, `media_names`, `media_provenance`, `media_with_audio`, `operation_bridge_error`, `operation_error_code`, `parse_curve_text`, `parse_export_identity`, `parse_session_identity`, `percent_decode`, `prepare_import_source`, `probe_import_source`, `project_session_error`, `project_view`, `query`, `rasterize_if_vector`, `rational_rate_view`, `rational_time_millis`, `rational_time_view`, `read_bounded_caption_file`, `recovery_action_error`, `recovery_conflict_name`, `request_identity`, `revision_conflict_error`, `sequence_names`, `source_dependencies`, `source_is_available`, `stack_from_view`, `start_host`, `start_project_host`, `text_clip_content`, `text_formatting_from_view`, `text_formatting_view`, `time_from_view`, `timeline_arguments_error`, `timeline_clip_page_view`, `timeline_clip_view`, `timeline_command`, `timeline_marker_page_view`, `timeline_marker_query_arguments_error`, `timeline_marker_view`, `timeline_query_arguments_error`, `timeline_snap_view`, `timeline_track_view`, `transcription_failure`, `transcription_job`, `transcription_service_failure`, `transition_easing_code`, `transition_from_view`, `transition_kind_code`, `unexpected_response_error`, `unsupported_audio_settings`, `unsupported_visual_settings`, `vector_cache_root`, `view_from_query`, `visual_settings_view`, `write_caption_file_atomically`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BridgeTranscriptionHandler`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `drop`, `handle_transcription_request`
 
@@ -22,6 +25,17 @@ Future<ProjectHostHandle> createProject({
 Future<ProjectHostHandle> openProject({required String path}) =>
     RustLib.instance.api.crateApiProjectOpenProject(path: path);
 
+/// Opens a project inside THIS process, with no local IPC endpoint.
+///
+/// The difference from [`open_project`] is only the endpoint. `or session serve`
+/// publishes a project so other processes can attach, and the host that answers
+/// them has to bind a socket and write a descriptor beside it. A headless verb
+/// that wants one edit has nobody to publish to: starting a server would bind a
+/// socket and leave a descriptor claiming a project no long-running host is still
+/// serving, which is a worse lie than no endpoint at all.
+Future<ProjectHostHandle> openProjectInProcess({required String path}) =>
+    RustLib.instance.api.crateApiProjectOpenProjectInProcess(path: path);
+
 Future<RecoveryInspectionView> inspectRecovery({required String path}) =>
     RustLib.instance.api.crateApiProjectInspectRecovery(path: path);
 
@@ -31,12 +45,70 @@ Future<RecoveryActionResult> applyRecovery({required String path}) =>
 Future<RecoveryActionResult> discardRecovery({required String path}) =>
     RustLib.instance.api.crateApiProjectDiscardRecovery(path: path);
 
-/// Describes the export profiles this build actually carries.
 Future<ExportCapabilityView> exportCapabilities() =>
     RustLib.instance.api.crateApiProjectExportCapabilities();
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ProjectHostHandle>>
 abstract class ProjectHostHandle implements RustOpaqueInterface {
+  /// Adds a marker to the SEQUENCE a drill-in is showing.
+  ///
+  /// The panel hides **Add marker at playhead** inside a sequence, and its own comment says
+  /// why: "`record` refuses to write a marker anywhere but the project's own timeline". That
+  /// was true of the BRIDGE, not of the engine — `timeline.marker.add` is one of the twenty-
+  /// seven verbs a sequence may run — so the control was missing for a reason that did not
+  /// exist, and a shot could not be marked at all while the same operation worked from the
+  /// terminal. Found by walking the scoped verbs and asking which of them the panel offered.
+  Future<ProjectActionResult> addSequenceMarker({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required PlatformInt64 timelineTimeNumerator,
+    required int timelineTimeDenominator,
+    required String label,
+  });
+
+  /// Adds a track INSIDE a held sequence.
+  ///
+  /// Its own verb rather than a caller-supplied `timeline.track.add` argument object,
+  /// because the track's ID is the ENGINE's to mint: a window that made one would need
+  /// a UUID generator for a number it never shows anybody, and two windows racing would
+  /// each believe they had picked a fresh one.
+  Future<ProjectActionResult> addSequenceTrack({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required TimelineTrackKindView kind,
+  });
+
+  /// Adds a shader to the project's library.
+  ///
+  /// Its own verb rather than a field on a clip's settings: a shader is the project's,
+  /// not a clip's, and the same source can be named by many layers.
+  Future<ProjectActionResult> addShader({
+    required String name,
+    required String source,
+  });
+
+  /// Appends a named bus, or replaces one of the same id.
+  ///
+  /// The whole set is written, so this READ-modify-writes the buses the project
+  /// holds. That is the same rule the track-state command follows: a command that
+  /// names one entry must start from the list the project has, or it erases every
+  /// entry it does not mention.
+  ///
+  /// Returns the id it wrote, so a surface can select the group it just made
+  /// instead of asking which one is new.
+  Future<ProjectBusResult> addTimelineBus({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String name,
+    required int roomDecayMilliseconds,
+    required int roomMixHundredths,
+  });
+
   Future<ProjectActionResult> addTimelineMarker({
     required String projectId,
     required String projectInstanceId,
@@ -57,6 +129,13 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
 
   Future<ProjectModelDownloadView> beginTranscriptionModelDownload({
     required String modelId,
+  });
+
+  /// Stops a render between frames.
+  Future<ProjectExportJobView> cancelCompositionRender({
+    required String projectId,
+    required String projectInstanceId,
+    required String jobId,
   });
 
   Future<ProjectExportJobView> cancelExport({
@@ -90,6 +169,60 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required bool discardRecoveryCheckpoint,
   });
 
+  /// The files one render reads beside its own source, and which of them moved.
+  ///
+  /// Answering per link rather than with the list because the answer is only wanted
+  /// when a person asks what changed: a panel that read every dependency of every
+  /// link to draw a row would stat the whole folder on each refresh for a number the
+  /// row already carries.
+  Future<List<ProjectCompositionDependencyView>> compositionDependencies({
+    required String id,
+  });
+
+  /// A cheap fingerprint of the composition ledger and every file it names.
+  ///
+  /// The window polls this to decide whether the panel is worth reading again. It
+  /// opens no file: a source and each of its images contribute their length and
+  /// modification time, so an unchanged folder costs a few `stat` calls rather than
+  /// a read of every byte a render consumed.
+  ///
+  /// It answers "has anything moved", NOT "is the render current" — two pictures of
+  /// the same length written inside one clock tick share a fingerprint, and that is
+  /// why the state itself still reads the bytes. A ledger that cannot be read has no
+  /// fingerprint to give, so the caller keeps whatever it last saw instead of being
+  /// told the folder changed.
+  Future<BigInt> compositionFingerprint();
+
+  /// What a render started by [`Self::render_composition`] is doing.
+  Future<ProjectExportJobView> compositionRenderStatus({
+    required String projectId,
+    required String projectInstanceId,
+    required String jobId,
+  });
+
+  /// Makes a sequence, and answers the row it made.
+  ///
+  /// A CREATION verb rather than a field on a clip: a sequence carries a timeline of
+  /// its own, and a timeline is filled clip by clip through the timeline's own
+  /// commands. The name is the person's; the id is generated here so the caller
+  /// cannot collide with one another window just made.
+  Future<ProjectActionResult> createTimelineSequence({
+    required String name,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+    required int canvasWidth,
+    required int canvasHeight,
+  });
+
+  /// Deletes a marker inside the SEQUENCE a drill-in is showing.
+  Future<ProjectActionResult> deleteSequenceMarker({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String markerId,
+  });
+
   Future<ProjectActionResult> deleteTimelineClip({
     required String projectId,
     required String projectInstanceId,
@@ -103,6 +236,22 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required BigInt expectedRevision,
     required String markerId,
   });
+
+  /// Reads the receipt an export left beside its output, and compares it with this
+  /// project.
+  ///
+  /// The export dialog promises "a receipt named after the file is written beside
+  /// it, so you can tell later which project and which settings produced this".
+  /// The CLI could keep that promise — `or project receipt` — and the window could
+  /// not, so the one person the sentence is addressed to had to leave the app and
+  /// run a command they would have to know exists.
+  ///
+  /// The path is the delivered file (or the sequence FOLDER), not the sidecar: a
+  /// person knows what they exported, and `episode.mp4.snapshot.json` is a name the
+  /// app chose on their behalf. Answering `None` for a delivery with no receipt
+  /// distinguishes "the receipt could not be read" from "this project agrees with
+  /// it", which are different sentences to show.
+  Future<DeliveryReceiptView?> deliveryReceipt({required String destination});
 
   Future<ProjectActionResult> duckTimelineClip({
     required String projectId,
@@ -156,11 +305,26 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String clipId,
   });
 
+  /// Imports one file as ordinary media, recording no catalogue asset.
   Future<ProjectActionResult> importMedia({
     required String projectId,
     required String projectInstanceId,
     required BigInt expectedRevision,
     required String path,
+  });
+
+  /// Imports one file, optionally recording the catalogue asset its bytes are.
+  ///
+  /// `asset_id` is what makes the credit answerable from the project: a fader, a
+  /// licence correction in a later build, or `or assets credits --project` all
+  /// need to know which entry produced a file, and the file's own bytes are the
+  /// only other witness — a witness the editor would have to hash on every open.
+  Future<ProjectActionResult> importMediaRecording({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String path,
+    String? assetId,
   });
 
   /// Applies user-reviewed caption cues through the same validated project
@@ -180,6 +344,56 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String path,
   });
 
+  /// Puts a TEXT clip inside a held sequence.
+  ///
+  /// The gap this closes: the window could make a sequence, add a track to it and take
+  /// a clip out, but had no way to put one IN — so every sequence made in the window
+  /// stayed empty and a compound clip drawing it was transparent. The panel showed
+  /// "no clips" and the only door was the CLI.
+  ///
+  /// Text rather than media, deliberately: a media clip needs a `MediaId` from the
+  /// library plus a source range, and the panel that would offer those is the timeline
+  /// itself. A title is what a person can type today with nothing else on screen, and
+  /// it is enough to make a sequence stop being an empty rectangle.
+  ///
+  /// `timeline.clip.insert_content` with the engine's own settings shape — spelled
+  /// through `ClipSettings`/`VisualSettings` rather than as a JSON literal, because a
+  /// literal is a second definition of the envelope and goes stale the day a field is
+  /// added.
+  /// Puts a caption clip inside the SEQUENCE a drill-in is showing.
+  ///
+  /// The engine allows one on a caption track, exactly as it allows a title on a text track —
+  /// `timeline.clip.insert_content` is scoped and the pair `(Caption, Caption)` is one of the
+  /// four legal pairs. The bridge had only the TEXT door, so a sequence could hold a title and
+  /// never a caption, and the sequence panel listed "Caption" as a track kind it could add
+  /// while offering nothing that could then go on it: a track a person can create and never
+  /// use is worse than an absent one.
+  Future<ProjectActionResult> insertSequenceCaptionClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+    required PlatformInt64 timelineStartNumerator,
+    required int timelineStartDenominator,
+    required PlatformInt64 timelineDurationNumerator,
+    required int timelineDurationDenominator,
+    required String text,
+  });
+
+  Future<ProjectActionResult> insertSequenceTextClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+    required PlatformInt64 timelineStartNumerator,
+    required int timelineStartDenominator,
+    required PlatformInt64 timelineDurationNumerator,
+    required int timelineDurationDenominator,
+    required String text,
+  });
+
   Future<ProjectActionResult> insertTimelineClip({
     required String projectId,
     required String projectInstanceId,
@@ -196,6 +410,23 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     String? overwriteSplitClipId,
   });
 
+  /// Places a compound clip: a clip whose picture is a held sequence.
+  ///
+  /// Its own verb rather than a `content` argument on the text one, because a
+  /// compound clip is not text: it has no text, no font and no formatting, and a
+  /// shared entry point would have to accept arguments it must ignore.
+  Future<ProjectActionResult> insertTimelineCompoundClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String trackId,
+    required String sequenceId,
+    required PlatformInt64 timelineStartNumerator,
+    required int timelineStartDenominator,
+    required PlatformInt64 timelineDurationNumerator,
+    required int timelineDurationDenominator,
+  });
+
   Future<ProjectActionResult> insertTimelineTextClip({
     required String projectId,
     required String projectInstanceId,
@@ -210,9 +441,42 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required ProjectTextFormattingView formatting,
   });
 
+  /// Puts the named clips in one group, or takes them out of any.
+  ///
+  /// A group is what makes a picture and its sound one gesture on the timeline.
+  /// Unlinking clears the whole group rather than the named clips, because a
+  /// clip left behind naming a group of one is a project validation refuses.
+  Future<ProjectActionResult> linkTimelineClips({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required List<String> clipIds,
+    required bool unlink,
+  });
+
+  /// The composition links beside this project, with each source's current state.
+  ///
+  /// A missing ledger is an empty list rather than an error: most projects never
+  /// rendered a composition, and a bridge that failed for them would make every
+  /// caller explain a state it does not have.
+  Future<List<ProjectCompositionView>> listCompositions();
+
+  /// Every lookup table stored beside this project.
+  ///
+  /// The folder is part of the project, so the list travels from the host that
+  /// knows the path rather than from a UI guess at the file location.
+  Future<List<ProjectLutView>> listLuts();
+
+  /// A page of the library, narrowed to names containing `query` when given.
+  ///
+  /// The filter runs in the core, over the WHOLE library. It cannot run here: the
+  /// window holds fifty loaded rows and the question "is there anything else that
+  /// matches" is unanswerable from them, which is why the panel used to report an
+  /// empty search as a fact about a library it had never read.
   Future<ProjectMediaPageView> listMediaPage({
     required BigInt offset,
     required BigInt limit,
+    String? query,
   });
 
   Future<ProjectTimelineClipPageView> listTimelineClips({
@@ -227,6 +491,69 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
   });
 
   Future<ProjectTimelineTracksView> listTimelineTracks();
+
+  /// Moves a clip INSIDE a held sequence.
+  ///
+  /// The inner call's arguments are taken from the engine's own envelope for the same verb
+  /// (`CommandEnvelope::move_timeline_clip(...).arguments`) rather than spelled here. A
+  /// hand-written argument object is a second definition of a shape the engine publishes,
+  /// and the two go stale independently — this project has paid for that lesson more than
+  /// once. Taking the envelope's own `arguments` means a field added to `move_timeline_clip`
+  /// reaches this door the day it reaches the root one.
+  Future<ProjectActionResult> moveSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required String trackId,
+    required PlatformInt64 timelineStartNumerator,
+    required int timelineStartDenominator,
+  });
+
+  /// Moves SEVERAL clips INSIDE a held sequence by one delta.
+  Future<ProjectActionResult> moveSequenceClips({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+    required List<String> clipIds,
+    required PlatformInt64 deltaNumerator,
+    required int deltaDenominator,
+  });
+
+  /// Moves, renames or deletes a marker inside the SEQUENCE a drill-in is showing.
+  ///
+  /// The ruler draws a sequence's markers now, and each one's own menu offered only the ROOT
+  /// verbs: pressing Delete on a shot's marker asked the project's own timeline for a marker
+  /// with that id — which either deleted an unrelated root marker that happened to share the
+  /// id or refused as not-found, and either way the marker on screen stayed. One verb per
+  /// action, each routed through the one scoped door, because the engine already allows all
+  /// three (`timeline.marker.move|rename|delete` are scoped verbs).
+  ///
+  /// `time`, `label` and the marker are all optional and exactly one action is named: a verb
+  /// that carried all three would let a caller ask for a move and a rename at once, and the
+  /// engine has separate commands for a reason (each is one undo step).
+  Future<ProjectActionResult> moveSequenceMarker({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String markerId,
+    required PlatformInt64 timelineTimeNumerator,
+    required int timelineTimeDenominator,
+  });
+
+  /// Moves a track INSIDE a held sequence to a new position.
+  Future<ProjectActionResult> moveSequenceTrack({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+    required int toIndex,
+  });
 
   Future<ProjectActionResult> moveTimelineClip({
     required String projectId,
@@ -273,8 +600,48 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
 
   Future<void> previewAbortPrepared({required BigInt requestId});
 
+  /// One frame of a transition drawn over this clip's own picture.
+  ///
+  /// The picker used to draw every join over a reference swatch, which answers
+  /// "what does a burn look like" rather than "how does MY cut arrive". The
+  /// difference is not cosmetic: a dissolve over a hue sweep is legible, and a
+  /// dissolve between two nearly identical frames looks like nothing happened
+  /// at all — which is exactly what the person choosing needs to see before
+  /// they commit to it.
+  ///
+  /// The frame is the clip's own source instant, so a clip trimmed to start at
+  /// 00:12 previews the picture at 00:12. A clip whose media cannot be decoded
+  /// REFUSES instead of falling back to the reference swatch: a confident
+  /// picture of the wrong footage is worse than no picture.
+  ///
+  /// The returned size is the CLIP's aspect fitted inside the requested box,
+  /// never the box itself. Stretching a portrait clip into a 16:9 swatch would
+  /// show every join arriving over a picture the export will never draw.
+  Future<EffectPreviewView> previewClipTransition({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String trackId,
+    required String clipId,
+    required String kind,
+    required int progressBasisPoints,
+    required int width,
+    required int height,
+  });
+
   Future<ProjectPreviewStateView> previewCompletePrepared({
     required BigInt requestId,
+  });
+
+  /// What the master would have to do to land on a delivery target.
+  ///
+  /// The measurement is the one the Levels panel already shows, read from the
+  /// SAME meter: a correction computed from a second measurement would be a
+  /// recommendation about a mix nobody is listening to. `None` when nothing has
+  /// passed the loudness gate, because a programme with no audible content has
+  /// no distance from a target and "already on target" would be a lie.
+  Future<ProjectLoudnessCorrectionView?> previewLoudnessCorrection({
+    LoudnessTargetView? target,
   });
 
   Future<ProjectPreviewStateView> previewPause();
@@ -285,6 +652,10 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required PreviewPreparationActionView action,
     RationalTimeView? position,
   });
+
+  /// Forgets every track's held level, so a meter a person already acted on
+  /// stops reporting the moment they fixed.
+  Future<ProjectPreviewStateView> previewResetMeters();
 
   Future<ProjectPreviewStateView> previewSeek({
     required RationalTimeView position,
@@ -304,6 +675,33 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String path,
   });
 
+  /// The credits the open project owes, from the catalogue entries its files name.
+  ///
+  /// A project records which catalogue asset each imported file is, and
+  /// `or assets credits --project` answers that from the file on disk. Nothing in
+  /// the window asked, so the one person who needs the answer — somebody about to
+  /// publish a video whose licence obliges a credit — could only get it by
+  /// leaving the app and running a command they would have to know exists.
+  ///
+  /// Read from the SESSION rather than from the file, because the file on disk is
+  /// the last save: a sound imported a minute ago is in the session and not on
+  /// disk, and a credits list that omitted it would be wrong at exactly the
+  /// moment it is being used to decide whether a video may ship.
+  ///
+  /// Deduplicated and resolved by the catalogue rather than here, so the sentence
+  /// a person reads is the one the licence states and a correction in a later
+  /// build reaches this list too.
+  Future<List<String>> projectAssetCredits();
+
+  /// Every sequence the project holds, for a picker to choose from.
+  ///
+  /// The list the sequencer UI needs and the one query that answers it: a person
+  /// cannot place a compound clip they cannot name.
+  Future<ProjectSequenceListView> projectSequences();
+
+  /// Every shader the project holds, for the editor's picker and its source field.
+  Future<ProjectShaderListView> projectShaders();
+
   Future<MediaArtifactBytesView?> readMediaArtifact({
     required MediaArtifactKindView kind,
     required String cacheKey,
@@ -315,7 +713,22 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required BigInt expectedRevision,
   });
 
+  /// Re-renders one link, on request.
+  ///
+  /// The media set is read first for the same reason `list_compositions` reads it: a
+  /// render whose clip is gone is DETACHED, and re-rendering it would write a file with
+  /// nowhere to land. Answering instead of rendering is the correct behaviour, not an
+  /// error, so it comes back as `rendered: false` with the reason.
+  Future<ProjectCompositionRefreshView> refreshComposition({
+    required String id,
+  });
+
   /// Re-probes a replacement source without changing the target media identity.
+  ///
+  /// `asset_id` restates which catalogue entry the new bytes are. Absent means the
+  /// app says nothing, and the command keeps whatever credit the project recorded,
+  /// so replacing a moved file with a copy of itself at another path does not
+  /// delete a credit the licence requires.
   Future<ProjectActionResult> relinkMedia({
     required String projectId,
     required String projectInstanceId,
@@ -324,11 +737,81 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String path,
   });
 
+  /// The same, stating the catalogue asset the replacement file is.
+  Future<ProjectActionResult> relinkMediaRecording({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String mediaId,
+    required String path,
+    String? assetId,
+  });
+
+  /// Relinks every missing source to a file a folder listing offered.
+  ///
+  /// The window can reach one broken source through the row menu, which is right
+  /// for one file; a folder that moved breaks every file in it, and the CLI
+  /// answers that case in one command. This is the same command for the window,
+  /// and it decides with the same function the CLI uses:
+  /// `or_core::match_missing_source`, so the two surfaces cannot relink different
+  /// files from the same candidates.
+  ///
+  /// `candidates` is what the app's folder picker returned — a flat list of file
+  /// URIs, because that is what the picker produces — and the source each entry
+  /// belongs to is already known from the project. Each relink is dispatched with
+  /// the revision the session reports AT THAT MOMENT, because the previous one
+  /// moved it: a batch that sent the revision it started with would be refused as
+  /// a conflict from the second file on and silently fix only the first.
+  Future<ProjectMissingMediaRelinkView> relinkMissingMedia({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required List<String> candidates,
+  });
+
   Future<ProjectActionResult> removeMedia({
     required String projectId,
     required String projectInstanceId,
     required BigInt expectedRevision,
     required String mediaId,
+  });
+
+  /// Takes a clip out of a held sequence.
+  ///
+  /// `timeline.clip.delete`, which is the timeline's own delete — the name matters,
+  /// because there is no `remove` verb and a window that guessed one would get the
+  /// scoped verb's refusal ("that command cannot be run inside a sequence") for a
+  /// verb that merely does not exist.
+  Future<ProjectActionResult> removeSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+  });
+
+  /// Removes a track INSIDE a held sequence.
+  ///
+  /// The panel inside a drill-in draws the sequence's tracks, so its track controls must
+  /// reach the sequence: pointing them at the root verbs would remove a ROOT track that
+  /// happens to share the id, and a track id is a UUID a person never reads.
+  Future<ProjectActionResult> removeSequenceTrack({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+  });
+
+  /// Removes a shader from the project's library.
+  Future<ProjectActionResult> removeShader({required String shaderId});
+
+  /// Removes a sequence the project holds.
+  ///
+  /// The engine refuses while a compound clip still draws it, because a project that
+  /// lost a sequence a clip names could not be saved.
+  Future<ProjectActionResult> removeTimelineSequence({
+    required String sequenceId,
   });
 
   Future<ProjectActionResult> removeTimelineTrack({
@@ -353,12 +836,46 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String name,
   });
 
+  /// Renames a marker inside the SEQUENCE a drill-in is showing.
+  Future<ProjectActionResult> renameSequenceMarker({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String markerId,
+    required String label,
+  });
+
   Future<ProjectActionResult> renameTimelineMarker({
     required String projectId,
     required String projectInstanceId,
     required BigInt expectedRevision,
     required String markerId,
     required String label,
+  });
+
+  /// Gives a sequence a different name.
+  ///
+  /// A name is what a person picks a shot by, so it has to be changeable: a project whose
+  /// first guess was wrong otherwise holds three shots called "Shot A" and no way to tell
+  /// them apart. Its own verb for the reason `create_timeline_sequence` has one — the name
+  /// rule belongs to the engine and this door only carries it.
+  Future<ProjectActionResult> renameTimelineSequence({
+    required String sequenceId,
+    required String name,
+  });
+
+  /// Starts rendering one link, as a job.
+  ///
+  /// Its own verb rather than an argument on `refresh_composition`, because the two answer
+  /// differently: a refresh finishes before it returns and can only say what happened, while a
+  /// render hands back a job a surface can draw a bar for and stop. A row that offered only the
+  /// first had to choose between a window that freezes for the length of a render and no way to
+  /// start one at all.
+  Future<ProjectExportJobView> renderComposition({
+    required String projectId,
+    required String projectInstanceId,
+    required String linkId,
   });
 
   Future<MediaArtifactRequestView> requestMediaThumbnail({
@@ -380,11 +897,34 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required int targetTimeDenominator,
   });
 
+  /// Removes a clip INSIDE a held sequence and closes the gap it left.
+  Future<ProjectActionResult> rippleDeleteSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+  });
+
   Future<ProjectActionResult> rippleDeleteTimelineClip({
     required String projectId,
     required String projectInstanceId,
     required BigInt expectedRevision,
     required String clipId,
+  });
+
+  /// Rolls an edit point INSIDE a held sequence.
+  ///
+  /// One clip id, exactly as the root verb takes: the ENGINE finds the adjacent pair, so a
+  /// door that asked for two ids would be a second definition of which boundary is meant.
+  Future<ProjectActionResult> rollSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required PlatformInt64 deltaNumerator,
+    required int deltaDenominator,
   });
 
   /// Moves the boundary between two adjacent clips by the given delta.
@@ -397,10 +937,102 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required int deltaDenominator,
   });
 
+  /// Runs one ordinary timeline command INSIDE a held sequence.
+  ///
+  /// The scoped verb exists so the inside of a sequence is edited by the timeline's
+  /// own rules rather than by a second set of them; this is the window's door to it.
+  /// `command_id` names the inner verb and `arguments` is that verb's own argument
+  /// object, unparsed here on purpose — the engine validates it, and a bridge that
+  /// parsed the 24 shapes would be a third copy of them.
+  Future<ProjectActionResult> runSequenceCommand({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String commandId,
+    required String arguments,
+  });
+
   Future<ProjectActionResult> save();
 
   Future<ProjectTranscriptionModelView> selectTranscriptionModel({
     required String modelId,
+  });
+
+  /// One held sequence's whole timeline, for a drill-in editor.
+  ///
+  /// The clips come with their media names, which needs the same media read the root
+  /// timeline uses: a timeline drawn with `Media <id>` where the root draws `mo1.wav`
+  /// is the defect that produced `media_name` in the first place.
+  Future<ProjectSequenceTimelineView> sequenceTimeline({
+    required String sequenceId,
+  });
+
+  /// Asks one render to keep itself current, or stops asking.
+  ///
+  /// The flag is a person's decision stored in the ledger, so this writes the ledger
+  /// and nothing else: no render is started, and a link that is stale right now stays
+  /// stale until something looks — the panel's own poll or `composition refresh
+  /// --auto`. Saying "watch" is not the same as saying "render", and a verb that
+  /// rendered on the way would rewrite a file the moment somebody clicked a bell.
+  Future<bool> setCompositionAutoRefresh({
+    required String id,
+    required bool watching,
+  });
+
+  /// Sets a held sequence's own canvas, frame rate or shutter.
+  ///
+  /// Three values the RENDERER reads: the nested programme is built from the sequence's own
+  /// rate, canvas and shutter, so a sequence made from the window at a default 24/1 and
+  /// 1920x1080 could never be anything else — even though `timeline.sequence.set_canvas`,
+  /// `set_frame_rate` and `set_shutter` are all verbs a sequence may run. A value the
+  /// renderer applies but the window cannot reach is a value that exists in the terminal.
+  ///
+  /// `None` means "leave it alone" and stays distinct from "set it to nothing", which the
+  /// engine already spells as an outer `Some(None)` — so this door takes the same shape
+  /// rather than inventing a flag.
+  Future<ProjectActionResult> setSequenceOutput({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    int? canvasWidth,
+    int? canvasHeight,
+    int? frameRateNumerator,
+    int? frameRateDenominator,
+    int? shutterBasisPoints,
+  });
+
+  /// Changes a track's state INSIDE a held sequence.
+  ///
+  /// The merge a partial view needs — "a fader write must not erase a grade" — is done by
+  /// the SEQUENCE's own `timeline.track.set_state`, not at this door: the track lives
+  /// inside the sequence, so its current state is only readable from that timeline, and a
+  /// merge done here would have to read the ROOT to find it.
+  Future<ProjectActionResult> setSequenceTrackState({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String trackId,
+    required ProjectTimelineTrackStateView state,
+  });
+
+  /// Silences a group, or auditions it, keeping everything else it holds.
+  ///
+  /// A read-modify-write of the whole set through the same command the picker's
+  /// `add` uses, so a panel and the command line cannot disagree about what a
+  /// valid bus set is. Mute and solo are set together because they are the two
+  /// halves of one question — who is heard — and a caller that could set one
+  /// without naming the other would have to read first, which is how two
+  /// surfaces come to disagree about what the mix is.
+  Future<ProjectBusResult> setTimelineBusState({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String busId,
+    required bool muted,
+    required bool solo,
   });
 
   /// Holds one frame for the clip's whole duration, or releases it.
@@ -430,6 +1062,20 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required bool reversed,
   });
 
+  /// Writes the programme's output stage.
+  ///
+  /// One command for the two controls, because they are one stage: a caller
+  /// that could set the gain without being able to say what the ceiling is
+  /// would have to read the current ceiling first, and a read between an edit
+  /// and its write is how two surfaces come to disagree.
+  Future<ProjectActionResult> setTimelineMaster({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required int gainMillidecibels,
+    int? ceilingMillidecibels,
+  });
+
   Future<ProjectActionResult> setTimelineSequenceCanvas({
     required String projectId,
     required String projectInstanceId,
@@ -445,6 +1091,18 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     RationalRateView? sequenceFrameRate,
   });
 
+  /// Sets how long each output frame's shutter stays open.
+  ///
+  /// Refused past the bound rather than clamped for the same reason the command
+  /// refuses it: a narrowed shutter would make the picture disagree with the
+  /// value the caller asked for.
+  Future<ProjectActionResult> setTimelineSequenceShutter({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required int fractionBasisPoints,
+  });
+
   Future<ProjectActionResult> setTimelineTrackState({
     required String projectId,
     required String projectInstanceId,
@@ -453,11 +1111,33 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required ProjectTimelineTrackStateView state,
   });
 
+  /// Slides a clip INSIDE a held sequence, closing one gap and opening the other.
+  Future<ProjectActionResult> slideSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required PlatformInt64 deltaNumerator,
+    required int deltaDenominator,
+  });
+
   /// Moves a clip in time by the given delta, letting its neighbours absorb it.
   Future<ProjectActionResult> slideTimelineClip({
     required String projectId,
     required String projectInstanceId,
     required BigInt expectedRevision,
+    required String clipId,
+    required PlatformInt64 deltaNumerator,
+    required int deltaDenominator,
+  });
+
+  /// Slips a clip's SOURCE inside a held sequence, leaving it where it sits.
+  Future<ProjectActionResult> slipSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
     required String clipId,
     required PlatformInt64 deltaNumerator,
     required int deltaDenominator,
@@ -471,6 +1151,21 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String clipId,
     required PlatformInt64 deltaNumerator,
     required int deltaDenominator,
+  });
+
+  /// Splits a clip INSIDE a held sequence at a time the person chose.
+  ///
+  /// The inner arguments come from the engine's own `split_timeline_clip` envelope rather
+  /// than being spelled here: a hand-written object is a second definition of a shape the
+  /// core publishes, and it goes stale the day the shape gains a field.
+  Future<ProjectActionResult> splitSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required PlatformInt64 timelineTimeNumerator,
+    required int timelineTimeDenominator,
   });
 
   Future<ProjectActionResult> splitTimelineClip({
@@ -491,6 +1186,9 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     int? shortSide,
     String? performanceProfile,
     String? preferredH264Encoder,
+    String? profile,
+    bool? transparentBackground,
+    String? reuseFrom,
   });
 
   Future<ProjectTranscriptionJobView> startTranscription({
@@ -508,6 +1206,29 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
 
   Future<ProjectTimelineSequenceSettingsView> timelineSequenceSettings();
 
+  /// Measures how the picture inside a clip moves, and writes it as keyframes.
+  ///
+  /// `stabilise` picks the other half of the same measurement: a track holds
+  /// the camera's own motion, a stabilisation holds the correction that undoes
+  /// it. They are the same walk over the same channels, so asking for one is
+  /// asking for the other with a subtraction, and a panel offering only the
+  /// first would leave an operator reading a shake they still had to subtract
+  /// by hand.
+  ///
+  /// The clip's existing `x_milli_canvas` and `y_milli_canvas` keyframes are
+  /// REPLACED. Merging a measured path into a hand-made one would leave two
+  /// kinds of keyframe on one channel with nothing to say which came from
+  /// where, and pressing the button twice would double the first press.
+  Future<ProjectClipTrackingView> trackTimelineClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String trackId,
+    required String clipId,
+    required bool stabilise,
+    required int strideFrames,
+  });
+
   Future<ProjectTranscriptionJobView> transcriptionJob({required String jobId});
 
   Future<ProjectTranscriptionModelView> transcriptionModel();
@@ -516,6 +1237,25 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
 
   Future<ProjectTranscriptProposalView?> transcriptionProposal({
     required String jobId,
+  });
+
+  /// Trims a clip's edge inside a held sequence.
+  ///
+  /// `edge` arrives as the engine's own name for it (`start`/`end`, which is what
+  /// `TimelineTrimEdge`'s `rename_all = "lowercase"` publishes), and the arguments come
+  /// from the envelope for the same reason `move_sequence_clip`'s do. `ripple` is an
+  /// explicit input rather than project state, exactly as on the root verb: an end edge is
+  /// the timeline's decision, not a mode.
+  Future<ProjectActionResult> trimSequenceClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required String edge,
+    required PlatformInt64 timelineTimeNumerator,
+    required int timelineTimeDenominator,
+    required bool ripple,
   });
 
   Future<ProjectActionResult> trimTimelineClip({
@@ -533,6 +1273,51 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String projectId,
     required String projectInstanceId,
     required BigInt expectedRevision,
+  });
+
+  /// Rewrites the WORDS of a text clip INSIDE a held sequence.
+  ///
+  /// A text clip is the commonest thing a sequence holds, so this is the control most
+  /// likely to be used a level down — and the root verb reads its clip out of the ROOT
+  /// timeline, where a sequence's clip ids do not exist.
+  ///
+  /// The clip's SETTINGS (transform, effects, fades) come from the sequence itself rather
+  /// than from the caller: the dialog edits words, and a door that accepted settings would
+  /// let a text edit silently replace a grade.
+  Future<ProjectActionResult> updateSequenceTextClip({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String sequenceId,
+    required String clipId,
+    required PlatformInt64 timelineDurationNumerator,
+    required int timelineDurationDenominator,
+    required TimelineClipContentKindView contentKind,
+    required String text,
+    required ProjectTextFormattingView formatting,
+  });
+
+  /// Replaces a held shader's name and source.
+  Future<ProjectActionResult> updateShader({
+    required String shaderId,
+    required String name,
+    required String source,
+  });
+
+  /// Changes the room on a group both voices already feed.
+  ///
+  /// A read-modify-WRITE of the whole set, through the same command the picker's
+  /// `add` uses, so the two cannot disagree about what a valid bus set is. Only
+  /// the room's two audible numbers are exposed here; the CLI still owns size and
+  /// damping, and saying that plainly is better than three more sliders nobody
+  /// asked for.
+  Future<ProjectBusResult> updateTimelineBusRoom({
+    required String projectId,
+    required String projectInstanceId,
+    required BigInt expectedRevision,
+    required String busId,
+    required int roomDecayMilliseconds,
+    required int roomMixHundredths,
   });
 
   Future<ProjectActionResult> updateTimelineClipAnimation({

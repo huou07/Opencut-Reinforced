@@ -12,10 +12,20 @@ Evidence classes and reporting: `docs/operations/verification.md`.
 ## Checks
 
 ```sh
-bash scripts/check-repo.sh
+bash scripts/repo_state.sh                # branch, HEAD, dirty paths, worktrees in one call
+bash scripts/check-repo.sh                # the whole source gate; ~23 s, one line per gate
+OR_SKIP_ANDROID=1 bash scripts/check-repo.sh   # ~5 s while Android work is paused
 cargo test -p <crate>                     # focused first
 cd apps/or_app && flutter analyze --no-pub && flutter test --no-pub
 ```
+
+`check-repo.sh` already runs the link, freshness, routing, claim and dependency
+gates, and its Android suites are the only part `OR_SKIP_ANDROID=1` removes —
+the SKIP line names exactly what went unverified. Its output is the answer — running those scripts again beside it repeats
+the work for the same verdict, and re-running it with no change cannot change
+the result. `scripts/acceptance_*.sh` are the end-to-end builders: each builds a
+real project, exports it and measures the delivered file, so one of them answers
+"does this capability still hold" better than a chain of unit suites.
 
 ## Drive the interface by semantics
 
@@ -37,8 +47,10 @@ express the question. Details: `docs/operations/ui-harness.md`.
 
 ## Procedure
 
-1. Record branch, HEAD, dirty state, and the source/build being checked. Use a
-   separate test profile.
+1. Record the source/build being checked with `bash scripts/repo_state.sh`; it
+   reports branch, HEAD, dirty paths, untracked paths and worktrees together, so
+   the checkout state is one call rather than a `git status`/`git log`/`git diff`
+   sequence. Use a separate test profile.
 2. Recheck Flutter/Rust/Xcode/disk/FFmpeg availability; do not reuse old host
    facts.
 3. Run the affected checks; use the repository gate only for a coherent increment.
@@ -59,3 +71,8 @@ packaged or release claims.
 
 Do not push, open PRs, trigger remote CI, publish or deploy; do not install
 system toolchains or change machine security settings as a build workaround.
+
+Report in Vietnamese, the owner's language. Code, comments, commit messages and
+every committed file stay English; technical terms stay English inside the
+report. The canonical rule and its edge cases:
+`docs/operations/docs-maintenance.md` §Language.

@@ -70,6 +70,15 @@ pub enum RecoveryConflictReason {
     ChangedLineage,
 }
 
+/// What inspecting a project for a recoverable autosave found.
+///
+/// `Candidate` carries the whole recovered document and is therefore four times the
+/// size of any other arm. It stays unboxed on purpose: this value is RETURNED one at a
+/// time and destructured by its caller — it is never stored in a collection, never
+/// copied past the decision it exists for — so the extra bytes are one stack frame's
+/// worth in one call, while boxing would add an allocation to the path that succeeds
+/// (recovering a real file) to save nothing on the paths that do not.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RecoveryInspection {
     None,
@@ -436,7 +445,11 @@ fn decode_project_value(
     Ok(project)
 }
 
-fn recovery_sidecar_path(project_path: &Path) -> Result<PathBuf, ProjectRecoveryError> {
+/// The sidecar a project's recovery checkpoint lives in.
+///
+/// Exposed so a caller can notice that the checkpoint it may supersede is still
+/// the same file it read, instead of deleting whatever happens to be there.
+pub fn recovery_sidecar_path(project_path: &Path) -> Result<PathBuf, ProjectRecoveryError> {
     let target_name = project_path.file_name().ok_or_else(|| {
         ProjectRecoveryError::Io(io::Error::new(
             io::ErrorKind::InvalidInput,

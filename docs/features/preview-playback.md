@@ -1,6 +1,6 @@
 # Feature — Preview and Playback
 
-Last reviewed: 2026-11-01
+Last reviewed: 2026-11-27
 
 Scope: the viewer and transport — seek, scrub, play/pause, frame step, and the
 timing contract they obey.
@@ -21,8 +21,8 @@ timing contract they obey.
   video clip decides the shape. Setting or clearing the canvas is an undoable
   command (`timeline.sequence.set_canvas`), never a view-only preference.
 - Playback speed is an exact rational applied to elapsed time: 0.25×, 0.5×,
-  0.75×, 1×, 1.5× or 2×. Audio is mixed at 1×, so a speed other than 1× plays
-  silently and says so in the menu instead of pitching or desyncing the sound.
+  0.75×, 1×, 1.5× or 2×. Audio plays at every one of them and keeps its pitch:
+  the mixer stretches the programme instead of resampling it.
   The choice is transport state and does not mutate the project.
 - Seek and scrub preserve the requested exact rational time; display labels may
   convert to floating point for formatting only.
@@ -49,6 +49,13 @@ obsolete one, a backward request seeks, and an explicit seek starts a fresh
 generation. Frames from a stale revision or generation are rejected. See
 [architecture/realtime-plane.md](../architecture/realtime-plane.md).
 
+The picture reaches the panel through a native pixel-buffer texture, so the
+adapter's lifetime is part of the contract: on Linux the plugin keeps its state
+on the engine's binary messenger, because a registrar-anchored state is torn down
+as soon as the generated registrant returns and the panel then reads
+`Viewer texture unavailable` for the whole session. Measured and fixed
+2026-11-14 — [evidence](../evidence/2026-11-14/linux-viewer-texture-lifetime.md).
+
 ## Evidence
 
 The desktop path is exercised by the semantic UI harness (`scripts/or_ui.py`) and
@@ -67,10 +74,157 @@ audio-panel and text-panel each presented 90-91 frames at 30.0 fps with UI
 build p95 0.21-0.25 ms, frame span p95 0.32-0.37 ms and vsync gap p95 33.33 ms,
 so the editor's own widget work stays under half a millisecond per frame.
 
-## Known gaps
+### The scopes count in bands, not in one pass
 
-- Audio is silent at any speed other than 1× until the mixer can resample at
-  arbitrary rates. The menu states this rather than shipping pitched audio.
+The three scopes beside the viewer are computed from the finished frame — a
+histogram, a waveform and a vectorscope, one walk over every visible pixel. That
+walk used to be one thread, and it was not free: `OR_RENDER_TRACE=1` on the
+Debian host at 1280×720 put 7.5–8.4 ms of a 41.7 ms frame period inside
+`preview_scopes`, a fifth of the budget for a panel the viewer draws beside the
+picture.
+
+The rows are now split into up to eight bands, each counting into its own
+histograms, and the histograms are summed. A scope is a bag of counts, so which
+thread counted a pixel cannot be observed — the lane
+`a_banded_measurement_is_the_serial_measurement` compares the banded measurement
+against a serial reference at four frame sizes, and
+`every_band_boundary_lands_inside_the_frame` pins the partition at heights that do
+not divide evenly. The two integer divisions a pixel used to pay (the reduced-grid
+waveform column and the vectorscope cell) are tables now, and the lane
+`the_lookup_tables_are_the_formulas_they_replaced` walks their whole domain rather
+than hoping random pixels visit every entry.
+
+Measured on the Debian host: `preview_scopes` 7.5–8.4 → 2.7–2.8 ms, preview seek
+mean 63.5 → 44.8 ms, scrub mean 29.4 → 23.5 ms, with pacing unchanged (0 dropped
+frames, 23.8–24.0 fps on a 24 fps sequence).
+
+The band count is a measured saturation like the renderer's blur cap: eight
+workers left more than half a 20-core host's cores idle, and sixteen moved the
+walk from a median 2.28/2.19 ms to 1.77/1.90 at 1280×720. The lane now asserts
+the shipped constant instead of repeating its literal, so the two cannot drift
+apart.
+
+### A scrub seeks; playback walks
+
+A forward jump used to decode every frame between where the playhead was and
+where it was going: the video session treated only a target EARLIER than the last
+request as a discontinuity, so a five-second jump decoded all 120 frames at 24 fps
+— 143 ms of work to present one picture, and minutes on a long recording.
+Playback never asks for that, which is why nothing in the product noticed;
+dragging the playhead forward is the gesture that does.
+
+The fix decides from the stream's own declared frame rate, before decoding
+anything: a jump spanning more than twelve frames seeks instead of walking. The
+number twelve is measured — a seek costs 42.8 ms on a source whose keyframes are
+far apart and 10.3 ms on one that puts them every second, against about 1.0 ms
+per walked frame — and it is a starting point, not a verdict, because a seek
+skips only to the keyframe at or BEFORE its target. On this repository's
+six-second fixture, whose 144 frames share one keyframe, a five-second seek still
+decoded 122 of the frames it was meant to skip. The session therefore remembers
+what its last seek still had to walk and raises its own limit by that much, so a
+sparse source stops paying for seeks that save nothing while a dense one keeps
+taking them. One-frame steps — everything playback asks for — never reach the
+limit in the first place.
+
+### The sound is stretched, not resampled
+
+Speed used to silence the audio, because the mixer rendered only at 1× and this
+product refuses to ship pitched audio: a resampled voice at 0.5× is a different
+person. Both menus said so, and the sentence was the honest description of a
+limitation.
+
+The limitation is gone. `or_audio::TimeStretcher` is a WSOLA stretcher: grains of
+the programme are overlap-added at a fixed synthesis hop while their analysis
+position advances faster or slower than the output, and each grain is placed by
+searching a few milliseconds around its ideal position for the one that best
+continues the grain before it. That search is what keeps the waveform coherent —
+a plain overlap-add at a moved position sounds hollow, because it sums grains
+that are out of phase.
+
+The ratio is applied to the ANALYSIS hop only, so the harmonic spacing survives
+and only the duration changes. Four numbers carry the design:
+
+| number | value | why |
+|---|---|---|
+| grain | 42.7 ms | long enough to hold several periods of a low voice, short enough to follow a consonant |
+| synthesis hop | a quarter grain | four Hann windows at that spacing sum to a constant, so the level cannot pulse at the grain rate |
+| search reach | 5.3 ms | keeps 100 Hz and above to within 0.1 %; below that the aligner locks onto a harmonic (80 Hz measures 86.5 Hz) |
+| passthrough at 1× | byte-for-byte copy | the unmodified path is what every other lane measures |
+
+The clock had to learn the same fact. `AudioClockMessage` counts PROGRAMME
+frames — a 44.1 kHz card is served through a resampler placed downstream of the
+count, so a second of card time still counts 48 000 — and at a speed other than 1×
+a second of counted time carries `speed` seconds of timeline; measured on this
+host's device, 48 129 counted frames at 2× reported
+2.0054 s of timeline. A clock that converted as if the speed were one would drive
+the playhead at 1× while the sound ran at 2×, and the picture would fall a second
+behind per second.
+
+A stretcher holds back its last grain plus the search reach, because a grain with
+nothing after it cannot be aligned. The producer therefore feeds it silence at the
+end of the programme rather than simply stopping: measured through the preview's
+own 250 ms block, three seconds at 0.5× delivered 283 648 of the 288 000 frames it
+owed, so the last 90 ms were being dropped.
+
+The device ring is 250 ms, and so is one programme block — but a slowed block is
+larger than the ring it must fit into. At 0.5× one 12 000-frame block becomes
+19 456 device frames, so the producer pushes its output in pieces sized to the
+ring rather than as one block: requiring the whole block to fit at once could
+never succeed and spun for the rest of the programme.
+
+A speed change closes the mixer and the next prepared tick reopens it, because a
+stretcher belongs to one speed: its analysis hop IS the speed, so its grains
+cannot be carried across a change. Reopening happens on the prepared path rather
+than in `set_speed` on purpose — opening a device can take up to its five-second
+startup budget, and measured on this host that timeout alone carried the playhead
+to the end of the programme.
+
+Pacing was measured at the new speeds rather than assumed. On the Debian host at
+1280×720 24 fps, 0.5× presented 36 of 36 expected frames and 2× 70 of 71, with no
+dropped frames and no late ticks at either — the benchmark takes
+`OR_PREVIEW_BENCH_SPEED` and re-reads its origin after the speed change, because a
+speed change pauses and resumes and an origin read before one shows up as a
+constant offset that reads exactly like drift.
+
+### A mixer failure names what a person can do
+
+The engine's audio failures used to travel as a bare string: whatever the decoder
+or the allocator said at the moment it gave up, folded into the snapshot and shown
+under the picture. `audio output failed: No such file or directory` is the shape it
+took most often — true, and about the wrong thing.
+
+A failure is now a record with a KIND, and there are three: a clip's audio could
+not be read (`AUDIO_SOURCE_UNREADABLE`), the output device went away
+(`AUDIO_OUTPUT_UNAVAILABLE`), or this build could not produce the next block
+(`AUDIO_PLAYBACK_FAILED`). Each has one sentence, and each sentence names a move:
+relink the clip, choose another output, or play on without sound. The engine's own
+words are kept as a detail for a bug report and never become the sentence.
+
+The kind travels with the failure rather than being re-derived where it is shown,
+so the code and the sentence cannot disagree — and a path that only wants the
+detail (the export's own error text) reads the same record.
+
+### A missing file is a sentence, not a decoder's log line
+
+A clip whose file has been deleted used to make the viewer banner say
+`FFmpeg operation failed: No such file or directory`. Every word of that is true
+and none of it helps: it names the tool that noticed the problem instead of the
+file that has one, and it says nothing about what to do.
+
+Two fixes, and the second is why the first could not work alone. The decoder now
+answers `SourceMissing` — asked before the demuxer, because FFmpeg reports "no
+such file" and "this is not video" as the same class of failure — so the bridge
+can tell `MEDIA_SOURCE_MISSING` ("Relink the source to point at it again") from
+`MEDIA_DECODE_FAILED` ("Replace the clip or choose the file again"). The banner
+then asks a table keyed by CODE, where it used to print `errorMessage` verbatim
+and never look at `errorCode` at all.
+
+A superseded request raises no banner either. Dragging the playhead replaces its
+own requests, so the previous one is cancelled every time; reporting that as a
+failure would flash a red line under the picture on every gesture and teach a
+person to ignore it.
+
+## Known gaps
 
 No hardware decode path is approved; 1080p software decode is the current path.
 Presented-frame (vsync/compositor) budgeting is measured only through the app's
@@ -79,5 +233,6 @@ own pacing log, not a dedicated gate.
 ## Related
 
 - [editing.md](editing.md)
+- [specs/features/preview-playback/spec.md](../specs/features/preview-playback/spec.md) — the normative contract this document describes
 - [architecture/realtime-plane.md](../architecture/realtime-plane.md)
 - [operations/local-macos.md](../operations/local-macos.md) — how to measure

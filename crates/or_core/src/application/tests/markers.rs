@@ -176,35 +176,50 @@ fn timeline_marker_commands_validate_bounds_duplicates_and_transactions() {
     let mut session = fixed_session();
     marker_add(&mut session, MARKER_A, (1, 1), "label").unwrap();
     let before = session.project().clone();
-    for arguments in [
-        json!({
-            "marker_id": MARKER_A,
-            "timeline_time": rational_json(2, 1),
-            "label": "duplicate",
-        }),
-        json!({
-            "marker_id": MARKER_B,
-            "timeline_time": rational_json(-1, 1),
-            "label": "negative",
-        }),
-        json!({
-            "marker_id": MARKER_B,
-            "timeline_time": rational_json(2, 1),
-            "label": "   ",
-        }),
-        json!({
-            "marker_id": MARKER_B,
-            "timeline_time": rational_json(2, 1),
-            "label": "ok",
-            "extra": true,
-        }),
+    for (arguments, expected) in [
+        (
+            json!({
+                "marker_id": MARKER_A,
+                "timeline_time": rational_json(2, 1),
+                "label": "duplicate",
+            }),
+            OperationErrorCode::TimelineMarkerIdAlreadyExists,
+        ),
+        // A marker before the start has its own code now: the shared "arguments are
+        // invalid" named neither of the two marker inputs.
+        (
+            json!({
+                "marker_id": MARKER_B,
+                "timeline_time": rational_json(-1, 1),
+                "label": "negative",
+            }),
+            OperationErrorCode::TimelineMarkerTimeInvalid,
+        ),
+        (
+            json!({
+                "marker_id": MARKER_B,
+                "timeline_time": rational_json(2, 1),
+                "label": "   ",
+            }),
+            OperationErrorCode::TimelineMarkerLabelInvalid,
+        ),
+        // A field the schema does not carry is a bad ARGUMENT, not a bad label: serde refuses
+        // it before any validator runs.
+        (
+            json!({
+                "marker_id": MARKER_B,
+                "timeline_time": rational_json(2, 1),
+                "label": "ok",
+                "extra": true,
+            }),
+            OperationErrorCode::InvalidArguments,
+        ),
     ] {
-        let result = execute(&mut session, "timeline.marker.add", arguments);
-        assert!(matches!(
-            result,
-            Err(error) if error.code == OperationErrorCode::InvalidArguments
-                || error.code == OperationErrorCode::TimelineMarkerIdAlreadyExists
-        ));
+        assert_eq!(
+            code(&execute(&mut session, "timeline.marker.add", arguments)),
+            expected,
+            "each marker mistake names itself"
+        );
         assert_eq!(session.project(), &before);
     }
     let oversized = "x".repeat(MAX_TIMELINE_MARKER_LABEL_BYTES + 1);
@@ -218,7 +233,7 @@ fn timeline_marker_commands_validate_bounds_duplicates_and_transactions() {
                 "label": oversized,
             }),
         )),
-        OperationErrorCode::InvalidArguments
+        OperationErrorCode::TimelineMarkerLabelInvalid
     );
     let transaction = transaction(
         vec![call(

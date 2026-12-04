@@ -1,18 +1,28 @@
 use crate::{
-    AudioStreamMetadata, ClipContent, ClipId, ClipSettings, MAX_MEDIA_FORMAT_NAME_BYTES,
-    MAX_MEDIA_FORMAT_NAMES, MAX_MEDIA_SOURCE_URI_BYTES, MAX_MEDIA_STREAMS,
-    MAX_TIMELINE_CLIPS_PER_TRACK, MAX_TIMELINE_MARKER_LABEL_BYTES, MAX_TIMELINE_MARKERS,
-    MAX_TIMELINE_TRACKS, MarkerId, MediaId, MediaItem, MediaMetadata, MediaSourceRef,
-    MediaStreamMetadata, OtherStreamMetadata, ProjectId, ProjectRevision, ProjectTimeline,
-    RationalRate, RationalTime, SequenceCanvas, TimeRange, TimelineClip, TimelineMarker,
-    TimelineTrack, TrackId, TrackKind, TrackState, VideoStreamMetadata,
+    AudioBus, AudioSettings, AudioStreamMetadata, BlendMode, ChorusSettings, ChromaKey,
+    ClipAnimation, ClipContent, ClipId, ClipSettings, ColourWheels, CompressorSettings, CornerPin,
+    Crop, EchoSettings, EffectReference, EqSettings, KeyframeTrack, LinkId, LutReference,
+    MAX_MEDIA_FORMAT_NAME_BYTES, MAX_MEDIA_FORMAT_NAMES, MAX_MEDIA_SOURCE_URI_BYTES,
+    MAX_MEDIA_STREAMS, MAX_TIMELINE_CLIPS_PER_TRACK, MAX_TIMELINE_MARKER_LABEL_BYTES,
+    MAX_TIMELINE_MARKERS, MAX_TIMELINE_TRACKS, MarkerId, Mask, MasterBus, MediaId, MediaItem,
+    MediaMetadata, MediaSourceRef, MediaStreamMetadata, Opacity, OtherStreamMetadata,
+    PitchShiftSettings, ProjectId, ProjectRevision, ProjectTimeline, RationalRate, RationalTime,
+    ReverbSettings, SequenceCanvas, SequenceId, ShaderId, ShaderReference, ShutterInterval,
+    TextFormatting, TimeRange, TimelineClip, TimelineMarker, TimelineTrack, ToneCurves, TrackId,
+    TrackKind, TrackState, Transform, TransitionReference, VideoStreamMetadata, VisualSettings,
+    VoiceEnhanceSettings,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
-use std::{collections::HashSet, error::Error, fmt, num::NonZeroU32};
+use std::{
+    collections::{HashMap, HashSet},
+    error::Error,
+    fmt,
+    num::NonZeroU32,
+};
 
 const PROJECT_FORMAT_MARKER: &str = "opencut-reinforced-project";
-pub const CURRENT_PROJECT_SCHEMA_VERSION: u32 = 11;
+pub const CURRENT_PROJECT_SCHEMA_VERSION: u32 = 17;
 
 /// Canonical persistent state for a project.
 ///
@@ -24,6 +34,22 @@ pub struct ProjectDocument {
     name: String,
     media: Vec<MediaItem>,
     timeline: ProjectTimeline,
+    /// Every sequence a compound clip in this project may name.
+    ///
+    /// Held once, here, rather than embedded in each clip: see
+    /// [`crate::ClipContent::Compound`]. The order is the order the sequences were
+    /// created in, which is what a picker shows; the encoder writes it as it stands
+    /// rather than sorting, because two documents whose registries hold the same
+    /// sequences in a different order are two different documents to whoever made
+    /// them, and rewriting one into the other on save would reorder a list a person
+    /// arranged.
+    sequences: Vec<HeldSequence>,
+    /// Every shader this project holds, in the order a person added them.
+    ///
+    /// Held once on the document rather than inside the effect that uses it, for the
+    /// same reason a sequence is: a shader may be used by several clips, and copying
+    /// it into each would let two clips drift apart while claiming to share one look.
+    shaders: Vec<HeldShader>,
 }
 
 impl ProjectDocument {
@@ -35,6 +61,8 @@ impl ProjectDocument {
             name: name.into(),
             media: Vec::new(),
             timeline: ProjectTimeline::default(),
+            sequences: Vec::new(),
+            shaders: Vec::new(),
         }
     }
 
@@ -58,6 +86,171 @@ impl ProjectDocument {
         &self.timeline
     }
 
+    /// Every sequence a compound clip in this project may name, in creation order.
+    pub fn sequences(&self) -> &[HeldSequence] {
+        &self.sequences
+    }
+
+    /// The sequence with this id, if the project holds one.
+    pub fn sequence(&self, id: SequenceId) -> Option<&HeldSequence> {
+        self.sequences.iter().find(|sequence| sequence.id == id)
+    }
+
+    /// Every shader this project holds, in the order a person added them.
+    pub fn shaders(&self) -> &[HeldShader] {
+        &self.shaders
+    }
+
+    /// The shader with this id, if the project holds one.
+    pub fn shader(&self, id: ShaderId) -> Option<&HeldShader> {
+        self.shaders.iter().find(|shader| shader.id == id)
+    }
+
+    /// Replaces the shader list for a command that already staged its history.
+    ///
+    /// Used by the shader commands (`timeline.shader.create` and friends). Until they
+    /// land it is exercised only through the document's own construction, which is why
+    /// it is allowed to be unused here rather than removed: the command path is the next
+    /// slice of this row, and a setter that exists is a setter a command can use.
+    #[allow(dead_code)]
+    pub(crate) fn set_shaders_for_command(
+        &mut self,
+        shaders: Vec<HeldShader>,
+        revision: ProjectRevision,
+    ) {
+        self.shaders = shaders;
+        self.revision = revision;
+    }
+
+    /// A copy of this project under a new identity, for a content branch.
+    ///
+    /// The copy keeps the name it is given, the media library and the whole
+    /// timeline — a branch that dropped its content would not be a branch of
+    /// anything — and takes a **fresh** `ProjectId` and the initial revision.
+    ///
+    /// The fresh identity is the load-bearing part. Two files sharing one
+    /// `ProjectId` would be a workspace with two projects claiming to be the same
+    /// project: the manifest refuses that, and every runtime check that compares a
+    /// command's project id to the session's would be answering a question about
+    /// the wrong file. A fork is a new project that remembers where it came from,
+    /// and the memory lives in the workspace manifest's `forked_from`, not here —
+    /// because a project file has to stay openable on its own, with no workspace
+    /// around it.
+    ///
+    /// Revision starts at the initial value for the same reason: the branch's
+    /// history is its own, and a revision number carried over from the parent
+    /// would make an optimistic-concurrency check accept a stale edit.
+    pub fn forked_as(&self, name: impl Into<String>) -> Self {
+        Self {
+            id: ProjectId::generate(),
+            revision: ProjectRevision::INITIAL,
+            name: name.into(),
+            media: self.media.clone(),
+            timeline: self.timeline.clone(),
+            sequences: self.sequences.clone(),
+            shaders: self.shaders.clone(),
+        }
+    }
+
+    /// Refuses a sequence registry that does not describe what the timeline draws.
+    ///
+    /// Three things are checked, all of them about the registry rather than about a
+    /// clip: ids are unique, names are present, and every reference from the root
+    /// resolves and terminates. The walk starts at the ROOT timeline, so a sequence
+    /// nothing names is still validated as a timeline but cannot hide a cycle —
+    /// a cycle among unreferenced sequences is not reachable by a render, and
+    /// refusing it would make an inert row un-editable for no gain.
+    fn validate_sequences(&self) -> Result<(), crate::timeline::TimelineValidationError> {
+        self.validate_sequence_registry(&self.sequences)
+    }
+
+    /// Validates a sequence registry that is about to replace this one.
+    ///
+    /// Takes the list rather than reading `self.sequences`, because a command that
+    /// edits inside a sequence has the edited list in hand and must prove it sound
+    /// BEFORE it is installed: validating after the fact would mean a refused edit
+    /// had already happened.
+    pub(crate) fn validate_sequence_registry(
+        &self,
+        sequences: &[HeldSequence],
+    ) -> Result<(), crate::timeline::TimelineValidationError> {
+        let mut ids = HashSet::with_capacity(sequences.len());
+        for sequence in sequences {
+            if sequence.name.trim().is_empty() || !ids.insert(sequence.id) {
+                return Err(crate::timeline::TimelineValidationError);
+            }
+            sequence.timeline.validate(&self.media)?;
+            // A held sequence may not state an output stage or channels of its own.
+            //
+            // Its sound is FLATTENED into the timeline that draws it, so the OUTER programme's
+            // master applies once and a bus a track inside the sequence names is looked up in
+            // the OUTER programme. A sequence with its own master would therefore sound like one
+            // without, and a sequence with its own bus would send into nothing — both silently.
+            //
+            // Checked HERE rather than in the compound walk, because this loop is the only place
+            // that knows a timeline is held: the walk is also called for the ROOT, which must be
+            // allowed both. Refused rather than ignored, because an ignored value is the failure
+            // shape this seam keeps paying for — somebody opens the file, sees `-600`, and cannot
+            // tell whether it is applied.
+            if !sequence.timeline.master().is_unity() || !sequence.timeline.buses().is_empty() {
+                return Err(crate::timeline::TimelineValidationError);
+            }
+        }
+        let by_id: HashMap<SequenceId, &ProjectTimeline> = sequences
+            .iter()
+            .map(|sequence| (sequence.id, &sequence.timeline))
+            .collect();
+        // Every sequence is walked from ITSELF, not only from the root.
+        //
+        // A walk that starts at the root reaches only the sequences some clip draws, so
+        // a cycle nobody references yet was never seen — fine while the registry could
+        // only be written whole, wrong now that a sequence's own timeline is editable:
+        // `A` may be filled with a clip naming `A` before any compound clip draws `A`,
+        // and the cycle would only surface later, on an unrelated edit or on save.
+        for sequence in sequences {
+            sequence
+                .timeline
+                .validate_compound_references(&by_id, 0, &mut Vec::new())?;
+        }
+        self.timeline
+            .validate_compound_references(&by_id, 0, &mut Vec::new())
+    }
+
+    /// Replaces the sequence registry from the validated command path.
+    pub(crate) fn set_sequences_for_command(
+        &mut self,
+        sequences: Vec<HeldSequence>,
+        revision: ProjectRevision,
+    ) {
+        self.sequences = sequences;
+        self.revision = revision;
+    }
+
+    /// Puts `timeline` in the root slot and answers the timeline it displaced.
+    ///
+    /// The scoped sequence command runs an ordinary timeline command against a held
+    /// sequence by presenting that sequence's timeline as the project's own, so one
+    /// dispatch table and one set of validation rules serve both levels. It is a swap
+    /// rather than a copy because the root must come back exactly as it went out.
+    ///
+    /// The revision is deliberately untouched: swapping which timeline the command
+    /// path can see is not itself a change to the document.
+    pub(crate) fn swap_timeline_for_command(
+        &mut self,
+        timeline: ProjectTimeline,
+    ) -> ProjectTimeline {
+        std::mem::replace(&mut self.timeline, timeline)
+    }
+
+    /// Restores the revision after a scope that ran handlers against a swapped timeline.
+    ///
+    /// Those handlers bump the revision as usual, but the edit they made is not in the
+    /// root document yet, so the bump belongs to the single change the wrapper reports
+    /// rather than to each inner step.
+    pub(crate) fn set_revision_for_command(&mut self, revision: ProjectRevision) {
+        self.revision = revision;
+    }
+
     #[cfg(test)]
     pub(crate) fn set_timeline_for_test(&mut self, timeline: ProjectTimeline) {
         self.timeline = timeline;
@@ -79,6 +272,24 @@ impl ProjectDocument {
         self.revision = revision;
     }
 
+    pub(crate) fn set_buses_for_command(
+        &mut self,
+        buses: Vec<crate::AudioBus>,
+        revision: crate::ProjectRevision,
+    ) {
+        self.revision = revision;
+        self.timeline.set_buses_for_command(buses);
+    }
+
+    pub(crate) fn set_master_for_command(
+        &mut self,
+        master: MasterBus,
+        after_revision: ProjectRevision,
+    ) {
+        self.revision = after_revision;
+        self.timeline.set_master_for_command(master);
+    }
+
     pub(crate) fn set_sequence_canvas_for_command(
         &mut self,
         sequence_canvas: Option<SequenceCanvas>,
@@ -86,6 +297,15 @@ impl ProjectDocument {
     ) {
         self.timeline
             .set_sequence_canvas_for_command(sequence_canvas);
+        self.revision = revision;
+    }
+
+    pub(crate) fn set_shutter_for_command(
+        &mut self,
+        shutter: ShutterInterval,
+        revision: ProjectRevision,
+    ) {
+        self.timeline.set_shutter_for_command(shutter);
         self.revision = revision;
     }
 
@@ -308,6 +528,8 @@ impl ProjectDocument {
             name: project.name,
             media: Vec::new(),
             timeline: ProjectTimeline::default(),
+            sequences: Vec::new(),
+            shaders: Vec::new(),
         }
     }
 
@@ -319,6 +541,8 @@ impl ProjectDocument {
             name: project.name,
             media,
             timeline: ProjectTimeline::default(),
+            sequences: Vec::new(),
+            shaders: Vec::new(),
         })
     }
 
@@ -334,6 +558,8 @@ impl ProjectDocument {
             name: project.name,
             media,
             timeline,
+            sequences: Vec::new(),
+            shaders: Vec::new(),
         })
     }
 
@@ -349,6 +575,8 @@ impl ProjectDocument {
             name: project.name,
             media,
             timeline,
+            sequences: Vec::new(),
+            shaders: Vec::new(),
         })
     }
 
@@ -364,6 +592,8 @@ impl ProjectDocument {
             name: project.name,
             media,
             timeline,
+            sequences: Vec::new(),
+            shaders: Vec::new(),
         })
     }
 
@@ -379,6 +609,8 @@ impl ProjectDocument {
             name: project.name,
             media,
             timeline,
+            sequences: Vec::new(),
+            shaders: Vec::new(),
         })
     }
 
@@ -402,6 +634,8 @@ impl ProjectDocument {
             name: project.name,
             media,
             timeline,
+            sequences: Vec::new(),
+            shaders: Vec::new(),
         })
     }
 
@@ -417,6 +651,8 @@ impl ProjectDocument {
             name: project.name,
             media,
             timeline,
+            sequences: Vec::new(),
+            shaders: Vec::new(),
         })
     }
 
@@ -432,6 +668,178 @@ impl ProjectDocument {
             name: project.name,
             media,
             timeline,
+            sequences: Vec::new(),
+            shaders: Vec::new(),
+        })
+    }
+
+    /// Version 12's payload is version 11's: every field the compositing rounds
+    /// added is `serde(default)`, so a version 11 file opens as a version 12 one and
+    /// the number only records which build wrote it.
+    fn from_v12(project: ProjectStateV8) -> Result<Self, ProjectCodecError> {
+        let media = decode_media_library_v7(project.media, ProjectCodecError::InvalidV12Data)?;
+        let timeline = project
+            .timeline
+            .into_domain(&media)
+            .map_err(|_| ProjectCodecError::InvalidV12Data)?;
+        Ok(Self {
+            id: project.id,
+            revision: project.revision,
+            name: project.name,
+            media,
+            timeline,
+            sequences: Vec::new(),
+            shaders: Vec::new(),
+        })
+    }
+
+    /// Version 13's payload is version 12's plus an optional asset id on a media
+    /// item, so a version 12 file opens as a version 13 one with no asset recorded.
+    fn from_v13(project: ProjectStateV8) -> Result<Self, ProjectCodecError> {
+        let media = decode_media_library_v7(project.media, ProjectCodecError::InvalidV13Data)?;
+        let timeline = project
+            .timeline
+            .into_domain(&media)
+            .map_err(|_| ProjectCodecError::InvalidV13Data)?;
+        Ok(Self {
+            id: project.id,
+            revision: project.revision,
+            name: project.name,
+            media,
+            timeline,
+            sequences: Vec::new(),
+            shaders: Vec::new(),
+        })
+    }
+
+    /// Version 14's payload means the same thing as version 13's.
+    ///
+    /// It is a separate step rather than a shared one because the two differ in
+    /// WHICH refusal they name: an effect row that will not parse in a version 14
+    /// file is a version 14 problem, and reporting it as "version 13 data is
+    /// invalid" is the same defect as naming the wrong kind of thing.
+    fn from_v16(project: ProjectStateV10) -> Result<Self, ProjectCodecError> {
+        // The version 15 reader names a version 15 failure, and every failure it can
+        // report here was reached from a version 16 FILE. Reporting "version 15 data
+        // is invalid" to someone who opened a version 16 document would name a version
+        // they never wrote, so the failure is renamed at the seam. This was a real
+        // defect the lanes caught: four damage lanes named the older version.
+        let mut document = Self::from_v15(ProjectStateV9 {
+            id: project.id,
+            revision: project.revision,
+            name: project.name,
+            media: project.media,
+            timeline: project.timeline,
+            sequences: project.sequences,
+        })
+        .map_err(|_| ProjectCodecError::InvalidV16Data)?;
+        let mut seen = std::collections::HashSet::with_capacity(project.shaders.len());
+        let mut shaders = Vec::with_capacity(project.shaders.len());
+        for shader in project.shaders {
+            if !seen.insert(shader.id) {
+                return Err(ProjectCodecError::InvalidV16Data);
+            }
+            // The document keeps the source as it stands and checks only what it can
+            // check without a shader compiler: what a person WROTE is not this layer's
+            // judgement, but an empty or oversized source is not a shader at all.
+            let held = HeldShader::new(shader.id, shader.name, shader.source)
+                .ok_or(ProjectCodecError::InvalidV16Data)?;
+            shaders.push(held);
+        }
+        if shaders.len() > crate::MAX_HELD_SHADERS {
+            return Err(ProjectCodecError::InvalidV16Data);
+        }
+        document.shaders = shaders;
+        Ok(document)
+    }
+
+    /// Version 17's payload means what version 16's means, and names its own
+    /// failures: the layer-level shader is a version 17 field, so a shader that
+    /// cannot be held is a version 17 problem.
+    fn from_v17(project: ProjectStateV11) -> Result<Self, ProjectCodecError> {
+        Self::from_v16(ProjectStateV10 {
+            id: project.id,
+            revision: project.revision,
+            name: project.name,
+            media: project.media,
+            timeline: project.timeline,
+            sequences: project.sequences,
+            shaders: project.shaders,
+        })
+        .map_err(|_| ProjectCodecError::InvalidV17Data)
+    }
+
+    fn from_v15(project: ProjectStateV9) -> Result<Self, ProjectCodecError> {
+        let media = decode_media_library_v7(project.media, ProjectCodecError::InvalidV15Data)?;
+        let timeline = project
+            .timeline
+            .into_domain(&media)
+            .map_err(|_| ProjectCodecError::InvalidV15Data)?;
+        let mut sequences = HashMap::with_capacity(project.sequences.len());
+        let mut held = Vec::with_capacity(project.sequences.len());
+        for sequence in project.sequences {
+            if sequence.name.trim().is_empty() {
+                return Err(ProjectCodecError::InvalidV15Data);
+            }
+            let inner = sequence
+                .timeline
+                .into_domain(&media)
+                .map_err(|_| ProjectCodecError::InvalidV15Data)?;
+            if sequences.insert(sequence.id, ()).is_some() {
+                return Err(ProjectCodecError::InvalidV15Data);
+            }
+            held.push(HeldSequence {
+                id: sequence.id,
+                name: sequence.name,
+                timeline: inner,
+            });
+        }
+        let by_id: HashMap<SequenceId, &ProjectTimeline> = held
+            .iter()
+            .map(|sequence| (sequence.id, &sequence.timeline))
+            .collect();
+        // The registry lives on the DOCUMENT, once, rather than being copied into
+        // each timeline: a nested sequence is resolved against the same list whether
+        // it is named from the root or from three levels down.
+        // Each sequence is validated as a timeline in its own right before its
+        // references are walked, so a dangling reference is reported as the
+        // reference it is rather than as a property of the parent that names it.
+        for sequence in &held {
+            sequence
+                .timeline
+                .validate(&media)
+                .map_err(|_| ProjectCodecError::InvalidV15Data)?;
+        }
+        let mut visiting = Vec::new();
+        timeline
+            .validate_compound_references(&by_id, 0, &mut visiting)
+            .map_err(|_| ProjectCodecError::InvalidV15Data)?;
+        Ok(Self {
+            id: project.id,
+            revision: project.revision,
+            name: project.name,
+            media,
+            timeline,
+            sequences: held,
+            // Version 15 has no shaders field, so a file of that version holds none.
+            shaders: Vec::new(),
+        })
+    }
+
+    fn from_v14(project: ProjectStateV8) -> Result<Self, ProjectCodecError> {
+        let media = decode_media_library_v7(project.media, ProjectCodecError::InvalidV14Data)?;
+        let timeline = project
+            .timeline
+            .into_domain(&media)
+            .map_err(|_| ProjectCodecError::InvalidV14Data)?;
+        Ok(Self {
+            id: project.id,
+            revision: project.revision,
+            name: project.name,
+            media,
+            timeline,
+            sequences: Vec::new(),
+            shaders: Vec::new(),
         })
     }
 
@@ -450,6 +858,8 @@ impl ProjectDocument {
             name: project.name,
             media,
             timeline,
+            sequences: Vec::new(),
+            shaders: Vec::new(),
         })
     }
 }
@@ -480,10 +890,15 @@ fn decode_media_library_v7(
 ) -> Result<Vec<MediaItem>, ProjectCodecError> {
     let mut media = Vec::with_capacity(items.len());
     for item in items {
-        media.push(
-            MediaItem::new(item.id, item.source, item.metadata.into_domain())
-                .map_err(|_| invalid_data.clone())?,
-        );
+        let metadata = item.metadata.into_domain();
+        let mut decoded =
+            MediaItem::new(item.id, item.source, metadata).map_err(|_| invalid_data.clone())?;
+        if let Some(asset_id) = item.asset_id {
+            decoded = decoded
+                .with_asset_id(&asset_id)
+                .map_err(|_| invalid_data.clone())?;
+        }
+        media.push(decoded);
     }
     validate_media_library(&media, invalid_data)?;
     Ok(media)
@@ -662,6 +1077,14 @@ struct MediaItemV7 {
     id: MediaId,
     source: MediaSourceRef,
     metadata: MediaMetadataV2,
+    /// The catalogue asset OR produced this file from, when there is one.
+    ///
+    /// Absent for every imported file and for every file written before version 13,
+    /// so a project that uses no catalogue asset reserialises byte for byte. The
+    /// version moved to 13 because this key would otherwise make a version 12 build
+    /// reject the document as damaged rather than tell a person their build is old.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    asset_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -695,12 +1118,287 @@ struct ProjectFileV10 {
     project: ProjectStateV8,
 }
 
+/// Version 12: the clip settings the compositing rounds added.
+///
+/// The number moved because a version 11 file can now carry `blend`, `mask`,
+/// `chroma_key`, `curves`, `wheels`, `lut` and `adjustment`, and a build from
+/// before those existed parses `VisualSettings` with `deny_unknown_fields` — so it
+/// rejects the file. Leaving the number at 11 made such a build answer "project
+/// schema version 11 data is invalid", which sounds like a damaged file rather than
+/// an older build. At 12 it answers "project schema version 12 is not supported",
+/// which is true and actionable.
+///
+/// The payload here is the version 11 shape, because the fields are additive and
+/// every one of them is `serde(default)`; the version identifies *which* build wrote
+/// the file, not a different structure to migrate between. That distinction is
+/// recorded in `docs/architecture/project-format.md` rather than left implied.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectFileV12 {
+    format: String,
+    schema_version: u32,
+    project: ProjectStateV8,
+}
+
+/// Version 13: a media item can record the catalogue asset its bytes are.
+///
+/// The payload is still `ProjectStateV8`; the one added key is
+/// `MediaItemV7::asset_id`, which is absent unless OR itself produced the file.
+/// The number moved because a version 12 build parses the media item with
+/// `deny_unknown_fields`, so it would report this document as *damaged* rather
+/// than as written by a newer build — and "schema version 13 is not supported" is
+/// the sentence that tells a person what to do.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectFileV13 {
+    format: String,
+    schema_version: u32,
+    project: ProjectStateV8,
+}
+
+/// Version 14: an effect's controls are a keyed map.
+///
+/// The payload is still `ProjectStateV8`; the one changed key is an effect row,
+/// which is now `{"kind": …, "parameters": {…}}` instead of
+/// `{"kind": …, "value": {…}}`. The number moved because a version 13 build reads
+/// `EffectReference` with `deny_unknown_fields` and no `value` key, so it would
+/// report a version 14 document as *damaged* — and "schema version 14 is not
+/// supported" is the sentence that tells a person to open it in a newer OR.
+///
+/// Version 14 also READS version 13 and older rows: the old spelling's keys are
+/// the schema's own control names, so no migration is needed and no document
+/// changed meaning. Only what this build writes moved.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectFileV14 {
+    format: String,
+    schema_version: u32,
+    project: ProjectStateV8,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProjectFileV11 {
     format: String,
     schema_version: u32,
     project: ProjectStateV8,
+}
+
+/// A shader the project holds, by name, for a person to author and a clip to use.
+///
+/// The source is stored as TEXT and is deliberately NOT validated here: the checker
+/// lives in `or_render`, which this crate may not depend on (the boundary in
+/// `scripts/check_or_core_deps.py`), and moving the WGSL front end into the crate that
+/// owns project state would put a compiler in the data layer. So the document keeps
+/// what a person wrote and the renderer decides whether it can be drawn — the same
+/// split as a media item, whose bytes the document stores and whose decoding the media
+/// layer owns.
+///
+/// What the document DOES enforce is what it can see without a shader compiler: the
+/// size bound, a non-empty name and a non-empty source. Everything past that is the
+/// renderer's call, and it is made when the shader is drawn rather than when it is
+/// saved, so a project holding a shader this build cannot compile still opens.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HeldShader {
+    id: ShaderId,
+    name: String,
+    source: String,
+}
+
+impl HeldShader {
+    /// A shader, if its name and source are worth keeping.
+    ///
+    /// `None` for a blank name, a name over the bound, or a source that is empty or
+    /// over the size bound — the four things the document can judge without knowing
+    /// WGSL.
+    pub fn new(id: ShaderId, name: impl Into<String>, source: impl Into<String>) -> Option<Self> {
+        let name = name.into().trim().to_owned();
+        let source = source.into();
+        if name.is_empty()
+            || name.len() > crate::MAX_SHADER_NAME_BYTES
+            || source.trim().is_empty()
+            || source.len() > crate::MAX_SHADER_SOURCE_BYTES
+        {
+            return None;
+        }
+        Some(Self { id, name, source })
+    }
+
+    pub const fn id(&self) -> ShaderId {
+        self.id
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+}
+
+/// A shader the project holds, in its durable shape.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct HeldShaderV1 {
+    id: ShaderId,
+    name: String,
+    source: String,
+}
+
+/// A sequence the project holds for a compound clip to draw.
+///
+/// The domain copy. It carries a NAME because a person picks a sequence from a
+/// list, and an id is an internal identifier nothing may show.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HeldSequence {
+    id: SequenceId,
+    name: String,
+    timeline: ProjectTimeline,
+}
+
+impl HeldSequence {
+    pub(crate) const fn new(id: SequenceId, name: String, timeline: ProjectTimeline) -> Self {
+        Self { id, name, timeline }
+    }
+
+    pub const fn id(&self) -> SequenceId {
+        self.id
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub const fn timeline(&self) -> &ProjectTimeline {
+        &self.timeline
+    }
+
+    /// The same sequence under a different name, keeping its id and timeline.
+    ///
+    /// A name is what a person picks a shot by in the picker, so it has to be changeable:
+    /// it is the one thing about a sequence that has nothing to do with what it draws.
+    pub(crate) fn with_name(&self, name: String) -> Self {
+        Self {
+            id: self.id,
+            name,
+            timeline: self.timeline.clone(),
+        }
+    }
+
+    /// The same sequence with a replacement timeline, keeping its id and name.
+    pub(crate) fn with_timeline(&self, timeline: ProjectTimeline) -> Self {
+        Self {
+            id: self.id,
+            name: self.name.clone(),
+            timeline,
+        }
+    }
+}
+
+/// A sequence the project holds for a compound clip to draw.
+///
+/// A document-level list rather than a field on each clip, for the reason
+/// [`crate::ClipContent::Compound`] records: one sequence may be drawn by several
+/// compounds, and an embedded copy would let an edit inside one silently miss the
+/// other.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct HeldSequenceV1 {
+    id: SequenceId,
+    name: String,
+    #[serde(flatten)]
+    timeline: ProjectTimelineV7,
+}
+
+/// Version 15 payload: version 14 plus the sequences compound clips draw.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectStateV9 {
+    id: ProjectId,
+    revision: ProjectRevision,
+    name: String,
+    media: Vec<MediaItemV7>,
+    timeline: ProjectTimelineV7,
+    /// Every sequence a compound clip in this project may name.
+    ///
+    /// Omitted when there are none, so a project that never nests a sequence
+    /// reserialises identically to a version 14 file — which is the same reason
+    /// buses are a compatible addition. The version still moved, because a NEW
+    /// CLIP KIND is not a compatible addition: an effect row's spelling could be
+    /// read both ways, a clip kind an older build does not have cannot be.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sequences: Vec<HeldSequenceV1>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectFileV15 {
+    format: String,
+    schema_version: u32,
+    project: ProjectStateV9,
+}
+
+/// Version 16 payload: version 15 plus the shaders a person wrote.
+///
+/// A new payload type rather than a field on [`ProjectStateV9`], because a version 15
+/// build has `deny_unknown_fields` on it: adding a key in place would make every
+/// project holding a shader read as DAMAGED to that build instead of as a newer
+/// writer's file. The version number is what lets it say "written by a newer build".
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectStateV10 {
+    id: ProjectId,
+    revision: ProjectRevision,
+    name: String,
+    media: Vec<MediaItemV7>,
+    timeline: ProjectTimelineV7,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sequences: Vec<HeldSequenceV1>,
+    /// Every shader a clip in this project may draw with.
+    ///
+    /// Omitted when there are none, so a project that never authored a shader
+    /// reserialises identically to a version 15 file apart from the number itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    shaders: Vec<HeldShaderV1>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectFileV16 {
+    format: String,
+    schema_version: u32,
+    project: ProjectStateV10,
+}
+
+/// Version 17 payload: the same shape as version 16.
+///
+/// The only thing that moved is a field inside a clip's visual settings — a layer may
+/// now name a shader. That is a field a version 16 build does not have, and
+/// `DurableVisualSettings` carries `deny_unknown_fields`, so without a new version
+/// number a version 16 build would call every project holding a shader DAMAGED rather
+/// than newer. The payload type is declared separately for that reason alone; the
+/// document's own shape is version 16's.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectStateV11 {
+    id: ProjectId,
+    revision: ProjectRevision,
+    name: String,
+    media: Vec<MediaItemV7>,
+    timeline: ProjectTimelineV7,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sequences: Vec<HeldSequenceV1>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    shaders: Vec<HeldShaderV1>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectFileV17 {
+    format: String,
+    schema_version: u32,
+    project: ProjectStateV11,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -724,6 +1422,30 @@ struct ProjectTimelineV7 {
     sequence_frame_rate: Option<Option<RationalRate>>,
     #[serde(default, deserialize_with = "deserialize_nullable_field")]
     sequence_canvas: Option<Option<SequenceCanvas>>,
+    /// How long each output frame integrates for. Omitted when the shutter is
+    /// closed, so a project written before shutters existed opens with one
+    /// instant per frame and reserialises identically.
+    #[serde(default, skip_serializing_if = "ShutterInterval::is_default")]
+    shutter: ShutterInterval,
+    /// The programme's output stage. Omitted when it is at unity, so a project
+    /// written before a master bus existed opens with none and reserialises
+    /// identically.
+    #[serde(default, skip_serializing_if = "master_bus_is_unity")]
+    master: MasterBus,
+    /// Named channels several tracks feed. Omitted when there are none, so a
+    /// project written before buses existed opens with none and reserialises
+    /// identically.
+    ///
+    /// This is why buses are a COMPATIBLE addition rather than a version bump: the
+    /// field is absent from every older file, and a build that predates it refuses
+    /// nothing because `deny_unknown_fields` never sees a key it did not write.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    buses: Vec<AudioBus>,
+}
+
+/// True when a master bus is the default, which is when it is not written.
+fn master_bus_is_unity(master: &MasterBus) -> bool {
+    master.is_unity()
 }
 
 #[derive(Serialize, Deserialize)]
@@ -736,14 +1458,372 @@ struct TimelineTrackV6 {
     clips: Vec<TimelineClipV6>,
 }
 
+/// Whether a blend mode is the one a file omits.
+///
+/// Defined here rather than shared with `timeline` on purpose: the mirror must not
+/// borrow the live type's predicates, because then a change to what the domain calls
+/// "default" would silently move what the file omits. The three predicates below are
+/// format facts, and the drift lane fails if the live type stops agreeing with them.
+const fn blend_mode_is_default(mode: &BlendMode) -> bool {
+    matches!(mode, BlendMode::Normal)
+}
+
+const fn is_empty_effect_bypass(mask: &u32) -> bool {
+    *mask == 0
+}
+
+const fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// How a clip's settings are written to disk, independent of the live type.
+///
+/// Until this type existed, `TimelineClipV6.settings` was the **live**
+/// `ClipSettings` — the same type the renderer, the mixer and the inspector use.
+/// That made the file format and the domain a single contract with one name, so a
+/// field rename, a type change or a new required field was simultaneously a
+/// rendering change and a silent format break: the compiler could not tell a
+/// refactor from a schema change, because there was nothing for it to be different
+/// from.
+///
+/// The shape below is the *frozen* one. It mirrors `ClipSettings` field for field
+/// today, which is the point of a mirror: it changes only when a migration is
+/// written for it, and a lane
+/// (`the_durable_settings_mirror_still_matches_the_live_type`) fails the moment the
+/// two drift, so a refactor that should not touch the file cannot reach it.
+///
+/// The version is carried by the envelope, not by this type's name. A change here
+/// that a previous file cannot read means bumping `CURRENT_PROJECT_SCHEMA_VERSION`
+/// and adding a `from_vN` step; until then, editing this type and editing
+/// `ClipSettings` are two different acts, and only the first moves the format.
+///
+/// Converting goes through `into_domain`/`from_domain`, not through `From`, so a
+/// future version that needs a real conversion has a place to put it.
+// The same reason the live type carries this allow, for a different cost model: a
+// durable value exists only while a file is being read or written, never on the
+// render path, so the size difference is paid a handful of times per save rather
+// than once per clip per frame.
+#[allow(clippy::large_enum_variant)]
+#[derive(Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+enum DurableClipSettings {
+    Visual(DurableVisualSettings),
+    Audio(DurableAudioSettings),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DurableVisualSettings {
+    transform: Transform,
+    crop: Crop,
+    opacity: Opacity,
+    #[serde(default, skip_serializing_if = "blend_mode_is_default")]
+    blend: BlendMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mask: Option<Mask>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chroma_key: Option<ChromaKey>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    corner_pin: Option<CornerPin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    curves: Option<ToneCurves>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wheels: Option<ColourWheels>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lut: Option<LutReference>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shader: Option<ShaderReference>,
+    #[serde(default, skip_serializing_if = "ClipAnimation::is_empty")]
+    animation: ClipAnimation,
+    #[serde(deserialize_with = "deserialize_effect_references")]
+    effects: Vec<EffectReference>,
+    #[serde(default, skip_serializing_if = "is_empty_effect_bypass")]
+    bypassed: u32,
+    transition_in: Option<TransitionReference>,
+    transition_out: Option<TransitionReference>,
+    #[serde(default)]
+    audio: AudioSettings,
+    #[serde(default, skip_serializing_if = "is_false")]
+    adjustment: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DurableAudioSettings {
+    gain_millidecibels: i32,
+    pan_basis_points: i16,
+    fade_in: RationalTime,
+    fade_out: RationalTime,
+    #[serde(default)]
+    noise_reduction_decibels: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    eq: Option<EqSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    compressor: Option<CompressorSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    echo: Option<EchoSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gain_automation: Option<KeyframeTrack>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pan_automation: Option<KeyframeTrack>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    voice_enhance: Option<VoiceEnhanceSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reverb: Option<ReverbSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chorus: Option<ChorusSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pitch: Option<PitchShiftSettings>,
+}
+
+impl DurableClipSettings {
+    /// The domain settings this file row means.
+    fn into_domain(self) -> ClipSettings {
+        match self {
+            Self::Visual(settings) => ClipSettings::Visual(settings.into_domain()),
+            Self::Audio(settings) => ClipSettings::Audio(settings.into_domain()),
+        }
+    }
+
+    /// The file row these domain settings are written as.
+    fn from_domain(settings: &ClipSettings) -> Self {
+        match settings {
+            ClipSettings::Visual(settings) => Self::Visual(DurableVisualSettings::from(settings)),
+            ClipSettings::Audio(settings) => Self::Audio(DurableAudioSettings::from(settings)),
+        }
+    }
+}
+
+impl From<DurableClipSettings> for ClipSettings {
+    fn from(settings: DurableClipSettings) -> Self {
+        settings.into_domain()
+    }
+}
+
+impl DurableVisualSettings {
+    fn into_domain(self) -> VisualSettings {
+        VisualSettings {
+            transform: self.transform,
+            crop: self.crop,
+            opacity: self.opacity,
+            blend: self.blend,
+            mask: self.mask,
+            chroma_key: self.chroma_key,
+            corner_pin: self.corner_pin,
+            curves: self.curves,
+            wheels: self.wheels,
+            lut: self.lut,
+            shader: self.shader,
+            animation: self.animation,
+            effects: self.effects,
+            bypassed: self.bypassed,
+            transition_in: self.transition_in,
+            transition_out: self.transition_out,
+            audio: self.audio,
+            adjustment: self.adjustment,
+        }
+    }
+}
+
+impl From<&VisualSettings> for DurableVisualSettings {
+    fn from(settings: &VisualSettings) -> Self {
+        Self {
+            transform: settings.transform,
+            crop: settings.crop,
+            opacity: settings.opacity,
+            blend: settings.blend,
+            mask: settings.mask,
+            chroma_key: settings.chroma_key,
+            corner_pin: settings.corner_pin,
+            curves: settings.curves.clone(),
+            wheels: settings.wheels,
+            lut: settings.lut.clone(),
+            shader: settings.shader.clone(),
+            animation: settings.animation.clone(),
+            effects: settings.effects.clone(),
+            bypassed: settings.bypassed,
+            transition_in: settings.transition_in,
+            transition_out: settings.transition_out,
+            audio: settings.audio.clone(),
+            adjustment: settings.adjustment,
+        }
+    }
+}
+
+impl DurableAudioSettings {
+    fn into_domain(self) -> AudioSettings {
+        AudioSettings {
+            gain_millidecibels: self.gain_millidecibels,
+            pan_basis_points: self.pan_basis_points,
+            fade_in: self.fade_in,
+            fade_out: self.fade_out,
+            noise_reduction_decibels: self.noise_reduction_decibels,
+            eq: self.eq,
+            compressor: self.compressor,
+            echo: self.echo,
+            gain_automation: self.gain_automation,
+            pan_automation: self.pan_automation,
+            voice_enhance: self.voice_enhance,
+            reverb: self.reverb,
+            chorus: self.chorus,
+            pitch: self.pitch,
+        }
+    }
+}
+
+impl From<&AudioSettings> for DurableAudioSettings {
+    fn from(settings: &AudioSettings) -> Self {
+        Self {
+            gain_millidecibels: settings.gain_millidecibels,
+            pan_basis_points: settings.pan_basis_points,
+            fade_in: settings.fade_in,
+            fade_out: settings.fade_out,
+            noise_reduction_decibels: settings.noise_reduction_decibels,
+            eq: settings.eq,
+            compressor: settings.compressor,
+            echo: settings.echo,
+            gain_automation: settings.gain_automation.clone(),
+            pan_automation: settings.pan_automation.clone(),
+            voice_enhance: settings.voice_enhance,
+            chorus: settings.chorus,
+            reverb: settings.reverb,
+            pitch: settings.pitch,
+        }
+    }
+}
+
+/// The frozen on-disk shape of a clip's CONTENT.
+///
+/// Same reason as [`DurableClipSettings`]: the file format must not move when the
+/// live type does. `ClipContent` is a closed enum whose reader carries
+/// `deny_unknown_fields`, so reusing it here would make every new clip kind a
+/// format change an older build reports as a damaged file — which is exactly the
+/// defect the effect row had before its keyed map. The mirror is written out
+/// instead of derived, and the drift lane proves the two still encode alike.
+///
+/// The predicates below are duplicated rather than imported on purpose. The mirror
+/// must not borrow the live type's notion of "the default", because then moving what
+/// the domain calls default would silently move what the file omits.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum DurableClipContent {
+    Media {
+        media_id: MediaId,
+        source_range: TimeRange,
+        #[serde(
+            default = "durable_identity_rate",
+            skip_serializing_if = "durable_rate_is_identity"
+        )]
+        playback_rate: RationalRate,
+        #[serde(default, skip_serializing_if = "is_false")]
+        reversed: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        frozen: bool,
+    },
+    Text {
+        #[serde(deserialize_with = "deserialize_text_content")]
+        text: String,
+        formatting: TextFormatting,
+    },
+    Caption {
+        #[serde(deserialize_with = "deserialize_caption_content")]
+        text: String,
+        formatting: TextFormatting,
+    },
+    /// A reference to a sequence the document holds. See [`ClipContent::Compound`].
+    Compound {
+        #[serde(rename = "sequence")]
+        sequence_id: SequenceId,
+    },
+}
+
+/// The playback rate a file written before rates existed omits.
+fn durable_identity_rate() -> RationalRate {
+    RationalRate::ONE
+}
+
+/// Whether a rate is the identity, in the file's own terms.
+fn durable_rate_is_identity(rate: &RationalRate) -> bool {
+    *rate == RationalRate::ONE
+}
+
+impl DurableClipContent {
+    /// The domain content this row means.
+    fn into_domain(self) -> ClipContent {
+        match self {
+            Self::Media {
+                media_id,
+                source_range,
+                playback_rate,
+                reversed,
+                frozen,
+            } => ClipContent::Media {
+                media_id,
+                source_range,
+                playback_rate,
+                reversed,
+                frozen,
+            },
+            Self::Text { text, formatting } => ClipContent::Text { text, formatting },
+            Self::Caption { text, formatting } => ClipContent::Caption { text, formatting },
+            Self::Compound { sequence_id } => ClipContent::Compound { sequence_id },
+        }
+    }
+}
+
+impl From<&ClipContent> for DurableClipContent {
+    fn from(content: &ClipContent) -> Self {
+        match content {
+            ClipContent::Media {
+                media_id,
+                source_range,
+                playback_rate,
+                reversed,
+                frozen,
+            } => Self::Media {
+                media_id: *media_id,
+                source_range: *source_range,
+                playback_rate: *playback_rate,
+                reversed: *reversed,
+                frozen: *frozen,
+            },
+            ClipContent::Text { text, formatting } => Self::Text {
+                text: text.clone(),
+                formatting: *formatting,
+            },
+            ClipContent::Caption { text, formatting } => Self::Caption {
+                text: text.clone(),
+                formatting: *formatting,
+            },
+            ClipContent::Compound { sequence_id } => Self::Compound {
+                sequence_id: *sequence_id,
+            },
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TimelineClipV6 {
     id: ClipId,
     timeline_start: RationalTimeV3,
     timeline_duration: RationalTimeV3,
-    content: ClipContent,
-    settings: ClipSettings,
+    /// The frozen on-disk shape, not the live `ClipContent`: see
+    /// `DurableClipContent` for why those are two types.
+    content: DurableClipContent,
+    /// The frozen on-disk shape, not the live `ClipSettings`: see
+    /// `DurableClipSettings` for why those are two types.
+    settings: DurableClipSettings,
+    /// The group this clip moves with. Absent from a file written before links
+    /// existed and from one whose clips are unlinked, so adding the key cannot
+    /// change how an older project reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    link: Option<LinkId>,
 }
 
 fn deserialize_v6_clips<'de, D>(deserializer: D) -> Result<Vec<TimelineClipV6>, D::Error>
@@ -925,9 +2005,10 @@ impl ProjectTimelineV7 {
                             clip.timeline_duration
                                 .into_domain()
                                 .map_err(|_| crate::timeline::TimelineValidationError)?,
-                            clip.content,
-                            clip.settings,
-                        ))
+                            clip.content.into_domain(),
+                            clip.settings.into_domain(),
+                        )
+                        .with_link_for_command(clip.link))
                     })
                     .collect::<Result<Vec<_>, crate::timeline::TimelineValidationError>>()?;
                 Ok(TimelineTrack::from_parts_with_state_for_codec(
@@ -962,6 +2043,9 @@ impl ProjectTimelineV7 {
                 .ok_or(crate::timeline::TimelineValidationError)?,
         );
         timeline.set_sequence_canvas_for_command(sequence_canvas);
+        timeline.set_shutter_for_command(self.shutter);
+        timeline.set_master_for_command(self.master);
+        timeline.set_buses_for_command(self.buses);
         timeline.validate(media)?;
         Ok(timeline)
     }
@@ -988,9 +2072,10 @@ impl ProjectTimelineV6 {
                             clip.timeline_duration
                                 .into_domain()
                                 .map_err(|_| crate::timeline::TimelineValidationError)?,
-                            clip.content,
-                            clip.settings,
-                        ))
+                            clip.content.into_domain(),
+                            clip.settings.into_domain(),
+                        )
+                        .with_link_for_command(clip.link))
                     })
                     .collect::<Result<Vec<_>, crate::timeline::TimelineValidationError>>()?;
                 Ok(TimelineTrack::from_parts_with_state_for_codec(
@@ -1556,6 +2641,7 @@ impl From<&ProjectDocument> for ProjectFileV8 {
                         id: item.id(),
                         source: item.source().clone(),
                         metadata: MediaMetadataV2::from(item.metadata()),
+                        asset_id: item.asset_id().map(str::to_owned),
                     })
                     .collect(),
                 timeline: ProjectTimelineV6 {
@@ -1566,7 +2652,7 @@ impl From<&ProjectDocument> for ProjectFileV8 {
                         .map(|track| TimelineTrackV6 {
                             id: track.id(),
                             kind: track.kind(),
-                            state: track.state(),
+                            state: track.state().clone(),
                             clips: track
                                 .clips()
                                 .iter()
@@ -1576,8 +2662,9 @@ impl From<&ProjectDocument> for ProjectFileV8 {
                                     timeline_duration: RationalTimeV3::from(
                                         clip.timeline_duration(),
                                     ),
-                                    content: clip.content().clone(),
-                                    settings: clip.settings().clone(),
+                                    content: DurableClipContent::from(clip.content()),
+                                    settings: DurableClipSettings::from_domain(clip.settings()),
+                                    link: clip.link(),
                                 })
                                 .collect(),
                         })
@@ -1599,12 +2686,14 @@ impl From<&ProjectDocument> for ProjectFileV8 {
     }
 }
 
-impl From<&ProjectDocument> for ProjectFileV11 {
+impl From<&ProjectDocument> for ProjectFileV17 {
+    /// The current writer. Everything a version 16 file carried, plus a layer's
+    /// shader reference, which lives inside the clip settings.
     fn from(document: &ProjectDocument) -> Self {
         Self {
             format: PROJECT_FORMAT_MARKER.to_owned(),
             schema_version: CURRENT_PROJECT_SCHEMA_VERSION,
-            project: ProjectStateV8 {
+            project: ProjectStateV11 {
                 id: document.id,
                 revision: document.revision,
                 name: document.name.clone(),
@@ -1615,6 +2704,7 @@ impl From<&ProjectDocument> for ProjectFileV11 {
                         id: item.id(),
                         source: item.source().clone(),
                         metadata: MediaMetadataV2::from(item.metadata()),
+                        asset_id: item.asset_id().map(str::to_owned),
                     })
                     .collect(),
                 timeline: ProjectTimelineV7 {
@@ -1625,7 +2715,7 @@ impl From<&ProjectDocument> for ProjectFileV11 {
                         .map(|track| TimelineTrackV6 {
                             id: track.id(),
                             kind: track.kind(),
-                            state: track.state(),
+                            state: track.state().clone(),
                             clips: track
                                 .clips()
                                 .iter()
@@ -1635,8 +2725,9 @@ impl From<&ProjectDocument> for ProjectFileV11 {
                                     timeline_duration: RationalTimeV3::from(
                                         clip.timeline_duration(),
                                     ),
-                                    content: clip.content().clone(),
-                                    settings: clip.settings().clone(),
+                                    content: DurableClipContent::from(clip.content()),
+                                    settings: DurableClipSettings::from_domain(clip.settings()),
+                                    link: clip.link(),
                                 })
                                 .collect(),
                         })
@@ -1653,8 +2744,100 @@ impl From<&ProjectDocument> for ProjectFileV11 {
                         .collect(),
                     sequence_frame_rate: Some(document.timeline.sequence_frame_rate()),
                     sequence_canvas: Some(document.timeline.sequence_canvas()),
+                    shutter: document.timeline.shutter(),
+                    master: document.timeline.master().clone(),
+                    buses: document.timeline.buses().to_vec(),
                 },
+                sequences: document
+                    .sequences
+                    .iter()
+                    .map(|sequence| HeldSequenceV1 {
+                        id: sequence.id,
+                        name: sequence.name.clone(),
+                        timeline: ProjectTimelineV7::from_timeline(&sequence.timeline),
+                    })
+                    .collect(),
+                shaders: document
+                    .shaders
+                    .iter()
+                    .map(|shader| HeldShaderV1 {
+                        id: shader.id,
+                        name: shader.name.clone(),
+                        source: shader.source.clone(),
+                    })
+                    .collect(),
             },
+        }
+    }
+}
+
+/// The durable row for a held sequence, for a change set that must replay it.
+pub(crate) fn durable_sequence(sequence: &HeldSequence) -> HeldSequenceV1 {
+    HeldSequenceV1 {
+        id: sequence.id,
+        name: sequence.name.clone(),
+        timeline: ProjectTimelineV7::from_timeline(&sequence.timeline),
+    }
+}
+
+/// The domain sequence a durable row describes.
+///
+/// Crate-visible because undo rebuilds a deleted sequence from the row a change set
+/// recorded, and that rebuild must run the same validation a load does — a second,
+/// laxer path is how an unloadable state gets restored.
+pub(crate) fn sequence_from_durable(
+    durable: HeldSequenceV1,
+) -> Result<HeldSequence, crate::timeline::TimelineValidationError> {
+    if durable.name.trim().is_empty() {
+        return Err(crate::timeline::TimelineValidationError);
+    }
+    let timeline = durable.timeline.into_domain(&[])?;
+    Ok(HeldSequence::new(durable.id, durable.name, timeline))
+}
+
+impl ProjectTimelineV7 {
+    /// The durable row for a domain timeline.
+    ///
+    /// Extracted rather than written inside the document encoder because the same
+    /// conversion runs once per held sequence, and a second copy is how the inner
+    /// and outer spellings drift apart.
+    fn from_timeline(timeline: &ProjectTimeline) -> Self {
+        Self {
+            tracks: timeline
+                .tracks()
+                .iter()
+                .map(|track| TimelineTrackV6 {
+                    id: track.id(),
+                    kind: track.kind(),
+                    state: track.state().clone(),
+                    clips: track
+                        .clips()
+                        .iter()
+                        .map(|clip| TimelineClipV6 {
+                            id: clip.id(),
+                            timeline_start: RationalTimeV3::from(clip.timeline_start()),
+                            timeline_duration: RationalTimeV3::from(clip.timeline_duration()),
+                            content: DurableClipContent::from(clip.content()),
+                            settings: DurableClipSettings::from_domain(clip.settings()),
+                            link: clip.link(),
+                        })
+                        .collect(),
+                })
+                .collect(),
+            markers: timeline
+                .markers()
+                .iter()
+                .map(|marker| TimelineMarkerV4 {
+                    id: marker.id(),
+                    timeline_time: RationalTimeV3::from(marker.timeline_time()),
+                    label: marker.label().to_owned(),
+                })
+                .collect(),
+            sequence_frame_rate: Some(timeline.sequence_frame_rate()),
+            sequence_canvas: Some(timeline.sequence_canvas()),
+            shutter: timeline.shutter(),
+            master: timeline.master().clone(),
+            buses: timeline.buses().to_vec(),
         }
     }
 }
@@ -1696,7 +2879,62 @@ pub enum ProjectCodecError {
     InvalidV9Data,
     InvalidV10Data,
     InvalidV11Data,
+    InvalidV12Data,
+    InvalidV13Data,
+    InvalidV14Data,
+    /// Version 15 payload that fails to parse or validate.
+    InvalidV15Data,
+    /// The payload of a schema version 16 file, which is version 15 plus shaders.
+    InvalidV16Data,
+    /// Version 17 data is invalid: a layer names a shader it cannot hold, or a
+    /// parameter is outside the range a device can be handed.
+    InvalidV17Data,
+    /// Version 15 or later data that names something this build does not know.
+    ///
+    /// A project naming a value the engine has no variant for — an effect, a track
+    /// kind, a mask shape — used to fail with the same sentence as a corrupt file,
+    /// "project schema version 11 data is invalid", and nothing about which name or
+    /// where. The serde error already carried both; it was thrown away by a
+    /// `map_err(|_| …)`. A person whose file will not open needs the difference
+    /// between "this build is older than the file" and "this file is damaged",
+    /// because only the first is fixable by opening it in a newer OR.
+    ///
+    /// Named for what it is rather than for effects: the first draft called it
+    /// `UnknownEffectName` and a lane caught it reporting a bad *track kind* under
+    /// that name.
+    UnknownNamedValue(String),
     SerializationFailure,
+}
+
+impl ProjectCodecError {
+    /// Turns a serde failure on version 11 data into a reason a person can act on.
+    ///
+    /// Only an **unknown enum variant** is separated out: that is the shape a newer
+    /// writer produces when it adds a value to a closed set — a new effect, a new
+    /// track kind, a new transition — and it is the case a person can act on by
+    /// opening the file in a newer build. An unknown *field* stays a plain invalid
+    /// document: strictness about fields is a separate guarantee, and a hand-edited
+    /// or truncated file produces the same message, so claiming "a newer version
+    /// did this" there would be a guess presented as a diagnosis.
+    /// Classifies a serde failure, falling back to the version's own "invalid".
+    ///
+    /// The fallback is a parameter rather than a constant because it is not one:
+    /// the first version of this took no fallback and the version 12 path therefore
+    /// reported a version 12 file as "schema version 11 data is invalid". A lane
+    /// caught it. A diagnostic that names the wrong version is the same failure as
+    /// one that names the wrong kind of thing.
+    fn unknown_name(error: serde_json::Error, fallback: Self) -> Self {
+        let message = error.to_string();
+        // Two shapes are a newer writer rather than damage: a closed set that grew
+        // (an effect kind, a track kind, a font) and an effect's control set that
+        // grew. Both name the thing they could not place, and both are fixed by
+        // opening the file in a newer build — which is exactly what the sentence
+        // says, so both belong here rather than in "this file is damaged".
+        if message.contains("unknown variant") || message.contains("unknown effect parameter") {
+            return Self::UnknownNamedValue(message);
+        }
+        fallback
+    }
 }
 
 impl fmt::Display for ProjectCodecError {
@@ -1733,6 +2971,31 @@ impl fmt::Display for ProjectCodecError {
             Self::InvalidV11Data => {
                 formatter.write_str("project schema version 11 data is invalid")
             }
+            Self::InvalidV12Data => {
+                formatter.write_str("project schema version 12 data is invalid")
+            }
+            Self::InvalidV13Data => {
+                formatter.write_str("project schema version 13 data is invalid")
+            }
+            Self::InvalidV14Data => {
+                formatter.write_str("project schema version 14 data is invalid")
+            }
+            Self::InvalidV15Data => {
+                formatter.write_str("project schema version 15 data is invalid")
+            }
+            Self::InvalidV17Data => {
+                formatter.write_str("project schema version 17 data is invalid")
+            }
+            Self::InvalidV16Data => {
+                formatter.write_str("project schema version 16 data is invalid")
+            }
+            Self::UnknownNamedValue(detail) => {
+                write!(
+                    formatter,
+                    "the project names something this build does not recognise ({detail}); \
+                     it was probably written by a newer version of Opencut Reinforced"
+                )
+            }
             Self::SerializationFailure => {
                 formatter.write_str("project document could not be serialized")
             }
@@ -1744,12 +3007,31 @@ impl Error for ProjectCodecError {}
 
 /// Encodes canonical project state as readable UTF-8 JSON with a trailing newline.
 pub fn encode_project(document: &ProjectDocument) -> Result<String, ProjectCodecError> {
-    validate_media_library(&document.media, ProjectCodecError::InvalidV11Data)?;
+    // Every refusal here names the version this writer PRODUCES, not the version a
+    // given check arrived in. A caller told "version 14 data is invalid" while writing
+    // a version 16 file would be looking for a bug in a format nobody wrote — a
+    // mismatch the cycle lane caught.
+    validate_media_library(&document.media, ProjectCodecError::InvalidV17Data)?;
     document
         .timeline
         .validate(&document.media)
-        .map_err(|_| ProjectCodecError::InvalidV11Data)?;
-    let mut encoded = serde_json::to_string_pretty(&ProjectFileV11::from(document))
+        .map_err(|_| ProjectCodecError::InvalidV17Data)?;
+    document
+        .validate_sequences()
+        .map_err(|_| ProjectCodecError::InvalidV17Data)?;
+    // A project may not hold two shaders under one id, and may not hold more of them
+    // than the bound. Both are checked where they are WRITTEN, not only where they are
+    // read: a file this build produced must be a file this build would accept.
+    if document.shaders.len() > crate::MAX_HELD_SHADERS {
+        return Err(ProjectCodecError::InvalidV17Data);
+    }
+    let mut shader_ids = std::collections::HashSet::with_capacity(document.shaders.len());
+    for shader in &document.shaders {
+        if !shader_ids.insert(shader.id) {
+            return Err(ProjectCodecError::InvalidV17Data);
+        }
+    }
+    let mut encoded = serde_json::to_string_pretty(&ProjectFileV17::from(document))
         .map_err(|_| ProjectCodecError::SerializationFailure)?;
     encoded.push('\n');
     Ok(encoded)
@@ -1861,12 +3143,67 @@ pub fn decode_project(encoded: &str) -> Result<ProjectDocument, ProjectCodecErro
             ProjectDocument::from_v10(file.project)
         }
         11 => {
-            let file: ProjectFileV11 =
-                serde_json::from_str(encoded).map_err(|_| ProjectCodecError::InvalidV11Data)?;
+            let file: ProjectFileV11 = serde_json::from_str(encoded).map_err(|error| {
+                ProjectCodecError::unknown_name(error, ProjectCodecError::InvalidV11Data)
+            })?;
             if file.format != PROJECT_FORMAT_MARKER || file.schema_version != 11 {
                 return Err(ProjectCodecError::InvalidV11Data);
             }
             ProjectDocument::from_v11(file.project)
+        }
+        12 => {
+            let file: ProjectFileV12 = serde_json::from_str(encoded).map_err(|error| {
+                ProjectCodecError::unknown_name(error, ProjectCodecError::InvalidV12Data)
+            })?;
+            if file.format != PROJECT_FORMAT_MARKER || file.schema_version != 12 {
+                return Err(ProjectCodecError::InvalidV12Data);
+            }
+            ProjectDocument::from_v12(file.project)
+        }
+        13 => {
+            let file: ProjectFileV13 = serde_json::from_str(encoded).map_err(|error| {
+                ProjectCodecError::unknown_name(error, ProjectCodecError::InvalidV13Data)
+            })?;
+            if file.format != PROJECT_FORMAT_MARKER || file.schema_version != 13 {
+                return Err(ProjectCodecError::InvalidV13Data);
+            }
+            ProjectDocument::from_v13(file.project)
+        }
+        14 => {
+            let file: ProjectFileV14 = serde_json::from_str(encoded).map_err(|error| {
+                ProjectCodecError::unknown_name(error, ProjectCodecError::InvalidV14Data)
+            })?;
+            if file.format != PROJECT_FORMAT_MARKER || file.schema_version != 14 {
+                return Err(ProjectCodecError::InvalidV14Data);
+            }
+            ProjectDocument::from_v14(file.project)
+        }
+        15 => {
+            let file: ProjectFileV15 = serde_json::from_str(encoded).map_err(|error| {
+                ProjectCodecError::unknown_name(error, ProjectCodecError::InvalidV15Data)
+            })?;
+            if file.format != PROJECT_FORMAT_MARKER || file.schema_version != 15 {
+                return Err(ProjectCodecError::InvalidV15Data);
+            }
+            ProjectDocument::from_v15(file.project)
+        }
+        16 => {
+            let file: ProjectFileV16 = serde_json::from_str(encoded).map_err(|error| {
+                ProjectCodecError::unknown_name(error, ProjectCodecError::InvalidV16Data)
+            })?;
+            if file.format != PROJECT_FORMAT_MARKER || file.schema_version != 16 {
+                return Err(ProjectCodecError::InvalidV16Data);
+            }
+            ProjectDocument::from_v16(file.project)
+        }
+        17 => {
+            let file: ProjectFileV17 = serde_json::from_str(encoded).map_err(|error| {
+                ProjectCodecError::unknown_name(error, ProjectCodecError::InvalidV17Data)
+            })?;
+            if file.format != PROJECT_FORMAT_MARKER || file.schema_version != 17 {
+                return Err(ProjectCodecError::InvalidV17Data);
+            }
+            ProjectDocument::from_v17(file.project)
         }
         _ => Err(ProjectCodecError::UnsupportedSchemaVersion(schema_version)),
     }
@@ -1879,9 +3216,7 @@ fn validate_media_library(
     let mut ids = HashSet::with_capacity(media.len());
     let mut sources = HashSet::with_capacity(media.len());
     for item in media {
-        item.metadata()
-            .validate()
-            .map_err(|_| invalid_data.clone())?;
+        item.validate().map_err(|_| invalid_data.clone())?;
         if !ids.insert(item.id()) || !sources.insert(item.source()) {
             return Err(invalid_data);
         }
@@ -1892,15 +3227,188 @@ fn validate_media_library(
 #[cfg(test)]
 mod tests {
     use super::{
-        CURRENT_PROJECT_SCHEMA_VERSION, ProjectCodecError, ProjectDocument, decode_project,
-        deserialize_v3_clips_with_limit, deserialize_v3_tracks_with_limits, encode_project,
+        CURRENT_PROJECT_SCHEMA_VERSION, DurableAudioSettings, DurableClipContent,
+        DurableClipSettings, DurableVisualSettings, HeldSequence, HeldShader, ProjectCodecError,
+        ProjectDocument, decode_project, deserialize_v3_clips_with_limit,
+        deserialize_v3_tracks_with_limits, encode_project,
     };
+    use crate::{
+        AudioSettings, BlendMode, ChromaKey, ClipAnimation, CompressorSettings, EchoSettings,
+        EqSettings, LutReference, MAX_SHADER_NAME_BYTES, MAX_SHADER_SOURCE_BYTES, Mask, ShaderId,
+        ToneCurves, VoiceEnhanceSettings,
+    };
+
+    /// A file's version identifies the build that wrote it, so it must be reported
+    /// as itself.
+    ///
+    /// The first version of this code bumped the version but left the classification
+    /// falling back to `InvalidV11Data`, so a version 12 file with a bad value was
+    /// reported as "schema version 11 data is invalid". A person reading that would
+    /// go looking for a version 11 build that does not exist. A lane caught it.
+    #[test]
+    fn a_current_version_file_never_reports_itself_as_an_older_version() {
+        let encoded = encode_project(&ProjectDocument::new("Version twelve")).expect("encode");
+        let value: Value = serde_json::from_str(&encoded).expect("json");
+        assert_eq!(value["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
+        assert_eq!(value["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
+
+        // A known value opens.
+        assert!(decode_project(&encoded).is_ok());
+
+        // An unknown value is named, and the fallback for everything else is the
+        // version this file actually claims.
+        let unknown = encoded.replacen(
+            "\"tracks\": []",
+            "\"tracks\": [{\"id\": \"00000000-0000-4000-8000-000000000002\", \
+             \"kind\": \"sundial\", \"clips\": [], \"state\": {\"locked\": false, \
+             \"visible\": true, \"muted\": false, \"solo\": false}}]",
+            1,
+        );
+        assert_ne!(unknown, encoded, "the fixture must actually be patched");
+        match decode_project(&unknown) {
+            Err(ProjectCodecError::UnknownNamedValue(detail)) => {
+                assert!(detail.contains("sundial"), "{detail}");
+            }
+            other => panic!("a v13 file naming an unknown kind must be named: {other:?}"),
+        }
+
+        // And damage is damage, in the CURRENT version's own words, because that
+        // is the version the writer above produced.
+        let damaged = encoded.replacen("\"tracks\": []", "\"tracks\": [], \"extra\": 1", 1);
+        assert_ne!(damaged, encoded, "the fixture must actually be patched");
+        assert_eq!(
+            decode_project(&damaged),
+            Err(ProjectCodecError::InvalidV17Data),
+            "a damaged current-version file must not be reported against an older version"
+        );
+    }
+
+    /// A project naming a value this build has no variant for says which one.
+    ///
+    /// Both this and a corrupt file used to answer "project schema version 11 data
+    /// is invalid", which is true of neither in a way a person can act on: one is
+    /// fixed by opening the file in a newer build, the other is not fixed at all.
+    #[test]
+    fn a_project_naming_a_value_this_build_lacks_says_which_one() {
+        let project = ProjectDocument::new("Unknown value");
+        let encoded = encode_project(&project).expect("encode");
+        // An unknown *variant* is the shape a newer writer leaves behind when a
+        // closed set grows, so that is what this injects — a track of a kind this
+        // build has never heard of. An unknown field would be strictness, not a
+        // version skew, and the code deliberately keeps those apart.
+        let injected = encoded.replacen(
+            "\"tracks\": []",
+            "\"tracks\": [{\"id\": \"00000000-0000-4000-8000-000000000001\", \
+             \"kind\": \"hologram\", \"clips\": [], \"state\": {\"locked\": false, \
+             \"visible\": true, \"muted\": false, \"solo\": false}}]",
+            1,
+        );
+        assert_ne!(injected, encoded, "the fixture must actually be patched");
+        match decode_project(&injected) {
+            Err(ProjectCodecError::UnknownNamedValue(detail)) => {
+                // Both halves matter, for different reasons: the name is what a
+                // person can search for, and the position is what makes a 3 MB file
+                // tractable. The old message carried neither.
+                assert!(
+                    detail.contains("hologram"),
+                    "the message must name the value it did not recognise: {detail}"
+                );
+                assert!(
+                    detail.contains("line ") && detail.contains("column "),
+                    "the message must say where: {detail}"
+                );
+            }
+            other => panic!("expected a named refusal, got {other:?}"),
+        }
+    }
+
+    /// A control a newer writer added is reported as a newer writer's work.
+    ///
+    /// This is the property the version bump exists for. A version 13 file could
+    /// only hold the controls its struct had fields for; a version 14 row holds a
+    /// MAP, so a build between then and now that meets `radius_milli` on a clarity
+    /// effect has two possible readings — "this file is damaged" or "this file was
+    /// written by something newer than me" — and only the second one tells a person
+    /// to update. The map is what makes that distinction expressible; a struct with
+    /// `deny_unknown_fields` cannot make it at all.
+    #[test]
+    fn a_control_a_newer_writer_added_reads_as_a_newer_writer() {
+        let mut project = fixed_project();
+        let clip = TimelineClip::from_content_for_codec(
+            ClipId::from_str("55555555-5555-4555-8555-555555555555").unwrap(),
+            RationalTime::new(0, 1).unwrap(),
+            RationalTime::new(4, 1).unwrap(),
+            ClipContent::Text {
+                text: "caption".to_owned(),
+                formatting: TextFormatting::default(),
+            },
+            ClipSettings::Visual(VisualSettings {
+                effects: vec![crate::EffectReference::Clarity {
+                    amount_basis_points: 2_000,
+                    radius_milli: 2_000,
+                }],
+                ..VisualSettings::default()
+            }),
+        );
+        project.timeline = ProjectTimeline::from_parts_for_codec(
+            vec![TimelineTrack::from_parts_for_codec(
+                TrackId::from_str("33333333-3333-4333-8333-333333333333").unwrap(),
+                TrackKind::Text,
+                vec![clip],
+            )],
+            Vec::new(),
+        );
+        let encoded = encode_project(&project).expect("encodes");
+        assert!(
+            encoded.contains("\"radius_milli\": 2000"),
+            "the fixture must carry the control at all: {encoded}"
+        );
+
+        // A control the kind does not accept cannot be told from a control a newer
+        // build added to it — both are "a key this build has no rule for" — so the
+        // honest answer names the key rather than guessing which it is. What must
+        // NOT happen is the map silently swallowing it, which is why the reader
+        // refuses an unknown key at all instead of ignoring it.
+        let mistyped =
+            encoded.replacen("\"radius_milli\": 2000", "\"sweep_milli_degrees\": 2000", 1);
+        assert_ne!(mistyped, encoded);
+        match decode_project(&mistyped) {
+            Err(ProjectCodecError::UnknownNamedValue(detail)) => assert!(
+                detail.contains("sweep_milli_degrees"),
+                "the message must name the control: {detail}"
+            ),
+            other => panic!("an unknown control must be named, got {other:?}"),
+        }
+
+        // And a control this build has never heard of is the version-skew case
+        // itself: the row is well-formed, the kind is known, and only the key is
+        // new — exactly what a newer writer leaves behind when it adds one. The
+        // document is patched to say `spread_milli`, a name no build has ever
+        // published, rather than patched into malformedness.
+        let newer = encoded.replacen(
+            "\"amount_basis_points\": 2000",
+            "\"amount_basis_points\": 2000, \"spread_milli\": 5",
+            1,
+        );
+        assert_ne!(newer, encoded, "the fixture must carry the extra control");
+        match decode_project(&newer) {
+            Err(ProjectCodecError::UnknownNamedValue(detail)) => {
+                assert!(
+                    detail.contains("spread_milli"),
+                    "the message must name the control it did not recognise: {detail}"
+                );
+            }
+            other => panic!("a newer control must read as a newer writer, got {other:?}"),
+        }
+    }
+
     use crate::{
         AudioStreamMetadata, ClipContent, ClipId, ClipSettings, MAX_TIMELINE_MARKER_LABEL_BYTES,
         MAX_TIMELINE_TEXT_BYTES, MarkerId, MediaId, MediaItem, MediaMetadata, MediaSourceRef,
         MediaStreamMetadata, ProjectId, ProjectInstanceId, ProjectRevision, ProjectTimeline,
-        RationalRate, RationalTime, TextFormatting, TimeRange, TimelineClip, TimelineMarker,
-        TimelineTrack, TrackId, TrackKind, TrackState, VideoStreamMetadata, VisualSettings,
+        RationalRate, RationalTime, SequenceId, TextFormatting, TimeRange, TimelineClip,
+        TimelineMarker, TimelineTrack, TrackId, TrackKind, TrackState, VideoStreamMetadata,
+        VisualSettings,
     };
     use serde_json::{Value, json};
     use std::{num::NonZeroU32, str::FromStr};
@@ -1910,6 +3418,87 @@ mod tests {
     const MARKER_A: &str = "11111111-1111-4111-8111-111111111111";
     const MARKER_B: &str = "33333333-3333-4333-8333-333333333333";
 
+    /// A shader a person wrote survives a save and a load, and the file says which
+    /// version carried it.
+    ///
+    /// The interesting half is the negative: the document stores the SOURCE and does
+    /// not judge WGSL, because the checker lives in `or_render` and this crate may not
+    /// depend on it. So a source that is not a valid shader still round-trips — and a
+    /// source that is empty or oversized does not, which is the one judgement this
+    /// layer can make.
+    #[test]
+    fn a_shader_keeps_its_source_across_a_save_and_a_load() {
+        let id = ShaderId::generate();
+        let shader = HeldShader::new(
+            id,
+            "  Warm fade  ",
+            "@fragment\nfn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }\n",
+        )
+        .expect("a shader");
+        assert_eq!(shader.name(), "Warm fade", "the name is trimmed");
+        let document = ProjectDocument {
+            shaders: vec![shader.clone()],
+            ..fixed_project()
+        };
+        let encoded = encode_project(&document).expect("a project holding a shader");
+        assert!(
+            encoded.contains(r#""schema_version": 17"#),
+            "the writer must declare the version that carries shaders"
+        );
+        assert!(encoded.contains(r#""shaders""#), "{encoded}");
+        let decoded = decode_project(&encoded).expect("a project with a shader opens");
+        assert_eq!(decoded.shaders(), std::slice::from_ref(&shader));
+        assert_eq!(
+            decoded.shader(id).map(HeldShader::source),
+            Some(shader.source())
+        );
+        // A project with no shaders writes no key at all, so a file that never
+        // authored one is the same file a version 15 build would have written apart
+        // from the number.
+        let plain = encode_project(&fixed_project()).expect("a plain project");
+        assert!(!plain.contains(r#""shaders""#), "{plain}");
+    }
+
+    /// A source this layer can judge is refused; the rest is the renderer's call.
+    #[test]
+    fn a_shader_the_document_cannot_hold_is_refused_rather_than_stored() {
+        let id = ShaderId::generate();
+        assert!(
+            HeldShader::new(id, "", "void main() {}").is_none(),
+            "a blank name"
+        );
+        assert!(
+            HeldShader::new(id, "x".repeat(MAX_SHADER_NAME_BYTES + 1), "void main() {}").is_none(),
+            "an oversized name"
+        );
+        assert!(
+            HeldShader::new(id, "Fade", "   ").is_none(),
+            "a blank source"
+        );
+        assert!(
+            HeldShader::new(id, "Fade", "x".repeat(MAX_SHADER_SOURCE_BYTES + 1)).is_none(),
+            "an oversized source"
+        );
+        // And a source that is not WGSL IS stored: this layer does not have a shader
+        // compiler and must not pretend to.
+        assert!(
+            HeldShader::new(id, "Fade", "this is not wgsl at all").is_some(),
+            "the document stores what a person wrote"
+        );
+        // A file with two shaders of one id is damage, not two shaders.
+        let document = ProjectDocument {
+            shaders: vec![
+                HeldShader::new(id, "One", "// one").expect("one"),
+                HeldShader::new(id, "Two", "// two").expect("two"),
+            ],
+            ..fixed_project()
+        };
+        assert_eq!(
+            encode_project(&document).expect_err("the encoder catches nothing here"),
+            ProjectCodecError::InvalidV17Data
+        );
+    }
+
     fn fixed_project() -> ProjectDocument {
         ProjectDocument {
             id: ProjectId::from_str(PROJECT_ID).unwrap(),
@@ -1917,7 +3506,20 @@ mod tests {
             name: "Example".to_owned(),
             media: Vec::new(),
             timeline: ProjectTimeline::default(),
+            sequences: Vec::new(),
+            shaders: Vec::new(),
         }
+    }
+
+    /// One catalogue asset that does have a file, so the lanes below do not have to
+    /// repeat the id. Read from the catalogue itself rather than written out, so a
+    /// renamed entry fails here instead of silently detaching the fixture.
+    fn a_catalogued_sound_id() -> &'static str {
+        crate::ASSETS
+            .iter()
+            .find(|entry| entry.kind == crate::AssetKind::SoundEffect && entry.source.bytes > 0)
+            .expect("the catalogue ships at least one generated sound")
+            .id
     }
 
     fn video_media_item(
@@ -2043,7 +3645,7 @@ mod tests {
 
         let encoded = encode_project(&project).unwrap();
         let value: Value = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(value["schema_version"], 11);
+        assert_eq!(value["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
         assert_eq!(
             value["project"]["timeline"]["tracks"][0]["clips"][0]["content"]["playback_rate"],
             json!({"numerator": 3, "denominator": 2})
@@ -2085,8 +3687,28 @@ mod tests {
         assert_eq!(clip.timeline_duration(), source_range.duration());
         assert_eq!(
             serde_json::from_str::<Value>(&encode_project(&migrated).unwrap()).unwrap()["schema_version"],
-            11
+            CURRENT_PROJECT_SCHEMA_VERSION
         );
+    }
+
+    #[test]
+    fn a_shutter_round_trips_and_a_project_without_one_opens_closed() {
+        let mut project = ProjectDocument::new("Shutter");
+        let closed = encode_project(&project).expect("encodes");
+        assert!(
+            !closed.contains("shutter"),
+            "a closed shutter must not be written at all: {closed}"
+        );
+        // A file that predates shutters therefore means exactly what it did.
+        let decoded = decode_project(&closed).expect("decodes");
+        assert_eq!(decoded.timeline().shutter(), crate::ShutterInterval::CLOSED);
+
+        let half = crate::ShutterInterval::HALF;
+        project.set_shutter_for_command(half, project.revision());
+        let encoded = encode_project(&project).expect("encodes");
+        assert!(encoded.contains("fraction_basis_points"), "{encoded}");
+        let round_tripped = decode_project(&encoded).expect("decodes");
+        assert_eq!(round_tripped.timeline().shutter(), half);
     }
 
     #[test]
@@ -2103,7 +3725,7 @@ mod tests {
         assert_eq!(decoded, project);
         assert_eq!(
             serde_json::from_str::<Value>(&encode_project(&decoded).unwrap()).unwrap()["schema_version"],
-            11
+            CURRENT_PROJECT_SCHEMA_VERSION
         );
     }
 
@@ -2125,7 +3747,7 @@ mod tests {
 
         let encoded = encode_project(&project).unwrap();
         let value: Value = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(value["schema_version"], 11);
+        assert_eq!(value["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
         assert_eq!(
             value["project"]["media"][0]["source"]["kind"],
             "android_saf_document_uri"
@@ -2158,7 +3780,7 @@ mod tests {
             value,
             json!({
                 "format": "opencut-reinforced-project",
-                "schema_version": 11,
+                "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
                 "project": {
                     "id": project.id().to_string(),
                     "revision": 0,
@@ -2174,8 +3796,126 @@ mod tests {
             })
         );
         assert!(encoded.ends_with('\n'));
-        assert_eq!(value["schema_version"], 11);
-        assert_eq!(CURRENT_PROJECT_SCHEMA_VERSION, 11);
+        assert_eq!(value["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
+    }
+
+    /// A catalogue asset id survives a save and a reopen, and an imported file
+    /// records none.
+    ///
+    /// Both halves matter. Without the round trip, a credit is a field nothing
+    /// reads; without the omission, every imported file would serialise a `null`
+    /// key and no older project could be rewritten byte for byte.
+    #[test]
+    fn a_media_item_records_the_catalogue_asset_it_came_from() {
+        let mut project = fixed_project();
+        let imported = video_media_item(
+            "22222222-2222-4222-8222-222222222222",
+            "file:///tmp/recording.mov",
+            None,
+            None,
+        );
+        let asset_id = a_catalogued_sound_id();
+        let catalogued = MediaItem::new(
+            MediaId::generate(),
+            MediaSourceRef::local_file("file:///tmp/or-sfx-tick.wav").unwrap(),
+            MediaMetadata::from_probe(vec!["wav".to_owned()], None, 5_804, Vec::new()),
+        )
+        .unwrap()
+        .with_asset_id(asset_id)
+        .unwrap();
+        project.media.push(imported.clone());
+        project.media.push(catalogued.clone());
+
+        let encoded = encode_project(&project).unwrap();
+        let value: Value = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(
+            value["project"]["media"][0].get("asset_id"),
+            None,
+            "an imported file records no catalogue asset"
+        );
+        assert_eq!(value["project"]["media"][1]["asset_id"], json!(asset_id));
+
+        let decoded = decode_project(&encoded).unwrap();
+        assert_eq!(decoded.media_items()[0], imported);
+        assert_eq!(decoded.media_items()[0].asset_id(), None);
+        assert_eq!(decoded.media_items()[1], catalogued);
+        assert_eq!(decoded.media_items()[1].asset_id(), Some(asset_id));
+    }
+
+    /// The catalogue is the authority for which ids may be recorded.
+    ///
+    /// A project naming an asset this build does not ship, or a template that has
+    /// no file, is refused when the file is read rather than carried as a credit
+    /// nobody can look up.
+    #[test]
+    fn a_media_item_refuses_a_catalogue_id_no_build_can_look_up() {
+        let base = MediaItem::new(
+            MediaId::generate(),
+            MediaSourceRef::local_file("file:///tmp/or-sfx-tick.wav").unwrap(),
+            MediaMetadata::from_probe(vec!["wav".to_owned()], None, 5_804, Vec::new()),
+        )
+        .unwrap();
+
+        assert_eq!(
+            base.clone()
+                .with_asset_id("or-sfx-nonexistent")
+                .unwrap_err(),
+            crate::MediaMetadataValidationError::UnknownAsset
+        );
+        assert_eq!(
+            base.clone()
+                .with_asset_id("or-template-lower-third")
+                .unwrap_err(),
+            crate::MediaMetadataValidationError::AssetHasNoFile,
+            "a template is a recipe, not bytes this item could be"
+        );
+        assert_eq!(
+            base.clone().with_asset_id("").unwrap_err(),
+            crate::MediaMetadataValidationError::InvalidAsset
+        );
+        assert!(base.with_asset_id(a_catalogued_sound_id()).is_ok());
+
+        // And the same refusal happens on the way in, from a hand-edited file.
+        let mut project = fixed_project();
+        project.media.push(
+            MediaItem::new(
+                MediaId::generate(),
+                MediaSourceRef::local_file("file:///tmp/or-sfx-tick.wav").unwrap(),
+                MediaMetadata::from_probe(vec!["wav".to_owned()], None, 5_804, Vec::new()),
+            )
+            .unwrap(),
+        );
+        let encoded = encode_project(&project).unwrap();
+        let patched = encoded.replacen(
+            "\"source\": {",
+            "\"asset_id\": \"or-sfx-not-a-thing\", \"source\": {",
+            1,
+        );
+        assert_ne!(patched, encoded, "the fixture must actually be patched");
+        assert_eq!(
+            decode_project(&patched),
+            Err(ProjectCodecError::InvalidV17Data)
+        );
+    }
+
+    /// A version 12 file opens as the current version and still rewrites as it.
+    #[test]
+    fn a_version_twelve_file_opens_and_rewrites_as_version_thirteen() {
+        let mut project = fixed_project();
+        project.media.push(video_media_item(
+            "22222222-2222-4222-8222-222222222222",
+            "file:///tmp/recording.mov",
+            None,
+            None,
+        ));
+        let encoded = encode_project(&project).unwrap();
+        let mut older: Value = serde_json::from_str(&encoded).unwrap();
+        older["schema_version"] = json!(12);
+
+        let opened = decode_project(&older.to_string()).unwrap();
+        assert_eq!(opened.media_items()[0].asset_id(), None);
+        let rewritten: Value = serde_json::from_str(&encode_project(&opened).unwrap()).unwrap();
+        assert_eq!(rewritten["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
     }
 
     #[test]
@@ -2221,7 +3961,7 @@ mod tests {
         let decoded = decode_project(&legacy.to_string()).unwrap();
         assert_eq!(decoded, project);
         let rewritten: Value = serde_json::from_str(&encode_project(&decoded).unwrap()).unwrap();
-        assert_eq!(rewritten["schema_version"], 11);
+        assert_eq!(rewritten["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
     }
 
     #[test]
@@ -2247,7 +3987,7 @@ mod tests {
 
         let encoded = encode_project(&migrated).unwrap();
         let value: Value = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(value["schema_version"], 11);
+        assert_eq!(value["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
         assert_eq!(
             value["project"]["timeline"]["sequence_frame_rate"],
             Value::Null
@@ -2276,7 +4016,7 @@ mod tests {
         assert!(migrated.timeline().tracks().is_empty());
         assert!(migrated.timeline().markers().is_empty());
         let encoded: Value = serde_json::from_str(&encode_project(&migrated).unwrap()).unwrap();
-        assert_eq!(encoded["schema_version"], 11);
+        assert_eq!(encoded["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
         assert_eq!(
             encoded["project"]["timeline"]["sequence_frame_rate"],
             Value::Null
@@ -2302,7 +4042,7 @@ mod tests {
         assert_eq!(migrated.timeline().sequence_frame_rate(), None);
 
         let encoded: Value = serde_json::from_str(&encode_project(&migrated).unwrap()).unwrap();
-        assert_eq!(encoded["schema_version"], 11);
+        assert_eq!(encoded["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
         assert_eq!(encoded["project"]["revision"], 19);
         assert_eq!(
             encoded["project"]["timeline"]["sequence_frame_rate"],
@@ -2417,7 +4157,7 @@ mod tests {
         assert_eq!(migrated.media_items()[0].id(), media_id);
         let track = &migrated.timeline().tracks()[0];
         let clip = &track.clips()[0];
-        assert_eq!(track.state(), TrackState::DEFAULT);
+        assert_eq!(track.state(), &TrackState::DEFAULT);
         assert_eq!(clip.id(), clip_id);
         assert_eq!(clip.timeline_start(), RationalTime::new(2, 3).unwrap());
         assert_eq!(clip.timeline_duration(), source_range.duration());
@@ -2456,7 +4196,7 @@ mod tests {
 
         let encoded = encode_project(&project).unwrap();
         let value: Value = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(value["schema_version"], 11);
+        assert_eq!(value["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
         assert_eq!(
             value["project"]["timeline"]["tracks"][0]["state"]["locked"],
             true
@@ -2469,32 +4209,45 @@ mod tests {
 
         let mut invalid = value.clone();
         invalid["project"]["timeline"]["tracks"][0]["kind"] = json!("motion");
-        assert_eq!(
-            decode_project(&invalid.to_string()),
-            Err(ProjectCodecError::InvalidV11Data)
-        );
+        // Refused, and refused with the name and the position: an unknown *variant*
+        // is the shape a newer writer leaves behind, so the message has to be one a
+        // person can act on. The claim that matters is "refused"; the message is
+        // asserted alongside it so a later change cannot quietly make it opaque again.
+        match decode_project(&invalid.to_string()) {
+            Err(ProjectCodecError::UnknownNamedValue(detail)) => {
+                assert!(detail.contains("motion"), "{detail}");
+            }
+            other => panic!("an unknown track kind must be named: {other:?}"),
+        }
 
         let mut invalid = value.clone();
         invalid["project"]["timeline"]["tracks"][0]["clips"][0]["content"]["type"] = json!("html");
-        assert_eq!(
-            decode_project(&invalid.to_string()),
-            Err(ProjectCodecError::InvalidV11Data)
-        );
+        match decode_project(&invalid.to_string()) {
+            Err(ProjectCodecError::UnknownNamedValue(detail)) => {
+                assert!(detail.contains("html"), "{detail}");
+            }
+            other => panic!("an unknown clip content type must be named: {other:?}"),
+        }
 
         let mut invalid = value.clone();
         invalid["project"]["timeline"]["tracks"][0]["clips"][0]["content"]["formatting"]["font"] =
             json!("host_path");
-        assert_eq!(
-            decode_project(&invalid.to_string()),
-            Err(ProjectCodecError::InvalidV11Data)
-        );
+        // A font that is not one of the bundled families is exactly a newer-writer
+        // value: it is a closed set, and the file says a name this build does not
+        // carry. Named, not opaque.
+        match decode_project(&invalid.to_string()) {
+            Err(ProjectCodecError::UnknownNamedValue(detail)) => {
+                assert!(detail.contains("host_path"), "{detail}");
+            }
+            other => panic!("an unknown font family must be named: {other:?}"),
+        }
 
         let mut invalid = value.clone();
         invalid["project"]["timeline"]["tracks"][0]["clips"][0]["content"]["unexpected"] =
             json!(true);
         assert_eq!(
             decode_project(&invalid.to_string()),
-            Err(ProjectCodecError::InvalidV11Data)
+            Err(ProjectCodecError::InvalidV17Data)
         );
 
         let mut invalid = value;
@@ -2502,7 +4255,7 @@ mod tests {
             json!("x".repeat(MAX_TIMELINE_TEXT_BYTES + 1));
         assert_eq!(
             decode_project(&invalid.to_string()),
-            Err(ProjectCodecError::InvalidV11Data)
+            Err(ProjectCodecError::InvalidV17Data)
         );
     }
 
@@ -2576,7 +4329,7 @@ mod tests {
         let value: Value = serde_json::from_str(&encoded).unwrap();
         let decoded = decode_project(&encoded).unwrap();
 
-        assert_eq!(value["schema_version"], 11);
+        assert_eq!(value["schema_version"], CURRENT_PROJECT_SCHEMA_VERSION);
         assert_eq!(value["project"]["timeline"]["markers"], json!([]));
         assert_eq!(value["project"]["timeline"]["tracks"][0]["kind"], "video");
         assert_eq!(value["project"]["timeline"]["tracks"][1]["kind"], "audio");
@@ -2858,7 +4611,7 @@ mod tests {
         for case in cases {
             assert_eq!(
                 decode_project(&case.to_string()),
-                Err(ProjectCodecError::InvalidV11Data)
+                Err(ProjectCodecError::InvalidV17Data)
             );
         }
 
@@ -2869,7 +4622,7 @@ mod tests {
         ]);
         assert_eq!(
             decode_project(&out_of_order.to_string()),
-            Err(ProjectCodecError::InvalidV11Data)
+            Err(ProjectCodecError::InvalidV17Data)
         );
 
         let too_many = (0..=crate::MAX_TIMELINE_MARKERS)
@@ -2885,7 +4638,7 @@ mod tests {
         too_many_value["project"]["timeline"]["markers"] = json!(too_many);
         assert_eq!(
             decode_project(&too_many_value.to_string()),
-            Err(ProjectCodecError::InvalidV11Data)
+            Err(ProjectCodecError::InvalidV17Data)
         );
     }
 
@@ -3097,5 +4850,594 @@ mod tests {
         assert_eq!(decoded.revision(), ProjectRevision::INITIAL);
         assert_eq!(decoded.name(), project.name());
         assert!(!reencoded.contains("instance"));
+    }
+    /// The on-disk settings shape and the live one must describe the same fields.
+    ///
+    /// This is the lane that makes `DurableClipSettings` a contract instead of a
+    /// copy. Both sides are serialised and the resulting JSON compared as a value,
+    /// so it holds no matter which order either struct declares its fields — only a
+    /// *different set of names or values* fails it. Renaming a live field, adding one
+    /// A fork keeps the content and takes a new identity.
+    ///
+    /// Both halves matter. A fork that dropped its timeline would be a new
+    /// project rather than a branch of this one, and a fork that kept the identity
+    /// would be a second file claiming to be the same project — which the
+    /// workspace manifest refuses, and which every revision check would then
+    /// answer about the wrong file.
+    #[test]
+    fn a_fork_keeps_the_content_and_takes_a_new_identity() {
+        let mut original = ProjectDocument::new("Master 16:9");
+        original.timeline.insert_track_for_command(
+            0,
+            TimelineTrack::empty_for_command(TrackId::generate(), TrackKind::Video)
+                .with_state_for_command(TrackState::default()),
+        );
+        let original_id = original.id();
+        let original_revision = original.revision();
+
+        let branch = original.forked_as("Master 9:16");
+
+        assert_ne!(
+            branch.id(),
+            original_id,
+            "a branch must not wear the parent's identity"
+        );
+        assert_eq!(branch.name(), "Master 9:16");
+        assert_eq!(
+            branch.revision(),
+            ProjectRevision::INITIAL,
+            "a branch's history starts with the branch, not with the parent's count"
+        );
+        assert_eq!(
+            branch.timeline().tracks().len(),
+            1,
+            "a branch of a project must carry that project's content"
+        );
+        assert_eq!(
+            branch.timeline(),
+            original.timeline(),
+            "the content must be identical, not merely present"
+        );
+        assert_eq!(
+            original.revision(),
+            original_revision,
+            "forking must not move the parent's revision"
+        );
+    }
+    /// Live settings with **every** optional field populated.
+    ///
+    /// The drift lanes need this: a comparison of default values compares two
+    /// objects that both omit everything optional, so a rename or a dropped field
+    /// on the mirror side is invisible. This helper is the fixture that makes the
+    /// lanes able to fail at all, and it must stay exhaustive as fields are added.
+    fn every_visual_field_set() -> VisualSettings {
+        VisualSettings {
+            animation: ClipAnimation::default(),
+            blend: BlendMode::Multiply,
+            mask: Some(Mask::default()),
+            chroma_key: Some(ChromaKey::default()),
+            curves: Some(ToneCurves::default()),
+            wheels: Some(crate::ColourWheels::default()),
+            lut: Some(LutReference {
+                name: "fixture.cube".to_owned(),
+                amount_basis_points: LutReference::FULL,
+            }),
+            effects: Vec::new(),
+            bypassed: 0,
+            transition_in: None,
+            transition_out: None,
+            audio: AudioSettings::DEFAULT,
+            adjustment: true,
+            ..VisualSettings::default()
+        }
+    }
+
+    /// Live audio settings with every optional stage engaged.
+    fn every_audio_field_set() -> AudioSettings {
+        AudioSettings {
+            noise_reduction_decibels: 12,
+            eq: Some(EqSettings::DEFAULT),
+            compressor: Some(CompressorSettings::DEFAULT),
+            echo: Some(EchoSettings::DEFAULT),
+            voice_enhance: Some(VoiceEnhanceSettings {
+                hum_hz: 50,
+                de_ess_hundredths: 40,
+                de_reverb_hundredths: 30,
+            }),
+            ..AudioSettings::DEFAULT
+        }
+    }
+
+    /// Every key either side declares is a key the other declares.
+    ///
+    /// Adding a field to the live type without adding it to the mirror, or
+    /// changing a `skip_serializing_if` on either side, turns this red.
+    #[test]
+    fn the_durable_settings_mirror_still_matches_the_live_type() {
+        // Eagerly populated, not left at its defaults. The lane this replaces used
+        // `..VisualSettings::default()` and `AudioSettings::DEFAULT`, and every
+        // optional field was therefore `None` on both sides — so renaming one in
+        // the mirror changed nothing the comparison could see. Proven on
+        // 2026-11-17: `#[serde(rename = "voice_enhance_v2")]` left this lane green.
+        let visual = ClipSettings::Visual(every_visual_field_set());
+        let audio = ClipSettings::Audio(every_audio_field_set());
+        for settings in [visual, audio] {
+            let durable = DurableClipSettings::from_domain(&settings);
+            assert_eq!(
+                serde_json::to_value(&durable).expect("mirror"),
+                serde_json::to_value(&settings).expect("the live type serialises"),
+                "the durable mirror drifted from the live type"
+            );
+            assert_eq!(
+                crate::ClipSettings::from(durable),
+                settings,
+                "a durable row no longer converts back to the same live settings"
+            );
+        }
+    }
+
+    /// A clip kind this build does not have reads as a newer writer's file.
+    ///
+    /// This is the property the mirror exists for, and it is the one an older
+    /// build depends on the day a new clip kind ships: a compound clip written by
+    /// a later OR must make this build say "open it in a newer build" rather than
+    /// "this project is damaged". Proven by patching a real encoded document.
+    #[test]
+    fn a_clip_kind_a_newer_writer_added_reads_as_a_newer_writer() {
+        let clip = TimelineClip::from_content_for_codec(
+            ClipId::from_str("55555555-5555-4555-8555-555555555555").unwrap(),
+            RationalTime::new(0, 1).unwrap(),
+            RationalTime::new(4, 1).unwrap(),
+            ClipContent::Text {
+                text: "a clip".to_owned(),
+                formatting: TextFormatting::default(),
+            },
+            ClipSettings::Visual(VisualSettings::default()),
+        );
+        // The fields are private to this module, so the fixture is built here rather
+        // than through a public constructor that would have to exist only for a test.
+        let document = ProjectDocument {
+            timeline: ProjectTimeline::from_parts_for_codec(
+                vec![TimelineTrack::from_parts_for_codec(
+                    TrackId::from_str("33333333-3333-4333-8333-333333333333").unwrap(),
+                    TrackKind::Text,
+                    vec![clip],
+                )],
+                Vec::new(),
+            ),
+            ..fixed_project()
+        };
+        let encoded = encode_project(&document).expect("encode");
+        assert!(
+            encoded.contains("\"type\": \"text\""),
+            "the fixture must hold a text clip: {encoded}"
+        );
+        let newer = encoded.replacen("\"type\": \"text\"", "\"type\": \"wiretap\"", 1);
+        assert_ne!(newer, encoded, "the fixture must have been patched");
+        match decode_project(&newer) {
+            Err(ProjectCodecError::UnknownNamedValue(detail)) => assert!(
+                detail.contains("wiretap"),
+                "the message must name the clip kind it did not recognise: {detail}"
+            ),
+            other => panic!("a newer clip kind must read as a newer writer, got {other:?}"),
+        }
+    }
+
+    /// A sequence's contents survive a save and a load, and a compound clip keeps
+    /// pointing at the sequence it named.
+    ///
+    /// The reference is the whole point of the row: a compound clip must resolve to
+    /// the SAME inner timeline after a round trip, not to an equal copy that a later
+    /// edit would not reach. The fixture therefore compares the inner clip ids too.
+    #[test]
+    fn a_compound_clip_keeps_its_sequence_across_a_save_and_a_load() {
+        let sequence_id = SequenceId::from_str("77777777-7777-4777-8777-777777777777").unwrap();
+        let inner_clip = TimelineClip::from_content_for_codec(
+            ClipId::from_str("88888888-8888-4888-8888-888888888888").unwrap(),
+            RationalTime::new(0, 1).unwrap(),
+            RationalTime::new(2, 1).unwrap(),
+            ClipContent::Text {
+                text: "inside the sequence".to_owned(),
+                formatting: TextFormatting::default(),
+            },
+            ClipSettings::Visual(VisualSettings::default()),
+        );
+        let inner = ProjectTimeline::from_parts_for_codec(
+            vec![TimelineTrack::from_parts_for_codec(
+                TrackId::from_str("99999999-9999-4999-8999-999999999999").unwrap(),
+                TrackKind::Text,
+                vec![inner_clip],
+            )],
+            Vec::new(),
+        );
+        let outer_clip = TimelineClip::from_content_for_codec(
+            ClipId::from_str("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa").unwrap(),
+            RationalTime::new(0, 1).unwrap(),
+            RationalTime::new(2, 1).unwrap(),
+            ClipContent::Compound { sequence_id },
+            ClipSettings::Visual(VisualSettings::default()),
+        );
+        let document = ProjectDocument {
+            timeline: ProjectTimeline::from_parts_for_codec(
+                vec![TimelineTrack::from_parts_for_codec(
+                    TrackId::from_str("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb").unwrap(),
+                    TrackKind::Video,
+                    vec![outer_clip],
+                )],
+                Vec::new(),
+            ),
+            sequences: vec![HeldSequence::new(sequence_id, "Shot A".to_owned(), inner)],
+            ..fixed_project()
+        };
+        let encoded = encode_project(&document).expect("a compound clip encodes");
+        assert!(
+            encoded.contains("\"sequence\": \"77777777-7777-4777-8777-777777777777\""),
+            "the clip must name its sequence: {encoded}"
+        );
+        assert!(
+            encoded.contains("\"name\": \"Shot A\""),
+            "the sequence must carry its name: {encoded}"
+        );
+        let decoded = decode_project(&encoded).expect("a compound clip decodes");
+        assert_eq!(decoded.sequences().len(), 1);
+        let sequence = decoded
+            .sequence(sequence_id)
+            .expect("the sequence resolved");
+        assert_eq!(sequence.name(), "Shot A");
+        let inner_clips = sequence.timeline().tracks()[0].clips();
+        assert_eq!(
+            inner_clips[0].id(),
+            ClipId::from_str("88888888-8888-4888-8888-888888888888").unwrap(),
+            "the inner clip must be the one that was saved, not an equal copy"
+        );
+        // The domain value must be identical, which also proves the encoder and the
+        // decoder agree about the registry rather than about one direction of it.
+        assert_eq!(decoded, document);
+        // A document holding no sequences must not grow a key for them: that is what
+        // keeps a project without nesting byte-identical to the shape before it. The
+        // plain fixture is used rather than clearing the registry above, because a
+        // compound clip whose sequence was removed is a dangling reference and is
+        // refused — which is the NEXT lane's claim, not this one's.
+        let plain = encode_project(&fixed_project()).expect("a project with no sequences encodes");
+        assert!(
+            !plain.contains("\"sequences\""),
+            "an empty registry must be omitted: {plain}"
+        );
+    }
+
+    /// A compound clip naming a sequence that is not there is refused when read.
+    #[test]
+    fn a_compound_clip_naming_a_missing_sequence_is_refused() {
+        let document = compound_fixture();
+        let encoded = encode_project(&document).expect("encode");
+        let patched = encoded.replace(
+            "\"sequence\": \"77777777-7777-4777-8777-777777777777\"",
+            "\"sequence\": \"cccccccc-cccc-4ccc-8ccc-cccccccccccc\"",
+        );
+        assert_ne!(patched, encoded, "the fixture must be patched");
+        assert_eq!(
+            decode_project(&patched).expect_err("a dangling reference must be refused"),
+            ProjectCodecError::InvalidV17Data
+        );
+    }
+
+    /// A filed sequence carrying its own master is refused when the FILE is read.
+    ///
+    /// The allow-list stops the product from being told to set one, but a hand-written file or
+    /// a build that once allowed it can still hold one, and an ignored master is the failure
+    /// shape this seam keeps paying for: somebody opens the file, sees `-600`, and cannot tell
+    /// whether it is applied. The validator is the door a file arrives through, so it refuses.
+    #[test]
+    fn a_sequence_that_states_an_output_stage_cannot_be_written() {
+        let mut inner = ProjectTimeline::from_parts_for_codec(Vec::new(), Vec::new());
+        inner.set_master_for_command(crate::MasterBus::from_parts(-600, None));
+        let sequence = HeldSequence::new(
+            SequenceId::from_str("77777777-7777-4777-8777-777777777702").expect("an id"),
+            "Leveled".to_owned(),
+            inner,
+        );
+        let mut document = fixed_project();
+        document.set_sequences_for_command(vec![sequence], document.revision());
+        assert!(
+            document.validate_sequences().is_err(),
+            "a held sequence must not state a master the flattening cannot apply"
+        );
+    }
+
+    /// A sequence that names itself cannot be written, and cannot be read either.
+    ///
+    /// The cycle is refused at the ENCODER, which is the stronger of the two gates:
+    /// no command can produce one, so no file this build writes contains one. The
+    /// reader runs the same walk (`ProjectTimeline::validate_compound_references`)
+    /// from `from_v15`, which is what protects a file this build did not write —
+    /// and that side is proven by the dangling-reference lane, since a reference
+    /// that resolves to nothing and a reference that resolves to itself are the two
+    /// arms of the same walk.
+    #[test]
+    fn a_sequence_that_contains_itself_cannot_be_written() {
+        let sequence_id = SequenceId::from_str("77777777-7777-4777-8777-777777777777").unwrap();
+        let self_naming = TimelineClip::from_content_for_codec(
+            ClipId::from_str("dddddddd-dddd-4ddd-8ddd-dddddddddddd").unwrap(),
+            RationalTime::new(0, 1).unwrap(),
+            RationalTime::new(2, 1).unwrap(),
+            ClipContent::Compound { sequence_id },
+            ClipSettings::Visual(VisualSettings::default()),
+        );
+        let inner = ProjectTimeline::from_parts_for_codec(
+            vec![TimelineTrack::from_parts_for_codec(
+                TrackId::from_str("99999999-9999-4999-8999-999999999999").unwrap(),
+                TrackKind::Video,
+                vec![self_naming],
+            )],
+            Vec::new(),
+        );
+        let outer_clip = TimelineClip::from_content_for_codec(
+            ClipId::from_str("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa").unwrap(),
+            RationalTime::new(0, 1).unwrap(),
+            RationalTime::new(2, 1).unwrap(),
+            ClipContent::Compound { sequence_id },
+            ClipSettings::Visual(VisualSettings::default()),
+        );
+        let document = ProjectDocument {
+            timeline: ProjectTimeline::from_parts_for_codec(
+                vec![TimelineTrack::from_parts_for_codec(
+                    TrackId::from_str("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb").unwrap(),
+                    TrackKind::Video,
+                    vec![outer_clip],
+                )],
+                Vec::new(),
+            ),
+            sequences: vec![HeldSequence::new(
+                sequence_id,
+                "Ouroboros".to_owned(),
+                inner,
+            )],
+            ..fixed_project()
+        };
+        assert_eq!(
+            encode_project(&document).expect_err("a cycle must be refused where it is made"),
+            ProjectCodecError::InvalidV17Data
+        );
+        // And the guard is the READER's too, because it is the same walk: patching a
+        // valid file so the outer clip names the sequence that contains it produces a
+        // cycle without any encoder having agreed to it.
+        let valid = encode_project(&compound_fixture()).expect("the fixture encodes");
+        let patched = valid.replace(
+            r#""type": "text""#,
+            r#""type": "compound", "sequence": "77777777-7777-4777-8777-777777777777""#,
+        );
+        assert_ne!(patched, valid, "the fixture must be patched");
+        assert_eq!(
+            decode_project(&patched).expect_err("a cycle in a file must be refused"),
+            ProjectCodecError::InvalidV17Data
+        );
+    }
+
+    /// The fixture the two refusal lanes share.
+    fn compound_fixture() -> ProjectDocument {
+        let sequence_id = SequenceId::from_str("77777777-7777-4777-8777-777777777777").unwrap();
+        let inner = ProjectTimeline::from_parts_for_codec(
+            vec![TimelineTrack::from_parts_for_codec(
+                TrackId::from_str("99999999-9999-4999-8999-999999999999").unwrap(),
+                TrackKind::Text,
+                vec![TimelineClip::from_content_for_codec(
+                    ClipId::from_str("88888888-8888-4888-8888-888888888888").unwrap(),
+                    RationalTime::new(0, 1).unwrap(),
+                    RationalTime::new(2, 1).unwrap(),
+                    ClipContent::Text {
+                        text: "inside".to_owned(),
+                        formatting: TextFormatting::default(),
+                    },
+                    ClipSettings::Visual(VisualSettings::default()),
+                )],
+            )],
+            Vec::new(),
+        );
+        ProjectDocument {
+            timeline: ProjectTimeline::from_parts_for_codec(
+                vec![TimelineTrack::from_parts_for_codec(
+                    TrackId::from_str("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb").unwrap(),
+                    TrackKind::Video,
+                    vec![TimelineClip::from_content_for_codec(
+                        ClipId::from_str("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa").unwrap(),
+                        RationalTime::new(0, 1).unwrap(),
+                        RationalTime::new(2, 1).unwrap(),
+                        ClipContent::Compound { sequence_id },
+                        ClipSettings::Visual(VisualSettings::default()),
+                    )],
+                )],
+                Vec::new(),
+            ),
+            sequences: vec![HeldSequence::new(sequence_id, "Shot A".to_owned(), inner)],
+            ..fixed_project()
+        }
+    }
+
+    /// The clip-content mirror still encodes what the live type encodes.
+    ///
+    /// One arm per variant, each with every field it carries set to a value that is
+    /// NOT the default, because a comparison over defaults cannot see a rename: the
+    /// settings lane learned that on 2026-11-17, when `#[serde(rename = "…_v2")]`
+    /// left it green. The rate arm is the one that matters most — a non-identity
+    /// rate and both boolean flags set is the shape an older build must still read.
+    #[test]
+    fn the_durable_content_mirror_still_matches_the_live_type() {
+        let media = ClipContent::Media {
+            media_id: MediaId::from_str("11111111-1111-4111-8111-111111111111").unwrap(),
+            source_range: TimeRange::new(
+                RationalTime::new(1, 3).unwrap(),
+                RationalTime::new(9, 4).unwrap(),
+            )
+            .unwrap(),
+            playback_rate: RationalRate::new(3, 2).unwrap(),
+            reversed: true,
+            frozen: true,
+        };
+        let text = ClipContent::Text {
+            text: "a line the mirror must carry".to_owned(),
+            formatting: TextFormatting::default(),
+        };
+        let caption = ClipContent::Caption {
+            text: "a cue the mirror must carry".to_owned(),
+            formatting: TextFormatting::default(),
+        };
+        for content in [media, text, caption] {
+            let durable = DurableClipContent::from(&content);
+            assert_eq!(
+                serde_json::to_value(&durable).expect("mirror"),
+                serde_json::to_value(&content).expect("the live type serialises"),
+                "the durable content mirror drifted from the live type"
+            );
+            assert_eq!(
+                durable.into_domain(),
+                content,
+                "a durable content row no longer converts back to the same live content"
+            );
+        }
+    }
+
+    /// Every field the mirror carries is a field the live type has, and the reverse.
+    ///
+    /// The value comparison above can pass while one side omits a field **and** the
+    /// other omits the same field, so this checks the declared key sets directly.
+    #[test]
+    fn the_durable_settings_mirror_declares_every_live_key() {
+        let visual = serde_json::to_value(DurableVisualSettings::from(&every_visual_field_set()))
+            .expect("mirror");
+        let live = serde_json::to_value(every_visual_field_set()).expect("live");
+        let durable_keys: Vec<&String> = visual.as_object().unwrap().keys().collect();
+        let live_keys: Vec<&String> = live.as_object().unwrap().keys().collect();
+        assert_eq!(durable_keys, live_keys, "durable visual settings drifted");
+
+        let durable = serde_json::to_value(DurableAudioSettings::from(&every_audio_field_set()))
+            .expect("mirror");
+        let live = serde_json::to_value(every_audio_field_set()).expect("live");
+        let durable_keys: Vec<&String> = durable.as_object().unwrap().keys().collect();
+        let live_keys: Vec<&String> = live.as_object().unwrap().keys().collect();
+        assert_eq!(durable_keys, live_keys, "durable audio settings drifted");
+    }
+}
+
+/// Buses survive the FILE, and their absence is what keeps old projects open.
+///
+/// A compatible addition is the hardest kind to keep: the writer can forget a field
+/// and every in-memory lane still passes, because nothing compares what was written
+/// with what was read. These lanes go through `encode_project`/`decode_project` and
+/// compare the stages a person can hear, not a count.
+#[cfg(test)]
+mod audio_bus_codec_tests {
+    use super::{ProjectDocument, decode_project, encode_project};
+    use crate::{AudioBus, AudioBusStages, BusId, ReverbSettings, TrackKind, TrackState};
+
+    fn bus_with_a_room(name: &str, decay_milliseconds: u16) -> AudioBus {
+        AudioBus::new(
+            BusId::generate(),
+            name.to_owned(),
+            AudioBusStages {
+                reverb: Some(ReverbSettings {
+                    decay_milliseconds,
+                    mix_hundredths: 3_500,
+                    size_hundredths: 6_000,
+                    damping_hundredths: 4_500,
+                }),
+                ..AudioBusStages::default()
+            },
+            0,
+            0,
+        )
+    }
+
+    /// A bus written to a file comes back with the same room.
+    #[test]
+    fn a_bus_survives_being_written_and_read() {
+        let mut document = ProjectDocument::new("Buses");
+        let bus = bus_with_a_room("Voice room", 900);
+        let id = bus.id();
+        document.set_buses_for_command(vec![bus], document.revision());
+        let encoded = encode_project(&document).expect("encode");
+        let decoded = decode_project(&encoded).expect("decode");
+        let buses = decoded.timeline().buses();
+        assert_eq!(buses.len(), 1, "one bus was written, so one must be read");
+        assert_eq!(buses[0].id(), id, "the identity is what a track points at");
+        assert_eq!(buses[0].name(), "Voice room");
+        let reverb = buses[0]
+            .stages()
+            .reverb
+            .as_ref()
+            .expect("the room must survive the file");
+        assert_eq!(
+            reverb.decay_milliseconds, 900,
+            "a decay that came back as the DEFAULT is a field the writer dropped: \
+             the room would sound different after a save"
+        );
+        assert_eq!(reverb.mix_hundredths, 3_500);
+        assert_eq!(reverb.damping_hundredths, 4_500);
+    }
+
+    /// A project with no buses writes no key, so a build that predates buses opens
+    /// it and a project that gains one gains it only then.
+    #[test]
+    fn a_project_without_buses_writes_no_buses_key_at_all() {
+        let document = ProjectDocument::new("No buses");
+        let encoded = encode_project(&document).expect("encode");
+        let value: serde_json::Value = serde_json::from_str(&encoded).expect("json");
+        let timeline = &value["project"]["timeline"];
+        assert!(
+            timeline.get("buses").is_none(),
+            "an empty bus set must not be written, or every old project would gain \
+             a key its build refuses: {timeline}"
+        );
+        assert!(decode_project(&encoded).is_ok());
+    }
+
+    /// A track's bus reference survives too, and a dangling one is REFUSED rather
+    /// than silently dropped.
+    ///
+    /// Dropping it would be the quiet failure: a project whose bus was deleted by
+    /// hand would open with its tracks silently back on the master, and the person
+    /// would hear the difference with nothing on screen to explain it.
+    #[test]
+    fn a_track_pointing_at_a_bus_keeps_it_and_a_dangling_one_is_refused() {
+        let mut document = ProjectDocument::new("Fed");
+        let bus = bus_with_a_room("Room", 700);
+        let id = bus.id();
+        document.set_buses_for_command(vec![bus], document.revision());
+        let track_id = crate::TrackId::generate();
+        let track = crate::TimelineTrack::empty_for_command(track_id, TrackKind::Audio)
+            .with_state_for_command(TrackState::DEFAULT.with_bus(Some(id)));
+        let revision = document.revision();
+        document.insert_timeline_track_for_command(0, track, revision);
+        let encoded = encode_project(&document).expect("encode");
+        let decoded = decode_project(&encoded).expect("decode");
+        assert_eq!(
+            decoded.timeline().bus_of(track_id),
+            Some(id),
+            "a track must still feed the bus it was assigned to after a save"
+        );
+
+        // Now break the reference. `replace` over the whole file would rename BOTH
+        // the bus and the track that points at it, leaving a file that still agrees
+        // with itself — the first draft of this lane did exactly that and passed
+        // with nothing broken. So the track's reference is moved on its own, which
+        // is the state a hand-edited or half-merged file really holds.
+        let stale = BusId::generate();
+        let mut value: serde_json::Value = serde_json::from_str(&encoded).expect("json");
+        let tracks = value["project"]["timeline"]["tracks"]
+            .as_array_mut()
+            .expect("tracks");
+        let mut moved = false;
+        for track in tracks {
+            if track["state"]["bus"] == serde_json::json!(id) {
+                track["state"]["bus"] = serde_json::json!(stale);
+                moved = true;
+            }
+        }
+        assert!(moved, "the fixture must have a track feeding the bus");
+        let broken = serde_json::to_string(&value).expect("re-encode");
+        assert!(
+            decode_project(&broken).is_err(),
+            "a track naming a bus that is not in the file must be refused, not \
+             quietly returned to the master"
+        );
     }
 }

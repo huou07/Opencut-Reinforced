@@ -7,3 +7,14 @@ license.workspace = true
 
 [dependencies]
 or_core = { path = "../or_core" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+
+[dev-dependencies]
+# A lane that stages a companion script needs a folder; this host's 7.7 GB `/tmp`
+# tmpfs filled with leftover `or-*` folders because that answer used to be "a unique
+# path, never removed". `or_scratch` removes itself on the way out.
+or_scratch = { path = "../or_scratch" }
+
+[lints]
+workspace = true

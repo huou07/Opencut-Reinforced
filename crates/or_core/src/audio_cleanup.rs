@@ -28,10 +28,23 @@ const CLEANUP_TIMEOUT: Duration = Duration::from_secs(900);
 /// How often the bounded wait checks the child.
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
-/// The noisiest floor this accepts, and the quietest. The range is wide enough for
-/// real material and narrow enough that a typo is refused rather than run.
-const MIN_NOISE_FLOOR_DB: i32 = -120;
-const MAX_NOISE_FLOOR_DB: i32 = -1;
+/// The floor range THIS product accepts, and the range the filter does.
+///
+/// These were two different questions answered by one pair of numbers: the request validator
+/// admitted -120..=-1 while `afftdn` accepts -80..=-20, so a MEASURED floor outside the filter's
+/// range was valid input and a failed run. Driven on this host: a 440 Hz tone at -72 dB measured a
+/// floor below -80, the filter answered `Value … for parameter 'nf' out of range [-80 - -20]`, and
+/// the cleanup reported `CLEANUP_GENERATION_FAILED` on material that is merely quiet — not silent,
+/// which has its own refusal.
+///
+/// The request range is now the INTERSECTION: what this build can actually run. A caller asking for
+/// something the filter cannot do is a bad argument, not a failed render.
+const MIN_NOISE_FLOOR_DB: i32 = FILTER_MIN_NOISE_FLOOR_DB;
+const MAX_NOISE_FLOOR_DB: i32 = FILTER_MAX_NOISE_FLOOR_DB;
+
+/// The floor range FFmpeg's `afftdn` accepts, checked against the SHIPPED binary by running it.
+const FILTER_MIN_NOISE_FLOOR_DB: i32 = -80;
+const FILTER_MAX_NOISE_FLOOR_DB: i32 = -20;
 
 /// FFmpeg's own reduction range for `afftdn`.
 const MAX_REDUCTION_DB: u32 = 97;
@@ -151,6 +164,21 @@ pub fn audio_cleanup_arguments(request: &AudioCleanupRequest) -> Vec<OsString> {
     .collect()
 }
 
+/// Whether two paths name one file on disk.
+///
+/// A plain `==` was here, and it is not the same question: `…/sub/../audio.wav` and `…/audio.wav`
+/// are two `Path`s and one file. Measured on this host — `--out sub/../audio.wav` with
+/// `--source audio.wav` passed the equality check, the filter opened its destination, truncated the
+/// source, and the source was GONE. Comparing resolved paths is the only spelling-independent
+/// answer; `canonicalize` needs both to exist, which they do here, and falls back to the literal
+/// comparison when they do not.
+fn names_the_same_file(left: &Path, right: &Path) -> bool {
+    match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => left == right,
+    }
+}
+
 /// Reduces noise in `request.source`, writing `request.destination`.
 ///
 /// The process is bounded: a helper that does not finish inside [`CLEANUP_TIMEOUT`]
@@ -164,7 +192,7 @@ pub fn clean_audio(request: &AudioCleanupRequest) -> Result<AudioCleanupResult, 
         ));
     }
     if request.destination.as_os_str().is_empty()
-        || request.destination == request.source
+        || names_the_same_file(&request.destination, &request.source)
         || request.destination.is_dir()
     {
         return Err(AudioCleanupError::new(
@@ -188,9 +216,35 @@ pub fn clean_audio(request: &AudioCleanupRequest) -> Result<AudioCleanupResult, 
         ));
     }
 
+    // THE FILTER WRITES TO A STAGING FILE, not to the destination.
+    //
+    // The failure paths below delete the destination, which is right for a file this run half-wrote
+    // and wrong for one that was already there: a cleanup that fails used to destroy the previous
+    // result. Measured before this change — a destination holding a good 88 kB WAV became
+    // `CLEANUP_GENERATION_FAILED` AND the good result was gone.
+    //
+    // Staged beside the destination (same directory, so a rename is atomic on one filesystem) and
+    // published only on success. `.or-cleanup-` keeps it out of the way of a person's own files, and
+    // it carries the pid so two cleanups into one folder cannot collide.
+    let staging = request.destination.with_file_name(format!(
+        // NO trailing `.part`: ffmpeg infers the output container from the extension, so a staging
+        // name ending in `.part` made every run fail with `GenerationFailed` — the first version of
+        // this fix did exactly that. The leading dot and the pid keep it out of the way instead.
+        ".or-cleanup-{}-{}",
+        std::process::id(),
+        request
+            .destination
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    ));
+    let staged_request = AudioCleanupRequest {
+        destination: staging.clone(),
+        ..request.clone()
+    };
     let executable = ffmpeg_executable();
     let mut child = Command::new(&executable)
-        .args(audio_cleanup_arguments(request))
+        .args(audio_cleanup_arguments(&staged_request))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -202,7 +256,9 @@ pub fn clean_audio(request: &AudioCleanupRequest) -> Result<AudioCleanupResult, 
         match child.try_wait() {
             Ok(Some(status)) => {
                 if !status.success() {
-                    let _ = std::fs::remove_file(&request.destination);
+                    // The STAGING file, never the destination: whatever was there before this run
+                    // is not this run's to delete.
+                    let _ = std::fs::remove_file(&staging);
                     return Err(AudioCleanupError::new(
                         AudioCleanupErrorCode::GenerationFailed,
                     ));
@@ -213,14 +269,14 @@ pub fn clean_audio(request: &AudioCleanupRequest) -> Result<AudioCleanupResult, 
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
-                    let _ = std::fs::remove_file(&request.destination);
+                    let _ = std::fs::remove_file(&staging);
                     return Err(AudioCleanupError::new(AudioCleanupErrorCode::TimedOut));
                 }
                 std::thread::sleep(POLL_INTERVAL);
             }
             Err(_) => {
                 let _ = child.kill();
-                let _ = std::fs::remove_file(&request.destination);
+                let _ = std::fs::remove_file(&staging);
                 return Err(AudioCleanupError::new(
                     AudioCleanupErrorCode::GenerationFailed,
                 ));
@@ -228,15 +284,18 @@ pub fn clean_audio(request: &AudioCleanupRequest) -> Result<AudioCleanupResult, 
         }
     }
 
-    let bytes_written = std::fs::metadata(&request.destination)
+    let bytes_written = std::fs::metadata(&staging)
         .map(|metadata| metadata.len())
         .unwrap_or(0);
     if bytes_written == 0 {
-        let _ = std::fs::remove_file(&request.destination);
+        let _ = std::fs::remove_file(&staging);
         return Err(AudioCleanupError::new(
             AudioCleanupErrorCode::GenerationFailed,
         ));
     }
+    // Published only now, so a failure leaves the previous result exactly as it was.
+    std::fs::rename(&staging, &request.destination)
+        .map_err(|_| AudioCleanupError::new(AudioCleanupErrorCode::GenerationFailed))?;
 
     Ok(AudioCleanupResult {
         destination: request.destination.clone(),
@@ -443,6 +502,183 @@ pub fn measure_noise_floor_db(
     Ok(floor)
 }
 
+/// One line of a build report: what the packaged FFmpeg says it can write.
+///
+/// The mission asks for an audit of the runtime OR **ships**, not of whatever
+/// `ffmpeg` a developer has on `PATH`. The packaged build is configured
+/// `--disable-everything` with an explicit whitelist, so a table copied from a
+/// distribution build describes a different program. The `or` binary deliberately
+/// links no FFmpeg at all (it spawns the helper), so the only honest way to ask
+/// is to spawn the same helper every other media path spawns and read what it
+/// prints.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FfmpegBuildCapabilities {
+    /// Path of the helper that was asked.
+    pub executable: PathBuf,
+    /// Whether that path is the program this package carries, an override, or
+    /// whatever `PATH` answered. A capability report from a `PATH` helper
+    /// describes a DIFFERENT program than the one the export writer links.
+    pub provenance: crate::media_helpers::HelperProvenance,
+    /// Muxer names this build reports as `E` (writable), sorted.
+    pub muxers: Vec<String>,
+    /// Encoder names this build reports, sorted. Includes both audio and video;
+    /// [`Self::video_encoders`] and [`Self::audio_encoders`] split them.
+    pub encoders: Vec<String>,
+}
+
+impl FfmpegBuildCapabilities {
+    /// Video encoder names, recognised by the `V` in FFmpeg's own listing.
+    pub fn video_encoders(&self) -> Vec<&str> {
+        self.encoders
+            .iter()
+            .map(String::as_str)
+            .filter(|name| VIDEO_ENCODER_NAMES.contains(name))
+            .collect()
+    }
+
+    /// Audio encoder names, recognised the same way.
+    pub fn audio_encoders(&self) -> Vec<&str> {
+        self.encoders
+            .iter()
+            .map(String::as_str)
+            .filter(|name| AUDIO_ENCODER_NAMES.contains(name))
+            .collect()
+    }
+
+    /// Whether this build carries a writer for the named container.
+    pub fn has_muxer(&self, name: &str) -> bool {
+        self.muxers.iter().any(|muxer| muxer == name)
+    }
+
+    /// Whether this build carries the named encoder.
+    pub fn has_encoder(&self, name: &str) -> bool {
+        self.encoders.iter().any(|encoder| encoder == name)
+    }
+}
+
+/// Encoder names the export dialog can offer, by media kind.
+///
+/// These are *candidate* names to classify an FFmpeg listing with, not a claim
+/// that they exist. An FFmpeg listing prints a `V` or `A` column that says the
+/// same thing, but parsing that column couples this code to the exact column
+/// positions of a help table; matching known names is stable across builds and
+/// lets the caller report "carried but not selected" separately from "absent".
+const VIDEO_ENCODER_NAMES: &[&str] = &[
+    "ffv1",
+    "h264_videotoolbox",
+    "h264_nvenc",
+    "h264_mf",
+    "h264_vaapi",
+    "libx264",
+    "libvpx-vp9",
+    "libsvtav1",
+    "libaom-av1",
+    "prores_ks",
+    "png",
+    "tiff",
+    "mpeg4",
+    "h263",
+];
+const AUDIO_ENCODER_NAMES: &[&str] = &[
+    "aac",
+    "libopus",
+    "pcm_s16le",
+    "pcm_s24le",
+    "flac",
+    "libmp3lame",
+    "mp3",
+];
+
+/// Audits the packaged FFmpeg build by asking it.
+///
+/// **Two spawns, not one.** These are not flags FFmpeg accumulates: each listing
+/// option prints its table and exits when it is reached, so `-muxers -encoders`
+/// in one command prints the container table and stops — measured on the shipped
+/// 8.1.3 build, which answered with `Formats:` and nothing else. Asking twice is
+/// the only way to see both.
+///
+/// A build that cannot be resolved or that exits non-zero is an error rather than
+/// an empty capability set, because "no muxers" and "no helper" have different
+/// fixes.
+pub fn describe_ffmpeg_build() -> Result<FfmpegBuildCapabilities, AudioCleanupError> {
+    let executable = crate::media_helpers::ffmpeg_executable();
+    let muxers = parse_helper_listing(&ask_helper(&executable, "-muxers")?, "Formats:");
+    let encoders = parse_helper_listing(&ask_helper(&executable, "-encoders")?, "Encoders:");
+    Ok(FfmpegBuildCapabilities {
+        executable,
+        provenance: crate::media_helpers::ffmpeg_provenance(),
+        muxers,
+        encoders,
+    })
+}
+
+/// Runs one listing option and returns its table, or a stable failure code.
+fn ask_helper(executable: &Path, listing: &str) -> Result<String, AudioCleanupError> {
+    let output = Command::new(executable)
+        .args(["-hide_banner", listing])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|_| AudioCleanupError::new(AudioCleanupErrorCode::BackendUnavailable))?;
+    if !output.status.success() {
+        return Err(AudioCleanupError::new(
+            AudioCleanupErrorCode::BackendUnavailable,
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Reads the names out of one FFmpeg `-muxers` or `-encoders` table.
+///
+/// FFmpeg prints a banner, a heading, and then indented rows of the form
+/// ` E  name   description` or ` V....D name  description`. The name is the
+/// token after the flags column. A heading with no rows is an empty capability
+/// list, which is exactly what a `--disable-everything` build with an empty
+/// whitelist would report.
+fn parse_helper_listing(text: &str, heading: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut inside = false;
+    for line in text.lines() {
+        if line.trim() == heading {
+            inside = true;
+            continue;
+        }
+        if !inside {
+            continue;
+        }
+        // A blank line or a new heading ends the table. FFmpeg's headings sit at
+        // column zero and every row is indented, so a line with no leading space
+        // is the next section — which is why `-muxers -encoders` in one spawn
+        // does not report the encoder table as more containers.
+        if line.trim().is_empty() || !line.starts_with(' ') {
+            break;
+        }
+        let mut fields = line.split_whitespace();
+        let Some(flags) = fields.next() else {
+            continue;
+        };
+        // Entries that cannot be written carry a leading `D`, not a space; the
+        // flags column is always the first field and is never the name.
+        if !flags.starts_with('E') && !flags.starts_with('V') && !flags.starts_with('A') {
+            continue;
+        }
+        let Some(name) = fields.next() else {
+            continue;
+        };
+        // The table opens with a legend of its own flag letters (` V..... = Video`,
+        // ` .E = Muxing supported`) and a `------` rule. Those lines satisfy the
+        // flags test above, so they are skipped by their second field being `=`
+        // or a run of dashes rather than by position — a build that adds a legend
+        // row must not become a build with an encoder called `=`.
+        if name == "=" || name.starts_with('-') || name.starts_with('=') {
+            continue;
+        }
+        names.push(name.to_owned());
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
 /// Measures a file's own noise floor at the default percentile.
 pub fn measure_noise_floor(source: &Path) -> Result<i32, AudioCleanupError> {
     measure_noise_floor_db(source, NOISE_FLOOR_PERCENTILE)
@@ -494,6 +730,62 @@ mod tests {
     }
 
     #[test]
+    fn a_destination_that_is_the_source_under_another_spelling_is_refused() {
+        // The guard compared `Path`s, and two spellings of one file are two `Path`s. Measured on
+        // this host: `--out sub/../audio.wav` with `--source audio.wav` passed the equality check,
+        // the filter opened its DESTINATION (which is the source), truncated it, and the source was
+        // gone. The refusal has to be about the FILE, not the string.
+        let scratch = or_scratch::Scratch::new("cleanup-alias");
+        let source = scratch.path().join("audio.wav");
+        std::fs::write(&source, b"not really a wav, but it exists").unwrap();
+        std::fs::create_dir(scratch.path().join("sub")).unwrap();
+        let alias = scratch.path().join("sub").join("..").join("audio.wav");
+        assert_ne!(alias, source, "the two spellings must differ as paths");
+        assert_eq!(
+            std::fs::canonicalize(&alias).unwrap(),
+            std::fs::canonicalize(&source).unwrap(),
+            "but they name one file"
+        );
+
+        let error = clean_audio(&AudioCleanupRequest {
+            destination: alias,
+            ..AudioCleanupRequest {
+                source: source.clone(),
+                ..request()
+            }
+        })
+        .unwrap_err();
+        assert_eq!(error.code(), AudioCleanupErrorCode::InvalidArguments);
+        assert_eq!(
+            std::fs::read(&source).unwrap(),
+            b"not really a wav, but it exists",
+            "the source must be untouched"
+        );
+    }
+
+    #[test]
+    fn a_destination_that_is_a_different_file_is_still_allowed() {
+        // The guard must not become "no clean-up may write where a file exists": an existing
+        // destination that is NOT the source is ordinary.
+        let scratch = or_scratch::Scratch::new("cleanup-elsewhere");
+        let source = scratch.path().join("audio.wav");
+        std::fs::write(&source, b"source").unwrap();
+        let destination = scratch.path().join("out.wav");
+        std::fs::write(&destination, b"an older result").unwrap();
+        assert!(!names_the_same_file(&destination, &source));
+
+        // Refused for the missing helper rather than for the destination, which is the claim: the
+        // path check passed. This host may or may not have ffmpeg, so the code is not asserted.
+        let _ = clean_audio(&AudioCleanupRequest {
+            destination,
+            ..AudioCleanupRequest {
+                source,
+                ..request()
+            }
+        });
+    }
+
+    #[test]
     fn a_missing_source_is_refused_before_the_helper_runs() {
         let error = clean_audio(&AudioCleanupRequest {
             source: PathBuf::from("/tmp/or-no-such-source-4e2.wav"),
@@ -501,6 +793,67 @@ mod tests {
         })
         .unwrap_err();
         assert_eq!(error.code(), AudioCleanupErrorCode::InvalidArguments);
+    }
+
+    #[test]
+    fn the_accepted_floor_range_is_the_one_the_filter_accepts() {
+        // The validator admitted -120..=-1 while `afftdn` accepts -80..=-20, so a MEASURED floor
+        // outside the filter's range was valid input and a failed run. Driven on this host: a
+        // 440 Hz tone at -72 dB measured below -80, the filter answered `Value … for parameter 'nf'
+        // out of range [-80 - -20]`, and the cleanup reported GENERATION_FAILED on material that was
+        // merely quiet.
+        assert_eq!(MIN_NOISE_FLOOR_DB, FILTER_MIN_NOISE_FLOOR_DB);
+        assert_eq!(MAX_NOISE_FLOOR_DB, FILTER_MAX_NOISE_FLOOR_DB);
+        // Both ends, because a range that is right at one end and wrong at the other is the shape
+        // this defect had.
+        for out_of_range in [FILTER_MIN_NOISE_FLOOR_DB - 1, FILTER_MAX_NOISE_FLOOR_DB + 1] {
+            let error = clean_audio(&AudioCleanupRequest {
+                noise_floor_db: out_of_range,
+                ..request()
+            })
+            .unwrap_err();
+            assert_eq!(
+                error.code(),
+                AudioCleanupErrorCode::InvalidArguments,
+                "a floor the filter cannot run must be a bad argument, not a failed render"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cleanup_never_removes_the_destination_it_was_given() {
+        // The failure paths used `remove_file(&request.destination)`, which is right for a file this
+        // run half-wrote and wrong for one that was already there. Measured: a destination holding a
+        // good 88 kB WAV became GENERATION_FAILED and the good result was gone.
+        //
+        // The permanent rule is checked in the SOURCE, because a fixture cannot reach it
+        // deterministically: ffmpeg opens its OUTPUT last, so a bad INPUT leaves the destination
+        // untouched and a lane built on one stays green under the old code. This is the same move
+        // the render-pool lane makes — the property belongs to the file, and the file is readable.
+        let source =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/audio_cleanup.rs"))
+                .expect("the crate's own source");
+        let body_start = source
+            .find("pub fn clean_audio(")
+            .expect("clean_audio exists");
+        let body = &source[body_start..];
+        let body_end = body.find("\n}\n").expect("clean_audio ends");
+        let body = &body[..body_end];
+        assert!(
+            !body.contains("remove_file(&request.destination)"),
+            "clean_audio must never delete the destination it was given: a failed run has no claim \
+             on a file that was already there"
+        );
+        assert!(
+            body.contains("remove_file(&staging)"),
+            "clean_audio must clean up its own staging file"
+        );
+        // And the staging name must keep the extension, or ffmpeg cannot infer its container — the
+        // first version of this fix staged as `.part` and every run failed.
+        assert!(
+            body.contains(r#".or-cleanup-{}-{}"#),
+            "the staging name must not add a suffix of its own"
+        );
     }
 
     #[test]
@@ -623,6 +976,11 @@ mod tests {
         // The resolver takes the override first, so a path that cannot exist makes
         // the spawn fail without touching the real helper.
         let previous = std::env::var_os(crate::media_helpers::FFMPEG_PATH_ENVIRONMENT_VARIABLE);
+        // SAFETY: `set_var`/`remove_var` are unsafe because an environment change
+        // races any other thread reading the environment. This test owns the
+        // variable for its whole body, runs no concurrent helper spawn of its
+        // own, and restores the previous value below; the caveat is the one
+        // `std` documents, not a data race this code introduces.
         unsafe {
             std::env::set_var(
                 crate::media_helpers::FFMPEG_PATH_ENVIRONMENT_VARIABLE,
@@ -637,16 +995,113 @@ mod tests {
         )
         .unwrap_err();
         match previous {
+            // SAFETY: see above; this is the restore half of the same
+            // single-owner window.
             Some(value) => unsafe {
                 std::env::set_var(
                     crate::media_helpers::FFMPEG_PATH_ENVIRONMENT_VARIABLE,
                     value,
                 )
             },
+            // SAFETY: the variable was unset before the test and no other thread
+            // reads it during the window; this restores that state.
             None => unsafe {
                 std::env::remove_var(crate::media_helpers::FFMPEG_PATH_ENVIRONMENT_VARIABLE)
             },
         }
         assert_eq!(error.code(), AudioCleanupErrorCode::BackendUnavailable);
+    }
+}
+
+#[cfg(test)]
+mod build_capability_tests {
+    use super::parse_helper_listing;
+
+    /// A listing with the shipped build's shape: a flags column, then the name,
+    /// then a description that may contain anything.
+    const SHIPPED: &str = "\
+Formats:
+ D.. = Demuxing supported
+ .E. = Muxing supported
+ ..d = Is a device
+ ---
+  E  image2          image2 sequence
+  E  matroska        Matroska
+  E  mp4             MP4 (MPEG-4 Part 14)
+   D  avi             AVI (Audio Video Interleaved)
+Encoders:
+ V..... = Video
+ A..... = Audio
+ ------
+ V.S..D ffv1              FFmpeg video codec #1
+ V....D h264_videotoolbox VideoToolbox H.264 Encoder (codec h264)
+ A....D aac               AAC (Advanced Audio Coding)
+ A....D pcm_s16le         PCM signed 16-bit little-endian
+";
+
+    #[test]
+    fn only_writable_containers_are_reported() {
+        let muxers = parse_helper_listing(SHIPPED, "Formats:");
+        assert_eq!(muxers, vec!["image2", "matroska", "mp4"]);
+        // A demux-only container must not appear: the audit answers "what can
+        // this build write", and an `.E` column is the difference.
+        assert!(!muxers.contains(&"avi".to_owned()));
+    }
+
+    #[test]
+    fn encoder_names_are_read_past_the_flags_column() {
+        let encoders = parse_helper_listing(SHIPPED, "Encoders:");
+        assert_eq!(
+            encoders,
+            vec!["aac", "ffv1", "h264_videotoolbox", "pcm_s16le"]
+        );
+    }
+
+    /// A heading that never appears yields nothing rather than the whole file,
+    /// which is what stops a renamed heading from silently reporting every word
+    /// in the banner as an encoder.
+    #[test]
+    fn a_missing_heading_reports_nothing() {
+        assert!(parse_helper_listing(SHIPPED, "Codecs:").is_empty());
+    }
+
+    /// The table ends at the first blank line, so a section after it is not
+    /// swallowed into the previous list.
+    #[test]
+    fn a_blank_line_ends_the_table() {
+        let text = "Encoders:\n A....D aac  AAC\n\nEncoders:\n A....D libopus  Opus\n";
+        assert_eq!(parse_helper_listing(text, "Encoders:"), vec!["aac"]);
+    }
+
+    /// The classifier splits a real listing into video and audio by known names,
+    /// and an unknown name is reported by neither even though it was listed.
+    #[test]
+    fn encoders_are_split_into_video_and_audio_by_name() {
+        use super::FfmpegBuildCapabilities;
+        use std::path::PathBuf;
+        let capabilities = FfmpegBuildCapabilities {
+            executable: PathBuf::from("ffmpeg"),
+            provenance: crate::media_helpers::HelperProvenance::Path,
+            muxers: vec!["matroska".to_owned()],
+            encoders: vec![
+                "aac".to_owned(),
+                "ffv1".to_owned(),
+                "libopus".to_owned(),
+                "pcm_s16le".to_owned(),
+                "some_new_encoder".to_owned(),
+            ],
+        };
+        assert_eq!(capabilities.video_encoders(), vec!["ffv1"]);
+        assert_eq!(
+            capabilities.audio_encoders(),
+            vec!["aac", "libopus", "pcm_s16le"]
+        );
+        assert!(capabilities.has_muxer("matroska"));
+        assert!(!capabilities.has_muxer("webm"));
+        assert!(capabilities.has_encoder("ffv1"));
+        assert!(!capabilities.has_encoder("prores_ks"));
+        // Listed but unclassified: neither kind claims it.
+        assert!(!capabilities.video_encoders().contains(&"some_new_encoder"));
+        assert!(!capabilities.audio_encoders().contains(&"some_new_encoder"));
     }
 }

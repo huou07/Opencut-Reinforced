@@ -28,7 +28,6 @@ env:
     --disable-doc
     --disable-autodetect
     --disable-everything
-    --disable-asm
     --disable-avdevice
     --disable-avfilter
     --enable-protocol=file
@@ -47,6 +46,8 @@ env:
     --enable-encoder=mpeg4
     --enable-muxer=image2
     --enable-muxer=image2pipe
+    --enable-muxer=rawvideo
+    --enable-encoder=rawvideo
     --enable-filter=scale
     --enable-filter=setpts
     --enable-filter=format

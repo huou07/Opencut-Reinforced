@@ -7,8 +7,8 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `view`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `run_view`, `view`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`
 
 /// Every tool this build can manage on this machine, already probed.
 ///
@@ -35,6 +35,132 @@ Future<List<String>> readyExternalTools() =>
 /// reports why instead of flashing a window and dying.
 Future<ExternalToolLaunch> launchExternalTool({required String id}) =>
     RustLib.instance.api.crateApiExternalToolsLaunchExternalTool(id: id);
+
+/// Every companion that has run on this machine, with what it is doing now.
+///
+/// The panel reads this on open and while a run is in flight, so a job started
+/// by `or tools start` shows up in the app and a job started by a button is
+/// visible to the CLI: one record, two surfaces.
+Future<List<CompanionRunView>> companionRuns() =>
+    RustLib.instance.api.crateApiExternalToolsCompanionRuns();
+
+/// Starts a companion's one-click job in the background.
+///
+/// The catalog states the command and the file it writes; the caller names only
+/// the tool, so no screen builds a command line.
+Future<CompanionRunView> startCompanionJob({required String id}) =>
+    RustLib.instance.api.crateApiExternalToolsStartCompanionJob(id: id);
+
+/// What the file a job would render actually holds, when the tool can be asked.
+///
+/// A `.riv` may carry several artboards and, on each, both an animation and a state
+/// machine, so "render it" is a choice the person has not made yet. A panel that started
+/// the job anyway would render one of several answers and never say which. A format that
+/// holds exactly one thing answers `None`, which is not an error.
+Future<String?> describeCompanionInput({
+  required String id,
+  required String inputPath,
+}) => RustLib.instance.api.crateApiExternalToolsDescribeCompanionInput(
+  id: id,
+  inputPath: inputPath,
+);
+
+/// Starts a job that needs one file, with the file the person picked.
+///
+/// The file is passed through untouched: OR never copies or moves a source the
+/// person owns. A job that declares no file ignores this and runs as usual.
+Future<CompanionRunView> startCompanionJobWithInput({
+  required String id,
+  required String inputPath,
+}) => RustLib.instance.api.crateApiExternalToolsStartCompanionJobWithInput(
+  id: id,
+  inputPath: inputPath,
+);
+
+/// Starts a job with the file the person picked AND what they chose about it.
+///
+/// A `.riv` holding four artboards needs to be told which one; the choices travel as the
+/// names the program accepts, so a panel never builds a command line and a new choice is
+/// a field here rather than a string a screen concatenates.
+Future<CompanionRunView> startCompanionJobWithChoices({
+  required String id,
+  required String inputPath,
+  String? artboard,
+  String? stateMachine,
+  String? animation,
+}) => RustLib.instance.api.crateApiExternalToolsStartCompanionJobWithChoices(
+  id: id,
+  inputPath: inputPath,
+  artboard: artboard,
+  stateMachine: stateMachine,
+  animation: animation,
+);
+
+/// Stops whatever that tool is running here.
+Future<CompanionRunView> stopCompanionJob({required String id}) =>
+    RustLib.instance.api.crateApiExternalToolsStopCompanionJob(id: id);
+
+/// A companion's background run, as the panel shows it.
+class CompanionRunView {
+  final String id;
+  final bool running;
+  final int pid;
+
+  /// The command a person would type to repeat this run.
+  final String command;
+  final String? output;
+  final String log;
+  final BigInt elapsedSeconds;
+  final int? exitCode;
+
+  /// The last line the tool printed.
+  final String lastLine;
+
+  /// One sentence: running, finished, or stopped without a word.
+  final String detail;
+
+  const CompanionRunView({
+    required this.id,
+    required this.running,
+    required this.pid,
+    required this.command,
+    this.output,
+    required this.log,
+    required this.elapsedSeconds,
+    this.exitCode,
+    required this.lastLine,
+    required this.detail,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      running.hashCode ^
+      pid.hashCode ^
+      command.hashCode ^
+      output.hashCode ^
+      log.hashCode ^
+      elapsedSeconds.hashCode ^
+      exitCode.hashCode ^
+      lastLine.hashCode ^
+      detail.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CompanionRunView &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          running == other.running &&
+          pid == other.pid &&
+          command == other.command &&
+          output == other.output &&
+          log == other.log &&
+          elapsedSeconds == other.elapsedSeconds &&
+          exitCode == other.exitCode &&
+          lastLine == other.lastLine &&
+          detail == other.detail;
+}
 
 /// What happened when a person asked to open a companion.
 class ExternalToolLaunch {
@@ -98,6 +224,15 @@ class ExternalToolView {
   /// True when OR may launch this tool right now.
   final bool launchable;
 
+  /// The one-click job this tool offers, when it has one.
+  final String? jobLabel;
+
+  /// The file that job must be given first, when it cannot run without one.
+  final String? jobInputLabel;
+
+  /// Extensions the picker offers for that file, without the dot.
+  final List<String> jobInputExtensions;
+
   const ExternalToolView({
     required this.id,
     required this.name,
@@ -123,6 +258,9 @@ class ExternalToolView {
     this.executable,
     required this.detail,
     required this.launchable,
+    this.jobLabel,
+    this.jobInputLabel,
+    required this.jobInputExtensions,
   });
 
   @override
@@ -150,7 +288,10 @@ class ExternalToolView {
       version.hashCode ^
       executable.hashCode ^
       detail.hashCode ^
-      launchable.hashCode;
+      launchable.hashCode ^
+      jobLabel.hashCode ^
+      jobInputLabel.hashCode ^
+      jobInputExtensions.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -180,5 +321,8 @@ class ExternalToolView {
           version == other.version &&
           executable == other.executable &&
           detail == other.detail &&
-          launchable == other.launchable;
+          launchable == other.launchable &&
+          jobLabel == other.jobLabel &&
+          jobInputLabel == other.jobInputLabel &&
+          jobInputExtensions == other.jobInputExtensions;
 }

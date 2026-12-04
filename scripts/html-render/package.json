@@ -1,0 +1,13 @@
+{
+  "name": "or-html-render",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Renders an HTML/CSS/JS page to a PNG sequence with Chromium; OR keeps no browser or JS runtime of its own.",
+  "license": "MIT",
+  "scripts": {
+    "render": "node render.js"
+  },
+  "dependencies": {
+    "puppeteer": "13.7.0"
+  }
+}

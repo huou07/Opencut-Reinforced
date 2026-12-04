@@ -1,14 +1,105 @@
 # Export and render performance
 
-Last reviewed: 2026-11-07
+Last reviewed: 2026-11-13
 
-Scope: how export and render throughput is measured on a real host, the rows
-each machine has recorded, and what those rows already prove about the
-pipeline. Workload definitions and the profile contract live in
-[export](../features/export.md); this document only carries measurements and the
-commands that produce them.
+Scope: how export and render throughput is measured on a real host, the hosts it
+is measured on, what the rows prove, the current ceilings, and the index of the
+campaign pages that carry the dated numbers. Workload definitions and the
+profile contract live in [export](../features/export.md); the contract each
+number is held against is in
+[specs/features/export/spec.md](../specs/features/export/spec.md).
 
-## Measuring
+Every row in this family was produced by the harnesses and the product build
+described below. A page holds one measurement campaign whole, because most rows
+interleave the three profiles in one session and a profile split would separate
+arms that were taken back to back.
+
+## Current ceilings
+
+The numbers a new row is read against, at the revision named in each campaign
+page. Whole project, the owner's 9 142-frame project at 1920x1080 Quality:
+
+| Host | MKV (FFV1) | WebM (VP9) | MP4 (H.264) |
+|---|---:|---:|---:|
+| macOS M5 | 164.0-223.2 fps | 94.5-125.7 fps | 266.4-267.6 fps |
+| Debian i5-13500T | 67.2-67.5 fps | 54.3-54.7 fps | 181.7-188.4 fps |
+| Windows Core 5 120U | 41.6-42.5 fps | 24.6-31.2 fps | 40.5-85.9 fps |
+
+All three rows are post-[SIMD build](performance/2026-11-12-simd-build.md),
+and on each host an `arch=c` control prefix rebuilt from the same recipe
+reproduced the older figure (macOS 170.2 fps against a 171-176 ceiling, Debian
+93.2 against a 93.6-90.0 ceiling, Windows 40.5 against a 43.9 ceiling), so the
+before and after on every host are the same measurement. The Debian ranges are
+three runs each taken at a load average below one; the same rows taken with two
+exports running at once are wrong by up to 20 % and are not used. The macOS MP4
+row is three consecutive runs (267.3 / 267.0 / 266.5 fps) at a load average of
+1.5-2.5, and it is stable to 0.3 %; the macOS WebM and FFV1 rows are the same
+three-run shape but their host load rose from 2.6 to 9.7 during the sequence, so
+their ranges are the honest dispersion rather than a steady-state figure — the
+first run of each (117.5 WebM, 164.8 FFV1) is the one taken with the host at
+rest. The Debian WebM
+and MP4-short-range comparison is also on that page: WebM came out 0.98x, within
+noise of parity.
+
+The Windows range is wide because the two rows are far apart but the runs inside
+each are not: SIMD gave 85.9 fps for MP4 forward and 86.9/72.5 fps interleaved,
+the asm-less prefix gave 40.5 forward and 33.8/33.3 interleaved. A thin Core 5
+120U drifts under sustained load, so the honest Windows figure is the interleaved
+one: **2.2-2.6x for MP4, 1.27x for WebM, unchanged for FFV1**. The encode-only
+rows interleaved five times each are the tight measurement and show the mechanism
+without render or thermal noise: WebM 30.4-31.8 (`arch=c`, median 30.6) against
+56.5-57.6 (SIMD, median 57.4), i.e. **1.88x**, with MP4 (median 273.4 against
+277.9, within noise) and FFV1 (66.3 against 66.0) unchanged — exactly the split a
+conversion-only win predicts. Windows rows come from the interactive desktop
+session through `schtasks /IT`; the same rows over SSH read about 25 % low, which
+is the session-0 demotion documented on the Windows profiling page.
+
+Preview at the same revision holds 30 fps on every host; the difference between
+hosts is in the tail, not the rate. Seek p50 is 27.1 ms on macOS, 64.5-75.1 ms on
+Debian and 155.8 ms on Windows; scrub p50 is 11.3 / 26.6-30.5 / 75.1 ms. The
+Debian preview row is read with one caveat the bench prints itself: that host has
+no audio output device, so every tick of the playback loop records
+`could not inspect audio output device`, and the frame rate and seek figures come
+from a run whose audio path never opened. The Debian preview numbers are
+therefore video-path evidence, not an A/V claim. The Windows
+row was re-taken with a SIMD prefix and improved on scrub
+(73.4 -> 75.1 p50, 129.1 p99) while seek stayed flat, which matches the mechanism:
+a seek pays decoder open plus cold decode, and opening a container is not a
+conversion. The Windows `cold-start` pass also shows a 171 ms mean drift that the
+warm passes do not (11.8 / 12.3 ms), because the first pass spends its opening
+frames filling the audio device buffer; it settles rather than growing, so it is a
+startup transient, not A/V drift.
+
+Windows audio against the callback deadline at the same revision: 30 471 blocks,
+mix mean 0.022 ms, p99 0.039 ms, max 0.917 ms against a 10 ms deadline, zero
+overruns, every block sounding — the same shape as macOS (0.006 ms) and Debian
+(0.008 ms, p99 0.016, max 0.135, also zero overruns and every block sounding) with
+a wider tail, as expected on a 15 W part. Debian's number is measured on the
+mixer, not through a device: that host has no audio output, so the loop is timed
+directly rather than from a callback.
+
+Audio continuity under a concurrent full export (macOS, the 9 142-frame WebM row
+running in the background while the audio loop is timed): 30 471 blocks, mean
+0.006 ms, p99 0.014 ms, max 0.684 ms against the same 10 ms deadline, **zero
+overruns**, every block sounding. The mixer's max rises from 0.083 ms alone to
+0.684 ms with an export saturating the machine while the mean does not move,
+which is the intended behaviour: the work per block is unchanged and the tail
+absorbs the scheduling jitter.
+
+## Where the campaigns are
+
+| Campaign | What it settled | Filepath |
+|---|---|---|
+| Compositing, conversion and stages (2026-11-06) | GPU text compositing replaced the per-frame RGBA path; the text penalty was a stage-comparison artefact; copy-free plane handoff, the ink scissor, hardware decode refused, and per-stage occupancy | [performance/2026-11-06-compositing-and-stages.md](performance/2026-11-06-compositing-and-stages.md) |
+| Conversion, readback and the format matrix (2026-11-07) | Keyframe baseline, one-pass NV12 conversion, queued NV12 readback and what the queue costs, and one revision measured across formats, profiles and stages | [performance/2026-11-07-conversion-and-matrix.md](performance/2026-11-07-conversion-and-matrix.md) |
+| Stage traces, per-profile encoders and the 4K split (2026-11-08 to 2026-11-09) | The per-stage trace that named the waiting stage, the readback experiments it rejected, every profile's encoder ceiling, the 4K stage split, and three hosts at one revision closing the two open questions | [performance/2026-11-08-stage-trace-and-profiles.md](performance/2026-11-08-stage-trace-and-profiles.md) |
+| The owner's project across three hosts (2026-11-10) | Where each format is bounded on real footage, the copy and core accounting, and the render-call breakdown that stopped copying an RGB frame into planes | [performance/2026-11-10-owner-project.md](performance/2026-11-10-owner-project.md) |
+| Preview, decode and audio rows (2026-11-10) | The preview measurements this reference was missing, the Windows build that was 10x slow, sharing the decoded frame, in-place viewer publish, and audio against the callback deadline | [performance/2026-11-10-preview-and-audio.md](performance/2026-11-10-preview-and-audio.md) |
+| The writer thread was the WebM serializer (2026-11-11) | Splitting the writer into preparation and encode, the next-frame preparation worker, paired 600-frame and whole-project runs, and what is left on WebM | [performance/2026-11-11-webm-writer.md](performance/2026-11-11-webm-writer.md) |
+| The packaged FFmpeg had every SIMD path compiled out (2026-11-12) | What `--disable-asm` really does (`arch=c`, no NEON), the same-version same-binary A/B across writer and decoder rows, and the recipe plus verifier change that shipped it | [performance/2026-11-12-simd-build.md](performance/2026-11-12-simd-build.md) |
+| Rejected experiments, with the numbers | Every path already paid for, the measurement that dropped it, and the condition that would reopen it | [performance/rejected-experiments.md](performance/rejected-experiments.md) |
+
+## Measuring method
 
 The harnesses are ignored Rust tests in `crates/or_app_bridge/src/preview.rs`
 (`mod export_pipeline_tests`). Build them once, then run the binary directly so
@@ -72,311 +163,6 @@ export row. Leave `OR_BENCH_MODE` unset for a full-pipeline number.
 | Debian | Intel Core i5-13500T, 20 threads, 15 GB | Intel UHD 770 / VAAPI | Debian 13, kernel 7.2.6 | 8.1.3 with `h264_vaapi`, `h264_nvenc`, `libx264` |
 | Windows 11 | Intel Core 5 120U, 15.7 GB | Intel Graphics / Vulkan / Media Foundation | Windows 11 26200 | 8.1.3, `h264_mf`, `h264_nvenc`, `aac` |
 
-## 2026-11-06 rows — GPU text compositing
-
-Measured at `8dc2e3ff` (branch `perf/gpu-text-composite`, parent `7bb42803`),
-`--release`, 300 frames, `/tmp/or-bench/bench1080.mp4` on all three hosts, on an
-idle machine. "Before" is the parent commit measured in the same session by
-interleaving the two binaries, not a number taken from an older document: the
-host load moved absolute fps by a factor of two between runs, so only an
-interleaved A/B is comparable.
-
-macOS M5 (VideoToolbox H.264, 300 frames):
-
-| Workload | Before | Now |
-|---|---|---|
-| MP4 quality, one clip | 241.8 / 242.3 / 244.4 | 241.8 / 242.3 / 244.4 |
-| MP4 quality, one text layer | 112.5 | 208.5 / 224.5 / 233.2 |
-| Render only, no text | 1288 | 1278 / 1342 / 1354 |
-| Render only, one text layer | 126.6 | 283 / 285 / 313 |
-
-macOS stage ceilings after the change: render 1342 fps without text and 313 fps
-with one text layer (was 1279 / 130). VideoToolbox H.264 blank frames 280.9 fps,
-so the text path is now encoder-bound rather than compositor-bound. The two
-render rows in that table were not the same stage: the no-text row took the
-direct decode path while the text row composited and waited for its readback.
-The 2026-11-07 section below repeats them like for like.
-
-Debian 13 (VAAPI H.264, 150 frames for the export rows):
-
-| Workload | Before | Now |
-|---|---|---|
-| MP4 quality, one clip | 225.0 / 232.8 | 225.0 / 232.8 |
-| MP4 quality, one text layer | 34.4 | 62.3 / 65.3 |
-| Render only, no text | 700.2 | 698.9 / 707.8 / 719.4 |
-| Render only, one text layer | 34.4 | 49.5 / 49.9 / 50.4 |
-| Encoder only (blank NV12, 150 frames) | — | 442.7 / 445.2 / 446.1 / 447.6 |
-
-The Debian host composites on its integrated Intel UHD 770 through Vulkan
-(`OR_EXPORT_BENCH_ADAPTER Intel(R) UHD Graphics 770 (ADL-S GT1) (Intel
-open-source Mesa driver, Vulkan)`), not on a software rasteriser. The text rows
-in this table composite and wait for the NV12 readback on every frame, while the
-no-text rows took the direct path; the like-for-like rows in the 2026-11-07
-section show what the text layer itself costs (within noise). The gap between
-this host's integrated device and the Windows one is measured but not explained —
-see "Known limits". Output bytes are unchanged by the compositor: 6 237 429
-without text and 6 222 521 with text, LSB-identical at the same settings.
-
-Windows 11 (Media Foundation H.264, 300 frames):
-
-| Workload | Before | Now |
-|---|---|---|
-| MP4 quality, one clip | refused | 121.5 / 121.6 / 121.7 |
-| MP4 quality, one text layer | refused | 74.7 / 78.2 / 79.4 |
-| Render only, no text | 189.7 | 188.2 / 188.2 / 188.5 |
-| Render only, one text layer | 32.9 | 91.3 / 99.4 / 101.8 |
-
-Windows MP4 rows exist for the first time: the rebuilt prefix carries
-`h264_mf` (Media Foundation), `h264_nvenc` and `aac`, and the encoder probe
-reports a Constrained Baseline H.264 stream with an AAC LC track.
-
-Encoder actually used, per host — read from stderr and confirmed with `ffprobe`
-on the produced file, never from the profile name:
-
-| Host | Encoder evidence | Stream |
-|---|---|---|
-| macOS | `h264_videotoolbox` selected by `FfmpegExportWriter` | h264 High 1920×1080 + aac LC |
-| Debian | `[CUDA @ …] Could not dynamically load CUDA` then `[h264_vaapi @ …] No quality level set; using default (20).` | h264 High 1920×1080 yuv420p + aac LC |
-| Windows | Media Foundation path (no CUDA, no QSV driver); `ffprobe` shows Constrained Baseline | h264 Constrained Baseline 1920×1080 + aac LC |
-
-## 2026-11-07 rows — the text row measured a different stage
-
-At `b1347dfa` (branch `mission/hardware-profiles-and-polish`), 300 frames of the
-same `/tmp/or-bench/bench1080.mp4` fixture, 1920×1080, one idle machine per host.
-The commit adds `OR_BENCH_SCALED=1`, which shrinks the clip by one thousandth so
-`clip_covers_output` declines; both the no-text and text rows then run the same
-compositor and the same synchronous readback. Without the knob, a no-text render
-is a decode passthrough and the comparison is meaningless.
-
-| Workload | macOS M5 | Debian (UHD 770) | Windows (Intel Graphics) |
-| --- | --- | --- | --- |
-| Full MP4, one clip | 221.8 | 260.7 | 128.2 |
-| Full MP4, one text layer | 219.5 | 196.1 | 95.6 |
-| Compositor + sync readback, no text | 116.2 | 88.2 | 41.0 |
-| Compositor + sync readback, one text layer | 115.4 | 87.1 | 40.9 |
-| Decode only, NV12 | 587.4 | 768.6 | 208.6 |
-| Decode only, RGBA | 191.7 | 279.5 | 57.8 |
-| Encoder ceiling, blank NV12, 150 frames | 275.7 | 444.3 | 257.1 |
-
-The text layer itself costs 0.7 % on macOS, 1.3 % on Debian and 0.2 % on Windows
-once both rows take the same path, so there is no text-compositing problem to
-fix: the earlier "6–8× text" reading compared a passthrough with a composited
-frame. What the full-pipeline rows still show is the compositor pass plus the
-GPU YUV conversion replacing the copy-free passthrough: about 1 % on macOS (the
-VideoToolbox encoder is the ceiling), 25 % on Debian and 25 % on Windows. The
-fully synchronous pipeline (compositor plus an immediate readback) runs at
-8.6 ms/frame on the Apple GPU, 11.3 ms on the UHD 770 and 24.4 ms on the Windows
-machine; the export writer queues that readback, which is why the full-pipeline
-text row reaches 196 fps on Debian even though the same stage path measures
-87 fps.
-
-The Windows render rows are also the slowest of the three on identical work, and
-its decode-only NV12 row (208.6 fps) is well below Debian's (768.6 fps), so the
-Windows gap is decode throughput and CPU, not the compositor. A hardware Media
-Foundation MFT exists (`h264_mf -hw_encoding 1 -pix_fmt nv12` selects "Intel(R)
-Quick Sync Video H.264 Encoder MFT") but measured slower than the software MFT in
-the command-line test, and the encoder is not the Windows bottleneck (257 fps
-ceiling against a 128 fps pipeline), so it is not integrated.
-
-### Container and codec rows at the final revision
-
-Same fixture, same 150-frame window, no text, measured on each host at the
-final revision of the branch. Byte counts are identical across hosts because
-VP9 CRF and FFV1 are rate-independent: the three encodes are the same file.
-
-| Host | WebM VP9/Opus | WebM bytes | Matroska FFV1/PCM | Lossless bytes |
-|---|---|---|---|---|
-| macOS M5 | 37.1 fps | 4,109,503 | 42.3 fps | 39,278,557 |
-| Debian (no GPU) | 25.1 fps | 4,109,503 | 33.4 fps | 39,278,557 |
-| Windows (Core 5 120U) | 9.4 fps | 4,109,503 | 6.6 fps | 39,278,557 |
-
-Re-checked at the scissor revision (`f0b44a24`) with one text layer, 150 frames.
-macOS: MP4 213.7 fps (5,904,842 B, `h264` High `yuv420p` + `aac` LC 48 kHz
-stereo), WebM 54.5 fps (3,600,271 B, `vp9` Profile 0 + `opus`), Matroska 54.6 fps
-(47,874,201 B, `ffv1` `bgra` + `pcm_s16le`). Debian: MP4 114.3 fps (6,222,521 B,
-`h264` High + `aac` LC), WebM 24.3 fps (3,606,822 B, `vp9` + `opus`), Matroska
-32.2 fps (47,874,935 B, `ffv1` + `pcm_s16le`). The Debian MP4 row with text has
-climbed from 62.5 fps at `b3650587` to 114.3 fps. Windows at the same revision:
-MP4 81.7 fps (5,895,002 B, `h264` Constrained Baseline + `aac` LC), WebM 9.0 fps
-(3,615,894 B), Matroska 6.4 fps (47,874,924 B).
-
-A 4K source is now measured on the two hosts that encode H.264 through the
-pinned runtime, 100 frames of the same 3840×2160 fixture, scaled to a 1080p
-canvas and then kept at 4K:
-
-| Host | 4K → 1080p | 4K → 4K (direct path) | Encoder evidence |
-| --- | --- | --- | --- |
-| Debian | 45.8 fps (3,353,843 B) | not measured | `h264_vaapi` |
-| Windows | 14.6 fps (3,478,383 B) | 35.2 fps (6,119,753 B) | `[h264_mf @ …] MFT name: 'H264 Encoder MFT'` |
-
-The Windows downscale row was 6.8 fps before this session; the 4K→4K row is
-faster than the downscale because it matches the source size exactly and takes
-the direct NV12 path with no scaler and no compositor pass, so it measures the
-encoder rather than the pipeline.
-
-One caveat the text rows made visible: with a text layer the byte counts are no
-longer identical across hosts (47 874 201 / 47 874 935 / 47 874 924 for lossless),
-because the composited frame reaches the encoder through the GPU YUV conversion
-and drivers round it differently. The no-text rows above stay byte-identical
-because that path copies the decoder's planes untouched. Nothing on the codec path changed
-after the rows above, so those host rows still describe these containers, and the
-text column now shows the scissor helping the VP9 path as well (32.7 → 54.5 fps).
-
-`ffprobe` on all three outputs: `vp9` Profile 0 + `opus` in `matroska,webm`, and
-`ffv1` + `pcm_s16le` in `matroska,webm` — the encoders the profile names, not
-the profile label. WebM and lossless are software-only paths on every host, so
-their rows track CPU throughput rather than the GPU compositor; Windows WebM is
-the slowest row in the whole table and remains a known limit, not a regression
-(the parent build measured 8.4 fps there).
-
-Re-measured at the final revision of the branch (`ba0034ff`) as a smoke check:
-macOS render 1311 fps / 226 fps (text) and MP4 216.8–234.1 fps / 167.0–181.9 fps
-(text); Debian render 698.9 / 49.2 fps and MP4 150 frames 239.6 / 62.5 fps;
-Windows render 142.0 / 89.7 fps and MP4 114.0 / 76.0 fps. The spread between
-batches is host load, not a code change: the three-host tables above were taken
-in one quiet window.
-
-Re-measured once more after the video-clip-audio work (`0eb453c8`), same
-fixture and profile, MP4 quality: macOS 234.1 fps (300 frames, 11,267,668
-bytes) and 223.6 fps with text (11,732,698 bytes); Debian 232.0 fps over 150
-frames (6,237,429 bytes, `ffprobe` h264 High + aac LC); Windows 111.5 fps over
-150 frames (6,055,754 bytes, `ffprobe` h264 Constrained Baseline + aac LC, and
-the writer now logs `[h264_mf @ …] MFT name: 'H264 Encoder MFT'`, which is the
-encoder itself rather than an inference from the profile). The audio work adds
-nothing to these rows because the fixture has no audio stream.
-
-## Copy-free plane handoff (2026-11-06)
-
-The direct export path (one covering clip, no effects, no text) used to copy the
-decoder's 3.1 MiB NV12 frame into `Nv12Planes` on every frame even though the
-frame lease already owns the bytes behind an `Arc`. `Nv12Planes` now holds either
-owned planes or a window into that shared buffer, and `VideoFrame::shared_bytes`
-offers it directly.
-
-| Host | Frames | Before | After | Delta |
-| --- | --- | --- | --- | --- |
-| macOS M5 | 300 | 241.9 / 242.9 / 246.6 / 248.0 | 243.0 / 247.7 / 247.8 / 248.5 | ≈ +1.2 % (median 244.8 → 247.8) |
-| Debian (UHD 770) | 300 | 247.7 / 256.1 / 256.5 | 260.5 / 260.5 / 262.2 | ≈ +1.7 % (median 256.1 → 260.5) |
-
-Output bytes are identical before and after on both hosts (11 267 668 on macOS,
-12 122 320 on Debian at 300 frames), so the copy was pure overhead. It is a
-small win: the removed copy is cheaper than a pixel-format conversion, and the
-gain shows up mainly because one allocation per frame disappears.
-
-## Ink-rectangle scissor (2026-11-06)
-
-A text rasterisation is a full-canvas RGBA buffer that is transparent almost
-everywhere, so the compositor used to shade every canvas pixel for it on every
-frame. `TextRasterizer` now reports the bounding box of pixels with alpha, the
-layer carries it as an optional scissor and the compositor clips the draw to that
-rectangle; a rasterisation with no ink is skipped entirely. The scissor is only
-used for an untransformed, uncropped text layer with no effects, because a moved
-or scaled layer paints outside its canvas rectangle and an effect can spread
-pixels past the glyphs; both fall back to blending the whole layer.
-
-| Host | Workload | Frames | Before | After | Delta |
-| --- | --- | --- | --- | --- | --- |
-| macOS M5 | render-only, one text layer | 300 | 219.5 / 246.2 / 247.9 | 385.2 / 388.8 / 374.9 | ≈ +56 % |
-| macOS M5 | MP4 quality export, one text layer | 150 | 188.4 / 204.7 | 215.5 / 221.2 | ≈ +9 % |
-| Debian (UHD 770) | render-only, one text layer | 300 | 50.4 / 49.7 / 50.0 | 52.8 / 52.3 / 52.2 | ≈ +4.6 % |
-| Debian (UHD 770) | MP4 quality export, one text layer | 150 | 60.6 / 75.9 | 89.6 / 76.7 | inconclusive (VM variance) |
-
-The scissor only skips fragments the layer never wrote, so it must not change the
-picture: a 30-frame text export at 1080p compares at `PSNR y:inf` (bit-identical
-pixels, 1 209 179 bytes on both sides).
-
-The Debian row is the honest limit of this change: on macOS the blend was fill
-bound, so clipping it to the ink was worth half the frame time again, while on
-Debian only a few percent moved. That means the Debian compositor spends most of
-its frame somewhere other than text fragments — the same host runs the no-text
-direct path at ~700 fps and any composited frame at ~50 fps, so the cost is in
-the composited path itself (plane upload, pass, readback), not in the text layer.
-The cause is recorded as unresolved rather than guessed at, but two probes
-narrow it. Render-only with one text layer at a series of canvas sizes on Debian
-runs 355 fps at 160x90, 206 at 320x180, 158 at 640x360, 68.8 at 1280x720 and 53.6
-at 1920x1080, while `OR_BENCH_MODE=decode` stays flat at ~270 fps — so the cost
-tracks canvas memory traffic, not frame count. And lossless `MKV`, which reads
-back 8.3 MiB of RGBA instead of 3.1 MiB of NV12, measures 55.5 fps against MP4's
-53.4 fps at 1080p, so the readback is not the constraint. That leaves the plane
-upload into the compositor (about 225 MB/s effective on this host) as the likely
-term, which is exactly what importing hardware decoder frames instead of
-software planes would remove.
-
-## Hardware decode, measured and not adopted (2026-11-06)
-
-The macOS runtime is built with `--enable-videotoolbox` but only for the H.264
-*encoder*; decode runs through libavcodec on the CPU. That looked like a gap
-worth closing, so it was measured before anything was built into the app.
-
-A build with the VideoToolbox hwaccel enabled (`--enable-hwaccel=h264_videotoolbox,hevc_videotoolbox`,
-verified as `CONFIG_H264_VIDEOTOOLBOX_HWACCEL 1` in `config_components.h`) was
-produced and compared on a 4K H.264 fixture (3840×2160, 200 frames,
-`/tmp/or-bench/bench4k.mp4`, `libx264 -preset ultrafast -crf 26`):
-
-| Path | Wall time, three runs | Rate |
-| --- | --- | --- |
-| software libavcodec (`ffmpeg -i … -f null -`) | 0.16 / 0.19 / 0.17 s | ≈1176 fps |
-| VideoToolbox (`ffmpeg -hwaccel videotoolbox … -f null -`) | 1.32 / 1.34 / 1.33 s | ≈150 fps |
-
-Software decode of 4K H.264 on this host is already far faster than the
-hardware path, whose frame transfer to system memory dominates. Since OR's
-pipeline consumes system-memory frames (the compositor uploads them itself),
-hardware decode would be a regression here, not a win: nothing was integrated,
-and the recipe keeps the minimal `--disable-everything` posture rather than
-carrying a hwaccel it does not use.
-
-The same reasoning applies to the Windows and Linux rows: their decode is
-CPU-side, and the measured encode ceilings above (Media Foundation on Windows,
-`h264_vaapi` on Debian) show the pipeline is not decode-starved at 1080p.
-
-The two Intel hosts were then measured on 2026-11-07 rather than argued from
-the macOS result. Both probes intentionally include the frame transfer, because
-OR's compositor consumes system-memory NV12 and would pay it too.
-
-Debian, 300 frames of the 1080p fixture, decode to raw NV12 on `/dev/null`
-(static probe build in `~/or-build/ffmpeg-decode-probe`, three runs each):
-
-| Decode path | Wall time | Rate |
-| --- | --- | --- |
-| software libavcodec | 0.388 / 0.404 / 0.481 s | ≈743 fps |
-| VA-API + `hwdownload,format=nv12` | 0.364 / 0.492 / 0.511 s | ≈610 fps |
-
-Windows 11, same 12-second fixture decoded and re-encoded through `h264_mf`
-(the encoder is identical in both arms, so the difference is the decoder):
-
-| Decode path | Wall time | Rate |
-| --- | --- | --- |
-| software libavcodec | 1.437 / 1.454 / 1.491 s | 264 fps |
-| D3D11VA + download | 1.515 / 1.524 / 1.561 s | 253 fps |
-
-Hardware decode is 5–18 % slower than software decode on both hosts, and the
-export's own decode row (772.6 fps on Debian, 214.7 fps on Windows) is already
-far above the composited export rate. Integrating a hwaccel would need a
-GPU-resident compositor input to pay off; wgpu has no VAAPI or D3D11VA surface
-import, so the frames would be copied back anyway. Not integrated, with the
-numbers above as the reason.
-
-## Stage concurrency (2026-11-06)
-
-Per-core and per-GPU-engine counters, taken while the harness ran the same
-1080p fixture. They answer "which stage owns the machine", not "how many
-workers could exist".
-
-- Debian (20 threads, no display GPU; 600 frames, text layer): the render stage
-  ran at 49.8 fps while the busiest core sat at 15.4 % and the mean over all 20
-  cores was 3.0 % — about 0.6 cores in total. The full export (84.6 fps,
-  VAAPI `h264_vaapi`) used about 1.2 cores with a 20 % peak. Nothing there is
-  waiting on a thread pool: the stage is one serial chain of decode, upload,
-  composite and submit, and hardware encode is off the CPU.
-- Windows (12 logical, Media Foundation): a 1080p export at 111 fps moved the
-  GPU engine counters by at most 0.2 % on the 3D engine and produced no
-  `engtype_VideoEncode` samples at all, so the MFT in use on this host is the
-  software H.264 encoder, not the hardware one. The row is CPU-bound.
-- macOS: per-core and per-GPU counters were **not measured**. `powermetrics`
-  is the only source for per-core residency and GPU busy on this OS and it
-  requires root, which this session does not take. The VideoToolbox rows are
-  therefore evidence about wall-clock throughput only.
-
 ## What the rows prove
 
 - Compositing text over an NV12 frame on the GPU removes the text penalty. The
@@ -404,434 +190,31 @@ workers could exist".
 - VAAPI carries a quality ladder (`[h264_vaapi] No quality level set; using
   default (20)` is gone) and the audio pre-decode scales with the machine.
 
-## 2026-11-07 rows — keyframe baseline
-
-Measured at `4cf49782` with the harness fix `13dca62d` on the MacBook Air M5,
-300 frames, `/tmp/or-bench/bench1080.mp4`, `--release`, idle machine, two runs
-per row (full pipeline, `OR_BENCH_MODE` unset):
-
-| Row | fps |
-|---|---|
-| MP4 H.264 + AAC | 239.6, 245.6 |
-| MP4 H.264 + AAC + one text layer | 240.4, 234.7 |
-| MP4 H.264 + AAC, animated scale keyframes (`OR_BENCH_ANIM=1`) | 238.9, 243.8 |
-
-Animated rows are measured at `37f39a67`; the keyframes sample once per frame
-and the row stays inside the static spread, so animation does not add a
-measurable export cost on this host. Debian animated rows were re-taken at
-`ab5d4620` (below); Windows animated rows are not taken.
-
-These match the 2026-11-06 rows within run-to-run spread (242 and 208–233), so
-the keyframe plumbing did not move the static path: a clip with no keyframes
-skips the per-frame sampling (`ClipAnimation::is_empty`) and reads its static
-transform exactly as before.
-
-### Debian rows at `37f39a67`
-
-Measured on the Debian host (Intel UHD 770 through Vulkan, `h264_vaapi`
-encoder, GPL FFmpeg prefix `~/or-build/ffmpeg-8.1.3-install`), 300 frames,
-1920x1080, one run per stage unless noted:
-
-| Stage | fps |
-|---|---|
-| Decode only (`OR_BENCH_MODE=decode`) | 273.8, 276.8 |
-| Encode only (`OR_BENCH_MODE=encode`) | 454.3, 447.8 |
-| Render only, video (`OR_BENCH_MODE=render`) | 745.9, 779.2 |
-| Render only, one text layer | 52.6, 53.2 |
-| Full MP4, video only | 256.0, 260.6 |
-| Full MP4, one text layer | 65.6, 83.2, 68.1, 59.8 |
-
-The video-only full pipeline improved from 225 fps (2026-11-06) to 256–261; that
-path decodes NV12 and hands the planes to the encoder without compositing. Any
-text or effect layer forces the composited path: an RGBA target, two full-screen
-NV12 conversion passes and two texture-to-buffer copies, then a blocking
-`device.poll(PollType::Wait)`. Temporary `OR_TRACE_COMPOSE` instrumentation
-(not committed) put the CPU submit at 25–74 µs and the poll at 13.0–14.2 ms per
-1080p frame, while the text raster cache hit in 2–4 µs and layer setup took
-0.5–0.8 ms. The text row is therefore readback-bound, not shaping-bound; it is
-also why the same workload beats 300 fps on the M5 (≈3 ms for the same path).
-The one-pass conversion above removes the two extra passes and the per-row
-repack at `1feb6108`; what remains is the 1080p host copy itself (~6 ms measured
-by the probe) plus the blocking poll, so asynchronous or GPU-resident readback
-is still the next step.
-
-A readback probe (`cargo test -p or_render --release readback_cost_by_size
--- --ignored --nocapture`) separates the fixed part from the size part on the
-same host: a plain RGBA texture copy to host memory costs 0.56 ms at 64x64,
-1.13 ms at 640x360 and **6.15 ms at 1920x1080** (~1.3 GB/s). The composited
-NV12 readback costs about twice that because it adds two full-frame conversion
-passes and one copy per plane, which is the 13–14 ms seen above: the ceiling is
-the host copy plus conversion, not a fixed driver stall.
-### Windows rows at `37f39a67`
-
-Measured on the Windows 11 host (Intel Graphics through Vulkan, Media Foundation
-encoder), 300 frames, 1920x1080, `C:/Users/hp/bench1080.mp4`:
-
-| Stage | fps |
-|---|---|
-| Decode only | 63.8 |
-| Encode only (Media Foundation) | 278.1 |
-| Render only, video | 214.4, 210.2 |
-| Render only, one text layer | 104.4, 104.6 |
-| Full MP4, video only | 129.1, 127.2 |
-| Full MP4, one text layer | 78.8, 82.6 |
-
-The full MP4 row improved from 121 fps (2026-11-06) and the render row from 188;
-the text row is unchanged within spread. Unlike Debian, one text layer costs
-Windows about 2x rather than 14x: the composited readback is cheaper on this
-driver, which is consistent with the readback explanation above and with the
-earlier note that the Windows text row was roughly half the Debian one.
-
-### Animated rows (Debian at `ab5d4620`, Windows at `a0d33bc1`)
-
-The same `OR_BENCH_ANIM=1` knob (three scale keyframes, 1000 → 1120 → 1000),
-300 frames, `--release`, one-pass conversion:
-
-| Host | Row | fps |
-|---|---|---|
-| Debian / UHD 770 | MP4 H.264 + AAC, animated | 260.6, 260.6 |
-| Debian / UHD 770 | MP4 H.264 + AAC, animated + one text layer | 119.2, 96.7 |
-| Windows / Intel Graphics | MP4 H.264 + AAC, animated | 126.9 |
-| Windows / Intel Graphics | MP4 H.264 + AAC, animated + one text layer | 80.0 |
-
-Animation samples one transform per frame and the composited path already runs
-every frame, so each animated text row sits inside its host's static text
-spread (Debian 101.9–118.3, Windows 78.8–88.0); the sample itself is not
-measurable next to the readback cost. Windows video-only animation costs
-about 5 % against its static row (126.9 vs 133.9–135.1).
-
-## 2026-11-07 rows — one-pass NV12 conversion
-
-Measured at `1feb6108` (branch `mission/hardware-profiles-and-polish`),
-`--release`, 300 frames, `bench1080.mp4`, idle machine. The composited path no
-longer converts with two full-screen render passes and two padded copies; one
-compute shader writes a tight NV12 buffer and the readback copies it once.
-"Two-pass" is the same binary at `07d91f64` measured earlier in the session, not
-an interleaved A/B, so treat small deltas as spread.
-
-Debian 13 (Intel UHD 770, Vulkan, VAAPI H.264):
-
-| Workload | Two-pass | One compute pass |
-|---|---|---|
-| Render only, one text layer | 52.6 / 53.2 | 109.1 / 111.3 / 111.9 |
-| Full MP4, one text layer | 59.8 / 65.6 / 68.1 / 83.2 | 106.5 / 109.4 / 111.9 |
-| Full MP4, no text | 256.0 / 260.6 | 260.5 |
-
-The composited Debian ceiling roughly doubled. The video-only row is unchanged
-because that path still hands decoder NV12 straight to the encoder.
-
-macOS M5 (VideoToolbox):
-
-| Workload | Two-pass | One compute pass |
-|---|---|---|
-| Full MP4, one text layer | 240.4 / 234.7 | 219.8 / 229.2 / 231.7 / 236.7 / 243.6 |
-| Full MP4, no text | 239.6 / 245.6 | 242.7 / 243.9 |
-
-Text stays inside the run-to-run spread (the Apple GPU already paid ~3 ms for
-the old conversion), so no change is claimed there.
-
-Windows 11 (Intel Graphics, Vulkan, Media Foundation):
-
-| Workload | Two-pass | One compute pass |
-|---|---|---|
-| Full MP4, one text layer | 78.8 / 82.6 | 70.3 / 74.2 / 74.9 |
-| Render only, one text layer | 104.4 / 104.6 | 96.0 / 96.8 |
-| Full MP4, no text | 129.1 / 127.2 | 133.9 / 134.7 / 135.1 |
-
-This driver runs the compute conversion about 8 % slower than the two render
-passes on the text workload, while the video-only row moves up slightly. Both
-hosts report Vulkan, so the choice cannot be made from the backend name. The
-renderer therefore times both conversions once on the first composited frame
-and keeps the faster one for the life of the device; the rows above are the
-measurement that decision is based on. The first frame pays for the warm-up
-(two conversions per path), which is inside the noise of a delivery export.
-
-### After the per-device choice
-
-The renderer times both conversions once on the first composited frame and keeps
-the faster one for the life of the device. Rows with that choice in place:
-
-| Host | Full MP4, one text layer | Full MP4, no text |
-|---|---|---|
-| macOS M5 (Metal, VideoToolbox) | 232.2 / 235.4 | — |
-| Debian 13, Intel UHD 770 (Vulkan, VA-API) | 101.9 / 104.9 / 118.3 | 256.5 |
-| Windows 11, Intel Graphics (Vulkan, Media Foundation) | 88.0 | 135.1 |
-
-The Windows row is above both previous variants (78.8 / 82.6 with two passes,
-70.3–74.9 with the forced compute pass) because the choice now picks the two
-render passes there and the run followed a warm build; it is one run, so treat
-the size of the gain as indicative rather than settled.
-
-## 2026-11-07 rows — queued NV12 readback
-
-Measured at `02cd025c` against its parent `69aa1b31` on the same three hosts,
-`--release`, 300 frames, 1080p `bench1080.mp4`, idle machine, one text layer,
-`mp4`/`h264` profile. The renderer no longer blocks on its own readback: it
-queues the colour conversion and the map, and the export's writer thread waits
-for that submission before it hands the planes to the encoder. The render
-thread is therefore free to decode and rasterise the next frame while the GPU
-converts this one. Each host was measured by checking out the parent, rebuilding
-and running the same row in the same session, so the numbers are an interleaved
-A/B and not a comparison with an older document.
-
-Debian 13, Intel UHD 770 (Vulkan, `h264_vaapi`):
-
-| Row | Parent `69aa1b31` (waited readback) | `02cd025c` (queued readback) |
-|---|---|---|
-| Full MP4, one text layer | 107.9 | 190.6 / 193.6 / 198.0 / 201.2 |
-| Full MP4, one text layer, animated clip | — | 195.9 |
-| Render stage only, one text layer | 52.6 / 53.2 at `1feb6108` | 115.8 |
-| Full MP4, no text | — | 260.7 |
-| Decode only, NV12 | — | 772.6 |
-
-Both exports are byte-identical: `md5 540f516aeedc13b29cfbcdd3959eb164` for the
-parent's file and for the queued one, 12,099,456 bytes each. The 1.77× on the
-composited row therefore costs nothing in picture.
-
-macOS M5 (Metal, VideoToolbox):
-
-| Row | Parent `69aa1b31` | `02cd025c` |
-|---|---|---|
-| Full MP4, one text layer | 179.9 / 196.4 / 212.9 | 187.3 / 190.6 / 215.8 / 220.6 |
-| Full MP4, one text layer, animated clip | — | 222.0 |
-| Full MP4, no text | — | 228.1 |
-| Render stage only, one text layer | — | 256.3 |
-| Decode only, NV12 | — | 547.6 |
-
-The two distributions overlap, so no change is claimed on this host: the Apple
-GPU already finishes the conversion inside the frame's other work. The decoded
-pictures are identical between the two revisions (`PSNR y:inf u:inf v:inf`);
-only the bitstream bytes move run to run, because the VideoToolbox encoder is
-not bit-exact.
-
-Windows 11, Intel Graphics (Vulkan, Media Foundation):
-
-| Row | Parent `69aa1b3` | `02cd025` |
-|---|---|---|
-| Full MP4, one text layer | 81.7 / 82.6 | 105.2 / 105.2 |
-| Full MP4, one text layer, animated clip | — | 105.2 / 105.2 |
-| Full MP4, no text | — | 136.5 / 138.0 |
-| Render stage only, one text layer | — | 104.7 / 109.4 |
-| Decode only, NV12 | — | 214.7 / 214.8 |
-
-The queued readback is worth +27 % on the composited row here and keeps the
-video-only row where it was. The render-stage-only row no longer has a queue to
-hide behind, so it stays latency-bound at about 108 fps: that row measures one
-serialised submit-wait round trip per frame and is not the export's ceiling.
-
-### What the queue costs
-
-The queue holds at most `EXPORT_RENDER_AHEAD` frames (2, `OR_EXPORT_RENDER_AHEAD`
-overrides it) plus the one the render thread is building, so at most four
-1080p NV12 buffers are in flight — about 25 MB with the pooled staging buffers.
-A frame that is dropped without resolving waits for its own submission and
-unmaps its buffer in `Drop`, so the pool can hand it out again.
-
-## 2026-11-07 matrix — formats, profiles and stages at `480e0a53`
-
-One revision, one fixture, one session per host: `--release`, 300 frames of
-1080p `bench1080.mp4`, one text layer, idle machine, the product's own FFmpeg
-prefix. Every row was produced by the same ignored Rust benchmark
-(`export_media_benchmark`) so a row differs from its neighbour only in the
-setting named beside it. `fps` is frames of output per second over the whole
-pipeline; `render-only` measures the renderer without an encoder, `decode-only`
-the decoder alone with `OR_BENCH_NV12=1`, and `encode-only` a blank NV12 frame
-through the encoder.
-
-macOS M5 (Metal, `h264_videotoolbox`):
-
-| Row | fps |
-|---|---|
-| MP4 H.264/AAC, no text | 243.5 |
-| MP4 H.264/AAC, one text layer | 240.6 / 237.3 |
-| MP4, text plus animated clip | 239.3 |
-| WebM VP9/Opus, one text layer | 53.0 |
-| Matroska FFV1/PCM (lossless), one text layer | 52.0 |
-| MP4, one text layer, Speed quality | 238.0 |
-| MP4, one text layer, Quality quality | 236.6 |
-| Render stage only, one text layer | 303.6 |
-| Decode only, NV12 | 1390.4 / 1486.6 / 1460.5 |
-| Decode only, RGBA | 412.7 |
-| Encode only, blank NV12 | 280.8 |
-| 4K source into 1080p, one text layer | 106.7 |
-| 4K source into 4K, one text layer | 63.1 |
-
-Debian 13, Intel UHD 770 (Vulkan, `h264_vaapi`), adapter
-`Intel(R) UHD Graphics 770 (ADL-S GT1)`, Mesa 25.0.7:
-
-| Row | fps |
-|---|---|
-| MP4 H.264/AAC, no text | 256.7 |
-| MP4 H.264/AAC, one text layer | 193.1 / 195.5 |
-| MP4, text plus animated clip | 196.0 |
-| WebM VP9/Opus, one text layer | 25.4 |
-| Matroska FFV1/PCM (lossless), one text layer | 32.6 |
-| MP4, one text layer, Speed quality | 203.9 |
-| MP4, one text layer, Quality quality | 198.5 |
-| Render stage only, one text layer | 119.5 |
-| Decode only, NV12 | 766.8 |
-| Encode only, blank NV12 | 454.9 |
-| 4K source into 1080p, one text layer | 45.1 |
-| 4K source into 4K, one text layer | 47.9 |
-
-Windows 11, Intel Graphics (Vulkan, Media Foundation), adapter
-`Intel(R) Graphics (Intel Corporation, Vulkan)`:
-
-| Row | fps |
-|---|---|
-| MP4 H.264/AAC, no text | 134.7 |
-| MP4 H.264/AAC, one text layer | 103.8 / 105.7 |
-| MP4, text plus animated clip | 104.2 |
-| WebM VP9/Opus, one text layer | 10.8 |
-| Matroska FFV1/PCM (lossless), one text layer | 14.3 |
-| MP4, one text layer, Speed quality | 104.8 |
-| MP4, one text layer, Quality quality | 103.4 |
-| Render stage only, one text layer | 124.5 |
-| Decode only, NV12 | 215.2 |
-| Encode only, blank NV12 | 274.2 |
-
-### What the matrix shows
-
-- **The composited MP4 row is now within 25 % of the video-only row on macOS and
-  Debian** (240.6 vs 243.5, 193.1 vs 256.7), where the same comparison was 2.2×
-  apart on Debian before the queued readback. Windows remains the host where the
-  text layer costs most relative to its own ceiling (103.8 vs 134.7).
-- **Speed and Quality are the same pipeline at different encoder settings**, so a
-  row that moves with quality is an encoder cost: macOS 238.0 vs 236.6, Debian
-  203.9 vs 198.5, Windows 104.8 vs 103.4. Nothing in the render path is paying for
-  quality.
-- **VP9 and FFV1 are software encoders on all three hosts** and are the slowest
-  rows everywhere. Windows is far slower than the other two on the same fixture
-  (10.8 vs 53.0 on macOS, 25.4 on Debian); the cause is not yet measured — the
-  candidate is the build's thread count on that host — so this is recorded as an
-  open gap, not a claim about the codec.
-- **Decode is not the ceiling anywhere**: 1390–1487 fps (NV12) on macOS, 766.8 on
-  Debian, 215.2 on Windows, against 104–257 fps for the full pipeline.
-- **4K costs what its pixels cost**: 63.1 fps 4K-in/4K-out on macOS, 47.9 on
-  Debian. A 4K source downscaled to 1080p is *not* cheaper on Debian (45.1 vs
-  47.9) because the decode and the render work on the source grid; on macOS it is
-  cheaper (106.7 vs 63.1).
-
-### Render-ahead depth, swept
-
-`OR_EXPORT_RENDER_AHEAD` was swept on the composited MP4 row with everything
-else fixed. Depth 1–4 is inside the run-to-run spread on both hosts, so the
-shipped default of 2 is not a bottleneck and a deeper queue would only hold more
-memory:
-
-| Depth | macOS M5 | Debian UHD 770 |
-|---|---|---|
-| 1 | 235.6 | 196.1 |
-| 2 (default) | 236.1 | 198.0 |
-| 3 | 235.4 | 192.9 |
-| 4 | 235.8 | 196.0 |
-| 6 | 239.8 | — |
-
-## 2026-11-08 rows — where the pipeline actually waits
-
-The 0.1.24 rows were taken with a per-stage trace so the slow stage could be
-named instead of inferred. `OR_EXPORT_TRACE=1` times decode, compose, the NV12
-readback and the encode hand-off inside the export job and prints one line per
-stage when the job finishes; the medians below are from two traced runs of the
-composited MP4+text row, 1920×1080, 300 frames, fixture SHA-256
-`877f78da1fe16775ee2c11cf745a3ff6ffb78b4687fea3944b307a060c45ea52`, with the
-full-pipeline FPS that the same build produces:
-
-| Stage (median ms) | macOS M5 | Debian UHD 770 | Windows 120U |
-| --- | --- | --- | --- |
-| decode | 1.49–1.77 | 3.19–3.89 | 7.26–7.33 |
-| compose | 1.62–2.21 | 0.97–1.19 | 0.99 |
-| resolve (NV12 readback) | 0.46–1.52 | 0.85–0.86 | 2.23–2.24 |
-| encode hand-off | 2.01–3.10 | 4.74–6.04 | 3.66–3.68 |
-| full pipeline FPS | 223.5 | 210.0 | 104.6 |
-
-Read the table as "which stage a faster machine would have to fix":
-
-- **macOS and Debian are encoder-bound.** Both finish a frame faster than the
-  encoder drains it, which is why the pipeline sits near the encoder ceiling
-  (`OR_BENCH_MODE=encode`: 276.2 fps on macOS, 440.8 on Debian before the
-  encoder work below). The readback is 0.5–1.5 ms and is not worth another
-  thread — see the rejected experiments.
-- **Windows is render-thread-bound, and the render thread is decoding.** The
-  in-pipeline decode costs 7.3 ms against 4.8 ms for `OR_BENCH_MODE=decode`
-  alone, i.e. the software decoder is contending with the Media Foundation
-  encoder on a 2P+8E part. Splitting decode from composite into two threads is
-  the next change that can move that host; it is not implemented, so the Windows
-  row stays where it is.
-
-### Readback experiments, measured and rejected
-
-Both variants keep the queued conversion that shipped in the 2026-11-07 rows;
-the question was whether the writer should still pay for it.
-
-| Variant | macOS | Debian |
-| --- | --- | --- |
-| shipped (queued readback, resolve on the writer thread) | 219.9 / 223.8 / 212.4 | 190.8 / 204.7 / 198.4 |
-| resolve on the render thread | 213.2 / 219.4 / 210.2 | 111.2 / 109.5 / 99.3 |
-| dedicated resolver thread between render and writer | 214.1 / 223.5 / 216.1 / 217.4 | 195.9 / 198.2 / 203.8 / 198.4 |
-
-The first is clearly wrong: blocking the render thread on the GPU stalls the
-next frame's submission, and Debian loses half its throughput. The second is
-free on paper — the writer should have been spending resolve+encode serially —
-but measures identical to the shipped path, so the readback and the encode are
-already overlapping somewhere the stage timers do not show. Both variants were
-reverted rather than kept for their looks.
-
-The other half of that hypothesis was upload cost. A wgpu probe
-(`crates/or_render/tests/nv12_upload_cost.rs`, 1080p NV12) measured
-`write_texture` with the tight 1920-byte row pitch at 0.39 ms on Debian and
-0.55 ms on macOS, against 0.45 ms with 2048-byte padded rows and 3.18 ms for a
-persistent buffer plus `copy_buffer_to_texture`. The row-chunked path is not the
-Debian bottleneck, so no padded-upload change was made.
-
-### Encoder work that shipped
-
-Debian's encoder was leaving performance on the table on both counts below,
-and both are guarded by a probe rather than a host check:
-
-- **Submission depth.** `async_depth` defaults to 2 in the VAAPI wrapper, which
-  lets the GPU idle between frames. Depth 4 raises the composited row from
-  193.6 to ~198.4 fps; 8 and 16 add nothing back. The encoder now ships depth 4
-  and `OR_VAAPI_ASYNC_DEPTH` re-measures another driver.
-- **The low-power encoder.** Gen 12 and newer have a fixed-function VDENC path
-  behind `low_power=1`. With it the same row runs 219.0–222.0 fps against
-  200.8–203.7 without it. `vaapi_low_power_available()` opens a 64×64
-  `h264_vaapi` encoder with the option and sends one frame, cached in a
-  `OnceLock`, so a driver without VDENC never sees the option.
-  `OR_VAAPI_OPTIONS=key=value,...` overrides any driver option for
-  experiments.
-
-Quality was checked before shipping it, because VDENC is a different encoder:
-
-| Check (Debian, default profile) | `low_power=0` | `low_power=1` |
-| --- | --- | --- |
-| MP4 size, 120 frames with text | 4,906,719 B | 4,701,431 B |
-| frame at 2.0 s vs source, PSNR / MAE | 25.39 dB / 7.462 | 25.30 dB / 7.565 |
-| direct PSNR between the two encodes | — | 42.21 dB |
-
-The app's own rate control keeps the two encodes perceptually identical; the
-CLI at a fixed bitrate is less kind to VDENC (49.87 vs 45.72 dB), which is why
-this ships as the encoder the app opens rather than as a general-purpose
-recommendation.
-
-### Before and after, same fixture and revision
-
-| Row (300 frames, 3 reps, median FPS) | 552cd16b | 0.1.24 tree |
-| --- | --- | --- |
-| Debian, MP4 video-only | 256.3 | 274.8 (+7.2 %) |
-| Debian, MP4 + text | 193.6 | 210.0 (+8.5 %) |
-| macOS, MP4 video-only | 230.4 | 229.5 (flat) |
-| macOS, MP4 + text | ~220 | 223.5 (flat) |
-| Windows, MP4 video-only | 131.2 | 131.7 (flat) |
-| Windows, MP4 + text | 104.2 | 104.6 (flat) |
-
-### Decode-thread count
-
-`OR_DECODE_THREADS` sets the decoder's frame-thread count instead of letting
-FFmpeg pick; 0, the default, means auto. Forcing 2 costs about 10 % everywhere
-(macOS 202.9, Debian 185.9, Windows 92.8) and 4 is inside the run-to-run spread
-(macOS 223.5, Debian 202.9, Windows 105.1), so no default changed: the knob is a
-diagnostic for a host whose decode is the bound, not a tuning win.
+## Spatial effect cost
+
+The export rows above pay the CPU effects once per affected frame before the
+layer reaches the compositor, so their cost is invisible in an encode-bound row.
+Measured on the local M5 through
+`crates/or_render/tests/compose_stage_cost.rs::visual_effect_stage_cost`, one
+1080p RGBA frame whose source is a real rasterised title:
+
+| row | ms | note |
+|---|---:|---|
+| copy | 0.405 | the floor: a full pass with no effect |
+| brightness | 3.064 | |
+| contrast | 3.473 | |
+| saturation | 3.785 | |
+| blur 8 px | 27.560 | 50.154 before the sliding-window rewrite |
+| blur 64 px | 27.962 | flat: the pass count is radius-independent |
+| blur 128 px | 28.294 | the stored maximum |
+| all four | 36.701 | 59.123 before the rewrite |
+
+Reading: a blur is ~70x a colour grade and is the only effect that needs a budget
+of its own; the colour effects sit inside a frame's decode cost. The blur's
+radius-invariance is a property of the formulation (two separable passes at any
+radius), not a measurement artefact, and it is why the row does not need a ladder.
+These are macOS rows; Debian and Windows stage rows are unmeasured, so no
+cross-host claim is made.
 
 ## Known limits
 
@@ -861,224 +244,3 @@ diagnostic for a host whose decode is the bound, not a tuning win.
   unset.
 - Rows are taken against the prefix each host links, which the Linux and Windows
   hosts now rebuild from the repository scripts instead of a hand-made prefix.
-
-## 2026-11-08 rows — every profile's encoder, and the 4K stage split
-
-Same ignored benchmark, same machine (`Apple M5 (, Metal)`), `--release`, idle,
-`OR_BENCH_SOURCE=/tmp/or-bench/bench4k.mp4` where a row says 4K. The 4K fixture
-is `testsrc2` 3840×2160 at `30/1`, 8 s, H.264 `yuv420p`.
-
-Two rows did not exist before because `OR_BENCH_MODE=encode` always handed the
-writer an NV12 frame, and the VP9 and FFV1 writers reject NV12 (they encode the
-rendered RGBA frame). `FfmpegExportWriter::accepts_nv12()` now answers that
-question for the harness and the preview path, so `encode-only` covers every
-profile with the frame shape it really receives.
-
-Encoder ceiling at 1080p (`OR_BENCH_MODE=encode`, 300 frames for MP4, 120 for
-the software codecs, 64×48-free blank frame of the output size):
-
-| Profile | Encoder | fps |
-|---|---|---|
-| MP4 H.264 (Quality) | `h264_videotoolbox` | 283.5 / 283.6 |
-| WebM VP9/Opus | libvpx `libvpx-vp9` | 132.1 |
-| Matroska FFV1/PCM | `ffv1` | 81.3 |
-
-4K (3840×2160) stage split, 120 frames unless noted:
-
-| Row | fps |
-|---|---|
-| 4K full pipeline, MP4 | 65.0 / 65.5 |
-| 4K source into 1080p, full pipeline (200 frames) | 108.1 |
-| 4K render only | 385.1 |
-| 4K decode only (240 frames) | 112.1 |
-| 4K encode only, MP4 | 75.2 / 75.1 |
-
-The same rows on the other two hosts, same fixture and revision
-(`b5b25949`), same commands:
-
-Debian 13, Intel UHD 770 (`Intel(R) UHD Graphics 770 (ADL-S GT1)`, Intel
-open-source Mesa driver, Vulkan, `h264_vaapi`):
-
-| Row | fps |
-|---|---|
-| 4K full pipeline, MP4 | 66.0 / 67.0 |
-| 4K source into 1080p, full pipeline | 47.0 |
-| 4K render only | 130.6 |
-| 4K decode only | 65.8 |
-| 4K encode only, MP4 | 97.5 |
-| 1080p encode only, WebM | 58.3 |
-
-Windows 11, Intel Graphics (`Intel(R) Graphics (Intel Corporation, Vulkan)`,
-Media Foundation):
-
-| Row | fps |
-|---|---|
-| 4K full pipeline, MP4 | 29.0 / 30.2 |
-| 4K source into 1080p, full pipeline | 20.6 |
-| 4K render only | 50.0 |
-| 4K decode only | 18.8 |
-| 4K encode only, MP4 | 64.5 |
-| 1080p encode only, MP4 | 269.8 |
-| 1080p encode only, WebM | 27.9 |
-| 1080p encode only, FFV1 | 18.9 |
-
-The first attempt at these rows measured nothing: the harness skipped the whole
-test whenever the fixture was absent, even for `encode`, which never opens it.
-The row is now fixture-free, so the numbers above are the first measurement of
-the Windows encoders on this host rather than an inherited claim.
-
-### The 4K wall is a different stage on each host
-
-| Host | 4K decode | 4K encode | 4K full |
-|---|---|---|---|
-| macOS M5 | 112.1 | 75.2 | 65.3 |
-| Debian UHD 770 | 65.8 | 97.5 | 66.5 |
-| Windows Intel Graphics | 18.8 | 64.5 | 29.6 |
-
-macOS is encoder-bound (75 against a 112 decode), Debian is decode-bound (65.8
-against 97.5), and Windows is decode-bound by a wide margin (18.8 against 64.5),
-which is why its full row lands at 29.6 — near its decode ceiling, not its
-encoder. A single "the GPU encodes at N fps" claim would therefore be wrong on
-two of the three hosts: what to make faster at 4K depends on which stage the
-machine actually hits first, and the Automatic plan measures the stages rather
-than assuming one.
-
-### The downscale row is slower on both Intel hosts
-
-4K into 1080p is **faster** than 4K into 4K on macOS (108.1 vs 65.3) and
-**slower** on both Intel hosts (Debian 47.0 vs 66.5, Windows 20.6 vs 29.6). The
-explanation the row supports: Debian's 4K decode ceiling is 65.8 fps and its 4K
-row reaches 66.0, so the 1:1 path is decode-bound and adds no scaling work,
-while the 1080p row pays a 4K→1080p scale that the 1:1 path never runs. That is
-consistent with the copy-free NV12 handoff documented above (no CPU colour
-conversion on the 1:1 path). It has not been profiled, so it stays a hypothesis;
-the measured fact is that a smaller output is not cheaper on these two hosts.
-
-### What the 4K rows show
-
-- **At 4K the hardware H.264 encoder is the ceiling, not the renderer.** The
-  pipeline reaches 65 fps against a 75 fps encoder and a 385 fps renderer, so
-  the renderer is never the reason a 4K export is slow on this host; cutting
-  render work cannot buy more than a few percent here.
-- **Decode is the second wall at 4K** (112 fps): a 4K clip with several layers
-  would hit decode before it hits composition. The decode path is already the
-  measured software decoder, which the Automatic plan chooses on macOS.
-- The same fixture into 1080p runs at 108.1 fps, so a 4K source does not make a
-  1080p export slow — the output size decides.
-- WebM is 2.1× and FFV1 3.5× more expensive to encode than the hardware H.264
-  path at 1080p, which is the measured reason the Automatic plan starts a file
-  on MP4 and leaves VP9/FFV1 to the intent tiles that ask for them.
-
-## 2026-11-09 — three hosts at one revision, and the two open questions closed
-
-Every row below was measured at revision `118fe99d` on all three hosts, on the
-canonical fixtures, three runs per row, with the commands in
-`docs/operations/local-lab.md`. The table prints the median of the three. The
-fixtures are the recorded ones, not fresh encodes:
-
-| Fixture | Bytes | SHA-256 |
-|---|---|---|
-| `bench1080.mp4` | 11,341,971 | `877f78da1fe16775ee2c11cf745a3ff6ffb78b4687fea3944b307a060c45ea52` |
-| `bench4k.mp4` | 19,888,977 | `c0185f8e883414dcc5147b6bdcf270d93ca5c1983ef14b186b1aa5718923aa33` |
-
-Hosts: macOS Apple M5 (Metal); Debian Intel i5-13500T, 20 logical processors,
-Intel UHD Graphics 770 over the open-source Mesa driver and Vulkan; Windows 11,
-Intel Core 5 120U, 12 logical processors, `Intel(R) Graphics` over Vulkan with
-the Media Foundation encoder.
-
-### 1080p, 300 frames
-
-| Row | macOS M5 | Debian UHD 770 | Windows Intel Graphics |
-|---|---|---|---|
-| Full pipeline, MP4 H.264 | 230.2 | 281.1 | 132.9 |
-| Full pipeline, MP4 + text | 219.9 | 215.4 | 104.3 |
-| Render only | 114.2 | 85.2 | 50.5 |
-| Render only + text | 113.8 | 96.4 | 56.0 |
-| Decode only, NV12 | 692.3 | 763.1 | 210.2 |
-| Encode only, MP4 | 276.3 | 384.3 | 254.6 |
-| Encode only, WebM VP9 | 71.5 | 58.9 | 30.2 |
-| Encode only, FFV1 | 43.5 | 49.4 | 18.7 |
-| Full pipeline, WebM VP9, 90 frames | 25.0 | 24.8 | 13.9 |
-| Full pipeline, FFV1, 90 frames | 29.2 | 33.1 | 14.7 |
-
-### 4K source, 120 frames
-
-The output size is part of the row this time: a row without
-`OR_BENCH_OUT_W/H=3840/2160` measures a 1080p output and is not a 4K row.
-
-| Row | macOS M5 | Debian UHD 770 | Windows Intel Graphics |
-|---|---|---|---|
-| Full pipeline, 3840x2160 output | 61.0 | 67.5 | 29.3 |
-| Render only, 3840x2160 output | 104.5 | 134.7 | 49.4 |
-| Full pipeline, 1920x1080 output | 45.9 | 45.8 | 21.8 |
-| Render only, 1920x1080 output | 47.1 | 48.8 | 25.9 |
-| Decode only, 3840x2160 output | 95.9 | 128.0 | 49.4 |
-| Decode only, 1920x1080 output | 48.9 | 49.0 | 25.8 |
-| Encode only, MP4 at 3840x2160 | 72.6 | 96.9 | 53.8 |
-| Full pipeline, 3840x2160 + text | 58.6 | 52.1 | 23.1 |
-
-### Closed: the 4K→1080p row is slower because FFmpeg scales inside decode
-
-The earlier hypothesis on this page was that the 1080p row pays for a scale the
-1:1 row never runs, while the 1:1 row is decode-bound. The stage rows confirm
-the scale and put it in the decoder, not in the compositor:
-
-| Decode-only row, same fixture, same decode | macOS M5 | Debian UHD 770 | Windows Intel Graphics |
-|---|---|---|---|
-| Decoded to 3840x2160 NV12 | 95.9 | 128.0 | 49.4 |
-| Decoded to 1920x1080 NV12 | 48.9 | 49.0 | 25.8 |
-| Cost of the scale per frame | 10.0 ms | 12.6 ms | 18.6 ms |
-
-Nothing else differs between those two rows: same file, same decoder, same
-frame count, only the requested output size. Rendering is not the cause either,
-because the render-only rows move the other way (4K output is the slower one).
-The mechanism is in the code: `crates/or_app_bridge/src/preview.rs` passes the
-output size into decode whenever the clip covers the canvas
-(`let nv12_size = fixed_size.filter(|_| clip_covers_output(clip));`), and
-`decode_video_frame_nv12` hands that size to `DecodeOutput::Nv12 { width,
-height }`, so `or_media` asks FFmpeg to scale during decode. The 1:1 case takes
-`direct_video_clip_at`, which requires matching source dimensions and never
-scales. The comment beside the direct path already says the scaling is
-intentional ("The NV12 direct path scales while decoding, so it can serve any
-source size"), so this is a measured cost of a documented design, not a bug.
-
-What it would buy: decoding native and letting the compositor scale would
-remove 10–19 ms of CPU per frame on every 4K→1080p export, which is 10–19% of
-the 4K full-pipeline budget on Debian and macOS and closer to 40% on Windows.
-It is **not implemented**: it changes the visual path (one resampler instead of
-another) and needs a frame-level comparison of both outputs before the numbers
-are allowed to change. The row to watch after such a change is
-`4k-to1080-full` against `4k-full-4kout`.
-
-### Closed: the Windows WebM row is per-frame handoff, not an encoder defect
-
-The earlier note said Windows WebM was 10.8 fps and guessed at thread count.
-Measuring the encoder on its own answers it:
-
-| Row | Debian UHD 770 (20 threads) | Windows Intel Graphics (12 threads) |
-|---|---|---|
-| Encode only, VP9 | 58.9 | 30.2 |
-| Full pipeline, VP9 | 24.8 | 13.9 |
-| Full / encoder ceiling | 0.42 | 0.46 |
-
-The two hosts spend the same fraction of their encoder budget on the same
-pipeline, and Windows' lower absolute rate tracks its lower thread count and
-slower encoder. There is no separate Windows defect to fix; the VP9 pipeline is
-bounded by the same handoff on both hosts, and the encoder is the smaller half
-of it.
-
-### Corrections to earlier rows on this page
-
-- The macOS 4K decode ceiling measured 95.9 fps here; the 112.1 above is the
-  same measurement class from an earlier run, so the two differ by run-to-run
-  spread rather than by a regression.
-- The claim that 4K into 1080p is *faster* than 4K into 4K on macOS (108.1 vs
-  65.3) does **not** reproduce at this revision: the composited rows are 58.6
-  (4K output) against 43.1 (1080p output) in the same session. The earlier pair
-  compared a 1080p row against a 4K row taken under different conditions. The
-  macOS decode rows behave like the Intel hosts' now: 95.9 against 48.9, the
-  same scale cost. Treat the old macOS pair as superseded.
-- Stage rows (`OR_BENCH_MODE=decode` / `render`) resolve every frame
-  synchronously instead of through the export worker, so they can read *slower*
-  than the full pipeline that does the same work (Debian 4K decode 128.0 against
-  a 67.5 full row). They attribute cost; they are not reachable ceilings.

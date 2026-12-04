@@ -44,7 +44,7 @@ mission. Archived material is historical evidence, not a current work selector.
 - Operating map: [AGENTS.md](../AGENTS.md)
 - Project-specific skill routes: [skills.md](skills.md)
 - Contributor conventions: [CONTRIBUTING.md](../CONTRIBUTING.md)
-- Prior plans, runs and receipts: [archive/](archive/execution/README.md) and
+- Prior plans, runs and receipts: [archive/](archive/execution/overview.md) and
   [evidence](evidence/claims/README.md)
 - Current mission brief: [prompts/OR-BUILD.md](prompts/OR-BUILD.md)
 

@@ -5,6 +5,10 @@
     "height": 900
   },
   "description": "On a host whose package does not ship the speech engine (Linux and Windows packages), Settings -> Resources downloads the pinned whisper.cpp release over HTTPS, checks its published size and SHA-256, unpacks it, records every installed file, and then removes exactly those files again. macOS is excluded because the engine is inside the application bundle there, so no Install control is offered.",
+  "hosts": [
+    "linux",
+    "windows"
+  ],
   "steps": [
     {
       "op": "tap",

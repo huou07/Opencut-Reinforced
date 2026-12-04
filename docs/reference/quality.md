@@ -1,10 +1,60 @@
 # Quality Bar
 
-Last reviewed: 2026-11-09
+Last reviewed: 2026-11-12
 
 Scope: the attributes OR holds itself to, how each is measured, and which gaps
 are known. The current runtime target is the local macOS app on the owner's M5
 MacBook Air; older Linux/hosted numbers are historical, not a current baseline.
+
+## Real 1080p footage goes through a session and comes out intact (2026-12-02)
+
+Every end-to-end builder in this repository uses generated fixtures — colour bars, `testsrc2`, a
+16×16 probe file. They prove the pipeline; they do not prove it against footage with real motion and
+real compression. Driven by hand at `b9854fce`: a 12-second 1920×1080 H.264 file imported, placed as
+one clip at 30 fps, exported through a session.
+
+    out.mp4: codec_name=h264 width=1920 height=1080 nb_read_frames=360
+             audio codec_name=aac channels=2
+             frame 180 → cb547e64…   frame 181 → 37f2a874…
+
+Two ADJACENT frames hashing differently is the claim that matters: a still-image export passes a
+frame count and fails that. `export start` returned in 1.521 s with a 15 187 583-byte file — that is
+the submit, not the encode, and no speed is claimed.
+
+Page: `docs/evidence/2026-12-02/a-real-1080p-export-through-the-session.md`.
+
+## A 2 000-clip project opens in 9.7 ms and a clip page costs 0.01 ms (2026-12-02)
+
+Measured on the Debian host at `51a5cb96`, release, median of five:
+`OR_PROJECT_OPEN clips=2000 bytes=4523790 decode=9.70ms page=0.01ms`. Decoding a 4.5 MB document
+is **9.70 ms**; answering the first page of 100 clips is **0.01 ms**, because paging slices a `Vec`
+it already holds. The same open through the CLI is 15.1 ms — decode plus process start and the file
+read.
+
+**The first measurement of this was wrong.** `target/debug/or` answered the same question with
+126 ms, and two different verbs answering identically is what identified the cost as the LOAD; the
+126 was the DEBUG build (the codec is a serde derive over a deeply nested document). Release is
+15.1 ms, a factor of nine. Nothing was optimised: 9.7 ms to open a project at this size is not a
+stutter, and the number that would have argued for work was an artefact of the binary.
+
+Not claimed: the fixture's clips are TEXT clips, so a document of 2 000 MEDIA clips — larger per
+clip — is unmeasured; and nothing here measures the window's widget tree, ruler or painter, which
+are Flutter costs. Lane: `crates/or_core/tests/project_open_cost.rs` (`#[ignore]`, release). Page:
+`docs/evidence/2026-12-02/what-a-big-project-costs.md`.
+
+## A preview snapshot costs 20 µs with scopes and 0.09 µs without (2026-11-16)
+
+Measured on the M5 at `160e4058`, 2 000 calls after 50 warm-ups, building the whole
+`ProjectPreviewStateView`: **0.09 µs** without the scope payload, **20.16 µs** with
+it. The payload is 37 888 `u32`s (**151 552 bytes**) and the viewer ticks at 16 ms,
+so the scopes cost **0.126 %** of the tick and **1.26 ms of CPU per second**.
+
+Deliberately not changed: making the payload conditional would add a second piece
+of state to keep in step with a panel that can be opened at any moment, to save a
+thousandth of a frame budget. Two lanes in
+`crates/or_app_bridge/src/api/project_preview.rs` keep the numbers visible — one
+pins the payload size, one prints the per-call cost. Evidence:
+`docs/evidence/2026-11-16/preview-snapshot-cost.md`.
 
 ## Attributes
 
@@ -109,7 +159,7 @@ and Debian 1.27. The 6.0 ratio and 33.3 ms loaded budget were left as written.
 | `motion-rasterize-frame` | p95 66.6 ms | p95 60.5 ms | p95 326.3 ms |
 | `render-frame-time` | p95 1.71 ms (Metal) | p95 2.36 ms (UHD 770) | p95 1.67 ms (Intel Graphics) |
 | `queue-priority` ratio | 1.08 (4 workers) | 1.27 (4 workers) | 1.43 (4 workers) |
-| `command.import` | p95 23.3 ms | p95 40.7 ms | unverified |
+| `command.import` | p95 3.1 ms | p95 40.7 ms | PASS — the row pins the helper this build ships (ten shared libraries, 2.5 ms) instead of the distribution's `/usr/bin/ffprobe` (212 libraries, 38.8 ms); the old figures measured the host's helper |
 
 `motion-rasterize-frame` is single-threaded CPU work, so it tracks clock speed
 rather than core count. The Windows host's own firmware reports
@@ -351,6 +401,83 @@ change:
 - Caveat: debug-lane wall clock, not a release or GPU claim. The edit-to-preview
   path is structural evidence (one seek, texture kept) plus the widget contract,
   not a separate wall-clock row yet.
+- Re-run 2026-11-14 on the M5 through the same harness, after this pass changed
+  the preview refresh path and the inspector layout: frame step **p50 4.37 ms,
+  p95 22.72 ms** (the p50 is inside the 16.68 ms budget; the p95 tail is a single
+  slow repeat, not the steady state — the earlier rows show 14.8 and 12.8 ms on
+  the same workload). Projects/Home switch p50 84.19 ms, p95 126.45 ms — **better**
+  than both earlier rows. Export dialog open/cancel p50 116.68 ms, p95 231.1 ms;
+  project open from recents 1 449.79 ms for a fixture project. The measurement that
+  moved backwards is the export dialog's p95 (165.3 → 231.1 ms); it is a debug-lane
+  wall clock on a machine also running a UI sweep, so it is recorded rather than
+  acted on, and the p50 is the number to compare.
+
+### A cached title costs no key (2026-11-14)
+
+A text layer is identical for many consecutive frames, and the preview budget is
+16.7 ms, so the cached path matters more than the drawing path. The cache lookup
+used to build a `TextCacheKey` — a `String` plus a `Vec<(usize, usize, TextColor)>`
+— on every layer of every frame merely to compare against the stored keys. The key
+now compares against the entry in place (`TextCacheKey::matches`) and is only
+built on a miss, where the insert needs it anyway.
+
+The rasterizer's own counters are the check: eight cached calls at 320x180 leave
+`rasterized` unchanged and advance `lookups` by eight, and a different title still
+draws exactly once. Test:
+`crates/or_render/src/text.rs` →
+`a_cached_title_is_never_drawn_twice_and_a_miss_still_draws`.
+
+## The device callback stopped allocating (2026-11-14)
+
+- **Question.** A read-only review of the audio path found the realtime callback
+  still reaching the allocator on every block: `LinearResampler::push` called
+  `extend_from_slice`, and `render_block` resized the stereo scratch buffer before
+  pulling. The existing allocation test
+  (`crates/or_audio/tests/realtime.rs::device_callback_does_not_allocate`) only
+  covered `AudioConsumer::render_into`, which is the mixer's own entry point, not
+  the device callback that walks the resampler.
+- **Why it matters.** The deadline on the Debian host is 21.33 ms against a ~30 µs
+  callback, so the margin is enormous and this was never going to drop a buffer by
+  itself. The mechanism is what justifies the change: an allocation can take a lock
+  the mixer's owner holds, and a lock wait on the audio thread is a missed deadline
+  by construction, not by probability.
+- **Change.** `CallbackState::new` reserves the resampler queue for
+  `MAX_CALLBACK_FRAMES + MAX_CALLBACK_FRAMES/2 + 2` and allocates the stereo scratch
+  at full size once; `render_block` clears and slices into what is already there,
+  and only resizes if a driver asks for more than the reserved block (it cannot:
+  the reservation is the largest block the code accepts).
+- **Verification.** `crates/or_audio/src/device.rs::a_full_size_callback_block_allocates_nothing`
+  counts allocations through a thread-local counting allocator at 48 kHz and
+  44.1 kHz for blocks of 256, 1 024, 4 096 and `MAX_CALLBACK_FRAMES`, with the
+  test's own buffers allocated *before* the counter is read. **Proven red** by
+  disabling the reservation: `"push of 256 frames at 48000 Hz allocated"`. A second
+  test, `the_resampler_queue_is_reserved_for_a_full_block`, pins the capacity so a
+  future shrink of the reservation is caught rather than silently re-allocating.
+- **Caveat.** This proves the *path* allocates nothing for a block it plans for; it
+  does not prove a pathological driver configuration cannot ask for more. That case
+  resizes once and then stops allocating, which is the correct failure shape for a
+  realtime thread.
+
+## Per-layer compositor cost, measured before changing it (2026-11-14)
+
+- **Question.** A read-only review called the compositor's per-layer 64-byte
+  uniform buffer and its bind group a per-frame waste (one buffer creation and
+  one bind-group validation per layer per frame). The fix it proposed — one
+  device-sized uniform buffer with `queue.write_buffer` and dynamic offsets —
+  is real work on the frame path, so it needed a measurement first.
+- **Workload.** `cargo test -p or_render --test compose_stage_cost -- --ignored
+  --nocapture` on the M5, which composites the same 1920x1080 stack at 1 and 4
+  layers and reports the median of 20 runs after 3 warmups.
+- **Result.** one layer **1.98 ms**, four layers **4.53 ms**: 2.55 ms for three
+  extra layers, i.e. **0.85 ms per extra layer** of NV12 upload + draw + bind
+  group. The one-layer and two-layer rows agree (1.98 → 2.45 ms). The uniform
+  creation is a rounding error inside that: 64 identical 64-byte creations cost
+  less than a millisecond together.
+- **Verdict.** Not the bottleneck, so it is **not** changed. Skipping work that
+  a measurement says is invisible is the same rule as fixing what it says is
+  not. The row is committed so a future frame-path change can re-take it.
+- **Caveat.** `composite_layers_nv12` includes the GPU readback, so this is a
+  bound on the frame's cost rather than a profile of the draw alone.
 
 ### Media preview repaint scope (2026-10-29)
 
@@ -397,40 +524,13 @@ FFmpeg frame: 3.1 MB of planes replaces all of that.
 
 ### Measured dead ends (2026-10-27)
 
-Four candidates were measured on the same host and refused; recording them stops
-the next attempt from repeating the work:
-
-- **Assembly.** A local FFmpeg 8.1.3 built without `--disable-asm` decoded the
-  same 1080p H.264 clip at 310.9 fps against 308.8 fps for the shipped
-  `--disable-asm` build, and `yuv420p`→BGRA conversion came out within noise of a
-  NEON build. The cost of that conversion is memory traffic, not missing SIMD, so
-  the flag buys nothing at this size.
-- **Assembly on Windows (2026-11-07).** A local FFmpeg 8.1.3 for MSVC with
-  `--disable-asm` removed decoded the same 1080p H.264 clip to NV12 at 218.8,
-  221.7 and 220.2 fps against 211.7 and 213.3 fps for the shipped
-  `--disable-asm` DLLs on the Windows host (Intel Core 5 120U, 12 threads, 300
-  frames). That ~4% is inside the gap to the Debian host (768.6 fps NV12, 20
-  CPUs), which the host's 14-core i5-13500T explains, not the flag: Debian's
-  packaged build also ships `--disable-asm` and still decodes at 768.6. The
-  ad-hoc build also aborted the full export path with `0xC0000005`, so it was not
-  adopted; the shipped flag stays.
-- **VideoToolbox decode.** Software 1080p H.264 decode already runs at 309 fps
-  and spends 0.97 CPU-seconds on ten seconds of video — about a tenth of one
-  core. VideoToolbox would remove most of that tenth, and the vendored build does
-  not ship a hardware decoder; the plumbing needs raw `AVCodecContext` handling
-  outside the safe binding. Not worth it at 1080p; revisit at 4K or HEVC.
-- **Encoder thread count.** VP9 exports at 0, 4, 8 and 10 explicit threads land
-  within 3.44–3.56 s of each other on the same 90-frame workload, because
-  libvpx's own threading already scales through the frame budget. Setting a
-  thread count changed nothing worth keeping.
-- **Higher VP9 quality.** `deadline=good, cpu-used=4, crf=32` raises SSIM from
-  0.9778 to 0.9811 on a 1080p clip but costs 4.6× the encode time (355 → 76.5
-  frames/s) and about 10% of end-to-end wall time. The delivery defaults stay as
-  they are until an export-quality decision asks for that trade.
-
-What is left for the GPU is MotionScene rasterisation, which is still a CPU
-rasteriser, and zero-copy surfaces between the renderer and the encoder. Both are
-their own increments with their own evidence.
+Five candidates were measured on the same host and refused. They are recorded in
+one place so the next attempt does not repeat the work:
+[performance/rejected-experiments.md](performance/rejected-experiments.md#measured-dead-ends-2026-10-27).
+One of them — the assembly finding — was superseded by the 2026-11-11 measurement
+that made `--disable-asm` a 2.8x cost on the writer's conversion, and closed on
+2026-11-12 when the flag came off every recipe (1.59x on the WebM writer row,
+2.28x on decode, first-party on macOS arm64).
 
 ## Seam sizes (2026-10-30, round 188)
 
@@ -533,7 +633,11 @@ restored afterwards:
   the change, and `declared=audio/mpeg` with a successful retried speech after
   it. The reference was an MP3 encoded from `scripts/ui_scenarios/vi16.wav`.
 
-The fake server and its scenario are throwaway files; they are not committed.
+The scenario `scripts/ui_scenarios/voiceover-local.json` is committed, and the
+stand-in it needs is `scripts/fake_local_tts.py` (see
+`docs/operations/ui-harness.md`); the throwaway variations above — a fake
+that refuses a mismatched declared type, a settings file preset to a spare
+port — were scratch work and are not.
 
 ## Verification ideas not yet built
 - The inspector's validation line (`inspector-error`, a live region) is still not
@@ -791,3 +895,123 @@ Still open, stated as limits rather than as work in progress:
 
 - [testing.md](testing.md)
 - [operations/verification.md](../operations/verification.md)
+
+## An adjustment layer's shape is decided by a measurement (2026-11-16)
+
+An adjustment layer has no picture: it grades everything composited below it. Two
+shapes can implement that, and `crates/or_render/tests/adjustment_cost.rs` measured
+both at 1920×1080 on M5/Metal (median of 20 runs after 3 warm-ups, two RGBA layers):
+
+| shape | total | surcharge per adjustment layer per frame |
+|---|---|---|
+| composite only | 3.98 ms | — |
+| backdrop through the CPU (readback → grade → re-upload) | 35.18 ms | **+31.20 ms** |
+| backdrop on the GPU (a second compose) | 3.98 ms | **≈ +4 ms** |
+
+**Those rows were a debug build's, and the conclusion drawn from them was wrong.**
+Re-measured in release, three runs each:
+
+| measurement | debug | release |
+|---|---|---|
+| a no-op grade over a standing 1080p buffer | 25.50 ms | **0.21 / 0.24 / 0.25 ms** |
+| composite of the stack | 3.59–5.27 ms | 3.57–5.57 ms |
+| CPU backdrop | 33.5–35.2 ms | **7.04 / 7.04 / 8.04 ms** |
+| surcharge per adjustment layer per frame | 28–32 ms | **3.13 / 3.13 / 4.47 ms** |
+| an extra GPU compose of the same stack | 3.59–5.27 ms | 3.57–5.57 ms |
+
+The 100× gap is the grade: per-pixel `Vec<u8>` loops over 2 073 600 pixels are
+exactly what a debug build does not optimise, while the composite is GPU work and
+unaffected. In release the two shapes cost **the same**, so **the CPU shape is
+chosen**: its grading arithmetic already exists and is already covered by lanes,
+where a WGSL version would reimplement twelve effects, four curves, three colour
+wheels and a lookup table and could drift from the CPU one in a way only an export
+would reveal. Same cost, more code, new divergence surface.
+
+The rule this costs: **a performance decision that turns on a millisecond must be
+taken in `--release`, and the lane must print the profile it ran in.** This is the
+second time a debug number reached a decision in this mission.
+
+Recorded rather than asserted in the lane: a threshold would be a number chosen to
+fit whichever machine answered.
+
+## The same lane, in release: the CPU effect rows were a debug build's (2026-11-16)
+
+`crates/or_render/tests/compose_stage_cost.rs` was run in `--release` after the
+adjustment-layer measurement turned out to be a debug artefact. The GPU rows barely
+moved; **every row that measures CPU effect arithmetic fell by one to two orders of
+magnitude**:
+
+| Row | debug median | release median |
+|---|---|---|
+| `effect_none` | 25.65 | **0.34** |
+| `effect_brightness` | — | 1.66 |
+| `effect_contrast` | — | 1.85 |
+| `effect_saturation` | — | 2.06 |
+| `effect_blur_8px` | — | 16.23 |
+| `effect_blur_64px` | — | 20.74 |
+| `effect_blur_128px` | — | 22.00 |
+| `effect_all_four` | 28.8 (saturation) | 28.82 |
+
+The GPU rows are stable (empty scene 1.69 vs 1.64; one video layer 2.03 vs 2.01;
+blended text 4.42 vs 4.42). So the conclusion those rows supported — "the effect
+stack's plain colour effects are cheap, blur is not" — gets **stronger**, and its
+figures were wrong by 25× for a no-op frame.
+
+The blur figures are the interesting ones and they are **not** a debug artefact:
+16–22 ms for an 8–128 px gaussian at 1080p survives into release, because it is a
+separable box blur over 2 073 600 pixels per axis in scalar Rust. That is the real
+remaining CPU cost in the compositor, and it is now a measured number rather than an
+impression.
+
+## A compositing decision has a measured price (2026-11-15)
+
+`crates/or_render/tests/compose_stage_cost.rs` gained three rows beside the
+existing ones, so a blend mode, a mask and a chroma key are compared on the frame
+they actually cost rather than described. 1920×1080 NV12 composite, one video
+layer plus one RGBA text layer, median of 20 runs after 3 warmups, M5/Metal:
+
+| Row | median ms | Δ vs uncached |
+|---|---|---|
+| `video_plus_cached_text` | 1.987 | −0.69 |
+| `video_plus_uncached_text` | 2.679 | — |
+| `video_plus_keyed_text` | 2.775 | +0.10 |
+| `video_plus_masked_text` | 3.069 | +0.39 |
+| `video_plus_blended_text` | 4.339 | +1.66 |
+
+The key is a branch inside a pass that already runs. The mask evaluates shape
+geometry per fragment. The blend ends the pass, copies the accumulated frame and
+starts a second pass with hardware blending off, which is why it is the only row
+that pays a full-frame copy. An all-`Normal` stack never enters that path, so
+existing projects are unaffected.
+
+## A windowed decode is now a faithful decode (2026-11-15)
+
+Two defects in the audio decode path, both found by comparing the cached and
+streaming mixers on the 542-clip production rather than by a unit test:
+
+- `SoftwareMediaDecoder::decode_audio` primed a seek with the container's
+  declared priming alone. The AAC track of an MP4 declares `initial_padding` 0,
+  so a window decoded on its own began on the wrong waveform. Priming with two
+  codec frames fixed it: a 1600-frame window decoded alone drifted from a
+  continuous decode by **1.16e-1** before and **1.97e-5** after (one 16-bit LSB
+  is 3.05e-5).
+- `clip_audio` trimmed a window to its range by rounding the start up and the
+  end down, discarding the sample that straddles each boundary — the very
+  sample covering the range's first and last output frame. Floor at the start
+  and ceil at the end.
+
+Measured on one AAC clip exported as FFV1+PCM and compared against ffmpeg's own
+decode of the source (82 286 samples):
+
+| path | exact | worst error | mean error |
+|---|---|---|---|
+| streaming, before | 28 995 | 3 873 | 232.7 |
+| streaming, after | 43 414 | 4 | 0.47 |
+| cached, before | 43 285 | 3 143 | 3.9 |
+| cached, after | 43 444 | 1 | 0.47 |
+
+On the full 317 s production, samples differing by more than 100 LSB between
+the two paths fell from **17 397 to 69**, and stream-only silent frames from
+**2 455 to 0**. The 69 that remain are all under a 44.1 kHz music bed and are
+the resampler's sub-sample phase, measured at −52 dBFS — recorded as a
+classified limit, not tolerated silently.

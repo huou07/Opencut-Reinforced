@@ -1,0 +1,169 @@
+{
+  "name": "track-hide-mute",
+  "harness": "or_ui",
+  "description": "Hiding a video track keeps its sound, and muting it keeps the picture. The header eye used to answer both questions, so the control labelled Hide track also silenced the track.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "budget_ms": 900000,
+  "hosts": [
+    "macos",
+    "linux",
+    "windows"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": { "key": "nav-projects" }
+    },
+    {
+      "op": "wait",
+      "text": "Projects"
+    },
+    {
+      "op": "tap",
+      "selector": { "key": "projects-new-project" }
+    },
+    {
+      "op": "enter_text",
+      "selector": { "key": "new-project-name" },
+      "value": "Hide and mute"
+    },
+    {
+      "op": "tap",
+      "selector": { "key": "confirm-new-project" }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Import a video",
+      "budget_ms": 20000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": { "key": "timeline-empty-import-media" }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "long720",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": { "key_regex": "^media-add-timeline-.*$" }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Insert",
+      "budget_ms": 15000
+    },
+    {
+      "op": "tap",
+      "selector": { "key": "timeline-confirm-insert" }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": { "key_regex": "^timeline-clip-[0-9a-f-]+$" }
+    },
+    {
+      "op": "pump",
+      "ms": 500
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": { "key_regex": "^timeline-track-enabled-.*$" }
+    },
+    {
+      "op": "pump",
+      "ms": 600
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "unsaved|Unsaved",
+      "budget_ms": 10000
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_file_json",
+      "path": "project.timeline.tracks.0.state.visible",
+      "value": false,
+      "name_regex": "\\.orproj$"
+    },
+    {
+      "op": "expect_file_json",
+      "path": "project.timeline.tracks.0.state.muted",
+      "value": false,
+      "name_regex": "\\.orproj$"
+    },
+    {
+      "op": "tap",
+      "selector": { "key_regex": "^timeline-track-move-.*$" }
+    },
+    {
+      "op": "pump",
+      "ms": 500
+    },
+    {
+      "op": "tap",
+      "selector": { "text": "Mute sound" }
+    },
+    {
+      "op": "pump",
+      "ms": 600
+    },
+    {
+      "op": "key",
+      "chord": "cmd+s"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Saved",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect_file_json",
+      "path": "project.timeline.tracks.0.state.muted",
+      "value": true,
+      "name_regex": "\\.orproj$"
+    },
+    {
+      "op": "expect_file_json",
+      "path": "project.timeline.tracks.0.state.visible",
+      "value": false,
+      "name_regex": "\\.orproj$"
+    },
+    {
+      "op": "shot",
+      "name": "hidden-but-muted"
+    }
+  ]
+}

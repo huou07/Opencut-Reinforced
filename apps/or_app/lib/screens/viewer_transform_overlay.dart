@@ -59,6 +59,14 @@ class _ViewerTransformOverlayState extends State<ViewerTransformOverlay> {
   bool _snappedX = false;
   bool _snappedY = false;
 
+  /// Whether the pointer actually moved the box.
+  ///
+  /// `DragStartBehavior.down` starts the pan at pointer-down so a drag loses no
+  /// travel, which also means a click reaches `_begin` and `_finish` without a
+  /// single update. Committing there would push a command that changes nothing
+  /// and leave an undo entry for selecting a clip.
+  bool _edited = false;
+
   ProjectTimelineVisualSettings get _current => _draft ?? widget.settings;
 
   @override
@@ -221,6 +229,7 @@ class _ViewerTransformOverlayState extends State<ViewerTransformOverlay> {
       _dragStart = global;
       _dragStartSettings = widget.settings;
       _draft = widget.settings;
+      _edited = false;
       _snappedX = false;
       _snappedY = false;
       final box = transformBox(_displaySize(), widget.settings);
@@ -323,17 +332,21 @@ class _ViewerTransformOverlayState extends State<ViewerTransformOverlay> {
   }
 
   void _publish(ProjectTimelineVisualSettings next) {
-    setState(() => _draft = next);
+    setState(() {
+      _draft = next;
+      _edited = true;
+    });
     widget.onPreview?.call(next);
   }
 
   void _finish() {
-    final committed = _draft;
+    final committed = _edited ? _draft : null;
     setState(() {
       _drag = null;
       _draft = null;
       _dragStart = null;
       _dragStartSettings = null;
+      _edited = false;
       _snappedX = false;
       _snappedY = false;
     });
@@ -417,6 +430,12 @@ Rect transformBox(Size display, ProjectTimelineVisualSettings settings) {
 }
 
 /// A visual settings value with only the transform fields replaced.
+///
+/// This is `copyWith`, not a fresh value: the viewer moves the picture, and a
+/// value rebuilt field by field silently drops whatever its author did not
+/// enumerate — a mask, a key colour, a grade, a curve — on a gesture that never
+/// mentioned them. The bridge would then write the dropped ones back as their
+/// defaults, so moving a clip also reset its grade.
 ProjectTimelineVisualSettings withTransform(
   ProjectTimelineVisualSettings base, {
   double? xMilliCanvas,
@@ -424,29 +443,11 @@ ProjectTimelineVisualSettings withTransform(
   double? scaleXMilli,
   double? scaleYMilli,
   double? rotationMilliDegrees,
-}) => ProjectTimelineVisualSettings(
+}) => base.copyWith(
   xMilliCanvas: (xMilliCanvas ?? base.xMilliCanvas).round(),
   yMilliCanvas: (yMilliCanvas ?? base.yMilliCanvas).round(),
   scaleXMilli: (scaleXMilli ?? base.scaleXMilli).round(),
   scaleYMilli: (scaleYMilli ?? base.scaleYMilli).round(),
   rotationMilliDegrees: (rotationMilliDegrees ?? base.rotationMilliDegrees)
       .round(),
-  anchorXBasisPoints: base.anchorXBasisPoints,
-  anchorYBasisPoints: base.anchorYBasisPoints,
-  cropLeftBasisPoints: base.cropLeftBasisPoints,
-  cropTopBasisPoints: base.cropTopBasisPoints,
-  cropRightBasisPoints: base.cropRightBasisPoints,
-  cropBottomBasisPoints: base.cropBottomBasisPoints,
-  opacityBasisPoints: base.opacityBasisPoints,
-  brightnessAmountMilli: base.brightnessAmountMilli,
-  contrastAmountMilli: base.contrastAmountMilli,
-  saturationAmountMilli: base.saturationAmountMilli,
-  gaussianBlurRadiusMilli: base.gaussianBlurRadiusMilli,
-  transitionIn: base.transitionIn,
-  transitionInDuration: base.transitionInDuration,
-  transitionOut: base.transitionOut,
-  transitionOutDuration: base.transitionOutDuration,
-  modifiedEffects: base.modifiedEffects,
-  updateTransitionIn: base.updateTransitionIn,
-  updateTransitionOut: base.updateTransitionOut,
 );

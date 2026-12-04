@@ -9,12 +9,15 @@ import 'package:or_viewer_texture/or_viewer_texture.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
+import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 import 'editor_frame_rate.dart';
 import 'editor_labels.dart';
 import 'editor_panel_header.dart';
 import 'editor_rational_time.dart';
 import 'viewer_caption_overlay.dart';
+import 'viewer_corner_pin_overlay.dart';
+import 'viewer_mask_overlay.dart';
 import 'viewer_transform_overlay.dart';
 
 /// The viewer's presentation zoom. Only `fit` changes the box the preview is
@@ -70,6 +73,10 @@ class EditorViewerPanel extends StatefulWidget {
     this.onProjectChanged,
     this.showGuides = false,
     this.onShowGuidesChanged,
+    this.maskEditing = false,
+    this.onMaskEditingChanged,
+    this.pinEditing = false,
+    this.onPinEditingChanged,
   });
 
   final bool compact;
@@ -103,6 +110,24 @@ class EditorViewerPanel extends StatefulWidget {
   /// overlay only: the guides are drawn by Flutter and never reach the export.
   final bool showGuides;
   final ValueChanged<bool>? onShowGuidesChanged;
+
+  /// Whether the viewer is placing the mask instead of the picture.
+  ///
+  /// A mask drag and a transform drag both want the interior of the box, so the
+  /// viewer shows one set of handles at a time. The mode is a tool, not a
+  /// preference: it is cleared when the selection changes, because a viewer
+  /// that reopened in mask mode would refuse to move the clip and say nothing.
+  final bool maskEditing;
+  final ValueChanged<bool>? onMaskEditingChanged;
+
+  /// Whether the viewer is placing the four corners instead of the picture.
+  ///
+  /// A third mode rather than a sub-mode of the mask: the mask has one shape and
+  /// the pin has four independent corners, and a person placing a pin is not
+  /// editing a matte. Cleared with the selection for the same reason the mask is
+  /// — a tool that outlived its subject would swallow the next drag.
+  final bool pinEditing;
+  final ValueChanged<bool>? onPinEditingChanged;
 
   @override
   State<EditorViewerPanel> createState() => EditorViewerPanelState();
@@ -363,7 +388,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     setState(() {
       _preview = state;
       _scrubPosition = null;
-      _error = state.errorMessage;
+      _error = previewErrorMessage(state.errorCode, state.errorMessage);
     });
     _previewNotifier.value = state;
     widget.onStateChanged(state);
@@ -748,6 +773,55 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     );
   }
 
+  /// Places the selected clip's mask on the picture instead of typing it.
+  ///
+  /// The button is absent rather than disabled when the clip has no mask: a
+  /// disabled control that never becomes usable in the current selection is
+  /// noise, and the inspector's shape chips are where a mask starts. It sits
+  /// beside the guides because both are things you look at the frame to decide.
+  Widget _maskButton() {
+    final settings = widget.selectedVisualSettings;
+    final mask = settings?.mask;
+    if (mask == null || widget.onMaskEditingChanged == null) {
+      return const SizedBox.shrink();
+    }
+    return IconButton(
+      key: const ValueKey('preview-mask'),
+      tooltip: widget.maskEditing
+          ? 'Stop placing the mask (M)'
+          : 'Place the mask on the picture (M)',
+      visualDensity: VisualDensity.compact,
+      isSelected: widget.maskEditing,
+      onPressed: () => widget.onMaskEditingChanged!(!widget.maskEditing),
+      icon: const Icon(Icons.crop_free, size: 18),
+      color: widget.maskEditing ? OrColors.selection : null,
+    );
+  }
+
+  /// Places the selected clip's four corners on the picture instead of typing
+  /// eight percentages.
+  ///
+  /// Absent rather than disabled when the clip has no pin, for the same reason
+  /// the mask button is: the inspector's "Pin the corners" chip is where a pin
+  /// starts, and a control that can never light up in this selection is noise.
+  Widget _pinButton() {
+    final settings = widget.selectedVisualSettings;
+    if (settings?.cornerPin == null || widget.onPinEditingChanged == null) {
+      return const SizedBox.shrink();
+    }
+    return IconButton(
+      key: const ValueKey('preview-pin'),
+      tooltip: widget.pinEditing
+          ? 'Stop placing the corners (P)'
+          : 'Place the corners on the picture (P)',
+      visualDensity: VisualDensity.compact,
+      isSelected: widget.pinEditing,
+      onPressed: () => widget.onPinEditingChanged!(!widget.pinEditing),
+      icon: const Icon(Icons.open_with, size: 18),
+      color: widget.pinEditing ? OrColors.selection : null,
+    );
+  }
+
   Widget _canvasButton() => _CanvasPicker(
     buttonKey: const ValueKey('preview-canvas'),
     labelKey: const ValueKey('preview-canvas-label'),
@@ -953,16 +1027,46 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                       )
                     else if (widget.selectedVisualSettings != null &&
                         widget.onCommitTransform != null)
-                      ViewerTransformOverlay(
-                        key: const ValueKey('viewer-transform-overlay'),
-                        canvasSize: Size(
-                          (preview?.width ?? 0).toDouble(),
-                          (preview?.height ?? 0).toDouble(),
+                      // One set of handles at a time. Both overlays want the
+                      // interior of the box, so mask mode replaces the transform
+                      // box rather than stacking on top of it, and a clip with
+                      // no mask keeps the transform box: the mask mode has
+                      // nothing to place until the inspector adds a shape.
+                      if (widget.maskEditing &&
+                          widget.selectedVisualSettings?.mask != null)
+                        ViewerMaskOverlay(
+                          key: const ValueKey('viewer-mask-overlay'),
+                          canvasSize: Size(
+                            (preview?.width ?? 0).toDouble(),
+                            (preview?.height ?? 0).toDouble(),
+                          ),
+                          settings: widget.selectedVisualSettings!,
+                          onCommit: widget.onCommitTransform!,
+                          enabled: !_busy,
+                        )
+                      else if (widget.pinEditing &&
+                          widget.selectedVisualSettings?.cornerPin != null)
+                        ViewerCornerPinOverlay(
+                          key: const ValueKey('viewer-corner-pin-overlay'),
+                          canvasSize: Size(
+                            (preview?.width ?? 0).toDouble(),
+                            (preview?.height ?? 0).toDouble(),
+                          ),
+                          settings: widget.selectedVisualSettings!,
+                          onCommit: widget.onCommitTransform!,
+                          enabled: !_busy,
+                        )
+                      else
+                        ViewerTransformOverlay(
+                          key: const ValueKey('viewer-transform-overlay'),
+                          canvasSize: Size(
+                            (preview?.width ?? 0).toDouble(),
+                            (preview?.height ?? 0).toDouble(),
+                          ),
+                          settings: widget.selectedVisualSettings!,
+                          onCommit: widget.onCommitTransform!,
+                          enabled: !_busy,
                         ),
-                        settings: widget.selectedVisualSettings!,
-                        onCommit: widget.onCommitTransform!,
-                        enabled: !_busy,
-                      ),
                     if (_busy)
                       const Center(
                         child: DecoratedBox(
@@ -1045,6 +1149,8 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      _maskButton(),
+                      _pinButton(),
                       _guidesButton(),
                       _zoomButton(),
                       _canvasButton(),
@@ -1331,43 +1437,8 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                                 enabled: _connected && !_busy,
                                 onSelected: (speed) =>
                                     unawaited(_setSpeed(speed)),
-                                itemBuilder: (context) => [
-                                  for (final speed in _previewSpeeds)
-                                    PopupMenuItem<double>(
-                                      key: ValueKey(
-                                        'preview-speed-${_speedLabel(speed)}',
-                                      ),
-                                      value: speed,
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          SizedBox(
-                                            width: 20,
-                                            child: speed == _speed
-                                                ? const Icon(
-                                                    Icons.check,
-                                                    size: 16,
-                                                    color: OrColors.selection,
-                                                  )
-                                                : null,
-                                          ),
-                                          Text('${_speedLabel(speed)}×'),
-                                        ],
-                                      ),
-                                    ),
-                                  const PopupMenuDivider(),
-                                  PopupMenuItem<double>(
-                                    enabled: false,
-                                    height: 30,
-                                    child: Text(
-                                      'Audio plays at 1× only',
-                                      style: TextStyle(
-                                        color: OrColors.textMuted,
-                                        fontSize: OrType.tinySize,
-                                      ),
-                                    ),
-                                  ),
-                                ],
+                                itemBuilder: (context) =>
+                                    _speedMenuItems('preview', _speed),
                                 child: SizedBox(
                                   height: _transportControlSize,
                                   child: Padding(
@@ -1598,6 +1669,56 @@ const _previewSpeeds = <double>[0.25, 0.5, 0.75, 1, 1.5, 2];
 
 String _speedLabel(double speed) =>
     speed == speed.roundToDouble() ? speed.toInt().toString() : '$speed';
+
+/// The note both speed menus end with.
+///
+/// One constant, because the two menus offered the same speeds and only one of
+/// them carried this note: a person in full screen chose 2x and discovered the
+/// behaviour by hearing it. A shared item is the smallest thing that cannot
+/// disagree with itself.
+///
+/// The note used to read "Audio plays at 1× only". It now says what the mixer
+/// actually does — the sound is stretched, not resampled, so it keeps its pitch —
+/// because a note that describes a limitation this build no longer has is worse
+/// than no note: it teaches the person to expect silence and not report the bug
+/// when they hear it.
+const _speedAudioNote = 'Audio is stretched, so it keeps its pitch';
+
+/// Builds the items both speed menus share.
+///
+/// [keyPrefix] names each entry for the lanes, and the keys stay `preview-speed*`
+/// and `fullscreen-speed*` so existing lanes keep finding what they look for.
+List<PopupMenuEntry<double>> _speedMenuItems(
+  String keyPrefix,
+  double current,
+) => [
+  for (final option in _previewSpeeds)
+    PopupMenuItem<double>(
+      key: ValueKey('$keyPrefix-speed-${_speedLabel(option)}'),
+      value: option,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: 20,
+            child: option == current
+                ? const Icon(Icons.check, size: 16, color: OrColors.selection)
+                : null,
+          ),
+          Text('${_speedLabel(option)}×'),
+        ],
+      ),
+    ),
+  const PopupMenuDivider(),
+  PopupMenuItem<double>(
+    enabled: false,
+    height: 30,
+    child: Text(
+      _speedAudioNote,
+      style: TextStyle(color: OrColors.textMuted, fontSize: OrType.tinySize),
+    ),
+  ),
+];
 
 /// Canvas control shared by the viewer header and the full-screen transport.
 class _CanvasPicker extends StatelessWidget {
@@ -2162,36 +2283,11 @@ class _FullscreenPreviewState extends State<_FullscreenPreview> {
                                               ),
                                               tooltip: 'Playback speed',
                                               onSelected: widget.onSpeed,
-                                              itemBuilder: (context) => [
-                                                for (final option
-                                                    in _previewSpeeds)
-                                                  PopupMenuItem<double>(
-                                                    key: ValueKey(
-                                                      'fullscreen-speed-${_speedLabel(option)}',
-                                                    ),
-                                                    value: option,
-                                                    child: Row(
-                                                      mainAxisSize:
-                                                          MainAxisSize.min,
-                                                      children: [
-                                                        SizedBox(
-                                                          width: 20,
-                                                          child: option == speed
-                                                              ? const Icon(
-                                                                  Icons.check,
-                                                                  size: 16,
-                                                                  color: OrColors
-                                                                      .selection,
-                                                                )
-                                                              : null,
-                                                        ),
-                                                        Text(
-                                                          '${_speedLabel(option)}×',
-                                                        ),
-                                                      ],
-                                                    ),
+                                              itemBuilder: (context) =>
+                                                  _speedMenuItems(
+                                                    'fullscreen',
+                                                    speed,
                                                   ),
-                                              ],
                                               child: Container(
                                                 height: 28,
                                                 padding:

@@ -1,6 +1,6 @@
 # Feature — MotionScene (Deterministic Code-to-Video)
 
-Last reviewed: 2026-11-05
+Last reviewed: 2026-11-27
 
 Scope: turning source code into a short, deterministic illustration that can be
 previewed, materialised, inserted into an ordinary timeline and exported.
@@ -117,8 +117,7 @@ timeline-referenced materialised asset is not cache-only.
   `materialize` and `publish`; `materialize` and `publish` need a live app
   because the CLI ships no FFmpeg libraries. `publish` also saves the scene to
   the motion library, imports the render and inserts the clip, so the agent's
-  default path is the CLI. `or mcp` still exposes `motion_insert_scene` as the
-  fallback.
+  default path is the CLI.
 - Four starter compositions ship inside the app bundle. Opening one copies its
   document into the motion library root and opens it through the ordinary
   `motion_scene_read` path, so a starter is editable, saveable and renderable
@@ -147,10 +146,224 @@ gallery: the library, not the bundle, is where user content lives. A template
 that wanted a composition used to be text overlays only; a starter is the
 materialised scene that fills that gap without a second asset pipeline.
 
+## A render that remembers what it went into
+
+Not an image — a link. A materialised render is an ordinary media item on the
+timeline, and `compositions.json` beside the project keeps one row per render:
+the source, its kind, the media item it went into, the output file, the render
+parameters and a digest over both. The state is computed on every read, never
+cached, because the only moment it matters is the moment after somebody edited
+the source.
+
+Four answers, and they are four because they ask for four different actions:
+
+| State | Means | What to do |
+|---|---|---|
+| `current` | the source still hashes to what was rendered | nothing |
+| `stale` | the source moved on | render again |
+| `missing` | the source cannot be read | find the file, or re-record |
+| `detached` | the render is fine, the clip it went into is gone | put the clip back, or remove the row |
+
+`detached` is deliberately not a flavour of `stale`: re-rendering a detached
+link would produce a fresh file with nowhere to land, because the media item the
+project was told about no longer exists. Detached wins over stale — a person
+whose clip is gone can see that before they fix the source.
+
+A caller that cannot read the project claims nothing about the media, so a
+build without the project says whatever the source alone supports rather than
+reporting every row as detached. The write side is where this is enforced:
+`or composition record` refuses an id the project does not hold rather than
+writing a row that could never read as current.
+
+The editor draws detached rows beside the stale ones — in the Levels panel with
+the other renders that need attention, with their own glyph (`link_off`) and
+their own sentence, because a colour change alone is not a signal somebody
+reliably reads.
+
+## What a render read, not only what it ran
+
+A scene can name images, and the renderer reads each one from the scene's own folder.
+That makes the images INPUTS to the render even though they are not the scene: replacing
+a logo changes the picture without changing one byte of the scene file.
+
+The ledger used to digest the scene alone, so that edit was invisible — the row kept
+saying *current* about a render that no longer matched. That is the worst kind of wrong
+answer, because it is a confident one. A link now carries every file the scene named,
+with the digest each held when the render ran, and the digest folds them in by path as
+well as content.
+
+| The answer | What happened | What a person does |
+|---|---|---|
+| *current* | every file matches what the render recorded | nothing |
+| *stale*, naming the file | an image was edited | render again |
+| *missing*, naming the file | an image was deleted | put the file back |
+
+The two failure answers are separate because they ask for different work. Re-rendering a
+scene whose image is gone either fails or quietly drops the layer, so offering a render
+button for a file that is not there would be an answer nobody can act on.
+
+The panel says how many files a render reads, and lists them — which moved and which did
+not — only when somebody asks, because stating every dependency of every link on open
+would read the whole folder each time the panel is drawn. A path the renderer itself
+refuses (absolute, a remote URL, or one that climbs out of the scene's folder with `..`)
+is not recorded: no render read it, and watching it would keep the row stale forever.
+
+**Not claimed:** a dependency is a file the *scene* names. A code artefact that imports
+another module still has no graph — the renderer executes text, and nothing walks what
+that text names.
+
+## Opening the clip a row is about
+
+A row is a report about a clip, so the row opens that clip: tapping it selects the
+clip the render went into, and the inspector and viewer follow the selection.
+
+The row carries the MEDIA ITEM the link records, not the link's own id and not
+the output path. A clip can be deleted and re-added while the render is the same
+render, so a link id would be a stale handle; and two clips can hold the same
+file, so an output path would be a guess at which one is meant. The window
+resolves the media id against the clips it holds and hands the timeline a
+selection — selecting IS opening, because the panes already follow the selection.
+
+A media item no loaded clip holds is the honest case of a clip on a track whose
+page has not been loaded, which is what a long timeline looks like before it is
+scrolled. That is said in words ("on a track this view has not loaded yet")
+rather than swallowed: a quiet no-op reads as a broken row. A row with no handler
+is not drawn as openable at all, for the same reason.
+
+A row names the file, and the folder apart from it. The one line it used to draw
+was the whole stored path with an ellipsis, and an ellipsis cuts from the END: a
+long path lost exactly the file name a person recognises, and two scenes called
+`intro.scene.json` in different episodes rendered as the same string. The name now
+has its own line with the folder under it, and a source stored as a bare name is
+not followed by a folder line repeating it.
+
+**Not claimed:** the row does not re-render on its own, does not watch the
+filesystem, and does not open the clip on a track whose page has not been loaded —
+it says so and asks the person to scroll.
+
+## Asking a render to happen again
+
+`or composition refresh --project PATH --attach DESCRIPTOR (--id LINK_ID | --all)`
+re-renders a link whose source has moved, through the same materialiser a first
+render goes through.
+
+The verb is the whole difference between a report and a fix. A row could already
+say "stale"; nothing could act on it without recording the link again by hand,
+which is a person doing bookkeeping to recover from a file edit.
+
+| The row says | `--id` | `--all` |
+|---|---|---|
+| `current` | refused: its source has not moved, so a render would write the same file again | skipped, with that sentence as the reason |
+| `stale` | re-rendered, and re-recorded, so the row reads `current` afterwards | re-rendered, and re-recorded |
+| `missing` | refused: restore the file, then refresh | skipped, naming the cause |
+| `detached` | refused: bring the clip back first | skipped, naming the cause |
+
+A render answers in three ways, and only one of them changes the row: it wrote a
+file, it declined because there was nothing to do, or it failed. The panel draws
+that answer as its own line beside the state, because the state is what the ledger
+says about the file and the answer is what the button just said. Until it did, a
+refusal and a success looked identical from the outside — the spinner stopped and
+the row went on saying what it said, which is what a button that was never wired
+up looks like too.
+
+A refusal the build does not recognise is still shown, worded as a failure. The
+one thing that must never happen is a press that produces nothing on screen and
+nothing in the log.
+
+Two details decide whether the verb is usable:
+
+- **The re-record is the point.** A refresh that rendered but did not write the
+  new digest leaves the row stale forever — a control that looks like it works and
+  never settles. The digest AND the dependency list are recomputed from the bytes
+  that were just read.
+- **A sweep accounts for what it left alone.** `--all` walks every link, not only
+  the stale ones, so "the others are current" is an answer rather than an absence.
+  A sweep where nothing moved succeeds with a message, because that is exactly the
+  moment somebody reaches for it.
+
+A failed render leaves the ledger untouched: a recorded digest after a write that
+did not happen would report a file current that was never written.
+
+### The same verb, where the row is
+
+A stale row draws a play button. It drives the same materialiser the verb does, and
+the two share every rule that decides what a render means: which state refuses,
+which paths are resolved and how, and which files beside the source count. They do
+not share the transport — the verb asks an attached app over `or_ipc`, the button
+calls the engine in process — so the rules live in `or_core` and each side carries
+its own request. A rule copied into the button instead would be the second
+implementation this arrangement exists to avoid.
+
+The button is drawn only on a **stale** row, and only when a session exists:
+
+- a `current` row needs no render, and pressing a button that writes the same bytes
+  again teaches people the button does not work;
+- a `missing` row needs its file found and a `detached` row needs its clip back —
+  neither is a render, and a render in either case fails or lands nowhere;
+- absent rather than inert without a session, the rule Refresh already follows.
+
+While a render runs the row says "Rendering again…" and the button is disabled, which
+is the whole once-only guarantee: a second tap would queue a second job for the same
+file. When it finishes the list is **re-read**, because whether the row settled is the
+LEDGER's answer and not the button's — a render can succeed and the source move on
+again in the same second. A render that failed leaves the row saying what it said; the
+engine's own message is where the reason lives.
+
+**Not claimed:** the button has no progress bar or cancel — a long render is one
+spinner and one disabled control, and the job surface that would carry a percentage
+is the export path's, not this one. Nothing runs a refresh on a timer, and nothing
+watches the filesystem for the edit that made the row stale.
+
+## A drawing that stays a drawing
+
+Importing a logo used to make a picture of it. The media importer has no SVG
+decoder in the shipped FFmpeg profile, so a `.svg` was rasterised to a PNG at the
+door and arrived on the timeline as an ordinary image — correct for a mark that
+sits on a card, useless for one somebody wants to change.
+
+The Motion panel's **Open a scene file** control now takes a `.svg` as well, and
+what it returns is geometry: every shape in the document becomes a `path` node
+whose segments are typed numbers, so moving a point, recolouring a shape or
+changing its outline is an edit rather than a re-export. `or motion from-svg
+--source logo.svg --output logo.ormotion.json` writes the same scene from a
+script.
+
+| The document says | The scene gets |
+|---|---|
+| an outline, straight or curved | `path` segments: `move_to`, `line_to`, `quad_to`, `cubic_to`, `close` — curves stay curves |
+| a flat fill, a flat stroke | the same colour, the same width |
+| `fill-rule: evenodd` | `even_odd`; anything else is `nonzero` |
+| a filter, a gradient, a clip, a mask, an embedded image, text | nothing — and the answer names it once |
+| a canvas larger than 8192 px | a clamped canvas with the geometry scaled to match |
+
+Nothing is approximated. A gradient does not become its first stop and a filter
+is not silently skipped: a shape that needed either is left out and reported, and
+a document where every shape needed one is refused with the reasons instead of
+being imported empty. What comes back validates, renders through the ordinary
+rasteriser and materialises through the ordinary encoder, so an imported drawing
+is a scene like any other.
+
+**Where a person meets it.** The Motion panel's file control accepts `.ormotion.json`
+and `.svg`; an imported drawing appears in the object list labelled **Drawing**
+with its shapes as paths, carries an outline control, and has no resize handle —
+its size is its coordinates, and the validator refuses a `size` on a path rather
+than ignoring one.
+
+**Not claimed:** there is no SVG EXPORT and no round trip back to `.svg`; a
+gradient, pattern, clip path or piece of text is reported, never reconstructed;
+SMIL or scripted SVG animation is not read (a scene animates from its own
+keyframes); and the MEDIA importer still rasterises a `.svg`, because a clip on
+the timeline is a picture of the artwork while this path is about the editable
+drawing.
+
 ## Bounds
 
 Code and its highlight theme are untrusted input: bound the parser, never execute
 the sample, and bound asset size, node count, duration and evaluation work.
+
+An imported SVG is untrusted input too: refused past 4 MiB before parsing, bounded
+to 4096 shapes, 4096 segments per path and coordinates within ±100 000, with the
+canvas clamped to 8192 px.
 
 ## Deferred
 
@@ -169,14 +382,20 @@ timeline has no scene clip type: that remains the deferred part.
 ## Where
 
 - `crates/or_app_bridge/src/api/motion.rs` — bridge surface
+- `crates/or_core/src/composition_link.rs` — the ledger of what produced each render, the files each one read, the four states it answers, and the resolved paths a caller acts on
+- `crates/or_cli/src/commands.rs::run_composition_refresh` — the one verb that turns a stale row back into a render
+- `crates/or_motion/src/svg.rs` — an SVG document into scene geometry, and what it left behind
+- `crates/or_render/src/motion_path.rs` — a path node drawn: scanline fill with its fill rule, then its stroke
 - `crates/or_render/` — evaluation into the render spine
 - `apps/or_app/lib/` — Motion panel and insertion flow
 - ADR: [docs/adr/0007-declarative-motion-scenes-and-procedural-isolation.md](../adr/0007-declarative-motion-scenes-and-procedural-isolation.md),
   [docs/adr/0012-scene-typography-schema-v2.md](../adr/0012-scene-typography-schema-v2.md),
-  [docs/adr/0013-scene-shape-style-schema-v3.md](../adr/0013-scene-shape-style-schema-v3.md)
+  [docs/adr/0013-scene-shape-style-schema-v3.md](../adr/0013-scene-shape-style-schema-v3.md),
+  [docs/adr/0017-a-vector-path-node-and-schema-version-5.md](../adr/0017-a-vector-path-node-and-schema-version-5.md)
 
 ## Related
 
 - [motion-assets.md](motion-assets.md) — the reusable asset document, classifier and library
 - [text-captions.md](text-captions.md) — shared text path
 - [export.md](export.md) — exporting the combined edit
+- [../specs/features/motionscene/spec.md](../specs/features/motionscene/spec.md) — the normative contract this document describes

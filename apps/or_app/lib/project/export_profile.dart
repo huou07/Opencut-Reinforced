@@ -23,6 +23,22 @@ enum ExportProfile {
     label: 'Matroska lossless',
     description:
         'Lossless video and uncompressed audio. Files are much larger.',
+  ),
+  wavPcmS16le(
+    wireName: 'wav_pcm_s16le',
+    extension: 'wav',
+    mimeType: 'audio/wav',
+    label: 'WAV audio',
+    description:
+        'The sound on its own: 48 kHz stereo, no picture rendered at all.',
+  ),
+  pngSequence(
+    wireName: 'png_sequence',
+    extension: 'png',
+    mimeType: 'image/png',
+    label: 'PNG sequence',
+    description:
+        'One numbered PNG per frame, with alpha. For a compositor or a grade.',
   );
 
   const ExportProfile({
@@ -40,7 +56,49 @@ enum ExportProfile {
   final String description;
 
   /// Whether the profile has a rate control the quality preference can trade.
-  bool get hasQualityChoice => this != ExportProfile.matroskaFfv1PcmS16le;
+  ///
+  /// A lossless profile has none, and neither does a PNG: it is lossless by
+  /// construction, so offering a quality ladder would promise a trade the
+  /// writer cannot make.
+  bool get hasQualityChoice =>
+      this == ExportProfile.mp4H264Aac || this == ExportProfile.webmVp9Opus;
+
+  /// Whether this profile writes a FOLDER rather than one file.
+  ///
+  /// The picker and the publication step both have to know: a save panel that
+  /// asks for a file name cannot express a sequence, and publishing a sequence
+  /// is a folder rename rather than a file rename.
+  bool get writesDirectory => this == ExportProfile.pngSequence;
+
+  /// Whether this profile writes a picture.
+  ///
+  /// A stem renders no frames, so a dialog that asks for a resolution and a
+  /// frame rate is asking about work this profile will not do.
+  bool get writesVideo => this != ExportProfile.wavPcmS16le;
+
+  /// Whether this profile's encoder keeps the picture's alpha channel.
+  ///
+  /// The lossless Matroska profile stores BGRA and keeps it; the PNG sequence
+  /// stores RGBA and keeps it. H.264 and VP9 are YUV with no alpha plane, so a
+  /// frame composited over transparency and handed to one of them arrives black
+  /// where it should have arrived absent.
+  bool get storesAlpha =>
+      this == ExportProfile.pngSequence ||
+      this == ExportProfile.matroskaFfv1PcmS16le;
+
+  /// Whether frames composite over transparency when nobody says otherwise.
+  ///
+  /// A sequence is a matte pass — the one format whose purpose is to be laid
+  /// over something — so it defaults to transparent. Everything else defaults to
+  /// the opaque background it has always had: an export is a finished picture,
+  /// and a hole in it is a defect rather than an option.
+  bool get defaultsToTransparent => storesAlpha && writesDirectory;
+
+  /// Whether this profile carries the timeline's audio.
+  ///
+  /// A sequence is pictures alone, so a dialog that offers an audio codec for it
+  /// would offer a stream the writer does not create.
+  bool get carriesAudio => this != ExportProfile.pngSequence;
 
   /// Every profile is offered on every desktop platform.
   ///
@@ -51,6 +109,13 @@ enum ExportProfile {
   /// deliver.
   static List<ExportProfile> get available => values;
 
+  /// The profiles a person picks from: everything the build can write.
+  ///
+  /// WAV is always offered because the packaged FFmpeg always carries
+  /// `pcm_s16le` — there is no hardware dependency and no rate control, so it
+  /// has nothing that can fail to open.
+  static List<ExportProfile> get offered => values;
+
   /// The profile a new export starts on.
   ///
   /// MP4 is the format people expect from a video editor. Linux keeps WebM as
@@ -59,9 +124,15 @@ enum ExportProfile {
   static ExportProfile get defaultForPlatform =>
       Platform.isLinux ? webmVp9Opus : mp4H264Aac;
 
+  /// The name a new export starts on.
+  ///
+  /// A sequence's `suggestedName` is the FOLDER name the frames go into, which
+  /// is why it does not end in `.png`: a folder called `episode.png` reads like
+  /// a file to everyone who sees it.
   String suggestedName(String projectName) {
     final base = projectName.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
-    return '${base.isEmpty ? 'Untitled' : base}.$extension';
+    final stem = base.isEmpty ? 'Untitled' : base;
+    return writesDirectory ? '$stem-frames' : '$stem.$extension';
   }
 }
 

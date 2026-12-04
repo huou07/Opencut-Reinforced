@@ -168,6 +168,61 @@ void main() {
     expect(wrapper, contains(r"'/tmp/vibecode projects/it'\''s or'"));
   });
 
+  test('a launcher whose CLI is gone says so and fails', () async {
+    final root = await Directory.systemTemp.createTemp('or-agent-workspace-');
+    addTearDown(() => root.delete(recursive: true));
+    final workspace = await AgentWorkspace.install(
+      directory: root,
+      bundle: bundle(1, {'AGENTS.md': '# index\n'}),
+    );
+
+    // A checkouts move and builds are deleted; the recorded path then points at
+    // nothing. A launcher that execs the dead path reports whatever `sh` decides,
+    // which a script cannot read as "the CLI is missing".
+    await workspace.writeOrCli(
+      '${root.path}/build/or-that-was-deleted',
+      platform: _posixHost,
+    );
+    final run = await Process.run('sh', [
+      '${root.path}/tools/or',
+      'project',
+      'summary',
+    ]);
+    expect(run.exitCode, 127);
+    expect(run.stderr, contains('the or CLI is missing at'));
+    expect(run.stderr, contains('or-that-was-deleted'));
+  });
+
+  test('an empty CLI path still yields a launcher that fails loudly', () async {
+    final root = await Directory.systemTemp.createTemp('or-agent-workspace-');
+    addTearDown(() => root.delete(recursive: true));
+    final workspace = await AgentWorkspace.install(
+      directory: root,
+      bundle: bundle(1, {'AGENTS.md': '# index\n'}),
+    );
+
+    // A settings file that lost its CLI path, or a connection that ran before
+    // the path was resolved, must not produce a launcher that quietly succeeds.
+    await workspace.writeOrCli('', platform: _posixHost);
+    final wrapper = File('${root.path}/tools/or');
+    expect(wrapper.readAsStringSync(), isNotEmpty);
+    final run = await Process.run('sh', [wrapper.path, 'version']);
+    expect(run.exitCode, 127);
+    expect(run.stderr, contains('the or CLI is missing at'));
+
+    // Writing twice through a rename leaves the previous launcher readable and
+    // no scratch file behind.
+    await workspace.writeOrCli('/first/or', platform: _posixHost);
+    await workspace.writeOrCli('/second/or', platform: _posixHost);
+    expect(wrapper.readAsStringSync(), contains('/second/or'));
+    final leftovers = root
+        .listSync(recursive: true)
+        .whereType<File>()
+        .where((file) => file.path.endsWith('.tmp'))
+        .toList();
+    expect(leftovers, isEmpty, reason: 'the atomic write leaves no scratch');
+  }, skip: Platform.isWindows ? 'POSIX launcher' : null);
+
   test('a Windows workspace gets a batch wrapper the agent can run', () async {
     final root = await Directory.systemTemp.createTemp('or-agent-workspace-');
     addTearDown(() => root.delete(recursive: true));

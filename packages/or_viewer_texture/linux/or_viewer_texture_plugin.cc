@@ -161,6 +161,12 @@ void destroy_plugin(gpointer data) {
 
 extern "C" G_MODULE_EXPORT void or_viewer_texture_plugin_register_with_registrar(
     FlPluginRegistrar* registrar) {
+  // The registrar itself must not anchor this plugin's state: the generated
+  // registrant holds it in a g_autoptr and drops it as soon as
+  // fl_register_plugins returns, which would tear the texture down before the
+  // first frame is ever asked for. The messenger is owned by the engine and
+  // lives as long as any Dart code can call this channel.
+  auto* messenger = fl_plugin_registrar_get_messenger(registrar);
   auto* texture_registrar = fl_plugin_registrar_get_texture_registrar(registrar);
   auto* texture = reinterpret_cast<_OrViewerTexture*>(
       g_object_new(or_viewer_texture_get_type(), nullptr));
@@ -169,12 +175,11 @@ extern "C" G_MODULE_EXPORT void or_viewer_texture_plugin_register_with_registrar
     return;
   }
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
-  auto* channel = fl_method_channel_new(
-      fl_plugin_registrar_get_messenger(registrar), "or_viewer_texture",
-      FL_METHOD_CODEC(codec));
+  auto* channel =
+      fl_method_channel_new(messenger, "or_viewer_texture", FL_METHOD_CODEC(codec));
   auto* state = new PluginState{
       FL_TEXTURE_REGISTRAR(g_object_ref(texture_registrar)), texture, channel};
   fl_method_channel_set_method_call_handler(channel, method_call, state, nullptr);
-  g_object_set_data_full(G_OBJECT(registrar), "or-viewer-texture-state", state,
+  g_object_set_data_full(G_OBJECT(messenger), "or-viewer-texture-state", state,
                          destroy_plugin);
 }

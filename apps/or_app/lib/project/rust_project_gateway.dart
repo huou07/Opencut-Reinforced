@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'package:or_app_bridge/or_app_bridge.dart' as rust;
@@ -120,6 +121,33 @@ class RustProjectGateway implements ProjectGateway {
   }
 
   @override
+  Future<ProjectPreviewState> previewResetMeters(
+    ProjectSessionHandle session,
+  ) async {
+    return _preview(await _host(session).previewResetMeters());
+  }
+
+  @override
+  Future<ProjectLoudnessCorrection?> previewLoudnessCorrection(
+    ProjectSessionHandle session, {
+    ProjectLoudnessTarget target = ProjectLoudnessTarget.broadcast,
+  }) async {
+    final view = await _host(session)
+        .previewLoudnessCorrection(target: target.toWire());
+    if (view == null) return null;
+    return ProjectLoudnessCorrection(
+      target: target,
+      measuredLufs: view.measuredLufs,
+      distanceLu: view.distanceLu,
+      gainMillidecibels: view.gainMillidecibels,
+      clamped: view.clamped,
+      limiterEngaged: view.limiterEngaged,
+      actionable: view.actionable,
+      summary: view.summary,
+    );
+  }
+
+  @override
   Future<ProjectPreviewState> previewPlay(ProjectSessionHandle session) async {
     try {
       if (Platform.isAndroid) {
@@ -220,11 +248,29 @@ class RustProjectGateway implements ProjectGateway {
         sequenceCanvas: canvas == null
             ? null
             : ProjectSequenceCanvas(canvas.width, canvas.height),
+        masterGainMillidecibels: settings.masterGainMillidecibels,
+        masterCeilingMillidecibels: settings.masterCeilingMillidecibels,
       );
     } on rust.ProjectBridgeError catch (error) {
       throw ProjectGatewayException(error.code, error.message);
     }
   }
+
+  @override
+  Future<ProjectActionResult> setTimelineMaster(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required int gainMillidecibels,
+    required int? ceilingMillidecibels,
+  }) async => _action(
+    await _host(session).setTimelineMaster(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      gainMillidecibels: gainMillidecibels,
+      ceilingMillidecibels: ceilingMillidecibels,
+    ),
+  );
 
   @override
   Future<ProjectActionResult> setTimelineSequenceCanvas(
@@ -238,6 +284,20 @@ class RustProjectGateway implements ProjectGateway {
       expectedRevision: current.revision,
       width: canvas?.width,
       height: canvas?.height,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> setTimelineSequenceShutter(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    int fractionBasisPoints,
+  ) async => _action(
+    await _host(session).setTimelineSequenceShutter(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      fractionBasisPoints: fractionBasisPoints,
     ),
   );
 
@@ -296,11 +356,14 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session, {
     required int offset,
     required int limit,
+    String? query,
   }) async {
     try {
-      final page = await _host(
-        session,
-      ).listMediaPage(offset: BigInt.from(offset), limit: BigInt.from(limit));
+      final page = await _host(session).listMediaPage(
+        offset: BigInt.from(offset),
+        limit: BigInt.from(limit),
+        query: query,
+      );
       return ProjectMediaPage(
         projectId: page.projectId,
         projectInstanceId: page.projectInstanceId,
@@ -310,6 +373,7 @@ class RustProjectGateway implements ProjectGateway {
               (item) => ProjectMediaItem(
                 mediaId: item.mediaId,
                 sourceUri: item.sourceUri,
+                sourceAvailable: item.sourceAvailable,
                 formatNames: List.unmodifiable(item.formatNames),
                 duration: item.duration,
                 videoDetails: item.videoDetails,
@@ -321,6 +385,8 @@ class RustProjectGateway implements ProjectGateway {
                 provenanceCommand: item.provenanceCommand,
                 provenanceOutput: item.provenanceOutput,
                 provenanceRecord: item.provenanceRecord,
+                assetId: item.assetId,
+                assetCredit: item.assetCredit,
                 containerDuration: item.containerDuration == null
                     ? null
                     : _projectRationalTime(item.containerDuration!),
@@ -337,6 +403,47 @@ class RustProjectGateway implements ProjectGateway {
         offset: page.offset.toInt(),
         limit: page.limit.toInt(),
         nextOffset: page.nextOffset?.toInt(),
+      );
+    } on rust.ProjectBridgeError catch (error) {
+      throw ProjectGatewayException(error.code, error.message);
+    }
+  }
+
+  @override
+  Future<List<String>> projectAssetCredits(ProjectSessionHandle session) async {
+    // A plain read with no project revision and no command: the bridge answers an
+    // empty list rather than an error when a page cannot be read, so there is no
+    // failure here that would hide a credit a person owes.
+    return _host(session).projectAssetCredits();
+  }
+
+  @override
+  Future<DeliveryReceipt?> deliveryReceipt(
+    ProjectSessionHandle session,
+    String destination,
+  ) async {
+    try {
+      final view = await _host(session)
+          .deliveryReceipt(destination: destination);
+      if (view == null) return null;
+      return DeliveryReceipt(
+        path: view.path,
+        sidecar: view.sidecar,
+        clips: view.clips.toInt(),
+        digest: view.digest,
+        currentDigest: view.currentDigest,
+        belongsToThisProject: view.belongsToThisProject,
+        compared: view.compared,
+        differences: [
+          for (final difference in view.differences)
+            DeliveryDifference(
+              clipId: difference.clipId,
+              kind: difference.kind,
+              track: difference.track,
+              clip: difference.clip,
+            ),
+        ],
+        sequenceDifferences: view.sequenceDifferences,
       );
     } on rust.ProjectBridgeError catch (error) {
       throw ProjectGatewayException(error.code, error.message);
@@ -364,10 +471,44 @@ class RustProjectGateway implements ProjectGateway {
                   visible: track.state.visible,
                   muted: track.state.muted,
                   solo: track.state.solo,
+                  gainMillidecibels: track.state.gainMillidecibels,
+                  panBasisPoints: track.state.panBasisPoints,
+                  effects: [
+                    for (final effect in track.state.effects)
+                      ProjectTrackEffect(
+                        id: effect.id,
+                        amountMilli: effect.amountMilli,
+                        radiusMilli: effect.radiusMilli,
+                        levels: effect.levels,
+                        bypassed: effect.bypassed,
+                      ),
+                  ],
+                  bus: track.state.bus,
+                  // Read back, not only written: the send had a value in the
+                  // domain and a control in the dialog, but this read path left
+                  // it out, so reopening the mixer showed the share at 0 % after
+                  // somebody had set it. A control that forgets its own value is
+                  // a control that makes the next edit an overwrite.
+                  sendBasisPoints: track.state.sendBasisPoints,
+                  sendIsPreFader: track.state.sendIsPreFader,
                 ),
               ),
             )
             .toList(growable: false),
+        buses: [
+          for (final bus in result.buses)
+            ProjectAudioBus(
+              id: bus.id,
+              name: bus.name,
+              summary: bus.summary,
+              roomDecayMilliseconds: bus.roomDecayMilliseconds,
+              roomMixHundredths: bus.roomMixHundredths,
+              muted: bus.muted,
+              solo: bus.solo,
+              gainMillidecibels: bus.gainMillidecibels,
+              panBasisPoints: bus.panBasisPoints,
+            ),
+        ],
       );
     } on rust.ProjectBridgeError catch (error) {
       throw ProjectGatewayException(error.code, error.message);
@@ -392,35 +533,7 @@ class RustProjectGateway implements ProjectGateway {
         projectInstanceId: page.projectInstanceId,
         projectRevision: page.projectRevision,
         trackId: page.trackId,
-        items: page.items
-            .map(
-              (clip) => ProjectTimelineClip(
-                clipId: clip.clipId,
-                playbackRate: _projectRationalRate(clip.playbackRate),
-                contentKind: switch (clip.contentKind) {
-                  rust.TimelineClipContentKindView.media =>
-                    ProjectTimelineClipContentKind.media,
-                  rust.TimelineClipContentKindView.text =>
-                    ProjectTimelineClipContentKind.text,
-                  rust.TimelineClipContentKindView.caption =>
-                    ProjectTimelineClipContentKind.caption,
-                },
-                mediaId: clip.mediaId,
-                text: clip.text,
-                formatting: clip.formatting == null
-                    ? null
-                    : _projectTextFormatting(clip.formatting!),
-                reversed: clip.reversed,
-                animated: clip.animated,
-                frozen: clip.frozen,
-                timelineStart: _projectRationalTime(clip.timelineStart),
-                timelineDuration: _projectRationalTime(clip.timelineDuration),
-                sourceStart: clip.sourceStart == null
-                    ? null
-                    : _projectRationalTime(clip.sourceStart!),
-              ),
-            )
-            .toList(growable: false),
+        items: page.items.map(_projectClip).toList(growable: false),
         totalCount: page.totalCount.toInt(),
         offset: page.offset.toInt(),
         limit: page.limit.toInt(),
@@ -459,27 +572,127 @@ class RustProjectGateway implements ProjectGateway {
         cropRightBasisPoints: settings.cropRightBasisPoints,
         cropBottomBasisPoints: settings.cropBottomBasisPoints,
         opacityBasisPoints: settings.opacityBasisPoints,
+        blend: ProjectTimelineBlend.fromCode(settings.blendKind),
+        mask: settings.maskShapeKind == 0
+            ? null
+            : ProjectTimelineMask(
+                shape: ProjectMaskShape.fromCode(settings.maskShapeKind),
+                centreXBasisPoints: settings.maskCentreXBasisPoints,
+                centreYBasisPoints: settings.maskCentreYBasisPoints,
+                widthBasisPoints: settings.maskWidthBasisPoints,
+                heightBasisPoints: settings.maskHeightBasisPoints,
+                rotationMilliDegrees: settings.maskRotationMilliDegrees,
+                featherBasisPoints: settings.maskFeatherBasisPoints,
+                inverted: settings.maskInverted,
+              ),
+        cornerPin: settings.cornerPinPresent
+            ? ProjectTimelineCornerPin(
+                topLeft: ProjectCorner(
+                  xBasisPoints: settings.cornerPinTopLeftXBasisPoints,
+                  yBasisPoints: settings.cornerPinTopLeftYBasisPoints,
+                ),
+                topRight: ProjectCorner(
+                  xBasisPoints: settings.cornerPinTopRightXBasisPoints,
+                  yBasisPoints: settings.cornerPinTopRightYBasisPoints,
+                ),
+                bottomRight: ProjectCorner(
+                  xBasisPoints: settings.cornerPinBottomRightXBasisPoints,
+                  yBasisPoints: settings.cornerPinBottomRightYBasisPoints,
+                ),
+                bottomLeft: ProjectCorner(
+                  xBasisPoints: settings.cornerPinBottomLeftXBasisPoints,
+                  yBasisPoints: settings.cornerPinBottomLeftYBasisPoints,
+                ),
+              )
+            : null,
+        chromaKey: settings.chromaKeyPresent
+            ? ProjectTimelineChromaKey(
+                red: settings.keyRed,
+                green: settings.keyGreen,
+                blue: settings.keyBlue,
+                similarityBasisPoints: settings.keySimilarityBasisPoints,
+                smoothnessBasisPoints: settings.keySmoothnessBasisPoints,
+                spillBasisPoints: settings.keySpillBasisPoints,
+              )
+            : null,
+        curveMaster: settings.curveMaster,
+        curveRed: settings.curveRed,
+        curveGreen: settings.curveGreen,
+        curveBlue: settings.curveBlue,
+        updateCurves: settings.updateCurves,
+        wheelShadowsBlueAmber: settings.wheelShadowsBlueAmber,
+        wheelShadowsGreenMagenta: settings.wheelShadowsGreenMagenta,
+        wheelShadowsLumaCodes: settings.wheelShadowsLumaCodes,
+        wheelMidtonesBlueAmber: settings.wheelMidtonesBlueAmber,
+        wheelMidtonesGreenMagenta: settings.wheelMidtonesGreenMagenta,
+        wheelMidtonesLumaCodes: settings.wheelMidtonesLumaCodes,
+        wheelHighlightsBlueAmber: settings.wheelHighlightsBlueAmber,
+        wheelHighlightsGreenMagenta: settings.wheelHighlightsGreenMagenta,
+        wheelHighlightsLumaCodes: settings.wheelHighlightsLumaCodes,
+        updateWheels: settings.updateWheels,
+        lutName: settings.lutName,
+        lutAmountBasisPoints: settings.lutAmountBasisPoints,
+        updateLut: settings.updateLut,
+        shaderName: settings.shaderName,
+        shaderAmountBasisPoints: settings.shaderAmountBasisPoints,
+        shaderParametersMilli: Int32List.fromList(
+          settings.shaderParametersMilli,
+        ),
+        updateShader: settings.updateShader,
+        adjustment: settings.adjustment,
+        updateAdjustment: settings.updateAdjustment,
         brightnessAmountMilli: settings.brightnessAmountMilli,
         contrastAmountMilli: settings.contrastAmountMilli,
         saturationAmountMilli: settings.saturationAmountMilli,
         gaussianBlurRadiusMilli: settings.gaussianBlurRadiusMilli,
+        exposureStopsMilli: settings.exposureStopsMilli,
+        temperatureAmountMilli: settings.temperatureAmountMilli,
+        tintAmountMilli: settings.tintAmountMilli,
+        vibranceAmountMilli: settings.vibranceAmountMilli,
+        vignetteAmountMilli: settings.vignetteAmountMilli,
+        sharpenAmountMilli: settings.sharpenAmountMilli,
+        sharpenRadiusMilli: settings.sharpenRadiusMilli,
+        posterizeLevels: settings.posterizeLevels,
+        hueRotateDegreesMilli: settings.hueRotateDegreesMilli,
+        motionBlurDistanceMilli: settings.motionBlurDistanceMilli,
+        motionBlurAngleMilliDegrees: settings.motionBlurAngleMilliDegrees,
+        spinBlurSweepMilliDegrees: settings.spinBlurSweepMilliDegrees,
+        zoomBlurAmountBasisPoints: settings.zoomBlurAmountBasisPoints,
+        glowRadiusMilli: settings.glowRadiusMilli,
+        glowAmountBasisPoints: settings.glowAmountBasisPoints,
+        grainAmountBasisPoints: settings.grainAmountBasisPoints,
+        grainSizeHundredths: settings.grainSizeHundredths,
+        shadowLiftBasisPoints: settings.shadowLiftBasisPoints,
+        highlightRecoverBasisPoints: settings.highlightRecoverBasisPoints,
+        clarityAmountBasisPoints: settings.clarityAmountBasisPoints,
+        clarityRadiusMilli: settings.clarityRadiusMilli,
+        pixelateSizeMilli: settings.pixelateSizeMilli,
+        glitchDistanceMilli: settings.glitchDistanceMilli,
+        glitchBandMilli: settings.glitchBandMilli,
+        edgeDetectAmountBasisPoints: settings.edgeDetectAmountBasisPoints,
+        sketchAmountBasisPoints: settings.sketchAmountBasisPoints,
+        vhsChromaShiftMilli: settings.vhsChromaShiftMilli,
+        vhsScanlineBasisPoints: settings.vhsScanlineBasisPoints,
+        bypassedEffects: settings.effectBypassedMask,
+        effectStack: Uint8List.fromList(settings.effectStack),
+        updateEffectStack: settings.updateEffectStack,
         transitionIn: _projectTransition(settings.transitionInKind),
         transitionInDuration: _projectRationalTime(
           settings.transitionInDuration,
+        ),
+        transitionInEasing: _projectTransitionEasing(
+          settings.transitionInEasing,
         ),
         transitionOut: _projectTransition(settings.transitionOutKind),
         transitionOutDuration: _projectRationalTime(
           settings.transitionOutDuration,
         ),
+        transitionOutEasing: _projectTransitionEasing(
+          settings.transitionOutEasing,
+        ),
         audio: settings.audio == null
             ? null
-            : ProjectTimelineAudioSettings(
-                gainMilliDecibels: settings.audio!.gainMillidecibels,
-                panBasisPoints: settings.audio!.panBasisPoints,
-                fadeIn: _projectRationalTime(settings.audio!.fadeIn),
-                fadeOut: _projectRationalTime(settings.audio!.fadeOut),
-                noiseReductionDecibels: settings.audio!.noiseReductionDecibels,
-              ),
+            : projectAudioSettings(settings.audio!),
       );
     } on rust.ProjectBridgeError catch (error) {
       throw ProjectGatewayException(error.code, error.message);
@@ -501,6 +714,10 @@ class RustProjectGateway implements ProjectGateway {
       trackId: trackId,
       clipId: clipId,
       settings: rust.ProjectTimelineVisualSettingsView(
+        effectStack: Uint8List.fromList(settings.effectStack),
+        updateEffectStack: settings.updateEffectStack,
+        effectBypassedMask: settings.bypassedEffects,
+        updateEffectBypass: settings.updateEffectBypass,
         xMilliCanvas: settings.xMilliCanvas,
         yMilliCanvas: settings.yMilliCanvas,
         scaleXMilli: settings.scaleXMilli,
@@ -513,10 +730,163 @@ class RustProjectGateway implements ProjectGateway {
         cropRightBasisPoints: settings.cropRightBasisPoints,
         cropBottomBasisPoints: settings.cropBottomBasisPoints,
         opacityBasisPoints: settings.opacityBasisPoints,
+        blendKind: settings.blend.code,
+        updateBlend: settings.updateBlend,
+        maskShapeKind: settings.mask?.shape.code ?? 0,
+        maskCentreXBasisPoints: settings.mask?.centreXBasisPoints ?? 5000,
+        maskCentreYBasisPoints: settings.mask?.centreYBasisPoints ?? 5000,
+        maskWidthBasisPoints: settings.mask?.widthBasisPoints ?? 10000,
+        maskHeightBasisPoints: settings.mask?.heightBasisPoints ?? 10000,
+        maskRotationMilliDegrees: settings.mask?.rotationMilliDegrees ?? 0,
+        maskFeatherBasisPoints: settings.mask?.featherBasisPoints ?? 0,
+        maskInverted: settings.mask?.inverted ?? false,
+        updateMask: settings.updateMask,
+        cornerPinPresent: settings.cornerPin != null,
+        cornerPinTopLeftXBasisPoints:
+            settings.cornerPin?.topLeft.xBasisPoints ?? 0,
+        cornerPinTopLeftYBasisPoints:
+            settings.cornerPin?.topLeft.yBasisPoints ?? 0,
+        cornerPinTopRightXBasisPoints:
+            settings.cornerPin?.topRight.xBasisPoints ?? 10000,
+        cornerPinTopRightYBasisPoints:
+            settings.cornerPin?.topRight.yBasisPoints ?? 0,
+        cornerPinBottomRightXBasisPoints:
+            settings.cornerPin?.bottomRight.xBasisPoints ?? 10000,
+        cornerPinBottomRightYBasisPoints:
+            settings.cornerPin?.bottomRight.yBasisPoints ?? 10000,
+        cornerPinBottomLeftXBasisPoints:
+            settings.cornerPin?.bottomLeft.xBasisPoints ?? 0,
+        cornerPinBottomLeftYBasisPoints:
+            settings.cornerPin?.bottomLeft.yBasisPoints ?? 10000,
+        updateCornerPin: settings.updateCornerPin,
+        chromaKeyPresent: settings.chromaKey != null,
+        keyRed: settings.chromaKey?.red ?? 0,
+        keyGreen: settings.chromaKey?.green ?? 255,
+        keyBlue: settings.chromaKey?.blue ?? 0,
+        keySimilarityBasisPoints:
+            settings.chromaKey?.similarityBasisPoints ?? 4000,
+        keySmoothnessBasisPoints:
+            settings.chromaKey?.smoothnessBasisPoints ?? 1000,
+        keySpillBasisPoints: settings.chromaKey?.spillBasisPoints ?? 5000,
+        updateChromaKey: settings.updateChromaKey,
+        curveMaster: settings.curveMaster,
+        curveRed: settings.curveRed,
+        curveGreen: settings.curveGreen,
+        curveBlue: settings.curveBlue,
+        updateCurves: settings.updateCurves,
+        wheelShadowsBlueAmber: settings.wheelShadowsBlueAmber,
+        wheelShadowsGreenMagenta: settings.wheelShadowsGreenMagenta,
+        wheelShadowsLumaCodes: settings.wheelShadowsLumaCodes,
+        wheelMidtonesBlueAmber: settings.wheelMidtonesBlueAmber,
+        wheelMidtonesGreenMagenta: settings.wheelMidtonesGreenMagenta,
+        wheelMidtonesLumaCodes: settings.wheelMidtonesLumaCodes,
+        wheelHighlightsBlueAmber: settings.wheelHighlightsBlueAmber,
+        wheelHighlightsGreenMagenta: settings.wheelHighlightsGreenMagenta,
+        wheelHighlightsLumaCodes: settings.wheelHighlightsLumaCodes,
+        updateWheels: settings.updateWheels,
+        lutName: settings.lutName,
+        lutAmountBasisPoints: settings.lutAmountBasisPoints,
+        updateLut: settings.updateLut,
+        shaderName: settings.shaderName,
+        shaderAmountBasisPoints: settings.shaderAmountBasisPoints,
+        shaderParametersMilli: Int32List.fromList(
+          settings.shaderParametersMilli,
+        ),
+        updateShader: settings.updateShader,
+        adjustment: settings.adjustment,
+        updateAdjustment: settings.updateAdjustment,
         brightnessAmountMilli: settings.brightnessAmountMilli,
         contrastAmountMilli: settings.contrastAmountMilli,
         saturationAmountMilli: settings.saturationAmountMilli,
         gaussianBlurRadiusMilli: settings.gaussianBlurRadiusMilli,
+        exposureStopsMilli: settings.exposureStopsMilli,
+        temperatureAmountMilli: settings.temperatureAmountMilli,
+        tintAmountMilli: settings.tintAmountMilli,
+        vibranceAmountMilli: settings.vibranceAmountMilli,
+        vignetteAmountMilli: settings.vignetteAmountMilli,
+        sharpenAmountMilli: settings.sharpenAmountMilli,
+        sharpenRadiusMilli: settings.sharpenRadiusMilli,
+        posterizeLevels: settings.posterizeLevels,
+        hueRotateDegreesMilli: settings.hueRotateDegreesMilli,
+        motionBlurDistanceMilli: settings.motionBlurDistanceMilli,
+        motionBlurAngleMilliDegrees: settings.motionBlurAngleMilliDegrees,
+        spinBlurSweepMilliDegrees: settings.spinBlurSweepMilliDegrees,
+        updateSpinBlur: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.spinBlur,
+        ),
+        zoomBlurAmountBasisPoints: settings.zoomBlurAmountBasisPoints,
+        updateZoomBlur: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.zoomBlur,
+        ),
+        glowRadiusMilli: settings.glowRadiusMilli,
+        glowAmountBasisPoints: settings.glowAmountBasisPoints,
+        updateGlow: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.glow,
+        ),
+        grainAmountBasisPoints: settings.grainAmountBasisPoints,
+        grainSizeHundredths: settings.grainSizeHundredths,
+        updateGrain: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.grain,
+        ),
+        shadowLiftBasisPoints: settings.shadowLiftBasisPoints,
+        highlightRecoverBasisPoints: settings.highlightRecoverBasisPoints,
+        updateShadowHighlight: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.shadowHighlight,
+        ),
+        clarityAmountBasisPoints: settings.clarityAmountBasisPoints,
+        clarityRadiusMilli: settings.clarityRadiusMilli,
+        updateClarity: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.clarity,
+        ),
+        pixelateSizeMilli: settings.pixelateSizeMilli,
+        updatePixelate: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.pixelate,
+        ),
+        glitchDistanceMilli: settings.glitchDistanceMilli,
+        glitchBandMilli: settings.glitchBandMilli,
+        updateGlitch: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.glitch,
+        ),
+        edgeDetectAmountBasisPoints: settings.edgeDetectAmountBasisPoints,
+        updateEdgeDetect: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.edgeDetect,
+        ),
+        sketchAmountBasisPoints: settings.sketchAmountBasisPoints,
+        updateSketch: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.sketch,
+        ),
+        vhsChromaShiftMilli: settings.vhsChromaShiftMilli,
+        vhsScanlineBasisPoints: settings.vhsScanlineBasisPoints,
+        updateVhs: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.vhs,
+        ),
+        updateExposure: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.exposure,
+        ),
+        updateTemperature: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.temperature,
+        ),
+        updateTint: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.tint,
+        ),
+        updateVibrance: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.vibrance,
+        ),
+        updateVignette: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.vignette,
+        ),
+        updateSharpen: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.sharpen,
+        ),
+        updatePosterize: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.posterize,
+        ),
+        updateMotionBlur: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.motionBlur,
+        ),
+        updateHueRotate: settings.modifiedEffects.contains(
+          ProjectTimelineEffectKind.hueRotate,
+        ),
         updateBrightness: settings.modifiedEffects.contains(
           ProjectTimelineEffectKind.brightness,
         ),
@@ -533,21 +903,17 @@ class RustProjectGateway implements ProjectGateway {
         transitionInDuration: _rustTime(
           settings.transitionInDuration ?? ProjectRationalTime(BigInt.zero, 1),
         ),
+        transitionInEasing: settings.transitionInEasing.code,
         updateTransitionIn: settings.updateTransitionIn,
         transitionOutKind: _rustTransition(settings.transitionOut),
         transitionOutDuration: _rustTime(
           settings.transitionOutDuration ?? ProjectRationalTime(BigInt.zero, 1),
         ),
+        transitionOutEasing: settings.transitionOutEasing.code,
         updateTransitionOut: settings.updateTransitionOut,
         audio: settings.audio == null
             ? null
-            : rust.ProjectTimelineAudioSettingsView(
-                gainMillidecibels: settings.audio!.gainMilliDecibels,
-                panBasisPoints: settings.audio!.panBasisPoints,
-                fadeIn: _rustTime(settings.audio!.fadeIn),
-                fadeOut: _rustTime(settings.audio!.fadeOut),
-                noiseReductionDecibels: settings.audio!.noiseReductionDecibels,
-              ),
+            : rustAudioSettings(settings.audio!),
       ),
     ),
   );
@@ -574,6 +940,66 @@ class RustProjectGateway implements ProjectGateway {
   }
 
   @override
+  Future<ProjectClipTracking> trackTimelineClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required bool stabilise,
+    int strideFrames = 1,
+  }) async {
+    final view = await _host(session).trackTimelineClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      trackId: trackId,
+      clipId: clipId,
+      stabilise: stabilise,
+      strideFrames: strideFrames,
+    );
+    return ProjectClipTracking(
+      succeeded: view.succeeded,
+      errorCode: view.errorCode,
+      message: view.message,
+      keyframes: view.keyframes,
+      movedPixelsX: view.movedPixelsX,
+      movedPixelsY: view.movedPixelsY,
+      measuredFrames: view.measuredFrames,
+      sourceWidth: view.sourceWidth,
+      sourceHeight: view.sourceHeight,
+      workingFactor: view.workingFactor,
+      gaps: view.gaps,
+      steady: view.steady,
+    );
+  }
+
+  @override
+  Future<Uint8List?> previewClipTransition(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required String kind,
+    required int progressBasisPoints,
+    int width = 192,
+    int height = 108,
+  }) async {
+    final view = await _host(session).previewClipTransition(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      trackId: trackId,
+      clipId: clipId,
+      kind: kind,
+      progressBasisPoints: progressBasisPoints,
+      width: width,
+      height: height,
+    );
+    if (!view.ok) return null;
+    return Uint8List.fromList(view.png);
+  }
+
+  @override
   Future<ProjectActionResult> updateTimelineClipAnimation(
     ProjectSessionHandle session,
     ProjectReadModel current, {
@@ -594,6 +1020,17 @@ class RustProjectGateway implements ProjectGateway {
         scaleXMilli: _rustKeyframes(animation.scaleXMilli),
         scaleYMilli: _rustKeyframes(animation.scaleYMilli),
         rotationMilliDegrees: _rustKeyframes(animation.rotationMilliDegrees),
+        maskCentreXBasisPoints: _rustKeyframes(
+          animation.maskCentreXBasisPoints,
+        ),
+        maskCentreYBasisPoints: _rustKeyframes(
+          animation.maskCentreYBasisPoints,
+        ),
+        maskWidthBasisPoints: _rustKeyframes(animation.maskWidthBasisPoints),
+        maskHeightBasisPoints: _rustKeyframes(animation.maskHeightBasisPoints),
+        maskRotationMilliDegrees: _rustKeyframes(
+          animation.maskRotationMilliDegrees,
+        ),
       ),
     ),
   );
@@ -613,13 +1050,7 @@ class RustProjectGateway implements ProjectGateway {
         trackId: trackId,
         clipId: clipId,
       );
-      return ProjectTimelineAudioSettings(
-        gainMilliDecibels: settings.gainMillidecibels,
-        panBasisPoints: settings.panBasisPoints,
-        fadeIn: _projectRationalTime(settings.fadeIn),
-        fadeOut: _projectRationalTime(settings.fadeOut),
-        noiseReductionDecibels: settings.noiseReductionDecibels,
-      );
+      return projectAudioSettings(settings);
     } on rust.ProjectBridgeError catch (error) {
       throw ProjectGatewayException(error.code, error.message);
     }
@@ -639,13 +1070,7 @@ class RustProjectGateway implements ProjectGateway {
       expectedRevision: current.revision,
       trackId: trackId,
       clipId: clipId,
-      settings: rust.ProjectTimelineAudioSettingsView(
-        gainMillidecibels: settings.gainMilliDecibels,
-        panBasisPoints: settings.panBasisPoints,
-        fadeIn: _rustTime(settings.fadeIn),
-        fadeOut: _rustTime(settings.fadeOut),
-        noiseReductionDecibels: settings.noiseReductionDecibels,
-      ),
+      settings: rustAudioSettings(settings),
     ),
   );
 
@@ -878,7 +1303,12 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
     String path,
   ) async {
-    final preview = await _host(session).previewTimelineCaptions(path: path);
+    final rust.ProjectCaptionImportPreviewView preview;
+    try {
+      preview = await _host(session).previewTimelineCaptions(path: path);
+    } on rust.ProjectBridgeError catch (error) {
+      throw ProjectGatewayException(error.code, error.message);
+    }
     return ProjectCaptionImportPreview(
       formatName: preview.formatName,
       cueCount: preview.cueCount,
@@ -1009,6 +1439,212 @@ class RustProjectGateway implements ProjectGateway {
   );
 
   @override
+  @override
+  Future<List<ProjectCompositionDependency>> compositionDependencies(
+    ProjectSessionHandle session,
+    String id,
+  ) async {
+    final rows = await _host(session).compositionDependencies(id: id);
+    return [
+      for (final row in rows)
+        ProjectCompositionDependency(
+          path: row.path,
+          digest: row.digest,
+          changed: row.changed,
+          missing: row.missing,
+        ),
+    ];
+  }
+
+  @override
+  Future<List<ProjectComposition>> listCompositions(
+    ProjectSessionHandle session,
+  ) async {
+    final rows = await _host(session).listCompositions();
+    return [
+      for (final row in rows)
+        ProjectComposition(
+          id: row.id,
+          mediaId: row.mediaId,
+          sourceKind: row.sourceKind,
+          source: row.source,
+          output: row.output,
+          state: row.state,
+          detail: row.detail,
+          dependencies: row.dependencies,
+          autoRefresh: row.autoRefresh,
+        ),
+    ];
+  }
+
+  @override
+  Future<bool> setCompositionAutoRefresh(
+    ProjectSessionHandle session,
+    String id, {
+    required bool watching,
+  }) async =>
+      await _host(session)
+          .setCompositionAutoRefresh(id: id, watching: watching);
+
+  @override
+  Future<int> compositionFingerprint(ProjectSessionHandle session) async =>
+      (await _host(session).compositionFingerprint()).toInt();
+
+  @override
+  Future<ProjectExportJob> renderComposition(
+    ProjectSessionHandle session,
+    String id,
+  ) async {
+    // The identity comes from the session's own describe(), not from a read model the
+    // form happened to hold: a render is submitted to the runtime that owns the project,
+    // and a stale read model would name a revision the host has already moved past.
+    final identity = _readModel(await _host(session).summary());
+    return _exportJob(
+      await _host(session).renderComposition(
+        projectId: identity.projectId,
+        projectInstanceId: identity.projectInstanceId,
+        linkId: id,
+      ),
+    );
+  }
+
+  @override
+  Future<ProjectExportJob> compositionRenderStatus(
+    ProjectSessionHandle session,
+    String jobId,
+  ) async {
+    final identity = _readModel(await _host(session).summary());
+    return _exportJob(
+      await _host(session).compositionRenderStatus(
+        projectId: identity.projectId,
+        projectInstanceId: identity.projectInstanceId,
+        jobId: jobId,
+      ),
+    );
+  }
+
+  @override
+  Future<ProjectExportJob> cancelCompositionRender(
+    ProjectSessionHandle session,
+    String jobId,
+  ) async {
+    final identity = _readModel(await _host(session).summary());
+    return _exportJob(
+      await _host(session).cancelCompositionRender(
+        projectId: identity.projectId,
+        projectInstanceId: identity.projectInstanceId,
+        jobId: jobId,
+      ),
+    );
+  }
+
+  @override
+  Future<ProjectCompositionRefresh> refreshComposition(
+    ProjectSessionHandle session,
+    String id,
+  ) async {
+    final view = await _host(session).refreshComposition(id: id);
+    return ProjectCompositionRefresh(
+      id: view.id,
+      rendered: view.rendered,
+      refusal: view.refusal,
+      state: view.state,
+      output: view.output,
+      frameCount: view.frameCount.toInt(),
+      bytesWritten: view.bytesWritten.toInt(),
+    );
+  }
+
+  @override
+  @override
+  Future<ProjectBusResult> setTimelineBusState(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String busId,
+    required bool muted,
+    required bool solo,
+  }) async {
+    final result = await _host(session).setTimelineBusState(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      busId: busId,
+      muted: muted,
+      solo: solo,
+    );
+    return ProjectBusResult(
+      succeeded: result.succeeded,
+      errorCode: result.errorCode,
+      message: result.message,
+      busId: result.busId,
+    );
+  }
+
+  @override
+  Future<ProjectBusResult> updateTimelineBusRoom(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String busId,
+    required int roomDecayMilliseconds,
+    required int roomMixHundredths,
+  }) async {
+    final result = await _host(session).updateTimelineBusRoom(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      busId: busId,
+      roomDecayMilliseconds: roomDecayMilliseconds,
+      roomMixHundredths: roomMixHundredths,
+    );
+    return ProjectBusResult(
+      succeeded: result.succeeded,
+      errorCode: result.errorCode,
+      message: result.message,
+      busId: result.busId,
+    );
+  }
+
+  @override
+  Future<ProjectBusResult> addTimelineBus(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String name,
+    required int roomDecayMilliseconds,
+    required int roomMixHundredths,
+  }) async {
+    final result = await _host(session).addTimelineBus(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      name: name,
+      roomDecayMilliseconds: roomDecayMilliseconds,
+      roomMixHundredths: roomMixHundredths,
+    );
+    return ProjectBusResult(
+      succeeded: result.succeeded,
+      errorCode: result.errorCode,
+      message: result.message,
+      busId: result.busId,
+    );
+  }
+
+  @override
+  Future<ProjectActionResult> linkTimelineClips(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required List<String> clipIds,
+    bool unlink = false,
+  }) async => _action(
+    await _host(session).linkTimelineClips(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      clipIds: clipIds,
+      unlink: unlink,
+    ),
+  );
+
+  @override
   Future<ProjectActionResult> setTimelineTrackState(
     ProjectSessionHandle session,
     ProjectReadModel current, {
@@ -1025,6 +1661,25 @@ class RustProjectGateway implements ProjectGateway {
         visible: state.visible,
         muted: state.muted,
         solo: state.solo,
+        gainMillidecibels: state.gainMillidecibels,
+        panBasisPoints: state.panBasisPoints,
+        effects: [
+          for (final effect in state.effects)
+            rust.EffectPresetEntryView(
+              id: effect.id,
+              amountMilli: effect.amountMilli,
+              radiusMilli: effect.radiusMilli,
+              levels: effect.levels,
+              bypassed: effect.bypassed,
+            ),
+        ],
+        updateEffects: state.updateEffects,
+        bus: state.bus,
+        updateBus: state.updateBus,
+        sendBasisPoints: state.sendBasisPoints,
+        updateSend: state.updateSend,
+        sendIsPreFader: state.sendIsPreFader,
+        updateSendPreFader: state.updateSendPreFader,
       ),
     ),
   );
@@ -1080,6 +1735,530 @@ class RustProjectGateway implements ProjectGateway {
       text: content.text,
       formatting: _rustTextFormatting(content.formatting),
     ),
+  );
+
+  @override
+  Future<ProjectSequenceList> listProjectSequences(
+    ProjectSessionHandle session,
+  ) async {
+    final list = await _host(session).projectSequences();
+    return ProjectSequenceList(
+      projectId: list.projectId,
+      projectInstanceId: list.projectInstanceId,
+      projectRevision: list.projectRevision.toInt(),
+      items: list.items
+          .map(
+            (sequence) => ProjectSequenceSummary(
+              id: sequence.id,
+              name: sequence.name,
+              tracks: sequence.tracks.toInt(),
+              clips: sequence.clips.toInt(),
+              sequenceFrameRate: sequence.sequenceFrameRate == null
+                  ? null
+                  : _projectRationalRate(sequence.sequenceFrameRate!),
+              sequenceCanvas: sequence.sequenceCanvas == null
+                  ? null
+                  : ProjectSequenceCanvas(
+                      sequence.sequenceCanvas!.width,
+                      sequence.sequenceCanvas!.height,
+                    ),
+            ),
+          )
+          .toList(growable: false),
+    );
+  }
+
+  @override
+  @override
+  Future<ProjectActionResult> insertTimelineCompoundClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String sequenceId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime timelineDuration,
+  }) async => _action(
+    await _host(session).insertTimelineCompoundClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      trackId: trackId,
+      sequenceId: sequenceId,
+      timelineStartNumerator: timelineStart.numerator.toInt(),
+      timelineStartDenominator: timelineStart.denominator,
+      timelineDurationNumerator: timelineDuration.numerator.toInt(),
+      timelineDurationDenominator: timelineDuration.denominator,
+    ),
+  );
+
+  @override
+  Future<ProjectSequenceTimeline> sequenceTimeline(
+    ProjectSessionHandle session,
+    String sequenceId,
+  ) async {
+    final view = await _host(session).sequenceTimeline(sequenceId: sequenceId);
+    return ProjectSequenceTimeline(
+      projectId: view.projectId,
+      projectInstanceId: view.projectInstanceId,
+      projectRevision: view.projectRevision.toInt(),
+      sequenceId: view.sequenceId,
+      name: view.name,
+      sequenceFrameRate: view.sequenceFrameRate == null
+          ? null
+          : ProjectRationalRate(
+              view.sequenceFrameRate!.numerator.toInt(),
+              view.sequenceFrameRate!.denominator,
+            ),
+      sequenceCanvas: view.sequenceCanvas == null
+          ? null
+          : ProjectSequenceCanvas(
+              view.sequenceCanvas!.width,
+              view.sequenceCanvas!.height,
+            ),
+      shutterBasisPoints: view.shutterBasisPoints,
+      tracks: view.tracks
+          .map(
+            (track) => ProjectSequenceTrack(
+              trackId: track.trackId,
+              kind: _projectTimelineKind(track.kind),
+              state: _projectTrackState(track.state),
+              clips: track.clips.map(_projectClip).toList(),
+            ),
+          )
+          .toList(),
+      markers: view.markers
+          .map(
+            (marker) => ProjectTimelineMarker(
+              markerId: marker.markerId,
+              timelineTime: _projectRationalTime(marker.timelineTime),
+              label: marker.label,
+            ),
+          )
+          .toList(growable: false),
+    );
+  }
+
+  @override
+  Future<ProjectActionResult> addSequenceTrack(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required ProjectTimelineTrackKind kind,
+  }) async => _action(
+    await _host(session).addSequenceTrack(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      kind: switch (kind) {
+        ProjectTimelineTrackKind.video => rust.TimelineTrackKindView.video,
+        ProjectTimelineTrackKind.audio => rust.TimelineTrackKindView.audio,
+        ProjectTimelineTrackKind.text => rust.TimelineTrackKindView.text,
+        ProjectTimelineTrackKind.caption => rust.TimelineTrackKindView.caption,
+      },
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> insertSequenceCaptionClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime timelineDuration,
+    required String text,
+  }) async => _action(
+    await _host(session).insertSequenceCaptionClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      trackId: trackId,
+      timelineStartNumerator: timelineStart.numerator.toInt(),
+      timelineStartDenominator: timelineStart.denominator,
+      timelineDurationNumerator: timelineDuration.numerator.toInt(),
+      timelineDurationDenominator: timelineDuration.denominator,
+      text: text,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> insertSequenceTextClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime timelineDuration,
+    required String text,
+  }) async => _action(
+    await _host(session).insertSequenceTextClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      trackId: trackId,
+      timelineStartNumerator: timelineStart.numerator.toInt(),
+      timelineStartDenominator: timelineStart.denominator,
+      timelineDurationNumerator: timelineDuration.numerator.toInt(),
+      timelineDurationDenominator: timelineDuration.denominator,
+      text: text,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> removeSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+  }) async => _action(
+    await _host(session).removeSequenceClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      clipId: clipId,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> moveSequenceTrack(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required int toIndex,
+  }) async => _action(
+    await _host(session).moveSequenceTrack(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      trackId: trackId,
+      toIndex: toIndex,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> updateSequenceTextClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+    required ProjectRationalTime timelineDuration,
+    required ProjectTimelineTextContent content,
+  }) async => _action(
+    await _host(session).updateSequenceTextClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      clipId: clipId,
+      timelineDurationNumerator: timelineDuration.numerator.toInt(),
+      timelineDurationDenominator: timelineDuration.denominator,
+      contentKind: _rustClipContentKind(content.kind),
+      text: content.text,
+      formatting: _rustTextFormatting(content.formatting),
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> moveSequenceClips(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required List<String> clipIds,
+    required ProjectRationalTime delta,
+  }) async => _action(
+    await _host(session).moveSequenceClips(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      trackId: trackId,
+      clipIds: clipIds,
+      deltaNumerator: delta.numerator.toInt(),
+      deltaDenominator: delta.denominator,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> slipSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+    required ProjectRationalTime delta,
+  }) async => _action(
+    await _host(session).slipSequenceClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      clipId: clipId,
+      deltaNumerator: delta.numerator.toInt(),
+      deltaDenominator: delta.denominator,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> rollSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+    required ProjectRationalTime delta,
+  }) async => _action(
+    await _host(session).rollSequenceClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      clipId: clipId,
+      deltaNumerator: delta.numerator.toInt(),
+      deltaDenominator: delta.denominator,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> slideSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+    required ProjectRationalTime delta,
+  }) async => _action(
+    await _host(session).slideSequenceClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      clipId: clipId,
+      deltaNumerator: delta.numerator.toInt(),
+      deltaDenominator: delta.denominator,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> removeSequenceTrack(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+  }) async => _action(
+    await _host(session).removeSequenceTrack(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      trackId: trackId,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> setSequenceTrackState(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required ProjectTimelineTrackState state,
+  }) async => _action(
+    await _host(session).setSequenceTrackState(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      trackId: trackId,
+      state: rust.ProjectTimelineTrackStateView(
+        locked: state.locked,
+        visible: state.visible,
+        muted: state.muted,
+        solo: state.solo,
+        gainMillidecibels: state.gainMillidecibels,
+        panBasisPoints: state.panBasisPoints,
+        effects: state.effects
+            .map(
+              (entry) => rust.EffectPresetEntryView(
+                id: entry.id,
+                amountMilli: entry.amountMilli,
+                radiusMilli: entry.radiusMilli,
+                levels: entry.levels,
+                bypassed: entry.bypassed,
+              ),
+            )
+            .toList(growable: false),
+        updateEffects: state.updateEffects,
+        bus: state.bus,
+        updateBus: state.updateBus,
+        sendBasisPoints: state.sendBasisPoints,
+        updateSend: state.updateSend,
+        sendIsPreFader: state.sendIsPreFader,
+        updateSendPreFader: state.updateSendPreFader,
+      ),
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> splitSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+    required ProjectRationalTime timelineTime,
+  }) async => _action(
+    await _host(session).splitSequenceClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      clipId: clipId,
+      timelineTimeNumerator: timelineTime.numerator.toInt(),
+      timelineTimeDenominator: timelineTime.denominator,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> rippleDeleteSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+  }) async => _action(
+    await _host(session).rippleDeleteSequenceClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      clipId: clipId,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> runSequenceCommand(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String commandId,
+    required String arguments,
+  }) async => _action(
+    await _host(session).runSequenceCommand(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      commandId: commandId,
+      arguments: arguments,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> moveSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+    required String trackId,
+    required ProjectRationalTime timelineStart,
+  }) async => _action(
+    await _host(session).moveSequenceClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      clipId: clipId,
+      trackId: trackId,
+      timelineStartNumerator: timelineStart.numerator.toInt(),
+      timelineStartDenominator: timelineStart.denominator,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> trimSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+    required String edge,
+    required ProjectRationalTime timelineTime,
+    required bool ripple,
+  }) async => _action(
+    await _host(session).trimSequenceClip(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      clipId: clipId,
+      edge: edge,
+      timelineTimeNumerator: timelineTime.numerator.toInt(),
+      timelineTimeDenominator: timelineTime.denominator,
+      ripple: ripple,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> createTimelineSequence(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String name,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+    required int canvasWidth,
+    required int canvasHeight,
+  }) async => _action(
+    await _host(session).createTimelineSequence(
+      name: name,
+      frameRateNumerator: frameRateNumerator,
+      frameRateDenominator: frameRateDenominator,
+      canvasWidth: canvasWidth,
+      canvasHeight: canvasHeight,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> setSequenceOutput(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    int? canvasWidth,
+    int? canvasHeight,
+    int? frameRateNumerator,
+    int? frameRateDenominator,
+    int? shutterBasisPoints,
+  }) async => _action(
+    await _host(session).setSequenceOutput(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      canvasWidth: canvasWidth,
+      canvasHeight: canvasHeight,
+      frameRateNumerator: frameRateNumerator,
+      frameRateDenominator: frameRateDenominator,
+      shutterBasisPoints: shutterBasisPoints,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> renameTimelineSequence(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String name,
+  }) async => _action(
+    await _host(session)
+        .renameTimelineSequence(sequenceId: sequenceId, name: name),
+  );
+
+  @override
+  Future<ProjectActionResult> removeTimelineSequence(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+  }) async => _action(
+    await _host(session).removeTimelineSequence(sequenceId: sequenceId),
   );
 
   @override
@@ -1360,6 +2539,25 @@ class RustProjectGateway implements ProjectGateway {
   );
 
   @override
+  Future<ProjectActionResult> addSequenceMarker(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required ProjectRationalTime timelineTime,
+    required String label,
+  }) async => _action(
+    await _host(session).addSequenceMarker(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      timelineTimeNumerator: timelineTime.numerator.toInt(),
+      timelineTimeDenominator: timelineTime.denominator,
+      label: label,
+    ),
+  );
+
+  @override
   Future<ProjectActionResult> addTimelineMarker(
     ProjectSessionHandle session,
     ProjectReadModel current, {
@@ -1373,6 +2571,59 @@ class RustProjectGateway implements ProjectGateway {
       timelineTimeNumerator: timelineTime.numerator.toInt(),
       timelineTimeDenominator: timelineTime.denominator,
       label: label,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> moveSequenceMarker(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String markerId,
+    required ProjectRationalTime timelineTime,
+  }) async => _action(
+    await _host(session).moveSequenceMarker(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      markerId: markerId,
+      timelineTimeNumerator: timelineTime.numerator.toInt(),
+      timelineTimeDenominator: timelineTime.denominator,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> renameSequenceMarker(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String markerId,
+    required String label,
+  }) async => _action(
+    await _host(session).renameSequenceMarker(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      markerId: markerId,
+      label: label,
+    ),
+  );
+
+  @override
+  Future<ProjectActionResult> deleteSequenceMarker(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String markerId,
+  }) async => _action(
+    await _host(session).deleteSequenceMarker(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      sequenceId: sequenceId,
+      markerId: markerId,
     ),
   );
 
@@ -1513,6 +2764,52 @@ class RustProjectGateway implements ProjectGateway {
   );
 
   @override
+  Future<ProjectActionResult> importCatalogueAsset(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String source, {
+    required String assetId,
+  }) async => _action(
+    await _host(session).importMediaRecording(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      path: source,
+      assetId: assetId,
+    ),
+  );
+
+  @override
+  @override
+  Future<ProjectMissingMediaRelinkResult> relinkMissingMedia(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    List<String> candidatePaths,
+  ) async {
+    final view = await _host(session).relinkMissingMedia(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      candidates: candidatePaths,
+    );
+    return ProjectMissingMediaRelinkResult(
+      succeeded: view.succeeded,
+      errorCode: view.errorCode,
+      errorMessage: view.errorMessage,
+      relinked: view.relinked,
+      skipped: view.skipped
+          .map(
+            (skip) => ProjectMissingMediaSkip(
+              mediaId: skip.mediaId,
+              reason: skip.reason,
+              candidates: skip.candidates,
+            ),
+          )
+          .toList(growable: false),
+    );
+  }
+
+  @override
   Future<ProjectActionResult> relinkMedia(
     ProjectSessionHandle session,
     ProjectReadModel current,
@@ -1552,6 +2849,25 @@ class RustProjectGateway implements ProjectGateway {
   ) async => _action(await _host(session).autosaveCheckpoint());
 
   @override
+  Future<BigInt?> exportSizeBound({
+    required String profile,
+    required int width,
+    required int height,
+    required String quality,
+    required BigInt frames,
+    required BigInt frameRateNumerator,
+    required BigInt frameRateDenominator,
+  }) async => rust.exportSizeBound(
+    profile: profile,
+    width: width,
+    height: height,
+    quality: quality,
+    frames: frames,
+    frameRateNumerator: frameRateNumerator,
+    frameRateDenominator: frameRateDenominator,
+  );
+
+  @override
   Future<ProjectExportJob> startExport(
     ProjectSessionHandle session,
     ProjectReadModel current,
@@ -1560,6 +2876,9 @@ class RustProjectGateway implements ProjectGateway {
     int? shortSide,
     String? performanceProfile,
     String? preferredH264Encoder,
+    String? profile,
+    bool? transparentBackground,
+    String? reuseFrom,
   }) async => _exportJob(
     await _host(session).startExport(
       projectId: current.projectId,
@@ -1570,6 +2889,9 @@ class RustProjectGateway implements ProjectGateway {
       shortSide: shortSide,
       performanceProfile: performanceProfile,
       preferredH264Encoder: preferredH264Encoder,
+      profile: profile,
+      transparentBackground: transparentBackground,
+      reuseFrom: reuseFrom,
     ),
   );
 
@@ -1833,6 +3155,11 @@ class RustProjectGateway implements ProjectGateway {
     scaleXMilli: _projectKeyframes(value.scaleXMilli),
     scaleYMilli: _projectKeyframes(value.scaleYMilli),
     rotationMilliDegrees: _projectKeyframes(value.rotationMilliDegrees),
+    maskCentreXBasisPoints: _projectKeyframes(value.maskCentreXBasisPoints),
+    maskCentreYBasisPoints: _projectKeyframes(value.maskCentreYBasisPoints),
+    maskWidthBasisPoints: _projectKeyframes(value.maskWidthBasisPoints),
+    maskHeightBasisPoints: _projectKeyframes(value.maskHeightBasisPoints),
+    maskRotationMilliDegrees: _projectKeyframes(value.maskRotationMilliDegrees),
   );
 
   static List<ProjectKeyframe> _projectKeyframes(
@@ -1970,6 +3297,8 @@ class RustProjectGateway implements ProjectGateway {
       rust.TimelineClipContentKindView.text,
     ProjectTimelineClipContentKind.caption =>
       rust.TimelineClipContentKindView.caption,
+    ProjectTimelineClipContentKind.compound =>
+      rust.TimelineClipContentKindView.compound,
   };
 
   static ProjectPreviewState _preview(rust.ProjectPreviewStateView value) =>
@@ -1984,6 +3313,7 @@ class RustProjectGateway implements ProjectGateway {
                 value.sequenceFrameRate!.numerator,
                 value.sequenceFrameRate!.denominator,
               ),
+        carriesSound: value.carriesSound,
         contentEnd: value.contentEnd == null
             ? null
             : _projectRationalTime(value.contentEnd!),
@@ -1994,6 +3324,62 @@ class RustProjectGateway implements ProjectGateway {
         height: value.height,
         errorCode: value.errorCode,
         errorMessage: value.errorMessage,
+        scopes: value.scopes == null
+            ? null
+            : ProjectPreviewScopes(
+                luma: value.scopes!.luma.toList(),
+                red: value.scopes!.red.toList(),
+                green: value.scopes!.green.toList(),
+                blue: value.scopes!.blue.toList(),
+                waveform: value.scopes!.waveform.toList(),
+                waveformColumns: value.scopes!.waveformColumns,
+                waveformBands: value.scopes!.waveformBands,
+                vectorscope: value.scopes!.vectorscope.toList(),
+                vectorscopeSize: value.scopes!.vectorscopeSize,
+                pixels: value.scopes!.pixels,
+                peakLevel: value.scopes!.peakLevel,
+                peakCount: value.scopes!.peakCount,
+                clippedLow: value.scopes!.clippedLow,
+                clippedHigh: value.scopes!.clippedHigh,
+              ),
+        trackLevels: [
+          for (final level in value.trackLevels)
+            ProjectTrackLevel(
+              trackId: level.trackId,
+              peakDb: level.peakDb,
+              rmsDb: level.rmsDb,
+              clippedSamples: level.clippedSamples,
+            ),
+        ],
+        busLevels: [
+          for (final level in value.busLevels)
+            ProjectTrackLevel(
+              trackId: level.trackId,
+              peakDb: level.peakDb,
+              rmsDb: level.rmsDb,
+              clippedSamples: level.clippedSamples,
+            ),
+        ],
+        spectrumDb: value.spectrumDb.toList(),
+        spectrumEdgesHz: value.spectrumEdgesHz.toList(),
+        loudness: value.loudness == null
+            ? null
+            : ProjectLoudness(
+                integratedLufs: value.loudness!.integratedLufs,
+                broadcastDistanceLu: value.loudness!.broadcastDistanceLu,
+                streamingDistanceLu: value.loudness!.streamingDistanceLu,
+                peakDbfs: value.loudness!.peakDbfs,
+                truePeakDbtp: value.loudness!.truePeakDbtp,
+                measuredBlocks: value.loudness!.measuredBlocks,
+              ),
+        masterLevels: value.masterLevels == null
+            ? null
+            : ProjectTrackLevel(
+                trackId: '',
+                peakDb: value.masterLevels!.peakDb,
+                rmsDb: value.masterLevels!.rmsDb,
+                clippedSamples: value.masterLevels!.clippedSamples,
+              ),
       );
 
   static rust.RationalTimeView _rustTime(ProjectRationalTime value) =>
@@ -2002,12 +3388,182 @@ class RustProjectGateway implements ProjectGateway {
         denominator: value.denominator,
       );
 
+  /// Maps the app's audio model back to the bridge's view, stages included.
+  @visibleForTesting
+  static rust.ProjectTimelineAudioSettingsView rustAudioSettings(
+    ProjectTimelineAudioSettings settings,
+  ) {
+    final eq = settings.eq;
+    final compressor = settings.compressor;
+    final echo = settings.echo;
+    return rust.ProjectTimelineAudioSettingsView(
+      gainCurve: settings.gainCurve,
+      gainCurvePresent: settings.gainCurvePresent,
+      updateGainCurve: settings.updateGainCurve,
+      panCurve: settings.panCurve,
+      panCurvePresent: settings.panCurvePresent,
+      updatePanCurve: settings.updatePanCurve,
+      gainMillidecibels: settings.gainMilliDecibels,
+      panBasisPoints: settings.panBasisPoints,
+      fadeIn: _rustTime(settings.fadeIn),
+      fadeOut: _rustTime(settings.fadeOut),
+      noiseReductionDecibels: settings.noiseReductionDecibels,
+      eqPresent: eq != null && !eq.isFlat,
+      eqLowFrequencyHz: eq?.lowFrequencyHz ?? 120,
+      eqLowGainMillidecibels: eq?.lowGainMillidecibels ?? 0,
+      eqMidFrequencyHz: eq?.midFrequencyHz ?? 1000,
+      eqMidGainMillidecibels: eq?.midGainMillidecibels ?? 0,
+      eqMidQHundredths: eq?.midQHundredths ?? 100,
+      eqHighFrequencyHz: eq?.highFrequencyHz ?? 8000,
+      eqHighGainMillidecibels: eq?.highGainMillidecibels ?? 0,
+      updateEq: settings.updateEq,
+      echoPresent: echo != null,
+      echoDelayMilliseconds: echo?.delayMilliseconds ?? 250,
+      echoFeedbackHundredths: echo?.feedbackHundredths ?? 3500,
+      echoMixHundredths: echo?.mixHundredths ?? 3000,
+      echoDampingHz: echo?.dampingHz ?? 4000,
+      updateEcho: settings.updateEcho,
+      compressorPresent: compressor != null,
+      compressorThresholdMillidecibels:
+          compressor?.thresholdMillidecibels ?? -18000,
+      compressorRatioHundredths: compressor?.ratioHundredths ?? 400,
+      compressorAttackMilliseconds: compressor?.attackMilliseconds ?? 10,
+      compressorReleaseMilliseconds: compressor?.releaseMilliseconds ?? 200,
+      compressorMakeupMillidecibels: compressor?.makeupMillidecibels ?? 0,
+      updateCompressor: settings.updateCompressor,
+      // Stating a voice setting IS the write (see ProjectTimelineVoiceEnhance),
+      // so this follows whatever the model holds rather than a flag of its own.
+      voiceEnhancePresent: settings.voiceEnhance != null,
+      humHz: settings.voiceEnhance?.humHz ?? 0,
+      deEssHundredths: settings.voiceEnhance?.deEssHundredths ?? 0,
+      deReverbHundredths: settings.voiceEnhance?.deReverbHundredths ?? 0,
+      updateVoiceEnhance: true,
+      reverbPresent: settings.reverb != null,
+      reverbDecayMilliseconds: settings.reverb?.decayMilliseconds ?? 1200,
+      reverbMixHundredths: settings.reverb?.mixHundredths ?? 0,
+      reverbSizeHundredths: settings.reverb?.sizeHundredths ?? 5000,
+      reverbDampingHundredths: settings.reverb?.dampingHundredths ?? 4000,
+      updateReverb: true,
+      chorusPresent: settings.chorus != null,
+      chorusRateMillihertz: settings.chorus?.rateMillihertz ?? 800,
+      chorusDepthHundredthsMs: settings.chorus?.depthHundredthsMs ?? 1500,
+      chorusMixHundredths: settings.chorus?.mixHundredths ?? 0,
+      chorusVoices: settings.chorus?.voices ?? 0,
+      updateChorus: true,
+      pitchPresent: settings.pitch != null,
+      pitchSemitonesHundredths: settings.pitch?.semitonesHundredths ?? 0,
+      pitchMixHundredths: settings.pitch?.mixHundredths ?? 0,
+      pitchPreserveFormants: settings.pitch?.preserveFormants ?? false,
+      updatePitch: true,
+    );
+  }
+
+  /// Maps the bridge's audio view to the app's model, stages included.
+  ///
+  /// The presence flags matter: `eq_present` false means the clip has no EQ, not
+  /// a flat one, and the difference is whether a stage exists in the project at
+  /// all.
+  @visibleForTesting
+  static ProjectTimelineAudioSettings projectAudioSettings(
+    rust.ProjectTimelineAudioSettingsView settings,
+  ) => ProjectTimelineAudioSettings(
+    gainMilliDecibels: settings.gainMillidecibels,
+    panBasisPoints: settings.panBasisPoints,
+    fadeIn: _projectRationalTime(settings.fadeIn),
+    fadeOut: _projectRationalTime(settings.fadeOut),
+    noiseReductionDecibels: settings.noiseReductionDecibels,
+    eq: settings.eqPresent
+        ? ProjectTimelineEq(
+            lowFrequencyHz: settings.eqLowFrequencyHz,
+            lowGainMillidecibels: settings.eqLowGainMillidecibels,
+            midFrequencyHz: settings.eqMidFrequencyHz,
+            midGainMillidecibels: settings.eqMidGainMillidecibels,
+            midQHundredths: settings.eqMidQHundredths,
+            highFrequencyHz: settings.eqHighFrequencyHz,
+            highGainMillidecibels: settings.eqHighGainMillidecibels,
+          )
+        : null,
+    compressor: settings.compressorPresent
+        ? ProjectTimelineCompressor(
+            thresholdMillidecibels: settings.compressorThresholdMillidecibels,
+            ratioHundredths: settings.compressorRatioHundredths,
+            attackMilliseconds: settings.compressorAttackMilliseconds,
+            releaseMilliseconds: settings.compressorReleaseMilliseconds,
+            makeupMillidecibels: settings.compressorMakeupMillidecibels,
+          )
+        : null,
+    echo: settings.echoPresent
+        ? ProjectTimelineEcho(
+            delayMilliseconds: settings.echoDelayMilliseconds,
+            feedbackHundredths: settings.echoFeedbackHundredths,
+            mixHundredths: settings.echoMixHundredths,
+            dampingHz: settings.echoDampingHz,
+          )
+        : null,
+    gainCurvePresent: settings.gainCurvePresent,
+    gainCurve: settings.gainCurve,
+    panCurvePresent: settings.panCurvePresent,
+    panCurve: settings.panCurve,
+    voiceEnhance: settings.voiceEnhancePresent
+        ? ProjectTimelineVoiceEnhance(
+            humHz: settings.humHz,
+            deEssHundredths: settings.deEssHundredths,
+            deReverbHundredths: settings.deReverbHundredths,
+          )
+        : null,
+    reverb: settings.reverbPresent
+        ? ProjectTimelineReverb(
+            decayMilliseconds: settings.reverbDecayMilliseconds,
+            mixHundredths: settings.reverbMixHundredths,
+            sizeHundredths: settings.reverbSizeHundredths,
+            dampingHundredths: settings.reverbDampingHundredths,
+          )
+        : null,
+    chorus: settings.chorusPresent
+        ? ProjectTimelineChorus(
+            rateMillihertz: settings.chorusRateMillihertz,
+            depthHundredthsMs: settings.chorusDepthHundredthsMs,
+            mixHundredths: settings.chorusMixHundredths,
+            voices: settings.chorusVoices,
+          )
+        : null,
+    pitch: settings.pitchPresent
+        ? ProjectTimelinePitch(
+            semitonesHundredths: settings.pitchSemitonesHundredths,
+            mixHundredths: settings.pitchMixHundredths,
+            preserveFormants: settings.pitchPreserveFormants,
+          )
+        : null,
+  );
+
   static ProjectTimelineTransition _projectTransition(int value) =>
       switch (value) {
         1 => ProjectTimelineTransition.crossDissolve,
         2 => ProjectTimelineTransition.fadeThroughBlack,
         3 => ProjectTimelineTransition.wipe,
+        4 => ProjectTimelineTransition.fadeThroughWhite,
+        5 => ProjectTimelineTransition.wipeDiagonal,
+        6 => ProjectTimelineTransition.irisCircle,
+        7 => ProjectTimelineTransition.barnDoor,
+        8 => ProjectTimelineTransition.wipeRadial,
+        9 => ProjectTimelineTransition.pushLeft,
+        10 => ProjectTimelineTransition.glitch,
+        11 => ProjectTimelineTransition.whipPan,
+        12 => ProjectTimelineTransition.lightLeak,
+        13 => ProjectTimelineTransition.filmBurn,
+        14 => ProjectTimelineTransition.morph,
         _ => ProjectTimelineTransition.none,
+      };
+
+  static ProjectTimelineTransitionEasing projectTransitionEasing(int code) =>
+      _projectTransitionEasing(code);
+
+  static ProjectTimelineTransitionEasing _projectTransitionEasing(int code) =>
+      switch (code) {
+        1 => ProjectTimelineTransitionEasing.accelerating,
+        2 => ProjectTimelineTransitionEasing.settling,
+        3 => ProjectTimelineTransitionEasing.deliberate,
+        _ => ProjectTimelineTransitionEasing.steady,
       };
 
   static int _rustTransition(ProjectTimelineTransition value) =>
@@ -2016,7 +3572,79 @@ class RustProjectGateway implements ProjectGateway {
         ProjectTimelineTransition.crossDissolve => 1,
         ProjectTimelineTransition.fadeThroughBlack => 2,
         ProjectTimelineTransition.wipe => 3,
+        ProjectTimelineTransition.fadeThroughWhite => 4,
+        ProjectTimelineTransition.wipeDiagonal => 5,
+        ProjectTimelineTransition.irisCircle => 6,
+        ProjectTimelineTransition.barnDoor => 7,
+        ProjectTimelineTransition.wipeRadial => 8,
+        ProjectTimelineTransition.pushLeft => 9,
+        ProjectTimelineTransition.glitch => 10,
+        ProjectTimelineTransition.whipPan => 11,
+        ProjectTimelineTransition.lightLeak => 12,
+        ProjectTimelineTransition.filmBurn => 13,
+        ProjectTimelineTransition.morph => 14,
       };
+
+  /// One clip as the app's model, from the bridge's view.
+  ///
+  /// A shared function rather than two copies, because the inside of a sequence and the
+  /// root timeline draw the same clips: a drill-in that converted them differently would
+  /// show a compound clip's sequence id, or a reversed clip's arrow, only on one level.
+  static ProjectTimelineClip _projectClip(rust.ProjectTimelineClipView clip) =>
+      ProjectTimelineClip(
+        clipId: clip.clipId,
+        playbackRate: _projectRationalRate(clip.playbackRate),
+        contentKind: switch (clip.contentKind) {
+          rust.TimelineClipContentKindView.media =>
+            ProjectTimelineClipContentKind.media,
+          rust.TimelineClipContentKindView.text =>
+            ProjectTimelineClipContentKind.text,
+          rust.TimelineClipContentKindView.caption =>
+            ProjectTimelineClipContentKind.caption,
+          rust.TimelineClipContentKindView.compound =>
+            ProjectTimelineClipContentKind.compound,
+        },
+        sequenceId: clip.sequenceId,
+        sequenceName: clip.sequenceName,
+        mediaId: clip.mediaId,
+        mediaName: clip.mediaName,
+        text: clip.text,
+        formatting: clip.formatting == null
+            ? null
+            : _projectTextFormatting(clip.formatting!),
+        reversed: clip.reversed,
+        hasAudio: clip.hasAudio,
+        animated: clip.animated,
+        link: clip.link,
+        frozen: clip.frozen,
+        timelineStart: _projectRationalTime(clip.timelineStart),
+        timelineDuration: _projectRationalTime(clip.timelineDuration),
+        sourceStart: clip.sourceStart == null
+            ? null
+            : _projectRationalTime(clip.sourceStart!),
+      );
+
+  /// One track's state as the app's model, shared by the root and a sequence.
+  static ProjectTimelineTrackState _projectTrackState(
+    rust.ProjectTimelineTrackStateView state,
+  ) => ProjectTimelineTrackState(
+    locked: state.locked,
+    visible: state.visible,
+    muted: state.muted,
+    solo: state.solo,
+    gainMillidecibels: state.gainMillidecibels,
+    panBasisPoints: state.panBasisPoints,
+    effects: [
+      for (final effect in state.effects)
+        ProjectTrackEffect(
+          id: effect.id,
+          amountMilli: effect.amountMilli,
+          radiusMilli: effect.radiusMilli,
+          levels: effect.levels,
+          bypassed: effect.bypassed,
+        ),
+    ],
+  );
 
   static ProjectTimelineTrackKind _projectTimelineKind(
     rust.TimelineTrackKindView kind,
@@ -2037,8 +3665,157 @@ class RustProjectGateway implements ProjectGateway {
   };
 }
 
-class _RustProjectSession implements ProjectSessionHandle {
+class _RustProjectSession
+    implements
+        ProjectSessionHandle,
+        ProjectPresetHandle,
+        ProjectTransitionHandle,
+        ProjectLutHandle {
   const _RustProjectSession(this.host);
 
   final rust.ProjectHostHandle host;
+
+  @override
+  Future<List<String>> listLuts() async {
+    final listing = await host.listLuts();
+    return listing.map((lut) => lut.name).toList(growable: false);
+  }
+
+  @override
+  Future<ProjectActionResult> addShader(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String name,
+    required String source,
+  }) async => RustProjectGateway._action(
+    await host.addShader(name: name, source: source),
+  );
+
+  @override
+  Future<ProjectActionResult> updateShader(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String shaderId,
+    required String name,
+    required String source,
+  }) async => RustProjectGateway._action(
+    await host.updateShader(shaderId: shaderId, name: name, source: source),
+  );
+
+  @override
+  Future<ProjectActionResult> removeShader(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String shaderId,
+  }) async =>
+      RustProjectGateway._action(await host.removeShader(shaderId: shaderId));
+
+  @override
+  Future<List<ProjectShaderSummary>> listShaders() async {
+    final listing = await host.projectShaders();
+    return listing.items
+        .map(
+          (shader) => ProjectShaderSummary(
+            id: shader.id,
+            name: shader.name,
+            source: shader.source,
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  @override
+  Future<ProjectPresetSave> savePreset({
+    required String trackId,
+    required String clipId,
+    required String name,
+    ProjectPresetLicence licence = const ProjectPresetLicence(),
+  }) async {
+    final result = await rust.saveEffectPreset(
+      handle: host,
+      trackId: trackId,
+      clipId: clipId,
+      name: name,
+      terms: rust.PresetTermsInput(
+        licence: licence.licence,
+        author: licence.author,
+        origin: licence.origin,
+        source: licence.source,
+      ),
+    );
+    return ProjectPresetSave(
+      ok: result.ok,
+      code: result.code,
+      message: result.message,
+    );
+  }
+
+  @override
+  Future<List<ProjectTransitionPreset>> listTransitionPresets() async {
+    final presets = await rust.listTransitionPresets();
+    return presets
+        .map(
+          (preset) => ProjectTransitionPreset(
+            name: preset.name,
+            slug: preset.slug,
+            kind: preset.kind,
+            kindLabel: preset.kindLabel,
+            duration: ProjectRationalTime(
+              BigInt.from(preset.durationNumerator),
+              preset.durationDenominator,
+            ),
+            summary: preset.summary,
+            easing: RustProjectGateway._projectTransitionEasing(preset.easing),
+            side: ProjectTransitionSide.fromWireName(preset.side),
+            licence: preset.licence,
+            needsCredit: preset.needsCredit,
+            commercialUse: preset.commercialUse,
+            author: preset.author,
+            origin: preset.origin,
+            source: preset.source,
+            attribution: preset.attribution,
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  @override
+  Future<ProjectTransitionSave> saveTransitionPreset({
+    required String trackId,
+    required String clipId,
+    required String name,
+    required bool outgoing,
+    ProjectPresetLicence licence = const ProjectPresetLicence(),
+  }) async {
+    final result = await rust.saveTransitionPreset(
+      handle: host,
+      trackId: trackId,
+      clipId: clipId,
+      name: name,
+      outgoing: outgoing,
+      terms: rust.PresetTermsInput(
+        licence: licence.licence,
+        author: licence.author,
+        origin: licence.origin,
+        source: licence.source,
+      ),
+    );
+    return ProjectTransitionSave(
+      ok: result.ok,
+      code: result.code,
+      message: result.message,
+    );
+  }
+
+  @override
+  Future<bool> deleteTransitionPreset(String name) =>
+      rust.deleteTransitionPreset(name: name);
+}
+
+/// The bridge's spelling of a delivery target.
+extension ProjectLoudnessTargetWire on ProjectLoudnessTarget {
+  rust.LoudnessTargetView toWire() => switch (this) {
+    ProjectLoudnessTarget.broadcast => rust.LoudnessTargetView.broadcast,
+    ProjectLoudnessTarget.streaming => rust.LoudnessTargetView.streaming,
+  };
 }

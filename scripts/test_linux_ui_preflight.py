@@ -323,6 +323,16 @@ class InterruptSafetyTests(unittest.TestCase):
             preflight, "REQUIRED_TOOLS", required_tools
         ), patch.object(
             preflight, "flutter_root_from", return_value=flutter_root or app
+        ), patch.object(
+            # The FFmpeg install the bridge links against is a host property like
+            # the tools and the SDK above, and it is the one this list used to miss:
+            # the hygiene runner has no `~/.cargo/config.toml` naming a prefix and no
+            # `/home/<runner>/or-build`, so `media_runtime_prefix` answered None, the
+            # plan blocked, and `test_plan_reports_ready_on_a_clean_tree` failed with
+            # `3 != 0` on CI while passing on a workstation that has both. The lane
+            # that says "a clean tree is ready" must not depend on the machine
+            # agreeing about a media runtime.
+            preflight, "media_runtime_prefix", return_value=Path("/opt/ffmpeg-fixture")
         ), contextlib.redirect_stdout(out):
             code = preflight.main(["--plan"])
         return code, out.getvalue(), app
@@ -375,6 +385,109 @@ class ToolchainScopeTests(unittest.TestCase):
                 with preflight.linux_toolchain_target(manifest, "x86_64-unknown-linux-gnu"):
                     pass
             self.assertEqual(manifest.read_text(), original)
+
+
+class MediaRuntimeTests(unittest.TestCase):
+    """The bridge links FFmpeg 8 by soname, so the bundle needs a staged runtime.
+
+    `flutter test -d linux` reinstalls the bundle on every build, which wipes
+    whatever a previous build staged. Without a staged directory the journey dies
+    inside `setUpAll` with `libavutil.so.60: cannot open shared object file`, which
+    reads like a source defect and is only host state.
+    """
+
+    def _prefix(self, root: Path) -> Path:
+        prefix = root / "ffmpeg-install"
+        (prefix / "bin").mkdir(parents=True)
+        (prefix / "lib").mkdir()
+        real = prefix / "lib" / "libavutil.so.60.26.103"
+        real.write_bytes(b"not a real library")
+        (prefix / "lib" / "libavutil.so.60").symlink_to(real.name)
+        for helper in ("ffmpeg", "ffprobe"):
+            script = prefix / "bin" / helper
+            script.write_text("#!/bin/sh\nexit 0\n")
+            script.chmod(0o755)
+        return prefix
+
+    def test_a_complete_prefix_is_discovered_and_an_incomplete_one_is_not(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            prefix = self._prefix(root)
+            self.assertTrue(preflight.media_runtime_is_complete(prefix))
+            self.assertFalse(preflight.media_runtime_is_complete(root / "absent"))
+            environment = {"OR_PREFLIGHT_FFMPEG_PREFIX": str(prefix),
+                           "HOME": str(root / "home"),
+                           "CARGO_HOME": str(root / "cargo-home")}
+            self.assertEqual(preflight.media_runtime_prefix(environment), prefix)
+
+    def test_an_incomplete_prefix_named_by_the_caller_is_not_accepted(self):
+        # A prefix without `lib/libavutil.so.60` would satisfy CMake's helper check
+        # and then fail at load time; the discovery step has to reject it.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "bin").mkdir()
+            for helper in ("ffmpeg", "ffprobe"):
+                (root / "bin" / helper).write_text("#!/bin/sh\n")
+            # HOME is redirected too: the real host may pin a usable prefix in
+            # `$HOME/.cargo/config.toml`, and this case is about the caller's own
+            # incomplete prefix being refused, not about that fallback.
+            environment = {"OR_PREFLIGHT_FFMPEG_PREFIX": str(root),
+                           "HOME": str(root / "home"),
+                           "CARGO_HOME": str(root / "cargo-home")}
+            self.assertIsNone(preflight.media_runtime_prefix(environment))
+
+    def test_the_prefix_is_read_from_the_pinned_cargo_config(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            prefix = self._prefix(root)
+            cargo = root / "cargo-home"
+            cargo.mkdir()
+            (cargo / "config.toml").write_text(
+                "[build]\n"
+                f'rustflags = ["-L", "native={prefix}/lib"]\n'
+                "\n[env]\n"
+                f'FFMPEG_DIR = {{ value = "{prefix}", force = true }}\n'
+            )
+            environment = {"CARGO_HOME": str(cargo), "HOME": str(root / "home")}
+            self.assertEqual(preflight.media_runtime_prefix(environment), prefix)
+
+    def test_a_config_without_the_env_table_still_resolves_the_search_path(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            prefix = self._prefix(root)
+            cargo = root / "cargo-home"
+            cargo.mkdir()
+            (cargo / "config.toml").write_text(
+                "[build]\n" f'rustflags = ["-L", "native={prefix}/lib"]\n')
+            environment = {"CARGO_HOME": str(cargo), "HOME": str(root / "home")}
+            self.assertEqual(preflight.media_runtime_prefix(environment), prefix)
+
+    def test_staging_produces_the_shape_cmake_requires(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            prefix = self._prefix(root)
+            destination = root / "staged"
+            with patch.object(preflight.shutil, "which", return_value=None):
+                staged = preflight.stage_media_runtime(prefix, destination)
+            self.assertTrue((staged / "ffmpeg").is_file())
+            self.assertTrue((staged / "ffprobe").is_file())
+            soname = staged / "lib" / "libavutil.so.60"
+            self.assertTrue(soname.is_symlink())
+            # Relative, so the staging directory does not point back into the
+            # prefix it was copied from.
+            self.assertEqual(soname.readlink(), Path("libavutil.so.60.26.103"))
+            self.assertTrue((staged / "lib" / "libavutil.so.60.26.103").is_file())
+
+    def test_staging_names_the_missing_file_instead_of_failing_in_cmake(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            prefix = self._prefix(root)
+            (prefix / "lib" / "libavutil.so.60").unlink()
+            (prefix / "lib" / "libavutil.so.60.26.103").unlink()
+            with self.assertRaises(RuntimeError) as raised:
+                with patch.object(preflight.shutil, "which", return_value=None):
+                    preflight.stage_media_runtime(prefix, root / "staged")
+            self.assertIn("libavutil.so.60", str(raised.exception))
 
 
 if __name__ == "__main__":

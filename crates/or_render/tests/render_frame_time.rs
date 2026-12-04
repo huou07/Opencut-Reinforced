@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+// the local waker helpers remain for the reason they were written; `support::device` replaced their one caller
 //! Bounded offscreen render frame time on this named host.
 //!
 //! `#[ignore]`d by default: this is a measurement lane, run by
@@ -20,10 +22,11 @@
 //!   path, not a claim that the viewer presents at that interval.
 use or_core::{ProjectDocument, RationalTime, TimeRange};
 use or_render::{
-    PreviewSurface, RenderDevice, RenderFormat, RenderGraphInput, RenderSize, SyntheticColor,
-    SyntheticScene,
+    PreviewSurface, RenderFormat, RenderGraphInput, RenderSize, SyntheticColor, SyntheticScene,
 };
 use or_runtime::RenderSnapshot;
+
+mod support;
 use std::{
     future::Future,
     pin::Pin,
@@ -44,16 +47,9 @@ const FRAMES: usize = 60;
 #[test]
 #[ignore]
 fn offscreen_frame_time_is_measurable_on_this_host() {
-    let renderer = match block_on(RenderDevice::new()) {
-        Ok(renderer) => renderer,
-        Err(error) => {
-            report(&format!(
-                "{{\"result\":\"UNVERIFIED\",\"reason\":{},\"settle\":{}}}",
-                json_string(&format!("no usable wgpu adapter: {error}")),
-                json_string("install or enable a Vulkan/GL driver, then rerun this lane"),
-            ));
-            return;
-        }
+    let Ok((renderer, _paint)) = support::device() else {
+        eprintln!("skipping: this host offers no Vulkan device");
+        return;
     };
 
     let info = renderer.adapter_info();

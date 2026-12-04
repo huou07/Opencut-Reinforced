@@ -5,16 +5,19 @@ use or_media::{DecodeError, SnapshotQueue, SoftwareMediaDecoder};
 use or_runtime::{
     BudgetLimits, CancellationToken, RenderSnapshot, ResourceBudgetMetrics, RuntimeBudgets,
 };
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use std::{
     io::Cursor,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 const FIXTURE: &str = "tests/fixtures/tiny.mkv";
 const AUDIO_FIXTURE: &str = "tests/fixtures/tiny.wav";
 const MP3_FIXTURE: &str = "tests/fixtures/cc0_music_excerpt.mp3";
 const PHONE_FIXTURE: &str = "tests/fixtures/tiny_h264_aac.mp4";
+const LONG_FIXTURE: &str = "tests/fixtures/long720_h264_aac.mp4";
 const EMPTY_AUDIO_FIXTURE: &str = "tests/fixtures/or-ffv1-empty-audio.mkv";
 const BIG_BUCK_BUNNY_FIXTURE: &str = "tests/fixtures/big_buck_bunny_1080p_h264_aac.mp4";
 const PHONE_PORTRAIT_FIXTURE: &str = "tests/fixtures/phone_portrait_90_h264_aac.mp4";
@@ -48,6 +51,13 @@ fn phone_fixture_source() -> MediaSourceRef {
 
 fn big_buck_bunny_fixture_source() -> MediaSourceRef {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(BIG_BUCK_BUNNY_FIXTURE);
+    MediaSourceRef::local_file(file_uri(&path)).unwrap()
+}
+
+fn colour_fixture_source(file_name: &str) -> MediaSourceRef {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(file_name);
     MediaSourceRef::local_file(file_uri(&path)).unwrap()
 }
 
@@ -631,9 +641,14 @@ fn software_decoder_reads_audio_only_mp3() {
             timestamp > RationalTime::ZERO && timestamp < time(1, 100)
         })
     );
-    let end_gap = time(1, 8).checked_sub(final_end.unwrap()).unwrap();
-    assert!(end_gap.is_positive());
-    assert!(i128::from(end_gap.numerator()) * 48_000 <= i128::from(end_gap.denominator()));
+    // The last chunk ends at the range end or one sample past it: the sample
+    // that straddles the end belongs to the range, because it is the sample
+    // covering the range's last frame (see the audio mixer's R3c). More than
+    // one sample of overshoot would be audio the caller did not ask for.
+    let end = time(1, 8);
+    let final_end = final_end.unwrap();
+    assert!(final_end >= end.checked_sub(time(1, 48_000)).unwrap());
+    assert!(final_end <= end.checked_add(time(1, 48_000)).unwrap());
 }
 
 #[test]
@@ -825,4 +840,385 @@ fn software_decoder_treats_a_track_with_no_audio_packets_as_silence() {
         .expect("an audio track with no packets decodes as silence, not an error");
     assert_eq!(decoded, 0);
     assert!(queue.try_pop_current().unwrap().is_none());
+}
+
+/// Decodes one snapshot into a flat stereo buffer.
+fn collect_audio(decoder: &SoftwareMediaDecoder, snap: RenderSnapshot) -> Vec<f32> {
+    let queue: SnapshotQueue<or_media::AudioChunk> =
+        SnapshotQueue::new(snap, 64).expect("the test queue capacity is valid");
+    let decoder_queue = queue.clone();
+    let cancellation = CancellationToken::new();
+    let decoded = Arc::new(Mutex::new(Vec::<f32>::new()));
+    let sink = Arc::clone(&decoded);
+    std::thread::scope(|scope| {
+        let handle = scope.spawn(move || decoder.decode_audio(snap, &decoder_queue, &cancellation));
+        loop {
+            match queue.try_pop_current() {
+                Ok(Some(item)) => sink
+                    .lock()
+                    .expect("the sample sink is not poisoned")
+                    .extend_from_slice(item.into_value().samples()),
+                Ok(None) if handle.is_finished() => break,
+                Ok(None) => std::thread::sleep(Duration::from_millis(1)),
+                Err(_) => break,
+            }
+        }
+        handle
+            .join()
+            .expect("the decode worker does not panic")
+            .expect("the window decodes");
+    });
+    let sink = decoded.lock().expect("the sample sink is not poisoned");
+    sink.clone()
+}
+
+/// The decoder's audio budget has to hold one window of the fixture.
+fn roomy_budgets() -> RuntimeBudgets {
+    RuntimeBudgets::new(
+        BudgetLimits::new(8, 32 * 1024 * 1024).expect("nonzero render budget"),
+        BudgetLimits::new(512, 512 * 1024 * 1024).expect("nonzero audio budget"),
+        BudgetLimits::new(8, 32 * 1024 * 1024).expect("nonzero decode budget"),
+    )
+}
+
+/// A forward jump long enough to be a scrub MUST seek, not decode every frame.
+///
+/// The session defines a discontinuity as a target EARLIER than the last
+/// request, so before this lane a five-second jump forward decoded all 120
+/// frames in between — 143 ms of work to present one picture on the six-second
+/// fixture, and minutes on a long source. Playback only ever asks for one frame
+/// at a time, so nothing in the product noticed.
+///
+/// The decision is made from the stream's declared frame rate, before a single
+/// frame is decoded, because the break-even measured on this host is a count of
+/// frames: a seek costs 42.8 ms on a sparse-GOP source and 10.3 ms on a dense one,
+/// against ~1.0 ms per walked frame.
+#[test]
+fn a_forward_jump_seeks_before_walking_every_frame() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(LONG_FIXTURE);
+    let source = MediaSourceRef::local_file(file_uri(&path)).expect("the fixture path is a URI");
+    let decoder = SoftwareMediaDecoder::new(&source, roomy_budgets()).expect("the fixture opens");
+    let cancellation = CancellationToken::new();
+    let mut session = decoder.open_video_session(&cancellation).unwrap();
+    session
+        .frame_at(time(1, 24), &cancellation)
+        .unwrap()
+        .unwrap();
+    let before = session.metrics();
+    let frame = session
+        .frame_at(time(5, 1), &cancellation)
+        .unwrap()
+        .unwrap();
+    let after = session.metrics();
+    eprintln!(
+        "OR_DECODER_FORWARD_JUMP seeks={} decoded={} presented={}/{}",
+        after.seeks - before.seeks,
+        after.decoded_frames - before.decoded_frames,
+        frame.descriptor().timing().timestamp().numerator(),
+        frame.descriptor().timing().timestamp().denominator(),
+    );
+    assert_eq!(
+        after.seeks - before.seeks,
+        1,
+        "a five-second forward jump must ask the container for a keyframe instead of walking"
+    );
+}
+
+/// A seek that still had to walk most of the span teaches the next jump to walk.
+///
+/// A seek lands on the keyframe at or BEFORE its target. On this fixture, whose
+/// 144 frames share one keyframe, the seek bought almost nothing — so the session
+/// records what the seek still cost and raises its own limit by that much. The
+/// second identical jump then walks, because walking is what the evidence says
+/// is cheaper here.
+#[test]
+fn a_seek_that_still_walked_teaches_the_next_jump_to_walk() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(LONG_FIXTURE);
+    let source = MediaSourceRef::local_file(file_uri(&path)).expect("the fixture path is a URI");
+    let decoder = SoftwareMediaDecoder::new(&source, roomy_budgets()).expect("the fixture opens");
+    let cancellation = CancellationToken::new();
+    let mut session = decoder.open_video_session(&cancellation).unwrap();
+    session
+        .frame_at(time(1, 24), &cancellation)
+        .unwrap()
+        .unwrap();
+    let jump = |session: &mut or_media::VideoDecodeSession| {
+        let before = session.metrics();
+        session
+            .frame_at(time(5, 1), &cancellation)
+            .unwrap()
+            .unwrap();
+        let after = session.metrics();
+        after.seeks - before.seeks
+    };
+    assert_eq!(jump(&mut session), 1, "the first long jump seeks");
+    session
+        .frame_at(RationalTime::ZERO, &cancellation)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        jump(&mut session),
+        0,
+        "a second identical jump must not pay for a seek the first one proved fruitless"
+    );
+}
+
+/// One-frame steps — what playback asks for — must never seek.
+#[test]
+fn a_one_frame_step_never_seeks() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(LONG_FIXTURE);
+    let source = MediaSourceRef::local_file(file_uri(&path)).expect("the fixture path is a URI");
+    let decoder = SoftwareMediaDecoder::new(&source, roomy_budgets()).expect("the fixture opens");
+    let cancellation = CancellationToken::new();
+    let mut session = decoder.open_video_session(&cancellation).unwrap();
+    session
+        .frame_at(RationalTime::ZERO, &cancellation)
+        .unwrap()
+        .unwrap();
+    let before = session.metrics();
+    for step in 1..=30_i64 {
+        let frame = session
+            .frame_at(time(step, 24), &cancellation)
+            .unwrap()
+            .unwrap();
+        let presented = frame.descriptor().timing().timestamp();
+        assert!(
+            presented.is_zero() || presented <= time(step, 24),
+            "step {step} presented {}/{} after the time it asked for",
+            presented.numerator(),
+            presented.denominator(),
+        );
+    }
+    let after = session.metrics();
+    assert_eq!(
+        after.seeks - before.seeks,
+        0,
+        "sequential playback must not seek"
+    );
+}
+
+/// A window decoded on its own must carry the same waveform a continuous
+/// decode of the same span produces.
+///
+/// A codec frame depends on the frame before it: AAC overlaps and adds
+/// adjacent MDCT windows, an MP3 frame borrows bits from the one before, and
+/// the resampler keeps filter history. A seek to the window's start throws all
+/// of that away unless the decode is primed with lead-in, and the container's
+/// own declared priming is not enough — an AAC track in MP4 declares
+/// `initial_padding` 0. The decoder therefore primes with two codec frames of
+/// history. Before that lead-in every window started on the wrong waveform:
+/// the assistant's exported narration clicked at each 250 ms block boundary and
+/// the cached and streaming mixers disagreed by up to a tenth of full scale on
+/// exactly the frame boundaries a window begins on.
+#[test]
+fn an_audio_window_decoded_alone_matches_a_continuous_decode() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(LONG_FIXTURE);
+    let source = MediaSourceRef::local_file(file_uri(&path)).expect("the fixture path is a URI");
+    let open = || SoftwareMediaDecoder::new(&source, roomy_budgets()).expect("the fixture opens");
+    // 1600 frames is one 30 fps frame: the block size an export mixes with.
+    const WINDOW: i64 = 1600;
+    let whole = collect_audio(&open(), snapshot(time(0, 1), time(4, 1)));
+    let mut worst = 0.0_f32;
+    for block in 1..16_i64 {
+        let target = block * WINDOW;
+        let window = collect_audio(
+            &open(),
+            snapshot(time(target, 48_000), time(WINDOW, 48_000)),
+        );
+        assert_eq!(
+            window.len(),
+            (WINDOW as usize) * 2,
+            "window {block} decoded a different number of samples"
+        );
+        for (index, sample) in window.iter().enumerate() {
+            let reference = whole[(target as usize) * 2 + index];
+            worst = worst.max((sample - reference).abs());
+        }
+    }
+    // One 16-bit LSB, which is the quantum the export writes anyway. The
+    // resampler's own float rounding leaves a few hundredths of an LSB even
+    // with the lead-in, so anything below one is exact as far as the product is
+    // concerned; the defect this guards sat at 1e-1, over three thousand LSBs.
+    assert!(
+        worst < 1.0 / 32768.0,
+        "a windowed decode drifted from the continuous decode by {worst:e}, more than one 16-bit LSB"
+    );
+}
+
+/// The corner colours of the colour fixtures' four quadrants.
+///
+/// Sampled at the centre of each quadrant rather than at a corner, because a
+/// corner pixel is a chroma block shared with its neighbour and would report a
+/// colour the fixture does not actually hold there.
+const QUADRANT_SAMPLES: [(usize, usize); 4] = [(32, 32), (96, 32), (32, 96), (96, 96)];
+
+fn quadrant_colours(pixels: &[u8], width: usize) -> Vec<[u8; 3]> {
+    QUADRANT_SAMPLES
+        .iter()
+        .map(|(x, y)| {
+            let index = (y * width + x) * 4;
+            [pixels[index], pixels[index + 1], pixels[index + 2]]
+        })
+        .collect()
+}
+
+fn decoded_quadrants(file_name: &str) -> Vec<[u8; 3]> {
+    let decoder = SoftwareMediaDecoder::new(&colour_fixture_source(file_name), budgets()).unwrap();
+    let cancellation = CancellationToken::new();
+    let frame = decoder
+        .decode_video_frame_at(time(0, 1), &cancellation)
+        .unwrap()
+        .unwrap();
+    quadrant_colours(frame.pixels(), 128)
+}
+
+/// The four colours the fixtures hold, as ffmpeg's own decoder reports them.
+///
+/// `ffmpeg -i or-colour-tagged.mp4 -frames:v 1 -f rawvideo -pix_fmt rgba`
+/// gives exactly these on Debian, and the numbers matter: they are what a viewer
+/// would see.
+const TAGGED_QUADRANTS: [[u8; 3]; 4] =
+    [[197, 87, 40], [39, 159, 88], [87, 87, 197], [223, 223, 223]];
+const UNTAGGED_QUADRANTS: [[u8; 3]; 4] =
+    [[197, 86, 38], [38, 159, 88], [88, 88, 197], [223, 223, 223]];
+
+/// What the TAGGED fixture decodes to when its declaration is ignored.
+///
+/// Measured by reverting `ColourMatrix::from_space` to answer `Default601` for
+/// every declaration. It is the picture this lane exists to be different from,
+/// and it is a separate constant rather than "the untagged fixture" because that
+/// fixture is a DIFFERENT ENCODE of the same picture: converting it with BT.601
+/// lands within two counts of the tagged file's correct answer, so comparing the
+/// two would pass on a decoder that ignored the declaration entirely.
+const TAGGED_IF_IGNORED: [[u8; 3]; 4] =
+    [[187, 79, 43], [49, 176, 90], [88, 81, 192], [223, 223, 223]];
+
+/// Two counts, not one, and the number is measured rather than chosen.
+///
+/// The same file decodes to `[[197, 87, 40], [39, 159, 88], [87, 87, 197], …]`
+/// on Debian's libswscale and `[[198, 88, 40], [39, 160, 89], [88, 89, 198], …]`
+/// on the macOS one the gate runs on: the two builds round the same coefficients
+/// differently. A one-count tolerance made this lane red on macOS for a decoder
+/// that was right, which is the kind of assertion that gets deleted instead of
+/// read. The separation that matters is ten counts (see `TAGGED_IF_IGNORED`), so
+/// two leaves seven of slack.
+const COLOUR_TOLERANCE: u8 = 2;
+
+fn within_tolerance(left: [u8; 3], right: [u8; 3]) -> bool {
+    left.iter()
+        .zip(right)
+        .all(|(l, r)| l.abs_diff(r) <= COLOUR_TOLERANCE)
+}
+
+#[test]
+fn a_bt709_file_decodes_with_the_matrix_it_declares() {
+    let decoded = decoded_quadrants("or-colour-tagged.mp4");
+    assert!(
+        decoded
+            .iter()
+            .copied()
+            .zip(TAGGED_QUADRANTS)
+            .all(|(got, want)| within_tolerance(got, want)),
+        "a BT.709 file must decode to the colour it declares: got {decoded:?}, want {TAGGED_QUADRANTS:?}"
+    );
+    // The assertion above can only fail if the two matrices are far enough
+    // apart on this picture, so the separation is asserted rather than assumed.
+    assert!(
+        decoded
+            .iter()
+            .copied()
+            .zip(TAGGED_IF_IGNORED)
+            .any(|(got, ignored)| !within_tolerance(got, ignored)),
+        "ignoring the declaration must produce a different picture, or this lane \
+         proves nothing: got {decoded:?}, ignoring gives {TAGGED_IF_IGNORED:?}"
+    );
+}
+
+#[test]
+fn an_untagged_file_keeps_the_default_matrix() {
+    let decoded = decoded_quadrants("or-colour-untagged.mp4");
+    assert!(
+        decoded
+            .iter()
+            .copied()
+            .zip(UNTAGGED_QUADRANTS)
+            .all(|(got, want)| within_tolerance(got, want)),
+        "reading a colour matrix must not change a file that declares BT.601: got {decoded:?}"
+    );
+}
+
+#[test]
+fn a_file_that_declares_no_matrix_keeps_the_default_one() {
+    // This fixture is the same picture as the untagged one with the H.264
+    // matrix coefficient erased, so it exercises the branch a genuinely
+    // unspecified file takes rather than the BT.601 one beside it.
+    let decoded = decoded_quadrants("or-colour-unspecified.mp4");
+    assert!(
+        decoded
+            .iter()
+            .copied()
+            .zip(UNTAGGED_QUADRANTS)
+            .all(|(got, want)| within_tolerance(got, want)),
+        "an unspecified matrix must fall back to the default: got {decoded:?}"
+    );
+}
+
+/// Reads four quadrant centres out of OR's own NV12 planes, using the exact
+/// arithmetic of the shader that consumes them.
+///
+/// Copied from `fs_main` in `crates/or_render/src/lib.rs` rather than called
+/// through it: this crate does not depend on the renderer, and a lane that
+/// asked the renderer to decode the planes it is testing would agree with any
+/// change to the renderer's matrix.
+fn nv12_quadrants(planes: &[u8]) -> Vec<[u8; 3]> {
+    const WIDTH: usize = 128;
+    let luma = &planes[..WIDTH * WIDTH];
+    let chroma = &planes[WIDTH * WIDTH..];
+    QUADRANT_SAMPLES
+        .iter()
+        .map(|(x, y)| {
+            let l = (f64::from(luma[y * WIDTH + x]) - 16.0) / 219.0;
+            let index = (y / 2) * WIDTH + (x / 2) * 2;
+            let u = (f64::from(chroma[index]) - 128.0) / 224.0;
+            let v = (f64::from(chroma[index + 1]) - 128.0) / 224.0;
+            [l + 1.4020 * v, l - 0.3441 * u - 0.7141 * v, l + 1.7720 * u]
+                .map(|channel: f64| (channel.clamp(0.0, 1.0) * 255.0).round() as u8)
+        })
+        .collect()
+}
+
+#[test]
+fn the_nv12_path_converts_a_bt709_source_into_the_matrix_its_consumers_invert() {
+    // The NV12 planes are read by a shader that inverts the BT.601
+    // limited-range form (`fs_main` in `crates/or_render/src/lib.rs`), so a
+    // BT.709 source has to be converted INTO BT.601 here rather than handed
+    // over as BT.709 planes. Decoding the planes with that same arithmetic is
+    // the only way to say whether it happened.
+    let decoder =
+        SoftwareMediaDecoder::new(&colour_fixture_source("or-colour-tagged.mp4"), budgets())
+            .unwrap();
+    let cancellation = CancellationToken::new();
+    let mut session = decoder
+        .open_video_session_with_output(
+            or_media::DecodeOutput::Nv12 {
+                width: 128,
+                height: 128,
+            },
+            &cancellation,
+        )
+        .unwrap();
+    let frame = session
+        .frame_at(time(0, 1), &cancellation)
+        .unwrap()
+        .unwrap();
+    let planes = frame.pixels();
+    let decoded = crate::nv12_quadrants(planes);
+    assert!(
+        decoded
+            .iter()
+            .copied()
+            .zip(TAGGED_QUADRANTS)
+            .all(|(got, want)| within_tolerance(got, want)),
+        "the NV12 path must hand over planes that read back as the declared colour: got {decoded:?}"
+    );
 }

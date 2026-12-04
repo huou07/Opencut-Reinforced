@@ -1,0 +1,249 @@
+{
+  "name": "animated-split",
+  "harness": "or_ui",
+  "description": "Split an animated clip at a point before its last keyframe. A six second fixture is inserted as a four second clip; the playhead is stepped to 3 s with the arrow keys, an opacity keyframe is added there from the inspector, then the playhead is stepped back to 1 s and the selection strip's Split runs. Before 2026-11-13 this journey could not finish: every duration-changing command copied the clip's settings verbatim, the left half was three seconds shorter than the keyframe the copy still carried, and validation refused the split with INVALID_ARGUMENTS, so the app showed an error and the timeline kept one clip. The assertions are the two clip spans the timeline reports (1 s and 3 s) and the animated diamond on both halves, which only exist if the command succeeded and the keyframes were rebased onto each half. The final labels assert that BOTH halves still report \"animated\": a half that holds one value of a curve keeps that value as a single keyframe, because dropping the curve would fall back to the clip's static field and change the picture.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/long720_h264_aac.mp4"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Animated split"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "No timeline tracks",
+      "budget_ms": 20000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-import-media"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "long720",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Insert Clip",
+      "budget_ms": 20000
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "timeline-insert-start"
+      },
+      "value": "0/1"
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "timeline-insert-duration"
+      },
+      "value": "4/1"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Video track V1, 1 clip",
+      "budget_ms": 20000
+    },
+    {
+      "op": "wait_label_absent",
+      "label_regex": "Imported .*selected files",
+      "budget_ms": 20000
+    },
+    {
+      "op": "pump",
+      "ms": 800
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "key",
+      "chord": "arrowright"
+    },
+    {
+      "op": "key",
+      "chord": "arrowright"
+    },
+    {
+      "op": "key",
+      "chord": "arrowright"
+    },
+    {
+      "op": "pump",
+      "ms": 800
+    },
+    {
+      "op": "wait",
+      "text": "00:00:03:00",
+      "budget_ms": 20000
+    },
+    {
+      "op": "shot",
+      "name": "playhead-at-three"
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "animation-add-opacity"
+      },
+      "scroll": "inspector-scroll",
+      "dy": -600,
+      "steps": 16
+    },
+    {
+      "op": "wait",
+      "text": "Add at 3.00s",
+      "budget_ms": 10000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "animation-add-opacity"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 900
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "animation-keyframe-opacity-0"
+      },
+      "scroll": "inspector-scroll",
+      "dy": -600,
+      "steps": 16
+    },
+    {
+      "op": "expect",
+      "key": "animation-keyframe-opacity-0"
+    },
+    {
+      "op": "shot",
+      "name": "keyframe-at-three"
+    },
+    {
+      "op": "key",
+      "chord": "arrowleft"
+    },
+    {
+      "op": "key",
+      "chord": "arrowleft"
+    },
+    {
+      "op": "pump",
+      "ms": 900
+    },
+    {
+      "op": "wait",
+      "text": "00:00:01:00",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-selection-split"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1200
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Video track V1, 2 clips",
+      "budget_ms": 20000
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "starts 1/1, duration 3/1, spans 1/1 to 4/1, source 1/1, animated",
+      "budget_ms": 20000
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "starts 0/1, duration 1/1, spans 0/1 to 1/1, source 0/1, animated",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect",
+      "key_regex": "^timeline-clip-[0-9a-f-]+$"
+    },
+    {
+      "op": "expect",
+      "key_regex": "^timeline-clip-[0-9a-f-]+$",
+      "index": 1
+    },
+    {
+      "op": "tree",
+      "name": "after-split"
+    },
+    {
+      "op": "shot",
+      "name": "after-split"
+    }
+  ]
+}

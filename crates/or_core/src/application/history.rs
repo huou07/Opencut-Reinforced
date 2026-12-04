@@ -57,6 +57,22 @@ impl ProjectSession {
                     clips.len() - self.project.timeline().tracks()[*track_index].clips().len(),
                 )
             }
+            StagedHistoryChange::ReplaceTimelineTracks { tracks } => {
+                // Reserving is a capacity hint, not a correctness gate: a linked
+                // move keeps every track's clip count, so nothing needs reserving
+                // and a failure here would refuse an undo the project can hold.
+                for (track_index, clips) in tracks {
+                    let current = self.project.timeline().tracks()[*track_index].clips().len();
+                    if clips.len() > current {
+                        self.project
+                            .try_reserve_timeline_track_clips(*track_index, clips.len() - current)
+                            .map_err(|_| {
+                                OperationError::new(OperationErrorCode::HistoryStorageFailure)
+                            })?;
+                    }
+                }
+                Ok(())
+            }
             _ => Ok(()),
         }
         .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
@@ -79,6 +95,24 @@ impl ProjectSession {
             StagedHistoryChange::SetSequenceCanvas(canvas) => {
                 self.project
                     .set_sequence_canvas_for_command(canvas, after_revision);
+            }
+            StagedHistoryChange::SetShutter(shutter) => {
+                self.project
+                    .set_shutter_for_command(shutter, after_revision);
+            }
+            StagedHistoryChange::SetMaster(master) => {
+                self.project.set_master_for_command(master, after_revision);
+            }
+            StagedHistoryChange::SetBuses(buses) => {
+                self.project.set_buses_for_command(buses, after_revision);
+            }
+            StagedHistoryChange::SetSequences(sequences) => {
+                self.project
+                    .set_sequences_for_command(sequences, after_revision);
+            }
+            StagedHistoryChange::SetShaders(shaders) => {
+                self.project
+                    .set_shaders_for_command(shaders, after_revision);
             }
             StagedHistoryChange::InsertMedia { item, index } => {
                 self.project
@@ -159,6 +193,18 @@ impl ProjectSession {
             StagedHistoryChange::ReplaceTimelineTrack { track_index, clips } => self
                 .project
                 .replace_timeline_track_clips_for_command(track_index, clips, after_revision),
+            StagedHistoryChange::ReplaceTimelineTracks { tracks } => {
+                // One revision for the whole gesture: a linked move is one edit,
+                // and stamping a revision per track would let a reader observe a
+                // project whose picture moved and whose sound has not.
+                for (track_index, clips) in tracks {
+                    self.project.replace_timeline_track_clips_for_command(
+                        track_index,
+                        clips.clone(),
+                        after_revision,
+                    );
+                }
+            }
             StagedHistoryChange::InsertTimelineMarker { index, marker } => self
                 .project
                 .insert_timeline_marker_for_command(index, marker.into_domain(), after_revision),
@@ -185,7 +231,16 @@ impl ProjectSession {
             }
         }
         match direction {
-            HistoryDirection::Undo => self.history.redo.push(moved_entry),
+            HistoryDirection::Undo => {
+                if self.history.redo.len() >= super::MAX_HISTORY_DEPTH {
+                    self.history.redo.remove(0);
+                }
+                self.history.redo.push(moved_entry);
+            }
+            // NOT `push_undo`: that clears the redo stack, which is right for a NEW edit and
+            // wrong here — this entry is being redone, and everything still ahead of it is
+            // work the person asked for. A redo returns an entry the undo stack already held,
+            // so the depth cannot be exceeded.
             HistoryDirection::Redo => self.history.undo.push(moved_entry),
         }
         Ok((before_revision, after_revision, applied_change))

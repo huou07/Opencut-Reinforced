@@ -33,8 +33,7 @@ impl ProjectSession {
         // All validation, revision checks, and required storage allocations are complete.
         self.project
             .insert_media_for_command(arguments.item, index, after_revision);
-        self.history.undo.push(change_set.clone());
-        self.history.redo.clear();
+        self.history.push_undo(change_set.clone());
         Ok(change_set)
     }
 
@@ -69,8 +68,7 @@ impl ProjectSession {
         let change_set = ChangeSet::media_removed(item, index);
         // All validation, revision checks, and history allocation are complete.
         self.project.remove_media_for_command(index, after_revision);
-        self.history.undo.push(change_set.clone());
-        self.history.redo.clear();
+        self.history.push_undo(change_set.clone());
         Ok(change_set)
     }
 
@@ -91,8 +89,16 @@ impl ProjectSession {
         else {
             return Err(OperationError::new(OperationErrorCode::MediaNotFound));
         };
-        let before = &self.project.media_items()[index];
-        if before == &arguments.item {
+        let before = self.project.media_items()[index].clone();
+        // A relink states a new file and says nothing about which catalogue asset
+        // the bytes are, so an item that does not restate the credit keeps the one
+        // the project already recorded. Without this, replacing a file with a copy
+        // of itself at another path would silently drop the credit a licence owes.
+        let item = arguments
+            .item
+            .inheriting_asset_of(&before)
+            .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
+        if before == item {
             return Ok(ChangeSet::default());
         }
         if self
@@ -100,8 +106,8 @@ impl ProjectSession {
             .media_items()
             .iter()
             .enumerate()
-            .any(|(candidate_index, item)| {
-                candidate_index != index && item.source() == arguments.item.source()
+            .any(|(candidate_index, other)| {
+                candidate_index != index && other.source() == item.source()
             })
         {
             return Err(OperationError::new(
@@ -110,7 +116,7 @@ impl ProjectSession {
         }
         self.project
             .timeline()
-            .validate_replacing_media(self.project.media_items(), &arguments.item)
+            .validate_replacing_media(self.project.media_items(), &item)
             .map_err(|_| OperationError::new(OperationErrorCode::TimelineMediaIncompatible))?;
 
         let after_revision = self
@@ -122,11 +128,10 @@ impl ProjectSession {
             .try_reserve(1)
             .map_err(|_| OperationError::new(OperationErrorCode::HistoryStorageFailure))?;
 
-        let change_set = ChangeSet::media_relinked(before.clone(), arguments.item.clone(), index)?;
+        let change_set = ChangeSet::media_relinked(before, item.clone(), index)?;
         self.project
-            .replace_media_for_command(index, arguments.item, after_revision);
-        self.history.undo.push(change_set.clone());
-        self.history.redo.clear();
+            .replace_media_for_command(index, item, after_revision);
+        self.history.push_undo(change_set.clone());
         Ok(change_set)
     }
 }

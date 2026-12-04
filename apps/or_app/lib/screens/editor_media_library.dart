@@ -14,6 +14,27 @@ import 'editor_panel_header.dart';
 /// Number of `EditorMediaLibraryPanel` builds, for rebuild-cost tests.
 int mediaLibraryPanelBuilds = 0;
 
+/// What an empty filtered library says, given how much of it is loaded.
+///
+/// The filter runs over the rows in hand, never over the library, so the honest
+/// answer depends on whether more pages exist. A panel holding fifty of two hundred
+/// and twelve items cannot say "no media matches" — that is a claim about the whole
+/// library — and the sentence has to name the part it did look at, with the load
+/// button beside it as the way to widen the search.
+String _emptySearchSentence(String needle, ProjectMediaPage? page) {
+  final loaded = page?.items.length ?? 0;
+  final total = page?.totalCount ?? 0;
+  final more = page?.nextOffset != null;
+  if (more) {
+    return 'No match among the $loaded of $total items loaded so far. '
+        'Load more to keep searching.';
+  }
+  if (needle.isEmpty) {
+    return 'No media matches this search.';
+  }
+  return 'No media matches "$needle".';
+}
+
 class EditorMediaLibraryPanel extends StatelessWidget {
   const EditorMediaLibraryPanel({
     super.key,
@@ -30,6 +51,7 @@ class EditorMediaLibraryPanel extends StatelessWidget {
     this.onRetryPreview,
     required this.onRemove,
     required this.onRelink,
+    this.onRelinkMissing,
     required this.onGenerateCaptions,
     this.onManageSpeechModel,
     required this.onCleanUpAudio,
@@ -37,6 +59,7 @@ class EditorMediaLibraryPanel extends StatelessWidget {
     this.onClose,
     this.showTitle = true,
     this.searchController,
+    this.onSearch,
   });
 
   final ProjectMediaPage? page;
@@ -56,6 +79,14 @@ class EditorMediaLibraryPanel extends StatelessWidget {
   final ValueChanged<ProjectMediaItem>? onRetryPreview;
   final ValueChanged<ProjectMediaItem>? onRemove;
   final ValueChanged<ProjectMediaItem>? onRelink;
+
+  /// Offered when the page holds at least one source this host cannot see.
+  ///
+  /// The per-row menu fixes one file, which is right for one file; a folder that
+  /// moved breaks every file in it, and the CLI answers that case in one command.
+  /// A surface that only offered the per-row route would make the same work a
+  /// person's problem purely because they are in the app.
+  final VoidCallback? onRelinkMissing;
   final Future<void> Function(ProjectMediaItem media)? onGenerateCaptions;
   final VoidCallback? onManageSpeechModel;
   final Future<void> Function(ProjectMediaItem media)? onCleanUpAudio;
@@ -69,6 +100,15 @@ class EditorMediaLibraryPanel extends StatelessWidget {
   /// a controller so a keystroke re-filters without rebuilding the editor.
   final TextEditingController? searchController;
 
+  /// Asks the engine to search the WHOLE library for this text.
+  ///
+  /// Without it the field can only filter the pages this panel has loaded, which is
+  /// why an empty result used to read as a fact about a library nobody had read:
+  /// the panel never sees the rows it did not load, so no amount of care here could
+  /// answer "is there anything else". With it, the page that comes back IS the
+  /// answer, and its `totalCount` is a count of matches rather than of rows seen.
+  final ValueChanged<String>? onSearch;
+
   @override
   Widget build(BuildContext context) {
     final controller = searchController;
@@ -80,9 +120,17 @@ class EditorMediaLibraryPanel extends StatelessWidget {
         builder: (context, live, _) => _panel(context, '', liveUpdates: live),
       );
     }
-    void clearSearch() => controller
-      ..text = ''
-      ..selection = const TextSelection.collapsed(offset: 0);
+    // Setting `text` programmatically does NOT fire `onChanged`, so clearing has to
+    // tell the engine itself: without this the field went empty, the local filter
+    // showed every loaded row, and the engine's page stayed the one answer it gave
+    // for the search that was just erased.
+    void clearSearch() {
+      controller
+        ..text = ''
+        ..selection = const TextSelection.collapsed(offset: 0);
+      onSearch?.call('');
+    }
+
     if (updates == null) {
       return ValueListenableBuilder<TextEditingValue>(
         valueListenable: controller,
@@ -116,6 +164,10 @@ class EditorMediaLibraryPanel extends StatelessWidget {
       return true;
     }());
     final library = page?.items ?? const <ProjectMediaItem>[];
+    // Counted from the page the panel already holds, not passed in: a second caller
+    // computing the same number is a second thing that can disagree with the rows a
+    // person can see.
+    final missingCount = library.where((item) => !item.sourceAvailable).length;
     final needle = searchQuery.trim().toLowerCase();
     final items = needle.isEmpty
         ? library
@@ -180,10 +232,27 @@ class EditorMediaLibraryPanel extends StatelessWidget {
                   icon: const Icon(Icons.create_new_folder_outlined, size: 16),
                   label: const Text('Import Folder'),
                 ),
+                // Drawn only when something is actually missing: a repair button on
+                // a healthy library is a control that teaches people it does
+                // nothing, and the count goes in the label so the row says how much
+                // work it is about to do.
+                if (onRelinkMissing != null && missingCount > 0)
+                  OutlinedButton.icon(
+                    key: const ValueKey('media-relink-missing'),
+                    onPressed: onRelinkMissing,
+                    icon: const Icon(Icons.link_off, size: 16),
+                    label: Text('Relink $missingCount Missing…'),
+                  ),
               ],
             ),
           ),
-          if (page != null && library.isNotEmpty)
+          // The FIELD is drawn whenever there is a page, not only when the page has
+          // rows. While a search is in flight the panel narrows to nothing — the
+          // local filter runs over the rows the new page has not arrived for — and a
+          // field that disappeared at that moment took its own value with it: the
+          // cursor, the selection and any further typing. Measured by a lane that
+          // types one character at a time, which lost its input after the second.
+          if (page != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(
                 OrSpacing.x2,
@@ -194,6 +263,12 @@ class EditorMediaLibraryPanel extends StatelessWidget {
               child: TextField(
                 key: const ValueKey('media-search'),
                 controller: searchController,
+                // The engine searches the whole library; the local filter below is
+                // what keeps the field responsive while that answer is in flight, so
+                // the two are not alternatives. `onSearch` carries every keystroke
+                // because a search a person has to press Enter for is not the same
+                // control as a filter that answers as they type.
+                onChanged: onSearch,
                 textInputAction: TextInputAction.search,
                 style: const TextStyle(
                   color: OrColors.text,
@@ -243,13 +318,19 @@ class EditorMediaLibraryPanel extends StatelessWidget {
                 0,
               ),
               child: Text(
-                // "12 of 50 items" would read as "the library has 50" while
-                // only the loaded page is counted; say so when a page remains.
+                // A search is answered by the ENGINE over the whole library, so the
+                // page in hand is a page of matches and its `totalCount` counts
+                // matches. That is why the filtered line says "match" rather than
+                // "of N items": the number beside it is the answer, not the size of
+                // the library. An unfiltered page is still a slice of everything, so
+                // it keeps saying how much of it is on screen.
                 switch ((filtering, page?.nextOffset != null)) {
                   (true, true) =>
-                    '${items.length} of ${library.length} '
+                    '${items.length} of ${page?.totalCount ?? items.length} '
                         'matches · more available',
-                  (true, false) => '${items.length} of ${library.length} items',
+                  (true, false) =>
+                    '${page?.totalCount ?? items.length} '
+                        '${(page?.totalCount ?? items.length) == 1 ? 'match' : 'matches'}',
                   (false, true) =>
                     '${library.length} '
                         '${library.length == 1 ? 'item' : 'items'} · more available',
@@ -283,9 +364,17 @@ class EditorMediaLibraryPanel extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        (searchController?.text ?? '').isEmpty
-                            ? 'No media matches this search.'
-                            : 'No media matches "${searchController!.text}".',
+                        // A filter runs over the pages this panel has LOADED, so an
+                        // empty result is a fact about those rows, not about the
+                        // library: saying "no media matches" while fifty of two
+                        // hundred and twelve items are in hand is the same wrong
+                        // answer the CLI's bounded folder walk had to stop giving.
+                        // When more pages exist the sentence says what was searched
+                        // and the button beside it loads the rest.
+                        _emptySearchSentence(
+                          searchController?.text ?? '',
+                          page,
+                        ),
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           color: OrColors.textMuted,
@@ -461,6 +550,13 @@ class EditorMediaLibraryItem extends StatelessWidget {
       if (item.provenanceTool != null)
         'From ${item.provenanceTool}'
             '${item.provenanceVersion == null ? '' : ' ${item.provenanceVersion}'}',
+      // A file OR generated says so where the file is listed, next to the credit
+      // its licence requires — otherwise the only place a person could learn that
+      // a sound came from the bundled catalogue is a project JSON.
+      if (item.assetId != null)
+        item.assetCredit == null
+            ? 'From the bundled catalogue'
+            : 'Catalogued · credit: ${item.assetCredit}',
     ];
     Widget dragHandle() => Tooltip(
       message: 'Drag to Timeline',
@@ -605,6 +701,24 @@ class EditorMediaLibraryItem extends StatelessWidget {
                   color: OrColors.textMuted,
                   fontSize: OrType.tinySize,
                   height: 1.35,
+                ),
+              ),
+            // A missing source is the one media state that needs a sentence of
+            // its own: the row still lists the file's format and duration, and
+            // without this line nothing says the clip will play nothing.
+            if (!item.sourceAvailable)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  'Source file is missing — Relink Source to point at it again',
+                  key: ValueKey('media-missing-${item.mediaId}'),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: OrColors.warning,
+                    fontSize: OrType.tinySize,
+                    height: 1.3,
+                  ),
                 ),
               ),
           ],
