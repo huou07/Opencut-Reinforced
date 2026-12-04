@@ -11,6 +11,7 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 | Receipt | Read it when | Filepath |
 |---|---|---|
 | all three hosts run the whole gate | you want to know whether the product passes on hardware other than the machine that wrote it | `docs/evidence/2026-12-04/three-hosts-run-the-gate.md` |
+| a disk that was spent on nothing | you are reclaiming disk space and need to know what is safe | `docs/evidence/2026-12-04/a-disk-that-was-spent-on-nothing.md` |
 
 ## 2026-12-03
 
