@@ -577,8 +577,6 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
       } on FileSystemException {
         // npm already removed what it installed; a leftover empty folder is a
         // smaller problem than a failed removal reported as a failure.
-        // npm already removed what it installed; a leftover empty folder is a
-        // smaller problem than a failed removal reported as a failure.
       }
     }
     if (result.succeeded) await _check(tool);

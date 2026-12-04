@@ -710,7 +710,6 @@ class ProjectPreviewState {
   final List<ProjectTrackLevel> busLevels;
 
   /// The held level of the summed output, or null before any block played.
-  /// The held level of the summed output, or null before any block played.
   ///
   /// Every track can read under full scale while the sum clips, so this is the
   /// only reading that reports an overdriven mix.

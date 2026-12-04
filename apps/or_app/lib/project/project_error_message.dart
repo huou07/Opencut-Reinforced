@@ -18,10 +18,6 @@ String projectErrorMessage(
   // concept and not a cause. What a person needs to know is that the window and the project
   // have disagreed about how many edits have happened — which means something else saved
   // first — and that nothing they did was lost.
-  // The engine's own sentence is "expected project revision is stale", which names a
-  // concept and not a cause. What a person needs to know is that the window and the project
-  // have disagreed about how many edits have happened — which means something else saved
-  // first — and that nothing they did was lost.
   'REVISION_CONFLICT' =>
     'Something else changed this project while you were editing, so this change was not '
         'applied and nothing was lost. The window has refreshed; make the change again.',
