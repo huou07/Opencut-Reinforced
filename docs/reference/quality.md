@@ -803,9 +803,11 @@ Still open, stated as limits rather than as work in progress:
    `crates/or_app_bridge/src/api/project_clip_settings.rs` — and the
    `or timeline` verb's 48 helpers (4 831 lines, `run_timeline` alone 3 414) moved
    out of `crates/or_cli/src/commands.rs` into
-   `crates/or_cli/src/commands/timeline.rs`, a MOVE resolved from the call graph
-   (every item there is reached from `run_timeline` and from nothing else), which
-   is why the parent still holds the other fifteen nouns at 9 804 lines — and
+   `crates/or_cli/src/commands/timeline.rs`, and then the 37 items reached only
+   from `run_motion` into `crates/or_cli/src/commands/motion.rs` (2 224 lines) —
+   MOVEs resolved from the call graph (every item there is reached from that one
+   verb and from nothing else), which is why the parent still holds the other
+   fourteen nouns at 7 595 lines — and
    `crates/or_core/src/application` is a
    module whose `mod.rs` still carries request dispatch and the command catalog,
    while the suite is split into `crates/or_core/src/application/tests/` with one

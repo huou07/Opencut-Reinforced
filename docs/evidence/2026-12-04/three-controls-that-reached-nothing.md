@@ -1008,6 +1008,42 @@ captured at `tree-export-blocked-notice-21.json` holding the two sentences and n
 now answer `RESULT: OR_UI=BLOCKED` on Debian with the reason the declaration carries, instead of
 five 60-second timeouts dressed as product failures.
 
+## 22. The same seam, one noun further: `or motion`
+
+The `timeline` split was not a one-off, and the measurement says which noun is next in
+the same way. Repeating the call-graph closure on what remained in
+`crates/or_cli/src/commands.rs` gave, per noun:
+
+| verb | items reached only from it | lines |
+|---|---|---|
+| `run_motion` | 37 | 2 209 |
+| `run_composition` | 14 | 1 096 |
+| `run_media` | 27 | 1 049 |
+| `run_effects` | 10 | 845 |
+| `run_workspace` | 7 | 660 |
+| `run_export` | 12 | 623 |
+| `run_assets` | 13 | 639 |
+
+`run_motion` is the largest, and it is the one with the fewest strings attached: of its
+37 items, exactly 17 are the shared plumbing the parent keeps (`join_actions`,
+`json_string`, `parse_cli_rational`, `parse_track_id`, `timeline_mutation`, …) and
+`run_motion` itself is the only name the parent needs back. Moved, with the same
+`use super::*;` rule and the same one-line visibility change:
+
+| | before | after |
+|---|---|---|
+| `crates/or_cli/src/commands.rs` | 9 804 lines | 7 595 lines |
+| `crates/or_cli/src/commands/motion.rs` | — | 2 224 lines (37 items, `pub(super) fn run_motion`) |
+| `crates/or_cli/src/commands/timeline.rs` | 4 831 lines | unchanged |
+
+Nothing about the surface moved: `or motion --help`, `or motion inspect --help` and the
+`motion` dispatch answer exactly as before, and the lanes that read the source
+(`every_noun_table_matches_the_arms_that_dispatch_it`, `every_dispatchable_verb_is_documented`,
+`no_noun_sentence_spells_a_verb_list_of_its_own`) went green without an edit, because
+`read_command_sources()` reads `src/commands/*.rs` rather than one file. That is the
+difference between section 20 and this one: there, the reader was the defect; here the
+reader was already fixed and the move cost nothing.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
