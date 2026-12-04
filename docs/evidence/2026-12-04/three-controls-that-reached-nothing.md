@@ -746,6 +746,48 @@ That is worth stating plainly: the gate written to find ten silent codes failed 
 code it could not see, and the failure was in the gate's own parser rather than in the
 product.
 
+## 16. The motion library printed the engine's prose, fifteen times
+
+The library panel is where a person saves, reopens and inserts a MotionScene asset. Every
+refusal it showed came from the engine, because none of the library's own twelve codes had
+a sentence in the window's table. Measured shapes:
+
+    the motion library catalog is invalid: duplicate asset id
+    no asset in the library has id 0b9d2f6e-5c1a-4f3b-9d8e-7a6b5c4d3e2f
+    the path leaves the library root: ../../.ssh/id_ed25519
+
+The first is addressed to whoever maintains the catalog. The second names a UUID a person
+never typed. The third is a security refusal written as a diagnostic.
+
+`apps/or_app/lib/motion/motion_library_controller.dart` had fifteen sites of
+
+```dart
+_error = view.message.isEmpty ? view.code : view.message;
+```
+
+— prefer the engine's prose, fall back to the wire code — which is the same defect as
+`projectErrorMessage`'s absence: there was nothing else to print. Every one now goes through
+one `_refusal(code, message)` helper that asks the window's table, whose own fallback IS
+`message`, so a code nobody has named yet still reaches the person as something.
+
+Twenty-one sentences were added: the twelve `MOTION_LIBRARY_*` codes from
+`crates/or_motion/src/library.rs`, and the nine scene-side codes
+`crates/or_app_bridge/src/api/motion_library.rs` raises itself (`MOTION_SCENE_NOT_FOUND`,
+`MOTION_SCENE_NOT_FILE`, `MOTION_SCENE_UNWRITABLE`, `MOTION_SVG_UNREADABLE`,
+`MOTION_LOTTIE_UNREADABLE`, `MOTION_COMPOSE_MISMATCH`, `MOTION_INVALID_DURATION`,
+`MOTION_INVALID_TIME`, and the `MOTION_LIBRARY_INVALID_CATEGORY` the bridge raises directly).
+
+Two lanes in `apps/or_app/test/motion_library_test.dart`, and the fake gained a
+`libraryRefusal` field so a refusal can be answered without a Rust library:
+
+| lane | what it holds |
+|---|---|
+| `a library refusal reads as a sentence, not as engine prose` | `MOTION_LIBRARY_INVALID_CATALOG` arrives as the table's sentence; neither `catalog is invalid` nor the wire code is on screen |
+| `a library refusal the table does not know still shows the engine message` | an unknown code still reaches the person — the fallback cannot hide a refusal |
+
+Proven red by restoring `message.isEmpty ? code : message` in `_refusal`:
+`Expected: not contains 'catalog is invalid' / Actual: 'the motion library catalog is invalid: duplicate asset id'`.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

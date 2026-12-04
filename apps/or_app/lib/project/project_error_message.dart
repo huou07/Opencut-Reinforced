@@ -93,6 +93,60 @@ String projectErrorMessage(
   'ASSET_STORAGE' =>
     'The asset library folder could not be written, so nothing was added. Check the '
         'disk has free space, then add the file again.',
+  // The motion library: the panel that saves, opens and inserts a MotionScene asset
+  // (`apps/or_app/lib/motion/motion_library_panel.dart`) printed the engine's own prose
+  // for every refusal, because none of the library's own twelve codes had a sentence
+  // here. Measured shapes of that prose: "the motion library catalog is invalid: …",
+  // "no asset in the library has id 0b9d2f6e-5c1a-4f3b-9d8e-7a6b5c4d3e2f", "the path
+  // leaves the library root: …". A person saving a scene was told which of their UUIDs
+  // was missing and nothing about what to do.
+  'MOTION_LIBRARY_IO' =>
+    'The motion library folder could not be read or written. Check the folder still '
+        'exists and free space is available, then try again.',
+  'MOTION_LIBRARY_TOO_LARGE' =>
+    'The motion library index is larger than this build reads. Remove scenes you no '
+        'longer need, then reopen the library.',
+  'MOTION_LIBRARY_INVALID_CATALOG' =>
+    'The motion library index is not one this build understands. Restore '
+        'catalog.json from a backup, or start a new library folder.',
+  'MOTION_LIBRARY_INVALID_ASSET' => 'That scene does not pass its own rules — the field it names is the one to fix.',
+  'MOTION_LIBRARY_UNSAFE_ASSET_ID' =>
+    'That scene\'s id is not one this library can name a file after, so it was not '
+        'saved. Save it again from the scene editor.',
+  'MOTION_LIBRARY_NOT_FOUND' => 'That scene is no longer in the library. Reopen the library to see what is there.',
+  'MOTION_LIBRARY_FULL' => 'The motion library is full. Remove a scene you no longer need, then save this one.',
+  'MOTION_LIBRARY_UNSAFE_PATH' =>
+    'A file in that scene points outside the library folder, so it was not loaded. '
+        'Keep the images it uses beside the scene.',
+  'MOTION_LIBRARY_IMAGE_TOO_LARGE' => 'That image is larger than the library takes. Scale it down, then import it again.',
+  'MOTION_LIBRARY_INVALID_IMAGE' => 'That file is not a PNG this build imports. Save it as a PNG and import it again.',
+  'MOTION_LIBRARY_INVALID_SEQUENCE' =>
+    'That sequence description does not pass its own rules — its frame pattern, rate '
+        'or length is the part to fix.',
+  'MOTION_LIBRARY_MISSING_IMAGE' =>
+    'An image the scene uses is not in the library, so it was not drawn. Import the '
+        'image again, then reopen the scene.',
+  'MOTION_LIBRARY_INVALID_CATEGORY' =>
+    'That category is not one the library has. Choose one from the list.',
+  'MOTION_SCENE_NOT_FOUND' =>
+    'The scene file is no longer where it was. Reopen it from the library.',
+  'MOTION_SCENE_NOT_FILE' =>
+    'That path is a folder, not a scene file. Choose a .ormotion.json file.',
+  'MOTION_SCENE_UNWRITABLE' =>
+    'The scene could not be written. Check the folder is writable and has free '
+        'space, then save again.',
+  'MOTION_SVG_UNREADABLE' =>
+    'That drawing could not be read as SVG. Open it in another program to check it '
+        'saved completely, then import it again.',
+  'MOTION_LOTTIE_UNREADABLE' =>
+    'That Lottie file could not be read. Check it is a .json or .lottie animation and '
+        'import it again.',
+  'MOTION_COMPOSE_MISMATCH' =>
+    'That composition does not match the scene it was made from, so it was not '
+        'applied. Reopen the scene and compose again.',
+  'MOTION_INVALID_DURATION' =>
+    'That length is not usable. Enter a duration in seconds greater than zero.',
+  'MOTION_INVALID_TIME' => 'That time is outside the scene. Pick a time between the start and the end.',
   // Turning a code sample into a video: the dialog that does it (`_submit` in
   // `apps/or_app/lib/shell/motion_materialize_dialog.dart`) printed
   // `${outcome.errorCode}: ${outcome.message}` into its status line, and for the codes

@@ -360,8 +360,12 @@ class _FakeMotionGateway implements MotionLibraryGateway {
     });
   }
 
+  /// What `library()` answers instead, when a test is about a refusal.
+  MotionAssetLibraryView? libraryRefusal;
+
   @override
   Future<MotionAssetLibraryView> library(String root) async =>
+      libraryRefusal ??
       MotionAssetLibraryView(
         ok: true,
         code: 'OK',
@@ -1194,6 +1198,52 @@ void main() {
       expect(gateway.edits.last['node_id'], 'text-1');
       expect(gateway.edits.last['property'], 'opacity');
       expect(controller.error, isNull);
+    },
+  );
+
+  test('a library refusal reads as a sentence, not as engine prose', () async {
+    // Every site in the controller preferred `view.message` and fell back to
+    // `view.code`, so a person saving a scene read prose written for a log: "the motion
+    // library catalog is invalid: …", "no asset in the library has id 0b9d2f6e-…". None
+    // of the library's own twelve codes had a sentence in the window's table, which is
+    // why there was nothing else to show.
+    final (controller, gateway, _) = await buildController();
+    gateway.libraryRefusal = const MotionAssetLibraryView(
+      ok: false,
+      code: 'MOTION_LIBRARY_INVALID_CATALOG',
+      message: 'the motion library catalog is invalid: duplicate asset id',
+      root: '',
+      entries: [],
+    );
+    await controller.refresh();
+    expect(
+      controller.error,
+      isNot(contains('catalog is invalid')),
+      reason: 'the engine writes that line for a log, not for a person',
+    );
+    expect(controller.error, contains('not one this build understands'));
+    expect(
+      controller.error,
+      isNot(contains('MOTION_LIBRARY_INVALID_CATALOG')),
+      reason: 'a wire code under a Save button names nothing a person can fix',
+    );
+  });
+
+  test(
+    'a library refusal the table does not know still shows the engine message',
+    () async {
+      // The fallback is what keeps this from hiding a refusal nobody has written a
+      // sentence for yet: an unknown code must still reach the person as something.
+      final (controller, gateway, _) = await buildController();
+      gateway.libraryRefusal = const MotionAssetLibraryView(
+        ok: false,
+        code: 'MOTION_LIBRARY_NOT_YET_NAMED',
+        message: 'the library answered something new',
+        root: '',
+        entries: [],
+      );
+      await controller.refresh();
+      expect(controller.error, 'the library answered something new');
     },
   );
 

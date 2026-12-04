@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:or_app_bridge/or_app_bridge.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../project/project_error_message.dart';
+import '../project/project_gateway.dart';
 import 'motion_insert_log.dart';
 import 'motion_library_models.dart';
 import 'motion_starters.dart';
@@ -495,7 +497,7 @@ class MotionLibraryController extends ChangeNotifier {
       final view = await _gateway.library(_root);
       if (_disposed) return;
       if (!view.ok) {
-        _error = view.message.isEmpty ? view.code : view.message;
+        _error = _refusal(view.code, view.message);
       } else {
         _entries = view.entries;
         _selectedAssetIds.removeWhere(
@@ -535,7 +537,7 @@ class MotionLibraryController extends ChangeNotifier {
       final view = await _gateway.load(_root, entry.assetId);
       if (_disposed) return;
       if (!view.ok) {
-        _error = view.message.isEmpty ? view.code : view.message;
+        _error = _refusal(view.code, view.message);
         return;
       }
       _selected = view;
@@ -592,7 +594,7 @@ class MotionLibraryController extends ChangeNotifier {
       );
       if (_disposed) return null;
       if (!view.ok) {
-        _error = view.message.isEmpty ? view.code : view.message;
+        _error = _refusal(view.code, view.message);
         return null;
       }
       await refresh();
@@ -639,7 +641,7 @@ class MotionLibraryController extends ChangeNotifier {
       );
       if (_disposed) return null;
       if (!view.ok) {
-        _error = view.message.isEmpty ? view.code : view.message;
+        _error = _refusal(view.code, view.message);
         return null;
       }
       await refresh();
@@ -676,7 +678,7 @@ class MotionLibraryController extends ChangeNotifier {
       final view = await _gateway.save(_root, jsonEncode(decoded), category);
       if (_disposed) return;
       if (!view.ok) {
-        _error = view.message.isEmpty ? view.code : view.message;
+        _error = _refusal(view.code, view.message);
       } else {
         _selected = view;
         _notice = 'Category set to $category';
@@ -699,7 +701,7 @@ class MotionLibraryController extends ChangeNotifier {
       final view = await _gateway.remove(_root, selected.assetId);
       if (_disposed) return;
       if (!view.ok) {
-        _error = view.message.isEmpty ? view.code : view.message;
+        _error = _refusal(view.code, view.message);
       } else {
         _notice = 'Removed ${selected.name}';
         clearSelection();
@@ -813,7 +815,7 @@ class MotionLibraryController extends ChangeNotifier {
       );
       if (_disposed) return;
       if (!view.ok) {
-        _error = view.message.isEmpty ? view.code : view.message;
+        _error = _refusal(view.code, view.message);
         return;
       }
       _draftSceneJson = view.sceneJson;
@@ -855,7 +857,7 @@ class MotionLibraryController extends ChangeNotifier {
       final view = await _gateway.readScene(root: _root, path: path);
       if (_disposed) return null;
       if (!view.ok) {
-        _error = view.message.isEmpty ? view.code : view.message;
+        _error = _refusal(view.code, view.message);
         return null;
       }
       _seedDraft(view, before);
@@ -909,7 +911,7 @@ class MotionLibraryController extends ChangeNotifier {
       final view = await _gateway.sceneFromAsset(root: _root, assetId: assetId);
       if (_disposed) return null;
       if (!view.ok) {
-        _error = view.message.isEmpty ? view.code : view.message;
+        _error = _refusal(view.code, view.message);
         return null;
       }
       _seedDraft(view, before);
@@ -923,6 +925,17 @@ class MotionLibraryController extends ChangeNotifier {
       _notify();
     }
   }
+
+  /// What the panel says about a refusal the library or the scene editor answered.
+  ///
+  /// Every one of these sites used to prefer the engine's own message and fall back to
+  /// the wire code, so a person saving a scene read prose written for a log — "the
+  /// motion library catalog is invalid: …", "no asset in the library has id
+  /// 0b9d2f6e-…". The window's table is the one place a code becomes a sentence, and
+  /// its fallback IS the engine's message, so routing through it cannot hide a refusal
+  /// the table does not know.
+  String _refusal(String code, String message) =>
+      projectErrorMessage(ProjectGatewayException(code, message));
 
   void _seedDraft(MotionSceneView view, _SceneSnapshot before) {
     _draftSceneJson = view.sceneJson;
@@ -1345,7 +1358,7 @@ class MotionLibraryController extends ChangeNotifier {
         final view = await _gateway.remove(_root, assetId);
         if (_disposed) return;
         if (!view.ok) {
-          failure ??= view.message.isEmpty ? view.code : view.message;
+          failure ??= _refusal(view.code, view.message);
           continue;
         }
         if (view.removed) removed += 1;
@@ -1414,7 +1427,7 @@ class MotionLibraryController extends ChangeNotifier {
     );
     if (_disposed) return null;
     if (!created.ok) {
-      _error = created.message.isEmpty ? created.code : created.message;
+      _error = _refusal(created.code, created.message);
       return null;
     }
     _adoptScene(created);
@@ -1473,7 +1486,7 @@ class MotionLibraryController extends ChangeNotifier {
         );
         if (_disposed) return;
         if (!view.ok) {
-          _error = view.message.isEmpty ? view.code : view.message;
+          _error = _refusal(view.code, view.message);
           break;
         }
         current = view.sceneJson;
@@ -1543,7 +1556,7 @@ class MotionLibraryController extends ChangeNotifier {
       );
       if (_disposed) return null;
       if (!view.ok) {
-        _error = view.message.isEmpty ? view.code : view.message;
+        _error = _refusal(view.code, view.message);
         return null;
       }
       _notice = 'Saved ${view.name} to the library';
@@ -1610,7 +1623,7 @@ class MotionLibraryController extends ChangeNotifier {
         height: height,
       );
       if (!_disposed && !view.succeeded) {
-        _error = view.message.isEmpty ? view.code : view.message;
+        _error = _refusal(view.code, view.message);
       }
       return view;
     } catch (error) {
@@ -1643,7 +1656,7 @@ class MotionLibraryController extends ChangeNotifier {
         height: height,
       );
       if (!_disposed && !view.succeeded) {
-        _error = view.message.isEmpty ? view.code : view.message;
+        _error = _refusal(view.code, view.message);
       }
       return view;
     } catch (error) {
@@ -1682,7 +1695,7 @@ class MotionLibraryController extends ChangeNotifier {
       );
       if (_disposed) return;
       if (!view.ok) {
-        _error = view.message.isEmpty ? view.code : view.message;
+        _error = _refusal(view.code, view.message);
       } else {
         _assetPreview = view.previewPng;
       }
