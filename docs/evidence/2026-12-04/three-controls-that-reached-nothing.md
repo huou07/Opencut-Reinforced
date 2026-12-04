@@ -1396,6 +1396,83 @@ the Dart body calls the camel spelling), and a first attempt to wrap the artifac
 stream in `_converted` had to be reverted because the method answers a `Stream`, which
 `_translating<…>` already converts on the error channel.
 
+## 29. The bridge's own codes were answered by no table, and two readers could not see them
+
+Sections 25–28 gave sentences to the tracking walker, the mixer, the illustration dialog and
+the gateway. This is the same question asked of the bridge itself: `crates/or_app_bridge/src/api/*.rs`
+writes `code: "…"` inline in 147 places, and the app's fallback for an unknown code IS the
+message beside it. Measured after §26–§28, **26 of those codes were answered by no table at
+all**, and eleven of them carry a message copied from a Rust `Display`:
+
+    INVALID_JOB_ID            invalid length: expected length 8, found 3
+    INVALID_MEDIA_ID          invalid character: expected an optional prefix of `urn:uuid:`
+    INVALID_TRACK_ID          invalid character: expected an optional prefix of `urn:uuid:`
+    SESSION_UNREADABLE        the session file could not be read: …
+    INVALID_BUS_ID            0b9d2f6e-… is not a group id
+    TRANSCRIPTION_UNAVAILABLE Another transcription is still running.
+
+Each of those reaches a person through an ordinary button: a caption run (`start_transcription`,
+`transcription_job`, `cancel_transcription`), a relink, a group mute, a multi-clip drag, a
+text-clip edit, a sequence canvas or shutter change in the inspector.
+
+### Two readers that could not see the shape
+
+The gates that already existed read two other shapes, and the gap between them is where
+these codes lived:
+
+| reader | what it reads | why it missed these |
+|---|---|---|
+| `every_lowercase_bridge_refusal_has_a_sentence_in_the_app_table` | a `message: "…"` literal starting lowercase | a `message: error.to_string()` is not a literal |
+| `every_command_refusal_code_has_a_sentence_in_the_app_table` | the `OperationErrorCode` enum | these codes are written inline, not as variants |
+
+The new lane asks the question a person's experience answers, of every inline code: is there
+a sentence in `projectErrorMessage` or `exportRefusalSentence`, **or** is the bridge's own
+message already a sentence (it starts with a capital)? A code with neither reaches a person
+as a fragment, and the failure names the file that has to change.
+
+### The third defect, found by writing that lane
+
+The first version of every bridge reader in `crates/or_app_bridge/tests/refusal_sentences.rs`
+cut a source file at `find("#[cfg(test)]")`. That is not where the test modules are:
+
+- `crates/or_app_bridge/src/api/project.rs` has a `#[cfg(test)] fn compositions_for` at
+  line 74, so the reader saw 74 lines of an 11 000-line file — no `CAPTION_*`, no
+  `INVALID_SEQUENCE_*`, no `UNSUPPORTED_CLIP_SETTINGS`.
+- `crates/or_app_bridge/src/preview.rs` has `#[cfg(test)] mod export_size_tests` in the
+  middle, so `MEDIA_SOURCE_MISSING` and `MEDIA_DECODE_FAILED` vanished from the staleness
+  lane's view and it reported them as codes no command returns.
+
+`without_test_modules` now brace-matches and removes the module block, and keeps a
+`#[cfg(test)] fn` (a test-only accessor raises no codes). The lane asserts it finds at least
+120 inline codes, which is what makes a reader that cuts too much fail loudly instead of
+reporting success on an empty list.
+
+### What changed
+
+Twenty sentences were added. Ten answer the `to_string()` copies and the lowercase fragments
+(`EVENT_SUBSCRIPTION_FAILED`, `INVALID_CACHE_KEY`, `INVALID_MEDIA_ID`,
+`INVALID_MEDIA_METADATA`, `INVALID_ASSET`, `INVALID_JOB_ID`, `TRANSCRIPTION_UNAVAILABLE`,
+`SESSION_UNREADABLE`, `TRANSITION_PREVIEW_FAILED`, `INVALID_BUS_ID`), and ten more answer the
+`project.rs` codes the fixed reader then exposed (`INVALID_CLIP_ID`, `INVALID_TRACK_ID`,
+`INVALID_SEQUENCE_ID`, `INVALID_PROJECT_INSTANCE_ID`, `INVALID_SEQUENCE_CANVAS`,
+`INVALID_SEQUENCE_FRAME_RATE`, `INVALID_SEQUENCE_SHUTTER`, `INVALID_MASTER`,
+`UNSUPPORTED_CLIP_SETTINGS`, `CACHE_UNAVAILABLE`). Codes whose own message is already a
+sentence — `INVALID_CLIP_IDS` says "Select at least one clip to move." — deliberately get no
+copy: the fallback is the right answer for them, and a duplicate would drift.
+
+`the_app_table_holds_no_command_code_the_enum_does_not` used to exclude the tracking codes
+by calling `tracking_refusal_codes()` and the preview's by naming three strings; it now
+subtracts the whole inline set, which is why `TIMELINE_CLIP_CONTENT_MISMATCH` — a code no
+command enum carries — stopped being reported as stale.
+
+| mutation | lane result |
+|---|---|
+| `'INVALID_TRACK_ID'` arm renamed | `these codes are written by the bridge, carry a message written for a log, and are answered by no table … ["INVALID_TRACK_ID", "api/project.rs", "<expression>"]` |
+| cutting at the first `#[cfg(test)]` again | `the bridge's inline codes must still be found; got 65` (the floor is 120) |
+
+Twelve lanes in `crates/or_app_bridge/tests/refusal_sentences.rs` pass; the Dart suite is
+1 147 lanes; `cargo test -p or_app_bridge --lib` is 354 passed / 16 ignored.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

@@ -12,6 +12,13 @@
 //! | a failed export | `export_flow.dart` `exportRefusalSentence` | `export_refusal_sentences.rs` |
 //! | a project host refusing a command | `project_error_message.dart` | `project_refusal_sentences.rs` |
 //!
+//! A FIFTH surface is the bridge itself, which writes `code: "…"` inline beside a message
+//! that may be a copy of a `Display` (`invalid length: expected length 8, found 3`). Those
+//! codes land in `projectErrorMessage` like any other, and
+//! `every_inline_bridge_refusal_words_itself_or_has_a_sentence_in_the_app_table` below is
+//! what keeps that set complete — it is the only lane that can see a `message:
+//! error.to_string()`, because that is neither a literal nor an enum variant.
+//!
 //! Every timeline or media refusal a command can return has a sentence.
 //!
 //! The window turns a refusal code into a sentence in ONE table
@@ -197,17 +204,19 @@ fn the_app_table_holds_no_command_code_the_enum_does_not() {
         // the COMMAND table, so the preview's names must be excluded by name rather than by
         // prefix: `MEDIA_SOURCE_BUDGET_EXCEEDED` is a frame the engine refused to decode, not
         // a command a person ran.
-        .filter(|code| {
-            code != "MEDIA_SOURCE_MISSING"
-                && code != "MEDIA_DECODE_FAILED"
-                && code != "MEDIA_SOURCE_BUDGET_EXCEEDED"
-        })
-        // And the TRACKING surface shares this table (`ProjectClipTracking.summary`
-        // asks it), so its codes are not stale either. Named by reading its file
-        // rather than by listing them here: `MEDIA_UNREADABLE` is one the walker
-        // raises and no command returns, and adding it to the hand-written list
-        // above would be the copy that drifts.
-        .filter(|code| !tracking_refusal_codes().contains(code))
+        // The PREVIEW shares this table: `MEDIA_SOURCE_BUDGET_EXCEEDED` is a frame the
+        // engine refused to decode, not a command a person ran, and it is raised as one
+        // argument of a tuple rather than as a `code: "…"` field, so the bridge-wide read
+        // below cannot see it. Named here because it is the only one of the three that
+        // shape applies to.
+        .filter(|code| code != "MEDIA_SOURCE_BUDGET_EXCEEDED")
+        // And every surface that writes its OWN code shares this table too — the walker
+        // (`ProjectClipTracking.summary`), the mixer, the caption dialog, the media
+        // library. Read out of the bridge rather than listed here: the hand-written list
+        // this replaces had to be extended by hand each time, and
+        // `TIMELINE_CLIP_CONTENT_MISMATCH` was the arm that proved it, because no command
+        // enum carries that name.
+        .filter(|code| !inline_bridge_codes().contains(code))
         .collect();
     assert!(
         stale.is_empty(),
@@ -505,10 +514,7 @@ fn every_lowercase_bridge_refusal_has_a_sentence_in_the_app_table() {
         let source = fs::read_to_string(&relative).expect("a bridge source is readable");
         // Test modules hold deliberate fragments (`assert_eq!(view.code, "…")` and
         // fixtures), and a lane that reads them would fail on its own scaffolding.
-        let source = match source.find("#[cfg(test)]") {
-            Some(index) => source[..index].to_owned(),
-            None => source,
-        };
+        let source = without_test_modules(&source);
         let mut rest = source.as_str();
         while let Some(at) = rest.find("code: \"") {
             rest = &rest[at + 7..];
@@ -714,4 +720,230 @@ fn every_audio_cleanup_refusal_has_a_sentence_in_the_app_table() {
         "a person would read the engine's own words for {missing:?}; \
          add them to apps/or_app/lib/project/project_error_message.dart"
     );
+}
+
+/// Every code the bridge writes inline is EITHER worded for a person or has a sentence.
+///
+/// Two gates already read this surface and neither could see the shape that matters:
+/// `every_lowercase_bridge_refusal_has_a_sentence_in_the_app_table` reads a `message: "…"`
+/// literal that starts lowercase, and `every_command_refusal_code_has_a_sentence_in_the_app_table`
+/// reads the `OperationErrorCode` enum. A `message: error.to_string()` is neither — it is not
+/// a literal, so the first reader skipped it, and it is not an enum variant, so the second
+/// one never heard of it. Its text starts lowercase because `Display` for a parse failure
+/// does:
+///
+///     INVALID_JOB_ID   invalid length: expected length 8, found 3
+///     INVALID_TRACK_ID invalid character: expected an optional prefix of `urn:uuid:`
+///     INVALID_MEDIA_ID invalid character: expected an optional prefix of `urn:uuid:`
+///
+/// Those three, `INVALID_MEDIA_METADATA`, `INVALID_COLLECTION_ID`, `INVALID_ASSET`,
+/// `INVALID_CACHE_KEY`, `EVENT_SUBSCRIPTION_FAILED`, `TRANSCRIPTION_UNAVAILABLE`,
+/// `SESSION_UNREADABLE` and `INVALID_BUS_ID` had no sentence in any table, so the app's
+/// fallback — which IS the message — printed the parser's complaint under the button the
+/// person had just pressed.
+///
+/// The question this lane asks is the one a person's experience answers: for each inline
+/// code, is there a sentence in `projectErrorMessage` or `exportRefusalSentence`, OR is the
+/// bridge's own message already a sentence (it starts with a capital)? A code with neither
+/// is a code that reaches a person as a fragment, and the failure names the file that must
+/// change.
+///
+/// Codes are read from the WHOLE production half of every bridge source — see
+/// `without_test_modules` for why that is not a `find("#[cfg(test)]")` — so a code added
+/// to `crates/or_app_bridge/src/api/project.rs`, which is eleven thousand lines with a
+/// test helper at line 74, is inside the reader rather than behind it.
+#[test]
+fn every_inline_bridge_refusal_words_itself_or_has_a_sentence_in_the_app_table() {
+    // The floor is what stops a broken reader from passing: `without_test_modules` cuts
+    // modules by brace matching, and a reader that cut too much would find no offenders
+    // and report success. The bridge writes these codes in about 140 places today.
+    let found = inline_bridge_refusals();
+    assert!(
+        found.len() >= 120,
+        "the bridge's inline codes must still be found; got {} ({:?})",
+        found.len(),
+        found.iter().map(|(code, ..)| code).collect::<Vec<_>>()
+    );
+    let offenders = inline_bridge_refusals_without_wording();
+    assert!(
+        offenders.is_empty(),
+        "these codes are written by the bridge, carry a message written for a log, and are \
+         answered by no table — so a person reads the fragment: {offenders:#?}\n\
+         Either write the message as a sentence (it starts with a capital) or add one to \
+         projectErrorMessage in apps/or_app/lib/project/project_error_message.dart."
+    );
+}
+
+/// `(code, file, message)` for every inline refusal that is neither worded nor answered.
+fn inline_bridge_refusals_without_wording() -> Vec<(String, String, String)> {
+    let sentences = app_sentences();
+    let export = export_sentences();
+    let mut offenders: Vec<(String, String, String)> = Vec::new();
+    for (code, file, message) in inline_bridge_refusals() {
+        if sentences.contains(&code) || export.contains(&code) {
+            continue;
+        }
+        // A message that starts with a capital is a sentence someone wrote for the person
+        // reading it — `Select at least one clip to move.` The ones this lane exists for are
+        // the `to_string()` copies and the lowercase fragments.
+        let first = message.trim_start().chars().next();
+        if first.is_some_and(char::is_uppercase) {
+            continue;
+        }
+        offenders.push((code, file, message));
+    }
+    offenders.sort();
+    offenders.dedup();
+    offenders
+}
+
+/// Every inline refusal code the bridge writes, with the file and the message it carries.
+///
+/// `code: "X"` then the first `message: ` that belongs to it — the next `code:` bounds the
+/// search, because a struct literal without a message (`code: "…", path: …`) would
+/// otherwise borrow the message of the next one. The message is reduced to its first
+/// literal, or to `<expression>` when it is a `to_string()`/`to_owned()` of something
+/// (those are the lowercase ones by construction, and their text is not visible here).
+fn inline_bridge_refusals() -> Vec<(String, String, String)> {
+    let mut found: Vec<(String, String, String)> = Vec::new();
+    for relative in bridge_sources() {
+        let source = fs::read_to_string(&relative).expect("a bridge source is readable");
+        let source = without_test_modules(&source);
+        let file = relative
+            .strip_prefix(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../..")
+                    .join("crates/or_app_bridge/src"),
+            )
+            .unwrap_or(&relative)
+            .display()
+            .to_string();
+        let mut rest = source.as_str();
+        while let Some(at) = rest.find("code: \"") {
+            rest = &rest[at + 7..];
+            let Some(close) = rest.find('"') else { break };
+            let code = rest[..close].to_owned();
+            if code.is_empty()
+                || !code.starts_with(|c: char| c.is_ascii_uppercase())
+                || !code
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+            {
+                continue;
+            }
+            // `code: "OK"` is how the motion views spell a view that SUCCEEDED (beside
+            // `ok: true`); it is not a refusal and no table should answer it.
+            if code == "OK" {
+                continue;
+            }
+            let next_code = rest.find("code: \"").unwrap_or(rest.len());
+            let window = &rest[..next_code];
+            let message = match window.find("message: ") {
+                Some(at) => {
+                    let tail = window[at + "message: ".len()..].trim_start();
+                    if let Some(after) = tail.strip_prefix("format!(") {
+                        after
+                            .trim_start()
+                            .strip_prefix('"')
+                            .and_then(|rest| rest.split('"').next())
+                            .unwrap_or("<format>")
+                            .to_owned()
+                    } else if let Some(after) = tail.strip_prefix('"') {
+                        after.split('"').next().unwrap_or("").to_owned()
+                    } else if tail.starts_with("String::new()") {
+                        "<none>".to_owned()
+                    } else {
+                        "<expression>".to_owned()
+                    }
+                }
+                None => "<none>".to_owned(),
+            };
+            found.push((code, file.clone(), message));
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// The inline codes the bridge writes, without the file and the message.
+fn inline_bridge_codes() -> Vec<String> {
+    inline_bridge_refusals()
+        .into_iter()
+        .map(|(code, _, _)| code)
+        .collect()
+}
+
+/// The codes `exportRefusalSentence` answers, read from its own arms.
+///
+/// The export table lives in its own file and has its own gate
+/// (`crates/or_app_bridge/tests/export_refusal_sentences.rs`); this reader exists only so
+/// the lane above can tell "no table answers this code" from "another table does".
+fn export_sentences() -> Vec<String> {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/or_app/lib/shell/export_flow.dart");
+    let source = fs::read_to_string(&path).expect("the export table is readable");
+    let start = source
+        .find("String? exportRefusalSentence(")
+        .expect("the export table is defined in that file");
+    codes_on_marked_lines(&source[start..])
+}
+
+/// A bridge source with its `#[cfg(test)]` modules cut out.
+///
+/// Not `find("#[cfg(test)]")` and cut there: the attribute also marks a few test-only
+/// ACCESSORS and modules in the MIDDLE of a file, so cutting at the first one threw away
+/// thousands of lines of production code. `crates/or_app_bridge/src/api/project.rs` puts a
+/// `#[cfg(test)]` helper at line 74 and the rest of its eleven thousand lines after it, and
+/// `crates/or_app_bridge/src/preview.rs` puts `mod export_size_tests` in the middle — which
+/// is why the first version of this reader could not see a single `CAPTION_*` code, and why
+/// the staleness lane reported `MEDIA_SOURCE_MISSING` and `MEDIA_DECODE_FAILED` as codes no
+/// command returns. A code the reader cannot see is a code nothing checks, so the reader
+/// removes the MODULE BLOCK (brace-matched) and keeps everything else.
+fn without_test_modules(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut rest = source;
+    while let Some(at) = rest.find("#[cfg(test)]") {
+        out.push_str(&rest[..at]);
+        let after_attribute = &rest[at + "#[cfg(test)]".len()..];
+        let trimmed = after_attribute.trim_start();
+        let declaration = trimmed
+            .strip_prefix("pub(super) ")
+            .or_else(|| trimmed.strip_prefix("pub(crate) "))
+            .or_else(|| trimmed.strip_prefix("pub "))
+            .unwrap_or(trimmed);
+        let Some(after_mod) = declaration.strip_prefix("mod ") else {
+            // A test-only accessor (`#[cfg(test)] pub(super) fn gate_for_testing`) is
+            // production enough to read: it raises no codes of its own, and dropping it
+            // would be another silent cut.
+            out.push_str("#[cfg(test)]");
+            rest = after_attribute;
+            continue;
+        };
+        let Some(brace) = after_mod.find('{') else {
+            rest = after_attribute;
+            continue;
+        };
+        let mut depth = 0_usize;
+        let mut end = None;
+        for (offset, character) in after_mod[brace..].char_indices() {
+            match character {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(brace + offset + 1);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        match end {
+            Some(end) => rest = &after_mod[end..],
+            None => rest = after_attribute,
+        }
+    }
+    out.push_str(rest);
+    out
 }

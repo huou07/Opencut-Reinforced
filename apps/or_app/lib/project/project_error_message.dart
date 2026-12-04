@@ -454,6 +454,86 @@ String projectErrorMessage(
   'MEDIA_UNREADABLE' => "This clip's file could not be read, so nothing could be measured. Relink or replace the clip.",
   'TRACKING_FAILED' => 'The picture moved further than this panel can measure between frames. Shorten the clip, or pick a steadier passage, and try again.',
   'TRACKING_UNAVAILABLE' => 'Following a picture needs the video decoder, which this build does not have.',
+  // The refusals the BRIDGE writes itself (~`crates/or_app_bridge/src/api/*.rs`): `code: "…"`
+  // beside a message copied from an error's `Display`. Ten of those codes were answered by no
+  // table and the copies start lowercase, so a person read the fragment under the button they
+  // had just pressed:
+  //
+  //     INVALID_JOB_ID            invalid length: expected length 8, found 3
+  //     INVALID_MEDIA_ID          invalid character: expected an optional prefix of `urn:uuid:`
+  //     TRANSCRIPTION_UNAVAILABLE Another transcription is still running.
+  //     SESSION_UNREADABLE        the session file could not be read: …
+  //
+  // `every_inline_bridge_refusal_words_itself_or_has_a_sentence_in_the_app_table` in
+  // `crates/or_app_bridge/tests/refusal_sentences.rs` reads every inline code out of the
+  // bridge and asks this question of each one, so the eleventh cannot slip through. Codes
+  // whose own message is already a sentence (`INVALID_CLIP_IDS` says "Select at least one
+  // clip to move.") are deliberately NOT repeated here: the fallback is the right answer
+  // for them, and a copy would drift.
+  'EVENT_SUBSCRIPTION_FAILED' =>
+    'The window could not start listening for finished renders, so a preview may stay '
+        'stale. Refresh the project to pick up the render.',
+  'INVALID_CACHE_KEY' =>
+    'This window asked for a rendered picture under a name the preview cache does not use, '
+        'so nothing was read. Refresh the project; if it repeats, reopen it.',
+  'INVALID_MEDIA_ID' =>
+    'This window is holding a media identifier the project does not recognise, so nothing '
+        'was changed. Refresh the project and pick the item again.',
+  'INVALID_MEDIA_METADATA' =>
+    'That file carries metadata this project cannot store, so it was not recorded. Choose a '
+        'different file, or point the clip at the original.',
+  'INVALID_ASSET' =>
+    'That recording was to be credited to a catalogue entry this build cannot use, so the '
+        'file was not recorded against it. Import the file again without naming an entry.',
+  'INVALID_JOB_ID' =>
+    'This window is holding a caption job the engine no longer recognises, so nothing was '
+        'changed. Start the caption run again.',
+  'TRANSCRIPTION_UNAVAILABLE' =>
+    'The local caption engine refused that request, so no captions were written. Check that '
+        'the speech runtime is installed, then start the run again.',
+  'SESSION_UNREADABLE' =>
+    'The last session could not be read, so the window opened without restoring your '
+        'projects, playheads and tab order. No project file was touched.',
+  'TRANSITION_PREVIEW_FAILED' =>
+    'This device could not draw that transition preview. The transition can still be '
+        'applied — export the range to see it.',
+  'INVALID_BUS_ID' =>
+    'That group is not one this project has, so its state was not changed. Refresh the '
+        'project to see the groups it has.',
+  // The same shape in `crates/or_app_bridge/src/api/project.rs`, which writes its codes for
+  // the sequence and clip settings the inspector sends. Each of these reached a person as
+  // `invalid character: expected an optional prefix of \`urn:uuid:\`` — the uuid crate's
+  // advice, addressed to whoever wrote the caller.
+  'INVALID_CLIP_ID' =>
+    'This window is holding a clip identifier the project does not recognise, so the '
+        'setting was not applied. Refresh the project and select the clip again.',
+  'INVALID_TRACK_ID' =>
+    'This window is holding a track identifier the project does not recognise, so nothing '
+        'was changed. Refresh the project and try again.',
+  'INVALID_SEQUENCE_ID' =>
+    'This window is holding a sequence identifier the project does not recognise. Reopen '
+        'the sequence from the timeline and try again.',
+  'INVALID_PROJECT_INSTANCE_ID' =>
+    'This window is holding an identity for a project that has since been reopened, so '
+        'nothing was changed. Reopen the project window.',
+  'INVALID_SEQUENCE_CANVAS' =>
+    'That canvas cannot be used: both sides are needed, each even, between 16 and 7680 '
+        'pixels, and no side more than four times the other.',
+  'INVALID_SEQUENCE_FRAME_RATE' =>
+    'That frame rate cannot be used. Pick one from the list, or type a whole-number rate '
+        'like 30000/1001.',
+  'INVALID_SEQUENCE_SHUTTER' =>
+    'That shutter is longer than three frames at this rate, which this build does not '
+        'sample. Shorten it, or raise the frame rate.',
+  'INVALID_MASTER' =>
+    'That master level is outside the range this build accepts: the gain and the ceiling '
+        'both have to sit inside it. Raise the ceiling or lower the gain.',
+  'UNSUPPORTED_CLIP_SETTINGS' =>
+    'Those settings do not apply to this kind of clip: transform, effects and transitions '
+        'need a picture, and gain, pan and fades need sound. Select a clip of that kind.',
+  'CACHE_UNAVAILABLE' =>
+    'The preview cache is not available in this window, so the picture was not stored. '
+        'Preview still works; reopen the project if this keeps happening.',
   _ => error.message.isEmpty ? 'The project operation failed.' : error.message,
 };
 
