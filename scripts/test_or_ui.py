@@ -223,6 +223,76 @@ class ScenarioContractCase(unittest.TestCase):
             "'parameters'",
         )
 
+    def test_a_scenario_that_needs_host_state_declares_it(self) -> None:
+        # Three more journeys asserted machine state nothing checked, and each one
+        # read as a product defect in the sweep:
+        #
+        #   speech-model-manager   asserts a remove control for a model it never
+        #                          said had to be downloaded. On a host whose one
+        #                          downloaded model is Base rather than Small it fails
+        #                          `{key: speech-model-remove-whisper-small-multilingual}`
+        #   speech-runtime-install asserts `tools-speech-install`, which the panel
+        #                          only draws while `!_canRemoveSpeech && !engineInstalled`
+        #   voiceover-local        needs a server answering 127.0.0.1:8000, and without
+        #                          one fails at step 19 waiting for `Connected`
+        #
+        # The first two now declare `requires.speech`, the third `requires.local_tts`,
+        # and the two assistant journeys `requires.provider` — their last step waits
+        # for what a MODEL said, which no sweep can hold constant.
+        for name, shape in (
+            ("speech-model-manager.json", ("speech", "speech-model")),
+            ("speech-runtime-install.json", ("speech", "speech-runtime")),
+            ("voiceover-local.json", ("local_tts", None)),
+            ("assistant-edit.json", ("provider", None)),
+            ("assistant-motion.json", ("provider", None)),
+        ):
+            with self.subTest(scenario=name):
+                payload = json.loads((SCENARIOS / name).read_text(encoding="utf-8"))
+                requires = payload.get("requires") or {}
+                kind, row = shape
+                self.assertIn(
+                    kind,
+                    requires,
+                    f"{name} asserts host state; declare it under requires.{kind} so the "
+                    "harness refuses on a host that cannot satisfy it",
+                )
+                if row is not None:
+                    self.assertIn(row, requires["speech"])
+
+    def test_a_speech_precondition_is_answered_from_the_folder_the_app_reads(self) -> None:
+        # The harness must agree with the app about where a downloaded model lives,
+        # or a precondition would answer about a folder nobody reads. Asserted
+        # against `host_platform.dart`'s rule rather than a copy of it.
+        module = load()
+        root = module.app_data_directory()
+        self.assertIsNotNone(root)
+        self.assertEqual(root.name.lower(), "opencut-reinforced", str(root))
+        source = (ROOT / "apps/or_app/lib/support/host_platform.dart").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("opencut-reinforced", source)
+        self.assertIn("speech-runtime", source)
+
+    def test_a_speech_refusal_names_both_states_and_the_folder(self) -> None:
+        module = load()
+        mismatch = module.speech_mismatch(
+            {"speech-runtime": "absent"}, {"speech-runtime": "installed"}
+        )
+        self.assertIn("needs speech-runtime to be absent", mismatch)
+        self.assertIn("it is installed", mismatch)
+        self.assertIn(str(module.app_data_directory()), mismatch)
+        self.assertIsNone(
+            module.speech_mismatch(
+                {"speech-model": "installed"}, {"speech-model": "installed"}
+            )
+        )
+
+    def test_a_local_speech_server_is_probed_not_assumed(self) -> None:
+        module = load()
+        # Nothing listens on port 9 (discard); the probe must answer False rather
+        # than raise, because a refusal is the whole point.
+        self.assertFalse(module.local_tts_answer(9))
+
     def test_every_runner_names_the_step_that_failed(self) -> None:
         # The transcript holds the failing step and its detail, and the macOS
         # runner always said so. Linux and Windows printed

@@ -1044,6 +1044,125 @@ Nothing about the surface moved: `or motion --help`, `or motion inspect --help` 
 difference between section 20 and this one: there, the reader was the defect; here the
 reader was already fixed and the move cost nothing.
 
+## 23. Reopening the voiceover dialog threw away the source the person had chosen
+
+Not a declared-state defect and not found by reading code: found by running
+`scripts/ui_scenarios/voiceover-local.json` with the committed stand-in answering
+(`python3 scripts/fake_local_tts.py --port 8000`). It still failed at
+
+    step 19 (wait_label) timeout: {'label_regex': 'Connected'}
+
+with a server that `curl http://127.0.0.1:8000/health` answered in one millisecond.
+
+`_loadVoices()` in `apps/or_app/lib/production/voiceover_dialog.dart` read the saved
+narration choices and the installed voice list inside ONE `try`:
+
+```dart
+try {
+  final voices = await _voiceover.listVoices();   // throws on Linux without espeak-ng
+  NarrationSettings saved;
+  try { saved = await _settings.load(); } on Object { … }   // never reached
+```
+
+On a Linux host with no `espeak-ng` — this one — `listVoices()` throws
+`The system voice needs espeak-ng on Linux. Install it with your package manager, for
+example `sudo apt install espeak-ng`, or use a local voice server instead.`, the
+outer catch set `_error`, and the dialog never looked at the saved settings. So it
+opened on `system` with an empty picker even when the file it had written last time
+said `"provider":"local"` with the server URL and voice id in it. The person's choice
+of narration source was discarded by a fact about which binary the machine has — and
+the scenario's own step 19 is the assertion that catches it.
+
+Fixed three ways:
+
+1. The saved choices are read FIRST, before any list, in their own `try`, and adopted
+   with one `setState` — so `_provider`, `_localBaseUrl`, `_localVoiceId` describe the
+   saved choice before anything can throw.
+2. The installed-voice list is its own `try`. A failure still sets `_error` and is
+   still visible, but it no longer stops the dialog from loading the source the person
+   chose.
+3. The source is loaded AFTER both: `if (_provider == 'local') await
+   _loadLocalVoices(); else if (_provider != 'system') await _loadCloudVoices();` —
+   which was already written that way, one line too far inside the block that threw.
+
+Held by `apps/or_app/test/voiceover_dialog_source_test.dart`
+(`a saved local server is used even when the installed voices cannot be read`): a
+`VoiceoverService` subclass whose `listVoices()` throws the espeak-ng sentence, a
+`NarrationSettingsStore` with an injected loader answering `provider: 'local'`, and a
+`LocalTtsService` subclass that counts `probe()` calls. It asserts `probes == 1` and
+that `Connected` is on screen. Proven red by restoring the old ordering:
+`Expected: <1> / Actual: <0>`.
+
+To make that lane possible the dialog took three replaceable collaborators
+(`voiceover`, `settings`, `localTts`) defaulting to the real ones — the same shape
+`NarrationSettingsStore` already uses for its `loader`/`saver`, and the reason a
+widget test can reach this path at all.
+
+Re-ran `scripts/ui_scenarios/voiceover-local.json` on Debian/Xvfb: `RESULT: OR_UI=PASS`,
+24 steps, ending `Added 1 narration`. Whole Dart suite 1 137 lanes green.
+
+## 24. Three more journeys that asserted host state nothing enforced
+
+Section 21 fixed five by declaring `hosts`. The sweep's remaining failures were the
+same defect in two more shapes, plus one that is not a verdict at all:
+
+| scenario | what it waited for | what the machine said |
+|---|---|---|
+| `speech-model-manager` | `speech-model-remove-whisper-small-multilingual` | `441 MiB · Download needed` on the Base row — the downloaded model was Base |
+| `speech-runtime-install` | `tools-speech-install` | the panel has an installed runtime, so it draws Remove, not Install |
+| `voiceover-local` | `Connected` after reopening | no server was ever started |
+| `assistant-edit`, `assistant-motion` | `/.*Hello from AI.*/`, `/.*demo-motion.*\.mkv.*/` | a live model provider's answer |
+
+The first two had the same bug in two directions: `speech-model-manager` carried the
+sentence "one speech model is already downloaded, so the picker offers its remove
+control" as prose, and then named SMALL — so on a host whose download is Base the
+control it wanted was in the tree, under a different key, and the lane read as a broken
+picker. `speech-runtime-install` asserts the Install button, which
+`apps/or_app/lib/updates/runtime_setup_panel.dart:284` draws only when
+`!ready && !_canRemoveSpeech && !engineInstalled`.
+
+Declared state, all read from the folders the app itself reads:
+
+    speech-model-manager    "requires": {"speech": {"speech-model": "installed"}}
+    speech-runtime-install  "requires": {"speech": {"speech-runtime": "absent"}}
+    voiceover-local         "requires": {"local_tts": true}
+    assistant-edit/motion   "requires": {"provider": "live"}
+
+`requires.speech` is answered by `speech_state()` in `scripts/or_ui.py`, which reads
+`<app data>/speech-runtime/.or-speech-install.json` — the record the Remove control
+needs, written by `_installManifest` (`apps/or_app/lib/updates/resource_center.dart:364`)
+— and `<app data>/Models/*.model`. `app_data_directory()` mirrors
+`HostPlatform.appDataDirectory` (`apps/or_app/lib/support/host_platform.dart:83`) rather
+than guessing, and a hermetic lane asserts the two agree in the one word that matters
+(`opencut-reinforced`).
+
+`requires.local_tts` is a one-second socket probe of `/health`, not a retry loop: either
+a server is up or the journey cannot start. `requires.provider` is opt-in by name
+(`OR_UI_LIVE_PROVIDER=1`) because reaching a model costs money and cannot be held
+constant — which is exactly what `docs/operations/ui-harness.md` already said about
+these two journeys ("run it where a model is configured, not as a regression check")
+while nothing enforced it, so a sweep spent 120 s and 240 s and reported two failures
+beside the ones that are verdicts.
+
+`speech-model-manager` also stopped naming a model id it does not control: the
+assertion is now `{"key_regex": "^speech-model-remove-.*$"}`, with the scenario's own
+description recording why — the row that reports itself installed is a fact about the
+machine, and which row that is, is not the journey's business.
+
+Measured after the change, each on Debian/Xvfb:
+
+    speech-model-manager    OR_UI=PASS  (16 steps)
+    speech-runtime-install  OR_UI=BLOCKED  "needs speech-runtime to be absent, and it is installed in
+                                            /home/huou07/.local/share/opencut-reinforced"
+    voiceover-local         OR_UI=BLOCKED  (no server) / OR_UI=PASS (with the stand-in; see section 23)
+    assistant-edit          OR_UI=BLOCKED  "this scenario's answer comes from a live model provider"
+
+Four hermetic lanes in `scripts/test_or_ui.py` hold it: every journey that asserts host
+state declares it (red-proven by deleting `requires` from `voiceover-local` →
+`'local_tts' not found in {}`), the app-data folder agrees with `host_platform.dart`, a
+refusal names both states and the folder, and the probe answers False for a port with
+nothing on it.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

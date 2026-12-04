@@ -25,11 +25,25 @@ class VoiceoverDialog extends StatefulWidget {
     required this.gateway,
     required this.session,
     required this.project,
+    this.voiceover,
+    this.settings,
+    this.localTts,
   });
 
   final ProjectGateway gateway;
   final ProjectSessionHandle session;
   final ProjectReadModel project;
+
+  /// The narration source, replaceable so a lane can make the installed-voice
+  /// list fail the way a Linux box without `espeak-ng` does. The saved source
+  /// must survive that, and a test needs to be able to say so.
+  final VoiceoverService? voiceover;
+
+  /// Where the saved narration choices come from. Same reason.
+  final NarrationSettingsStore? settings;
+
+  /// The loopback server client, replaceable so a lane does not open a socket.
+  final LocalTtsService? localTts;
 
   @override
   State<VoiceoverDialog> createState() => _VoiceoverDialogState();
@@ -37,10 +51,12 @@ class VoiceoverDialog extends StatefulWidget {
 
 class _VoiceoverDialogState extends State<VoiceoverDialog> {
   final TextEditingController _script = TextEditingController();
-  final VoiceoverService _voiceover = VoiceoverService();
+  late final VoiceoverService _voiceover =
+      widget.voiceover ?? VoiceoverService();
   final CloudTtsService _cloud = CloudTtsService();
-  final LocalTtsService _local = LocalTtsService();
-  final NarrationSettingsStore _settings = NarrationSettingsStore();
+  late final LocalTtsService _local = widget.localTts ?? LocalTtsService();
+  late final NarrationSettingsStore _settings =
+      widget.settings ?? NarrationSettingsStore();
   final TextEditingController _localUrl = TextEditingController();
   final TextEditingController _localVoiceName = TextEditingController();
   final TextEditingController _localCommand = TextEditingController();
@@ -108,44 +124,60 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
     setState(() {
       _error = null;
     });
+    // The saved choices are read FIRST, before the installed voices.
+    //
+    // They used to be read after `listVoices()`, inside the same `try`, so a host
+    // whose system voice is unavailable never got as far as them: `listVoices()`
+    // throws `The system voice is unavailable (No such file or directory). Install
+    // espeak-ng ...` on a Linux box without it, the catch below set `_error`, and the
+    // dialog stayed on `system` with an empty picker — even when the person had
+    // chosen the LOCAL server, whose URL and voice id were sitting in the file the
+    // whole time. Reopening the dialog therefore threw the choice away, and
+    // `scripts/ui_scenarios/voiceover-local.json` failed at its step 19 waiting for
+    // `Connected` on a server that was up. Which source a person narrates through is
+    // their decision, not a fact about which binary this machine has.
+    NarrationSettings saved;
+    try {
+      saved = await _settings.load();
+    } on Object {
+      // A damaged or unreadable settings file must not take the voice list down
+      // with it: the dialog falls back to the defaults and keeps going.
+      saved = const NarrationSettings();
+    }
+    if (!mounted) return;
+    // Adopted before the list is asked for, so the fields the dialog draws from
+    // `_provider` (the local URL, the cloud region) describe the saved choice even
+    // if the local catalog is the only one this machine can answer.
+    setState(() {
+      _saved = saved;
+      _provider = saved.provider;
+      _cloudVoiceId = saved.cloudVoiceId;
+      _azureRegion = saved.azureRegion;
+      _rate = saved.rate.toDouble();
+      _gapMs = saved.gapMs.toDouble();
+      _localBaseUrl = saved.localBaseUrl.isEmpty
+          ? LocalTtsService.defaultBaseUrl
+          : saved.localBaseUrl;
+      _localUrl.text = _localBaseUrl;
+      _localVoiceId = saved.localVoiceId;
+      _localVoiceName.text = saved.localVoiceName;
+      _localReferencePath = saved.localReferencePath;
+      _localCloneAcknowledged = saved.localCloneAcknowledged;
+    });
+    // The INSTALLED voice list is one source of four, so failing to read it must
+    // not stop the other three from being read. It is its own `try` for exactly
+    // that reason: the block below it asks whichever source the person chose.
     try {
       final voices = await _voiceover.listVoices();
-      // A damaged or unreadable settings file must not take the voice list
-      // down with it: the dialog falls back to the defaults and keeps going.
-      NarrationSettings saved;
-      try {
-        saved = await _settings.load();
-      } on Object {
-        saved = const NarrationSettings();
-      }
       if (!mounted) return;
       final preferred =
           NarrationSettings.preferredVoiceName(voices, saved) ??
           (voices.isEmpty ? null : voices.first.name);
       setState(() {
         _voices = voices;
-        _saved = saved;
         _voice = preferred;
-        _provider = saved.provider;
-        _cloudVoiceId = saved.cloudVoiceId;
-        _azureRegion = saved.azureRegion;
-        _rate = saved.rate.toDouble();
-        _gapMs = saved.gapMs.toDouble();
-        _localBaseUrl = saved.localBaseUrl.isEmpty
-            ? LocalTtsService.defaultBaseUrl
-            : saved.localBaseUrl;
-        _localUrl.text = _localBaseUrl;
-        _localVoiceId = saved.localVoiceId;
-        _localVoiceName.text = saved.localVoiceName;
-        _localReferencePath = saved.localReferencePath;
-        _localCloneAcknowledged = saved.localCloneAcknowledged;
       });
       _checkTtsEngine();
-      if (_provider == 'local' && mounted) {
-        await _loadLocalVoices();
-      } else if (_provider != 'system' && mounted) {
-        await _loadCloudVoices();
-      }
     } on VoiceoverException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } on Object catch (error) {
@@ -154,6 +186,12 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
       if (mounted) {
         setState(() => _error = 'The voice list could not be loaded: $error');
       }
+    }
+    if (!mounted) return;
+    if (_provider == 'local') {
+      await _loadLocalVoices();
+    } else if (_provider != 'system') {
+      await _loadCloudVoices();
     }
   }
 

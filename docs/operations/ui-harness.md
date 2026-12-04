@@ -95,7 +95,11 @@ the gateway").
 `assistant-panel` covers the assistant the harness can actually judge: the panel
 connects, the empty state and composer appear, a turn is sent. `assistant-edit`
 adds what only a live provider can answer — the reply and the edit it makes — so
-run it where a model is configured, not as a regression check.
+run it where a model is configured, not as a regression check. Both it and
+`assistant-motion` now declare `"requires": {"provider": "live"}` and are refused
+unless `OR_UI_LIVE_PROVIDER=1`: a sweep that ran them anyway spent 120 s and
+240 s waiting for text only a model could produce, and reported two failures
+beside the journeys that are verdicts.
 
 Right-click a clip by its own label rather than a key regex with
 `allow_multiple`: the first clip in the lane is rarely the one under test.
@@ -153,7 +157,11 @@ a server that restarted would.
 Without it the run fails at step 19 waiting for `Connected`, which reads as a
 dialog defect but is a missing precondition. The stand-in is committed rather
 than left as a local scratch file: a journey the gate counts as evidence must
-not depend on a file that is not in the repository.
+not depend on a file that is not in the repository. The scenario declares the
+need (`"requires": {"local_tts": true}`) and the harness probes the port before
+launching, so a host without the server now answers
+`this scenario needs a local speech server answering on 127.0.0.1:8000, and
+nothing is listening there` with that exact command in the settle line.
 
 ## Trap: injected keys do not drive text editing
 

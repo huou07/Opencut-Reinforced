@@ -1,5 +1,6 @@
 {
   "name": "assistant-edit",
+  "requires": {"provider": "live"},
   "harness": "or_ui",
   "description": "Create a project, open the Assistant rail tab, wait for the DeepSeek Harness session to connect, ask the assistant to add a text clip through the or MCP tools, and observe the clip appear on the timeline. This exercises the real ACP process, the real MCP server and the real command path; the wording of the reply is not asserted.",
   "viewport": {

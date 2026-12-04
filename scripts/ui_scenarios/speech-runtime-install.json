@@ -1,5 +1,10 @@
 {
   "name": "speech-runtime-install",
+  "requires": {
+    "speech": {
+      "speech-runtime": "absent"
+    }
+  },
   "viewport": {
     "width": 1280,
     "height": 900

@@ -1,8 +1,13 @@
 {
   "name": "speech-model-manager",
   "harness": "or_ui",
-  "description": "Create a project, open the speech-model picker from the Audio tool, and confirm the catalog, the active Small model, its remove control, and the larger models without changing the install.",
+  "description": "Create a project, open the speech-model picker from the Audio tool, and confirm the catalog, the row that reports itself installed with its remove control, and the rows that need a download \u2014 without changing the install. Which model that row is depends on the machine, so the assertion names the CONTROL rather than a model id: this journey once asserted whisper-small-multilingual and failed on every host whose downloaded model was a different one.",
   "precondition": "one speech model is already downloaded, so the picker offers its remove control",
+  "requires": {
+    "speech": {
+      "speech-model": "installed"
+    }
+  },
   "viewport": {
     "width": 1440,
     "height": 900
@@ -68,7 +73,7 @@
     },
     {
       "op": "expect",
-      "key": "speech-model-remove-whisper-small-multilingual",
+      "key_regex": "^speech-model-remove-.*$",
       "role": "button"
     },
     {

@@ -90,7 +90,7 @@ paths without a device run.
   the window server and means a missing library. The run log says
   `staged N FFmpeg dylibs into the debug bundle` on every macOS run.
 - A scenario that depends on HOST STATE declares it, and the harness refuses rather
-  than fails. Two fields, both checked before anything launches:
+  than fails. Four fields, all checked before anything launches:
   `hosts` (`require_supported_host`, a scenario that cannot run on this OS at all — five
   journeys once lacked it and cost the Debian sweep four 60-second timeouts for
   `h264_videotoolbox`, `h264_mf` and `Linh (vi_VN)`, none of which a Linux build can print;
@@ -109,6 +109,22 @@ paths without a device run.
   /home/huou07/.or/companions`, with `OR_COMPANION_ROOT` in the settle line. The
   harness never installs a companion: `npm i puppeteer-lottie` is 500 MB of host
   mutation, and a verification lane does not change host privileges.
+- Three more declared states, all read from the app's own folders and checked before
+  the app launches (`scripts/or_ui.py`):
+  `requires.speech` — `speech-runtime` or `speech-model`, `installed` or `absent`,
+  answered from `<app data>/speech-runtime/.or-speech-install.json` and
+  `<app data>/Models/*.model`. `speech-model-manager` asserts a remove control for a
+  model it never said had to be downloaded, and fails on any host whose one model is
+  not Small — `no widget matched {key: speech-model-remove-whisper-small-multilingual}`;
+  `speech-runtime-install` asserts `tools-speech-install`, drawn only while
+  `!_canRemoveSpeech && !engineInstalled`. `requires.local_tts` — `voiceover-local`
+  narrates through a server on `127.0.0.1:8000` and fails at step 19 waiting for
+  `Connected` when none answers; the refusal names
+  `python3 scripts/fake_local_tts.py --port 8000`. `requires.provider` — set to `live`
+  on `assistant-edit` and `assistant-motion`, whose last steps wait for what a MODEL
+  said; they are refused unless `OR_UI_LIVE_PROVIDER=1`, which is what this file
+  always said ("run it where a model is configured, not as a regression check") and
+  nothing enforced.
 - Every runner prints the failing STEP, not the harness. Linux and Windows used to
   answer `the scenario runner exited 1:   Test failed. See exception logs above.` while
   macOS named the step; the transcript already held

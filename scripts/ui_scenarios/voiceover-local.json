@@ -1,5 +1,6 @@
 {
   "name": "voiceover-local",
+  "requires": {"local_tts": true},
   "description": "Local (keyless) narration: a typed server URL that does not answer is probed before the voice check, so the dialog reports the server's own message; reopening the dialog recovers and narrates.",
   "steps": [
     {

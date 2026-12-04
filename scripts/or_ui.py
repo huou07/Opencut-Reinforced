@@ -43,6 +43,7 @@ import argparse
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -131,6 +132,24 @@ def load_scenario(path: Path) -> dict:
             raise ScenarioError(
                 f"{path}: requires.companion maps a tool to "
                 + " or ".join(sorted(COMPANION_STATES))
+            )
+        provider = requires.get("provider")
+        if provider is not None and provider != "live":
+            raise ScenarioError(f"{path}: requires.provider is \"live\" or absent")
+        local_tts = requires.get("local_tts")
+        if local_tts is not None and local_tts is not True:
+            raise ScenarioError(f"{path}: requires.local_tts is true or absent")
+        speech = requires.get("speech", {})
+        if (
+            not isinstance(speech, dict)
+            or any(kind not in SPEECH_KINDS for kind in speech)
+            or any(state not in SPEECH_STATES for state in speech.values())
+        ):
+            raise ScenarioError(
+                f"{path}: requires.speech maps "
+                + " or ".join(SPEECH_KINDS)
+                + " to "
+                + " or ".join(sorted(SPEECH_STATES))
             )
     for index, step in enumerate(payload["steps"]):
         if not isinstance(step, dict) or not step.get("op"):
@@ -291,6 +310,188 @@ def require_supported_host(payload: dict, target: str) -> None:
 # is `missing` (the CLI collapses `broken` into `missing` for this purpose, because a
 # journey cannot tell them apart on screen either -- both offer Setup).
 COMPANION_STATES = frozenset({"ready", "missing"})
+
+# The two states a speech row can be in. `installed` is the state the RuntimeSetupPanel
+# renders a remove control for; `absent` is the state it renders an install button for.
+# They are mutually exclusive IN THE PANEL -- `if (!ready && !_canRemoveSpeech &&
+# !engineInstalled)` guards Install, `if (_canRemoveSpeech)` guards Remove -- which is
+# why a journey that asserts one is asserting the absence of the other.
+SPEECH_STATES = frozenset({"installed", "absent"})
+
+# `speech-runtime` is the whisper engine the build spawns and `speech-model` is a
+# downloaded ggml artifact; they live in different folders and are installed by
+# different buttons, so a journey names whichever it needs.
+SPEECH_KINDS = ("speech-runtime", "speech-model")
+
+
+def speech_state(kind: str) -> str | None:
+    """Whether this machine has an installed speech runtime or a downloaded model.
+
+    Read from the two folders the app itself reads -- `speechRuntimeDirectory` and
+    `model_store_root` (`crates/or_app_bridge/src/transcription.rs:964`) -- because
+    asking the app would mean launching it before the precondition is known, which is
+    the ordering this whole mechanism exists to avoid.
+
+    `speech-runtime` counts as installed only when the app's own record of what it put
+    there exists (`.or-speech-install.json`, `_installManifest` in
+    `apps/or_app/lib/updates/resource_center.dart:364`), because that record is what the
+    Remove control needs: a runtime copied in by hand offers no Remove, and calling that
+    "installed" would refuse a journey for the wrong reason.
+
+    None means "this host cannot answer", and no caller refuses on None.
+    """
+    root = app_data_directory()
+    if root is None:
+        return None
+    if kind == "speech-runtime":
+        manifest = root / "speech-runtime" / ".or-speech-install.json"
+        return "installed" if manifest.is_file() else "absent"
+    models = root / "Models"
+    if not models.is_dir():
+        return "absent"
+    try:
+        present = any(models.glob("*.model"))
+    except OSError:
+        return None
+    return "installed" if present else "absent"
+
+
+def app_data_directory() -> Path | None:
+    """The per-user folder the app keeps its stores in, per `HostPlatform`.
+
+    Mirrors `apps/or_app/lib/support/host_platform.dart:83` rather than guessing: the
+    harness and the app must agree about where a downloaded model lives, or a
+    precondition would answer about a folder nobody reads.
+    """
+    home = Path.home()
+    if sys.platform == "darwin":
+        return home / "Library" / "Application Support" / "Opencut Reinforced"
+    if sys.platform.startswith("win"):
+        local = os.environ.get("LOCALAPPDATA")
+        root = Path(local) if local else home / "AppData" / "Local"
+        return root / "Opencut Reinforced"
+    data = os.environ.get("XDG_DATA_HOME")
+    root = Path(data) if data else home / ".local" / "share"
+    return root / "opencut-reinforced"
+
+
+def local_tts_answer(port: int = 8000) -> bool:
+    """Whether something is listening and answering `/health` on the named port.
+
+    `voiceover-local` narrates through the local (keyless) speech server and fails at
+    step 19 waiting for `Connected` when there is none -- a message that reads as a
+    dialog defect and is a missing precondition. The stand-in is committed
+    (`scripts/fake_local_tts.py`, documented in `docs/operations/ui-harness.md`), so
+    the refusal can name the command instead of describing the symptom.
+
+    A one-second socket probe, not a retry loop: either a server is up or the journey
+    cannot start, and waiting would just move the timeout.
+    """
+    try:
+        connection = socket.create_connection(("127.0.0.1", port), timeout=1)
+    except OSError:
+        return False
+    try:
+        connection.sendall(
+            f"GET /health HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n".encode()
+        )
+        answer = connection.recv(64)
+    except OSError:
+        return False
+    finally:
+        connection.close()
+    return b"200" in answer.split(b"\r\n", 1)[0]
+
+
+def require_local_tts(payload: dict) -> None:
+    """Refuses a journey whose local speech server is not answering."""
+    wanted = (payload.get("requires") or {}).get("local_tts")
+    if not wanted:
+        return
+    if local_tts_answer():
+        return
+    raise Blocked(
+        f"this scenario needs a local speech server answering on 127.0.0.1:{8000}, "
+        "and nothing is listening there",
+        "python3 scripts/fake_local_tts.py --port 8000 --log /tmp/fake-tts.log "
+        "# then rerun this harness",
+    )
+
+
+def require_live_provider(payload: dict) -> None:
+    """Refuses a journey whose answer comes from a live model provider.
+
+    `assistant-edit` and `assistant-motion` ask a real DeepSeek Harness session to
+    edit the project over MCP, and their last steps wait for what the MODEL said:
+    `no control labelled /.*Hello from AI.*/ appeared within 120000ms`. That is not a
+    product verdict and never can be -- `docs/operations/ui-harness.md` already says
+    "run it where a model is configured, not as a regression check", and nothing
+    enforced it, so a sweep on a host with no provider spent 120 s and reported a
+    failure beside the journeys that are verdicts.
+
+    Opt IN by name: `OR_UI_LIVE_PROVIDER=1`. Opting in is a deliberate act with a
+    bill attached, which is the right shape for a lane that reaches the network.
+    """
+    wanted = (payload.get("requires") or {}).get("provider")
+    if not wanted:
+        return
+    if os.environ.get("OR_UI_LIVE_PROVIDER") == "1":
+        return
+    raise Blocked(
+        "this scenario's answer comes from a live model provider, which no sweep can "
+        "hold constant",
+        "export OR_UI_LIVE_PROVIDER=1 and run it where a model is configured; it is "
+        "not a regression check",
+    )
+
+
+def speech_mismatch(wanted: dict[str, str], observed: dict[str, str]) -> str | None:
+    """The first speech row whose state is not what the scenario declared, in words."""
+    for kind, state in sorted(wanted.items()):
+        actual = observed.get(kind, "absent")
+        if actual != state:
+            return (
+                f"this scenario needs {kind} to be {state}, and it is {actual} "
+                f"in {app_data_directory()}"
+            )
+    return None
+
+
+def require_speech_state(payload: dict) -> None:
+    """Refuses a journey whose speech precondition this machine does not meet.
+
+    `speech-model-manager` says so in prose -- "one speech model is already downloaded,
+    so the picker offers its remove control" -- and then asserts
+    `speech-model-remove-whisper-small-multilingual`. On a host whose downloaded model is
+    Base that control does not exist, and the failure reads as a broken picker:
+    `no widget matched {key: speech-model-remove-whisper-small-multilingual}`. The panel
+    was right; the scenario asserted machine state nothing checked. `speech-runtime-install`
+    is the mirror image: it asserts `tools-speech-install` exists, which the panel only
+    draws while `!_canRemoveSpeech && !engineInstalled` -- so on this host, which has an
+    installed runtime, it fails at step 4 with
+    `no widget matched {key: tools-speech-install}`.
+
+    The `precondition` prose these journeys carried was the same unenforced declaration
+    as `requires.companion` before it was read, and the same as `hosts` before that.
+    """
+    wanted = (payload.get("requires") or {}).get("speech") or {}
+    if not wanted:
+        return
+    observed = {}
+    for kind in wanted:
+        state = speech_state(kind)
+        if state is None:
+            return
+        observed[kind] = state
+    mismatch = speech_mismatch(wanted, observed)
+    if mismatch is None:
+        return
+    declared = ", ".join(f"{kind}={wanted[kind]}" for kind in sorted(wanted))
+    raise Blocked(
+        mismatch,
+        "run this scenario on a host set up that way, or point XDG_DATA_HOME (Linux) / "
+        f"HOME (macOS) at a speech store in that state (declared: {declared})",
+    )
 
 
 def companion_states() -> dict[str, str] | None:
@@ -999,6 +1200,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         require_supported_host(payload, args.target)
         require_companion_state(payload)
+        require_speech_state(payload)
+        require_local_tts(payload)
+        require_live_provider(payload)
         if args.target == "macos":
             return run_macos(payload, report_dir)
         if args.target == "linux":
