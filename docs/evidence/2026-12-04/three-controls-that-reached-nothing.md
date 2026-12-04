@@ -327,6 +327,36 @@ it reads as a broken tree.
 With that, all seven lanes pass on Windows at the same commit:
 `{"label": "win11", "status": "passed", "seconds": 1282, "skipped": [], "host": "MINGW64_NT-10.0-26300 3.6.10-5a1665c8.x86_64 x86_64"}`.
 
+## 8. A diagnostic that outlived the run it was written for
+
+`apps/or_app/lib/shell/app_shell.dart` carried `_journeyTrace(String message)` and
+seven calls to it inside the media-import path — each one a synchronous
+`File(target).writeAsStringSync(...)` with `flush: true` when the environment named
+a file, inside the handler that also runs the import. The commit that added it,
+`198016bb` on 2026-11-02, said so plainly: "Temporary diagnostic for the packaged
+import hang; removed before release."
+
+The defect it was written for was found and fixed on 2026-11-05 — the import decode
+gate asked for a single in-flight lease and refused its own session, so every import
+reported `DECODE_UNAVAILABLE` (written up in
+`docs/archive/evidence/2026-11-05-guided-mode-typography-capability.md`). The
+diagnostic stayed: 32 days, a release and 1 130 more test lanes later, nothing ever
+set `OR_IMPORT_TRACE_FILE` — a grep for it across the whole tree returned exactly the
+two lines of its own definition and use. The branch that wrote to disk was therefore
+unreachable in every run, including the packaged journey it was written for, because
+no script, scenario or lane ever exported that variable.
+
+Removed: the helper and all seven calls. `flutter analyze --no-pub` clean,
+`dart format` unchanged, `flutter test --no-pub --concurrency=8` 1 132 tests pass
+(identical count before and after — the removal changes no behaviour, which is the
+point: it was costing a check per import for a file nobody asked for).
+
+This is a class, not an instance, and it is worth naming: a temporary instrument left
+in a shipping path is invisible to every gate the repository has, because gates test
+behaviour and the instrument's only effect is on a path no gate takes. Searching for
+the commit wording ("temporary", "debug", "TRACE") is what found it; `TODO`/`FIXME`
+searching does not, since the author wrote neither.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
@@ -352,6 +382,9 @@ hosts, each with `"skipped": []`:
 | Debian 13 | `passed` | 156 s | `docs/evidence/.local-gate/debian.json` |
 | macOS 27.2 arm64 | `passed` | 140 s | `docs/evidence/.local-gate/macos.json` |
 | Windows 11 (MINGW64) | `passed` | 654 s | `docs/evidence/.local-gate/win11.json` |
+
+Section 8's removal was verified on Debian with `bash scripts/local_gate.sh debian`
+at `af1df7de` + that one file: seven lanes `ok`, 156 s, `"skipped": []`.
 
 The same host reported 1 282 s on `63e0ad39` with the same tree: that run built the
 workspace from cold in a worktree that had never been compiled, and the second reused
