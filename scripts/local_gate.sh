@@ -279,7 +279,17 @@ RESOLVED
   # first time and whenever the lock file changes. A host without one -- the Mac in this lab
   # cannot resolve github.com -- then reports a pub failure, which is a fact about the host
   # and not about the product, so it is stated rather than counted as a lane failure.
-  if [[ -d apps/or_app/.dart_tool ]]; then
+  # The question is whether the packages are RESOLVED, and `.dart_tool` being a directory
+  # does not answer it. Measured on the Windows host 2026-12-04 at `aea8766e`: the staging
+  # step above CREATED `apps/or_app/.dart_tool` to hold `windows-ffmpeg-install`, so this
+  # test passed on a worktree with no `package_config.json`, and both lanes ran against an
+  # unresolved tree. `flutter analyze --no-pub` answered `37223 issues found` (every
+  # `expect`, `test` and `findsOneWidget` an undefined name) and `flutter test --no-pub`
+  # answered `cannot run without a dependency on either "package:flutter_test" or
+  # "package:test"`, and the report read "two lanes failed" for a worktree that had simply
+  # never run `flutter pub get`. Checking the file the tool actually reads is the only
+  # check that cannot be fooled by a directory somebody made for another reason.
+  if [[ -f apps/or_app/.dart_tool/package_config.json ]]; then
     # `--no-pub` on both, and the reason is measured: with the packages already resolved
     # `flutter analyze --no-pub` answers in 3.6 s, while plain `flutter analyze` runs
     # `pub get` first and BLOCKS on the Flutter tool's startup lock when the machine has no
@@ -293,8 +303,11 @@ RESOLVED
     run_lane flutter-tests bash -c "cd apps/or_app && flutter test --concurrency=8 --no-pub"
   else
       {
-      echo "== flutter analyze and test skipped: apps/or_app/.dart_tool is absent, and both"
-      echo "   need a successful 'flutter pub get' first (network). Run it once, then re-run."
+      echo "== flutter analyze and test skipped: apps/or_app/.dart_tool/package_config.json is"
+      echo "   absent, and both need a successful 'flutter pub get' first (network). Run it once,"
+      echo "   then re-run. A directory at .dart_tool is not enough: this script creates one to"
+      echo "   stage an FFmpeg prefix, and an unresolved tree fails the two lanes with 37 000"
+      echo "   undefined names rather than with the fact that it was never resolved."
     } >&2
     skipped+=(flutter-analyze flutter-tests)
   fi

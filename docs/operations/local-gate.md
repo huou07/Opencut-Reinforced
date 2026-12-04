@@ -67,6 +67,15 @@ names the script. All three surface the same way:
 `Building native assets failed. See the logs for more details.`, with nothing in the log naming
 the missing directory or the missing variable.
 
+The Flutter lanes also ask whether the packages are RESOLVED, not whether `.dart_tool`
+exists: the Windows staging step above creates that directory to hold an FFmpeg prefix, and
+the guard used to accept it as proof. Measured on `win11` at `aea8766e`, a worktree whose
+`.dart_tool/` held only `windows-ffmpeg-install` failed both lanes with
+`37223 issues found` (every `expect`, `test` and `findsOneWidget` an undefined name) and
+`cannot run without a dependency on either "package:flutter_test" or "package:test"` — two
+messages that describe a broken project, for a worktree that had never run `flutter pub get`.
+The guard now tests `apps/or_app/.dart_tool/package_config.json`, the file the tool reads.
+
 Measured 2026-12-04 on the macOS host, which is why the third exists: at `3faf69f8` the gate in
 `~/or-verify` (a fresh worktree) reported `{"status": "failed", "seconds": 103}` with only
 `flutter-tests` red and no cause in its log, while the identical commit in `~/Projects/or`

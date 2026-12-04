@@ -788,6 +788,47 @@ Two lanes in `apps/or_app/test/motion_library_test.dart`, and the fake gained a
 Proven red by restoring `message.isEmpty ? code : message` in `_refusal`:
 `Expected: not contains 'catalog is invalid' / Actual: 'the motion library catalog is invalid: duplicate asset id'`.
 
+## 17. The gate called a worktree "resolved" because a directory existed
+
+Measured on Windows at `aea8766e`, worktree `C:\Users\hp\or-verify`:
+
+    == flutter-analyze
+       FAILED   error - Undefined name 'findsOneWidget' … test\workspace_panel_test.dart:187
+                error - The function 'tearDownAll' isn't defined … 37223 issues found
+    == flutter-tests
+       FAILED   Error: cannot run without a dependency on either "package:flutter_test" or
+                "package:test". Ensure the following lines are present in your pubspec.yaml
+
+Both messages describe a broken project. The worktree was fine; it had never run
+`flutter pub get`, and `.dart_tool/` held exactly one entry:
+
+    windows-ffmpeg-install
+
+created by this script's own staging step a few lines earlier. The guard was
+
+```bash
+if [[ -d apps/or_app/.dart_tool ]]; then
+```
+
+so the staging step it performed to FIX one failure disabled the check that would have
+named the other. It is the same shape as section 4's skipped lanes: a check that answers
+"is there a directory" where the question is "are the packages resolved".
+
+The guard now tests the file the tool actually reads —
+`apps/or_app/.dart_tool/package_config.json` — and the skip message says why a directory
+is not enough, naming the 37 000-undefined-names shape it replaces.
+
+### Windows, again, for the record
+
+Getting a green Windows verdict at `aea8766e` took three host repairs before the run
+above, and this one fourth:
+
+| shape | cause | repair |
+|---|---|---|
+| `Building native assets failed` + pkg-config missing | no `.dart_tool/windows-ffmpeg-install` in a fresh worktree | gate runs `scripts/stage_windows_ffmpeg.ps1` |
+| `libavutil/adler32.h:30:10: fatal error: 'stddef.h' file not found` | `LIBCLANG_PATH` names the DLL but clang reads headers from its directory | `PATH=/c/msys64/clang64/bin:$PATH` + `LIBCLANG_PATH` |
+| `37223 issues found`, `cannot run without a dependency on …` | `.dart_tool` exists for the FFmpeg prefix only | this section's guard |
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
