@@ -1169,6 +1169,70 @@ state declares it (red-proven by deleting `requires` from `voiceover-local` →
 refusal names both states and the folder, and the probe answers False for a port with
 nothing on it.
 
+## 25. The Follow button printed the estimator's own fragment
+
+Found by asking the question section 15-19 asked four times, of one more surface: which
+codes can reach a person, and does the table that words them know all of them.
+
+`ProjectClipTracking.summary` (`apps/or_app/lib/project/project_gateway.dart`) answered
+
+```dart
+if (!succeeded) {
+  return message.isEmpty ? 'The clip was not tracked.' : message;
+}
+```
+
+and `message` is whatever the walker said. Measured shapes from
+`crates/or_app_bridge/src/api/project_tracking.rs` and the crates behind it:
+
+    the tracked patch is too small to measure            (EstimateError::PatchTooSmall)
+    the search radius leaves no part of the patch inside the frame
+    the two frames are not the same size
+    a stabilised path needs at least two samples
+
+Four lowercase fragments, written for a log, printed under a panel button. The rest of
+the panel's refusals come from `tracking_error`, which already said proper sentences for
+`CLIP_TOO_SHORT`, `NO_SEQUENCE_RATE`, `NOT_A_MEDIA_CLIP`, `NO_VIDEO_STREAM` — and
+`summary` ignored them, because it never asked. `NO_SEQUENCE_RATE` was the clearest case:
+the bridge says "This sequence has no frame rate to sample at." and the table already had
+"…Set a frame rate in the sequence settings." which nobody could reach.
+
+Fixed: `summary` asks `projectErrorMessage(ProjectGatewayException(errorCode, message))`,
+the same call every other refusal surface in the window makes, with the engine's text as
+the fallback so a code the table does not know is still visible. Seven sentences added
+(`CLIP_TOO_SHORT`, `NO_SEQUENCE_RATE`, `NOT_A_MEDIA_CLIP`, `NO_VIDEO_STREAM`,
+`MEDIA_UNREADABLE`, `TRACKING_FAILED`, `TRACKING_UNAVAILABLE`), each naming the knob that
+resolves it.
+
+Held by `crates/or_app_bridge/tests/refusal_sentences.rs::every_tracking_refusal_has_a_sentence_in_the_app_table`,
+which reads the codes out of the bridge (nine lanes in that file now, up from seven) and
+by three widget lanes in `apps/or_app/test/clip_tracking_panel_test.dart`:
+
+| lane | asserts |
+|---|---|
+| `a refused walk says why instead of claiming it worked` | the app's sentence is shown and `to sample at` is NOT |
+| `a walk the engine answers in a fragment reads as a sentence` | `the tracked patch is too small` is NOT shown; `Shorten the clip` is |
+| `a refusal the table does not know is still visible` | an unknown code still shows its engine text |
+
+Red-proven by restoring the old `return message`:
+`Expected: contains 'Set a frame rate in the sequence settings' / Actual: 'This sequence
+has no frame rate to sample at.'` and
+`Expected: not contains 'the tracked patch is too small' / Actual: 'the tracked patch is
+too small to measure'`.
+
+Two things the new lane taught, both recorded because the first version got them wrong:
+
+- Scoping the reader to `tracking_error`'s `match` found five codes and a floor of seven
+  failed with `got ["CLIP_TOO_SHORT", "MEDIA_UNREADABLE", "NO_SEQUENCE_RATE",
+  "TRACKING_FAILED", "TRACKING_UNAVAILABLE"]`. `NOT_A_MEDIA_CLIP` and `NO_VIDEO_STREAM`
+  are raised by `track_clip_inner` BEFORE that match is reached, so the reader now scans
+  the whole file.
+- Adding `MEDIA_UNREADABLE` to the table broke
+  `the_app_table_holds_no_command_code_the_enum_does_not`, which calls it stale because no
+  timeline or media COMMAND returns it. The fix is not a hand-written exclusion list: that
+  lane now subtracts the codes the tracking surface raises, read from its file, so the
+  next surface that shares the table does not have to be added by name.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

@@ -403,6 +403,19 @@ String projectErrorMessage(
   'MEDIA_ID_ALREADY_EXISTS' =>
     'That item is already in this project. Refresh the library to see it.',
   'MEDIA_SOURCE_ALREADY_EXISTS' => 'That file is already in this project under another entry. Use the existing row instead of importing it again.',
+  // Following or steadying a picture (~`crates/or_app_bridge/src/api/project_tracking.rs`).
+  // The panel showed the engine's fragment for these, which is written for a log:
+  // `the tracked patch is too small to measure`, `the search radius leaves no part of
+  // the patch inside the frame`. Each sentence says which knob resolves it.
+  'CLIP_TOO_SHORT' => 'This clip is too short to follow: it needs at least two frames. Trim it longer, or follow a longer clip.',
+  'NO_SEQUENCE_RATE' => 'This sequence has no frame rate, so the walk cannot sample it. Set a frame rate in the sequence settings.',
+  'NOT_A_MEDIA_CLIP' =>
+    'Only a clip with a picture can be followed. Select a video or image clip.',
+  'NO_VIDEO_STREAM' =>
+    "This clip's file has no picture in it, so there is nothing to follow.",
+  'MEDIA_UNREADABLE' => "This clip's file could not be read, so nothing could be measured. Relink or replace the clip.",
+  'TRACKING_FAILED' => 'The picture moved further than this panel can measure between frames. Shorten the clip, or pick a steadier passage, and try again.',
+  'TRACKING_UNAVAILABLE' => 'Following a picture needs the video decoder, which this build does not have.',
   _ => error.message.isEmpty ? 'The project operation failed.' : error.message,
 };
 

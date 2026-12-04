@@ -202,6 +202,12 @@ fn the_app_table_holds_no_command_code_the_enum_does_not() {
                 && code != "MEDIA_DECODE_FAILED"
                 && code != "MEDIA_SOURCE_BUDGET_EXCEEDED"
         })
+        // And the TRACKING surface shares this table (`ProjectClipTracking.summary`
+        // asks it), so its codes are not stale either. Named by reading its file
+        // rather than by listing them here: `MEDIA_UNREADABLE` is one the walker
+        // raises and no command returns, and adding it to the hand-written list
+        // above would be the copy that drifts.
+        .filter(|code| !tracking_refusal_codes().contains(code))
         .collect();
     assert!(
         stale.is_empty(),
@@ -465,6 +471,58 @@ fn every_scene_edit_refusal_has_a_sentence_in_the_app_table() {
     assert!(
         codes.len() >= 20,
         "the scene editor's codes must still be found; got {codes:?}"
+    );
+    let sentences = app_sentences();
+    let missing: Vec<String> = codes
+        .into_iter()
+        .filter(|code| !sentences.contains(code))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "a person would read the engine's own words for {missing:?}; \
+         add them to apps/or_app/lib/project/project_error_message.dart"
+    );
+}
+
+/// Every code the tracking surface can answer.
+///
+/// Read from the whole file rather than from `tracking_error`'s `match`, because two
+/// of the seven are raised BEFORE that match is reached: `NOT_A_MEDIA_CLIP` and
+/// `NO_VIDEO_STREAM` are decided by `track_clip_inner` when the clip is not a media
+/// clip or its file carries no picture. A reader scoped to the match found five and
+/// called the list complete.
+fn tracking_refusal_codes() -> Vec<String> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("crates/or_app_bridge/src/api/project_tracking.rs");
+    let source = fs::read_to_string(&path).expect("the tracking surface is readable");
+    let mut codes: Vec<String> = Vec::new();
+    for piece in source.split("code: \"").skip(1) {
+        let Some(close) = piece.find('"') else {
+            continue;
+        };
+        codes.push(piece[..close].to_owned());
+    }
+    codes.sort();
+    codes.dedup();
+    codes
+}
+
+/// Every code a tracking walk can answer, from the match that decides them.
+///
+/// `tracking_error` in `crates/or_app_bridge/src/api/project_tracking.rs` is one
+/// `match` over `AnalysisError`, and six of its seven codes reach a person through
+/// `ProjectClipTracking.summary` — which used to print `message` verbatim, so a
+/// refused walk put `the tracked patch is too small to measure` under the Follow
+/// button. The panel now asks the app's table (see `summary` in
+/// `apps/or_app/lib/project/project_gateway.dart`), and this lane is what keeps the
+/// table complete: the codes are read out of the bridge, not written down here.
+#[test]
+fn every_tracking_refusal_has_a_sentence_in_the_app_table() {
+    let codes = tracking_refusal_codes();
+    assert!(
+        codes.len() >= 7,
+        "the walk's codes must all be found; got {codes:?}"
     );
     let sentences = app_sentences();
     let missing: Vec<String> = codes

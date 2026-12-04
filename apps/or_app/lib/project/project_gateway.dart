@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'project_error_message.dart';
+
 abstract interface class ProjectSessionHandle {}
 
 /// One entry in the bundled asset catalogue, as the library draws it.
@@ -3362,7 +3364,16 @@ class ProjectClipTracking {
   /// every surface that ever reads this.
   String get summary {
     if (!succeeded) {
-      return message.isEmpty ? 'The clip was not tracked.' : message;
+      // The code is asked FIRST, the way every other refusal in the app is
+      // (`projectErrorMessage`, `previewErrorMessage`, `exportRefusalSentence`):
+      // `message` here is whatever the walker said, and for `TRACKING_FAILED` that
+      // is `the tracked patch is too small to measure` — a lowercase fragment
+      // written for a log, printed under a panel button. The engine's sentence
+      // stays the FALLBACK so a code the table does not know is still visible.
+      final sentence = projectErrorMessage(
+        ProjectGatewayException(errorCode, message),
+      );
+      return sentence;
     }
     final frames = measuredFrames == 1 ? '1 frame' : '$measuredFrames frames';
     final points = keyframes == 1 ? '1 keyframe' : '$keyframes keyframes';
