@@ -499,6 +499,82 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     if (result.ok) await _loadTransitionPresets();
   }
 
+  /// Forgets a saved transition.
+  ///
+  /// The store could always drop one — `or effects transitions delete` and
+  /// `ProjectTransitionHandle::deleteTransitionPreset` both existed — but no
+  /// control reached it, so a name saved by mistake stayed in the picker for
+  /// ever and the only way out was the terminal. The row that offers
+  /// **Save in as…** therefore also offers the way back.
+  ///
+  /// The chip is not re-read from the store to decide what to remove: the name
+  /// IS the key the store uses, and a re-read between the tap and the delete
+  /// could remove a preset the person did not see.
+  Future<void> _forgetSavedTransition(ProjectTransitionPreset preset) async {
+    final capability = widget.session is ProjectTransitionHandle
+        ? widget.session! as ProjectTransitionHandle
+        : null;
+    if (capability == null || _saving) return;
+    // Asked before it goes, because the answer is a file on disk and the store
+    // keeps no undo. The question carries the name and the edge, since two
+    // presets can be the same join saved for opposite ends of a clip.
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        key: const ValueKey('transition-forget-confirm'),
+        title: Text('Forget ${preset.name}?'),
+        content: Text(
+          '${preset.summary}\n\nThe saved transition is removed from this '
+          'machine. Clips that already use it keep the cut they were given.',
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('transition-forget-cancel'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Keep'),
+          ),
+          TextButton(
+            key: const ValueKey('transition-forget-accept'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Forget'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _saving = true);
+    try {
+      final gone = await capability.deleteTransitionPreset(preset.name);
+      if (!mounted) return;
+      setState(() {
+        // A store that answers false removed nothing, so the chip stays and the
+        // sentence says why rather than the row quietly keeping the name as if
+        // the delete had landed.
+        _transitionPresetError = gone
+            ? null
+            : 'That transition could not be removed from the store.';
+        if (gone) {
+          _savedTransitions = _savedTransitions
+              .where((saved) => saved.slug != preset.slug)
+              .toList(growable: false);
+          if (_previewingTransitionSlug == preset.slug) {
+            _previewingTransitionSlug = null;
+          }
+        }
+      });
+      if (gone) await _loadTransitionPresets();
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => _transitionPresetError =
+              'That transition could not be removed: $error',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   /// Applies a saved transition to the cut it was captured from.
   ///
   /// The length is the point of saving one: a preset that wrote only a kind
@@ -824,6 +900,23 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                     backgroundColor: OrColors.backgroundRaised,
                     side: const BorderSide(color: OrColors.border),
                     onPressed: () => _applySavedTransition(preset),
+                  ),
+                  Tooltip(
+                    // Named, because a bare cross beside a name is one tap from
+                    // losing a cut somebody tuned.
+                    message: 'Forget this saved transition',
+                    child: InkResponse(
+                      key: ValueKey('transition-forget-saved-${preset.slug}'),
+                      onTap: _saving
+                          ? null
+                          : () => _forgetSavedTransition(preset),
+                      radius: 12,
+                      child: const Icon(
+                        Icons.delete_outline,
+                        size: 14,
+                        color: OrColors.textMuted,
+                      ),
+                    ),
                   ),
                   InkResponse(
                     key: ValueKey('transition-preview-saved-${preset.slug}'),

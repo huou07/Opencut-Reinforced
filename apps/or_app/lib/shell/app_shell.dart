@@ -1833,6 +1833,7 @@ class _AppShellState extends State<AppShell> {
               onListProjectSequences: _listProjectSequences,
               onCreateProjectSequence: _createProjectSequence,
               onRenameSequence: _renameProjectSequence,
+              onRemoveSequence: _removeProjectSequence,
               onSetSequenceOutput: _setProjectSequenceOutput,
               onReadSequenceTimeline: _readProjectSequenceTimeline,
               onAddSequenceTrack: _addSequenceTrack,
@@ -6393,17 +6394,6 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
-  /// Makes a sequence, then answers the list it now belongs to.
-  ///
-  /// The list is re-read rather than appended to locally: the engine trims the name and
-  /// chooses the id, and a row the app invented would disagree with the one the project
-  /// holds.
-  /// Renames a sequence from the contents panel.
-  ///
-  /// The panel knows WHICH sequence is on screen and the person knows WHAT it should be
-  /// called, so the shell asks with the same dialog creation uses — one rule about what a
-  /// name may be, in one widget. Answers whether the rename landed, so the panel can say
-  /// so; the list is re-read afterwards because the engine trims the name it was given.
   /// States a sequence's own canvas, frame rate and shutter.
   ///
   /// One call for three values because they are ONE answer to "what is this shot?", and
@@ -6435,6 +6425,12 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  /// Renames a sequence from the contents panel.
+  ///
+  /// The panel knows WHICH sequence is on screen and the person knows WHAT it should be
+  /// called, so the shell asks with the same dialog creation uses — one rule about what a
+  /// name may be, in one widget. Answers whether the rename landed, so the panel can say
+  /// so; the list is re-read afterwards because the engine trims the name it was given.
   Future<bool> _renameProjectSequence(
     String sequenceId,
     String currentName,
@@ -6464,6 +6460,55 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  /// Removes a held sequence, answering a sentence when the engine refused.
+  ///
+  /// `null` is success. The refusal is passed through as the engine worded it, because
+  /// the only refusal a person meets here is `TIMELINE_SEQUENCE_IN_USE` — and that one
+  /// tells them to take the clip off the timeline, which a generic failure would not.
+  ///
+  /// Not routed through `_runProjectActionAtSnapshot`: that helper answers the new read
+  /// model and reports failure as an unavailable banner, and the caller here needs the
+  /// sentence back so the panel can print it beside the control that produced it.
+  Future<String?> _removeProjectSequence(
+    String sequenceId,
+    String currentName,
+  ) async {
+    final session = _activeSession;
+    final current = _activeProject;
+    if (session == null || current == null) {
+      return 'There is no open project, so nothing was removed.';
+    }
+    try {
+      final result = await widget.projectGateway.removeTimelineSequence(
+        session,
+        current,
+        sequenceId: sequenceId,
+      );
+      if (result.succeeded) {
+        // The panel re-reads the project's own lists; the shell only adopts the
+        // revision the command answered with.
+        final updated = result.view;
+        if (mounted && updated != null && identical(session, _activeSession)) {
+          setState(() => _activeProject = updated);
+          await _refreshProjectState(session, known: updated);
+        }
+        return null;
+      }
+      return projectErrorMessage(
+        ProjectGatewayException(result.errorCode, result.message),
+      );
+    } on ProjectGatewayException catch (error) {
+      return error.message;
+    } catch (_) {
+      return 'The sequence "$currentName" could not be removed.';
+    }
+  }
+
+  /// Makes a sequence, then answers the list it now belongs to.
+  ///
+  /// The list is re-read rather than appended to locally: the engine trims the name and
+  /// chooses the id, and a row the app invented would disagree with the one the project
+  /// holds.
   Future<List<ProjectSequenceSummary>?> _createProjectSequence(
     String name,
   ) async {

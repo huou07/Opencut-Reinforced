@@ -66,6 +66,7 @@ class SequenceContentsPanel extends StatelessWidget {
     this.onAddTrack,
     this.onRemoveClip,
     this.onRename,
+    this.onRemove,
     this.onEditOutput,
     this.onAskTitle,
     this.onAskCaption,
@@ -118,6 +119,19 @@ class SequenceContentsPanel extends StatelessWidget {
   /// has nothing to do with what it draws — so a first guess has to be changeable. Absent
   /// rather than inert without a session, like every other edit here.
   final VoidCallback? onRename;
+
+  /// Removes this sequence from the project.
+  ///
+  /// The engine could always do it (`timeline.sequences.remove` /
+  /// `or timeline remove-sequence` / `ProjectHostHandle::remove_timeline_sequence`), and
+  /// the panel is the one surface that knows which sequence a person is looking at, so a
+  /// shot made by mistake used to be removable only from a terminal while its name stayed
+  /// in the picker for ever.
+  ///
+  /// The screen asks the question and runs the verb: the refusal that matters — a
+  /// compound clip still draws it (`TIMELINE_SEQUENCE_IN_USE`) — is the engine's, and it
+  /// arrives as a sentence the screen prints. Absent rather than inert without a session.
+  final VoidCallback? onRemove;
 
   /// Asks for a title for this sequence, on the track it is given.
   ///
@@ -613,6 +627,16 @@ class SequenceContentsPanel extends StatelessWidget {
                   tooltip: 'Rename this sequence',
                   onPressed: onRename,
                   icon: const Icon(Icons.edit_outlined, size: 16),
+                ),
+              // Beside the rename, because it is the other thing about a
+              // sequence that is not about what it draws. Drawn only when a
+              // handler arrived, like every other control here.
+              if (onRemove != null)
+                IconButton(
+                  key: const ValueKey('sequence-contents-remove'),
+                  tooltip: 'Remove this sequence from the project',
+                  onPressed: busy ? null : onRemove,
+                  icon: const Icon(Icons.delete_outline, size: 16),
                 ),
               if (onRefresh != null)
                 IconButton(

@@ -126,6 +126,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onListProjectSequences,
     this.onCreateProjectSequence,
     this.onRenameSequence,
+    this.onRemoveSequence,
     this.onSetSequenceOutput,
     this.onRenameOpenSequence,
     this.onReadSequenceTimeline,
@@ -161,7 +162,6 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onSlideTimelineClip,
     this.onRippleDeleteTimelineClip,
     this.onAddTimelineMarker,
-    this.onAddSequenceTimelineMarker,
     this.onMoveTimelineMarker,
     this.onRenameTimelineMarker,
     this.onDeleteTimelineMarker,
@@ -360,6 +360,15 @@ class EditorShellPreviewScreen extends StatefulWidget {
   /// is what draws dialogs; the screen only knows which sequence is on screen.
   final Future<bool> Function(String sequenceId, String currentName)?
   onRenameSequence;
+
+  /// Removes a held sequence, answering a sentence when it was refused.
+  ///
+  /// `null` means it landed. A REFUSAL is not collapsed into `false`, because the one
+  /// answer worth reading here is the engine's own: a compound clip still drawing the
+  /// sequence (`TIMELINE_SEQUENCE_IN_USE`) is a fact about the project, and a bare
+  /// "could not be removed" would send a person looking for a fault that is not there.
+  final Future<String?> Function(String sequenceId, String currentName)?
+  onRemoveSequence;
 
   /// States a held sequence's own canvas, frame rate and shutter.
   ///
@@ -618,13 +627,6 @@ class EditorShellPreviewScreen extends StatefulWidget {
   )?
   onAddTimelineMarker;
 
-  /// Adds a marker to the sequence a drill-in is showing, when one is open.
-  final Future<void> Function(
-    ProjectReadModel project,
-    ProjectRationalTime timelineTime,
-    String label,
-  )?
-  onAddSequenceTimelineMarker;
   final Future<void> Function(
     ProjectReadModel project,
     ProjectTimelineMarker marker,
@@ -1996,6 +1998,57 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     await _reloadOpenSequence();
   }
 
+  /// Removes the open sequence, after asking.
+  ///
+  /// The question is asked here rather than in the shell because the panel's header is
+  /// where a person is standing when they decide the shot was a mistake, and because a
+  /// removal is not undoable through the timeline's own undo once the project is saved.
+  ///
+  /// What the sentence says afterwards comes from the caller: the engine's refusal
+  /// (`TIMELINE_SEQUENCE_IN_USE`) names the real reason, and installing a generic
+  /// "could not be removed" over it would hide the one thing the person can act on.
+  Future<void> _removeOpenSequence() async {
+    final remove = widget.onRemoveSequence;
+    final open = _openSequence;
+    if (remove == null || open == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        key: const ValueKey('sequence-remove-confirm'),
+        title: Text('Remove ${open.name}?'),
+        content: const Text(
+          'The sequence and everything inside it leaves the project. A clip that '
+          'still draws it keeps the project from being saved, so remove that '
+          'clip first.',
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('sequence-remove-cancel'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Keep'),
+          ),
+          TextButton(
+            key: const ValueKey('sequence-remove-accept'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final refusal = await remove(open.sequenceId, open.name);
+    if (!mounted) return;
+    if (refusal != null) {
+      _showTimelineEditError(refusal);
+      return;
+    }
+    // The sequence is gone, so the panel that was reading it has nothing left to
+    // read: leaving it open would draw one sequence's tracks under a header whose
+    // id no longer resolves.
+    _closeSequenceContents();
+    widget.onRefreshTimeline?.call();
+  }
+
   /// Renames the open sequence, then re-reads it so the header shows the new name.
   Future<void> _renameOpenSequence(ProjectSequenceTimeline read) async {
     final rename = widget.onRenameSequence;
@@ -2656,6 +2709,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   onCloseSequence: _openSequence == null
                       ? null
                       : _closeSequenceContents,
+                  onRemoveOpenSequence:
+                      widget.onRemoveSequence == null || _openSequence == null
+                      ? null
+                      : _removeOpenSequence,
                   onAddSequenceTrack: _openSequence == null
                       ? null
                       : _addTrackInsideOpenSequence,
@@ -3600,19 +3657,38 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       sequences = made;
       if (sequences.isEmpty) return;
     }
-    final track = () {
-      for (final candidate
-          in widget.timelineTracks?.items ?? const <ProjectTimelineTrack>[]) {
-        if (candidate.kind == ProjectTimelineTrackKind.video &&
-            !candidate.state.locked) {
-          return candidate;
-        }
-      }
-      return null;
-    }();
+    ProjectTimelineTrack? track = _firstVideoTrack(
+      widget.timelineTracks?.items,
+    );
     if (track == null) {
-      _showTimelineEditError('Add an unlocked video track first.');
-      return;
+      // The media dialog creates the track its insert needs (`showInsertTimelineDialog`
+      // calls `onEnsureTrack`), and this one used to answer "Add an unlocked video track
+      // first" for the same situation — two dialogs, two rules, one of them a dead end
+      // that names a chore instead of doing it. A locked video track is NOT created
+      // around: the lock is a statement about this timeline and unlocking is not this
+      // handler's decision.
+      final locked =
+          (widget.timelineTracks?.items ?? const <ProjectTimelineTrack>[]).any(
+            (candidate) =>
+                candidate.kind == ProjectTimelineTrackKind.video &&
+                candidate.state.locked,
+          );
+      if (locked) {
+        _showTimelineEditError('Unlock the video track first.');
+        return;
+      }
+      final ensure = widget.onEnsureTrack;
+      if (ensure == null) {
+        _showTimelineEditError('Add an unlocked video track first.');
+        return;
+      }
+      final ensured = await ensure(ProjectTimelineTrackKind.video);
+      if (!mounted || ensured == null) return;
+      track = _firstVideoTrack(ensured.$2.items);
+      if (track == null) {
+        _showTimelineEditError('Add an unlocked video track first.');
+        return;
+      }
     }
     if (!mounted) return;
     final start =
@@ -3630,15 +3706,75 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
         ],
       ),
     );
-    if (chosen != null && mounted) {
-      await onInsert(
-        project,
-        track,
-        start,
-        ProjectRationalTime(BigInt.from(5), 1),
-        chosen.id,
-      );
+    if (chosen == null || !mounted) return;
+    // How long the clip is decides how much of the shot a person gets, and it used to
+    // be the number five — for every sequence, whatever it held. A compound clip's
+    // window CUTS the nested programme, so placing a 20-second shot wrote five seconds
+    // of it and the other fifteen were silently dropped: the clip looked right on the
+    // timeline and the export was short. The length is now read from the shot itself.
+    final duration = await _sequenceContentLength(chosen);
+    if (duration == null || !mounted) return;
+    // Re-read rather than reuse the snapshot taken on entry: MAKING a sequence from
+    // this picker's own empty state bumps the project's revision, so the snapshot from
+    // before that call was refused as a revision conflict and the shot was never
+    // placed — the person answered two questions and the timeline stayed empty.
+    final latest = widget.project;
+    if (latest == null) return;
+    await onInsert(latest, track, start, duration, chosen.id);
+  }
+
+  /// The first video track a compound clip may land on, if any.
+  ///
+  /// A function rather than an inline closure because the picker asks twice: once for the
+  /// tracks it already holds, and once for the list an ensure-track call just answered.
+  ProjectTimelineTrack? _firstVideoTrack(List<ProjectTimelineTrack>? tracks) {
+    for (final candidate in tracks ?? const <ProjectTimelineTrack>[]) {
+      if (candidate.kind == ProjectTimelineTrackKind.video &&
+          !candidate.state.locked) {
+        return candidate;
+      }
     }
+    return null;
+  }
+
+  /// How long a sequence's own content is, or five seconds when it holds nothing.
+  ///
+  /// Read rather than guessed: the summary a picker draws carries a track count and a
+  /// clip count, and neither answers "how long is this". The read happens after the
+  /// choice so the list itself stays one query, and a sequence that cannot be read
+  /// places the old five-second default rather than refusing the edit a person already
+  /// asked for — with the sentence, so a truncated clip is not a surprise later.
+  Future<ProjectRationalTime?> _sequenceContentLength(
+    ProjectSequenceSummary chosen,
+  ) async {
+    final fallback = ProjectRationalTime(BigInt.from(5), 1);
+    final read = widget.onReadSequenceTimeline;
+    if (read == null) return fallback;
+    final contents = await read(chosen.id);
+    if (contents == null) {
+      if (mounted) {
+        _showTimelineEditError(
+          'The sequence "${chosen.name}" could not be read, so the clip was placed five seconds long. Drag its edge to match the shot.',
+        );
+      }
+      return fallback;
+    }
+    ProjectRationalTime? end;
+    for (final track in contents.tracks) {
+      for (final clip in track.clips) {
+        final clipEnd = clip.timelineEnd;
+        if (end == null || clipEnd.compareTo(end) > 0) {
+          end = clipEnd;
+        }
+      }
+    }
+    if (end == null || !end.isPositive) {
+      // An empty shot has no length of its own. Five seconds is a placeholder a person
+      // can see and drag; the alternative — a zero-length clip — is one the engine
+      // refuses, and refusing here would leave the shot unplaceable until it is filled.
+      return fallback;
+    }
+    return end;
   }
 
   /// Asks for the name a new sequence will carry.
@@ -3934,6 +4070,7 @@ class _EditorToolPanel extends StatelessWidget {
     this.sequenceError,
     this.onReloadSequence,
     this.onCloseSequence,
+    this.onRemoveOpenSequence,
     this.onAddSequenceTrack,
     this.onRemoveSequenceClip,
     this.onRenameOpenSequence,
@@ -3974,6 +4111,13 @@ class _EditorToolPanel extends StatelessWidget {
   final String? sequenceError;
   final VoidCallback? onReloadSequence;
   final VoidCallback? onCloseSequence;
+
+  /// Asks to remove the sequence whose contents are on screen.
+  ///
+  /// Carried as its own callback rather than folded into [onRenameOpenSequence],
+  /// because the two ask different questions: a rename is answerable by the panel, a
+  /// removal has to be confirmed and can be refused by the engine.
+  final VoidCallback? onRemoveOpenSequence;
   final ValueChanged<ProjectTimelineTrackKind>? onAddSequenceTrack;
   final ValueChanged<ProjectTimelineClip>? onRemoveSequenceClip;
 
@@ -4139,6 +4283,33 @@ class _EditorToolPanel extends StatelessWidget {
   }
 
   Widget _toolBody(BuildContext context) {
+    // The drill-in sits ABOVE every tool, Media included: a person who asked what a
+    // sequence holds is reading one answer, and a tool tab that replaced it would lose
+    // the question they were in the middle of answering.
+    //
+    // It has to be the FIRST branch, not merely the first non-Media one. Media is the
+    // tab a project opens on (`_selectedTool = 'Media'`), so a drill-in placed after it
+    // returned the library instead: "Show sequence contents" ran, read the sequence, set
+    // the state — and drew nothing, which is a dead button by another route.
+    if (sequence != null || sequenceError != null) {
+      return SequenceContentsPanel(
+        sequence: sequence,
+        loading: sequenceLoading,
+        error: sequenceError,
+        onRefresh: onReloadSequence,
+        onClose: onCloseSequence,
+        onAddTrack: onAddSequenceTrack,
+        onRemoveClip: onRemoveSequenceClip,
+        onRename: onRenameOpenSequence == null || sequence == null
+            ? null
+            : () => onRenameOpenSequence!(sequence!),
+        onRemove: onRemoveOpenSequence,
+        onAskTitle: onAskSequenceTitle,
+        onAskCaption: onAskSequenceCaption,
+        onAskMove: onAskMoveSequenceClip,
+        onTrimClip: onTrimSequenceClip,
+      );
+    }
     if (selectedTool == 'Media' && isProjectWorkspace) {
       final page = mediaPage;
       final currentProject = project;
@@ -4196,27 +4367,6 @@ class _EditorToolPanel extends StatelessWidget {
       );
     }
 
-    // The drill-in sits ABOVE the tool switch so it appears in every tool: a person who
-    // asked what a sequence holds is reading one answer, and a tool tab that replaced it
-    // would lose the question they were in the middle of answering.
-    if (sequence != null || sequenceError != null) {
-      return SequenceContentsPanel(
-        sequence: sequence,
-        loading: sequenceLoading,
-        error: sequenceError,
-        onRefresh: onReloadSequence,
-        onClose: onCloseSequence,
-        onAddTrack: onAddSequenceTrack,
-        onRemoveClip: onRemoveSequenceClip,
-        onRename: onRenameOpenSequence == null || sequence == null
-            ? null
-            : () => onRenameOpenSequence!(sequence!),
-        onAskTitle: onAskSequenceTitle,
-        onAskCaption: onAskSequenceCaption,
-        onAskMove: onAskMoveSequenceClip,
-        onTrimClip: onTrimSequenceClip,
-      );
-    }
     if (selectedTool == 'Text') {
       return _ToolActionsPanel(
         title: 'Text',

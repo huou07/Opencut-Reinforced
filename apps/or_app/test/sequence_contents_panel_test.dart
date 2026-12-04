@@ -54,6 +54,55 @@ Future<void> _pump(WidgetTester tester, SequenceContentsPanel panel) =>
     tester.pumpWidget(MaterialApp(home: Scaffold(body: panel)));
 
 void main() {
+  testWidgets('a sequence can be removed from the panel that is reading it', (
+    tester,
+  ) async {
+    var removed = false;
+    await _pump(
+      tester,
+      SequenceContentsPanel(
+        sequence: _read(
+          name: 'Shot A',
+          tracks: [
+            _track(kind: ProjectTimelineTrackKind.video, clips: [_clip()]),
+          ],
+        ),
+        onRemove: () => removed = true,
+      ),
+    );
+    expect(
+      find.byKey(const ValueKey('sequence-contents-remove')),
+      findsOneWidget,
+      reason:
+          'the engine could remove a sequence and the panel could not, so a '
+          'shot made by mistake stayed in every picker',
+    );
+    await tester.tap(find.byKey(const ValueKey('sequence-contents-remove')));
+    await tester.pumpAndSettle();
+    expect(removed, isTrue);
+  });
+
+  testWidgets('no remove control is drawn when nobody can remove it', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      SequenceContentsPanel(
+        sequence: _read(
+          name: 'Shot A',
+          tracks: [_track(kind: ProjectTimelineTrackKind.video)],
+        ),
+      ),
+    );
+    expect(
+      find.byKey(const ValueKey('sequence-contents-remove')),
+      findsNothing,
+      reason:
+          'a control that cannot act is absorbed by the eye and teaches '
+          'people not to trust the row',
+    );
+  });
+
   testWidgets('a clip is named by its file, never by its media id', (
     tester,
   ) async {

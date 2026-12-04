@@ -26,6 +26,12 @@ commit="$(git rev-parse HEAD)"
 branch="$(git rev-parse --abbrev-ref HEAD)"
 status="passed"
 first_failure=""
+# Lanes this host could not run at all. Kept separate from `status` because a host that
+# cannot run Flutter is a fact about the HOST, while `status: passed` would be a claim
+# about the PRODUCT -- and the report used to make that claim for three lanes it had
+# just skipped (the `flutter is not on PATH` branch below printed a line and still
+# wrote `"status": "passed"`, so a gate run with a broken PATH looked like a full pass).
+skipped=()
 
 # The FFmpeg the repository builds is not on the loader path, so every binary that links it
 # needs this. It is set here rather than in each step because forgetting it once produced
@@ -99,6 +105,38 @@ run_lane clippy cargo clippy --workspace --all-targets --locked --offline -- -D 
 run_lane format cargo fmt --all -- --check
 
 if command -v flutter >/dev/null 2>&1; then
+  # WHICH Flutter, not merely whether there is one. `apps/or_app/.dart_tool` records the SDK
+  # it was resolved against, and a different SDK on PATH compiles the native-assets hook
+  # against a kernel it cannot read: the lanes do not fail loudly, they fail with
+  #   Can't load Kernel binary: Invalid SDK hash.
+  #   Building native assets failed. ... Hook exited with a reserved exit code: 253.
+  # which reads like a broken project rather than a broken PATH. This host has three
+  # SDKs (~/.local/share/flutter 3.47.7, ~/.local/share/flutter-3.47.5, ~/or-build/flutter
+  # 3.47.5) and docs/operations/local-lab.md names the third, so the mismatch is the
+  # DOCUMENTED setup, not an accident. The resolved SDK wins: it is the one the tree was
+  # actually built against, and switching it needs `flutter pub get`, not a PATH edit.
+  resolved_sdk="$(python3 - <<'RESOLVED'
+import json, re, sys
+try:
+    data = json.load(open('apps/or_app/.dart_tool/package_config.json'))
+except Exception:
+    sys.exit(0)
+for package in data.get('packages', []):
+    root = package.get('rootUri', '')
+    match = re.match(r'^file://(.*?)/packages/flutter$', root)
+    if match:
+        print(match.group(1))
+        break
+RESOLVED
+)"
+  if [[ -n "$resolved_sdk" && -x "$resolved_sdk/bin/flutter" ]]; then
+    on_path="$(cd -- "$(dirname -- "$(command -v flutter)")/.." && pwd -P)"
+    if [[ "$(cd -- "$resolved_sdk" && pwd -P)" != "$on_path" ]]; then
+      echo "== using the Flutter the tree was resolved against: $resolved_sdk"
+      echo "   (the one on PATH is $on_path, and a different SDK makes the native-assets hook fail)"
+      export PATH="$resolved_sdk/bin:$PATH"
+    fi
+  fi
   run_lane flutter-static bash -c "cd apps/or_app && dart format --output=none --set-exit-if-changed ."
   # `flutter analyze` and `flutter test` both run `pub get` first, which needs the network the
   # first time and whenever the lock file changes. A host without one -- the Mac in this lab
@@ -121,9 +159,11 @@ if command -v flutter >/dev/null 2>&1; then
       echo "== flutter analyze and test skipped: apps/or_app/.dart_tool is absent, and both"
       echo "   need a successful 'flutter pub get' first (network). Run it once, then re-run."
     } >&2
+    skipped+=(flutter-analyze flutter-tests)
   fi
 else
   echo "== flutter lanes skipped: flutter is not on PATH"
+  skipped+=(flutter-static flutter-analyze flutter-tests)
 fi
 
 if [[ "${OR_LOCAL_GATE_LIGHT:-0}" != "1" ]]; then
@@ -137,19 +177,35 @@ if [[ "${OR_LOCAL_GATE_LIGHT:-0}" != "1" ]]; then
   fi
 fi
 
+if [[ ${#skipped[@]} -gt 0 && "$status" == "passed" ]]; then
+  status="partial"
+fi
+
 finished="$(date +%s)"
 seconds=$((finished - started))
+# The skipped list is a JSON array, built here rather than inline so an empty list is
+# still an array and a reader never has to tell "no lanes skipped" from "unknown".
+skipped_json=""
+for name in ${skipped[*]+"${skipped[@]}"}; do
+  skipped_json="${skipped_json:+$skipped_json, }\"$name\""
+done
 cat > "$report" <<JSON
 {
   "label": "$label",
   "commit": "$commit",
   "branch": "$branch",
   "status": "$status",
+  "skipped": [$skipped_json],
   "first_failure": "${first_failure:-null}",
   "seconds": $seconds,
   "host": "$(uname -srm 2>/dev/null || echo unknown)",
   "finished": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
 JSON
-printf '%s\n' "{ \"label\": \"$label\", \"status\": \"$status\", \"commit\": \"${commit:0:8}\", \"seconds\": $seconds }"
-[[ "$status" == "passed" ]]
+if [[ ${#skipped[@]} -gt 0 ]]; then
+  printf '%s\n' "== ${#skipped[@]} lane(s) did not run on this host: ${skipped[*]}"
+fi
+printf '%s\n' "{ \"label\": \"$label\", \"status\": \"$status\", \"commit\": \"${commit:0:8}\", \"seconds\": $seconds, \"skipped\": [$skipped_json] }"
+# `partial` exits 0 on purpose: a host without Flutter has not found a defect in the
+# product. It just must not be able to say it ran the whole gate.
+[[ "$status" != "failed" ]]

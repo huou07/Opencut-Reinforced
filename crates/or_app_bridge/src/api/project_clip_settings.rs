@@ -1363,7 +1363,7 @@ mod visual_write_tests {
     fn a_caller_that_names_one_effect_ends_with_that_effect_on_the_clip() {
         // Every kind the writer knows, so the next kind added is covered here
         // without anyone remembering this lane exists.
-        let kinds: Vec<EffectReference> = (1..=20u8)
+        let kinds: Vec<EffectReference> = (1..=crate::api::project::LAST_EFFECT_KIND)
             .map(|kind| match kind {
                 1 => EffectReference::Brightness { amount_milli: 250 },
                 2 => EffectReference::Contrast {

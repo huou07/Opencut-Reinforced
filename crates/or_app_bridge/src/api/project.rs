@@ -3848,7 +3848,15 @@ pub(crate) fn effect_entries_view(
 /// `effect_kind_code` and `effect_from_view` must agree about it: this constant,
 /// the match arms and the append loop above are one table in three places, and a
 /// kind that appears in one but not the others is a control that writes nothing.
-const LAST_EFFECT_KIND: u8 = 24;
+///
+/// `pub(crate)` rather than private because the lane that drives a stated effect
+/// through `apply_visual_settings` lives in the sibling module
+/// (`crates/or_app_bridge/src/api/project_clip_settings.rs`) and iterated `1..=20`
+/// while this constant was 24: kinds 21-24 (glitch, edge detect, sketch, vhs) had
+/// arms there that no iteration could reach, so the arm a person meets — Apply
+/// answers success and the clip is unchanged — was untested for four kinds. A
+/// range spelled from the constant cannot drift from it again.
+pub(crate) const LAST_EFFECT_KIND: u8 = 24;
 
 /// The stable code for an effect kind, used by the bridge to decide which one a
 /// caller is updating. Never renumber: a saved view carries these.

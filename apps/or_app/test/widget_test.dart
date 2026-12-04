@@ -5573,6 +5573,426 @@ void main() {
     },
   );
 
+  testWidgets('a sequence is removed from the panel that was reading it', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'shot-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'shot-track': [
+          ProjectTimelineClip(
+            clipId: 'shot-clip',
+            contentKind: ProjectTimelineClipContentKind.compound,
+            sequenceId: 'sequence-shot',
+            sequenceName: 'Shot A',
+            timelineStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+          ),
+        ],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+
+    // The drill-in is reached the way a person reaches it: the compound clip's
+    // own menu. Nothing here calls the panel directly.
+    await tester.tap(
+      find.byKey(const ValueKey('timeline-clip-shot-clip')),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show sequence contents'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('sequence-contents-remove')),
+      findsOneWidget,
+      reason:
+          'the engine could remove a sequence and no window control reached '
+          'it, so a shot made by mistake stayed in every picker',
+    );
+
+    // Backing out of the question removes nothing.
+    await tester.tap(find.byKey(const ValueKey('sequence-contents-remove')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('sequence-remove-confirm')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('sequence-remove-cancel')));
+    await tester.pumpAndSettle();
+    expect(
+      gateway.removedSequences,
+      isEmpty,
+      reason: 'Keep has to be a real answer, not a decoration',
+    );
+
+    await tester.tap(find.byKey(const ValueKey('sequence-contents-remove')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sequence-remove-accept')));
+    await tester.pumpAndSettle();
+
+    expect(gateway.removedSequences, ['sequence-shot']);
+    // And the drill-in closes: leaving it open would draw one sequence's tracks
+    // under an id that no longer resolves.
+    expect(
+      find.byKey(const ValueKey('sequence-contents-panel')),
+      findsNothing,
+      reason: 'the sequence is gone, so there is nothing left to read',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('placing a sequence clip is as long as the shot it draws', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'video-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 0,
+        ),
+      ]
+      ..sequenceSummaries = const [
+        ProjectSequenceSummary(
+          id: 'sequence-long',
+          name: 'Long shot',
+          tracks: 1,
+          clips: 2,
+        ),
+      ]
+      ..sequenceTracks = [
+        ProjectSequenceTrack(
+          trackId: 'inner-track',
+          kind: ProjectTimelineTrackKind.video,
+          state: ProjectTimelineTrackState.defaults,
+          clips: [
+            ProjectTimelineClip(
+              clipId: 'inner-a',
+              mediaName: 'a.mp4',
+              timelineStart: ProjectRationalTime(BigInt.zero, 1),
+              sourceStart: ProjectRationalTime(BigInt.zero, 1),
+              timelineDuration: ProjectRationalTime(BigInt.from(12), 1),
+            ),
+            ProjectTimelineClip(
+              clipId: 'inner-b',
+              mediaName: 'b.mp4',
+              timelineStart: ProjectRationalTime(BigInt.from(12), 1),
+              sourceStart: ProjectRationalTime(BigInt.zero, 1),
+              timelineDuration: ProjectRationalTime(BigInt.from(8), 1),
+            ),
+          ],
+        ),
+      ];
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+
+    await _tapTimelineCreate(tester, 'Add sequence clip…');
+    await tester.tap(find.textContaining('Long shot'));
+    await tester.pumpAndSettle();
+
+    expect(gateway.placedCompoundClips.length, 1);
+    // The shot holds 12 + 8 seconds. The clip used to be written five seconds long for
+    // every sequence, and a compound clip CUTS the nested programme — so the other
+    // fifteen seconds were dropped with nothing on screen saying so.
+    expect(
+      gateway.placedCompoundClips.single.$3,
+      '20/1',
+      reason: 'a placed shot has to be as long as the shot',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a shot made from the picker is placed, not refused as stale', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'video-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 0,
+        ),
+      ];
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+
+    // No sequences at all, which is what a fresh project holds: the picker asks for a
+    // name, MAKES the shot, then places it. Making it is a command, so the project's
+    // revision moves — and the placement used the snapshot taken before that call, was
+    // refused as a revision conflict, and left the timeline empty after two questions.
+    await _tapTimelineCreate(tester, 'Add sequence clip…');
+    await tester.enterText(
+      find.byKey(const ValueKey('sequence-name-field')),
+      'Shot A',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sequence-name-create')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Shot A'));
+    await tester.pumpAndSettle();
+
+    expect(gateway.createdSequences, ['Shot A']);
+    expect(gateway.placedCompoundClips.length, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('placing a sequence clip creates the track it needs', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..sequenceSummaries = const [
+        ProjectSequenceSummary(
+          id: 'sequence-shot',
+          name: 'Shot A',
+          tracks: 1,
+          clips: 1,
+        ),
+      ];
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+    expect(gateway.addTimelineTrackCalls, 0);
+
+    await _tapTimelineCreate(tester, 'Add sequence clip…');
+    await tester.tap(find.textContaining('Shot A'));
+    await tester.pumpAndSettle();
+
+    // The media dialog has always created the track its insert needs. This one
+    // answered "Add an unlocked video track first", which is a chore named instead
+    // of done — two dialogs, two rules, and this one the worse of the two.
+    expect(gateway.addTimelineTrackCalls, 1);
+    expect(gateway.placedCompoundClips.length, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('an empty sequence is still placeable, five seconds long', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'video-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 0,
+        ),
+      ]
+      ..sequenceSummaries = const [
+        ProjectSequenceSummary(
+          id: 'sequence-empty',
+          name: 'Fresh shot',
+          tracks: 0,
+          clips: 0,
+        ),
+      ];
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+
+    await _tapTimelineCreate(tester, 'Add sequence clip…');
+    await tester.tap(find.textContaining('Fresh shot'));
+    await tester.pumpAndSettle();
+
+    // Empty is the state every sequence starts in, and a zero-length clip is one the
+    // engine refuses — so the placeholder has to be a length a person can see and drag.
+    expect(gateway.placedCompoundClips.single.$3, '5/1');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a refused sequence removal says why and keeps the panel', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'shot-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'shot-track': [
+          ProjectTimelineClip(
+            clipId: 'shot-clip',
+            contentKind: ProjectTimelineClipContentKind.compound,
+            sequenceId: 'sequence-shot',
+            sequenceName: 'Shot A',
+            timelineStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+          ),
+        ],
+      }
+      ..removalAnswer = const ProjectActionResult(
+        succeeded: false,
+        errorCode: 'TIMELINE_SEQUENCE_IN_USE',
+        message: 'A sequence is still named by a compound clip.',
+      );
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+
+    await tester.tap(
+      find.byKey(const ValueKey('timeline-clip-shot-clip')),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show sequence contents'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sequence-contents-remove')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sequence-remove-accept')));
+    await tester.pumpAndSettle();
+
+    expect(gateway.removedSequences, ['sequence-shot']);
+    // The engine's own sentence reaches the person: it is the only answer that
+    // says what to do about it.
+    expect(
+      find.textContaining('still draws that sequence'),
+      findsOneWidget,
+      reason:
+          'a bare "could not be removed" sends a person hunting a fault '
+          'that is not there',
+    );
+    expect(
+      find.byKey(const ValueKey('sequence-contents-panel')),
+      findsOneWidget,
+      reason: 'a refused removal leaves the sequence where it was',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a saved transition can be forgotten from the row that made it', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final clip = ProjectTimelineClip(
+      clipId: 'forget-clip',
+      mediaId: 'forget-media',
+      timelineStart: ProjectRationalTime(BigInt.zero, 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'forget-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'forget-track': [clip],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+
+    gateway.lastSession!.transitionPresets.addAll([
+      ProjectTransitionPreset(
+        name: 'Keep me',
+        slug: 'keep-me',
+        kind: 'wipe',
+        kindLabel: 'Wipe',
+        duration: ProjectRationalTime(BigInt.one, 4),
+        summary: 'Wipe for 1/4 (steady), incoming',
+        side: ProjectTransitionSide.incoming,
+      ),
+      ProjectTransitionPreset(
+        name: 'Saved by mistake',
+        slug: 'saved-by-mistake',
+        kind: 'cross_dissolve',
+        kindLabel: 'Cross dissolve',
+        duration: ProjectRationalTime(BigInt.one, 2),
+        summary: 'Cross dissolve for 1/2 (steady), incoming',
+        side: ProjectTransitionSide.incoming,
+      ),
+    ]);
+
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-forget-clip')));
+    await tester.pumpAndSettle();
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey('inspector-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('transition-forget-saved-saved-by-mistake'),
+    );
+    expect(
+      find.byKey(const ValueKey('transition-forget-saved-saved-by-mistake')),
+      findsOneWidget,
+      reason:
+          'a store that can drop a name and a picker that cannot is a dead end '
+          'whose only way out is the terminal',
+    );
+
+    // Backing out of the question removes nothing: the answer is a file on
+    // disk and the store keeps no undo.
+    await tester.tap(
+      find.byKey(const ValueKey('transition-forget-saved-saved-by-mistake')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('transition-forget-confirm')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('transition-forget-cancel')));
+    await tester.pumpAndSettle();
+    expect(
+      gateway.lastSession!.transitionPresets.map((preset) => preset.name),
+      containsAll(<String>['Keep me', 'Saved by mistake']),
+      reason: 'Keep must be a real answer, not a dialog that always deletes',
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey('transition-forget-saved-saved-by-mistake')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('transition-forget-accept')));
+    await tester.pumpAndSettle();
+
+    expect(
+      gateway.lastSession!.transitionPresets.map((preset) => preset.name),
+      isNot(contains('Saved by mistake')),
+      reason: 'the name the person confirmed must be the one the store lost',
+    );
+    expect(
+      gateway.lastSession!.transitionPresets.map((preset) => preset.name),
+      contains('Keep me'),
+      reason: 'forgetting one preset must leave the neighbour alone',
+    );
+    // And the row redraws from the store rather than from the one tap: a chip
+    // that stayed after a delete would offer a cut that is no longer there.
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('transition-saved-saved-by-mistake')),
+      findsNothing,
+      reason: 'the picker must stop offering a transition that was removed',
+    );
+    expect(
+      find.byKey(const ValueKey('transition-saved-keep-me')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('the join is drawn over the clip the picker is standing on', (
     tester,
   ) async {
@@ -15201,6 +15621,12 @@ final Uint8List _onePixelPng = Uint8List.fromList(<int>[
 ]);
 
 class _FakeProjectGateway implements ProjectGateway {
+  /// What a sequence's own timeline answers, so a lane can decide how long a shot is.
+  ///
+  /// Default empty: a sequence that holds nothing has no length of its own, which is the
+  /// case the picker's placeholder covers.
+  List<ProjectSequenceTrack> sequenceTracks = const [];
+
   @override
   Future<ProjectSequenceTimeline> sequenceTimeline(
     ProjectSessionHandle session,
@@ -15211,7 +15637,7 @@ class _FakeProjectGateway implements ProjectGateway {
     projectRevision: 0,
     sequenceId: sequenceId,
     name: 'Shot',
-    tracks: const [],
+    tracks: sequenceTracks,
   );
 
   @override
@@ -15448,6 +15874,10 @@ class _FakeProjectGateway implements ProjectGateway {
     required String arguments,
   }) async => const ProjectActionResult(succeeded: true);
 
+  /// Every sequence the app made, in order, so a lane can tell a create that ran
+  /// from one the picker only asked for.
+  final List<String> createdSequences = [];
+
   @override
   Future<ProjectActionResult> createTimelineSequence(
     ProjectSessionHandle session,
@@ -15457,7 +15887,25 @@ class _FakeProjectGateway implements ProjectGateway {
     required int frameRateDenominator,
     required int canvasWidth,
     required int canvasHeight,
-  }) async => const ProjectActionResult(succeeded: true);
+  }) async {
+    final handle = _session(session);
+    if (current.revision != handle.view.revision) return _revisionConflict();
+    createdSequences.add(name);
+    sequenceSummaries = [
+      ...sequenceSummaries,
+      ProjectSequenceSummary(
+        id: 'sequence-$name',
+        name: name,
+        tracks: 0,
+        clips: 0,
+      ),
+    ];
+    // A real create is a COMMAND, so it bumps the revision. Answering success
+    // without moving it would let a stale snapshot pass every lane while the
+    // packaged app refused the very next call as a REVISION_CONFLICT.
+    _timelineChanged(handle);
+    return ProjectActionResult(succeeded: true, view: handle.view);
+  }
 
   /// Every output that was stated, so a lane can assert WHAT was asked for.
   final List<(String, int?, int?, int?, int?, int?)> sequenceOutputs = [];
@@ -15495,12 +15943,24 @@ class _FakeProjectGateway implements ProjectGateway {
     return const ProjectActionResult(succeeded: true);
   }
 
+  /// Every sequence removal the surface asked for, in order.
+  final List<String> removedSequences = [];
+
+  /// What the engine answers to a removal, so a lane can drive the refusal that
+  /// a person actually meets: a compound clip still drawing the sequence.
+  ProjectActionResult removalAnswer = const ProjectActionResult(
+    succeeded: true,
+  );
+
   @override
   Future<ProjectActionResult> removeTimelineSequence(
     ProjectSessionHandle session,
     ProjectReadModel current, {
     required String sequenceId,
-  }) async => const ProjectActionResult(succeeded: true);
+  }) async {
+    removedSequences.add(sequenceId);
+    return removalAnswer;
+  }
 
   @override
   Future<ProjectActionResult> insertTimelineCompoundClip(
@@ -15510,7 +15970,17 @@ class _FakeProjectGateway implements ProjectGateway {
     required String sequenceId,
     required ProjectRationalTime timelineStart,
     required ProjectRationalTime timelineDuration,
-  }) async => const ProjectActionResult(succeeded: true);
+  }) async {
+    final handle = _session(session);
+    if (current.revision != handle.view.revision) return _revisionConflict();
+    placedCompoundClips.add((trackId, sequenceId, timelineDuration.canonical));
+    _timelineChanged(handle);
+    return ProjectActionResult(succeeded: true, view: handle.view);
+  }
+
+  /// The sequences a picker is offered, and how many times one was placed.
+  List<ProjectSequenceSummary> sequenceSummaries = const [];
+  final List<(String, String, String)> placedCompoundClips = [];
 
   @override
   Future<ProjectSequenceList> listProjectSequences(
@@ -15519,7 +15989,7 @@ class _FakeProjectGateway implements ProjectGateway {
     projectId: 'project',
     projectInstanceId: 'instance',
     projectRevision: 0,
-    items: const [],
+    items: sequenceSummaries,
   );
 
   /// Every batch relink the app asked for, in order.

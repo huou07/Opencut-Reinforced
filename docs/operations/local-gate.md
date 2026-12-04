@@ -1,6 +1,6 @@
 # Local gate — the checks that run on the owner's machines
 
-Last reviewed: 2026-12-03
+Last reviewed: 2026-12-04
 
 Scope: which checks run where, and why CI is no longer the authority. This is
 procedure; the gate's own code is [`scripts/local_gate.sh`](../../scripts/local_gate.sh)
@@ -32,9 +32,20 @@ bash scripts/local_gate.sh debian
 ```
 
 Each host writes `docs/evidence/.local-gate/<label>.json` (git-ignored) with the commit,
-branch, verdict, first failure and duration, so three hosts at one commit can be compared
-without reading three logs. The per-lane logs are at
+branch, verdict, first failure, the lanes it could not run and the duration, so three hosts
+at one commit can be compared without reading three logs. The per-lane logs are at
 `/tmp/or-local-gate-<label>-<lane>.log`.
+
+Two verdicts, not one. `passed` means every lane ran and passed; **`partial` means some
+lanes did not run on this host at all** and the report names them in `"skipped"`. A host
+without Flutter has not found a defect, so `partial` still exits 0 — but it cannot claim to
+have run the whole gate, which is what the script said before this was split out (`flutter
+is not on PATH` printed a line and the report still said `passed`).
+
+The Flutter lanes pick their SDK from `apps/or_app/.dart_tool/package_config.json` rather
+than from `PATH`, because this host has three and the wrong one fails only `flutter test`,
+with `Can't load Kernel binary: Invalid SDK hash.` and exit 253. The gate prints which SDK
+it chose; see [`local-lab.md`](local-lab.md#debian).
 
 The **capacity** journey is opt-in because it downloads a pinned 22 MB clip and encodes
 720 frames:

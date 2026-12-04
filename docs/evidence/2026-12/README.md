@@ -13,6 +13,7 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 | all three hosts run the whole gate | you want to know whether the product passes on hardware other than the machine that wrote it | `docs/evidence/2026-12-04/three-hosts-run-the-gate.md` |
 | a disk that was spent on nothing | you are reclaiming disk space and need to know what is safe | `docs/evidence/2026-12-04/a-disk-that-was-spent-on-nothing.md` |
 | the same disk on two more hosts | you are reclaiming space on Windows or macOS and want the measured rules | `docs/evidence/2026-12-04/the-same-disk-on-two-more-hosts.md` |
+| three controls that reached nothing | you are auditing which features really form a workflow, or why a control in the editor did nothing | `docs/evidence/2026-12-04/three-controls-that-reached-nothing.md` |
 
 ## 2026-12-03
 
@@ -99,3 +100,4 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 | two doors one name | an imported sequence was never classified. | `docs/evidence/2026-12-01/two-doors-one-name.md` |
 | two layers one pass and why it cannot be | Row 234 ended with a sentence I wrote the same day: merging two layers needs ONE pass that composites them in… | `docs/evidence/2026-12-01/two-layers-one-pass-and-why-it-cannot-be.md` |
 | 2026-12-04 | all three hosts run the whole gate | Debian/Windows/macOS at one commit; the detached-child log defect and the hook's missing Windows branch |
+| 2026-12-04 | three controls that reached nothing | four effect kinds no lane could reach, a saved transition that could not be forgotten, and a sequence drill-in drawn behind the Media tab |

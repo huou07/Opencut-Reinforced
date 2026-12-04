@@ -34,9 +34,18 @@ paths without a device run.
 
   ```sh
   # Debian: /home/huou07/or-mission
-  export PATH="$HOME/.cargo/bin:$HOME/or-build/flutter/bin:$PATH"
+  export PATH="$HOME/.cargo/bin:$PATH"
   cd apps/or_app && flutter pub get && flutter analyze --no-pub && flutter test
   ```
+
+  This host has three Flutter SDKs; **do not pick one by habit**. The tree is
+  resolved against whatever `apps/or_app/.dart_tool/package_config.json` names
+  (currently `$HOME/.local/share/flutter`, 3.47.7), and a different SDK on `PATH`
+  fails with `Can't load Kernel binary: Invalid SDK hash.` then
+  `Building native assets failed` and exit 253 — a message that blames the project
+  for a `PATH` mistake. `scripts/local_gate.sh` re-points `PATH` at the resolved SDK
+  and prints which one it chose; after switching deliberately, run `flutter pub get`
+  and delete `apps/or_app/.dart_tool/hooks_runner`.
 
   ```bat
   :: Windows: C:\Users\hp\src\or-mission (cmd.exe, not bash)
