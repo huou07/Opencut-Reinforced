@@ -7814,8 +7814,14 @@ class _AppShellState extends State<AppShell> {
     }
     if (!mounted || !identical(session, _activeSession)) return;
     if (!outcome.succeeded) {
+      // The bridge wrote its own line for every cleanup refusal —
+      // `noise reduction failed: CLEANUP_SILENT_SOURCE` — which names neither what
+      // happened nor what to do. Ask the window's table, whose fallback IS the
+      // engine's message, so a code it does not know still reaches the person.
       _showUnavailable(
-        'Audio cleanup failed: ${outcome.message.isEmpty ? outcome.errorCode : outcome.message}',
+        projectErrorMessage(
+          ProjectGatewayException(outcome.errorCode, outcome.message),
+        ),
       );
       return;
     }

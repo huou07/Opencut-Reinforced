@@ -477,3 +477,58 @@ fn every_scene_edit_refusal_has_a_sentence_in_the_app_table() {
          add them to apps/or_app/lib/project/project_error_message.dart"
     );
 }
+
+/// Every code noise reduction can answer, from the enum that decides them.
+///
+/// `crates/or_app_bridge/src/api/project_media.rs` answered every cleanup failure with
+/// `format!("noise reduction failed: {}", error.code().as_str())`, so a person who pressed
+/// "Clean up audio" on a silent recording read
+///
+///     noise reduction failed: CLEANUP_SILENT_SOURCE
+///
+/// — the engine apologising in its own voice and then naming a wire code, in one line. The
+/// window's table had none of the four `CLEANUP_*` codes, which is why the bridge wrote its
+/// own sentence: there was nothing else to hand it.
+///
+/// Read from `AudioCleanupErrorCode::as_str`, and the `INVALID_ARGUMENTS` arm is left out
+/// because the table has answered that code since the first version of it.
+#[test]
+fn every_audio_cleanup_refusal_has_a_sentence_in_the_app_table() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/or_core/src/audio_cleanup.rs");
+    let source = fs::read_to_string(&path).expect("the cleanup's source is readable");
+    let mut codes: Vec<String> = Vec::new();
+    for (start, _) in source.match_indices("    pub fn as_str(self)") {
+        let body = &source[start..];
+        let Some(end) = body.find("\n    }") else {
+            continue;
+        };
+        let mut rest = &body[..end];
+        while let Some(arrow) = rest.find("=> \"") {
+            let after = &rest[arrow + 4..];
+            let Some(close) = after.find('"') else { break };
+            let code = &after[..close];
+            if code.starts_with("CLEANUP_") {
+                codes.push(code.to_owned());
+            }
+            rest = &after[close + 1..];
+        }
+    }
+    codes.sort();
+    codes.dedup();
+    assert_eq!(
+        codes.len(),
+        4,
+        "the cleanup's codes must still be found; got {codes:?}"
+    );
+    let sentences = app_sentences();
+    let missing: Vec<String> = codes
+        .into_iter()
+        .filter(|code| !sentences.contains(code))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "a person would read the engine's own words for {missing:?}; \
+         add them to apps/or_app/lib/project/project_error_message.dart"
+    );
+}

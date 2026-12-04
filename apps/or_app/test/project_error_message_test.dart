@@ -254,6 +254,31 @@ void main() {
     }
   });
 
+  test('a cleanup refusal says what happened to the recording', () {
+    // The bridge's own line for every one of these is
+    // `noise reduction failed: <CODE>`, so the engine text is a stand-in for that shape.
+    for (final code in const [
+      'CLEANUP_BACKEND_UNAVAILABLE',
+      'CLEANUP_GENERATION_FAILED',
+      'CLEANUP_TIMED_OUT',
+      'CLEANUP_SILENT_SOURCE',
+    ]) {
+      final sentence = projectErrorMessage(
+        _error(code, 'noise reduction failed: $code'),
+      );
+      expect(
+        sentence,
+        isNot(contains('noise reduction failed')),
+        reason: '$code must read as a sentence, not as the bridge apologising',
+      );
+      expect(
+        sentence,
+        isNot(contains('CLEANUP_')),
+        reason: '$code is a wire identifier and nothing a person can act on',
+      );
+    }
+  });
+
   test('an empty message still says something', () {
     expect(projectErrorMessage(_error('SOMETHING_ELSE')), isNotEmpty);
   });

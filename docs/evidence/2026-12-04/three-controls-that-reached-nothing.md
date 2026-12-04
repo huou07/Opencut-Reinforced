@@ -857,6 +857,54 @@ nothing). Proved red by renaming one arm in the table:
     a person would read the engine's own words for ["MOTION_EDIT_UNKNOWN_NODE"]; add them
     to apps/or_app/lib/project/project_error_message.dart
 
+## 19. Noise reduction named its own code twice
+
+The media library's "Clean up audio" action is the one media operation whose refusal the
+BRIDGE worded itself:
+
+```rust
+// crates/or_app_bridge/src/api/project_media.rs:214
+Err(error) => MediaCleanupResultView::failure(
+    error.code().as_str(),
+    format!("noise reduction failed: {}", error.code().as_str()),
+),
+```
+
+so the shell had nothing to ask and printed that line under a prefix of its own:
+
+```dart
+// apps/or_app/lib/shell/app_shell.dart:7818
+'Audio cleanup failed: ${outcome.message.isEmpty ? outcome.errorCode : outcome.message}',
+```
+
+A person who pressed that action on a silent recording read
+
+    Audio cleanup failed: noise reduction failed: CLEANUP_SILENT_SOURCE
+
+— the same fact three times, in two voices, ending in a wire code. None of the four
+`CLEANUP_*` codes had a sentence in the window's table, which is why the bridge wrote its
+own: it is the same absence as sections 15–18, one layer lower, in Rust.
+
+Four sentences added, each saying what happened to the FILE — every one of them ends by
+saying the original was left alone, because the cleanup stages into `.part` and only renames
+on success (`crates/or_core/src/audio_cleanup.rs`). The shell now asks the table with
+`projectErrorMessage(ProjectGatewayException(outcome.errorCode, outcome.message))`, whose
+fallback IS the bridge message, so a code the table does not know is unchanged.
+
+Held three ways:
+
+| where | what it holds |
+|---|---|
+| `crates/or_app_bridge/tests/refusal_sentences.rs::every_audio_cleanup_refusal_has_a_sentence_in_the_app_table` | reads `AudioCleanupErrorCode::as_str` (`crates/or_core/src/audio_cleanup.rs`), keeps only the `CLEANUP_*` arms, asserts exactly four and that each has a sentence |
+| `apps/or_app/test/project_error_message_test.dart::a cleanup refusal says what happened to the recording` | no `noise reduction failed`, no `CLEANUP_` in what a person reads |
+| `apps/or_app/test/widget_test.dart::a failed audio cleanup imports nothing and says so` | end to end: the snackbar says `produced nothing usable`, and the fake's engine message is NOT on screen |
+
+Proven red both ways: renaming the table arm gives
+`a person would read the engine's own words for ["CLEANUP_SILENT_SOURCE"]`; restoring the
+shell's own formatting gives
+`Expected: exactly one matching candidate / Actual: Found 0 widgets with text containing
+produced nothing usable`.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

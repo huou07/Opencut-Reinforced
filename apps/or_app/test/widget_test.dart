@@ -1442,7 +1442,18 @@ void main() {
 
     expect(gateway.cleanUpAudioCalls, 1);
     expect(gateway.importMediaCalls, 0);
-    expect(find.textContaining('the helper is missing'), findsOneWidget);
+    // The bridge's own line for this code is `noise reduction failed:
+    // CLEANUP_GENERATION_FAILED`, which names neither what happened nor what to do, and
+    // the shell used to print the engine's message verbatim. The window's table answers
+    // instead — and `the helper is missing` is a stand-in for an engine message, so it
+    // must NOT be what a person reads.
+    expect(
+      find.textContaining('produced nothing usable'),
+      findsOneWidget,
+      reason: 'a cleanup refusal has to read as a sentence about the recording',
+    );
+    expect(find.textContaining('the helper is missing'), findsNothing);
+    expect(find.textContaining('CLEANUP_GENERATION_FAILED'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

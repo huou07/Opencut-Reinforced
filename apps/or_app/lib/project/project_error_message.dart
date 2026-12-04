@@ -194,6 +194,25 @@ String projectErrorMessage(
   'MOTION_INVALID_DURATION' =>
     'That length is not usable. Enter a duration in seconds greater than zero.',
   'MOTION_INVALID_TIME' => 'That time is outside the scene. Pick a time between the start and the end.',
+  // Noise reduction over a media file (`crates/or_core/src/audio_cleanup.rs`). The
+  // bridge wrote its own sentence for every one of these —
+  // `format!("noise reduction failed: {}", error.code().as_str())` — so a person who
+  // pressed "Clean up audio" on a silent recording read
+  // "noise reduction failed: CLEANUP_SILENT_SOURCE", which names neither what happened
+  // nor what to do about it. `CLEANUP_BACKEND_UNAVAILABLE` and `INVALID_ARGUMENTS` are
+  // the two that can also come straight out of `measure_noise_floor`.
+  'CLEANUP_BACKEND_UNAVAILABLE' =>
+    'The bundled audio tool is missing, so nothing could be cleaned. Reinstall the app '
+        'to restore it.',
+  'CLEANUP_GENERATION_FAILED' =>
+    'The audio tool ran but produced nothing usable, so the original was left as it was. '
+        'Try again, or use a recording with a clearer noise floor.',
+  'CLEANUP_TIMED_OUT' =>
+    'Cleaning that recording took longer than this build allows, so it was stopped and '
+        'the original was left as it was. Clean a shorter section.',
+  'CLEANUP_SILENT_SOURCE' =>
+    'That file has no measurable sound, so there is no noise to remove. Nothing was '
+        'changed.',
   // Turning a code sample into a video: the dialog that does it (`_submit` in
   // `apps/or_app/lib/shell/motion_materialize_dialog.dart`) printed
   // `${outcome.errorCode}: ${outcome.message}` into its status line, and for the codes
