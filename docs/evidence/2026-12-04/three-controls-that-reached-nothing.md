@@ -1250,6 +1250,15 @@ Section 23-24 were verified on Debian at `fc33cbb0`: seven lanes `ok`, 159 s,
 answering, and the three declared-state refusals were read off the harness itself
 rather than assumed.
 
+Sections 23-24 and the per-platform folder fix were verified at `1e3d77e4` on all three
+hosts, each with `"skipped": []`:
+
+| host | verdict | wall clock | command |
+|---|---|---|---|
+| Debian 13 | `passed` | 155 s | `bash scripts/local_gate.sh debian` |
+| macOS 27.2 arm64 | `passed` | 138 s | `bash scripts/local_gate.sh macos` in `~/or-verify` |
+| Windows 11 (MINGW64) | `passed` | 807 s | `bash scripts/local_gate.sh win11` in `C:\Users\hp\or-verify` |
+
 ## The sweep this page came from, in one line
 
 141 shipped scenarios driven on Debian/Xvfb at `7b7767a2`: **123 PASS, 6 FAIL,
