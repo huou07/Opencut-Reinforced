@@ -403,6 +403,35 @@ String projectErrorMessage(
   'MEDIA_ID_ALREADY_EXISTS' =>
     'That item is already in this project. Refresh the library to see it.',
   'MEDIA_SOURCE_ALREADY_EXISTS' => 'That file is already in this project under another entry. Use the existing row instead of importing it again.',
+  // The clip-settings surface (~`crates/or_app_bridge/src/api/project_clip_settings.rs`).
+  // These are the refusals a person meets while dragging in the VIEWER — a corner pin
+  // pulled past its limit, a mask shape the build does not know, a curve point out of
+  // range — and each one used to arrive as the bridge's lowercase fragment under the
+  // gesture: `the four corners must form a convex quad inside ten layer widths` is true
+  // and does not say what to do about the corner in hand.
+  'INVALID_CORNER_PIN' => 'The four corners have to stay in order, forming a shape that is not folded over itself, and inside about ten layer widths. Drag the one you moved back towards the picture.',
+  'INVALID_MASK_SHAPE' => 'That mask shape is not one this build draws. Choose rectangle, ellipse or none.',
+  'INVALID_BLEND_MODE' =>
+    'That blend mode is not one this build draws. Pick another from the list.',
+  'INVALID_CURVE' => 'One of these curve points is outside what the curve can hold. Put it back between 0 and 100 % at a point that is not shared with another.',
+  'INVALID_LUT' => 'The table intensity has to stay between 0 and 100 %.',
+  'LUT_STORAGE' => 'This project has no file on disk yet, so it has no lookup-table folder to read. Save the project, then import the table.',
+  'INVALID_SHADER_REFERENCE' => "This shader's intensity has to stay between 0 and 100 %, and every value it reads has to be inside the range it declares.",
+  'INVALID_KEYFRAME_EASING' => 'That easing is not one this build knows. Choose linear, ease in, ease out, ease in and out, or a spring.',
+  'INVALID_PLAYBACK_RATE' => 'That speed cannot be written exactly: a clip’s rate has to be a whole-number ratio. Pick a speed from the list instead of typing one.',
+  'INVALID_PREVIEW_SPEED' =>
+    'Preview speed has to be 0.25x, 0.5x, 0.75x, 1x, 1.5x or 2x.',
+  // The mixer's groups and the tab strip's playhead (~`timeline.rs`,
+  // `workspace_session.rs`). These are the refusals that arrive when the thing a row
+  // names was removed between the read and the write, which happens in a window whose
+  // project changed underneath it — so each sentence says to look again rather than
+  // repeating the internal id the bridge was holding.
+  'TRACK_NOT_FOUND' => 'That track is no longer in this project. Refresh the project to see the tracks it has.',
+  'BUS_NOT_FOUND' => 'That group is no longer in this project. Refresh the project to see the groups it has.',
+  'INVALID_BUS_STATE' => 'That group state cannot be applied. Set a level between silence and full, and try again.',
+  'INVALID_PLAYHEAD' => 'That playhead position cannot be read: it has to be a plain fraction of a second, such as 3/2.',
+  'INVALID_PROJECT_ID' => 'This window is holding a project identity the engine does not recognise. Reopen the project.',
+  'INVALID_PERFORMANCE_PROFILE' => 'That performance setting is not one this build knows. Pick Automatic, Quality or Speed.',
   // Following or steadying a picture (~`crates/or_app_bridge/src/api/project_tracking.rs`).
   // The panel showed the engine's fragment for these, which is written for a log:
   // `the tracked patch is too small to measure`, `the search radius leaves no part of

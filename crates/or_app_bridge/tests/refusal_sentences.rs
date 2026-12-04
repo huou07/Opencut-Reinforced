@@ -484,6 +484,131 @@ fn every_scene_edit_refusal_has_a_sentence_in_the_app_table() {
     );
 }
 
+/// Every bridge refusal that words itself in lowercase.
+///
+/// The reason this lane exists: a `message` written for a log starts lowercase, and
+/// the app's table's fallback is the message — so an unsentenced code reaches a person
+/// as `the four corners must form a convex quad inside ten layer widths` under the
+/// gesture that produced it. Sixteen codes across the bridge had that shape and five
+/// had no sentence (`BUS_NOT_FOUND`, `INVALID_BUS_STATE`, `INVALID_PLAYHEAD`,
+/// `INVALID_PROJECT_ID`, `TRACK_NOT_FOUND`); nothing made the seventeenth fail, because
+/// the existing gates read ENUMS (`OperationErrorCode`) and this surface writes its
+/// codes inline.
+///
+/// The test is on the SHAPE, not on a list: any `code: "…"` followed by a `message:`
+/// that begins with a lowercase letter is a refusal addressed to whoever wrote the
+/// bridge, not to whoever is using it.
+#[test]
+fn every_lowercase_bridge_refusal_has_a_sentence_in_the_app_table() {
+    let mut offenders: Vec<(String, String, String)> = Vec::new();
+    for relative in bridge_sources() {
+        let source = fs::read_to_string(&relative).expect("a bridge source is readable");
+        // Test modules hold deliberate fragments (`assert_eq!(view.code, "…")` and
+        // fixtures), and a lane that reads them would fail on its own scaffolding.
+        let source = match source.find("#[cfg(test)]") {
+            Some(index) => source[..index].to_owned(),
+            None => source,
+        };
+        let mut rest = source.as_str();
+        while let Some(at) = rest.find("code: \"") {
+            rest = &rest[at + 7..];
+            let Some(close) = rest.find('"') else { break };
+            let code = rest[..close].to_owned();
+            let Some(message_at) = rest.find("message: ") else {
+                continue;
+            };
+            // Only the message that belongs to THIS code: the next `code:` wins.
+            let next_code = rest.find("code: \"").unwrap_or(rest.len());
+            if message_at > next_code {
+                continue;
+            }
+            // The message has to BE a literal here, not merely be followed by one
+            // somewhere later in the file: `message: String::new()` and
+            // `message: error.to_string()` are two shapes that are not worded at all,
+            // and an earlier version of this reader picked up the next unrelated
+            // string constant after them (`"group"`, `"image/png"`) and reported two
+            // codes that have nothing wrong with them.
+            let mut tail = rest[message_at + "message: ".len()..].trim_start();
+            let Some(after_format) = tail.strip_prefix("format!(") else {
+                let Some(after_quote) = tail.strip_prefix('"') else {
+                    continue;
+                };
+                tail = after_quote;
+                let Some(literal) = tail.split('"').next() else {
+                    continue;
+                };
+                let first = literal.trim_start().chars().next();
+                if first.is_some_and(char::is_lowercase) {
+                    offenders.push((
+                        code,
+                        relative.display().to_string(),
+                        literal.trim_start().chars().take(60).collect(),
+                    ));
+                }
+                continue;
+            };
+            let Some(after_quote) = after_format.trim_start().strip_prefix('"') else {
+                continue;
+            };
+            let Some(literal) = after_quote.split('"').next() else {
+                continue;
+            };
+            let first = literal.trim_start().chars().next();
+            if first.is_some_and(char::is_lowercase) {
+                offenders.push((
+                    code,
+                    relative.display().to_string(),
+                    literal.trim_start().chars().take(60).collect(),
+                ));
+            }
+        }
+    }
+    assert!(
+        offenders.len() >= 16,
+        "the lowercase refusals must still be found; got {}",
+        offenders.len()
+    );
+    let sentences = app_sentences();
+    let missing: Vec<String> = offenders
+        .iter()
+        .filter(|(code, _, _)| !sentences.contains(code))
+        .map(|(code, file, text)| format!("{code} ({file}: \"{text}\")"))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "these refusals are worded for a log and would reach a person verbatim; \
+         add a sentence to apps/or_app/lib/project/project_error_message.dart: {missing:#?}"
+    );
+}
+
+/// Every Rust file that can answer a person with a code.
+fn bridge_sources() -> Vec<std::path::PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/or_app_bridge/src");
+    let mut files = Vec::new();
+    let mut pending = vec![root];
+    while let Some(directory) = pending.pop() {
+        let Ok(entries) = fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let is_generated = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("frb_generated"));
+            if path.extension().is_some_and(|kind| kind == "rs") && !is_generated {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
 /// Every code the tracking surface can answer.
 ///
 /// Read from the whole file rather than from `tracking_error`'s `match`, because two

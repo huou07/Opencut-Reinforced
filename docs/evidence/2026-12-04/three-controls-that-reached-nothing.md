@@ -1235,6 +1235,54 @@ Two things the new lane taught, both recorded because the first version got them
   lane now subtracts the codes the tracking surface raises, read from its file, so the
   next surface that shares the table does not have to be added by name.
 
+## 26. Sixteen refusals were worded for a log, and five of them had no sentence
+
+Section 25 asked the question of one surface. This asks it of the whole bridge, by the
+only property that separates a refusal written for a person from one written for a log:
+a `message` that starts with a lowercase letter.
+
+    the four corners must form a convex quad inside ten layer widths
+    an adjustment layer has no picture to warp
+    the table intensity must be between 0 and 100%
+    that group is not in this project
+    a playhead is numerator/denominator
+    the project id could not be parsed
+    keyframe easing must be linear, ease_in, ease_out, …
+
+Sixteen codes had that shape across `crates/or_app_bridge/src/**`; the app's table —
+whose FALLBACK is exactly that message — knew eleven of them. The five it did not know
+reached a person verbatim, under the gesture that produced them: a corner pin pulled
+past its limit, a curve point out of range, a mixer group whose row was still on screen.
+
+Eleven sentences added. Two of the five are worth naming: `INVALID_PROJECT_ID` is a
+window holding a project identity the engine does not recognise, so the sentence says
+to reopen the project rather than naming the id; `INVALID_PLAYHEAD` arrives from the tab
+strip and says what shape the value has to be.
+
+Held by
+`crates/or_app_bridge/tests/refusal_sentences.rs::every_lowercase_bridge_refusal_has_a_sentence_in_the_app_table`
+— eleven lanes in that file now (from seven at the start of this session). The lane is
+on the SHAPE, not a list: it walks every non-generated `.rs` under
+`crates/or_app_bridge/src`, cuts the `#[cfg(test)]` module off each, and pairs each
+`code: "…"` with the `message:` that follows it before the next `code:`. Red-proven by
+renaming the `INVALID_CORNER_PIN` arm:
+
+    "INVALID_CORNER_PIN (…/project_clip_settings.rs: \"the four corners must form a
+     convex quad inside ten layer wi\")"
+    "INVALID_CORNER_PIN (…/project_clip_settings.rs: \"an adjustment layer has no
+     picture to warp\")"
+
+Two defects in the lane itself, both found by running it against code that was already
+correct:
+
+- It first read the message as "the next string literal anywhere after `message:`",
+  which picked up unrelated constants past `message: String::new()` and
+  `message: error.to_string()`. It reported `OK (…: "group")` and
+  `INVALID_CACHE_KEY (…: "image/png")` — two codes with nothing wrong with them. The
+  reader now requires the literal to BE the message (`"…"` or `format!("…")`).
+- The floor of sixteen is a guard on the reader, not on the code: a regex that silently
+  stopped matching would otherwise pass by finding nothing.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
