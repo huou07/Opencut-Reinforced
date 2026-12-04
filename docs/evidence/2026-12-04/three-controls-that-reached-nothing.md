@@ -344,17 +344,19 @@ clippy, format, flutter-static, flutter-analyze, flutter-tests → all `ok`, 155
 Rust lanes are untouched by the ceiling fix (`crates/or_app_bridge` compiles, its
 4 lanes pass).
 
-After the gate fixes in section 7, the same commit `63e0ad39` gives all seven lanes
-`ok` on all three hosts, each with `"skipped": []`:
+After the gate fixes in section 7, `53943a26` gives all seven lanes `ok` on all three
+hosts, each with `"skipped": []`:
 
 | host | verdict | wall clock | report |
 |---|---|---|---|
 | Debian 13 | `passed` | 156 s | `docs/evidence/.local-gate/debian.json` |
-| macOS 27.2 arm64 | `passed` | 143 s | `docs/evidence/.local-gate/macos.json` |
-| Windows 11 (MINGW64) | `passed` | 1 282 s | `docs/evidence/.local-gate/win11.json` |
+| macOS 27.2 arm64 | `passed` | 140 s | `docs/evidence/.local-gate/macos.json` |
+| Windows 11 (MINGW64) | `passed` | 654 s | `docs/evidence/.local-gate/win11.json` |
 
-The Windows wall clock is eight times the Debian one because its rust lane builds the
-whole workspace from cold in that worktree; Debian and macOS reuse warm targets.
+The same host reported 1 282 s on `63e0ad39` with the same tree: that run built the
+workspace from cold in a worktree that had never been compiled, and the second reused
+the target directory. The cold number is the honest cost of a first run on Windows,
+and it is the reason the report carries `seconds` at all.
 
 ## One dead field removed
 
