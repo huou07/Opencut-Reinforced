@@ -315,7 +315,7 @@ fn the_text_catalog_says_what_the_json_catalog_says() {
     // sentence can only go red after somebody has already shipped the defect is not a
     // guard, so this half reads the source and refuses the SHAPE — a catalog printer
     // that names a command id.
-    let source = read_source("../src/commands.rs");
+    let source = read_command_sources();
     let printer = source
         .split("\"commands\" =>")
         .nth(1)
@@ -366,7 +366,7 @@ fn every_dispatchable_verb_is_documented() {
     // The noun list and every verb list ARE constants in `commands.rs` and `main.rs`. Reading
     // them is the same question — is every dispatched verb documented — asked of the file
     // rather than of a copy of it, which is why the sentence-table gates next door do the same.
-    let commands = read_source("../src/commands.rs");
+    let commands = read_command_sources();
     let main = read_source("../src/main.rs");
     // `commands` and `queries` are in the same list but they are LISTS, not nouns with verbs:
     // they print the catalogs and take no action word. Excluding them by name rather than by
@@ -418,6 +418,35 @@ fn every_dispatchable_verb_is_documented() {
             );
         }
     }
+}
+
+/// Every file the CLI's noun surface is written in, joined into one text.
+///
+/// These lanes ask questions of the source — is this constant's verbs what the `match` arms on,
+/// does any refusal spell its own verb list — and the source used to be one file. When
+/// `run_timeline` moved to `src/commands/timeline.rs` the lanes that looked for it answered
+/// `run_timeline is in commands.rs`, which is the reader being wrong about where the code lives
+/// rather than the code being wrong. Reading the whole surface means the next split is a move,
+/// not a red lane: `src/commands.rs` first, then every `src/commands/*.rs` in name order.
+fn read_command_sources() -> String {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = vec![root.join("commands.rs")];
+    let mut nested: Vec<std::path::PathBuf> = std::fs::read_dir(root.join("commands"))
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .filter(|path| path.extension().is_some_and(|kind| kind == "rs"))
+                .collect()
+        })
+        .unwrap_or_default();
+    nested.sort();
+    files.extend(nested);
+    files
+        .iter()
+        .map(|path| std::fs::read_to_string(path).expect("a command source file is readable"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// A sibling source file, read as text.
@@ -540,7 +569,7 @@ fn a_verb_with_no_options_says_it_takes_none() {
 /// nearly published as a verb that way). Only depth 1 inside the noun's own `match action` counts.
 #[test]
 fn every_noun_table_matches_the_arms_that_dispatch_it() {
-    let commands = read_source("../src/commands.rs");
+    let commands = read_command_sources();
     let mut checked = 0;
     for (function, noun) in [
         ("run_project", "project"),
@@ -683,7 +712,7 @@ fn quoted_actions(line: &str) -> Vec<String> {
 /// words are currently correct.
 #[test]
 fn no_noun_sentence_spells_a_verb_list_of_its_own() {
-    let commands = read_source("../src/commands.rs");
+    let commands = read_command_sources();
     // `expected <something>` inside a quoted string, where <something> is prose rather than a
     // `{}` placeholder, is a hand-written list. `expected {}` is the templated form.
     let mut offenders: Vec<String> = Vec::new();

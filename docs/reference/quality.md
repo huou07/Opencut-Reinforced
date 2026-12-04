@@ -786,7 +786,7 @@ Still open, stated as limits rather than as work in progress:
    physical-device performance are unproven.
 5. Clean-machine install/upgrade/uninstall is unverified.
 6. The largest sources are still single files — `apps/or_app/lib/shell/app_shell.dart`
-   (down to 5051 lines after its recovery decisions and dialogs moved to
+   (9 674 lines, up from the 5 051 it had when its recovery decisions and dialogs moved to
    `apps/or_app/lib/shell/project_recovery.dart` and
    `apps/or_app/lib/shell/project_recovery_dialogs.dart`) and
    `apps/or_app/lib/screens/editor_shell_preview_screen.dart`, and
@@ -800,7 +800,12 @@ Still open, stated as limits rather than as work in progress:
    `crates/or_app_bridge/src/api/timeline.rs`, the preview transport and
    preparation calls to `crates/or_app_bridge/src/api/project_preview.rs`, and
    the clip settings commands (visual, audio, speed, reverse, freeze) to
-   `crates/or_app_bridge/src/api/project_clip_settings.rs` — and
+   `crates/or_app_bridge/src/api/project_clip_settings.rs` — and the
+   `or timeline` verb's 48 helpers (4 831 lines, `run_timeline` alone 3 414) moved
+   out of `crates/or_cli/src/commands.rs` into
+   `crates/or_cli/src/commands/timeline.rs`, a MOVE resolved from the call graph
+   (every item there is reached from `run_timeline` and from nothing else), which
+   is why the parent still holds the other fifteen nouns at 9 804 lines — and
    `crates/or_core/src/application` is a
    module whose `mod.rs` still carries request dispatch and the command catalog,
    while the suite is split into `crates/or_core/src/application/tests/` with one

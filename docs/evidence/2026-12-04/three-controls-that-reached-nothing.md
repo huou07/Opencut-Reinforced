@@ -905,6 +905,59 @@ shell's own formatting gives
 `Expected: exactly one matching candidate / Actual: Found 0 widgets with text containing
 produced nothing usable`.
 
+## 20. `or timeline` was one 3 414-line function inside a 14 621-line file
+
+`crates/or_cli/src/commands.rs` held every `or` verb in one module. Measured before touching
+it: 14 621 lines, 265 top-level items (232 `fn`, 18 `const`, 5 `struct`, 3 `impl`, 1 `enum`,
+4 `use`, 2 `mod`), and `fn run_timeline(args: &[OsString], json: bool) ->
+Result<String, CliError>` alone ran from line 6 441 to 9 854 — 3 414 lines of one function.
+
+The split was resolved from the CALL GRAPH, not from the size of anything. Taking
+`run_timeline` and closing over "reached from it and from nothing else" gave 48 items and
+4 797 lines; extending each upward over its own `///`, `#[…]` and `//` lines merged them into
+15 contiguous ranges totalling 4 818 lines. Nothing else in the file reached any of the 48:
+
+| | before | after |
+|---|---|---|
+| `crates/or_cli/src/commands.rs` | 14 621 lines | 9 804 lines |
+| `crates/or_cli/src/commands/timeline.rs` | — | 4 831 lines (48 items, `run_timeline` `pub(super)`) |
+
+What stayed in the parent, deliberately: the two noun tables, `run` and the dispatch, and every
+shared parser a noun uses (`parse_cli_rational`, `parse_track_id`, `rational_value`, …) — the
+moved text reaches those through `use super::*;`. So "where does `or timeline` go" still has one
+answer in one place, and there is no second copy of a parser.
+
+Two defects the move itself produced, both fixed:
+
+- **The private enum was narrowed.** The module declaration was inserted by anchoring on
+  `enum CommandOutput {`, and the replacement dropped its `pub(super)`. `crates/or_cli/src/main.rs`
+  has matched on that enum since it existed, so the build answered
+  `error[E0603]: enum `CommandOutput` is private` twice, at `crates/or_cli/src/main.rs:55` and
+  `:59`. This is the same failure a text edit produces every time: the anchor is the thing you
+  are changing.
+- **The test reader was wrong about where the code lives.** Six lanes in
+  `crates/or_cli/tests/commands.rs` read the source as text, and
+  `every_noun_table_matches_the_arms_that_dispatch_it` panicked with
+  `run_timeline is in commands.rs` — a true statement about the file's NEW shape and a false one
+  about the code. The fix is a reader that reads the surface rather than one file:
+  `read_command_sources()` returns `src/commands.rs` followed by every `src/commands/*.rs` in
+  name order, so the next split is a move instead of six red lanes. Proven still able to fail by
+  renaming one arm in the new file:
+
+      run_timeline and timeline's table disagree: dispatched but not in the table ["snapz"],
+      in the table but not dispatched ["snap"]
+
+One defect the move EXPOSED, in the same family as section 8's stapled doc comments:
+`timeline_buses` was carrying `timeline_track_state`'s doc comment — the paragraph
+"Reads one track's state through the attached session … a `set-track-state` that carried only
+the fader once erased the effect stack" sat directly above a function that reads audio BUSES,
+with its real subject 60 lines below. The doc-comment blocks were adjacent with no blank-line
+paragraph break between them, which is why no scanner saw it and why the function that lost its
+doc never complained. Both now open with their own paragraph.
+
+Nothing here is a new crate, module tree or abstraction: it is one file becoming two, with one
+visibility change (`pub(super) fn run_timeline`).
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
