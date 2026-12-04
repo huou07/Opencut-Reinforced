@@ -575,6 +575,94 @@ line showed `macos_ffmpeg_install_root: .dart_tool/macos-ffmpeg-install` and
 directory with `include/` and `lib/`. The manifest defect was found by reading the exception
 the next run produced, which the first run had truncated.
 
+## 14. Three journeys that asserted the opposite of a working machine
+
+The first long sweep over every shipped journey (139 scenario files, Debian/Xvfb,
+software GL) found a class of failure that is neither a product defect nor a host
+defect: scenarios that are TRUE on the machine they were written for and FALSE on a
+machine that is set up.
+
+`companion-tools-catalog` and `companion-install-uninstall` assert that the glTF
+renderer is NOT installed — that is where the Setup button, the download page and the
+install-then-remove journey come from. `companion-lottie-run` starts the Lottie
+renderer's background job, which needs that renderer installed. This host has glTF
+0.137.0 installed and Lottie missing, so the first two failed at
+
+    step 19 (expect) not_found: {'key': 'companion-tool-gltf-setup'}
+    step 7 (expect)  not_found: {'key': 'companion-tool-gltf-setup'}
+
+and the third at `step 9 (expect_text) not_found: no visible text "Choose a file and
+run…"` — because with Lottie missing its row draws the Setup control, not the job
+button. Each is an accurate statement about THIS machine and reads, in a sweep log, as
+a product that lost a control.
+
+All three carried the answer already, as prose:
+
+    "precondition": "the glTF companion is not installed in ~/.or/companions, so the
+    row offers Setup; the run installs it (needs `npm` and network) and then removes
+    it again"
+
+Nothing read that field. The harness printed it (`== precondition: … ==`) and then ran
+the scenario anyway, which is worse than not having it: a declaration the runner
+ignores looks like coverage. This is the same shape as `hosts`, which became
+`require_supported_host` after `speech-runtime-install` hung four minutes inside a
+download dialog on a host that could not install the engine.
+
+**The fix has two halves.** A scenario may now declare machine state, and the harness
+checks it before anything launches:
+
+```json
+"requires": {
+  "companion": {
+    "gltf": "missing"
+  }
+}
+```
+
+`require_companion_state` (`scripts/or_ui.py`) reads the built CLI's own
+`or tools list --json` — the same answer the panel is about to draw, so a scenario
+cannot disagree with the app about what is installed — and refuses with a sentence that
+names both states and the folder:
+
+    BLOCKED: this scenario needs gltf to be missing, and it is ready in
+    /home/huou07/.or/companions
+      settle with: run this scenario on a host set up that way, or set
+      OR_COMPANION_ROOT to a folder that holds only the companions it needs
+      (declared: gltf=missing)
+
+The settle line names the mechanism that actually works:
+`OR_COMPANION_ROOT` (`crates/or_tools/src/process.rs:26 COMPANION_ROOT_ENV`,
+`:49 companion_root()`), and pointing it at an empty directory makes
+`or tools list --json` answer `gltf missing` — measured. The harness never installs a
+companion to satisfy a scenario: `npm i puppeteer-lottie` is 500 MB of host mutation,
+and a verification lane does not change host privileges. This host could then run the
+catalog journey by declaring the folder, and cannot run the Lottie one at all, which is
+`BLOCKED` with a reason rather than `FAIL` with a shrug.
+
+**The second half is why the sweep was expensive to read.** Linux and Windows answered
+
+    the scenario runner exited 1:   Test failed. See exception logs above. |
+    The test description was: OR UI scenario |    | 00:08 +0 -1: (tearDownAll)
+
+while macOS named the step. The transcript the Linux runner had already written held
+
+    step 19 (expect) not_found: {'key': 'companion-tool-gltf-setup'} -
+    no widget matched {key: companion-tool-gltf-setup}
+
+— the entire answer, in a file beside the report, which is why every failure in this
+session cost an extra file read. One `failure_reason(steps, completed, target)` in
+`scripts/or_ui.py` now serves all three runners and prints the step, its op, its status,
+its selector and its detail; an app that died before the first step still gets the log
+tail. Asserted hermetically in `scripts/test_or_ui.py` (no Xvfb needed) for all three
+targets, plus the no-transcript half. The first sweep line after the change read
+`FAIL effect-bypass :: … step 23 (wait_label) timeout: {'label_regex': 'Saved'} - no
+control labelled /Saved/ appeared within 20000ms`, which is the whole point.
+
+Not every sweep failure was this class: `assistant-edit` and `assistant-motion` drive the
+real DeepSeek Harness over ACP/MCP and fail on `step 22 (wait_label): no control labelled
+/.*Hello from AI.*/ appeared within 120000ms` on a host with no harness reachable — an
+environment dependency, recorded as such, not a product verdict.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
@@ -617,11 +705,18 @@ commands` 66 passed, `cargo fmt --all -- --check` clean, `cargo clippy --workspa
 `{"label": "macos", "status": "passed", "seconds": 226, "skipped": []}` — in the working
 copy that already had `apps/or_app/.dart_tool` and a staged FFmpeg prefix.
 
-Sections 12 and 13 were verified on Debian at `3faf69f8` + this tree: seven lanes `ok`,
-162 s, `"skipped": []`; `python3 -m unittest scripts.test_or_ui` 8 tests OK;
+Sections 12-14 were verified on Debian at `3faf69f8` + this tree: seven lanes `ok`,
+162 s, `"skipped": []`; `python3 -m unittest scripts.test_or_ui` 12 tests OK;
 `python3 -m unittest scripts.test_linux_ui_preflight` 26 tests OK;
 `bash scripts/check-repo.sh` passed (1822 tracked files). The seven effect journeys
 whose assertions section 12 corrected each re-ran to `OR_UI=PASS` on Debian/Xvfb.
+
+Section 14 was verified by running it: the two glTF journeys refuse with the sentence
+quoted above on this host (glTF 0.137.0 installed) and pass the precondition check with
+`OR_COMPANION_ROOT=/tmp/empty-companions`, where `or tools list --json` answers
+`gltf missing`; `companion-lottie-run` refuses because Lottie is not installed. The
+`failure_reason` half is asserted by two hermetic lanes and was seen in the sweep log
+itself.
 
 The macOS failures recorded above and in section 13 were host and history defects, not
 product regressions, and the pattern is the same both times: a precondition a fresh

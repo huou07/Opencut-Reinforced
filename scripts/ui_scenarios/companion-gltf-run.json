@@ -1,6 +1,11 @@
 {
   "name": "companion-gltf-run",
   "harness": "or_ui",
+  "requires": {
+    "companion": {
+      "gltf": "ready"
+    }
+  },
   "description": "The glTF renderer's job from the panel: it asks for a model, renders a frame sequence and stitches it into one WebM clip, all from one button.",
   "viewport": {
     "width": 1440,

@@ -89,6 +89,28 @@ paths without a device run.
   launch then fails with `Failed to foreground app; open returned 1`, which names
   the window server and means a missing library. The run log says
   `staged N FFmpeg dylibs into the debug bundle` on every macOS run.
+- A scenario that depends on HOST STATE declares it, and the harness refuses rather
+  than fails. Two fields, both checked before anything launches:
+  `hosts` (`require_supported_host`, a scenario that cannot run on this OS at all) and
+  `requires.companion` — a map from companion tool to `ready` or `missing`, read from
+  the built CLI's own `or tools list --json` (`require_companion_state`). The second
+  exists because three shipped journeys assert the OPPOSITE of what a working machine
+  has: `companion-tools-catalog` and `companion-install-uninstall` assert glTF is
+  missing so a Setup button exists, and `companion-lottie-run` starts the Lottie
+  renderer's job. On a host with glTF installed they failed at
+  `step 19 (expect) not_found: {'key': 'companion-tool-gltf-setup'}` — a true
+  statement about the machine, read as a product defect — and the `precondition`
+  prose they carried was enforced by nothing. The refusal names the tool, both states
+  and the folder: `this scenario needs gltf to be missing, and it is ready in
+  /home/huou07/.or/companions`, with `OR_COMPANION_ROOT` in the settle line. The
+  harness never installs a companion: `npm i puppeteer-lottie` is 500 MB of host
+  mutation, and a verification lane does not change host privileges.
+- Every runner prints the failing STEP, not the harness. Linux and Windows used to
+  answer `the scenario runner exited 1:   Test failed. See exception logs above.` while
+  macOS named the step; the transcript already held
+  `step 9 (expect_text) not_found no visible text "Choose a file and run…"`. One
+  `failure_reason()` now serves all three (`scripts/or_ui.py`), asserted hermetically
+  by `scripts/test_or_ui.py`.
 
 ## The workspace suite, measured on three hosts at `ad533b7c`
 

@@ -120,6 +120,18 @@ def load_scenario(path: Path) -> dict:
             f"{path}: hosts must be a non-empty list drawn from "
             + ", ".join(sorted(HARNESS_TARGETS))
         )
+    requires = payload.get("requires")
+    if requires is not None:
+        if not isinstance(requires, dict):
+            raise ScenarioError(f"{path}: requires must be an object")
+        companions = requires.get("companion", {})
+        if not isinstance(companions, dict) or any(
+            state not in COMPANION_STATES for state in companions.values()
+        ):
+            raise ScenarioError(
+                f"{path}: requires.companion maps a tool to "
+                + " or ".join(sorted(COMPANION_STATES))
+            )
     for index, step in enumerate(payload["steps"]):
         if not isinstance(step, dict) or not step.get("op"):
             raise ScenarioError(f"{path}: step {index} has no op")
@@ -274,6 +286,92 @@ def require_supported_host(payload: dict, target: str) -> None:
     )
 
 
+# The two states a companion row can be in as far as a journey cares. A tool that
+# answered is `ready`; one whose folder is empty, absent, or holding a failed install
+# is `missing` (the CLI collapses `broken` into `missing` for this purpose, because a
+# journey cannot tell them apart on screen either -- both offer Setup).
+COMPANION_STATES = frozenset({"ready", "missing"})
+
+
+def companion_states() -> dict[str, str] | None:
+    """What `or tools list --json` says about this machine, or None without a CLI.
+
+    The harness already names the built CLI to the app for the assistant journeys;
+    this reads the same answer for the catalog. It never installs anything: the
+    repo's rule is that a verification lane does not change host privileges, and
+    `npm i puppeteer-lottie` is 500 MB of host mutation.
+    """
+    for candidate in ("target/debug/or", "target/release/or"):
+        built = ROOT / candidate
+        if not built.is_file():
+            continue
+        completed = subprocess.run(
+            [str(built), "tools", "list", "--json"],
+            cwd=str(ROOT), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=120,
+        )
+        if completed.returncode != 0:
+            return None
+        try:
+            listing = json.loads(completed.stdout)
+        except json.JSONDecodeError:
+            return None
+        return {
+            str(tool.get("id")): str(tool.get("state"))
+            for tool in listing.get("tools", [])
+        }
+    return None
+
+
+def companion_mismatch(wanted: dict[str, str], observed: dict[str, str]) -> str | None:
+    """The first tool whose state is not what the scenario declared, in words."""
+    for tool, state in sorted(wanted.items()):
+        actual = observed.get(tool, "missing")
+        if actual != state:
+            return (
+                f"this scenario needs {tool} to be {state}, and it is {actual} "
+                f"in {or_companion_root()}"
+            )
+    return None
+
+
+def or_companion_root() -> str:
+    """Where the CLI keeps companions, so the refusal names a path a person can look at."""
+    return os.environ.get("OR_COMPANION_ROOT") or str(Path.home() / ".or" / "companions")
+
+
+def require_companion_state(payload: dict) -> None:
+    """Refuses a journey whose companion precondition this machine does not meet.
+
+    `companion-lottie-run` starts the Lottie renderer's job, `companion-tools-catalog`
+    and `companion-install-uninstall` assert that glTF is NOT installed. All three are
+    correct on a host set up for them and all three FAIL on a host that is not --
+    `expect not_found: no widget matched {key: companion-tool-gltf-setup}` is a true
+    statement about a machine where glTF is already there, and reads as a product
+    defect in the sweep. The `precondition` field these scenarios carried was prose
+    that nothing enforced, which is the same shape of bug as `hosts` before it was
+    checked.
+
+    A missing CLI is not a refusal: a host with no built binary already gets a
+    different, honest answer from whichever runner it reaches.
+    """
+    wanted = (payload.get("requires") or {}).get("companion") or {}
+    if not wanted:
+        return
+    observed = companion_states()
+    if observed is None:
+        return
+    mismatch = companion_mismatch(wanted, observed)
+    if mismatch is None:
+        return
+    state = ", ".join(f"{tool}={wanted[tool]}" for tool in sorted(wanted))
+    raise Blocked(
+        mismatch,
+        "run this scenario on a host set up that way, or set OR_COMPANION_ROOT to "
+        f"a folder that holds only the companions it needs (declared: {state})",
+    )
+
+
 def stage_fixtures(payload: dict, report_dir: Path) -> None:
     """Copy host fixtures into the report directory before the app reads them.
 
@@ -334,6 +432,38 @@ def stage_fixtures(payload: dict, report_dir: Path) -> None:
 
 
 # -- execution -------------------------------------------------------------
+def failure_reason(steps: list[dict], completed, target: str) -> str:
+    """One sentence naming the STEP that failed, or the tail of the log.
+
+    The transcript every runner already writes holds the failing step, its op and
+    its detail, and the macOS and Android runners said so. Linux and Windows did
+    not: they answered
+
+        the scenario runner exited 1:   Test failed. See exception logs above. |
+        The test description was: OR UI scenario |    | 00:08 +0 -1: (tearDownAll)
+
+    which names the harness and nothing about the app. Every sweep runs on Linux,
+    so that is the host where a person most needs the sentence -- and in practice
+    the report.json beside it already held `step 9 (expect_text) not_found no
+    visible text "Choose a file and run…"`, which is the whole answer. A runner
+    that writes the diagnosis to a file and prints a shrug costs a reader a file
+    read per failure and hides the diagnosis from anyone reading a log.
+    """
+    failing = [
+        (step.get("index", position), step) for position, step in enumerate(steps)
+        if step.get("status") != "ok"
+    ]
+    if failing:
+        index, step = failing[0]
+        detail = step.get("detail") or step.get("error") or step.get("reason") or ""
+        return (
+            f"step {index} ({step.get('op')}) {step.get('status')}: "
+            f"{step.get('selector')} - {detail}".strip()
+        )
+    tail = [line for line in (completed.stdout + completed.stderr).splitlines() if line.strip()][-8:]
+    return f"the {target} runner exited {completed.returncode}: " + " | ".join(tail)
+
+
 def run_linux(payload: dict, report_dir: Path) -> int:
     require_linux_tools()
     report_dir.mkdir(parents=True, exist_ok=True)
@@ -396,13 +526,12 @@ def run_linux(payload: dict, report_dir: Path) -> int:
             "free the named precondition (see the run log) and rerun this harness",
         )
     if completed.returncode != 0:
-        reason = (completed.stdout + completed.stderr).strip().splitlines()[-8:]
+        steps = read_transcript(artifacts, payload["name"]).get("steps", [])
         payload_out = {
             "harness": "or_ui", "target": "linux", "result": "FAIL",
-            "reason": "the scenario runner exited "
-                      f"{completed.returncode}: " + " | ".join(reason),
+            "reason": failure_reason(steps, completed, "linux"),
             "log": str(report_dir / "run.log"),
-            "steps": read_transcript(artifacts, payload["name"]).get("steps", []),
+            "steps": steps,
         }
         (report_dir / "report.json").write_text(json.dumps(payload_out, indent=2) + "\n")
         print(f"RESULT: OR_UI=FAIL ({payload['name']})")
@@ -490,21 +619,7 @@ def run_macos(payload: dict, report_dir: Path) -> int:
             passed = finish(report_dir, artifacts, payload, "macos")
             return passed
         steps = read_transcript(artifacts, payload["name"]).get("steps", [])
-        failing = [
-            (index, step) for index, step in enumerate(steps)
-            if step.get("status") != "ok"
-        ]
-        if failing:
-            index, step = failing[0]
-            detail = step.get("detail") or step.get("error") or step.get("reason") or ""
-            reason_text = (
-                f"step {index} ({step.get('op')}) {step.get('status')}: "
-                f"{step.get('selector')} - {detail}".strip()
-            )
-        else:
-            reason = [line for line in (completed.stdout + completed.stderr).splitlines()
-                      if line.strip()][-8:]
-            reason_text = "the scenario runner exited " + f"{completed.returncode}: " + " | ".join(reason)
+        reason_text = failure_reason(steps, completed, "macos")
         payload_out = {
             "harness": "or_ui", "target": "macos", "result": "FAIL",
             "reason": reason_text,
@@ -583,20 +698,7 @@ def run_windows(payload: dict, report_dir: Path) -> int:
         f"{completed.stdout}\n{completed.stderr}\n", encoding="utf-8")
     if completed.returncode != 0:
         steps = read_transcript(artifacts, payload["name"]).get("steps", [])
-        failing = [(index, step) for index, step in enumerate(steps)
-                   if step.get("status") != "ok"]
-        if failing:
-            index, step = failing[0]
-            detail = step.get("detail") or step.get("error") or step.get("reason") or ""
-            reason_text = (
-                f"step {index} ({step.get('op')}) {step.get('status')}: "
-                f"{step.get('selector')} - {detail}".strip()
-            )
-        else:
-            reason = [line for line in (completed.stdout + completed.stderr).splitlines()
-                      if line.strip()][-8:]
-            reason_text = ("the scenario runner exited "
-                           f"{completed.returncode}: " + " | ".join(reason))
+        reason_text = failure_reason(steps, completed, "windows")
         payload_out = {
             "harness": "or_ui", "target": "windows", "result": "FAIL",
             "reason": reason_text,
@@ -896,6 +998,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"== precondition: {precondition} ==")
     try:
         require_supported_host(payload, args.target)
+        require_companion_state(payload)
         if args.target == "macos":
             return run_macos(payload, report_dir)
         if args.target == "linux":

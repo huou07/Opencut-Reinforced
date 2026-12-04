@@ -1,6 +1,11 @@
 {
   "name": "companion-background-run",
   "harness": "or_ui",
+  "requires": {
+    "companion": {
+      "ffmpeg": "ready"
+    }
+  },
   "viewport": {
     "width": 1440,
     "height": 900

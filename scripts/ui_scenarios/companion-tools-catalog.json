@@ -1,6 +1,11 @@
 {
   "name": "companion-tools-catalog",
   "harness": "or_ui",
+  "requires": {
+    "companion": {
+      "gltf": "missing"
+    }
+  },
   "viewport": {
     "width": 1440,
     "height": 900

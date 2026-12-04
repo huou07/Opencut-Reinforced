@@ -169,6 +169,85 @@ class ScenarioContractCase(unittest.TestCase):
             "'parameters'",
         )
 
+    def test_every_runner_names_the_step_that_failed(self) -> None:
+        # The transcript holds the failing step and its detail, and the macOS
+        # runner always said so. Linux and Windows printed
+        #   "the scenario runner exited 1: Test failed. See exception logs above."
+        # instead -- naming the harness and nothing about the app, on the host every
+        # sweep runs on. Called directly: the alternative is a 40-second Xvfb run
+        # per host to observe a string.
+        module = load()
+
+        class Completed:
+            returncode = 1
+            stdout = "  00:08 +0 -1: Some tests failed.\n"
+            stderr = ""
+
+        steps = [
+            {"index": 0, "op": "tap", "status": "ok"},
+            {"index": 9, "op": "expect_text", "status": "not_found",
+             "selector": {"text": "Choose a file and run\u2026"},
+             "detail": "no visible text \"Choose a file and run\u2026\""},
+        ]
+        for target in ("linux", "macos", "windows"):
+            with self.subTest(target=target):
+                reason = module.failure_reason(steps, Completed(), target)
+                self.assertIn("step 9 (expect_text) not_found", reason)
+                self.assertIn("no visible text", reason)
+                self.assertNotIn("See exception logs above", reason)
+
+    def test_a_run_with_no_transcript_still_reports_the_log_tail(self) -> None:
+        # The other half: an app that died before the first step writes no step at
+        # all, and the answer must still be the log rather than an empty sentence.
+        module = load()
+
+        class Completed:
+            returncode = 173
+            stdout = "one\ntwo\n"
+            stderr = "lost connection to device\n"
+
+        reason = module.failure_reason([], Completed(), "linux")
+        self.assertEqual(reason, "the linux runner exited 173: one | two | lost connection to device")
+
+    def test_a_companion_precondition_is_declared_and_checked(self) -> None:
+        # `companion-tools-catalog` and `companion-install-uninstall` assert that glTF
+        # is NOT installed, and `companion-lottie-run` starts the Lottie job. On a host
+        # set up differently they FAIL at the first control that depends on it:
+        #   step 19 (expect) not_found: {'key': 'companion-tool-gltf-setup'}
+        # which is a true statement about the machine and reads as a product defect.
+        # The `precondition` prose they carried was enforced by nothing, which is the
+        # same shape as `hosts` before `require_supported_host` existed.
+        module = load()
+        for name, wanted in {
+            "companion-tools-catalog.json": {"gltf": "missing"},
+            "companion-install-uninstall.json": {"gltf": "missing"},
+            "companion-lottie-run.json": {"lottie": "ready"},
+        }.items():
+            with self.subTest(scenario=name):
+                payload = module.load_scenario(SCENARIOS / name)
+                self.assertEqual(payload.get("requires", {}).get("companion"), wanted)
+
+        # The refusal names the tool, the state wanted, the state found and the folder.
+        mismatch = module.companion_mismatch({"gltf": "missing"}, {"gltf": "ready"})
+        self.assertIn("needs gltf to be missing, and it is ready", mismatch)
+        self.assertIsNone(module.companion_mismatch({"gltf": "missing"}, {"gltf": "missing"}))
+        # A tool the listing omits counts as missing, not as an unknown third state.
+        self.assertIsNone(module.companion_mismatch({"lottie": "missing"}, {}))
+        self.assertIsNotNone(module.companion_mismatch({"lottie": "ready"}, {}))
+
+    def test_a_companion_precondition_that_is_met_does_not_refuse(self) -> None:
+        module = load()
+        module.companion_states = lambda: {"gltf": "missing", "lottie": "ready"}
+        module.require_companion_state(
+            {"requires": {"companion": {"gltf": "missing"}}}
+        )
+        with self.assertRaises(module.Blocked) as refused:
+            module.require_companion_state(
+                {"requires": {"companion": {"gltf": "ready"}}}
+            )
+        self.assertIn("needs gltf to be ready", refused.exception.reason)
+        self.assertIn("OR_COMPANION_ROOT", refused.exception.settle)
+
     def test_the_wrong_selector_control_is_the_documented_negative_case(self) -> None:
         path = SCENARIOS / "wrong-selector.json"
         payload = json.loads(path.read_text(encoding="utf-8"))
