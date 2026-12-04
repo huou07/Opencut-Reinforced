@@ -1344,6 +1344,58 @@ refused reads as a reason, not as a type name`, which completes a `Completer` wi
 after the first build — throwing from the fake instead lands in the test's zone as an
 uncaught error and proves a fact about the schedule, not about the panel.
 
+## 28. The gateway let the same unreadable error through in twelve methods
+
+Section 27 fixed the three surfaces that interpolated what they caught. The cause sat one
+layer down and was still there: `RustProjectGateway`
+(`apps/or_app/lib/project/rust_project_gateway.dart`) converts `rust.ProjectBridgeError`
+into the window's `ProjectGatewayException` in most of its methods and let it through in
+**twelve** — measured, not guessed, by reading which bridge functions answer
+`Result<_, ProjectBridgeError>` in Rust and then asking which Dart bodies never convert:
+
+    previewResetMeters, previewLoudnessCorrection,
+    selectTranscriptionModel, removeTranscriptionModel,
+    beginTranscriptionModelDownload, finishTranscriptionModelDownload,
+    cancelTranscriptionModelDownload, startTranscription, transcriptionJob,
+    transcriptionProposal, clearTranscriptionProposal, cancelTranscription
+
+Those are exactly the paths that only fail when the engine is unhappy — clearing the meter
+holds, every step of the local-caption flow, and the loudness measurement — and the four
+snackbars in `apps/or_app/lib/screens/editor_shell_preview_screen.dart` printed what they
+caught:
+
+    OrSnackBar.show(context, 'The shutter could not be changed: $error');
+
+so a refused measure said `The meter holds could not be cleared: Instance of
+'ProjectBridgeError'`. The caption flow was worse: `_generateCaptions` catches
+`ProjectGatewayException` by name to show the engine's sentence, and an unconverted bridge
+error fell past that arm into `catch (_) { _showUnavailable('Local caption generation
+could not be completed.'); }` — a sentence that names neither the cause nor the next step.
+
+Fixed two ways, because there are two different mistakes:
+
+- `static Future<T> _converted<T>(Future<T> Function() call)` on `RustProjectGateway` wraps
+  the twelve call sites. One place decides what a bridge failure means.
+- The four snackbars ask `failureSentence(error)`, which is the same translator §27 added;
+  they now read `The master could not be changed. <what happened>`.
+
+Guard: `apps/or_app/test/bridge_error_guard_test.dart`, which does not restate either side.
+It scans `crates/or_app_bridge/src/**/*.rs` (minus `frb_generated.rs`, minus test modules)
+for `pub fn` answering a `ProjectBridgeError`, then scans every `RustProjectGateway` member
+and fails on any member that calls such a function without `_converted(`, an
+`on rust.ProjectBridgeError` arm, or `_translating<`. Its second lane asserts the generated
+`ProjectBridgeError` still has no `toString`, so the guard's premise cannot quietly expire.
+
+| mutation | lane result |
+|---|---|
+| `_converted(() => _host(session).previewResetMeters())` reverted to the bare call | `Expected: empty / Actual: ['previewResetMeters calls previewResetMeters']` |
+
+Two dead ends while writing the guard, both worth keeping: keying the bridge table by the
+Rust snake name left every lookup empty (the guard passed while the gateway still leaked —
+the Dart body calls the camel spelling), and a first attempt to wrap the artifact event
+stream in `_converted` had to be reverted because the method answers a `Stream`, which
+`_translating<…>` already converts on the error channel.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

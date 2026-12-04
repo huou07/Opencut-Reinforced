@@ -12,6 +12,21 @@ import 'project_gateway.dart';
 class RustProjectGateway implements ProjectGateway {
   const RustProjectGateway();
 
+  /// Runs one bridge call and turns the bridge's own exception into the window's.
+  ///
+  /// `rust.ProjectBridgeError` is generated and implements `FrbException` with a
+  /// code, a message and no `toString`, so an unconverted one reaches a surface as
+  /// `Instance of 'ProjectBridgeError'` — the code and the reason both gone. Ten
+  /// methods of this gateway used to let it through while the rest converted it;
+  /// `test/bridge_error_guard_test.dart` now holds every one of them to this.
+  static Future<T> _converted<T>(Future<T> Function() call) async {
+    try {
+      return await call();
+    } on rust.ProjectBridgeError catch (error) {
+      throw ProjectGatewayException(error.code, error.message);
+    }
+  }
+
   @override
   Future<ProjectSessionHandle> createProject(String path, String name) async {
     try {
@@ -124,7 +139,9 @@ class RustProjectGateway implements ProjectGateway {
   Future<ProjectPreviewState> previewResetMeters(
     ProjectSessionHandle session,
   ) async {
-    return _preview(await _host(session).previewResetMeters());
+    return _preview(
+      await _converted(() => _host(session).previewResetMeters()),
+    );
   }
 
   @override
@@ -132,8 +149,9 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session, {
     ProjectLoudnessTarget target = ProjectLoudnessTarget.broadcast,
   }) async {
-    final view = await _host(session)
-        .previewLoudnessCorrection(target: target.toWire());
+    final view = await _converted(
+      () => _host(session).previewLoudnessCorrection(target: target.toWire()),
+    );
     if (view == null) return null;
     return ProjectLoudnessCorrection(
       target: target,
@@ -1345,7 +1363,9 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
     String modelId,
   ) async => _transcriptionModel(
-    await _host(session).selectTranscriptionModel(modelId: modelId),
+    await _converted(
+      () => _host(session).selectTranscriptionModel(modelId: modelId),
+    ),
   );
 
   @override
@@ -1353,7 +1373,9 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
     String modelId,
   ) async => _transcriptionModel(
-    await _host(session).removeTranscriptionModel(modelId: modelId),
+    await _converted(
+      () => _host(session).removeTranscriptionModel(modelId: modelId),
+    ),
   );
 
   @override
@@ -1361,7 +1383,9 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
     String modelId,
   ) async => _modelDownload(
-    await _host(session).beginTranscriptionModelDownload(modelId: modelId),
+    await _converted(
+      () => _host(session).beginTranscriptionModelDownload(modelId: modelId),
+    ),
   );
 
   @override
@@ -1369,15 +1393,21 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
     String downloadId,
   ) async => _transcriptionModel(
-    await _host(session)
-        .finishTranscriptionModelDownload(downloadId: downloadId),
+    await _converted(
+      () =>
+          _host(session)
+              .finishTranscriptionModelDownload(downloadId: downloadId),
+    ),
   );
 
   @override
   Future<void> cancelTranscriptionModelDownload(
     ProjectSessionHandle session,
     String downloadId,
-  ) => _host(session).cancelTranscriptionModelDownload(downloadId: downloadId);
+  ) => _converted(
+    () =>
+        _host(session).cancelTranscriptionModelDownload(downloadId: downloadId),
+  );
 
   @override
   Future<ProjectTranscriptionJob> startTranscription(
@@ -1385,11 +1415,13 @@ class RustProjectGateway implements ProjectGateway {
     ProjectReadModel current,
     String mediaId,
   ) async => _transcriptionJob(
-    await _host(session).startTranscription(
-      projectId: current.projectId,
-      projectInstanceId: current.projectInstanceId,
-      expectedRevision: current.revision,
-      mediaId: mediaId,
+    await _converted(
+      () => _host(session).startTranscription(
+        projectId: current.projectId,
+        projectInstanceId: current.projectInstanceId,
+        expectedRevision: current.revision,
+        mediaId: mediaId,
+      ),
     ),
   );
 
@@ -1397,15 +1429,18 @@ class RustProjectGateway implements ProjectGateway {
   Future<ProjectTranscriptionJob> transcriptionJob(
     ProjectSessionHandle session,
     String jobId,
-  ) async =>
-      _transcriptionJob(await _host(session).transcriptionJob(jobId: jobId));
+  ) async => _transcriptionJob(
+    await _converted(() => _host(session).transcriptionJob(jobId: jobId)),
+  );
 
   @override
   Future<ProjectTranscriptProposal?> transcriptionProposal(
     ProjectSessionHandle session,
     String jobId,
   ) async {
-    final proposal = await _host(session).transcriptionProposal(jobId: jobId);
+    final proposal = await _converted(
+      () => _host(session).transcriptionProposal(jobId: jobId),
+    );
     if (proposal == null) return null;
     return _transcriptProposal(proposal);
   }
@@ -1414,14 +1449,15 @@ class RustProjectGateway implements ProjectGateway {
   Future<void> clearTranscriptionProposal(
     ProjectSessionHandle session,
     String jobId,
-  ) => _host(session).clearTranscriptionProposal(jobId: jobId);
+  ) =>
+      _converted(() => _host(session).clearTranscriptionProposal(jobId: jobId));
 
   @override
   Future<void> cancelTranscription(
     ProjectSessionHandle session,
     String jobId,
   ) async {
-    await _host(session).cancelTranscription(jobId: jobId);
+    await _converted(() => _host(session).cancelTranscription(jobId: jobId));
   }
 
   @override

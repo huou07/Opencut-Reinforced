@@ -35,6 +35,7 @@ import '../production/editor_settings.dart';
 import '../motion/motion_library_models.dart';
 import '../motion/motion_library_panel.dart';
 import '../project/project_gateway.dart';
+import '../project/project_error_message.dart';
 import '../project/timeline_drop.dart';
 import 'viewer_transform_overlay.dart';
 import '../widgets/or_widgets.dart';
@@ -1495,7 +1496,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       if (view != null) widget.onProjectChanged?.call(view);
     } catch (error) {
       if (!mounted) return;
-      OrSnackBar.show(context, 'The shutter could not be changed: $error');
+      OrSnackBar.show(
+        context,
+        'The shutter could not be changed. ${failureSentence(error)}',
+      );
     }
   }
 
@@ -1538,7 +1542,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       setState(() => _loudnessCorrection = correction);
     } catch (error) {
       if (!mounted) return;
-      OrSnackBar.show(context, 'The correction could not be measured: $error');
+      OrSnackBar.show(
+        context,
+        'The correction could not be measured. ${failureSentence(error)}',
+      );
     }
   }
 
@@ -1586,7 +1593,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       });
     } catch (error) {
       if (!mounted) return;
-      OrSnackBar.show(context, 'The master could not be changed: $error');
+      OrSnackBar.show(
+        context,
+        'The master could not be changed. ${failureSentence(error)}',
+      );
     }
   }
 
@@ -1600,7 +1610,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       _onPreviewStateChanged(state);
     } catch (error) {
       if (!mounted) return;
-      OrSnackBar.show(context, 'The meter holds could not be cleared: $error');
+      OrSnackBar.show(
+        context,
+        'The meter holds could not be cleared. ${failureSentence(error)}',
+      );
     }
   }
 
