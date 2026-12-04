@@ -448,6 +448,62 @@ Reinstating the old line fails with
     the `or commands` text arm names "project.rename" instead of reading its
     descriptor; a field the catalog carries must not be re-derived from a name
 
+## 12. Eleven assertions against a key the format stopped writing
+
+`scripts/ui_scenarios/effect-reorder-remove.json` failed on this host at step 32:
+
+    expected project.timeline.tracks.0.clips.0.settings.value.effects.1.value.amount_milli
+    to be 100 but it is null
+
+The bridge was not the problem. The project FILE is: since project schema 14 an
+effect row is written `{"kind": …, "parameters": {…}}` (`crates/or_core/src/timeline.rs`,
+`impl Serialize for EffectReference`, and the version note at
+`crates/or_core/src/project_document.rs:1161-1175`), while `"value"` is the pre-14
+spelling the loader still READS so no document has to be migrated. Read support is
+what hid this: the engine answers, the app saves, the loader accepts — and only the
+path a scenario looked at was wrong.
+
+Measured with the CLI, on a throwaway project:
+
+    or timeline set-clip-visual --project fx.orproj --clip $CLIP --brightness 10 --contrast 20
+    # fx.orproj  →  "effects": [ { "kind": "brightness",
+    #                               "parameters": { "amount_milli": 10 } }, … ]
+
+Eleven assertions across seven shipped scenarios named `effects.N.value.<param>`:
+`effect-library.json`, `effect-preset.json`, `effect-reorder-remove.json`,
+`glow-and-grain.json` (3), `motion-blur.json` (2), `spin-zoom-blur.json` (2),
+`track-effects.json`. All eleven now say `parameters`, and each of the seven
+journeys was re-run to green on Debian/Xvfb rather than assumed:
+
+| scenario | result |
+|---|---|
+| `effect-library` | `OR_UI=PASS` |
+| `effect-preset` | `OR_UI=PASS` |
+| `effect-reorder-remove` | `OR_UI=PASS` (was the failure) |
+| `glow-and-grain` | `OR_UI=PASS` |
+| `motion-blur` | `OR_UI=PASS` |
+| `spin-zoom-blur` | `OR_UI=PASS` |
+| `track-effects` | `OR_UI=PASS` |
+| `effect-reset` | `OR_UI=PASS` (control: it never named the key) |
+
+The guard is `test_no_scenario_reads_an_effect_row_in_the_pre_14_spelling` in
+`scripts/test_or_ui.py`: it fails on any shipped step whose `path` matches
+`effects\.\d+\.value\.`, and proves itself by failing when one such path is put
+back —
+
+    'zzz-mutant.json step 25: …settings.value.effects.0.value.amount_milli'
+
+Hermetic and instant, which is the point: the eleven assertions were in a journey
+nobody had run to that step on this host, and a run is 40–120 s while the check is
+0.09 s.
+
+Why the shape drifted and the assertions did not: `docs/evidence/2026-11-16/effect-library.md:91`,
+`docs/evidence/2026-11-17/motion-blur.md:142` and
+`docs/evidence/2026-11-17/track-effects-ui.md:107` each record the paths they wrote
+at the time, and those pages are dated history — a receipt for a run that happened
+under schema 13 keeps its wording. What was missing was a check that the SHIPPED
+scenarios still name a key the current writer emits.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

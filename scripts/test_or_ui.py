@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import os
 import subprocess
 import sys
@@ -140,6 +141,33 @@ class ScenarioContractCase(unittest.TestCase):
                          "editorSettingsStore: EditorSettingsStore("):
             self.assertIn(injected, source,
                           f"the runner inherits host state: {injected} is missing")
+
+    def test_no_scenario_reads_an_effect_row_in_the_pre_14_spelling(self) -> None:
+        # An effect row is written `{"kind": …, "parameters": {…}}` since project
+        # schema 14 (`crates/or_core/src/timeline.rs`, `impl Serialize for
+        # EffectReference`). The older `"value"` key is still READ by the loader, so
+        # nothing in the engine complained — but a scenario that asserts on
+        # `…effects.N.value.amount_milli` reads a key the current build never writes,
+        # and `expect_file_json` fails with
+        # `expected <path> to be 100 but it is null`.
+        #
+        # Eleven such assertions across seven shipped scenarios had that shape and
+        # stayed that way because each one lives inside a journey nobody had run to
+        # that step on this host. `effect-reorder-remove` is the one that surfaced it;
+        # this test is what stops the other ten from coming back.
+        offenders = []
+        for path, payload in self.shipped_scenarios():
+            for index, step in enumerate(payload["steps"]):
+                target = step.get("path")
+                if not isinstance(target, str):
+                    continue
+                if re.search(r"effects\.\d+\.value\.", target):
+                    offenders.append(f"{path.name} step {index}: {target}")
+        self.assertEqual(
+            offenders, [],
+            "a scenario reads an effect row through the pre-14 key; the writer says "
+            "'parameters'",
+        )
 
     def test_the_wrong_selector_control_is_the_documented_negative_case(self) -> None:
         path = SCENARIOS / "wrong-selector.json"
