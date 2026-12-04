@@ -91,14 +91,12 @@ impl ProjectHostHandle {
         let width = width.clamp(16, 512);
         let height = height.clamp(16, 512);
         let Some(kind) = or_core::TransitionKind::parse(&kind) else {
-            return EffectPreviewView {
-                ok: false,
-                code: "TRANSITION_NOT_FOUND".to_owned(),
-                message: format!("no transition is named {kind}"),
-                png: Vec::new(),
+            return EffectPreviewView::refused(
                 width,
                 height,
-            };
+                "TRANSITION_NOT_FOUND",
+                format!("no transition is named {kind}"),
+            );
         };
         match self.preview_clip_transition_frame(
             &project_id,
@@ -111,34 +109,17 @@ impl ProjectHostHandle {
             width,
             height,
         ) {
-            Ok((frame_width, frame_height, pixels)) => {
-                match or_render::encode_png(frame_width, frame_height, &pixels) {
-                    Ok(png) => EffectPreviewView {
-                        ok: true,
-                        code: String::new(),
-                        message: String::new(),
-                        png,
-                        width: frame_width,
-                        height: frame_height,
-                    },
-                    Err(error) => EffectPreviewView {
-                        ok: false,
-                        code: error.code().to_owned(),
-                        message: format!("{error:?}"),
-                        png: Vec::new(),
-                        width: frame_width,
-                        height: frame_height,
-                    },
-                }
-            }
-            Err(error) => EffectPreviewView {
-                ok: false,
-                code: error.code,
-                message: error.message,
-                png: Vec::new(),
-                width,
-                height,
-            },
+            // The frame is the CLIP's own size, so it is the frame's dimensions that
+            // travel back — never the box that was asked for. The failure code is
+            // unused on this path: the pixels are already drawn, so the only thing
+            // left that can fail is the encode, which carries its own code.
+            Ok((frame_width, frame_height, pixels)) => EffectPreviewView::from_pixels(
+                frame_width,
+                frame_height,
+                "TRANSITION_PREVIEW_FAILED",
+                Ok(pixels),
+            ),
+            Err(error) => EffectPreviewView::refused(width, height, error.code, error.message),
         }
     }
 

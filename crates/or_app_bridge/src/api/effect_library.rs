@@ -73,6 +73,82 @@ pub struct EffectPreviewView {
     pub height: u32,
 }
 
+impl EffectPreviewView {
+    /// A picture, given the size of the frame that was actually drawn.
+    ///
+    /// The size is a parameter rather than the view's own because one caller draws
+    /// bigger than it was asked to: a transition over a clip is rendered at the
+    /// CLIP's aspect inside the requested box, and reporting the box would name a
+    /// size no pixel came from.
+    pub(crate) fn drawn(width: u32, height: u32, png: Vec<u8>) -> Self {
+        Self {
+            ok: true,
+            code: String::new(),
+            message: String::new(),
+            png,
+            width,
+            height,
+        }
+    }
+
+    /// A picture that could not be made, with the reason a caller can act on.
+    pub(crate) fn refused(
+        width: u32,
+        height: u32,
+        code: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            ok: false,
+            code: code.into(),
+            message: message.into(),
+            png: Vec::new(),
+            width,
+            height,
+        }
+    }
+
+    /// The same two answers, from the pixels a renderer handed back.
+    ///
+    /// Every preview in this module and in `project_preview` ends this way: a
+    /// renderer either produced pixels or an error, and pixels still have to
+    /// encode. It is one function because the previous shape was sixteen struct
+    /// literals across two files, and they had already drifted: the effect swatch
+    /// wrote `format!("{error}")` and the transition wrote `format!("{error:?}")`
+    /// for the SAME renderer failure, so one surface said
+    /// `no usable wgpu adapter: …` and the other said
+    /// `AdapterUnavailable { message: "…" }`. Nothing read either string, which is
+    /// why nobody noticed — a diagnostic nothing displays is still a diagnostic
+    /// that should not depend on which button asked. Display wins for the RENDER
+    /// error because `RenderError` implements it for a person; the ENCODE error
+    /// keeps Debug because `MotionRasterError` has no Display to prefer.
+    ///
+    /// `failure_code` is the code a RENDERER failure travels under, kept per
+    /// surface (`EFFECT_PREVIEW_FAILED`, `TRANSITION_PREVIEW_FAILED`) because it
+    /// says which picture a caller asked for. Encoding carries the renderer's own
+    /// code, as it always did: consolidation changes the shape, never the wire.
+    pub(crate) fn from_pixels(
+        width: u32,
+        height: u32,
+        failure_code: &str,
+        pixels: Result<Vec<u8>, or_render::RenderError>,
+    ) -> Self {
+        let pixels = match pixels {
+            Ok(pixels) => pixels,
+            Err(error) => {
+                return Self::refused(width, height, failure_code, format!("{error}"));
+            }
+        };
+        match or_render::encode_png(width, height, &pixels) {
+            Ok(png) => Self::drawn(width, height, png),
+            // Debug, not Display: `encode_png` fails with `MotionRasterError`, which has a
+            // code and two variants and no Display. It is also the shape every caller had,
+            // so this line is the one part of the consolidation that changes nothing.
+            Err(error) => Self::refused(width, height, error.code(), format!("{error:?}")),
+        }
+    }
+}
+
 /// The catalogue, filtered by a query, a category and a target.
 ///
 /// Every filter is optional: an empty query and `None` filters mean "everything",
@@ -121,43 +197,19 @@ pub fn preview_transition(
     let width = width.clamp(16, 512);
     let height = height.clamp(16, 512);
     let Some(kind) = or_core::TransitionKind::parse(&kind) else {
-        return EffectPreviewView {
-            ok: false,
-            code: "TRANSITION_NOT_FOUND".to_owned(),
-            message: format!("no transition is named {kind}"),
-            png: Vec::new(),
+        return EffectPreviewView::refused(
             width,
             height,
-        };
+            "TRANSITION_NOT_FOUND",
+            format!("no transition is named {kind}"),
+        );
     };
-    match or_render::transition_preview(kind, progress_basis_points, width, height) {
-        Ok(pixels) => match or_render::encode_png(width, height, &pixels) {
-            Ok(png) => EffectPreviewView {
-                ok: true,
-                code: String::new(),
-                message: String::new(),
-                png,
-                width,
-                height,
-            },
-            Err(error) => EffectPreviewView {
-                ok: false,
-                code: error.code().to_owned(),
-                message: format!("{error:?}"),
-                png: Vec::new(),
-                width,
-                height,
-            },
-        },
-        Err(error) => EffectPreviewView {
-            ok: false,
-            code: "TRANSITION_PREVIEW_FAILED".to_owned(),
-            message: format!("{error:?}"),
-            png: Vec::new(),
-            width,
-            height,
-        },
-    }
+    EffectPreviewView::from_pixels(
+        width,
+        height,
+        "TRANSITION_PREVIEW_FAILED",
+        or_render::transition_preview(kind, progress_basis_points, width, height),
+    )
 }
 
 /// A swatch for one entry, drawn by the renderer.
@@ -169,43 +221,19 @@ pub fn preview_effect(id: String, width: u32, height: u32) -> EffectPreviewView 
     let width = width.clamp(16, 512);
     let height = height.clamp(16, 512);
     let Some(entry) = or_core::catalog_entry(&id) else {
-        return EffectPreviewView {
-            ok: false,
-            code: "EFFECT_NOT_FOUND".to_owned(),
-            message: format!("no catalogue entry is named {id}"),
-            png: Vec::new(),
+        return EffectPreviewView::refused(
             width,
             height,
-        };
+            "EFFECT_NOT_FOUND",
+            format!("no catalogue entry is named {id}"),
+        );
     };
-    match or_render::effect_preview(&entry, width, height) {
-        Ok(pixels) => match or_render::encode_png(width, height, &pixels) {
-            Ok(png) => EffectPreviewView {
-                ok: true,
-                code: String::new(),
-                message: String::new(),
-                png,
-                width,
-                height,
-            },
-            Err(error) => EffectPreviewView {
-                ok: false,
-                code: error.code().to_owned(),
-                message: format!("{error:?}"),
-                png: Vec::new(),
-                width,
-                height,
-            },
-        },
-        Err(error) => EffectPreviewView {
-            ok: false,
-            code: "EFFECT_PREVIEW_FAILED".to_owned(),
-            message: format!("{error}"),
-            png: Vec::new(),
-            width,
-            height,
-        },
-    }
+    EffectPreviewView::from_pixels(
+        width,
+        height,
+        "EFFECT_PREVIEW_FAILED",
+        or_render::effect_preview(&entry, width, height),
+    )
 }
 
 fn entry_view(entry: EffectCatalogEntry) -> EffectCatalogEntryView {
@@ -500,6 +528,43 @@ mod tests {
         );
         assert_eq!(missing.code, "TRANSITION_NOT_FOUND");
         assert!(missing.png.is_empty());
+    }
+
+    /// A renderer failure reads the same from every preview surface.
+    ///
+    /// The three previews used to format this string themselves, and they had
+    /// already disagreed: the effect swatch used Display and the transition used
+    /// Debug, so one surface said `no usable wgpu adapter: …` and the other
+    /// `AdapterUnavailable { message: "…" }` for the same failure. Pinned here
+    /// because it is the half of the consolidation no screenshot can show — a
+    /// broken swatch is silently skipped by the panel, so nobody would ever read
+    /// the string that had drifted.
+    #[test]
+    fn a_renderer_failure_is_written_for_a_person_on_every_surface() {
+        let failed = EffectPreviewView::from_pixels(
+            96,
+            54,
+            "EFFECT_PREVIEW_FAILED",
+            Err(or_render::RenderError::NoCompiledBackend),
+        );
+        assert!(!failed.ok);
+        assert_eq!(failed.code, "EFFECT_PREVIEW_FAILED");
+        assert_eq!(
+            failed.message, "no wgpu backend is compiled for this target",
+            "the Display sentence, not the Debug struct"
+        );
+        assert!(failed.png.is_empty());
+        assert_eq!((failed.width, failed.height), (96, 54));
+
+        // The ENCODE half keeps the code the encoder reported rather than the
+        // surface's failure code: a caller that cannot encode has a different
+        // problem from one whose renderer is missing.
+        let unencodable =
+            EffectPreviewView::from_pixels(96, 54, "EFFECT_PREVIEW_FAILED", Ok(vec![0u8; 8]));
+        assert!(!unencodable.ok);
+        assert_eq!(unencodable.code, "MOTION_INVALID_CANVAS");
+        assert!(!unencodable.message.is_empty());
+        assert!(unencodable.png.is_empty());
     }
 
     /// The progress a caller asked for is the progress that was drawn.
