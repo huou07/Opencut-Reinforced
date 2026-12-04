@@ -11,7 +11,7 @@ Keep an edit in the existing canonical project model. Route from
 `docs/specs/features/project-lifecycle/spec.md` — before the feature document
 (`docs/features/editing.md`, `docs/features/project-lifecycle.md`) and
 `docs/architecture/control-plane.md`. Read the existing tests. Use CodeGraph
-before exploring indexed source.
+before exploring indexed source. Write the Rust itself under `or-rust`.
 
 ## Invariants
 

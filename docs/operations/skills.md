@@ -22,6 +22,7 @@ catalogues.
 |---|---|
 | `or-edit-feature` | canonical editing: timeline, media/project commands, clips, undo, save/reopen, recovery |
 | `or-ui-ux` | layout, information architecture, pointer/keyboard interaction, accessibility, visual review; pairs with the shared `ui-ux-pro-max` library for generic craft and keeps the OR decision |
+| `or-rust` | Rust in this workspace: error shape and `code()` strings, `serde` strictness, suppression policy, fixtures and lanes, the `or_core` dependency boundary; pairs with the shared `rust-best-practices` guide and records where OR departs from it |
 | `or-media-render` | import, decode/playback, audio, compositing, FFmpeg, export, media performance |
 | `or-motionscene` | deterministic code-to-video scenes: authoring, preview, render, insertion |
 | `or-dev-loop` | local builds, focused checks, real macOS runs, semantic UI driving, evidence classes |
@@ -54,14 +55,27 @@ dsh plugin --profile desktop add "file:$PWD/tooling/dsh-or-skills"
 
 ## Sharing a skill with the host catalogue
 
-Some OR work needs a craft library the host owns, not another OR contract.
-`ui-ux-pro-max` is the current case: it carries 89 styles, palettes, typefaces,
-141 UX rules and per-stack guidance, and `or-ui-ux` queries it through
-`design_recommend` / `design_review` / `design_search` instead of restating a
-generic checklist. Pairing rule: the shared skill supplies craft, the OR skill
-supplies the decision. Anything the design language forbids — decorative
-gradients, glassmorphism, landing-page patterns, a new icon or font dependency —
-is rejected at the boundary, and the OR numbers win over a library default.
+Some OR work needs a craft library the host owns, not another OR contract. Two
+are paired today, and the rule is the same for both: **the shared skill supplies
+craft, the OR skill supplies the decision.**
+
+- `ui-ux-pro-max` → `or-ui-ux`. It carries 89 styles, palettes, typefaces, 141 UX
+  rules and per-stack guidance, queried through `design_recommend` /
+  `design_review` / `design_search` instead of restating a generic checklist.
+  Anything the design language forbids — decorative gradients, glassmorphism,
+  landing-page patterns, a new icon or font dependency — is rejected at the
+  boundary, and the OR numbers win over a library default.
+- `rust-best-practices` → `or-rust`. It carries language craft distilled from five
+  Rust guides; `or-rust` states the decisions that are OR's and not the
+  language's, including where the guide's advice does not bind here — a per-area
+  `code()` error type instead of one app error, no `anyhow`/`thiserror` in a crate
+  that sends its failures across the bridge, `#[expect]` for a new suppression and
+  the hand-written `// SAFETY:` lint. A guide rule that OR already settled is not
+  re-litigated per change; a guide rule OR has not met is a gap to name, not to
+  quietly ignore.
+
+Pairing does not mean copying: the shared skill keeps its own update path, so a
+refresh of the library reaches every session without touching the OR skill.
 
 Do not copy a shared skill into `skills/`. Register both names in the session's
 project selection; the host keeps the shared skill's own update path.

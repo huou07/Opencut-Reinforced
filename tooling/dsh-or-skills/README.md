@@ -1,7 +1,7 @@
 # dsh-or-skills
 
 A local DeepSeek Harness plugin that serves the Opencut Reinforced repo contracts
-(`or-edit-feature`, `or-ui-ux`, `or-media-render`, `or-motionscene`,
+(`or-edit-feature`, `or-ui-ux`, `or-rust`, `or-media-render`, `or-motionscene`,
 `or-dev-loop`, `or-claim-evidence`, `or-release`) as harness skills, so no
 session depends on project-local `.agents/skills` copies.
 

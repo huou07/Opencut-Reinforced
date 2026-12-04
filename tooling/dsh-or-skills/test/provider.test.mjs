@@ -18,6 +18,7 @@ const EXPECTED_SKILLS = [
   'or-media-render',
   'or-motionscene',
   'or-release',
+  'or-rust',
   'or-ui-ux',
 ]
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/

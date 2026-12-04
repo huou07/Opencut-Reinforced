@@ -21,9 +21,12 @@ cd apps/or_app && flutter analyze --no-pub && flutter test --no-pub
 
 `check-repo.sh` already runs the link, freshness, routing, claim and dependency
 gates, and its Android suites are the only part `OR_SKIP_ANDROID=1` removes —
-the SKIP line names exactly what went unverified. Its output is the answer — running those scripts again beside it repeats
-the work for the same verdict, and re-running it with no change cannot change
-the result. `scripts/acceptance_*.sh` are the end-to-end builders: each builds a
+the SKIP line names exactly what went unverified. Its output is the answer —
+running those scripts again beside it repeats the work for the same verdict, and
+re-running it with no change cannot change the result. `cargo fmt --all -- --check`
+and `cargo clippy --workspace --all-targets --locked -- -D warnings` are the hosted
+lane's own commands and belong in every Rust increment; `or-rust` says what they
+mean for a change. `scripts/acceptance_*.sh` are the end-to-end builders: each builds a
 real project, exports it and measures the delivered file, so one of them answers
 "does this capability still hold" better than a chain of unit suites.
 

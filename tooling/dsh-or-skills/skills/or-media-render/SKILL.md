@@ -13,6 +13,8 @@ feature document, routed from [AGENTS.md](AGENTS.md).
 
 ## Boundaries
 
+- Write the Rust under `or-rust`; this skill owns the media behaviour, not the
+  workspace's language conventions.
 - Reuse `crates/or_media`, `crates/or_audio`, `crates/or_render`, the bridge, the
   FFmpeg helper and the export paths before proposing new infrastructure.
 - No decode, audio processing or compositing work in Flutter widgets or
