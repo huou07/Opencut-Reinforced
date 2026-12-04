@@ -38,6 +38,9 @@ import 'package:or_app/project/project_file_picker.dart';
 import 'package:or_app/project/recent_projects.dart';
 import 'package:or_app/project/rust_project_gateway.dart';
 import 'package:or_app/rust_core_gateway.dart';
+import 'package:or_app/production/delivery_memory.dart';
+import 'package:or_app/production/editor_settings.dart';
+import 'package:or_app/shell/session_restore.dart';
 import 'package:or_app_bridge/or_app_bridge.dart' show RustLib;
 
 void main() {
@@ -306,11 +309,25 @@ class _Runner {
     await tester.pumpWidget(
       RepaintBoundary(
         key: boundary,
+        // Every store the shell would read from the developer's own support
+        // directory is handed an empty in-memory one. Without this the runner
+        // inherited `tabs.json`, so the app came up inside whatever project the
+        // LAST scenario left open: a scenario whose first step is `nav-projects`
+        // then failed with "no widget matched {key: nav-projects}" because the
+        // window was already in the editor, and the same scenario passed once
+        // that file was deleted by hand. A runner that inherits host state is not
+        // a runner whose verdict means anything.
         child: OrApp(
           gateway: const RustCoreGateway(),
           projectGateway: const RustProjectGateway(),
           projectFilePicker: picker,
           recentProjectStore: InMemoryRecentProjectStore(),
+          sessionStore: MemorySessionStore(),
+          deliveryMemoryStore: InMemoryDeliveryMemoryStore(),
+          editorSettingsStore: EditorSettingsStore(
+            loader: () async => const EditorSettings(),
+            saver: (_) async {},
+          ),
         ),
       ),
     );

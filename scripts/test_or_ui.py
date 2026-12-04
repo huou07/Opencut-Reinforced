@@ -12,6 +12,10 @@ network:
 * the negative control (`scripts/ui_scenarios/wrong-selector.json`) exists and is
   the file the harness's own documentation points at, so the loud-failure
   behaviour has a runnable trigger;
+* the runner starts the app on an EMPTY host: every store the shell would
+  otherwise read from the developer's support directory is handed an in-memory
+  one, because a runner that inherits `tabs.json` starts inside whatever project
+  the last scenario left open;
 * the compact guard is registered at the two named compact viewports.
 
 The real end-to-end runs need Xvfb (Linux) or a booted guest (Android) and are
@@ -121,6 +125,21 @@ class ScenarioContractCase(unittest.TestCase):
         args = parser.parse_args(["act", "--op", "tap"])
         with self.assertRaises(self.module.ScenarioError):
             self.module.build_command_scenario(args)
+
+    def test_the_runner_starts_the_app_on_an_empty_host(self) -> None:
+        # A scenario whose first step is `nav-projects` passed or failed depending
+        # on what the PREVIOUS run left in the developer's support directory: with a
+        # restored tab the app opens in the editor and there is no navigation rail,
+        # so the step failed with "no widget matched {key: nav-projects}". The runner
+        # now injects every store it would otherwise inherit.
+        source = (ROOT / "apps" / "or_app" / "integration_test"
+                  / "or_ui_scenario_test.dart").read_text(encoding="utf-8")
+        for injected in ("sessionStore: MemorySessionStore()",
+                         "deliveryMemoryStore: InMemoryDeliveryMemoryStore()",
+                         "recentProjectStore: InMemoryRecentProjectStore()",
+                         "editorSettingsStore: EditorSettingsStore("):
+            self.assertIn(injected, source,
+                          f"the runner inherits host state: {injected} is missing")
 
     def test_the_wrong_selector_control_is_the_documented_negative_case(self) -> None:
         path = SCENARIOS / "wrong-selector.json"

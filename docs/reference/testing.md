@@ -72,7 +72,18 @@ paths without a device run.
   `error: could not compile libsqlite3-sys (lib)`. Deleting that temp directory
   before the run fixes it; it is a stale cache, never a defect in the tree.
 - UI behaviour: run the affected scenario with `scripts/or_ui.py`; add a scenario
-  for a new journey. On macOS the harness stages the cached FFmpeg dylibs into the
+  for a new journey. The runner starts the app on an EMPTY host — `sessionStore:
+  MemorySessionStore()`, `deliveryMemoryStore: InMemoryDeliveryMemoryStore()`,
+  `editorSettingsStore: EditorSettingsStore(loader: …, saver: …)`,
+  `recentProjectStore: InMemoryRecentProjectStore()` — because until 2026-12-04 it
+  inherited `tabs.json` from `~/.local/share/io.github.huou07.or_app`, so it opened
+  inside whatever project the previous scenario left behind. A scenario whose first
+  step is `nav-projects` then failed with `no widget matched {key: nav-projects}` and
+  the same file passed once `tabs.json` was deleted by hand:
+  `scripts/ui_scenarios/missing-media.json` and
+  `scripts/ui_scenarios/existing-project-import.json` were both failing for that
+  reason alone. `scripts/test_or_ui.py` now asserts each injected store, because a
+  runner that inherits host state is not a runner whose verdict means anything. On macOS the harness stages the cached FFmpeg dylibs into the
   debug bundle before launching it, because a plain `flutter build macos --debug`
   links `or_app_bridge` against `@rpath/libavutil.60.dylib` and ships none — the
   launch then fails with `Failed to foreground app; open returned 1`, which names
