@@ -1283,6 +1283,67 @@ correct:
 - The floor of sixteen is a guard on the reader, not on the code: a regex that silently
   stopped matching would otherwise pass by finding nothing.
 
+## 27. A refusal caught from the bridge printed a Dart type name
+
+`rust.ProjectBridgeError` is GENERATED (`packages/or_app_bridge/lib/src/rust/api/views.dart:622`)
+and implements `FrbException` with no `toString`. Every `'$error'` therefore renders
+
+    Instance of 'ProjectBridgeError'
+
+— the code and the message both gone, and with them the only two things a person could
+act on. Measured with a probe lane in this tree rather than inferred:
+
+    INTERPOLATED=[Instance of 'ProjectBridgeError']
+
+Three surfaces caught around a `rust.…` call and interpolated what they caught:
+
+- `apps/or_app/lib/shell/app_shell.dart` `_loadWorkspaceFor` — the series tree on the
+  Projects screen. Its reader is `readWorkspaceFromBridge`, which calls
+  `rust.loadWorkspaceView`/`rust.scanWorkspaceView`, both `Result<_, ProjectBridgeError>`.
+- `apps/or_app/lib/updates/performance_panel.dart` `FutureBuilder` errors for the
+  machine report and for the encode plan (`rust.performanceReport`, `rust.encodingPlan`).
+- The same file's plan row, whose `reason` said `the plan could not be resolved: $error`.
+
+Fixed with one translator, `failureSentence(Object error)` in
+`apps/or_app/lib/project/project_error_message.dart`, which routes a
+`rust.ProjectBridgeError` and a `ProjectGatewayException` through the ONE sentence table
+and returns `'$error'` for anything else (a `FileSystemException` already carries a
+sentence, and the tables answer only for codes). A function rather than an extension or a
+`toString` override because that file is generated and must not be edited by hand.
+
+The `WORKSPACE_UNREADABLE` sentence had to be written for this: the workspace refusals are
+the one family the table had never seen, and they are files a person edits by hand —
+
+    That series folder could not be read. Its workspace file is written by hand, so check
+    it for a typo, a version this build does not know, or a path that leaves the folder.
+
+### And the workspace error had never been drawn at all
+
+Chasing the lane exposed the larger half. `_loadWorkspaceFor` sets `_workspaceTree = null`
+when the read throws, and `apps/or_app/lib/screens/projects_screen.dart` mounted the panel
+only `if (workspace case final tree?)`. So the shell built the failure report, passed it
+down as `workspaceError`, and the screen never mounted it: a series whose manifest was
+broken produced an EMPTY Projects screen with no reason on it. The panel's own
+`workspace-error` key existed, its widget lane passed, and nothing ever reached it from a
+real read failure.
+
+Both halves are now proven red independently, which is what says they are two defects and
+not one:
+
+| mutation | lane result |
+|---|---|
+| `if (workspace != null \|\| workspaceError != null)` reverted to `if (workspace case final tree?)` | `Expected: exactly one matching candidate / Actual: _KeyWidgetFinder:<Found 0 widgets with key [<'workspace-error'>]>` |
+| `'Series: ${failureSentence(error)}'` reverted to `'Series: $error'` | `Expected: no matching candidates / Actual: _TextContainingWidgetFinder:<Found 1 widget with text containing Instance of` |
+
+Lanes: `apps/or_app/test/widget_test.dart::a series that could not be read says why, not
+what type it was` (drives the real path — open a project under `/series/groups/…`, return
+home, open Projects, and read the panel); `apps/or_app/test/project_error_message_test.dart`
+(three lanes on the translator: a bridge refusal, a code the table has not learned, a
+non-bridge exception); `apps/or_app/test/performance_panel_test.dart::a plan the bridge
+refused reads as a reason, not as a type name`, which completes a `Completer` with an error
+after the first build — throwing from the fake instead lands in the test's zone as an
+uncaught error and proves a fact about the schedule, not about the panel.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

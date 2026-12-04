@@ -7465,6 +7465,44 @@ void main() {
     },
   );
 
+  // The workspace reader answers `Result<_, ProjectBridgeError>`, whose generated Dart
+  // class has no `toString`: interpolating it printed `Instance of 'ProjectBridgeError'`
+  // and lost the code and the message together. Measured with a probe in this tree.
+  testWidgets(
+    'a series that could not be read says why, not what type it was',
+    (tester) async {
+      _setViewport(tester, const Size(1440, 900));
+      final gateway = _FakeProjectGateway();
+      final picker = _FakeProjectPicker()
+        ..openPath = '/series/groups/geometry/projects/master/master.orproj';
+      await _mount(
+        tester,
+        gateway: gateway,
+        picker: picker,
+        workspaceRoot: (path) => path.contains('/groups/') ? '/series' : null,
+        workspaceReader: (root) async => throw const rust.ProjectBridgeError(
+          code: 'WORKSPACE_UNREADABLE',
+          message: 'the workspace file is not valid JSON',
+        ),
+      );
+
+      await tester.tap(find.byKey(const ValueKey('home-open-project')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('or-brand-home')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('nav-projects')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('workspace-error')), findsOneWidget);
+      expect(find.textContaining('Instance of'), findsNothing);
+      expect(find.textContaining('WORKSPACE_UNREADABLE'), findsNothing);
+      expect(
+        find.textContaining('workspace file is written by hand'),
+        findsOneWidget,
+      );
+    },
+  );
+
   testWidgets('a project kept on its own shows no workspace panel', (
     tester,
   ) async {

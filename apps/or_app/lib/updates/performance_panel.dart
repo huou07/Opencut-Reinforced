@@ -5,6 +5,7 @@ import 'package:or_app_bridge/or_app_bridge.dart'
     show EncodingPlanView, EncoderProbeView, PerformanceReportView;
 
 import '../core_gateway.dart';
+import '../project/project_error_message.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
@@ -142,8 +143,9 @@ class _PerformancePanelState extends State<PerformancePanel> {
         builder: (context, snapshot) {
           if (snapshot.hasError) {
             return Text(
-              'This machine could not be measured: ${snapshot.error}. Exports '
-              'still work; they use the default encoder for the file type.',
+              'This machine could not be measured: '
+              '${failureSentence(snapshot.error!)}. Exports still work; they use '
+              'the default encoder for the file type.',
               key: const ValueKey('performance-error'),
               style: const TextStyle(
                 color: OrColors.textSecondary,
@@ -312,7 +314,8 @@ class _PerformancePanelState extends State<PerformancePanel> {
                         'starts the file on Quality, which the export dialog '
                         'can change'
                   : snapshot.hasError
-                  ? 'the plan could not be resolved: ${snapshot.error}'
+                  ? 'the plan could not be resolved: '
+                        '${failureSentence(snapshot.error!)}'
                   : 'waiting for the encoder probe',
             );
           },

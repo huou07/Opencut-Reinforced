@@ -118,19 +118,26 @@ class ProjectsScreen extends StatelessWidget {
               ),
             ),
           const SizedBox(height: OrSpacing.x6),
-          if (workspace case final tree?)
+          // A series that could NOT be read draws the panel too. The shell nulls the
+          // tree when the read throws, so drawing on `workspace != null` alone showed
+          // nothing at all: the failure report was built, passed down, and then never
+          // mounted, and a person got an empty Projects screen instead of the reason.
+          // The panel checks `error` before it checks for an empty tree, so the reason
+          // is what appears.
+          if (workspace != null || workspaceError != null)
             OrPanel(
               title: 'Workspace',
               padding: EdgeInsets.zero,
               child: WorkspacePanel(
-                tree: tree,
+                tree: workspace ?? WorkspaceTree.empty,
                 loading: workspaceLoading,
                 error: workspaceError,
                 findings: workspaceFindings,
                 onOpenProject: onOpenWorkspaceProject,
               ),
             ),
-          if (workspace != null) const SizedBox(height: OrSpacing.x6),
+          if (workspace != null || workspaceError != null)
+            const SizedBox(height: OrSpacing.x6),
           OrPanel(
             title: 'Recent Projects',
             padding: EdgeInsets.zero,

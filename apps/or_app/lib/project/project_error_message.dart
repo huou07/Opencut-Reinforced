@@ -1,3 +1,5 @@
+import 'package:or_app_bridge/or_app_bridge.dart' as rust;
+
 import 'project_gateway.dart';
 
 /// What the top bar says when a project command fails.
@@ -432,6 +434,13 @@ String projectErrorMessage(
   'INVALID_PLAYHEAD' => 'That playhead position cannot be read: it has to be a plain fraction of a second, such as 3/2.',
   'INVALID_PROJECT_ID' => 'This window is holding a project identity the engine does not recognise. Reopen the project.',
   'INVALID_PERFORMANCE_PROFILE' => 'That performance setting is not one this build knows. Pick Automatic, Quality or Speed.',
+  // A workspace manifest is a file a person edits by hand, and its refusals arrive
+  // straight from the bridge (`loadWorkspaceView`/`scanWorkspaceView` answer
+  // `Result<_, ProjectBridgeError>` only because the reader has no view to return.
+  'WORKSPACE_UNREADABLE' =>
+    'That series folder could not be read. Its workspace file is written by hand, so '
+        'check it for a typo, a version this build does not know, or a path that leaves '
+        'the folder.',
   // Following or steadying a picture (~`crates/or_app_bridge/src/api/project_tracking.rs`).
   // The panel showed the engine's fragment for these, which is written for a log:
   // `the tracked patch is too small to measure`, `the search radius leaves no part of
@@ -446,6 +455,25 @@ String projectErrorMessage(
   'TRACKING_FAILED' => 'The picture moved further than this panel can measure between frames. Shorten the clip, or pick a steadier passage, and try again.',
   'TRACKING_UNAVAILABLE' => 'Following a picture needs the video decoder, which this build does not have.',
   _ => error.message.isEmpty ? 'The project operation failed.' : error.message,
+};
+
+/// What a caught failure reads as, whatever threw it.
+///
+/// `ProjectBridgeError` is generated and has no `toString`, so interpolating one gives
+/// `Instance of 'ProjectBridgeError'` — the code, the message and the act of throwing all
+/// vanish at once. A surface that catches around a `rust.…` call therefore cannot print the
+/// error it caught; this is the one place that turns it back into a sentence, and it is a
+/// function rather than a `toString` because the bridge file is generated and must not be
+/// edited by hand.
+///
+/// Anything else keeps its own `toString`: a `FileSystemException` or a `TimeoutException`
+/// carries a sentence already, and the sentence tables only answer for codes.
+String failureSentence(Object error) => switch (error) {
+  rust.ProjectBridgeError(:final code, :final message) => projectErrorMessage(
+    ProjectGatewayException(code, message),
+  ),
+  ProjectGatewayException gateway => projectErrorMessage(gateway),
+  _ => '$error',
 };
 
 /// What a viewer banner says about a frame the engine could not draw.

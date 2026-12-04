@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:or_app_bridge/or_app_bridge.dart' as rust;
 import 'package:or_app/project/project_gateway.dart';
 import 'package:or_app/project/project_error_message.dart';
 
@@ -277,6 +280,49 @@ void main() {
         reason: '$code is a wire identifier and nothing a person can act on',
       );
     }
+  });
+
+  // The bridge's own exception is GENERATED (`views.dart`), has no `toString`, and is
+  // therefore interpolated as `Instance of 'ProjectBridgeError'`. Measured in this tree:
+  // a probe printing one produced exactly that, with the code and the message both gone.
+  // Every surface that catches around a `rust.…` call has to go through this translator
+  // or it cannot show what was thrown.
+  test('a caught bridge refusal reads as a sentence, not as a type name', () {
+    const thrown = rust.ProjectBridgeError(
+      code: 'WORKSPACE_UNREADABLE',
+      message: 'the workspace file is not valid JSON',
+    );
+    final sentence = failureSentence(thrown);
+    expect(sentence, isNot(contains('Instance of')));
+    expect(sentence, isNot(contains('WORKSPACE_UNREADABLE')));
+    expect(sentence, isNot(contains('is not valid JSON')));
+    expect(sentence, contains('workspace file is written by hand'));
+  });
+
+  test('a bridge code with no sentence still shows the engine message', () {
+    const thrown = rust.ProjectBridgeError(
+      code: 'SOMETHING_THE_TABLE_HAS_NOT_LEARNED',
+      message: 'the engine said this in its own words',
+    );
+    expect(failureSentence(thrown), 'the engine said this in its own words');
+  });
+
+  test('a gateway exception keeps its own table', () {
+    expect(
+      failureSentence(_error('DESTINATION_EXISTS')),
+      projectErrorMessage(_error('DESTINATION_EXISTS')),
+    );
+  });
+
+  test('anything else keeps the sentence it already carries', () {
+    expect(
+      failureSentence(const FileSystemException('Cannot open file', '/tmp/a')),
+      contains('Cannot open file'),
+    );
+    expect(
+      failureSentence(StateError('a plain state error')),
+      contains('a plain state error'),
+    );
   });
 
   test('an empty message still says something', () {

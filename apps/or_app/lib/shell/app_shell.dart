@@ -456,8 +456,11 @@ class _AppShellState extends State<AppShell> {
         _workspaceFindings = const [];
         _workspaceLoading = false;
         // Reading a workspace is a convenience beside the editor, so a broken one
-        // reports itself without costing the project that opened it.
-        _workspaceError = 'Workspace: $error';
+        // reports itself without costing the project that opened it. It goes through
+        // the translator because the reader answers `Result<_, ProjectBridgeError>`:
+        // interpolating the thrown error printed `Instance of 'ProjectBridgeError'`
+        // and nothing else, losing the code and the message together.
+        _workspaceError = 'Series: ${failureSentence(error)}';
       });
     }
   }
