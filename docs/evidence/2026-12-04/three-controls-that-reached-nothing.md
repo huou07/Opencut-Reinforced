@@ -1373,6 +1373,21 @@ hosts, each with `"skipped": []`:
 | macOS 27.2 arm64 | `passed` | 138 s | `bash scripts/local_gate.sh macos` in `~/or-verify` |
 | Windows 11 (MINGW64) | `passed` | 807 s | `bash scripts/local_gate.sh win11` in `C:\Users\hp\or-verify` |
 
+A declaration is not a deletion, and it is worth saying so with a measurement:
+the five journeys section 21 and 24 made host-specific were then RUN on the host they
+name, in `~/or-verify` on macOS at `8eb31d73`:
+
+| scenario | macOS | what it measures there |
+|---|---|---|
+| `performance-profiles` | `OR_UI=PASS` (10 steps) | the encoder list says `h264_videotoolbox (hardware)` |
+| `performance-receipt` | `OR_UI=PASS` | `measured export-end-to-end: repeat=1 p50_ms=3818.5 p95_ms=3818.5` |
+| `production-voice-music` | `OR_UI=PASS` (28 steps) | narration through the installed macOS voice, music ducked under it |
+| `real-project-edit` | `OR_UI=PASS` (25 steps) | unchanged; it was already macOS-declared |
+| `production-export`, `production-per-clip` | `OR_UI=BLOCKED` | `a declared fixture is missing: /tmp/or-real-prod/real317.orproj` — the 542-clip tree the 2026-11-15 workflow built, correctly reported rather than failed |
+
+The one Linux-only counterpart re-ran on Debian: `performance-profiles-linux`
+`OR_UI=PASS`, `h264_vaapi (hardware)` from this host's own encoder list.
+
 ## The sweep this page came from, in one line
 
 141 shipped scenarios driven on Debian/Xvfb at `7b7767a2`: **123 PASS, 6 FAIL,
