@@ -4,6 +4,7 @@ import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../project/export_profile.dart';
+import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 
 /// What a user asked to materialise.
@@ -230,7 +231,15 @@ class _MotionMaterializeDialogState extends State<_MotionMaterializeDialog> {
       _status = outcome.succeeded
           ? 'Rendered ${outcome.frameCount} frames at ${outcome.width}×'
                 '${outcome.height}.'
-          : '${outcome.errorCode}: ${outcome.message}';
+          // The sentence table, not the wire code. For every code the bridge
+          // forwards from the rasteriser and the encoder the MESSAGE is the code
+          // (`crates/or_app_bridge/src/api/motion.rs` answers
+          // `failure(error.code(), error.code().to_owned(), …)`), so this line used to
+          // read "MOTION_INVALID_SCENE: MOTION_INVALID_SCENE" in a warning-coloured
+          // line under a button a person had just pressed.
+          : projectErrorMessage(
+              ProjectGatewayException(outcome.errorCode, outcome.message),
+            );
     });
   }
 

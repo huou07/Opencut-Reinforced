@@ -153,12 +153,24 @@ void main() {
   });
 
   test('an asset refusal names what the file is not', () {
-    // The five asset and motion codes the window can be handed. Same rule: a person
+    // The eight library codes and the six motion codes the window can be handed. Same rule: a person
     // who opened a file must be told what is wrong with it in words, not handed a
     // wire identifier or a path.
+    // Six library codes were added the day `_addUserAssetFile` stopped printing
+    // `${result.message} (${result.errorCode})`: the panel is the one surface that
+    // formatted its own wire code, so the table was never consulted and the six codes
+    // a person can actually reach were the six without a sentence. The two that had
+    // one cannot be provoked from the dialog, which offers only the extensions the
+    // library takes.
     const codes = [
       'ASSET_INVALID_FILE',
       'ASSET_UNKNOWN_KIND',
+      'ASSET_INVALID_NAME',
+      'ASSET_UNREADABLE',
+      'ASSET_TOO_LARGE',
+      'ASSET_LIBRARY_FULL',
+      'ASSET_UNREADABLE_ENTRY',
+      'ASSET_STORAGE',
       'MOTION_ASSET_NOT_SCENE',
       'MOTION_ASSET_EMPTY_SCENE',
       'MOTION_ASSET_INVALID_JSON',

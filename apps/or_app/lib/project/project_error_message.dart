@@ -65,6 +65,125 @@ String projectErrorMessage(
     'The saved scene could not be read: it is not JSON this build understands.',
   'MOTION_ASSET_INVALID_VALUE' =>
     'The saved scene has a value its own parameter does not allow.',
+  // The user asset library's own refusals. Six of the eight codes it can answer
+  // reached a person as `engine sentence (ASSET_TOO_LARGE)` -- a wire identifier in
+  // brackets beside a sentence that already said what happened -- because the
+  // library panel is the one surface that prints `result.errorCode` itself
+  // (`_addUserAssetFile` / `_removeUserAsset` in `apps/or_app/lib/shell/app_shell.dart`)
+  // rather than going through this table. The two that DID have a sentence here
+  // (`ASSET_INVALID_FILE`, `ASSET_UNKNOWN_KIND`) are the two a person meets least:
+  // neither can be provoked from the panel's own dialog, which offers only .wav,
+  // .png and the kinds the library holds. So the six that a person can actually
+  // reach were the six with no sentence.
+  'ASSET_INVALID_NAME' =>
+    'An asset needs a name of letters, numbers, spaces, dashes or underscores, up to '
+        '60 characters. Rename the entry and add it again.',
+  'ASSET_UNREADABLE' =>
+    'That file could not be read, so nothing was added. Check the file is not open in '
+        'another program, then add it again.',
+  'ASSET_TOO_LARGE' =>
+    'That file is larger than the library takes (512 MB), so nothing was added. Use a '
+        'smaller file.',
+  'ASSET_LIBRARY_FULL' =>
+    'The library holds as many entries as it can, so nothing was added. Remove an '
+        'entry first, then add this one again.',
+  'ASSET_UNREADABLE_ENTRY' =>
+    'This file is not a library entry this version can read, so the library cannot '
+        'list it. Remove it, or open the project in the build that wrote it.',
+  'ASSET_STORAGE' =>
+    'The asset library folder could not be written, so nothing was added. Check the '
+        'disk has free space, then add the file again.',
+  // Turning a code sample into a video: the dialog that does it (`_submit` in
+  // `apps/or_app/lib/shell/motion_materialize_dialog.dart`) printed
+  // `${outcome.errorCode}: ${outcome.message}` into its status line, and for the codes
+  // the bridge forwards from the rasteriser and the encoder the message IS the code —
+  // `crates/or_app_bridge/src/api/motion.rs` answers `failure(error.code(),
+  // error.code().to_owned(), …)` — so a scene with a stray key reached a person as
+  // "MOTION_INVALID_SCENE: MOTION_INVALID_SCENE". Every code this path can answer now
+  // has a sentence, and the dialog asks this table instead of printing the identifier.
+  'MOTION_SCENE_UNREADABLE' =>
+    'The scene file could not be read, so nothing was rendered. Check the file is '
+        'still there, then choose it again.',
+  'MOTION_SOURCE_UNREADABLE' =>
+    'The code file could not be read, so nothing was rendered. Check the file is '
+        'still there, then choose it again.',
+  'MOTION_INVALID_SCENE' =>
+    'That scene is not one this build can draw: a node, a property or a value in it '
+        'is not allowed. Fix the reported field and render again.',
+  'MOTION_INVALID_JSON' =>
+    'That scene file is not JSON this build understands. Open it in the Motion '
+        'surface, save it again, then render.',
+  'MOTION_UNSUPPORTED_FORMAT' =>
+    'That file is not a MotionScene. Save the scene from the Motion surface and '
+        'render that instead.',
+  'MOTION_UNSUPPORTED_SCHEMA_VERSION' =>
+    'That scene was written by a newer build than this one. Open it in the build '
+        'that wrote it, or render it there.',
+  'MOTION_SCENE_TOO_LARGE' =>
+    'That scene is larger than this build accepts. Open it in the Motion surface and '
+        'split it into two scenes.',
+  'MOTION_EMPTY_SEQUENCE' =>
+    'The scene has no frames at its frame rate, so there is nothing to render. Give '
+        'the scene a duration and render again.',
+  'MOTION_SEQUENCE_TOO_LONG' =>
+    'That scene runs longer than one render is allowed to. Shorten it, or render it '
+        'in two parts.',
+  'MOTION_SEQUENCE_TOO_LARGE' =>
+    'That scene asks for more frames than one render holds. Shorten it, or lower the '
+        'frame rate.',
+  'MOTION_INVALID_FRAME_RATE' =>
+    'That frame rate is not usable. Use a whole number of frames per second, such as '
+        '24, 30 or 60.',
+  'MOTION_CANCELLED' => 'The render was stopped, so nothing was written.',
+  'MOTION_TIME_OUT_OF_RANGE' =>
+    'A frame was asked for outside the scene\'s own length, so the render stopped. '
+        'Give the scene a whole number of frames and render again.',
+  'MOTION_INVALID_CANVAS' =>
+    'The canvas is empty or larger than the rasteriser draws. Use a width and height '
+        'between 1 and 4096.',
+  'MOTION_INVALID_TEXT_SIZE' =>
+    'Text in that scene asks for a size the rasteriser cannot draw. Use a font size '
+        'between 1 and the bundled limit.',
+  'MOTION_UNRENDERABLE_TEXT' =>
+    'Text in that scene cannot be drawn as it stands — its font size, colour or '
+        'spacing is outside what the rasteriser accepts. Adjust the text node and '
+        'render again.',
+  'MOTION_ENCODER_UNAVAILABLE' =>
+    'This build has no software encoder for the video, so nothing was rendered. '
+        'Render from the Motion surface, which writes the frames itself.',
+  'MOTION_ENCODER_FAILED' =>
+    'The encoder stopped while writing the video, so the file is incomplete. Check '
+        'the destination folder has free space, then render again.',
+  'MOTION_IMAGE_TOO_LARGE' =>
+    'An image in that scene is larger than this version accepts. Scale it down and '
+        'save the scene again.',
+  'MOTION_IMAGE_INVALID_PNG' =>
+    'An image in that scene is not a PNG this version decodes. Re-save it as a PNG '
+        'and render again.',
+  'MOTION_IMAGE_INVALID_DIMENSIONS' =>
+    'An image in that scene has no usable size. Re-save it with a width and height '
+        'and render again.',
+  'MOTION_IMAGE_TOO_MANY_PIXELS' =>
+    'An image in that scene is larger than the pixel bound. Scale it down and save '
+        'the scene again.',
+  'MOTION_IMAGE_UNSAFE_PATH' =>
+    'An image in that scene is stored outside the scene\'s own folder, so it was '
+        'not loaded. Move it beside the scene and render again.',
+  'MOTION_IMAGE_MISSING_ASSET' =>
+    'An image the scene refers to is not in its folder, so it could not be drawn. '
+        'Put the file back beside the scene and render again.',
+  'MOTION_IMAGE_UNREADABLE' =>
+    'An image in that scene could not be read. Check the file is not open in another '
+        'program, then render again.',
+  'CODE_INVALID_UTF8' =>
+    'That code file is not text this build can read. Save it as UTF-8 and render '
+        'again.',
+  'CODE_SOURCE_TOO_LARGE' =>
+    'That code file is longer than one illustration takes. Show fewer lines and '
+        'render again.',
+  'CODE_TOO_MANY_LINES' =>
+    'That code file has more lines than one illustration holds. Show fewer lines and '
+        'render again.',
   // The project HOST's own refusals. A host that is going away, that lost a lock, or
   // that was replaced under an attachment is an ordinary event in a desktop app and
   // not a malfunction, so each sentence says whether the work survived and what to do

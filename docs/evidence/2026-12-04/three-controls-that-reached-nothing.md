@@ -663,6 +663,89 @@ real DeepSeek Harness over ACP/MCP and fail on `step 22 (wait_label): no control
 /.*Hello from AI.*/ appeared within 120000ms` on a host with no harness reachable — an
 environment dependency, recorded as such, not a product verdict.
 
+## 15. Two surfaces that printed a wire code instead of a sentence
+
+The window has four places a refusal code becomes a sentence, and
+`crates/or_app_bridge/tests/refusal_sentences.rs` gates three of them. What no gate
+covered was a surface that did not consult a table at all.
+
+**The user asset library.** `_addUserAssetFile` and `_removeUserAsset`
+(`apps/or_app/lib/shell/app_shell.dart`) answered
+
+```dart
+return '${result.message} (${result.errorCode})';
+```
+
+so a person who picked a 600 MB file read
+
+    That file is larger than the library takes (512 MB). (ASSET_TOO_LARGE)
+
+— the engine's own sentence with an identifier in brackets after it. It is the only
+place in the app that formatted `result.errorCode` itself, and because it skipped the
+table, six of the library's eight codes had no sentence and no lane missed them. The
+two that DID have one (`ASSET_INVALID_FILE`, `ASSET_UNKNOWN_KIND`) cannot be provoked
+from the panel's own dialog, which offers only the extensions the library takes: the
+six a person can reach were the six with no sentence, which is the shape a hand-kept
+table fails in. Both call sites now go through `projectErrorMessage`, and all eight
+codes have a sentence.
+
+**The code-to-video dialog.** `_submit` in
+`apps/or_app/lib/shell/motion_materialize_dialog.dart` answered a failed render with
+
+```dart
+_status = '${outcome.errorCode}: ${outcome.message}';
+```
+
+and for everything the bridge forwards from the rasteriser, the encoder and the scene
+parser the message IS the code — `crates/or_app_bridge/src/api/motion.rs` answers
+`failure(error.code(), error.code().to_owned(), …)` — so a scene with a stray key reached
+a person as
+
+    MOTION_INVALID_SCENE: MOTION_INVALID_SCENE
+
+in a warning-coloured line under the Render button they had just pressed. None of the
+twenty-eight codes on that path had a sentence. That is not an oversight beside the
+formatting: it is the CAUSE of it. There was nothing else to print.
+
+Both now ask the window's one table, which falls back to the engine's sentence for a
+code it does not know, so this cannot hide a refusal it does not explain.
+
+### The gates, and where they came from
+
+Two lanes in `crates/or_app_bridge/tests/refusal_sentences.rs`:
+
+| lane | what it derives the set from |
+|---|---|
+| `every_user_asset_refusal_has_a_sentence_in_the_app_table` | the arms of `UserAssetError::code()` (`crates/or_core/src/user_asset.rs`), because that match is what the bridge copies into `UserAssetResult.error_code` |
+| `every_illustration_refusal_has_a_sentence_in_the_app_table` | the `MOTION_*`/`CODE_*` literals `api/motion.rs` raises, plus the arms of every `pub fn code()` in `crates/or_motion/src/code.rs`, `crates/or_motion/src/lib.rs`, `crates/or_render/src/motion.rs`, `crates/or_render/src/motion_image.rs` |
+
+Neither list is written by hand, which is the point: a code added to any of those
+matches fails the lane until the window can say it.
+
+| mutant | result |
+|---|---|
+| rename `'ASSET_TOO_LARGE' =>` in the table | `a person would read the engine's own words for ["ASSET_TOO_LARGE"]` |
+| rename `'MOTION_ENCODER_FAILED' =>` in the table | `a person would read the engine's own words for ["MOTION_ENCODER_FAILED"]` |
+| restore `${outcome.errorCode}: ${outcome.message}` in the dialog | widget lane fails: `Expected: not contains 'MOTION_INVALID_SCENE' / Actual: 'MOTION_INVALID_SCENE: MOTION_INVALID_SCENE'` |
+
+### The lane that caught its own reader
+
+The illustration lane first failed on a code that was ALREADY in the table:
+
+    a person would read the engine's own words for ["CODE_INVALID_UTF8"]
+
+`codes_on_marked_lines` — the helper every lane in that file uses to read the app's
+table — accepted `c.is_ascii_uppercase() || c == '_'`. No digit. So `CODE_INVALID_UTF8`
+sat in the table, answered correctly, and was invisible to every gate in the file for as
+long as the helper existed. Any future code with a digit in it (a format version, an
+encoder number) would have been equally unseen. The filter now accepts a digit, and
+`a_grouped_arm_answers_every_code_on_it` asserts `CODE_INVALID_UTF8` is seen, so the
+reader cannot silently narrow again.
+
+That is worth stating plainly: the gate written to find ten silent codes failed on a
+code it could not see, and the failure was in the gate's own parser rather than in the
+product.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
@@ -710,6 +793,12 @@ Sections 12-14 were verified on Debian at `3faf69f8` + this tree: seven lanes `o
 `python3 -m unittest scripts.test_linux_ui_preflight` 26 tests OK;
 `bash scripts/check-repo.sh` passed (1822 tracked files). The seven effect journeys
 whose assertions section 12 corrected each re-ran to `OR_UI=PASS` on Debian/Xvfb.
+
+Section 15 was verified by `cargo test -p or_app_bridge --test refusal_sentences`
+(7 tests) with both mutants reverted cleanly, by the widget lane
+`a failed illustration render says why in words, not in a wire code`, and by the whole
+Dart suite (1 133 lanes). Sections 14-15 together left `python3 -m unittest
+scripts.test_or_ui` at 12 tests OK.
 
 Section 14 was verified by running it: the two glTF journeys refuse with the sentence
 quoted above on this host (glTF 0.137.0 installed) and pass the precondition check with

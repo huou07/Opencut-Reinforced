@@ -2013,7 +2013,16 @@ class _AppShellState extends State<AppShell> {
       author: draft.author,
     );
     if (!result.succeeded) {
-      return '${result.message} (${result.errorCode})';
+      // The library's refusals go through the window's one sentence table like every
+      // other refusal. This used to answer `${result.message} (${result.errorCode})`,
+      // which put a wire identifier in brackets in front of a person -- "That file is
+      // larger than the library takes (512 MB). (ASSET_TOO_LARGE)" -- and skipped the
+      // table entirely, so six of the library's eight codes never had a sentence and
+      // nobody noticed. `projectErrorMessage` falls back to the engine's own sentence
+      // when a code is unknown, so this cannot hide a failure it does not explain.
+      return projectErrorMessage(
+        ProjectGatewayException(result.errorCode, result.message),
+      );
     }
     final added = result.asset;
     return added == null
@@ -2026,7 +2035,9 @@ class _AppShellState extends State<AppShell> {
     final root = await rust.userAssetLibraryRoot();
     final result = await rust.deleteUserAsset(root: root, id: entry.id);
     if (!result.succeeded) {
-      return '${result.message} (${result.errorCode})';
+      return projectErrorMessage(
+        ProjectGatewayException(result.errorCode, result.message),
+      );
     }
     return result.message.isEmpty
         ? '"${entry.label}" is out of your library.'

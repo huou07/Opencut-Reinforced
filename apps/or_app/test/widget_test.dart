@@ -1701,6 +1701,62 @@ void main() {
   );
 
   testWidgets(
+    'a failed illustration render says why in words, not in a wire code',
+    (tester) async {
+      // Every code this path can answer used to arrive as the code twice —
+      // `MOTION_INVALID_SCENE: MOTION_INVALID_SCENE` — because the bridge forwards the
+      // rasteriser's code as BOTH the code and the message, and the dialog printed both.
+      // A person who pressed Render got a warning-coloured wire identifier under it.
+      _setViewport(tester, const Size(1280, 800));
+      await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: SizedBox.shrink())),
+      );
+      final dialog = showMotionMaterializeDialog(
+        context: tester.element(find.byType(Scaffold)),
+        chooseSource: () async => '/tmp/count_words.rs',
+        chooseDestination: (_) async => '/tmp/illustration.mkv',
+        render: (_) async => const MotionMaterializationOutcome(
+          succeeded: false,
+          destinationPath: '/tmp/illustration.mkv',
+          frameCount: 0,
+          width: 0,
+          height: 0,
+          frameRateNumerator: 0,
+          frameRateDenominator: 0,
+          bytesWritten: 0,
+          errorCode: 'MOTION_INVALID_SCENE',
+          message: 'MOTION_INVALID_SCENE',
+        ),
+        addToTimeline: (_) async => true,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Choose file'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Choose location'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('motion-materialize-render')));
+      await tester.pumpAndSettle();
+      final status = tester
+          .widget<Text>(find.byKey(const ValueKey('motion-materialize-status')))
+          .data!;
+      expect(
+        status,
+        isNot(contains('MOTION_INVALID_SCENE')),
+        reason: 'a wire identifier under the Render button names nothing a person can fix',
+      );
+      expect(status, contains('not one this build can draw'));
+      expect(
+        tester.takeException(),
+        isNull,
+        reason: 'a refusal the table explains must not also be thrown',
+      );
+      await tester.tap(find.byKey(const ValueKey('motion-materialize-cancel')));
+      await tester.pumpAndSettle();
+      await dialog;
+    },
+  );
+
+  testWidgets(
     'adding an illustration imports it and appends at the project content end',
     (tester) async {
       _setViewport(tester, const Size(1440, 900));

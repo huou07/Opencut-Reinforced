@@ -105,10 +105,16 @@ fn codes_on_marked_lines(source: &str) -> Vec<String> {
                 break;
             };
             let candidate = &after[..closing];
+            // A DIGIT is a code character, and this reader used to reject one: the
+            // filter was `uppercase || '_'`, so `CODE_INVALID_UTF8` sat in the app's
+            // table, was answered correctly by it, and was invisible to every lane in
+            // this file. The illustration lane found it by asking for a sentence that
+            // was already there. Any future code with a digit in it — a format version,
+            // an encoder number — would have been equally unseen.
             if !candidate.is_empty()
                 && candidate
                     .chars()
-                    .all(|c| c.is_ascii_uppercase() || c == '_')
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
             {
                 codes.push(candidate.to_owned());
             }
@@ -140,6 +146,14 @@ fn a_grouped_arm_answers_every_code_on_it() {
             "a grouped arm answers {code} and the reader did not see it; got {codes:?}"
         );
     }
+    // A DIGIT, which the reader rejected for as long as it existed. `CODE_INVALID_UTF8`
+    // is in the real table and was invisible to every lane in this file — the
+    // illustration lane found it by asking for a sentence that was already there.
+    assert!(
+        codes.contains(&"CODE_INVALID_UTF8".to_owned()),
+        "a code with a digit in it is a code; the reader did not see CODE_INVALID_UTF8; \
+         got {codes:?}"
+    );
 }
 
 #[test]
@@ -207,6 +221,137 @@ fn the_serialised_names_are_the_names_serde_writes() {
     assert_eq!(
         serialised_code("TimelineOverwriteSplitRequiresClipId"),
         "TIMELINE_OVERWRITE_SPLIT_REQUIRES_CLIP_ID"
+    );
+}
+
+/// The user asset library's refusals, against the codes its own `code()` returns.
+///
+/// The library was the one surface that printed its own wire code: `_addUserAssetFile`
+/// and `_removeUserAsset` answered `${result.message} (${result.errorCode})`, so a person
+/// who picked a 600 MB file read
+///
+///     That file is larger than the library takes (512 MB). (ASSET_TOO_LARGE)
+///
+/// — the engine's sentence with an identifier in brackets after it — and the window's one
+/// sentence table was never consulted, so six of the library's eight codes had no sentence
+/// and no lane missed them: the two that DID have one (`ASSET_INVALID_FILE`,
+/// `ASSET_UNKNOWN_KIND`) cannot be provoked from the panel's own dialog, which offers only
+/// the extensions the library takes. The six a person can reach were the six without a
+/// sentence, which is the shape hand-kept tables fail in.
+///
+/// The codes here are read from `UserAssetError::code()` rather than from a serde rename,
+/// because that match IS the answer the bridge copies into `UserAssetResult.error_code`.
+#[test]
+fn every_user_asset_refusal_has_a_sentence_in_the_app_table() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/or_core/src/user_asset.rs");
+    let source = fs::read_to_string(&path).expect("the library's source is readable");
+    let start = source
+        .find("pub const fn code(self) -> &'static str {")
+        .expect("UserAssetError::code is defined in that file");
+    let body = &source[start..];
+    let end = body.find("\n    }").expect("the code() body is closed");
+    let mut codes: Vec<String> = Vec::new();
+    let mut rest = &body[..end];
+    while let Some(arrow) = rest.find("=> \"") {
+        let after = &rest[arrow + 4..];
+        let Some(close) = after.find('"') else { break };
+        codes.push(after[..close].to_owned());
+        rest = &after[close + 1..];
+    }
+    assert!(
+        codes.len() >= 8,
+        "the library's codes must still be found; got {codes:?}"
+    );
+    let sentences = app_sentences();
+    let missing: Vec<String> = codes
+        .into_iter()
+        .filter(|code| !sentences.contains(code))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "a person would read the engine's own words for {missing:?}; \
+         add them to apps/or_app/lib/project/project_error_message.dart"
+    );
+}
+
+/// Every code the illustration render can answer, from the sources that decide them.
+///
+/// The code-to-video dialog (`apps/or_app/lib/shell/motion_materialize_dialog.dart`)
+/// printed `${outcome.errorCode}: ${outcome.message}`, and for everything the bridge
+/// forwards from the rasteriser, the encoder and the scene parser the message IS the
+/// code — `crates/or_app_bridge/src/api/motion.rs` answers
+/// `failure(error.code(), error.code().to_owned(), …)` — so a scene with a stray key
+/// reached a person as
+///
+///     MOTION_INVALID_SCENE: MOTION_INVALID_SCENE
+///
+/// in a warning-coloured line under the Render button they had just pressed. None of
+/// the twenty-eight codes on this path had a sentence, which is why the dialog formatted
+/// the code itself: there was nothing else to print.
+///
+/// The set is read from the two places that decide it, not listed by hand: the string
+/// literals `api/motion.rs` raises, and the arms of every `fn code()` in the crates it
+/// forwards from. A code added to any of those matches fails this lane until the window
+/// can say it as a sentence.
+#[test]
+fn every_illustration_refusal_has_a_sentence_in_the_app_table() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut codes: Vec<String> = Vec::new();
+    // The literals the bridge raises itself.
+    let bridge = fs::read_to_string(root.join("crates/or_app_bridge/src/api/motion.rs"))
+        .expect("the materialisation bridge is readable");
+    for (index, _) in bridge.match_indices('"') {
+        let after = &bridge[index + 1..];
+        if let Some(close) = after.find('"') {
+            let candidate = &after[..close];
+            if (candidate.starts_with("MOTION_") || candidate.starts_with("CODE_"))
+                && candidate
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+            {
+                codes.push(candidate.to_owned());
+            }
+        }
+    }
+    // The arms of every `code()` the path can forward from. Reading the whole file and
+    // taking the `=> "…"` strings inside each `code()` body is what makes a NEW arm fail
+    // here without anyone editing this list.
+    for relative in [
+        "crates/or_motion/src/code.rs",
+        "crates/or_motion/src/lib.rs",
+        "crates/or_render/src/motion.rs",
+        "crates/or_render/src/motion_image.rs",
+    ] {
+        let source = fs::read_to_string(root.join(relative)).expect("the crate is readable");
+        for (start, _) in source.match_indices("pub fn code(") {
+            let body = &source[start..];
+            let Some(end) = body.find("\n    }") else {
+                continue;
+            };
+            let mut rest = &body[..end];
+            while let Some(arrow) = rest.find("=> \"") {
+                let after = &rest[arrow + 4..];
+                let Some(close) = after.find('"') else { break };
+                codes.push(after[..close].to_owned());
+                rest = &after[close + 1..];
+            }
+        }
+    }
+    codes.sort();
+    codes.dedup();
+    assert!(
+        codes.len() >= 25,
+        "the illustration path's codes must still be found; got {codes:?}"
+    );
+    let sentences = app_sentences();
+    let missing: Vec<String> = codes
+        .into_iter()
+        .filter(|code| !sentences.contains(code))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "a person would read the engine's own words for {missing:?}; \
+         add them to apps/or_app/lib/project/project_error_message.dart"
     );
 }
 
