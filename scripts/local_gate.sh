@@ -242,6 +242,15 @@ RESOLVED
   # directory or the script that stages it. Measured on the Windows host 2026-12-04: the whole
   # gate went green on six lanes and stopped there, so the report read "one lane failed" for a
   # host that had simply never run `scripts/stage_windows_ffmpeg.ps1` in this worktree.
+  #
+  # The MACOS hook has the same precondition and had no equivalent, so a fresh worktree failed
+  # `flutter-tests` with `Building native assets failed` and nothing in the log naming the link
+  # it wanted. Measured 2026-12-04 on the macOS host: `~/or-verify/apps/or_app/.dart_tool/` held
+  # no `macos-ffmpeg-install`, while `~/Projects/or` had one pointing at the LGPL prefix, and the
+  # same commit passed in the directory that had it. `docs/operations/local-macos.md:96-100`
+  # documents the symlink, so this only automates what the page already tells a person to do --
+  # it does not build a prefix: `scripts/stage_macos_ffmpeg.sh` downloads and compiles FFmpeg,
+  # which is not something a verification lane may start doing behind the operator's back.
   case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*)
       if [[ ! -d apps/or_app/.dart_tool/windows-ffmpeg-install/lib ]]; then
@@ -249,6 +258,20 @@ RESOLVED
         powershell -NoProfile -ExecutionPolicy Bypass \
           -File scripts/stage_windows_ffmpeg.ps1 || \
           echo "WARN: staging failed; the flutter-tests lane will fail on ffmpeg-sys-the-third"
+      fi
+      ;;
+    Darwin)
+      macos_prefix="$HOME/Library/Caches/OpencutReinforced/ffmpeg-8.1.3-macos-image-support/ffmpeg-install"
+      if [[ ! -d apps/or_app/.dart_tool/macos-ffmpeg-install/lib ]]; then
+        if [[ -d "$macos_prefix/lib" ]]; then
+          echo "== linking the macOS FFmpeg prefix the bridge hook looks for"
+          mkdir -p apps/or_app/.dart_tool
+          ln -sfn "$macos_prefix" apps/or_app/.dart_tool/macos-ffmpeg-install || \
+            echo "WARN: linking failed; the flutter-tests lane will fail on the FFmpeg prefix"
+        else
+          echo "== WARN: no macOS FFmpeg prefix at $macos_prefix"
+          echo "   run scripts/stage_macos_ffmpeg.sh, or the flutter-tests lane will fail here"
+        fi
       fi
       ;;
   esac

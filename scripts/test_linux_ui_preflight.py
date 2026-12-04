@@ -282,6 +282,51 @@ class InterruptSafetyTests(unittest.TestCase):
             self.assertEqual(manifest.read_bytes(), original)
             self.assertFalse(backup.exists())
 
+    def test_the_staged_manifest_declares_every_platform_we_build(self) -> None:
+        # `linux_toolchain_target` narrows the TRACKED manifest to this host for the
+        # duration of a run and restores the exact bytes in `finally`, and
+        # `recover_interrupted_manifest` repairs a SIGKILLed run on the NEXT
+        # preflight. `8a1e0921` is what that costs: the narrowed file was committed
+        # (`git add -A` swept it in while a sweep held it), every Linux lane stayed
+        # green because Linux is the target the rewrite keeps, and the first macOS
+        # worktree to run the Flutter lanes failed with
+        #   RustValidationException(
+        #     - The rust-toolchain.toml does not include the target `aarch64-apple-darwin`.
+        #   )
+        # behind `Building native assets failed`, which names neither the file nor the
+        # run that edited it.
+        #
+        # The check reads the INDEX, not the working tree, and that distinction is the
+        # whole design: a run in progress legitimately has a narrowed worktree file, so
+        # reading the worktree would fail `scripts/check-repo.sh` for a sweep that is
+        # behaving correctly. A narrowed file that was STAGED is exactly the state that
+        # reached a commit last time, and that is what this must catch.
+        import subprocess
+        import tomllib
+
+        path = "crates/or_app_bridge/rust-toolchain.toml"
+        root = Path(__file__).resolve().parents[1]
+        staged = subprocess.run(
+            ["git", "show", f":{path}"],
+            cwd=root, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(staged.returncode, 0,
+                         f"cannot read {path} from the index: {staged.stderr}")
+        targets = tomllib.loads(staged.stdout)["toolchain"]["targets"]
+        self.assertEqual(
+            sorted(targets),
+            sorted([
+                "aarch64-apple-darwin",
+                "x86_64-apple-darwin",
+                "x86_64-unknown-linux-gnu",
+                "x86_64-pc-windows-msvc",
+                "aarch64-linux-android",
+                "armv7-linux-androideabi",
+                "x86_64-linux-android",
+            ]),
+            "the staged manifest is host-scoped; a preflight rewrite was committed",
+        )
+
     def test_recovery_without_a_backup_changes_nothing(self):
         with tempfile.TemporaryDirectory() as temporary:
             manifest, original = self._manifest(temporary)

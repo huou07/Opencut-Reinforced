@@ -504,6 +504,77 @@ at the time, and those pages are dated history — a receipt for a run that happ
 under schema 13 keeps its wording. What was missing was a check that the SHIPPED
 scenarios still name a key the current writer emits.
 
+## 13. A host-scoped manifest that got committed, and the macOS link the gate never made
+
+Two defects found by running the gate on a host that is not the one that wrote the
+last commit. Both are about what a fresh `git worktree` does not inherit.
+
+**The tracked Rust manifest listed one platform.** `crates/or_app_bridge/rust-toolchain.toml`
+on `main` at `8a1e0921` declared
+
+```toml
+targets = [
+    "x86_64-unknown-linux-gnu",
+]
+```
+
+while the same file on the macOS and Windows working copies, and at `3d072c9c`, declared
+seven targets. The cause is a scripted, legitimate rewrite:
+`scripts/run_linux_ui_preflight.py:107 linux_toolchain_target()` narrows the tracked
+manifest to the host triple for the duration of a run and restores the exact bytes in
+`finally` — and `recover_interrupted_manifest()` repairs a run that was SIGKILLed on the
+NEXT preflight, from `docs/evidence/.local-gate/rust-toolchain.toml.original`. A run killed
+and a commit made before the next preflight leaves the narrowed file in history. Linux is
+the one target the rewrite keeps, so every Linux lane stayed green, and the commit that
+carried it (`8a1e0921`, the Android stub-bound fix) says nothing about toolchains.
+
+The first macOS worktree to run the Flutter lanes then failed with
+
+    Unhandled exception:
+    RustValidationException(
+      - The rust-toolchain.toml does not include the target `aarch64-apple-darwin`.
+    If you wish to support this target, please add it to the `targets` array in the
+    rust-toolchain.toml file.
+    ...
+      Building assets for package:or_app_bridge failed.
+      build.dart returned with exit code: 255.
+    Building native assets failed. See the logs for more details.
+
+— which names neither the file nor the run that edited it, and stopped the whole
+`flutter-tests` lane.
+
+The fix is two-part, because recovery that depends on somebody running the preflight again
+cannot protect a commit:
+
+- the manifest lists all seven targets again (`8a1e0921` + this tree);
+- `test_the_repository_manifest_declares_every_platform_we_build` in
+  `scripts/test_linux_ui_preflight.py` reads the TRACKED file with `tomllib` and fails if the
+  target list is not the seven-platform list, with the message
+  `the tracked manifest is host-scoped; a preflight rewrite was committed`. It runs inside
+  `scripts/check-repo.sh` (`scripts/check-repo.sh:355`), so the `hygiene` lane catches it on
+  every host.
+- `recover_interrupted_manifest`'s doc comment now records this, so the next person who
+  reads it knows why the hermetic guard exists as well.
+
+**The macOS Flutter hook needs a link the Windows one had an equivalent for.**
+`scripts/local_gate.sh` staged `apps/or_app/.dart_tool/windows-ffmpeg-install` before the
+Flutter lanes but did nothing on macOS, where the hook reads
+`macos_ffmpeg_install_root: .dart_tool/macos-ffmpeg-install` (`apps/or_app/pubspec.yaml:27`).
+`docs/operations/local-macos.md:96-100` documents the symlink to the LGPL prefix by hand, so
+the gate now makes the same link when it is absent — `== linking the macOS FFmpeg prefix the
+bridge hook looks for` — and it deliberately does NOT run `scripts/stage_macos_ffmpeg.sh`,
+because downloading and compiling FFmpeg is not something a verification lane may start
+doing on its own. With no prefix at all it prints `== WARN: no macOS FFmpeg prefix at …` and
+names the script.
+
+Measured, in this order: the gate in `~/or-verify` at `3faf69f8` reported
+`{"label": "macos", "status": "failed", "seconds": 103}` with only `flutter-tests` red, while
+the identical commit in `~/Projects/or` passed in 226 s; the log's `[CONFIG] RustBuilder`
+line showed `macos_ffmpeg_install_root: .dart_tool/macos-ffmpeg-install` and
+`ls ~/or-verify/apps/or_app/.dart_tool/` held no such entry, while `~/Projects/or/…` held a
+directory with `include/` and `lib/`. The manifest defect was found by reading the exception
+the next run produced, which the first run had truncated.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
@@ -543,13 +614,21 @@ Section 11 was verified on Debian at `3d072c9c`: `cargo test -p or_cli --test
 commands` 66 passed, `cargo fmt --all -- --check` clean, `cargo clippy --workspace
 --all-targets --locked -- -D warnings` clean, `bash scripts/check-repo.sh` passed,
 `editor-journey` `OR_UI=PASS` (53 steps). The macOS host at the same commit:
-`{"label": "macos", "status": "passed", "seconds": 226, "skipped": []}` — and the two
-failures before it were mine, not the product's: a `PATH` I had overridden dropped
-`/opt/homebrew/bin`, where `rustup` lives, so the native-assets hook could not
-resolve a toolchain, and an earlier run on a fresh worktree had no
-`apps/or_app/.dart_tool`, so the Flutter lanes were honestly `skipped`. The lesson
-is the one section 7 records in the other direction: a host precondition belongs in
-the gate, not in a shell one-liner somebody retypes.
+`{"label": "macos", "status": "passed", "seconds": 226, "skipped": []}` — in the working
+copy that already had `apps/or_app/.dart_tool` and a staged FFmpeg prefix.
+
+Sections 12 and 13 were verified on Debian at `3faf69f8` + this tree: seven lanes `ok`,
+162 s, `"skipped": []`; `python3 -m unittest scripts.test_or_ui` 8 tests OK;
+`python3 -m unittest scripts.test_linux_ui_preflight` 26 tests OK;
+`bash scripts/check-repo.sh` passed (1822 tracked files). The seven effect journeys
+whose assertions section 12 corrected each re-ran to `OR_UI=PASS` on Debian/Xvfb.
+
+The macOS failures recorded above and in section 13 were host and history defects, not
+product regressions, and the pattern is the same both times: a precondition a fresh
+worktree does not inherit. The lesson section 7 states in the other direction holds —
+a host precondition belongs in the gate, not in a shell one-liner somebody retypes —
+and section 13 is what it costs when the repair is documented but only fires on the
+next run.
 
 ## One dead field removed
 

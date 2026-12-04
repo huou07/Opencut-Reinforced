@@ -53,13 +53,24 @@ this existed, a hung `dart format` on the Mac sat at 0.0 % CPU for half an hour 
 only honest description of the gate was "still running" — which is worse than a failure,
 because nothing ever says so.
 
-Before the Flutter lanes the gate also repairs two host preconditions that a fresh
-`git worktree` does not inherit and that fail in ways naming something else: on Windows it
+Before the Flutter lanes the gate also repairs host preconditions that a fresh
+`git worktree` does not inherit and that fail in ways naming something else. On Windows it
 stages `apps/or_app/.dart_tool/windows-ffmpeg-install` (`scripts/stage_windows_ffmpeg.ps1`)
 when it is absent, and it exports `LIBCLANG_PATH` with `C:\msys64\clang64\bin` on `PATH`.
 Without the first, `ffmpeg-sys-the-third` falls through to pkg-config, which is not
-installed; without the second, bindgen cannot find `stddef.h`. Both surface as
-`Building native assets failed. See the logs for more details.`
+installed; without the second, bindgen cannot find `stddef.h`. On macOS it links
+`apps/or_app/.dart_tool/macos-ffmpeg-install` at the LGPL prefix the crate expects, which is
+exactly what [`local-macos.md`](local-macos.md) already tells a person to do by hand — it does
+**not** run `scripts/stage_macos_ffmpeg.sh`, because downloading and compiling FFmpeg is not
+something a verification lane may start doing on its own; if no prefix exists it says so and
+names the script. All three surface the same way:
+`Building native assets failed. See the logs for more details.`, with nothing in the log naming
+the missing directory or the missing variable.
+
+Measured 2026-12-04 on the macOS host, which is why the third exists: at `3faf69f8` the gate in
+`~/or-verify` (a fresh worktree) reported `{"status": "failed", "seconds": 103}` with only
+`flutter-tests` red and no cause in its log, while the identical commit in `~/Projects/or`
+passed in 140-226 s. The difference was one symlink.
 
 The **capacity** journey is opt-in because it downloads a pinned 22 MB clip and encodes
 720 frames:
