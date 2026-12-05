@@ -247,6 +247,13 @@ fn insert_mode_still_rejects_an_overlap() {
     );
 }
 
+/// A media clip without an explicit rate still plays at identity speed, so its
+/// source window and timeline duration must be exactly equal.
+///
+/// The words used to sit above `timeline_track_add_preserves_requested_id_kind_revision_and_history`
+/// in `tracks.rs`, which asserts nothing about rates: the test they describe lives
+/// here, so the paragraph arrived with an insertion and stayed behind when the test
+/// moved.
 #[test]
 fn a_media_clip_without_a_rate_cannot_map_different_source_and_timeline_durations() {
     let mut session = session_with_state("rate-invariant", 0);
