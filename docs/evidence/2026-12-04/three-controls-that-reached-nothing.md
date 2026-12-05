@@ -3116,12 +3116,33 @@ but the Projects screen's own Close (`apps/or_app/lib/screens/projects_screen.da
 → `apps/or_app/lib/project/active_project_card.dart:76`, key `active-project-close`)
 is drawn unconditionally, and ⌘N/⌘O are shell-wide shortcuts that stay bound.
 
+### The same silence, ten more times, for a different reason
+
+The three doors are reachable because a caller draws their control unconditionally.
+Ten more guards are the mirror image: their control IS drawn, because the caller has no
+`_busy` to pass down, and the guard is the only thing between a press and silence.
+
+| surface | control that stays drawn |
+|---|---|
+| `_removeMedia` (`:8109`) | the media library's remove, drawn from `onRemoveMedia` |
+| `_relinkMedia` / `_relinkMissingMedia` (`:8203`, `:8152`) | relink, and the "Relink N missing" row |
+| `_cleanUpMediaAudio` (`:8023`) | "Reduce noise", drawn whenever the item has audio |
+| `_importTimelineCaptions` / `_exportTimelineCaptions` (`:4774`, `:5612`) | the timeline `+` menu's caption rows (`PopupMenuButton.enabled: !widget.busy` — the MENU is gated, the handlers were not) |
+| `_generateCaptions` (`:4826`) | the library row's "Generate captions" |
+| `_manageSpeechModel` (`:5402`) | Settings and the resource panel (`onManageSpeechModels`) |
+| `_adjustClipVolume` (`:7285`) | the timeline's `timeline-selection-volume` button (`onPressed: widget.busy ? null : …` — but the shell re-checked and returned) |
+| `_ensureTimelineTrack` (`:4726`) | the insert dialog's "Add a track first" path |
+| `_addMaterializedIllustration` (`:2507`) | the motion dialog's "Add to timeline", which stays open on `false` and said nothing |
+
+And the sentence itself had drifted: the media importer said "…then **import** again."
+because the line was retyped at each of the sixteen sites that did answer.
+
 ### The fix
 
-One helper, `_refuseWhileRunning()`
-(`apps/or_app/lib/shell/app_shell.dart:3753`), holding the sentence the other sixteen
-surfaces already use, called from the three guards. Nothing else changed: the guards
-still refuse to stack commands.
+One helper, `_refuseWhileRunning()`, and one constant it holds —
+`busySentence` (`apps/or_app/lib/shell/app_shell.dart:3757`) — called from all
+nineteen guards. The importer's "then import again" spelling is gone with it. Nothing
+else changed: the guards still refuse to stack commands.
 
 ### Proof
 
@@ -3150,7 +3171,27 @@ Each fails with `Expected: exactly one matching candidate / Actual:
 _TextWidgetFinder:<Found 0 widgets with text "Another project action is still
 running.` — no other lane moves, which is what says the three were independent.
 
-`flutter test --no-pub --concurrency=8` → 1 187 lanes pass (1 184 before).
+Pressing thirteen more doors would take thirteen more lanes and still prove nothing
+about the fourteenth, so the rest is held by source scan:
+`apps/or_app/test/busy_guard_test.dart::every guard that refuses while an action runs
+says why` reads `lib/shell/app_shell.dart`, walks each `_busy` guard's own block by
+INDENTATION, and fails on one that answers neither `_refuseWhileRunning(`,
+`_showUnavailable(`, a returned sentence, nor the one deliberate
+`REVISION_CONFLICT` (the snap resolver, which throws rather than refuses).
+
+Getting that reader right took two attempts, both recorded because both would have
+shipped: a fixed twelve-line window found `_showUnavailable(` further down the function
+for a guard whose own block was empty, so a silent `return` inside a guard was
+invisible; and the first version only looked at `if (_busy) {` blocks, so the one-line
+form `if (… || _busy) return;` — which is exactly how ten of the thirteen were written —
+was not a candidate at all. Proven red by restoring `_relinkMedia`'s one-line guard:
+`Actual: [ 'lib/shell/app_shell.dart:8205: if (session == null || _activeProject == null
+|| _busy) return;' ]`. A second lane,
+`the sentence the guards answer with is one sentence`, reads every
+"Another project action is still running…" spelling out of the source and fails when one
+of them does not end in "then try again." — that is what the importer's variant was.
+
+`flutter test --no-pub --concurrency=8` → 1 190 lanes pass (1 184 before this increment).
 
 ## 57. Two viewer refusals the table knew and the viewer did not ask about
 
@@ -3303,6 +3344,13 @@ name, in `~/or-verify` on macOS at `8eb31d73`:
 
 The one Linux-only counterpart re-ran on Debian: `performance-profiles-linux`
 `OR_UI=PASS`, `h264_vaapi (hardware)` from this host's own encoder list.
+
+Sections 56 and 57 were verified on three hosts at `95791006` and then at
+`d8d302f6`: Debian `{"label":"debian","status":"passed","seconds":160-168,"skipped":[]}`,
+macOS `{"label":"macos-d8d302f","status":"passed","commit":"d8d302f6","seconds":146,"skipped":[]}`
+and Windows `{"label":"win11-d8d302f","status":"passed","commit":"d8d302f6","seconds":1518,"skipped":[]}`
+— the Windows figure is a cold `target` directory plus a rebuilt `libsqlite3-sys`
+bindgen output, and the same tree takes 760–900 s once it is warm.
 
 ## The sweep this page came from, in one line
 

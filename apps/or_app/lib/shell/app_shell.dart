@@ -2510,7 +2510,12 @@ class _AppShellState extends State<AppShell> {
   }) async {
     final session = _activeSession;
     var project = _activeProject;
-    if (session == null || project == null || _busy) {
+    if (session == null || project == null) return false;
+    if (_busy) {
+      // The dialog that calls this stays open on `false`, so silence here is a
+      // button that closes nothing and says nothing. Say which action it is
+      // waiting for.
+      _refuseWhileRunning();
       return false;
     }
 
@@ -3543,9 +3548,7 @@ class _AppShellState extends State<AppShell> {
     final session = _activeSession;
     if (session == null || _activeProject == null) return;
     if (_busy) {
-      _showUnavailable(
-        'Another project action is still running. Wait for it to finish, then try again.',
-      );
+      _refuseWhileRunning();
       return;
     }
     final pair = await _ensureTextTrack();
@@ -3583,9 +3586,7 @@ class _AppShellState extends State<AppShell> {
     final session = _activeSession;
     if (session == null || _activeProject == null) return;
     if (_busy) {
-      _showUnavailable(
-        'Another project action is still running. Wait for it to finish, then try again.',
-      );
+      _refuseWhileRunning();
       return;
     }
     final notice = await _importCatalogueFile(
@@ -3608,10 +3609,7 @@ class _AppShellState extends State<AppShell> {
     if (session == null || _activeProject == null) {
       return 'Open a project first: "${entry.label}" is added to the open project.';
     }
-    if (_busy) {
-      return 'Another project action is still running. Wait for it to finish, '
-          'then try again.';
-    }
+    if (_busy) return busySentence;
     final refused = await _importCatalogueFile(
       id: entry.id,
       name: entry.label,
@@ -3750,15 +3748,23 @@ class _AppShellState extends State<AppShell> {
     await _startProject(session, path, notice: resolvedRecovery.notice);
   }
 
+  /// The one sentence a refused press reads as.
+  ///
+  /// It was retyped at each guarded surface, which is how the media importer came
+  /// to say "…then import again." while every other surface said "…then try
+  /// again.": two spellings of one rule, and the importer's own variant is gone now
+  /// that the string lives once.
+  static const String busySentence =
+      'Another project action is still running. Wait for it to finish, then try again.';
+
   /// Says why a press did nothing while another action owns the project.
   ///
   /// Three surfaces — New Project, Open Project and Close Project — used to
   /// `return` here, so a press during an import or an export moved nothing and
-  /// said nothing, which reads as a broken button. Every other guarded surface
-  /// in this shell already answers with this sentence; these three now do too.
-  void _refuseWhileRunning() => _showUnavailable(
-    'Another project action is still running. Wait for it to finish, then try again.',
-  );
+  /// said nothing, which reads as a broken button. Ten more had the same shape for
+  /// a different reason: their controls are drawn by callers that do not pass
+  /// `busy`, so the guard was the only thing standing between a press and silence.
+  void _refuseWhileRunning() => _showUnavailable(busySentence);
 
   bool _checkFileLifecycleAvailable() {
     if (widget.projectFilePicker.isSupported) return true;
@@ -4165,9 +4171,7 @@ class _AppShellState extends State<AppShell> {
       // A silent no-op here read as a broken button: the owner clicked Import or
       // Add track, nothing moved, and no message said why. The guard still
       // refuses to stack commands, but it now says so.
-      _showUnavailable(
-        'Another project action is still running. Wait for it to finish, then try again.',
-      );
+      _refuseWhileRunning();
       return null;
     }
     if (!_sameProjectIdentity(expected, current)) {
@@ -4724,7 +4728,11 @@ class _AppShellState extends State<AppShell> {
   ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null || _busy) return null;
+    if (session == null || current == null) return null;
+    if (_busy) {
+      _refuseWhileRunning();
+      return null;
+    }
     try {
       final result = await widget.projectGateway.addTimelineTrack(
         session,
@@ -4766,7 +4774,11 @@ class _AppShellState extends State<AppShell> {
   Future<void> _importTimelineCaptions() async {
     final session = _activeSession;
     final snapshot = _activeProject;
-    if (session == null || snapshot == null || _busy) return;
+    if (session == null || snapshot == null) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
     String? path;
     try {
       path = await widget.projectFilePicker.openCaptionFile();
@@ -4814,7 +4826,11 @@ class _AppShellState extends State<AppShell> {
   Future<void> _generateCaptions(ProjectMediaItem media) async {
     final session = _activeSession;
     final snapshot = _activeProject;
-    if (session == null || snapshot == null || _busy) return;
+    if (session == null || snapshot == null) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
     if (media.audioDetails == null) {
       _showUnavailable(
         'Choose media with an audio stream to generate captions.',
@@ -5385,7 +5401,11 @@ class _AppShellState extends State<AppShell> {
   /// transcription first.
   Future<void> _manageSpeechModel() async {
     final session = _activeSession;
-    if (session == null || _busy) return;
+    if (session == null) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
     setState(() => _busy = true);
     try {
       final models = await widget.projectGateway.transcriptionModels(session);
@@ -5592,7 +5612,11 @@ class _AppShellState extends State<AppShell> {
   Future<void> _exportTimelineCaptions() async {
     final session = _activeSession;
     final snapshot = _activeProject;
-    if (session == null || snapshot == null || _busy) return;
+    if (session == null || snapshot == null) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
     final format = await _chooseCaptionExportFormat();
     if (format == null || !mounted) return;
     final extension = format == ProjectCaptionFileFormat.webVtt ? 'vtt' : 'srt';
@@ -7264,7 +7288,11 @@ class _AppShellState extends State<AppShell> {
     String clipId,
   ) async {
     final session = _activeSession;
-    if (session == null || _busy) return;
+    if (session == null) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
     ProjectTimelineAudioSettings current;
     try {
       current = await widget.projectGateway.getTimelineClipAudioSettings(
@@ -7895,9 +7923,7 @@ class _AppShellState extends State<AppShell> {
     final session = _activeSession;
     if (session == null) return;
     if (_busy) {
-      _showUnavailable(
-        'Another project action is still running. Wait for it to finish, then import again.',
-      );
+      _refuseWhileRunning();
       return;
     }
     List<String> sources;
@@ -7996,7 +8022,11 @@ class _AppShellState extends State<AppShell> {
   /// them, or removes one.
   Future<void> _cleanUpMediaAudio(ProjectMediaItem item) async {
     final session = _activeSession;
-    if (session == null || _busy) return;
+    if (session == null) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
     final sourcePath = _mediaSourcePath(item);
     if (sourcePath == null) {
       _showUnavailable('This item has no readable source path to clean up.');
@@ -8078,7 +8108,11 @@ class _AppShellState extends State<AppShell> {
 
   Future<void> _removeMedia(ProjectMediaItem item) async {
     final session = _activeSession;
-    if (session == null || _activeProject == null || _busy) return;
+    if (session == null || _activeProject == null) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -8117,7 +8151,11 @@ class _AppShellState extends State<AppShell> {
   /// so the two surfaces cannot relink different files from the same candidates.
   Future<void> _relinkMissingMedia() async {
     final session = _activeSession;
-    if (session == null || _activeProject == null || _busy) return;
+    if (session == null || _activeProject == null) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
     List<String> candidates;
     try {
       candidates = await widget.projectFilePicker.openMediaFolderPaths();
@@ -8164,7 +8202,11 @@ class _AppShellState extends State<AppShell> {
 
   Future<void> _relinkMedia(ProjectMediaItem item) async {
     final session = _activeSession;
-    if (session == null || _activeProject == null || _busy) return;
+    if (session == null || _activeProject == null) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
     List<String> sources;
     try {
       sources = await widget.projectFilePicker.openMediaSources();

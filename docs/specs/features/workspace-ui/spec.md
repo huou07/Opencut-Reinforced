@@ -527,13 +527,15 @@ grow in Dart.
   does not report the same failure twice.
 
 - **AC32** A press the shell refuses because another action owns the project MUST say
-  so. Nineteen entry points consult `_busy`; sixteen answered "Another project action
-  is still running. Wait for it to finish, then try again.", and three returned in
-  silence — `_createProject`, `_openProjectLocation` and `_closeProject`. All three
-  are reachable during an action (the Projects screen's Close is drawn
-  unconditionally and ⌘N/⌘O stay bound), and all three now call one helper,
-  `_refuseWhileRunning()`. No dialog and no picker may open behind the running
-  action.
+  so, and MUST say it the same way. Nineteen entry points consult `_busy`; three
+  returned in silence — `_createProject`, `_openProjectLocation` and `_closeProject` —
+  and ten more did too because their controls are drawn by callers that never pass
+  `_busy` (the media library's remove, relink, relink-missing and reduce-noise, the
+  caption import and export, generate captions, manage speech model, clip volume, the
+  insert dialog's add-a-track, and the motion dialog's add-to-timeline). All nineteen
+  call one helper, `_refuseWhileRunning()`, holding one `busySentence`; the importer's
+  drifted "…then import again." spelling is gone. No dialog and no picker may open
+  behind the running action.
 
 - **AC33** A refusal the viewer shows MUST read as a sentence when the app table holds
   one. `_errorMessage` in `apps/or_app/lib/screens/editor_viewer_panel.dart` returned
@@ -547,6 +549,7 @@ grow in Dart.
 
 | Criterion | Check | Kind |
 |---|---|---|
+| AC32 | `apps/or_app/test/busy_guard_test.dart::every guard that refuses while an action runs says why` — reads `lib/shell/app_shell.dart`, walks each `_busy` guard's own block BY INDENTATION (a fixed window found `_showUnavailable(` further down the function for a guard whose block was empty, and the first version never treated the one-line `if (… || _busy) return;` form as a candidate at all), and fails on a guard that answers nothing. Plus `the sentence the guards answer with is one sentence`. **Proven red** by restoring `_relinkMedia`'s one-line guard: `Actual: [ 'lib/shell/app_shell.dart:8205: if (session == null || _activeProject == null || _busy) return;' ]`. Pressed by hand as well: `closing a project mid-action says why nothing happened`, `New Project says why it did nothing while an action runs`, `Open Project says why it did nothing while an action runs` | widget |
 | AC32 | `apps/or_app/test/widget_test.dart::closing a project mid-action says why nothing happened` plus one lane per door (`New Project …`, `Open Project …`) — a save held open with `gateway.nextSaveCompleter`, then the door pressed; the sentence must be on screen, no dialog and no picker may open, and `closeCalls` must stay 0. One lane per door because a shared lane would pass on the other door's message. **Proven red** door by door: restoring `if (_busy) return;` in `apps/or_app/lib/shell/app_shell.dart:2741` fails only the New Project lane, `:3701` only the Open Project lane, `:9096` only the close lane — each `Expected: exactly one matching candidate / Actual: _TextWidgetFinder:<Found 0 widgets with text "Another project action is still running.` | widget |
 | AC33 | `apps/or_app/test/widget_test.dart::a refused canvas says why in words, not in engine prose` — the fake's `canvasAnswer` returns the exact shape `set_timeline_sequence_canvas` answers (`succeeded: false`, `INVALID_SEQUENCE_CANVAS`, the engine's fragment); the canvas menu is driven and the banner must hold "both sides are needed" and not "4:1 ratio". **Proven red** by restoring the old switch: `Actual: 'choose an even canvas size between 16 and 7680 within a 4:1 ratio'` | widget |
 | AC31 | `apps/or_app/test/widget_test.dart::a sequence the project refused says which refusal it was` — a fake whose `createTimelineSequence` answers `TIMELINE_SEQUENCE_LIMIT_EXCEEDED`, the picker's empty state driven to completion; the sentence about the sequence limit must be on screen and the old guess ("The name may be in use") must not. **Proven red** by restoring the guess: `Expected: exactly one matching candidate / Actual: _TextContainingWidgetFinder:<Found 0 widgets with text containing holds as many sequences as it can>` | widget |
