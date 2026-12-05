@@ -247,7 +247,10 @@ file holds. A version-1 settings file opens in guided mode.
   the first two — a menu's `shortcut:` is a displayed label that Flutter does not
   handle — and the third was really a bare `Shift+I`. `Ctrl/⌘ ,` was in the menu
   bar and absent here. All four now dispatch, and a second lane fails when a
-  command chord exists only as a menu label. The Library Guide draws that same
+  command chord exists only as a menu label, and a further lane compares key AND
+  modifier, because key names alone hide `Ctrl/⌘ C`/`Ctrl/⌘ V` (copy and paste a
+  clip, bound at `app_shell.dart:273-274`) behind the `C`/`V` they share with
+  blade mode. The Library Guide draws that same
   list — `test/library_screen_test.dart` walks every row of `orShortcutGroups`
   and fails when the guide stops drawing one, and `test/library_catalog_test.dart`
   fails when the zoom step names a key the map does not bind to

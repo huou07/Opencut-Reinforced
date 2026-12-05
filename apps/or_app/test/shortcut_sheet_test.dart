@@ -311,6 +311,45 @@ void main() {
     );
   });
 
+  test('every command chord the app binds is printed with its modifier', () {
+    // `every key the app binds is printed in the sheet` compares key NAMES, so a
+    // chord that differs only by its modifier is invisible to it: `C` was
+    // printed ("Blade mode on / off") and `Ctrl/⌘ C` was not, although both are
+    // bound and both do something different. This lane compares key AND
+    // modifier, which is the only spelling that tells the two apart.
+    final source = File('lib/shell/app_shell.dart').readAsStringSync();
+    final bound = <String>{
+      for (final match in RegExp(
+        r'OrCommandActivator\(\s*LogicalKeyboardKey\.(\w+)(,\s*shift: true)?',
+      ).allMatches(source))
+        '${match.group(1)}${match.group(2) == null ? '' : '+shift'}',
+    };
+    expect(
+      bound,
+      isNotEmpty,
+      reason: 'the shell no longer binds any command chord',
+    );
+    // The rows print a label ("C"), so the comparison runs through `_namedKeys`
+    // in the other direction to recover the name `app_shell.dart` uses.
+    final printed = <String>{
+      for (final group in orShortcutGroups)
+        for (final row in group.rows)
+          for (final chord in _chordsOf(row))
+            if (chord.modifiers.contains(LogicalKeyboardKey.controlLeft))
+              for (final entry in _namedKeys.entries)
+                if (entry.value == chord.key)
+                  '${_printed.entries.firstWhere((printed) => printed.value == entry.key, orElse: () => const MapEntry('', '')).key}${chord.modifiers.contains(LogicalKeyboardKey.shiftLeft) ? '+shift' : ''}',
+    };
+    final missing = bound.difference(printed);
+    expect(
+      missing,
+      isEmpty,
+      reason:
+          'the app binds these command chords and no printed row carries them, '
+          'so a person can only find them by guessing: $missing',
+    );
+  });
+
   test('no command chord lives only in a menu label', () {
     // A menu's `shortcut:` is display-only, so a chord that exists nowhere but
     // in `platform_menus.dart` is a picture of a key. The map is the source of

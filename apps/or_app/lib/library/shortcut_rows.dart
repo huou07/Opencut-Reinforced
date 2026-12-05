@@ -57,6 +57,11 @@ const List<OrShortcutGroup> orShortcutGroups = [
     OrShortcut('Delete', 'Delete the selected clip'),
     OrShortcut('⇧ Delete', 'Ripple delete the selected clip'),
     OrShortcut('C  /  V', 'Blade mode  /  select mode'),
+    // The command forms are the ones that copy a clip rather than arm the
+    // blade. They were bound (`CopyClipIntent`/`PasteClipIntent`) and printed
+    // nowhere — not here, not in a menu label — so a person could only find
+    // them by guessing the chord the rest of the world uses.
+    OrShortcut('Ctrl/⌘ C  /  Ctrl/⌘ V', 'Copy  /  paste the selected clip'),
     OrShortcut('M', 'Add a marker at the playhead'),
     OrShortcut('A', 'Stagger the selected clips'),
     OrShortcut('Esc', 'Clear the selection'),

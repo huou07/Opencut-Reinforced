@@ -1950,6 +1950,26 @@ The prose now reads: "Zoom with the timeline controls, = and -, or F5 to fit the
 whole sequence. The bracket keys [ and ] move five seconds, so the timeline can be
 read without zooming out."
 
+### And the mirror was still one-directional for modifiers
+
+Moving the list did not make it complete. `test/shortcut_sheet_test.dart::every key
+the app binds is printed in the sheet` compares key NAMES, so a chord that differs
+only by its MODIFIER is invisible to it: `C` was printed ("Blade mode on / off")
+and `Ctrl/⌘ C` was not, although `apps/or_app/lib/shell/app_shell.dart:273-274`
+binds `OrCommandActivator(LogicalKeyboardKey.keyC): CopyClipIntent()` and `keyV:
+PasteClipIntent()`. Copy/paste is reachable from the Edit menu
+(`apps/or_app/lib/shell/platform_menus.dart:165`, `:169`, with no `shortcut:`
+label) and by guessing the chord every other editor uses — nowhere in a printed
+list. The GeneXus-style audit that found it read the two maps and asked, per
+command chord, whether any row carries the same key AND the same modifier:
+`CMD-CHORDS-NOT-PRINTED=[ctrl|V -> PasteClipIntent]` (the probe is deleted; the
+lane below is the permanent form).
+
+The list gained `OrShortcut('Ctrl/⌘ C  /  Ctrl/⌘ V', 'Copy  /  paste the selected
+clip')`, and the new lane
+`test/shortcut_sheet_test.dart::every command chord the app binds is printed with
+its modifier` compares key + modifier both ways.
+
 ### Lanes
 
 - `test/library_screen_test.dart::the guide draws the chords the sheet draws, and no others`
@@ -1961,6 +1981,10 @@ read without zooming out."
   restoring it.
 - `test/library_catalog_test.dart::the guide keeps no shortcut table of its own` asserts
   the single list is well formed and that no chord is spelled twice.
+- `test/shortcut_sheet_test.dart::every command chord the app binds is printed with its
+  modifier` — **proven red** by deleting the new row:
+  `the app binds these command chords and no printed row carries them, so a person
+  can only find them by guessing: {keyC, keyV}`.
 - `test/library_screen_test.dart::the guide renders the shortcut modifier of the host`
   now expects `Cmd K`/`Ctrl K`, because the guide draws the sheet's own spelling
   (`Ctrl/⌘ K` → `Cmd K`) instead of a second `$commandKey+${keys}` format.
