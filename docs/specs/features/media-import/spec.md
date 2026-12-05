@@ -1,7 +1,7 @@
 # Specification — Media import
 
 Status: READY
-Last reviewed: 2026-11-27
+Last reviewed: 2026-12-05
 
 Scope: how an external file becomes a media item in a project — accepted
 containers and codecs, refusal semantics, batch behaviour, cancellation, probing
@@ -290,6 +290,20 @@ transcode, install a build, or file a bug.
 - **AC10** Folder import refuses more than 64 files and non-regular entries before
   mutating state.
 
+- **AC12** Every refusal the import path can answer is shown to a person as a
+  sentence that names the file and the next move, never as the engine's log line.
+  Twenty codes reach this path from three enums (`MediaImportError::code_str`,
+  `MediaProbeErrorCode::as_str`, `SourceFingerprintError::code`); all but
+  `DECODE_UNAVAILABLE` and `VECTOR_IMPORT_FAILED` — whose engine `Display` already
+  writes an actionable sentence, and which `scripts/ui_scenarios/media-decode-refused.json`
+  waits for — are answered by `projectErrorMessage`, and the shell keeps no inline
+  copy of any of them. Proven by
+  `every_media_import_refusal_has_a_sentence_in_the_app_table` (which reads the three
+  enums, so a new code fails the day it is added),
+  `a refused import says what the file is, not what the matrix is` (the real picker
+  path with `UNSUPPORTED_CONTAINER`) and `a refused import names the file, not the
+  import matrix` (all fifteen sentences plus the two engine-written ones).
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -304,6 +318,7 @@ transcode, install a build, or file a bug.
 | AC7 | `scripts/ui_scenarios/mov-import.json` with `OR_FFPROBE_PATH` pointing at a missing executable | journey |
 | AC8 | `crates/or_core/src/application/tests/media.rs`; `apps/or_app/test/library_screen_test.dart` | unit + widget |
 | AC9 | `crates/or_core/tests/project_storage.rs` (open validates URIs without probing) | integration |
+| AC12 | `crates/or_app_bridge/tests/refusal_sentences.rs::every_media_import_refusal_has_a_sentence_in_the_app_table` (reads the three enums, floor of twenty), `apps/or_app/test/widget_test.dart::a refused import says what the file is, not what the matrix is`, `apps/or_app/test/project_error_message_test.dart::a refused import names the file, not the import matrix`. **Proven red three ways**: renaming the `UNSUPPORTED_CONTAINER` arm reports `a person would read the engine's own words for ["UNSUPPORTED_CONTAINER"]`; dropping the subtraction of the import enums from the staleness lane reports `these sentences answer codes no timeline or media command returns: ["MEDIA_NOT_REGULAR_FILE"]`; and the widget lane shows the engine's `the media container is not in the import matrix` again | unit + widget |
 | AC11 | `apps/or_app/test/widget_test.dart::a search that finds nothing names the part it searched` — the real panel with 212 items and 50 loaded. **Proven red** by disabling the bounded sentence: `Found 0 widgets with text containing of 212 items loaded so` | widget |
 | R21 | `crates/or_core/src/media.rs::the_file_name_fast_path_agrees_with_the_parser_and_declines_the_rest` and the existing `media_list_searches_the_whole_library_before_cutting_a_page`, which pins the ANSWER the fast path must keep. **Proven red**: deleting the percent-escape guard makes the fast path read `two%20words.mp4` where the parser reads `two words.mp4` — `left: Some("two%20words.mp4") / right: Some("two words.mp4")`. The measured numbers are in `docs/evidence/2026-11-28/a-search-that-cost-the-library.md` | unit |
 | R22 | `apps/or_app/test/widget_test.dart::a search that is still being typed asks the engine once` and `::a search with no match keeps its field and can be cleared`, plus the five earlier search lanes, which now all wait through one `_settleSearch` helper. **Proven red**: asking on every keystroke gives `Expected: empty / Actual: ['h', 'ho', 'hol', 'holi', 'holid']` — `a search mid-word must not reach the engine`; drawing the field only while the page has rows gives `a search that found nothing must not take the field with it` | widget |

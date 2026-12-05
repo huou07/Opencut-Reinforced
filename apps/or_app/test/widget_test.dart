@@ -2916,6 +2916,39 @@ void main() {
     expect(find.text('clip.mp4'), findsNothing);
   });
 
+  testWidgets(
+    'a refused import says what the file is, not what the matrix is',
+    (tester) async {
+      _setViewport(tester, const Size(1440, 900));
+      final gateway = _FakeProjectGateway()
+        ..nextImportRefusalCode = 'UNSUPPORTED_CONTAINER'
+        ..nextImportRefusalMessage =
+            'the media container is not in the import matrix';
+      final picker = _FakeProjectPicker()
+        ..savePath = '/tmp/refused-media.orproj'
+        ..mediaPath = '/tmp/clip.avi';
+      await _mount(tester, gateway: gateway, picker: picker);
+      await _createProject(tester, 'Refused media');
+
+      await tester.tap(find.byKey(const ValueKey('media-import')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('Imported 0 of 1 selected files.'),
+        findsOneWidget,
+      );
+      // The engine's own words must not reach the summary: `the media container is
+      // not in the import matrix` names a table the app keeps, not a file a person
+      // chose. The sentence names what the file is and what to export it as.
+      expect(find.textContaining('the import matrix'), findsNothing);
+      expect(
+        find.textContaining('not a video, audio or image this build imports'),
+        findsOneWidget,
+      );
+      expect(find.text('clip.avi'), findsNothing);
+    },
+  );
+
   testWidgets('media import continues after one selected source fails', (
     tester,
   ) async {
@@ -16674,6 +16707,8 @@ class _FakeProjectGateway implements ProjectGateway {
   bool nextRenameConflict = false;
   bool nextImportBackendUnavailable = false;
   bool nextImportSourceNotFound = false;
+  String? nextImportRefusalCode;
+  String? nextImportRefusalMessage;
   Set<int> failedImportCalls = {};
   String? lastCreatePath;
   String? lastCreateName;
@@ -18868,6 +18903,16 @@ class _FakeProjectGateway implements ProjectGateway {
         succeeded: false,
         errorCode: 'PROBE_BACKEND_UNAVAILABLE',
         message: 'probe unavailable',
+      );
+    }
+    if (nextImportRefusalCode case final code?) {
+      final message = nextImportRefusalMessage ?? 'refused';
+      nextImportRefusalCode = null;
+      nextImportRefusalMessage = null;
+      return ProjectActionResult(
+        succeeded: false,
+        errorCode: code,
+        message: message,
       );
     }
     if (nextImportSourceNotFound) {

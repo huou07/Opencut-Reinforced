@@ -2494,6 +2494,116 @@ it is reached with `find.byTooltip('Forget this look')` rather than an
 `Icons.cancel` descendant; and the guard `_presetError == null &&` keeps a reload
 refusal from being overwritten by the removal sentence.
 
+## 47. A refused import named the import matrix
+
+Choose a `.avi` in the media picker and the summary said:
+
+```
+Imported 0 of 1 selected files. 1 could not be imported. the media container is not in the import matrix
+```
+
+That sentence is about a table the app keeps. It does not say what the file is, who
+refused it, or what to do next — and the person had just chosen the file, so the one
+fact they already knew was the only one the refusal repeated.
+
+### Why it read like that
+
+`ProjectActionResult` is built from the error by construction: `action_operation_error`
+copies `error.to_string()` into `message`
+(`crates/or_app_bridge/src/api/project.rs:4461`), and the import path builds the same
+shape from `MediaImportError` in `crates/or_app_bridge/src/api/project_media.rs:113`
+(`prepare_import_source`). `importSummary`
+(`apps/or_app/lib/production/media_import_flow.dart:128`) prints the first failure under
+`Imported 0 of 1 selected files.` verbatim. So the whole surface — every refusal the
+picker can produce — was the engine's lowercase log line.
+
+### Which codes were in that path, and how many were answered
+
+Three enums decide them:
+
+| enum | file | codes |
+|---|---|---|
+| `MediaImportError::code_str` | `crates/or_core/src/media_import.rs:43` | `SOURCE_NOT_FOUND`, `SOURCE_UNAVAILABLE`, `INVALID_SOURCE_URI`, `SOURCE_URI_TOO_LONG`, `INVALID_MEDIA_METADATA`, `INVALID_ASSET`, `UNSUPPORTED_CODEC`, `DECODE_UNAVAILABLE`, `VECTOR_IMPORT_FAILED` |
+| `MediaProbeErrorCode::as_str` | `crates/or_core/src/media_probe.rs:56` | `MEDIA_NOT_FOUND`, `MEDIA_NOT_REGULAR_FILE`, `PROBE_BACKEND_UNAVAILABLE`, `UNSUPPORTED_CONTAINER`, `UNSUPPORTED_CODEC`, `PROBE_TIMEOUT`, `PROBE_OUTPUT_TOO_LARGE`, `PROBE_FAILED`, `INVALID_PROBE_OUTPUT`, `INVALID_MEDIA_METADATA` |
+| `SourceFingerprintError::code` | `crates/or_core/src/media_artifacts.rs:55` | `SOURCE_NOT_FOUND`, `SOURCE_NOT_REGULAR_FILE`, `SOURCE_METADATA_FAILURE`, `SOURCE_READ_FAILURE` |
+
+Twenty distinct codes. Fifteen of them answered nothing at all; the only two a person
+ever read as a sentence were the two the shell wrote inline in its own branch chain
+(`apps/or_app/lib/shell/app_shell.dart:4174-4188` for
+`PROBE_BACKEND_UNAVAILABLE` and `SOURCE_NOT_FOUND`), which is why the two existing lanes
+(`probe backend unavailability is shown honestly`, `missing media feedback explains the
+recovery action`) both passed while every other code in the path reached the summary as
+a fragment.
+
+Measured refusals before the change, from `or media add --project p.orproj --source …`:
+
+| file | code | what a person read |
+|---|---|---|
+| empty file, or text renamed `.mp4` | `UNSUPPORTED_CONTAINER` | `the media container is not in the import matrix` |
+| a directory | `MEDIA_NOT_REGULAR_FILE` | `media path is not a regular file` |
+| a path that is gone | `SOURCE_NOT_FOUND` | `media file was not found` |
+
+### What changed
+
+Fifteen sentences were added to `apps/or_app/lib/project/project_error_message.dart`
+next to `MEDIA_SOURCE_ALREADY_EXISTS`, each naming the move that resolves the refusal:
+`UNSUPPORTED_CONTAINER` says which exports this build does import,
+`PROBE_TIMEOUT` says to copy the file off the slow drive first, `PROBE_FAILED` says the
+file may still be copying, `INVALID_SOURCE_URI` says only files on this machine can be
+imported, `SOURCE_URI_TOO_LONG` says to shorten the path.
+
+Two codes are deliberately NOT in the table, and the lane says why in its own comment:
+`DECODE_UNAVAILABLE` (`crates/or_core/src/media_import.rs:109`, "This machine cannot
+decode av1 video (…). Import the file as H.264 or VP9 instead.") and
+`VECTOR_IMPORT_FAILED` (`:113`, "This vector file could not be turned into a picture: …
+Open it in the app that made it and export a PNG instead."). The engine already writes
+an actionable sentence for both, and `scripts/ui_scenarios/media-decode-refused.json`
+waits for those words — a table copy would be a regression, not a gap.
+
+The two inline branches in the shell are gone, with their words moved into the table
+(`PROBE_BACKEND_UNAVAILABLE` keeps its exact sentence; `SOURCE_NOT_FOUND` keeps
+"The selected media file could not be found. Check that the source still exists."), so
+one code has one sentence whichever surface shows it. `MEDIA_NOT_FOUND` keeps its own
+inline branch because it says something different in an import batch than in the library
+("that item is no longer in this project").
+
+### The lanes, and what they are read from
+
+- `every_media_import_refusal_has_a_sentence_in_the_app_table` in
+  `crates/or_app_bridge/tests/refusal_sentences.rs` (that file is now 15 lanes). It
+  finds each of the three enum bodies by its `impl` header, brace-matches the one
+  function, and reads every string literal in it that looks like a code — so a code
+  added to any of the three enums fails this lane the day it is added, and no list is
+  written down here. A floor of twenty guards the reader.
+- `the_app_table_holds_no_command_code_the_enum_does_not` (the staleness lane) now
+  subtracts `media_import_refusal_codes()` as well. Without that, adding
+  `MEDIA_NOT_REGULAR_FILE` made it report the sentence as one "no timeline or media
+  command returns" — which is true, because the PROBE raises it. A hand-named exclusion
+  would have been the fifth of its kind in that lane; reading the enums is what
+  `TIMELINE_CLIP_CONTENT_MISMATCH` already argued for.
+- `a refused import says what the file is, not what the matrix is` in
+  `apps/or_app/test/widget_test.dart` drives the real path: `_FakeProjectGateway` gained
+  `nextImportRefusalCode`/`nextImportRefusalMessage`, the picker answers `/tmp/clip.avi`,
+  and the lane asserts the summary says `not a video, audio or image this build imports`
+  and never `the import matrix`.
+- `a refused import names the file, not the import matrix` in
+  `apps/or_app/test/project_error_message_test.dart` walks all fifteen sentences, and
+  also asserts the two engine-written codes still surface the engine's own words.
+
+Red proofs, each reverted:
+
+```
+every_media_import_refusal_has_a_sentence_in_the_app_table:
+  a person would read the engine's own words for ["UNSUPPORTED_CONTAINER"];
+  add them to apps/or_app/lib/project/project_error_message.dart
+
+the_app_table_holds_no_command_code_the_enum_does_not (subtraction removed):
+  these sentences answer codes no timeline or media command returns: ["MEDIA_NOT_REGULAR_FILE"]
+
+a refused import says what the file is, not what the matrix is:
+  (the sentence arm renamed) — the summary showed the engine's fragment again
+```
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

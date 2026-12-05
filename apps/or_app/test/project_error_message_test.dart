@@ -329,6 +329,52 @@ void main() {
     expect(projectErrorMessage(_error('SOMETHING_ELSE')), isNotEmpty);
   });
 
+  test('a refused import names the file, not the import matrix', () {
+    // `ProjectActionResult` copies the engine's `to_string()` into `message`, and
+    // `importSummary` prints that under `Imported 0 of 1 selected files.`, so an
+    // unsentenced code reached a person as "the media container is not in the import
+    // matrix". These are the codes the import, probe and fingerprint paths answer.
+    final sentences = <String, String>{
+      'UNSUPPORTED_CONTAINER': 'not a video, audio or image this build imports',
+      'UNSUPPORTED_CODEC': 'holds a codec this build cannot decode',
+      'PROBE_TIMEOUT': 'took longer than the import allows',
+      'PROBE_OUTPUT_TOO_LARGE': 'describes more streams than this build reads',
+      'PROBE_FAILED': 'could not be inspected',
+      'INVALID_PROBE_OUTPUT':
+          'describes itself in a way this build cannot read',
+      'MEDIA_NOT_REGULAR_FILE': 'is a folder or a special file',
+      'SOURCE_NOT_FOUND': 'could not be found',
+      'SOURCE_UNAVAILABLE': 'could not be opened',
+      'INVALID_SOURCE_URI': 'only files on this machine can be imported',
+      'SOURCE_URI_TOO_LONG': 'longer than this build records',
+      'SOURCE_NOT_REGULAR_FILE': 'not one',
+      'SOURCE_METADATA_FAILURE': 'could not be read, so its preview',
+      'SOURCE_READ_FAILURE': 'could not be read through',
+      'PROBE_BACKEND_UNAVAILABLE': 'packaged media inspector could not start',
+    };
+    for (final MapEntry(key: code, value: phrase) in sentences.entries) {
+      final sentence = projectErrorMessage(_error(code, 'engine text'));
+      expect(sentence, contains(phrase), reason: code);
+      expect(sentence, isNot(contains('engine text')), reason: code);
+    }
+    // The two codes the engine already writes as a sentence keep it: the decode
+    // refusal names the codec, and the vector refusal names the source app.
+    expect(
+      projectErrorMessage(
+        _error(
+          'DECODE_UNAVAILABLE',
+          'This machine cannot decode av1 video (no decoder). '
+              'Import the file as H.264 or VP9 instead.',
+        ),
+      ),
+      contains('cannot decode av1 video'),
+    );
+    expect(
+      projectErrorMessage(_error('VECTOR_IMPORT_FAILED', 'This vector file …')),
+      contains('This vector file'),
+    );
+  });
+
   test('a composition render refusal names the next move', () {
     // These five arrive on the same `ProjectExportJob` the export rows read, so a
     // render that could not be queued used to put the engine's fragment on the row

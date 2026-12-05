@@ -187,6 +187,104 @@ fn every_command_refusal_code_has_a_sentence_in_the_app_table() {
     );
 }
 
+/// Every code the media import, probe and fingerprint paths can answer.
+///
+/// Three enums decide them — `MediaImportError::code_str` (`media_import.rs`),
+/// `MediaProbeErrorCode::as_str` (`media_probe.rs`) and
+/// `SourceFingerprintError::code` (`media_artifacts.rs`) — and each is read out of its
+/// own body rather than from a list here, so a code added to any of them shows up.
+/// A person meets these after choosing a file: `ProjectActionResult` copies the
+/// engine's `to_string()` into `message`, and the import summary prints that under
+/// `Imported 0 of 1 …`, so an unsentenced code read as
+/// `the media container is not in the import matrix`.
+fn media_import_refusal_codes() -> Vec<String> {
+    let mut codes: Vec<String> = Vec::new();
+    for (file, marker) in [
+        (
+            "../../crates/or_core/src/media_import.rs",
+            "impl MediaImportError {\n    pub const fn code_str",
+        ),
+        (
+            "../../crates/or_core/src/media_probe.rs",
+            "impl MediaProbeErrorCode {\n    pub const fn as_str",
+        ),
+        (
+            "../../crates/or_core/src/media_artifacts.rs",
+            "impl SourceFingerprintError {\n    pub const fn code",
+        ),
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
+        let source = fs::read_to_string(&path).expect("the import path's enums are readable");
+        let start = source
+            .find(marker)
+            .unwrap_or_else(|| panic!("{file} still carries `{marker}`"));
+        // The body of the one function, brace-matched, so a `=> "CODE"` elsewhere in
+        // the file (a `Display` arm, a serde name) cannot be mistaken for a code.
+        let open = source[start..].find('{').expect("the match has a body") + start;
+        let mut depth = 0usize;
+        let mut end = open;
+        for (offset, character) in source[open..].char_indices() {
+            match character {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = open + offset + 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let body = &source[open..end];
+        let mut rest = body;
+        while let Some(start) = rest.find('"') {
+            let after = &rest[start + 1..];
+            let Some(close) = after.find('"') else { break };
+            let code = &after[..close];
+            let looks_like_code = !code.is_empty()
+                && code
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+            if looks_like_code && !codes.iter().any(|known| known == code) {
+                codes.push(code.to_owned());
+            }
+            rest = &after[close + 1..];
+        }
+    }
+    codes.sort();
+    codes
+}
+
+#[test]
+fn every_media_import_refusal_has_a_sentence_in_the_app_table() {
+    let codes = media_import_refusal_codes();
+    // A floor: the reader must not pass by finding nothing. Twenty codes exist today.
+    assert!(
+        codes.len() >= 20,
+        "all three enums must still be found; got {codes:?}"
+    );
+    let sentences = app_sentences();
+    // Two codes already carry an actionable sentence of their own, written by the
+    // engine's `Display`, and a second copy here would drift:
+    // `DECODE_UNAVAILABLE` ("This machine cannot decode av1 video (…). Import the file
+    // as H.264 or VP9 instead.") and `VECTOR_IMPORT_FAILED` ("This vector file could
+    // not be turned into a picture: …. Open it in the app that made it and export a
+    // PNG instead."). `scripts/ui_scenarios/media-decode-refused.json` waits for the
+    // engine's own words, so naming them here would be a regression, not a gap.
+    let answered_by_the_engine = ["DECODE_UNAVAILABLE", "VECTOR_IMPORT_FAILED"];
+    let missing: Vec<&String> = codes
+        .iter()
+        .filter(|code| !answered_by_the_engine.contains(&code.as_str()))
+        .filter(|code| !sentences.contains(code))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "a person would read the engine's own words for {missing:?}; \
+         add them to apps/or_app/lib/project/project_error_message.dart"
+    );
+}
+
 #[test]
 fn the_app_table_holds_no_command_code_the_enum_does_not() {
     let variants = command_refusal_variants();
@@ -217,6 +315,12 @@ fn the_app_table_holds_no_command_code_the_enum_does_not() {
         // `TIMELINE_CLIP_CONTENT_MISMATCH` was the arm that proved it, because no command
         // enum carries that name.
         .filter(|code| !inline_bridge_codes().contains(code))
+        // And the import path's own enums, for the same reason: `MEDIA_NOT_REGULAR_FILE`
+        // is raised by the PROBE, not by a timeline or media command, so nothing in
+        // `command_refusal_variants()` carries it and the prefix test above reads it as
+        // stale. Read out of the enums rather than named by hand, which is exactly the
+        // kind of hand-list `TIMELINE_CLIP_CONTENT_MISMATCH` already proved wrong once.
+        .filter(|code| !media_import_refusal_codes().contains(code))
         .collect();
     assert!(
         stale.is_empty(),

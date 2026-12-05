@@ -424,6 +424,43 @@ String projectErrorMessage(
   'MEDIA_ID_ALREADY_EXISTS' =>
     'That item is already in this project. Refresh the library to see it.',
   'MEDIA_SOURCE_ALREADY_EXISTS' => 'That file is already in this project under another entry. Use the existing row instead of importing it again.',
+  // The import and probe path (`crates/or_core/src/media_import.rs`, `media_probe.rs`,
+  // `media_artifacts.rs`). Every one of these is what a person reads after choosing a
+  // file in the picker, and every one of them used to arrive as the engine's own
+  // lowercase fragment under the import summary:
+  // `Imported 0 of 1 selected files. 1 could not be imported. the media container is
+  // not in the import matrix`. The two codes whose engine message already IS a
+  // sentence are deliberately absent — `DECODE_UNAVAILABLE` ("This machine cannot
+  // decode av1 video (…). Import the file as H.264 or VP9 instead.") and
+  // `VECTOR_IMPORT_FAILED` — because a second copy of an actionable sentence drifts.
+  'UNSUPPORTED_CONTAINER' =>
+    'That file is not a video, audio or image this build imports. Export it as MP4 '
+        '(H.264) or WebM (VP9), or choose a PNG, JPEG or WebP still.',
+  'UNSUPPORTED_CODEC' =>
+    'That file holds a codec this build cannot decode. Export it as H.264 video, or '
+        'AAC or MP3 audio, and import the result.',
+  'PROBE_TIMEOUT' =>
+    'Reading that file took longer than the import allows, so it was not added. If it '
+        'sits on a slow or removable drive, copy it to this machine first.',
+  'PROBE_OUTPUT_TOO_LARGE' => 'That file describes more streams than this build reads. Choose a simpler export of it.',
+  'PROBE_FAILED' =>
+    'That file could not be inspected, so it was not added. It may still be copying or '
+        'partly written; finish writing it and import again.',
+  'INVALID_PROBE_OUTPUT' =>
+    'That file describes itself in a way this build cannot read, so it was not added. '
+        'Re-export it from the app that made it.',
+  'MEDIA_NOT_REGULAR_FILE' => 'That is a folder or a special file, not a media file. Choose the file itself.',
+  // The same words the shell used to write inline for this code, moved here so every
+  // surface that shows it reads the same thing.
+  'SOURCE_NOT_FOUND' => 'The selected media file could not be found. Check that the source still exists.',
+  'SOURCE_UNAVAILABLE' => 'That file could not be opened. Check that it still exists and that this app may read it.',
+  'INVALID_SOURCE_URI' => 'That file is somewhere this build cannot read: only files on this machine can be imported.',
+  'SOURCE_URI_TOO_LONG' => 'That file is at a path longer than this build records. Move it somewhere with a shorter path and import it again.',
+  'SOURCE_NOT_REGULAR_FILE' =>
+    'The preview needs a single file on disk, and that path is not one.',
+  'SOURCE_METADATA_FAILURE' => 'The details of that file could not be read, so its preview is not available.',
+  'SOURCE_READ_FAILURE' => 'That file could not be read through, so its preview is not available. Check that it is not being written.',
+  'PROBE_BACKEND_UNAVAILABLE' => 'The packaged media inspector could not start. Check the app installation and try again.',
   // The clip-settings surface (~`crates/or_app_bridge/src/api/project_clip_settings.rs`).
   // These are the refusals a person meets while dragging in the VIEWER — a corner pin
   // pulled past its limit, a mask shape the build does not know, a curve point out of

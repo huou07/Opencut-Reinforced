@@ -4171,16 +4171,6 @@ class _AppShellState extends State<AppShell> {
             'The project changed while this action was open. The current state is refreshed; this action was not retried.',
             onFailure,
           );
-        } else if (result.errorCode == 'PROBE_BACKEND_UNAVAILABLE') {
-          _reportProjectActionFailure(
-            'The packaged media inspector could not start. Check the app installation and try again.',
-            onFailure,
-          );
-        } else if (result.errorCode == 'SOURCE_NOT_FOUND') {
-          _reportProjectActionFailure(
-            'The selected media file could not be found. Check that the source still exists.',
-            onFailure,
-          );
         } else if (result.errorCode == 'MEDIA_NOT_FOUND') {
           _reportProjectActionFailure(
             'The selected media file could not be found. Check that the source still exists.',
