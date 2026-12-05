@@ -2686,6 +2686,63 @@ Expected: no matching candidates
   Actual: _TextWidgetFinder:<Found 1 widget with text "The track could not be added.">
 ```
 
+## 49. A failed preview tile said the same thing for four different reasons
+
+The media library's tile is 52 by 36 pixels and it is the whole retry target. When a
+preview could not be produced it drew one sentence:
+
+```
+Preview unavailable. Retry.
+```
+
+Four different reasons reach that tile, and the tile was told which one every time —
+`ProjectMediaPreview.errorCode` (`apps/or_app/lib/project/project_gateway.dart:4149`,
+the `errorCode` field) is set on all four paths:
+
+| code | who sets it | what happened |
+|---|---|---|
+| `PREVIEW_UNAVAILABLE` | `apps/or_app/lib/shell/app_shell.dart:8776` (and `:8891` from an event) | the request threw before it answered; nothing was ever asked of the engine |
+| `ARTIFACT_READ_FAILED` | `apps/or_app/lib/production/media_preview_reader.dart:53`, `apps/or_app/lib/shell/app_shell.dart:8927`/`:8944` | the artifact read threw, or the bytes came back without a PNG |
+| `ARTIFACT_NOT_FOUND` | `apps/or_app/lib/production/media_preview_reader.dart:45` | the read returned nothing: no artifact was ever written |
+| `INVALID_ARTIFACT_RESPONSE` | `apps/or_app/lib/shell/app_shell.dart:8702`/`:8727`/`:8745` | the answer named a different kind, or a ready artifact with no cache key |
+
+`apps/or_app/lib/screens/editor_media_preview.dart` read `preview.state` and
+`preview.bytes`, and never `preview.errorCode`. A person who pressed the tile got the
+same nothing back four times, and the one case that is not worth pressing twice — the
+engine answered, and it has no thumbnail to give — was indistinguishable from a read
+that would work on the next attempt.
+
+### The fix
+
+`mediaPreviewFailureLabel` in `apps/or_app/lib/production/media_preview_kinds.dart`
+(where the artifact KIND is already decided, so one file holds the rules about this
+tile) answers per code, and the tile draws the answer as both the tooltip and the
+semantics label — a 52-pixel icon has no room for text but a tooltip is what a person
+gets on hover, and the label is what a screen reader reads.
+
+A code this build has not learned keeps `Preview unavailable. Retry.`, which is still
+true: something is missing and asking again is all that is on offer.
+
+### Proof
+
+`apps/or_app/test/media_preview_kinds_test.dart::a failed preview says which reason it
+failed for` maps all four codes plus an unknown code and a null.
+
+`apps/or_app/test/widget_test.dart::the whole failed preview tile is the retry target`
+drove the tile before this change too — it asserted `Preview unavailable. Retry.` as the
+semantics label, which is exactly why the shared sentence looked intentional. It now
+asserts the `PREVIEW_UNAVAILABLE` sentence and still taps the tile corner to count a
+second request.
+
+Proven red by restoring the fixed line in the tile:
+
+```
+    final failure = 'Preview unavailable. Retry.';
+→ Expected: exactly one matching candidate
+  Actual: _ElementPredicateWidgetFinder:<Found 0 widgets with a semantics label
+  named "The preview request failed, so nothing came back. Retry to ask again.">
+```
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

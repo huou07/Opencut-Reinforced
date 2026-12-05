@@ -2413,8 +2413,13 @@ void main() {
 
     final tile = find.byKey(const ValueKey('media-preview-media-broken'));
     expect(tile, findsOneWidget);
+    // The sentence is the REASON's, not one fixed line for four reasons: this
+    // preview failed because the request itself could not be made, which is a
+    // different fact from an artifact that was never written.
     expect(
-      find.bySemanticsLabel('Preview unavailable. Retry.'),
+      find.bySemanticsLabel(
+        'The preview request failed, so nothing came back. Retry to ask again.',
+      ),
       findsOneWidget,
     );
     final before = gateway.thumbnailRequests;

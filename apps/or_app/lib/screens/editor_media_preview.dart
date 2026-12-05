@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../project/project_gateway.dart';
+import '../production/media_preview_kinds.dart';
 import 'media_decode.dart';
 
 /// The small square that shows what an item is: a thumbnail for visual media, a
@@ -40,16 +41,20 @@ class EditorMediaItemPreview extends StatelessWidget {
     final label = kind == ProjectMediaArtifactKind.thumbnail
         ? 'Thumbnail preview for ${mediaDisplayName(item.sourceUri)}'
         : 'Waveform preview for ${mediaDisplayName(item.sourceUri)}';
+    // Why the tile failed, in the words the reason asks for. The code was already
+    // on the preview and was never read, so four reasons shared one sentence — and
+    // two of them ("this machine cannot draw a preview") are not worth a retry.
+    final failure = mediaPreviewFailureLabel(preview?.errorCode);
     return SizedBox(
       key: ValueKey('media-preview-${item.mediaId}'),
       width: 52,
       height: 36,
       child: failed
           ? Tooltip(
-              message: 'Preview unavailable. Retry.',
+              message: failure,
               child: Semantics(
                 button: true,
-                label: 'Preview unavailable. Retry.',
+                label: failure,
                 child: MouseRegion(
                   cursor: onRetry == null
                       ? MouseCursor.defer

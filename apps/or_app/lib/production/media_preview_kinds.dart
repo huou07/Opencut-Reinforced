@@ -11,6 +11,29 @@ ProjectMediaArtifactKind? mediaPreviewKind(ProjectMediaItem item) {
   return null;
 }
 
+/// What the preview tile says when a preview could not be produced.
+///
+/// One sentence per reason, because the four reasons are four different facts: a
+/// request that threw before it produced anything, a read that reached the store
+/// and got nothing, an answer that came back unreadable, and an artifact that was
+/// never written. All four are worth a second attempt — the whole tile is the
+/// button — but "Preview unavailable" said the same nothing four times while the
+/// reason sat on the preview, unread, in `ProjectMediaPreview.errorCode`.
+///
+/// A code this build does not know keeps the general sentence, which is still
+/// true: something is missing and pressing again is the only thing on offer.
+String mediaPreviewFailureLabel(String? code) => switch (code) {
+  'ARTIFACT_NOT_FOUND' =>
+    'No preview was made for this file. Retry to ask again.',
+  'ARTIFACT_READ_FAILED' =>
+    'The preview could not be read. Retry to ask again.',
+  'INVALID_ARTIFACT_RESPONSE' =>
+    'The preview came back unreadable. Retry to ask for another.',
+  'PREVIEW_UNAVAILABLE' =>
+    'The preview request failed, so nothing came back. Retry to ask again.',
+  _ => 'Preview unavailable. Retry.',
+};
+
 /// The key that pairs an artifact event with the request that started it.
 ///
 /// The event stream names the artifact by kind and cache key, and the request

@@ -464,11 +464,25 @@ grow in Dart.
   nothing.
 
 
+- **AC27** A failed preview tile MUST say which reason it failed for, when the
+  reason is on the preview. `ProjectMediaPreview.errorCode` carries four
+  (`ARTIFACT_NOT_FOUND`, `ARTIFACT_READ_FAILED`, `INVALID_ARTIFACT_RESPONSE`,
+  `PREVIEW_UNAVAILABLE`) and the 52×36 tile in
+  `apps/or_app/lib/screens/editor_media_preview.dart` read none of them: all four
+  drew `Preview unavailable. Retry.`, which is one sentence for four facts, and
+  the tile is the whole retry target so the sentence is the only thing a person
+  has to go on. The words live in `mediaPreviewFailureLabel`
+  (`apps/or_app/lib/production/media_preview_kinds.dart`), next to the rule that
+  picks the artifact kind, and the tile draws it as both the tooltip and the
+  semantics label. A code this build has not learned keeps the general sentence:
+  something is missing and asking again is all that is on offer.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
 |---|---|---|
 | AC1, AC2 | `apps/or_app/test/library_screen_test.dart` (18), `widget_test.dart` | widget |
+| AC27 | `apps/or_app/test/widget_test.dart::the whole failed preview tile is the retry target` (a `PREVIEW_UNAVAILABLE` preview draws *The preview request failed, so nothing came back. Retry to ask again.* as its semantics label, and tapping the tile corner still asks again); `apps/or_app/test/media_preview_kinds_test.dart::a failed preview says which reason it failed for` (each of the four codes, plus an unknown code and a null, mapped). **Proven red** by restoring `final failure = 'Preview unavailable. Retry.';`: `Expected: exactly one matching candidate / Actual: _ElementPredicateWidgetFinder:<Found 0 widgets with a semantics label named "The preview request failed …">` | widget |
 | AC26 | `apps/or_app/test/widget_test.dart::a look the store would not remove says so and stays` — a `deletePreset` that records the name and answers `false`, a `loadPresets` that keeps returning the same look; asserts the store was asked once, the chip is still drawn, and `effect-preset-error` reads the sentence. **Proven red** by restoring the previous body: `Expected: exactly one matching candidate / Actual: _KeyWidgetFinder:<Found 0 widgets with key [<'effect-preset-error'>]: []>` | widget |
 | AC25 | `apps/or_app/test/widget_test.dart::Enter does what the marker dialogs' buttons do` (the label field of Add Marker and the field of Rename Marker, each pressed with the platform's `TextInputAction.done`, then the gateway counters and the drawn label); `apps/or_app/test/motion_library_test.dart::Enter in the scene-name field saves the scene` (the dialog closes and the notice names the typed name). **Proven red three ways**: dropping either `onSubmitted` gives `Expected: <1> / Actual: <0>` on the matching gateway counter; restoring `field.dispose()` without the settle delay throws `A TextEditingController was used after being disposed`. A trap recorded here: `tester.sendKeyEvent(LogicalKeyboardKey.enter)` does NOT reach `onSubmitted` in a widget test — measured on a bare `TextField` (`SUBMITTED` never printed), so the lanes use `tester.testTextInput.receiveAction(TextInputAction.done)`, which is what the platform sends | widget |
 | AC24 | `apps/or_app/test/command_palette_test.dart` (five: Enter runs the highlight and closes the palette; ArrowDown/ArrowUp move it and wrap; typing again puts it back on the first match; Enter on an empty list runs nothing and leaves the palette; Escape still closes). **Proven red three ways**: `onKeyEvent` returning `KeyEventResult.ignored` fails three lanes; `onChanged: (_) => setState(() {})` (no reset) fails "typing again …" with `Expected: ['save'] / Actual: ['split']`; the missing highlight drawing is what the first lane's finder reads | widget |
