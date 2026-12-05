@@ -240,11 +240,17 @@ is not the person's: on macOS it has no `/opt/homebrew/bin`, so the lane failed 
     or's own --json must still answer in JSON:
 
 — empty stdout — while the real answer was `Node.js is not ready: node: No such file
-or directory (os error 2)`. It now asks the app's own probe first
-(`or tools check node --json`) and prints `no usable node on this host: <the probe's
-detail>` instead of failing; a host with node runs every assertion as before. Same
-rule as a UI scenario's declared `requires`: a lane that needs a program says so,
-rather than failing on a host that never claimed to have it.
+or directory (os error 2)`. It now asks the app's own probe first in two steps: `or
+tools check node --json` (cheap, and it names the state), then a probe through the
+SAME door the lane is about to use — `or tools run node -- <script> --probe` — because
+on the macOS gate those two disagree: `check` answers
+`{"state": "ready", "version": "24.19.0"}` from the catalog while `run` answers
+`Node.js is not ready: node: No such file or directory (os error 2)`, exit 2, because
+the gate prepends the rust toolchain and the FFmpeg shims to a PATH with no
+`/opt/homebrew/bin`. Either refusal prints its own sentence and returns; a host with
+node runs every assertion as before. Same rule as a UI scenario's declared `requires`:
+a lane that needs a program says so, rather than failing on a host that never claimed
+to have it — and it must ask the door it will actually run.
 
 ### The Rust lane differs per host for a second, separate reason
 

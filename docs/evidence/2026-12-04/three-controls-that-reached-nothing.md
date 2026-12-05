@@ -3240,6 +3240,75 @@ engine's own text where a sentence belongs.
 
 `flutter test --no-pub --concurrency=8` → 1 188 lanes pass (1 187 before).
 
+## 58. The node lane asked one door whether another door would work
+
+`crates/or_cli/tests/commands.rs::the_json_flag_stops_being_ours_at_the_separator`
+is the one lane in that file that needs a REAL companion, because `or tools run`
+only runs a catalog tool and `node` is the only one with a generic command line.
+It already declared that need, after a macOS gate once failed it with an empty
+stdout — but it asked the wrong door:
+
+```rust
+let probe = spawn(&["tools", "check", "node", "--json"]);
+```
+
+`or tools check` answers from the catalog's own probe; the lane then shells out to
+`or tools run node -- …`, which needs the binary on the PATH of the process it
+starts. On the macOS gate those two disagree. Measured on that host, inside
+`~/or-verify`:
+
+| command | answer |
+|---|---|
+| `./target/debug/or tools check node --json` | `{"state": "ready", "executable": "node", "version": "24.19.0", "detail": "Node.js answered."}` |
+| `env PATH=/usr/bin:/bin:/usr/sbin:/sbin ./target/debug/or tools run node -- -e "console.log(1)"` | `Node.js is not ready: node: No such file or directory (os error 2)`, exit 2 |
+
+The gate prepends the rust toolchain and the FFmpeg shims to a PATH that has no
+`/opt/homebrew/bin`, which is where Homebrew's node lives. So the gate failed
+`rust` with
+
+```
+thread 'the_json_flag_stops_being_ours_at_the_separator' panicked at crates/or_cli/tests/commands.rs:2208:5:
+the tool must receive its own argument, got:
+ /
+```
+
+— an assertion about `--json` boundaries, failing because a program was missing.
+Re-running the same lane by hand with `bash -lc` and `PATH="$HOME/.local/ffmpeg8:$PATH"`
+answered `1 passed; 71 filtered out`.
+
+The fix is one probe, through the door the lane is about to use:
+
+```rust
+let probe = spawn(&["tools", "run", "node", "--", &script, "--probe"]);
+if !String::from_utf8_lossy(&probe.stdout).contains("--probe") {
+    let reason = String::from_utf8_lossy(&probe.stderr);
+    println!(
+        "the_json_flag_stops_being_ours_at_the_separator: `or tools run node` cannot \
+         start a script here: {}",
+        reason.trim()
+    );
+    let _ = std::fs::remove_file(&script);
+    return;
+}
+```
+
+It costs one extra process on a host that has node and prints the runner's own
+sentence on a host that does not — `Node.js is not ready: node: No such file or
+directory (os error 2)` — instead of a boundary assertion. The old `missing_node()`
+check stays: it is cheaper and it names the state.
+
+This is the same class as §4's `partial` verdict and §14's declared companion state:
+a lane that needs the machine must say so, and must ask the thing it will actually
+run. It is the second time this session that a check asked a different door than the
+one under test (§53 is the first: the bridge guard cut its input at a doc comment).
+
+    cargo fmt --all
+    cargo test -p or_cli --test commands the_json_flag_stops_being_ours_at_the_separator
+    # → 1 passed; 71 filtered out
+    # and with the binary unreachable, PATH=/tmp/emptydir:
+    # → the_json_flag_stops_being_ours_at_the_separator: no usable node on this host:
+    #   node: No such file or directory (os error 2) … 1 passed
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
