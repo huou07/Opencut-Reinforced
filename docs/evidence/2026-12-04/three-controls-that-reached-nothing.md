@@ -2118,6 +2118,56 @@ a flag before the verb; then checks both catalog verbs name the word they refuse
 Forcing `closest_word` to `None` gives the `did you mean` assertion at
 `crates/or_cli/tests/commands.rs:225`.
 
+## 39. One icon in a hundred announced no name
+
+The effect browser's search field had a clear button drawn as a bare glyph:
+
+```dart
+suffixIcon: _query.text.isEmpty ? null : IconButton(
+  key: const ValueKey('effect-browser-clear'),
+  icon: const Icon(Icons.close, size: 16),
+  onPressed: ...
+)
+```
+
+No `tooltip`, no `Semantics` wrapper. Measured with a probe that mounted the two
+shapes side by side under `ensureSemantics()`:
+
+```
+named label=[] tooltip=[Clear the search]
+bare  label=[] tooltip=[]
+```
+
+So a screen reader announces a button with no name, and a pointer hovering it gets
+nothing — and `label` is empty on BOTH, which means a check that read `label` would
+have passed for ever. The tooltip is the only property that separates them.
+
+The sweep read every `IconButton(` in `apps/or_app/lib` — 100 of them — and this was
+the only one with no name. Eight of the others take their name from a
+`Tooltip(message: …, child: IconButton(…))` wrapper rather than a `tooltip:`
+argument, which is why the check has to follow the `child:` chain.
+
+### The lane, and the two readers that had to be replaced
+
+`apps/or_app/test/icon_button_name_test.dart` brace-matches each constructor's own
+argument list and walks back over `child:`/`const` to a `Tooltip(`'s own arguments.
+
+Two versions of the reader passed against their own mutants and were thrown away:
+
+1. A sixteen-line window either side of the constructor. Removing the new
+   `tooltip:` line changed nothing the lane could see, because the next control's
+   tooltip was inside the window. Fixed by brace-matching the constructor.
+2. A regex that excluded constructor DECLARATIONS (`const _IconButton({`). It also
+   excluded nothing else, and reported `assistant_panel.dart:586` — the wrapper
+   class's own `IconButton` inside `build`, four lines into its body, where the name
+   arrives as a field. Fixed by skipping any match whose preceding character is an
+   identifier character, so `_IconButton(` and `myIconButton(` are both out.
+
+Proven red twice on the finished reader: removing the `tooltip:` line reports
+`lib/screens/effect_browser_panel.dart:438`; removing the wrapper reader reports the
+six controls `apps/or_app/lib/shell/app_top_bar.dart` names from outside
+(`:111`, `:372`, `:400`, `:412`, `:456`) plus `editor_timeline_panel.dart:1422`.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

@@ -1,7 +1,7 @@
 # Specification — Workspace and UI shell
 
 Status: READY
-Last reviewed: 2026-11-27
+Last reviewed: 2026-12-05
 
 Scope: the shell slots and destinations, the editor layout, the Library, Settings,
 guided mode, and the interaction rules that every user-visible surface must obey.
@@ -416,11 +416,24 @@ grow in Dart.
   causes — an entry named after the whole path — is invisible on a host whose separator
   that path happens to use.
 
+- **AC23** An icon-only control MUST carry a name: an `IconButton` with neither a
+  `tooltip:` in its own argument list nor a `Tooltip(message: …)` wrapper has an
+  empty accessibility label and an empty tooltip, so a screen reader announces a
+  button and nothing else. Measured on two probes mounted side by side: the named
+  one reported `tooltip=[Clear the search]` and the bare one `tooltip=[]`, both
+  with `label=[]` — which is why the tooltip is the property the check reads, and
+  why reading `label` alone would pass for ever. The check MUST brace-match each
+  constructor's own arguments and the `child:` chain above it rather than reading a
+  window of lines: the first version looked sixteen lines either side and PASSED
+  against its own mutant, because a neighbouring control's tooltip was inside the
+  window.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
 |---|---|---|
 | AC1, AC2 | `apps/or_app/test/library_screen_test.dart` (18), `widget_test.dart` | widget |
+| AC23 | `apps/or_app/test/icon_button_name_test.dart::every icon-only control carries a name` — brace-matches every `IconButton(` in `apps/or_app/lib` (100 of them) and follows the `child:` chain to a `Tooltip(message: …)`. **Proven red twice**: removing `tooltip: 'Clear the search'` from `apps/or_app/lib/screens/effect_browser_panel.dart` reports `lib/screens/effect_browser_panel.dart:438`; dropping the wrapper reader reports the six controls `app_top_bar.dart` names from outside (`lib/shell/app_top_bar.dart:111, 372, 400, 412, 456` and `editor_timeline_panel.dart:1422`) | widget |
 | AC3, AC4 | `apps/or_app/test/shortcut_sheet_test.dart`; `apps/or_app/test/library_catalog_test.dart::shortcut rows do not hard-code one desktop modifier` | widget |
 | AC5 | `scripts/ui_scenarios/compact-editor-journey.json` | journey |
 | R10c | `scripts/ui_scenarios/first-video-text-200.json` (the whole first-video journey at `text_scale: 2.0`; failed at step 13 with the overflow before the clamp, passes with zero framework errors after it) | journey |

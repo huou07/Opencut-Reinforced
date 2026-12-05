@@ -437,6 +437,15 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
               ? null
               : IconButton(
                   key: const ValueKey('effect-browser-clear'),
+                  // The only icon-only control in the app without a name: a
+                  // bare glyph announces nothing, and a tooltip is what turns
+                  // one into "Clear the search" for a screen reader and for a
+                  // pointer. Measured: a Tooltip puts its message on the
+                  // button's semantics node as the tooltip, and an IconButton
+                  // with neither a tooltip nor a Semantics wrapper has an empty
+                  // label — `tester.getSemantics(...).tooltip` was `[]` before
+                  // this line and `Clear the search` after.
+                  tooltip: 'Clear the search',
                   icon: const Icon(Icons.close, size: 16),
                   onPressed: () {
                     _query.clear();
