@@ -3370,6 +3370,51 @@ temporary `debugPrint` showed `openProject=4ms summary=1ms fetches=71ms
 startProject=78ms` for one open, which is what told us the remaining wall clock was
 not in the gateway.
 
+## 60. The edit KEYS said nothing on a locked track
+
+Every verb whose strip button is drawn disabled on a locked track is also bound to a
+key, and a key has no disabled state. The key reached a panel method whose first act
+was a guard that returned in silence:
+
+| press | panel method | guard |
+|---|---|---|
+| `⌫` / `Backspace` | `confirmDeleteSelectedClip` (`apps/or_app/lib/screens/editor_timeline_panel.dart:2054`) | `track.state.locked` → `return` |
+| `S` / `⌘B` | `splitSelectedClipAtPlayhead` (`:2088`) | same |
+| `⇧⌫` | `rippleDeleteSelectedClip` (`:2110`) | same |
+| `⌘D` | `duplicateSelectedClip` (`:1851`) | same |
+| `⌘V` (paste) | `pasteClipboardClip` (`:1789`) | same |
+
+The panel already had the sentence it needed —
+`_showLockedTrackNotice()` (`:2405`, "This track is locked. Unlock it to edit its
+clips.") — and used it from exactly one place, the right-click menu (`:2229`). So a
+right-click on a locked track explained itself while the keyboard said nothing: the
+same refusal, two different answers, decided by which hand the owner used.
+
+Measured first, with a probe lane mounting a project whose only track is locked and
+pressing the keys: `deleteCalls=0` and `splitCalls=0` with the only lock text on
+screen being the inspector's own "Unlock the selected track to edit clip settings."
+— i.e. nothing the timeline said.
+
+Two defects, not one:
+
+1. The five guards above. Each now raises the notice instead of returning.
+2. `_deleteSelectedClips` (`:1907`) — the multi-clip path — skipped a locked clip
+   with `continue` and then cleared the selection, so a set deleted across a locked
+   track lost the locked clips from the selection, deleted nothing, and cleared the
+   strip as if the clips had gone. It now remembers that it skipped one and says so
+   once, after the clips it could delete.
+
+What was NOT changed: the strip buttons stay `enabled: false` on a locked track
+(`_timelineViewControls`, `canDelete`/`canSplit`/`canDuplicate` all require
+`!selectedTrack.state.locked`). A disabled button is the honest answer for a
+pointer, and the notice is the honest answer for a key.
+
+Proven by `apps/or_app/test/widget_test.dart::an edit key on a locked track says why
+nothing happened`, which presses all four keys and then shift-selects a second clip
+and deletes the set. Restoring the original file makes it fail at the first press:
+`Expected: at least one matching candidate / Actual: _TextWidgetFinder:<Found 0
+widgets with text "This track is locked. Unlock it to edit its clips.">`.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

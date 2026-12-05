@@ -1803,9 +1803,12 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     if (project == null ||
         track == null ||
         position == null ||
-        track.state.locked ||
         widget.busy ||
         onPaste == null) {
+      return;
+    }
+    if (track.state.locked) {
+      _showLockedTrackNotice();
       return;
     }
     onPaste(project, track, position);
@@ -1855,9 +1858,12 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     if (project == null ||
         clip == null ||
         track == null ||
-        track.state.locked ||
         widget.busy ||
         widget.onDuplicateClip == null) {
+      return;
+    }
+    if (track.state.locked) {
+      _showLockedTrackNotice();
       return;
     }
     unawaited(widget.onDuplicateClip!(project, track, clip));
@@ -1888,12 +1894,20 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     final project = widget.project;
     final onDelete = widget.onDeleteClip;
     if (project == null || onDelete == null) return;
+    var refusedByLock = false;
     for (final id in _selectedClipIds.toList(growable: false)) {
       final clip = _clipById(id);
       final track = _trackForClipId(id);
-      if (clip == null || track == null || track.state.locked) continue;
+      if (clip == null || track == null) continue;
+      if (track.state.locked) {
+        // A selection that spans a locked track used to lose that clip without a
+        // word: the loop skipped it and the strip cleared as if it had gone.
+        refusedByLock = true;
+        continue;
+      }
       await onDelete(project, clip);
     }
+    if (refusedByLock && mounted) _showLockedTrackNotice();
     if (!mounted) return;
     setState(() {
       _selectedClipIds.clear();
@@ -2062,10 +2076,15 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     final onDelete = widget.onDeleteClip;
     if (clip == null ||
         track == null ||
-        track.state.locked ||
         project == null ||
         onDelete == null ||
         widget.busy) {
+      return;
+    }
+    if (track.state.locked) {
+      // Delete is bound to a key as well as to a button, and the strip's button is
+      // disabled on a locked track. The key used to land nowhere at all.
+      _showLockedTrackNotice();
       return;
     }
     unawaited(
@@ -2094,9 +2113,12 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
         clip == null ||
         track == null ||
         position == null ||
-        track.state.locked ||
         widget.busy ||
         widget.onSplitClip == null) {
+      return;
+    }
+    if (track.state.locked) {
+      _showLockedTrackNotice();
       return;
     }
     if (compareProjectRational(position, clip.timelineStart) <= 0 ||
@@ -2114,9 +2136,12 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     if (project == null ||
         clip == null ||
         track == null ||
-        track.state.locked ||
         widget.busy ||
         widget.onRippleDeleteClip == null) {
+      return;
+    }
+    if (track.state.locked) {
+      _showLockedTrackNotice();
       return;
     }
     unawaited(widget.onRippleDeleteClip!(project, clip));

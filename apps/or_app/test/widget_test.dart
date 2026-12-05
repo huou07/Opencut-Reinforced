@@ -8968,6 +8968,100 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('an edit key on a locked track says why nothing happened', (
+    tester,
+  ) async {
+    // Delete, split, duplicate and ripple delete are bound to keys as well as
+    // to strip buttons, and those buttons are drawn disabled on a locked track.
+    // The keys used to land on a guard that returned in silence: the owner
+    // pressed delete with a clip selected and nothing moved and nothing said
+    // why. The right-click menu explained itself; the keyboard did not.
+    _setViewport(tester, const Size(1440, 900));
+    const lockedSentence = 'This track is locked. Unlock it to edit its clips.';
+    ProjectTimelineClip clip(String id, int start) => ProjectTimelineClip(
+      clipId: id,
+      timelineStart: ProjectRationalTime(BigInt.from(start), 1),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
+    );
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'locked-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 2,
+          state: ProjectTimelineTrackState(
+            locked: true,
+            visible: true,
+            muted: false,
+            solo: false,
+          ),
+        ),
+      ]
+      ..initialTimelineClips = {
+        'locked-track': [clip('locked-a', 0), clip('locked-b', 4)],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/locked-key.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Locked keys');
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-locked-a')));
+    await tester.pumpAndSettle();
+
+    for (final press in <(String, Future<void> Function())>[
+      ('delete', () => tester.sendKeyEvent(LogicalKeyboardKey.delete)),
+      ('split', () => tester.sendKeyEvent(LogicalKeyboardKey.keyS)),
+      (
+        'duplicate',
+        () async {
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        },
+      ),
+      (
+        'ripple delete',
+        () async {
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        },
+      ),
+    ]) {
+      await press.$2();
+      await tester.pumpAndSettle();
+      expect(
+        find.text(lockedSentence),
+        findsWidgets,
+        reason: 'pressing ${press.$1} on a locked track has to say why',
+      );
+      expect(
+        find.text('Delete clip?'),
+        findsNothing,
+        reason: 'a locked clip is not one the owner may confirm deleting',
+      );
+    }
+
+    // Shift-click selects the second clip as well, and a multi-clip delete on a
+    // locked track used to drop both from the selection without deleting
+    // anything and without a word.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-locked-b')));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pumpAndSettle();
+    expect(
+      find.text(lockedSentence),
+      findsWidgets,
+      reason: 'a set deleted across a locked track has to say what it skipped',
+    );
+    expect(gateway.deleteTimelineClipCalls, 0);
+    expect(gateway.splitTimelineClipCalls, 0);
+    expect(gateway.rippleDeleteTimelineClipCalls, 0);
+    expect(gateway.insertTimelineClipCalls, 0);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'a locked track replaces the inspector body rather than dimming it',
     (tester) async {

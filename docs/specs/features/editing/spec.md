@@ -1,7 +1,7 @@
 # Specification — Editing
 
 Status: READY
-Last reviewed: 2026-12-05
+Last reviewed: 2026-12-06
 
 Scope: the timeline editing contract — data model, command set, exact time
 semantics, interaction dispatch and undo. Playback is in
@@ -401,6 +401,19 @@ requirement is satisfied by a per-platform implementation.
   room left — read like a button that did nothing. Proven by
   `apps/or_app/test/widget_test.dart::a track a full timeline refused says why`.
 
+- **AC34** An edit key pressed on a LOCKED track says why nothing happened. Delete
+  (`⌫`/`Backspace`), split (`S`/`⌘B`), duplicate (`⌘D`), ripple delete
+  (`⇧⌫`) and paste each reach a panel method whose first act was a guard that
+  returned in silence on `track.state.locked`, while the same verbs' strip buttons
+  are drawn DISABLED on a locked track and the right-click menu already explained
+  itself (`_showLockedTrackNotice`, "This track is locked. Unlock it to edit its
+  clips."). A key has no disabled state, so the guard was the only thing between the
+  press and the owner, and it said nothing. Every one of those guards now raises the
+  same notice, and a multi-clip delete that spans a locked track says so instead of
+  dropping the locked clips from the selection and clearing the strip as if they had
+  gone. Proven by
+  `apps/or_app/test/widget_test.dart::an edit key on a locked track says why nothing happened`.
+
 ### R16e — a sequence is edited from inside itself
 
 A held sequence's timeline is edited by the SAME commands that edit the root timeline, reached through one scoped verb (`timeline.sequences.command`) that names the sequence and carries one ordinary command call.
@@ -645,6 +658,7 @@ governs a name at creation.
 | Criterion | Check | Kind |
 |---|---|---|
 | AC1 | `crates/or_core/src/application/tests/{clips,tracks,trim,markers}.rs`; `crates/or_cli/tests/commands.rs` | unit + integration |
+| AC34 | `apps/or_app/test/widget_test.dart::an edit key on a locked track says why nothing happened` (delete, split, duplicate, ripple delete and a shift-selected set on a locked track). **Proven red** by restoring the silent guard: `Expected: at least one matching candidate / Actual: _TextWidgetFinder:<Found 0 widgets with text "This track is locked. Unlock it to edit its clips.">` | widget |
 | AC13 | `apps/or_app/test/widget_test.dart::a track a full timeline refused says why` (a media insert on a timeline whose next track the engine refuses with `TIMELINE_LIMIT_EXCEEDED`). **Proven red** by restoring the generic line: `Expected: no matching candidates / Actual: _TextWidgetFinder:<Found 1 widget with text "The track could not be added.">` | widget |
 | AC2 | `crates/or_core/src/application/tests/trim.rs` (split at an interior point) | unit |
 | AC3 | `crates/or_core/src/application/tests/clips.rs` (ripple delete scope) | unit |
