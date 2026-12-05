@@ -4726,6 +4726,75 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a look the store would not remove says so and stays', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(900, 700));
+    // A store that answers `false`: the look is still there afterwards, which is
+    // how a refused removal and a removal of something already gone differ. The
+    // panel used to say nothing at all in this case, which reads as a dead
+    // button.
+    final asked = <String>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: EffectBrowserPanel(
+            loadEntries: ({required query, category}) async =>
+                const <rust.EffectCatalogEntryView>[],
+            loadPresets: () async => const <rust.EffectPresetView>[
+              rust.EffectPresetView(
+                name: 'Warm Film',
+                slug: 'warm-film',
+                effectCount: 1,
+                bypassedCount: 0,
+                blend: 'normal',
+                summary: 'Warm Film — temperature',
+                effects: [],
+                licence: '',
+                needsCredit: false,
+                commercialUse: false,
+                author: '',
+                origin: '',
+                source: '',
+                attribution: '',
+              ),
+            ],
+            deletePreset: (name) async {
+              asked.add(name);
+              return false;
+            },
+            onApply: (id) async {},
+            onApplyTransition: (id) async {},
+            onApplyPreset: (name) async {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Forget this look'));
+    await tester.pumpAndSettle();
+
+    expect(asked, ['Warm Film']);
+    expect(
+      find.byKey(const ValueKey('effect-preset-warm-film')),
+      findsOneWidget,
+      reason: 'a look the store kept must stay on screen',
+    );
+    expect(
+      find.byKey(const ValueKey('effect-preset-error')),
+      findsOneWidget,
+      reason: 'a refusal must be said out loud, not swallowed',
+    );
+    expect(
+      tester
+          .widget<Text>(find.byKey(const ValueKey('effect-preset-error')))
+          .data,
+      'That look could not be removed from the store.',
+    );
+  });
+
   testWidgets('the effect library remembers what a person stars and used', (
     tester,
   ) async {

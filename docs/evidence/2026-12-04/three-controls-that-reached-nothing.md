@@ -2444,6 +2444,56 @@ AssertionError: '_requireFinder(step, skipOffstage: false)' not found in ... cas
 Verified on Debian/Xvfb: `video-clip-audio` PASS, PASS; `effect-reset` PASS;
 `effect-library` PASS.
 
+## 46. A saved look the store would not remove said nothing at all
+
+The effect browser's SAVED LOOKS row draws a bin on every chip
+(`deleteButtonTooltipMessage: 'Forget this look'`,
+`apps/or_app/lib/screens/effect_browser_panel.dart:549`). `_deletePreset` awaited the
+removal, reloaded the list and — in the `catch` only — set a sentence:
+
+```dart
+try {
+  await remove(name);
+  await _loadPresets();
+} catch (error) {
+  if (mounted) setState(() => _presetError = 'That look could not be removed: $error');
+}
+```
+
+`deletePreset` is `Future<bool> Function(String name)?`, and the bridge answers
+`pub fn delete_effect_preset(name: String) -> bool`
+(`crates/or_app_bridge/src/api/effect_library.rs:992`) with
+`or_core::PresetStore::default().delete(&name).unwrap_or(false)`, so
+`PresetError::Storage` (the store could not be written) is the SAME answer as "there
+was no such look": `false`. Nothing read that boolean. A refused removal therefore
+left the chip in the list, drew no message, and read exactly like a dead button —
+the class of defect this page keeps finding, this time inside the one place the app
+already knew to ask.
+
+The answer alone cannot be reported, because `false` legitimately means "already
+gone". The reload is what tells them apart: a look still in `_presets` after the
+reload was not removed. `_deletePreset` now says
+`That look could not be removed from the store.` in that case, and stays silent when
+the chip really is gone.
+
+The lane is `a look the store would not remove says so and stays` in
+`apps/or_app/test/widget_test.dart`: a `deletePreset` that records the name and
+answers `false`, a `loadPresets` that keeps returning the same look, and three
+assertions — the name reached the store once, the chip is still drawn, and
+`effect-preset-error` reads the sentence.
+
+Red proof (the previous body restored):
+
+```
+Expected: exactly one matching candidate
+  Actual: _KeyWidgetFinder:<Found 0 widgets with key [<'effect-preset-error'>]: []>
+```
+
+Two smaller things learned writing it: the bin is an `InputChip`'s delete icon, so
+it is reached with `find.byTooltip('Forget this look')` rather than an
+`Icons.cancel` descendant; and the guard `_presetError == null &&` keeps a reload
+refusal from being overwritten by the removal sentence.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

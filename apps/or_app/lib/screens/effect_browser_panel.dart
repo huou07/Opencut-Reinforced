@@ -229,8 +229,22 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
     final remove = widget.deletePreset;
     if (remove == null) return;
     try {
-      await remove(name);
+      final gone = await remove(name);
       await _loadPresets();
+      if (!mounted) return;
+      // A store answers `false` both for a look that was already gone and for one
+      // it refused to remove, so the answer alone cannot be reported: the reload
+      // is what tells them apart. A look still in the list was not removed, and
+      // the row has to say so rather than keeping the chip as if the click had
+      // landed. Measured before this: a refused removal answered `false` and the
+      // panel said nothing at all, which reads exactly like a dead button.
+      if (!gone &&
+          _presetError == null &&
+          _presets.any((preset) => preset.name == name)) {
+        setState(
+          () => _presetError = 'That look could not be removed from the store.',
+        );
+      }
     } catch (error) {
       if (mounted) {
         setState(() => _presetError = 'That look could not be removed: $error');
