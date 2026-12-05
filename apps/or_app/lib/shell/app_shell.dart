@@ -636,11 +636,6 @@ class _AppShellState extends State<AppShell> {
   /// visible.
   static const int _rememberedViewAttempts = 120;
 
-  /// The project's content end, or null when the preview could not say.
-  ///
-  /// A preview that cannot answer costs the restore its playhead and nothing else:
-  /// a project that opens without moving the playhead is still the project the person
-  /// was working on.
   /// Where a session's playhead is, or null when it cannot say.
   ///
   /// A project that cannot answer costs the remembered row its playhead and
@@ -665,6 +660,11 @@ class _AppShellState extends State<AppShell> {
   /// second round trip for it.
   bool _previewCarriesSound = true;
 
+  /// The project's content end, or null when the preview could not say.
+  ///
+  /// A preview that cannot answer costs the restore its playhead and nothing else:
+  /// a project that opens without moving the playhead is still the project the person
+  /// was working on.
   Future<ProjectRationalTime?> _previewContentEnd(
     ProjectSessionHandle session,
   ) async {
