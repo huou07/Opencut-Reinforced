@@ -1,6 +1,6 @@
 # Feature — Workspace and UI Shell
 
-Last reviewed: 2026-11-27
+Last reviewed: 2026-12-05
 
 Scope: the application shell, where controls live, and the interaction rules the
 UI must keep. Visual language is in [design/design-language.md](../design/design-language.md);
@@ -70,9 +70,14 @@ a sound can be browsed before a project exists. Four tabs:
   imported through the ordinary media command; the music generator stays one
   action away.
 - **Guide** — the in-app manual: start, import, edit, text, audio, export,
-  shortcuts, files and troubleshooting. Shortcut rows render `Cmd` on macOS and
-  `Ctrl` elsewhere from the platform seam, and the list matches the shell's real
-  shortcut map. It ends with **Bundled content and licences**: every bundled font
+  shortcuts, files and troubleshooting. The `shortcuts` section draws the SAME
+  rows the `?` sheet draws: `lib/library/shortcut_rows.dart` holds the list,
+  `lib/shell/shortcut_sheet.dart` and `lib/screens/library_screen.dart` both read
+  it, and `shortcutKeysForHost` spells `Ctrl/⌘` as `Cmd` on macOS and `Ctrl`
+  elsewhere. The guide used to keep its own 24-row copy beside the sheet's 33;
+  the two drifted, and the guide told a first-time user the bracket keys zoom
+  while `[` and `]` seek five seconds (`GuideSection` has no `shortcuts` field
+  any more, so a second table is a compile error). It ends with **Bundled content and licences**: every bundled font
   and every generated asset, with the licence as a person reads it, what it
   permits and where it came from (`library/content_credits.dart` is the one
   source). The Text tab states the font licence beside the looks and the Sound
@@ -242,7 +247,11 @@ file holds. A version-1 settings file opens in guided mode.
   the first two — a menu's `shortcut:` is a displayed label that Flutter does not
   handle — and the third was really a bare `Shift+I`. `Ctrl/⌘ ,` was in the menu
   bar and absent here. All four now dispatch, and a second lane fails when a
-  command chord exists only as a menu label. `?` is bound
+  command chord exists only as a menu label. The Library Guide draws that same
+  list — `test/library_screen_test.dart` walks every row of `orShortcutGroups`
+  and fails when the guide stops drawing one, and `test/library_catalog_test.dart`
+  fails when the zoom step names a key the map does not bind to
+  `ZoomTimelineIntent`. `?` is bound
   as slash plus shift because the logical key stays slash on a real keyboard —
   binding `question` looks right and never fires.
 - One gesture dispatches one command; no optimistic edit geometry in Flutter.

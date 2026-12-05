@@ -15,6 +15,7 @@ import 'asset_catalog_panel.dart';
 import 'user_asset_panel.dart';
 import '../library/sound_library.dart';
 import '../library/text_presets.dart';
+import '../library/shortcut_rows.dart';
 import '../library/usage_guide.dart';
 import '../project/project_gateway.dart';
 import '../support/host_platform.dart';
@@ -1142,7 +1143,6 @@ class _GuideList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final commandKey = host.isMacOS ? 'Cmd' : 'Ctrl';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1179,37 +1179,56 @@ class _GuideList extends StatelessWidget {
                         ],
                       ),
                     ),
-                  if (section.shortcuts.isNotEmpty) ...[
+                  if (section.id == 'shortcuts') ...[
                     const SizedBox(height: OrSpacing.x2),
-                    for (final shortcut in section.shortcuts)
+                    for (final group in orShortcutGroups) ...[
                       Padding(
-                        padding: const EdgeInsets.only(bottom: OrSpacing.x1),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            SizedBox(
-                              width: 168,
-                              child: Text(
-                                shortcut.command
-                                    ? '$commandKey+${shortcut.keys}'
-                                    : shortcut.keys,
-                                style: OrType.metadata.copyWith(
-                                  color: OrColors.text,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            Expanded(
-                              child: Text(
-                                shortcut.action,
-                                style: OrType.metadata.copyWith(
-                                  color: OrColors.textSecondary,
-                                ),
-                              ),
-                            ),
-                          ],
+                        key: ValueKey('library-shortcut-group-${group.title}'),
+                        padding: const EdgeInsets.only(
+                          top: OrSpacing.x2,
+                          bottom: OrSpacing.x1,
                         ),
+                        child: Text(group.title, style: OrType.control),
                       ),
+                      for (final shortcut in group.rows)
+                        Padding(
+                          // Keyed by chord, not by action: two rows legitimately
+                          // share the action "Step one frame" (⇧ ← and , .), and
+                          // a Column asserts on duplicate keys where the sheet's
+                          // ListView did not.
+                          key: ValueKey(
+                            'library-shortcut-row-'
+                            '${group.title}-${shortcut.keys}',
+                          ),
+                          padding: const EdgeInsets.only(bottom: OrSpacing.x1),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              SizedBox(
+                                width: 168,
+                                child: Text(
+                                  shortcutKeysForHost(
+                                    shortcut.keys,
+                                    isMacOS: host.isMacOS,
+                                  ),
+                                  style: OrType.metadata.copyWith(
+                                    color: OrColors.text,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                child: Text(
+                                  shortcut.action,
+                                  style: OrType.metadata.copyWith(
+                                    color: OrColors.textSecondary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
                   ],
                 ],
               ),

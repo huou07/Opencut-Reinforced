@@ -6,6 +6,7 @@ import 'package:or_app/library/edit_styles.dart';
 import 'package:or_app/library/project_templates.dart';
 import 'package:or_app/library/sound_library.dart';
 import 'package:or_app/library/text_presets.dart';
+import 'package:or_app/library/shortcut_rows.dart';
 import 'package:or_app/library/usage_guide.dart';
 import 'package:or_app/motion/motion_starters.dart';
 import 'package:or_app/project/project_gateway.dart';
@@ -365,7 +366,9 @@ void main() {
   ) async {
     await _pump(tester, initialTab: LibraryTab.guide);
     expect(find.byKey(const ValueKey('library-guide-start')), findsOneWidget);
-    expect(find.text('Cmd+K'), findsWidgets);
+    // The guide draws the same rows the `?` sheet draws, so a command chord
+    // reads exactly as the sheet spells it: "Cmd K", never a second spelling.
+    expect(find.text('Cmd K'), findsWidgets);
 
     await _pump(
       tester,
@@ -373,8 +376,39 @@ void main() {
       host: _host(macOS: false),
       key: const ValueKey('windows-guide'),
     );
-    expect(find.text('Cmd+K'), findsNothing);
-    expect(find.text('Ctrl+K'), findsWidgets);
+    expect(find.text('Cmd K'), findsNothing);
+    expect(find.text('Ctrl K'), findsWidgets);
+  });
+
+  testWidgets('the guide draws the chords the sheet draws, and no others', (
+    tester,
+  ) async {
+    // The guide used to keep its own 24-row copy of this table; the two copies
+    // drifted and the guide told a first-time user the bracket keys zoom. There
+    // is one list now, and this lane fails if a row of it stops being drawn.
+    await _pump(tester, initialTab: LibraryTab.guide);
+    final guide = find.byKey(const ValueKey('library-guide-shortcuts'));
+    await tester.scrollUntilVisible(
+      guide,
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    for (final group in orShortcutGroups) {
+      await tester.scrollUntilVisible(
+        find.byKey(ValueKey('library-shortcut-group-${group.title}')).first,
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      for (final row in group.rows) {
+        expect(
+          find.text(shortcutKeysForHost(row.keys, isMacOS: true)).hitTestable(),
+          findsWidgets,
+          reason:
+              'the sheet lists "${row.keys}" (${row.action}) and the guide '
+              'does not draw it',
+        );
+      }
+    }
   });
 
   testWidgets('every guide section is reachable', (tester) async {

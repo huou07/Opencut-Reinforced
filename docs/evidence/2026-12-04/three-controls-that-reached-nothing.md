@@ -1910,6 +1910,61 @@ takes over the moment the job reports one. Lane `a queued render with no frame c
 in `apps/or_app/test/composition_panel_test.dart`; **proven red** by restoring `job.message`:
 `Actual: _TextContainingWidgetFinder:<Found 0 widgets with text containing Waiting to render>`.
 
+## 36. The Library guide kept a second shortcut table, and its prose reversed a chord
+
+`apps/or_app/lib/library/usage_guide.dart` carried its own `GuideShortcut` list —
+24 rows — beside the `?` sheet's 33 (`apps/or_app/lib/shell/shortcut_sheet.dart`,
+`orShortcutGroups`). Both are drawn, on different screens, from different copies.
+Two consequences, both visible to a first-time reader:
+
+- **A chord taught backwards.** The `edit` section's "Snapping and zoom" step read
+  "Zoom with the timeline controls **or the bracket keys**, and Fit shows the whole
+  sequence." `apps/or_app/lib/shell/app_shell.dart:247` binds
+  `SingleActivator(LogicalKeyboardKey.bracketLeft): SeekPreviewIntent(-5)` and
+  `:248` bracketRight `(5)`; the zoom chords are `:251` `equal` (`ZoomTimelineIntent(1.25)`)
+  and `:253` `minus` (`(0.8)`). The guide taught a seek as a zoom, in the one
+  section whose whole job is to say which key does what. The sheet's row
+  (`+  /  −`, "Zoom the timeline") had it right the entire time.
+- **Nine bindings a Guide reader is never told about.** Normalising both tables
+  (guide `Shift+Z` → `⇧ Z`, `Left/Right` → `←/→`, `Comma/Period` → `, /.`,
+  `Alt+Arrow` → four arrows, `command: true` → control) leaves sheet-only chords
+  `Esc`, `A`, `G`, `P`, `Ctrl/⌘ ,`, `Ctrl/⌘ N`, `Ctrl/⌘ O`, `Ctrl/⌘ ⇧`, `⇧ M`.
+
+### The fix: one list, drawn twice
+
+`lib/library/shortcut_rows.dart` now holds `OrShortcut`, `OrShortcutGroup`,
+`orShortcutGroups` and `shortcutKeysForHost(keys, isMacOS:)`; it imports no Flutter,
+so `lib/library/usage_guide.dart` can read it without taking an edge to `lib/shell/`
+(no file under `lib/screens/` or `lib/library/` imports `../shell/`, and that
+direction stayed that way). `lib/shell/shortcut_sheet.dart` keeps the dialog and
+re-exports the rows, so nothing that imports the sheet today changed.
+`GuideSection.shortcuts` and `GuideShortcut` are GONE: a second table is now a
+compile error rather than a review comment. `lib/screens/library_screen.dart`
+renders `orShortcutGroups` with the group headings, the host's modifier, and rows
+keyed `library-shortcut-row-<group>-<chord>` — keyed by chord because two rows
+legitimately share the action "Step one frame" (`⇧ ←` and `, .`) and a `Column`
+asserts on duplicate keys where the sheet's `ListView` never did (`Duplicate keys
+found … has multiple children with key [<'library-shortcut-row-Step one frame'>]`).
+
+The prose now reads: "Zoom with the timeline controls, = and -, or F5 to fit the
+whole sequence. The bracket keys [ and ] move five seconds, so the timeline can be
+read without zooming out."
+
+### Lanes
+
+- `test/library_screen_test.dart::the guide draws the chords the sheet draws, and no others`
+  walks every row of `orShortcutGroups` and scrolls the Guide tab to each — **proven
+  red** by rendering nothing (`if (false) ...[` in place of the section guard):
+  `the sheet lists "Ctrl/⌘ K" (Command palette) and the guide does not draw it`.
+- `test/library_catalog_test.dart::the zoom step names the chords that zoom, and not the ones that do not`
+  reads the `edit` section's own step and rejects the old sentence — **proven red** by
+  restoring it.
+- `test/library_catalog_test.dart::the guide keeps no shortcut table of its own` asserts
+  the single list is well formed and that no chord is spelled twice.
+- `test/library_screen_test.dart::the guide renders the shortcut modifier of the host`
+  now expects `Cmd K`/`Ctrl K`, because the guide draws the sheet's own spelling
+  (`Ctrl/⌘ K` → `Cmd K`) instead of a second `$commandKey+${keys}` format.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

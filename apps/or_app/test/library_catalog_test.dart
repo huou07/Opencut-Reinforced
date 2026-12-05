@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/library/project_templates.dart';
+import 'package:or_app/library/shortcut_rows.dart';
 import 'package:or_app/library/sound_library.dart';
 import 'package:or_app/library/text_presets.dart';
 import 'package:or_app/library/usage_guide.dart';
@@ -214,13 +215,51 @@ void main() {
       expect(usageGuide.length, greaterThanOrEqualTo(8));
     });
 
-    test('shortcut rows do not hard-code one desktop modifier', () {
-      for (final section in usageGuide) {
-        for (final shortcut in section.shortcuts) {
-          expect(shortcut.keys.trim(), isNotEmpty);
-          expect(shortcut.action.trim(), isNotEmpty);
-          expect(shortcut.keys, isNot(startsWith('Cmd+')));
-          expect(shortcut.keys, isNot(startsWith('Ctrl+')));
+    test('the zoom step names the chords that zoom, and not the ones that do not', () {
+      // The guide told a first-time user to "zoom with the timeline controls or
+      // the bracket keys" while `[` and `]` seek five seconds; the sheet had it
+      // right all along, which is what a second table buys you. The step has to
+      // name the keys `_editingShortcuts` really binds to ZoomTimelineIntent and
+      // may not claim a key that seeks.
+      final step = guideSectionById('edit')!.steps
+          .firstWhere((step) => step.title == 'Snapping and zoom');
+      expect(step.detail, contains('F5'));
+      expect(step.detail, contains('='));
+      expect(step.detail, contains('['));
+      expect(
+        RegExp(r'brackets?[^.]*\bzooms?\b').hasMatch(step.detail),
+        isFalse,
+        reason: 'the bracket keys seek five seconds; they do not zoom',
+      );
+    });
+
+    test('the guide keeps no shortcut table of its own', () {
+      // GuideSection has no `shortcuts` field any more: a second copy of the
+      // chord list is a compile error, not a review comment. The rows the guide
+      // draws come from lib/library/shortcut_rows.dart, which the `?` sheet also
+      // reads, and the list below is that one list.
+      expect(guideSectionById('shortcuts'), isNotNull);
+      expect(orShortcutGroups, isNotEmpty);
+      for (final group in orShortcutGroups) {
+        expect(group.title.trim(), isNotEmpty);
+        expect(group.rows, isNotEmpty);
+        for (final row in group.rows) {
+          expect(row.keys.trim(), isNotEmpty);
+          expect(row.action.trim(), isNotEmpty);
+          expect(row.keys, isNot(startsWith('Cmd+')));
+          expect(row.keys, isNot(startsWith('Ctrl+')));
+        }
+      }
+      // Two different chords may share a purpose (Shift+arrows and , . both step
+      // a frame), so only the KEY spelling has to be unique.
+      final spellings = <String>{};
+      for (final group in orShortcutGroups) {
+        for (final row in group.rows) {
+          expect(
+            spellings.add(row.keys),
+            isTrue,
+            reason: '${row.keys} is listed twice',
+          );
         }
       }
     });
