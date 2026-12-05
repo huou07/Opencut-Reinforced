@@ -12252,6 +12252,95 @@ void main() {
     expect(gateway.openCalls, 0);
   });
 
+  testWidgets('closing a project mid-action says why nothing happened', (
+    tester,
+  ) async {
+    // Close Project used to `return` silently while `_busy` was set: the top bar
+    // disables its own button, but the Projects screen's Close stays enabled, so a
+    // press during a save moved nothing and said nothing — the broken-button
+    // report. Every other guarded surface in the shell already answered with this
+    // sentence; this one now does too.
+    _setViewport(tester, const Size(390, 844));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()..savePath = '/tmp/busy-close.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Busy close');
+
+    // A save that has not answered yet is the action that owns the project.
+    final held = Completer<void>();
+    gateway.nextSaveCompleter = held;
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+
+    await tester.tap(find.byKey(const ValueKey('nav-projects')));
+    await tester.pump();
+    final close = find.byKey(const ValueKey('active-project-close'));
+    await tester.ensureVisible(close);
+    await tester.pump();
+    await tester.tap(close);
+    await tester.pump();
+    expect(
+      find.text(
+        'Another project action is still running. Wait for it to finish, then try again.',
+      ),
+      findsOneWidget,
+      reason: 'closing the project during a save has to say why it did nothing',
+    );
+    expect(gateway.closeCalls, 0);
+
+    held.complete();
+    await tester.pumpAndSettle();
+  });
+
+  for (final door in const [
+    (label: 'New Project', key: LogicalKeyboardKey.keyN),
+    (label: 'Open Project', key: LogicalKeyboardKey.keyO),
+  ]) {
+    testWidgets('${door.label} says why it did nothing while an action runs', (
+      tester,
+    ) async {
+      // Both doors used to `return` silently while `_busy` was set, so a press
+      // during a save moved nothing and said nothing. One lane per door because a
+      // shared lane would pass on the other door's message.
+      _setViewport(tester, const Size(1440, 900));
+      final gateway = _FakeProjectGateway();
+      final picker = _FakeProjectPicker()..savePath = '/tmp/busy-door.orproj';
+      await _mount(tester, gateway: gateway, picker: picker);
+      await _createProject(tester, 'Busy door');
+
+      final held = Completer<void>();
+      gateway.nextSaveCompleter = held;
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+
+      await _sendShortcut(tester, door.key);
+      expect(
+        find.text(
+          'Another project action is still running. Wait for it to finish, then try again.',
+        ),
+        findsOneWidget,
+        reason: '${door.label} during a save has to say why it did nothing',
+      );
+      expect(
+        find.byKey(const ValueKey('new-project-name')),
+        findsNothing,
+        reason: 'no dialog may open behind the running action',
+      );
+      expect(
+        picker.openCalls,
+        0,
+        reason: 'no picker may open behind the running action',
+      );
+
+      held.complete();
+      await tester.pumpAndSettle();
+    });
+  }
+
   testWidgets('keyboard shortcuts use the same live gateway operations', (
     tester,
   ) async {

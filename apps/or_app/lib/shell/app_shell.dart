@@ -2740,7 +2740,10 @@ class _AppShellState extends State<AppShell> {
 
   Future<void> _createProject({ProjectTemplate? template}) async {
     if (!_checkFileLifecycleAvailable()) return;
-    if (_busy) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
     setState(() => _busy = true);
     // Starter text is placed after this action releases `_busy`: the timeline
     // commands refuse to run while another action owns the project, so placing
@@ -3700,7 +3703,10 @@ class _AppShellState extends State<AppShell> {
 
   Future<void> _openProjectLocation([RecentProject? recent]) async {
     if (!_checkFileLifecycleAvailable()) return;
-    if (_busy) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
     setState(() => _busy = true);
     try {
       final path = recent == null
@@ -3743,6 +3749,16 @@ class _AppShellState extends State<AppShell> {
     final session = await widget.projectGateway.openProject(path);
     await _startProject(session, path, notice: resolvedRecovery.notice);
   }
+
+  /// Says why a press did nothing while another action owns the project.
+  ///
+  /// Three surfaces — New Project, Open Project and Close Project — used to
+  /// `return` here, so a press during an import or an export moved nothing and
+  /// said nothing, which reads as a broken button. Every other guarded surface
+  /// in this shell already answers with this sentence; these three now do too.
+  void _refuseWhileRunning() => _showUnavailable(
+    'Another project action is still running. Wait for it to finish, then try again.',
+  );
 
   bool _checkFileLifecycleAvailable() {
     if (widget.projectFilePicker.isSupported) return true;
@@ -9094,7 +9110,10 @@ class _AppShellState extends State<AppShell> {
   }
 
   Future<void> _closeProject() async {
-    if (_busy) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
     try {
       if (await _leaveCurrentProject() && mounted) {
         setState(() => _destination = AppDestination.home);

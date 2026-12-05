@@ -3085,6 +3085,73 @@ widgets with text containing holds as many sequences as it can>`.
 
 `flutter test --no-pub --concurrency=8` → 1 184 lanes pass.
 
+## 56. Three doors said nothing at all while another action was running
+
+The shell holds one flag, `_busy` (`apps/or_app/lib/shell/app_shell.dart:772`), and
+nineteen entry points consult it. Sixteen of them answer with a sentence:
+
+```
+Another project action is still running. Wait for it to finish, then try again.
+```
+
+`_addTextPresetFromLibrary` (`:3542`), `_addSoundEffectFromLibrary` (`:3582`),
+`_addCatalogueAsset` (`:3608`), `_runProjectActionAtSnapshot` (`:4148`) and
+`_importMediaSources` (`:7881`, which says "…then import again.") — and the comment
+above `_runProjectActionAtSnapshot`'s guard records why: "A silent no-op here read as a
+broken button: the owner clicked Import or Add track, nothing moved, and no message
+said why."
+
+Three did not:
+
+| function | line | what a press during a save did |
+|---|---|---|
+| `_createProject` | `apps/or_app/lib/shell/app_shell.dart:2741` | `return` — no dialog, no message |
+| `_openProjectLocation` | `apps/or_app/lib/shell/app_shell.dart:3701` | `return` — no picker, no message |
+| `_closeProject` | `apps/or_app/lib/shell/app_shell.dart:9096` | `return` — the project stayed open, silently |
+
+These are the three a person presses first, and each is reachable while `_busy` is
+set: the top bar disables `workspace-close` while busy
+(`apps/or_app/lib/shell/app_shell.dart:1553`, `editor && !_busy ? _closeProject : null`)
+but the Projects screen's own Close (`apps/or_app/lib/screens/projects_screen.dart:88`
+→ `apps/or_app/lib/project/active_project_card.dart:76`, key `active-project-close`)
+is drawn unconditionally, and ⌘N/⌘O are shell-wide shortcuts that stay bound.
+
+### The fix
+
+One helper, `_refuseWhileRunning()`
+(`apps/or_app/lib/shell/app_shell.dart:3753`), holding the sentence the other sixteen
+surfaces already use, called from the three guards. Nothing else changed: the guards
+still refuse to stack commands.
+
+### Proof
+
+`apps/or_app/test/widget_test.dart::closing a project mid-action says why nothing
+happened` holds a save open with `gateway.nextSaveCompleter`, opens Projects, taps
+`active-project-close`, and asserts the sentence is on screen and `gateway.closeCalls`
+is still 0.
+
+`apps/or_app/test/widget_test.dart::New Project says why it did nothing while an
+action runs` and `…::Open Project says why it did nothing while an action runs` are one
+lane per door (`New Project`, `Open Project`) for the same reason
+§3's three picker lanes are separate: a shared lane would pass on the other door's
+message. Each asserts the sentence, that no dialog opened
+(`new-project-name` finds nothing) and that no picker was raised
+(`picker.openCalls == 0`).
+
+Restoring any one guard to `if (_busy) return;` fails only its own lane:
+
+| guard restored | lane that fails |
+|---|---|
+| `_createProject` | `New Project says why it did nothing while an action runs` |
+| `_openProjectLocation` | `Open Project says why it did nothing while an action runs` |
+| `_closeProject` | `closing a project mid-action says why nothing happened` |
+
+Each fails with `Expected: exactly one matching candidate / Actual:
+_TextWidgetFinder:<Found 0 widgets with text "Another project action is still
+running.` — no other lane moves, which is what says the three were independent.
+
+`flutter test --no-pub --concurrency=8` → 1 187 lanes pass (1 184 before).
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
