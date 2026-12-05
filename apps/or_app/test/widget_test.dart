@@ -6308,6 +6308,65 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a track the sequence refused says what the engine said', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'shot-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'shot-track': [
+          ProjectTimelineClip(
+            clipId: 'shot-clip',
+            contentKind: ProjectTimelineClipContentKind.compound,
+            sequenceId: 'sequence-shot',
+            sequenceName: 'Shot A',
+            timelineStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+          ),
+        ],
+      }
+      ..addSequenceTrackAnswer = const ProjectActionResult(
+        succeeded: false,
+        errorCode: 'TIMELINE_TRACK_ID_ALREADY_EXISTS',
+        message: 'the track 1111 is already on this timeline',
+      );
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+
+    await tester.tap(
+      find.byKey(const ValueKey('timeline-clip-shot-clip')),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show sequence contents'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sequence-add-video-track')));
+    await tester.pumpAndSettle();
+
+    // The refusal the engine wrote reaches the person. Before this, every scoped edit
+    // answered a bare bool and the panel printed one sentence per door, so a reason the
+    // engine had already worded was thrown away at the seam.
+    expect(
+      find.textContaining('already has a track with that ID'),
+      findsOneWidget,
+      reason: 'the engine names the reason, so the panel must print it',
+    );
+    expect(
+      find.textContaining('could not be added to the sequence'),
+      findsNothing,
+      reason: 'a generic line in place of a reason sends a person guessing',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a refused sequence removal says why and keeps the panel', (
     tester,
   ) async {
@@ -16247,13 +16306,21 @@ class _FakeProjectGateway implements ProjectGateway {
     tracks: sequenceTracks,
   );
 
+  /// What a scoped track add answers, so a lane can decide how the door refuses.
+  ///
+  /// A separate answer from `removalAnswer` because the two doors say different things: the
+  /// removal's refusals are about a sequence still being drawn, and this one's are about the
+  /// track the verb was asked for.
+  ProjectActionResult? addSequenceTrackAnswer;
+
   @override
   Future<ProjectActionResult> addSequenceTrack(
     ProjectSessionHandle session,
     ProjectReadModel current, {
     required String sequenceId,
     required ProjectTimelineTrackKind kind,
-  }) async => const ProjectActionResult(succeeded: true);
+  }) async =>
+      addSequenceTrackAnswer ?? const ProjectActionResult(succeeded: true);
 
   @override
   Future<ProjectActionResult> insertSequenceTextClip(

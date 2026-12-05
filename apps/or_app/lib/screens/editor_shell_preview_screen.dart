@@ -361,11 +361,11 @@ class EditorShellPreviewScreen extends StatefulWidget {
   final Future<List<ProjectSequenceSummary>?> Function(String name)?
   onCreateProjectSequence;
 
-  /// Renames a held sequence, answering whether it landed.
+  /// Renames a held sequence, answering a sentence when it was refused.
   ///
   /// The name is asked for by the shell because the shell owns the sessions and the shell
   /// is what draws dialogs; the screen only knows which sequence is on screen.
-  final Future<bool> Function(String sequenceId, String currentName)?
+  final Future<String?> Function(String sequenceId, String currentName)?
   onRenameSequence;
 
   /// Removes a held sequence, answering a sentence when it was refused.
@@ -381,7 +381,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
   ///
   /// The three values the renderer reads when it draws a compound clip, carried as a callback
   /// for the same reason a rename is: the shell owns the sessions and the dialogs.
-  final Future<bool> Function(
+  final Future<String?> Function(
     String sequenceId,
     ProjectSequenceTimeline read,
     SequenceOutputAnswer answer,
@@ -401,50 +401,53 @@ class EditorShellPreviewScreen extends StatefulWidget {
   final Future<ProjectSequenceTimeline?> Function(String sequenceId)?
   onReadSequenceTimeline;
 
-  /// Adds a track inside a held sequence, answering whether it landed.
-  final Future<bool> Function(String sequenceId, ProjectTimelineTrackKind kind)?
+  /// Adds a track inside a held sequence, answering a sentence when it was refused.
+  final Future<String?> Function(
+    String sequenceId,
+    ProjectTimelineTrackKind kind,
+  )?
   onAddSequenceTrack;
 
-  /// Takes a clip out of a held sequence, answering whether it landed.
-  final Future<bool> Function(String sequenceId, String clipId)?
+  /// Takes a clip out of a held sequence, answering a sentence when it was refused.
+  final Future<String?> Function(String sequenceId, String clipId)?
   onRemoveSequenceClip;
 
-  /// Adds a marker inside a held sequence, answering whether it landed.
+  /// Adds a marker inside a held sequence, answering a sentence when it was refused.
   ///
   /// A marker IS allowed inside a sequence — `timeline.marker.add` is one of the
   /// verbs a sequence may run — so the control is offered at that level.
-  final Future<bool> Function(
+  final Future<String?> Function(
     String sequenceId,
     ProjectRationalTime timelineTime,
     String label,
   )?
   onAddSequenceMarker;
 
-  /// Puts a title inside a held sequence, answering whether it landed.
+  /// Puts a title inside a held sequence, answering a sentence when it was refused.
   ///
   /// Typed by the panel's own target rather than by three loose strings: the panel decides
   /// which track and where, and a callback taking those apart would make every caller
   /// repeat the decision.
-  final Future<bool> Function(
+  final Future<String?> Function(
     String sequenceId,
     ProjectSequenceTitleTarget target,
     String text,
   )?
   onInsertSequenceTitle;
 
-  /// Moves a clip inside a held sequence, answering whether it landed.
+  /// Moves a clip inside a held sequence, answering a sentence when it was refused.
   ///
   /// The panel decides WHICH clip and the screen decides WHERE, which is why the time is an
   /// argument here and a dialog there.
-  final Future<bool> Function(
+  final Future<String?> Function(
     String sequenceId,
     ProjectSequenceClipTarget target,
     ProjectRationalTime timelineStart,
   )?
   onAskMoveSequenceClip;
 
-  /// Trims one edge of a clip inside a held sequence, answering whether it landed.
-  final Future<bool> Function(
+  /// Trims one edge of a clip inside a held sequence, answering a sentence when it was refused.
+  final Future<String?> Function(
     String sequenceId,
     ProjectSequenceClipTarget target,
     ProjectRationalTime timelineTime,
@@ -453,7 +456,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
   onTrimSequenceClip;
 
   /// Rewrites the words of a text clip inside a held sequence.
-  final Future<bool> Function(
+  final Future<String?> Function(
     String sequenceId,
     String clipId,
     ProjectRationalTime timelineDuration,
@@ -462,7 +465,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
   onUpdateSequenceTextClip;
 
   /// Moves several clips inside a held sequence by one delta.
-  final Future<bool> Function(
+  final Future<String?> Function(
     String sequenceId,
     String trackId,
     List<String> clipIds,
@@ -471,7 +474,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
   onMoveSequenceClips;
 
   /// Slips a clip's source inside a held sequence.
-  final Future<bool> Function(
+  final Future<String?> Function(
     String sequenceId,
     String clipId,
     ProjectRationalTime delta,
@@ -479,7 +482,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
   onSlipSequenceClip;
 
   /// Rolls an edit point inside a held sequence.
-  final Future<bool> Function(
+  final Future<String?> Function(
     String sequenceId,
     String clipId,
     ProjectRationalTime delta,
@@ -487,59 +490,64 @@ class EditorShellPreviewScreen extends StatefulWidget {
   onRollSequenceClip;
 
   /// Slides a clip inside a held sequence.
-  final Future<bool> Function(
+  final Future<String?> Function(
     String sequenceId,
     String clipId,
     ProjectRationalTime delta,
   )?
   onSlideSequenceClip;
 
-  /// Moves a track inside a held sequence, answering whether it landed.
-  final Future<bool> Function(String sequenceId, String trackId, int toIndex)?
+  /// Moves a track inside a held sequence, answering a sentence when it was refused.
+  final Future<String?> Function(
+    String sequenceId,
+    String trackId,
+    int toIndex,
+  )?
   onMoveSequenceTrack;
 
-  /// Removes a track inside a held sequence, answering whether it landed.
-  final Future<bool> Function(String sequenceId, String trackId)?
+  /// Removes a track inside a held sequence, answering a sentence when it was refused.
+  final Future<String?> Function(String sequenceId, String trackId)?
   onRemoveSequenceTrack;
 
-  /// Changes a track's state inside a held sequence, answering whether it landed.
-  final Future<bool> Function(
+  /// Changes a track's state inside a held sequence, answering a sentence when it was refused.
+  final Future<String?> Function(
     String sequenceId,
     String trackId,
     ProjectTimelineTrackState state,
   )?
   onSetSequenceTrackState;
 
-  /// Splits a clip inside a held sequence at a time, answering whether it landed.
-  final Future<bool> Function(
+  /// Splits a clip inside a held sequence at a time, answering a sentence when it was refused.
+  final Future<String?> Function(
     String sequenceId,
     String clipId,
     ProjectRationalTime timelineTime,
   )?
   onSplitSequenceClip;
 
-  /// Removes a clip inside a held sequence and closes the gap, answering whether it landed.
-  final Future<bool> Function(String sequenceId, String clipId)?
+  /// Removes a clip inside a held sequence and closes the gap, answering a sentence when it was refused.
+  final Future<String?> Function(String sequenceId, String clipId)?
   onRippleDeleteSequenceClip;
 
   /// Asks for the words a title will carry, answering null when backed out.
   final Future<String?> Function()? onAskTitleText;
 
-  /// Puts a caption inside a held sequence, answering whether it landed.
-  final Future<bool> Function(
+  /// Puts a caption inside a held sequence, answering a sentence when it was refused.
+  final Future<String?> Function(
     String sequenceId,
     ProjectSequenceTitleTarget target,
     String text,
   )?
   onInsertSequenceCaption;
 
-  /// Moves, renames or deletes a marker inside a held sequence, answering whether it landed.
+  /// Moves, renames or deletes a marker inside a held sequence, answering a sentence when it
+  /// was refused.
   ///
   /// The ruler draws a sequence's markers now, and each one's own menu reached the ROOT verbs:
   /// pressing Delete on a shot's marker asked the project's own timeline for a marker with that
   /// id, which either found nothing or found an unrelated root marker — and the marker on screen
   /// stayed either way.
-  final Future<bool> Function(
+  final Future<String?> Function(
     String sequenceId,
     String markerId, {
     ProjectRationalTime? timelineTime,
@@ -1915,8 +1923,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     if (open == null || widget.onAddSequenceTrack == null) return;
     final added = await widget.onAddSequenceTrack!(open.sequenceId, kind);
     if (!mounted) return;
-    if (!added) {
-      _showTimelineEditError('That track could not be added to the sequence.');
+    if (added != null) {
+      _showTimelineEditError(added);
       return;
     }
     await _reloadOpenSequence();
@@ -1942,8 +1950,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     if (!mounted || text == null) return;
     final inserted = await insert(open.sequenceId, target, text);
     if (!mounted) return;
-    if (!inserted) {
-      _showTimelineEditError('That title could not be added to the sequence.');
+    if (inserted != null) {
+      _showTimelineEditError(inserted);
       return;
     }
     await _reloadOpenSequence();
@@ -1971,10 +1979,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       label: label,
     );
     if (!mounted) return;
-    if (!landed) {
-      _showTimelineEditError(
-        'That marker could not be changed inside the sequence.',
-      );
+    if (landed != null) {
+      _showTimelineEditError(landed);
       return;
     }
     await _reloadOpenSequence();
@@ -2001,8 +2007,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     if (!mounted || answer == null) return;
     final landed = await apply(read.sequenceId, read, answer);
     if (!mounted) return;
-    if (!landed) {
-      _showTimelineEditError('That sequence output could not be set.');
+    if (landed != null) {
+      _showTimelineEditError(landed);
       return;
     }
     await _reloadOpenSequence();
@@ -2063,8 +2069,12 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   Future<void> _renameOpenSequence(ProjectSequenceTimeline read) async {
     final rename = widget.onRenameSequence;
     if (rename == null) return;
-    final landed = await rename(read.sequenceId, read.name);
-    if (!mounted || !landed) return;
+    final refusal = await rename(read.sequenceId, read.name);
+    if (!mounted) return;
+    if (refusal != null) {
+      _showTimelineEditError(refusal);
+      return;
+    }
     await _reloadOpenSequence();
   }
 
@@ -2079,10 +2089,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     if (!mounted || text == null) return;
     final inserted = await insert(open.sequenceId, target, text);
     if (!mounted) return;
-    if (!inserted) {
-      _showTimelineEditError(
-        'That caption could not be added to the sequence.',
-      );
+    if (inserted != null) {
+      _showTimelineEditError(inserted);
       return;
     }
     await _reloadOpenSequence();
@@ -2125,10 +2133,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
         ProjectTimelineTrackKind.text,
       );
       if (!mounted) return false;
-      if (!added) {
-        _showTimelineEditError(
-          'A text track could not be added to the sequence.',
-        );
+      if (added != null) {
+        _showTimelineEditError(added);
         return false;
       }
       await _reloadOpenSequence();
@@ -2148,8 +2154,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     if (!mounted || text == null) return false;
     final inserted = await insert(open.sequenceId, target, text);
     if (!mounted) return false;
-    if (!inserted) {
-      _showTimelineEditError('That title could not be added to the sequence.');
+    if (inserted != null) {
+      _showTimelineEditError(inserted);
       return false;
     }
     await _reloadOpenSequence();
@@ -2181,10 +2187,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
         ProjectTimelineTrackKind.caption,
       );
       if (!mounted) return false;
-      if (!added) {
-        _showTimelineEditError(
-          'A caption track could not be added to the sequence.',
-        );
+      if (added != null) {
+        _showTimelineEditError(added);
         return false;
       }
       await _reloadOpenSequence();
@@ -2204,10 +2208,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     if (!mounted || text == null) return false;
     final inserted = await insert(open.sequenceId, target, text);
     if (!mounted) return false;
-    if (!inserted) {
-      _showTimelineEditError(
-        'That caption could not be added to the sequence.',
-      );
+    if (inserted != null) {
+      _showTimelineEditError(inserted);
       return false;
     }
     await _reloadOpenSequence();
@@ -2229,15 +2231,14 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   /// decides WHAT to do and the target decides WHERE, and a handler per control would repeat
   /// the same four lines and the same reload.
   Future<void> _editClipsInsideOpenSequence(
-    Future<bool> Function(String sequenceId) edit,
-    String failure,
+    Future<String?> Function(String sequenceId) edit,
   ) async {
     final open = _openSequence;
     if (open == null) return;
-    final done = await edit(open.sequenceId);
+    final refusal = await edit(open.sequenceId);
     if (!mounted) return;
-    if (!done) {
-      _showTimelineEditError(failure);
+    if (refusal != null) {
+      _showTimelineEditError(refusal);
       return;
     }
     await _reloadOpenSequence();
@@ -2253,10 +2254,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     if (open == null || move == null) return;
     final moved = await move(open.sequenceId, track.trackId, toIndex);
     if (!mounted) return;
-    if (!moved) {
-      _showTimelineEditError(
-        'That track could not be moved inside the sequence.',
-      );
+    if (moved != null) {
+      _showTimelineEditError(moved);
       return;
     }
     await _reloadOpenSequence();
@@ -2271,10 +2270,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     if (open == null || remove == null) return;
     final removed = await remove(open.sequenceId, track.trackId);
     if (!mounted) return;
-    if (!removed) {
-      _showTimelineEditError(
-        'That track could not be removed from the sequence.',
-      );
+    if (removed != null) {
+      _showTimelineEditError(removed);
       return;
     }
     await _reloadOpenSequence();
@@ -2290,10 +2287,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     if (open == null || set == null) return;
     final changed = await set(open.sequenceId, track.trackId, state);
     if (!mounted) return;
-    if (!changed) {
-      _showTimelineEditError(
-        'That track could not be changed inside the sequence.',
-      );
+    if (changed != null) {
+      _showTimelineEditError(changed);
       return;
     }
     await _reloadOpenSequence();
@@ -2317,10 +2312,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     }
     final split_ = await split(open.sequenceId, clip.clipId, at);
     if (!mounted) return;
-    if (!split_) {
-      _showTimelineEditError(
-        'That clip could not be split inside the sequence.',
-      );
+    if (split_ != null) {
+      _showTimelineEditError(split_);
       return;
     }
     await _reloadOpenSequence();
@@ -2335,10 +2328,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     if (open == null || remove == null) return;
     final removed = await remove(open.sequenceId, clip.clipId);
     if (!mounted) return;
-    if (!removed) {
-      _showTimelineEditError(
-        'That clip could not be removed from the sequence.',
-      );
+    if (removed != null) {
+      _showTimelineEditError(removed);
       return;
     }
     await _reloadOpenSequence();
@@ -2352,10 +2343,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       clip.clipId,
     );
     if (!mounted) return;
-    if (!removed) {
-      _showTimelineEditError(
-        'That clip could not be taken out of the sequence.',
-      );
+    if (removed != null) {
+      _showTimelineEditError(removed);
       return;
     }
     await _reloadOpenSequence();
@@ -2381,10 +2370,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       time,
     );
     if (!mounted) return;
-    if (!moved) {
-      _showTimelineEditError(
-        'That clip could not be moved inside the sequence.',
-      );
+    if (moved != null) {
+      _showTimelineEditError(moved);
       return;
     }
     await _reloadOpenSequence();
@@ -2417,10 +2404,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       edge,
     );
     if (!mounted) return;
-    if (!trimmed) {
-      _showTimelineEditError(
-        'That clip could not be trimmed inside the sequence.',
-      );
+    if (trimmed != null) {
+      _showTimelineEditError(trimmed);
       return;
     }
     await _reloadOpenSequence();
@@ -3028,7 +3013,6 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                           clipIds,
                           delta,
                         ),
-                        'Those clips could not be moved inside the sequence.',
                       ),
             onDuplicateClip: widget.onDuplicateTimelineClip,
             onResolveSnap: widget.onResolveTimelineSnap,
@@ -3061,21 +3045,18 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 ? widget.onSlipTimelineClip
                 : (expected, clip, delta) => _editClipsInsideOpenSequence(
                     (id) => widget.onSlipSequenceClip!(id, clip.clipId, delta),
-                    'That clip could not be slipped inside the sequence.',
                   ),
             onRollClip:
                 _openSequence == null || widget.onRollSequenceClip == null
                 ? widget.onRollTimelineClip
                 : (expected, clip, delta) => _editClipsInsideOpenSequence(
                     (id) => widget.onRollSequenceClip!(id, clip.clipId, delta),
-                    'That edit point could not be rolled inside the sequence.',
                   ),
             onSlideClip:
                 _openSequence == null || widget.onSlideSequenceClip == null
                 ? widget.onSlideTimelineClip
                 : (expected, clip, delta) => _editClipsInsideOpenSequence(
                     (id) => widget.onSlideSequenceClip!(id, clip.clipId, delta),
-                    'That clip could not be slid inside the sequence.',
                   ),
             onRippleDeleteClip: _openSequence == null
                 ? widget.onRippleDeleteTimelineClip
@@ -3095,7 +3076,6 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                           duration,
                           content,
                         ),
-                        'Those words could not be changed inside the sequence.',
                       ),
             // Inside a drill-in these three act on the SEQUENCE's marker. They used to reach
             // the root verbs, and the ruler draws the shot's markers: the delete either found
@@ -3274,7 +3254,6 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                           clipIds,
                           delta,
                         ),
-                        'Those clips could not be moved inside the sequence.',
                       ),
             onDuplicateClip: widget.onDuplicateTimelineClip,
             onResolveSnap: widget.onResolveTimelineSnap,
@@ -3305,21 +3284,18 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 ? widget.onSlipTimelineClip
                 : (expected, clip, delta) => _editClipsInsideOpenSequence(
                     (id) => widget.onSlipSequenceClip!(id, clip.clipId, delta),
-                    'That clip could not be slipped inside the sequence.',
                   ),
             onRollClip:
                 _openSequence == null || widget.onRollSequenceClip == null
                 ? widget.onRollTimelineClip
                 : (expected, clip, delta) => _editClipsInsideOpenSequence(
                     (id) => widget.onRollSequenceClip!(id, clip.clipId, delta),
-                    'That edit point could not be rolled inside the sequence.',
                   ),
             onSlideClip:
                 _openSequence == null || widget.onSlideSequenceClip == null
                 ? widget.onSlideTimelineClip
                 : (expected, clip, delta) => _editClipsInsideOpenSequence(
                     (id) => widget.onSlideSequenceClip!(id, clip.clipId, delta),
-                    'That clip could not be slid inside the sequence.',
                   ),
             onRippleDeleteClip: _openSequence == null
                 ? widget.onRippleDeleteTimelineClip
@@ -3339,7 +3315,6 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                           duration,
                           content,
                         ),
-                        'Those words could not be changed inside the sequence.',
                       ),
             // Inside a drill-in these three act on the SEQUENCE's marker. They used to reach
             // the root verbs, and the ruler draws the shot's markers: the delete either found
@@ -3603,15 +3578,13 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
         context: context,
         project: project,
         onAdd: (expected, time, label) async {
-          final landed = await onAddInside(sequenceId, time, label);
+          final refusal = await onAddInside(sequenceId, time, label);
           if (!mounted) return;
-          if (landed) {
-            await _reloadOpenSequence();
-          } else {
-            _showTimelineEditError(
-              'That marker could not be added inside the sequence.',
-            );
+          if (refusal != null) {
+            _showTimelineEditError(refusal);
+            return;
           }
+          await _reloadOpenSequence();
         },
       );
       return;

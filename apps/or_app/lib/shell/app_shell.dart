@@ -6492,15 +6492,17 @@ class _AppShellState extends State<AppShell> {
   /// One call for three values because they are ONE answer to "what is this shot?", and
   /// because the engine records a command per value: sending three from a panel would leave a
   /// person undoing one gesture three times.
-  Future<bool> _setProjectSequenceOutput(
+  Future<String?> _setProjectSequenceOutput(
     String sequenceId,
     ProjectSequenceTimeline read,
     SequenceOutputAnswer answer,
   ) async {
-    if (answer.isEmpty) return true;
+    if (answer.isEmpty) return null;
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.setSequenceOutput(
         session,
@@ -6512,9 +6514,13 @@ class _AppShellState extends State<AppShell> {
         frameRateDenominator: answer.rateDenominator,
         shutterBasisPoints: answer.shutterBasisPoints,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
@@ -6524,19 +6530,19 @@ class _AppShellState extends State<AppShell> {
   /// called, so the shell asks with the same dialog creation uses — one rule about what a
   /// name may be, in one widget. Answers whether the rename landed, so the panel can say
   /// so; the list is re-read afterwards because the engine trims the name it was given.
-  Future<bool> _renameProjectSequence(
+  Future<String?> _renameProjectSequence(
     String sequenceId,
     String currentName,
   ) async {
     final current = _activeProject;
-    if (current == null) return false;
+    if (current == null) return 'There is no open project.';
     final name = await showDialog<String>(
       context: context,
       builder: (_) => SequenceNameDialog(initialName: currentName),
     );
-    if (!mounted || name == null) return false;
+    if (!mounted || name == null) return null;
     final session = _activeSession;
-    if (session == null) return false;
+    if (session == null) return 'There is no open project.';
     try {
       // Asked directly rather than through `_runProjectActionAtSnapshot`: that helper
       // answers the NEW read model, and a rename's caller needs only whether it landed —
@@ -6547,9 +6553,13 @@ class _AppShellState extends State<AppShell> {
         sequenceId: sequenceId,
         name: name,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
@@ -6660,13 +6670,15 @@ class _AppShellState extends State<AppShell> {
   }
 
   /// Adds a track inside a held sequence, answering whether it landed.
-  Future<bool> _addSequenceTrack(
+  Future<String?> _addSequenceTrack(
     String sequenceId,
     ProjectTimelineTrackKind kind,
   ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.addSequenceTrack(
         session,
@@ -6674,9 +6686,13 @@ class _AppShellState extends State<AppShell> {
         sequenceId: sequenceId,
         kind: kind,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
@@ -6694,7 +6710,7 @@ class _AppShellState extends State<AppShell> {
   ///
   /// Which verb runs comes from WHICH argument arrived — a time moves, a label renames, neither
   /// deletes — because the engine has one command per action and each is one undo step.
-  Future<bool> _editSequenceMarker(
+  Future<String?> _editSequenceMarker(
     String sequenceId,
     String markerId, {
     ProjectRationalTime? timelineTime,
@@ -6702,7 +6718,9 @@ class _AppShellState extends State<AppShell> {
   }) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final ProjectActionResult result;
       if (timelineTime != null) {
@@ -6729,9 +6747,13 @@ class _AppShellState extends State<AppShell> {
           markerId: markerId,
         );
       }
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
@@ -6739,14 +6761,16 @@ class _AppShellState extends State<AppShell> {
   ///
   /// The same shape as the title's, and a different verb: the engine refuses a title on a
   /// caption track and a caption on a text track, so one door could not serve both.
-  Future<bool> _insertSequenceCaption(
+  Future<String?> _insertSequenceCaption(
     String sequenceId,
     ProjectSequenceTitleTarget target,
     String text,
   ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.insertSequenceCaptionClip(
         session,
@@ -6757,9 +6781,13 @@ class _AppShellState extends State<AppShell> {
         timelineDuration: target.timelineDuration,
         text: text,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
@@ -6768,14 +6796,16 @@ class _AppShellState extends State<AppShell> {
   /// The gap this closes: the window could make a sequence, add a track and take a clip
   /// out, but had no way to put one in — so every sequence made here stayed empty and the
   /// compound clip drawing it was transparent.
-  Future<bool> _insertSequenceTitle(
+  Future<String?> _insertSequenceTitle(
     String sequenceId,
     ProjectSequenceTitleTarget target,
     String text,
   ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.insertSequenceTextClip(
         session,
@@ -6786,17 +6816,23 @@ class _AppShellState extends State<AppShell> {
         timelineDuration: target.timelineDuration,
         text: text,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
   /// Takes a clip out of a held sequence, answering whether it landed.
-  Future<bool> _removeSequenceClip(String sequenceId, String clipId) async {
+  Future<String?> _removeSequenceClip(String sequenceId, String clipId) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.removeSequenceClip(
         session,
@@ -6804,20 +6840,26 @@ class _AppShellState extends State<AppShell> {
         sequenceId: sequenceId,
         clipId: clipId,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
-  Future<bool> _moveSequenceClip(
+  Future<String?> _moveSequenceClip(
     String sequenceId,
     ProjectSequenceClipTarget target,
     ProjectRationalTime timelineStart,
   ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.moveSequenceClip(
         session,
@@ -6827,14 +6869,18 @@ class _AppShellState extends State<AppShell> {
         trackId: target.trackId,
         timelineStart: timelineStart,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
   /// Rewrites a title inside a held sequence, at the level it lives on.
-  Future<bool> _updateSequenceTextClip(
+  Future<String?> _updateSequenceTextClip(
     String sequenceId,
     String clipId,
     ProjectRationalTime timelineDuration,
@@ -6842,7 +6888,9 @@ class _AppShellState extends State<AppShell> {
   ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.updateSequenceTextClip(
         session,
@@ -6852,14 +6900,18 @@ class _AppShellState extends State<AppShell> {
         timelineDuration: timelineDuration,
         content: content,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
   /// Moves several clips inside a held sequence by one delta.
-  Future<bool> _moveSequenceClips(
+  Future<String?> _moveSequenceClips(
     String sequenceId,
     String trackId,
     List<String> clipIds,
@@ -6867,7 +6919,9 @@ class _AppShellState extends State<AppShell> {
   ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.moveSequenceClips(
         session,
@@ -6877,14 +6931,18 @@ class _AppShellState extends State<AppShell> {
         clipIds: clipIds,
         delta: delta,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
   /// Runs one of the three one-clip spatial edits inside a held sequence.
-  Future<bool> _spatialSequenceEdit(
+  Future<String?> _spatialSequenceEdit(
     String sequenceId,
     String clipId,
     ProjectRationalTime delta,
@@ -6899,7 +6957,9 @@ class _AppShellState extends State<AppShell> {
   ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await verb(
         session,
@@ -6908,21 +6968,27 @@ class _AppShellState extends State<AppShell> {
         clipId: clipId,
         delta: delta,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
   /// Moves a track inside a held sequence.
-  Future<bool> _moveSequenceTrack(
+  Future<String?> _moveSequenceTrack(
     String sequenceId,
     String trackId,
     int toIndex,
   ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.moveSequenceTrack(
         session,
@@ -6931,17 +6997,26 @@ class _AppShellState extends State<AppShell> {
         trackId: trackId,
         toIndex: toIndex,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
   /// Removes a track from a held sequence.
-  Future<bool> _removeSequenceTrack(String sequenceId, String trackId) async {
+  Future<String?> _removeSequenceTrack(
+    String sequenceId,
+    String trackId,
+  ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.removeSequenceTrack(
         session,
@@ -6949,21 +7024,27 @@ class _AppShellState extends State<AppShell> {
         sequenceId: sequenceId,
         trackId: trackId,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
   /// Changes a track's state inside a held sequence.
-  Future<bool> _setSequenceTrackState(
+  Future<String?> _setSequenceTrackState(
     String sequenceId,
     String trackId,
     ProjectTimelineTrackState state,
   ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.setSequenceTrackState(
         session,
@@ -6972,21 +7053,27 @@ class _AppShellState extends State<AppShell> {
         trackId: trackId,
         state: state,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
   /// Splits a clip inside a held sequence at a time.
-  Future<bool> _splitSequenceClip(
+  Future<String?> _splitSequenceClip(
     String sequenceId,
     String clipId,
     ProjectRationalTime timelineTime,
   ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.splitSequenceClip(
         session,
@@ -6995,20 +7082,26 @@ class _AppShellState extends State<AppShell> {
         clipId: clipId,
         timelineTime: timelineTime,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
   /// Removes a clip inside a held sequence and closes the gap it left.
-  Future<bool> _rippleDeleteSequenceClip(
+  Future<String?> _rippleDeleteSequenceClip(
     String sequenceId,
     String clipId,
   ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.rippleDeleteSequenceClip(
         session,
@@ -7016,13 +7109,17 @@ class _AppShellState extends State<AppShell> {
         sequenceId: sequenceId,
         clipId: clipId,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
-  Future<bool> _trimSequenceClip(
+  Future<String?> _trimSequenceClip(
     String sequenceId,
     ProjectSequenceClipTarget target,
     ProjectRationalTime timelineTime,
@@ -7030,7 +7127,9 @@ class _AppShellState extends State<AppShell> {
   ) async {
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.trimSequenceClip(
         session,
@@ -7041,9 +7140,13 @@ class _AppShellState extends State<AppShell> {
         timelineTime: timelineTime,
         ripple: false,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 
@@ -7646,7 +7749,7 @@ class _AppShellState extends State<AppShell> {
   /// The shell owns the PROJECT session, so it runs the verb; the SCREEN owns the open
   /// sequence, so it decides which one. That split is why this takes the id rather than
   /// reading it: the shell has no business knowing what the timeline panel is drawing.
-  Future<bool> _addSequenceTimelineMarker(
+  Future<String?> _addSequenceTimelineMarker(
     String sequenceId,
     ProjectRationalTime timelineTime,
     String label,
@@ -7658,7 +7761,9 @@ class _AppShellState extends State<AppShell> {
     // first.
     final session = _activeSession;
     final current = _activeProject;
-    if (session == null || current == null) return false;
+    if (session == null || current == null) {
+      return 'There is no open project.';
+    }
     try {
       final result = await widget.projectGateway.addSequenceMarker(
         session,
@@ -7667,9 +7772,13 @@ class _AppShellState extends State<AppShell> {
         timelineTime: timelineTime,
         label: label,
       );
-      return result.succeeded;
-    } catch (_) {
-      return false;
+      return result.succeeded
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.errorCode, result.message),
+            );
+    } catch (error) {
+      return failureSentence(error);
     }
   }
 

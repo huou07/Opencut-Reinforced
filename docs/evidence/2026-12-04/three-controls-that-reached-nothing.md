@@ -2857,6 +2857,77 @@ attached to its declaration`; `python3 -m unittest scripts.test_check_dart_doc_c
 → 12 cases OK, including the false-positive case that keeps the rule keyed on a
 capitalised line. `flutter analyze --no-pub` clean.
 
+## 52. Every scoped edit inside a sequence answered `true` or `false`
+
+A sequence's timeline is edited by its own verbs, and the window reaches them through
+eighteen callbacks on `apps/or_app/lib/screens/editor_shell_preview_screen.dart`. Every one
+of them was typed `Future<bool> Function(...)`, and every shell side answered
+`return result.succeeded;` — with `catch (_) { return false; }` around it.
+
+### The mechanism
+
+`ProjectActionResult` carries `errorCode` and `message`; the message is the engine's own
+text by construction (`action_operation_error` copies `error.to_string()`, and `action_error`
+copies `ProjectBridgeError.message`). Answering `result.succeeded` throws both away at the
+seam, so the panel — which only ever sees a `bool` — prints one fixed line per button:
+
+| door | what it printed for every refusal |
+|---|---|
+| `_addTrackInsideOpenSequence` | `That track could not be added to the sequence.` |
+| `_addTitleInsideOpenSequence` / `_addCaptionInsideOpenSequenceTrack` | `A text track could not be added to the sequence.` / `A caption track could not be added to the sequence.` |
+| `_askForSequenceTitle` / `_addCaptionInsideOpenSequence` | `That title could not be added to the sequence.` / `That caption could not be added to the sequence.` |
+| `_editSequenceMarker` | `That marker could not be changed inside the sequence.` |
+| `_editOpenSequenceOutput` | `That sequence output could not be set.` |
+| `_moveTrackInsideOpenSequence` / `_removeTrackInsideOpenSequence` / `_setTrackStateInsideOpenSequence` | `That track could not be moved/removed/changed inside the sequence.` |
+| `_splitClipInsideOpenSequence` / `_rippleDeleteClipInsideOpenSequence` | `That clip could not be split/removed inside the sequence.` |
+| `_removeClipInsideOpenSequence` / `_moveClipInsideOpenSequence` / `_trimClipInsideOpenSequence` | `That clip could not be taken out of/moved/trimmed inside the sequence.` |
+| `_editClipsInsideOpenSequence` (slip, roll, slide, multi-move, words) | `That clip could not be slipped/rolled/slid …`, `Those clips could not be moved …`, `Those words could not be changed …` |
+
+Every reason the engine had already worded was therefore unreachable from the drill-in —
+`TIMELINE_TRACK_ID_ALREADY_EXISTS` ("The project already has a track with that ID. Try the
+edit again."), `TIMELINE_TRACK_NOT_FOUND`, `TIMELINE_CLIP_NOT_FOUND`,
+`TIMELINE_SEQUENCE_NOT_FOUND`, `REVISION_CONFLICT` ("The project changed while this action
+was open"), and `TIMELINE_LIMIT_EXCEEDED` on the 257th track. The same class as the track
+added on the way to placing a clip (§48), fifteen doors over.
+
+Measured from the CLI, which walks the identical core commands:
+`or timeline in-sequence --do timeline.track.remove --arguments '{"track_id":...}'` and
+`--do timeline.track.move …` both answer `TIMELINE_TRACK_NOT_FOUND`, and
+`--do timeline.clip.split` with a plausible payload answers `INVALID_ARGUMENTS` naming the
+26 allowed ids — so the reasons existed and travelled as far as the bridge.
+
+### The fix
+
+Sixteen callbacks and eighteen shell helpers became `Future<String?>`: `null` is success and
+a `String` is the refusal, the convention `onRemoveSequence` already used. Each shell helper
+answers
+`projectErrorMessage(ProjectGatewayException(result.errorCode, result.message))` and its
+`catch` answers `failureSentence(error)`; a missing session answers
+`'There is no open project.'` instead of a silent `false`. The panel prints the sentence it
+was handed, and `_editClipsInsideOpenSequence` lost its per-call-site `failure` argument
+altogether — one body, one sentence from the engine.
+
+### Proof
+
+Lane `a track the sequence refused says what the engine said`
+(`apps/or_app/test/widget_test.dart`): a `timeline.track.add` inside a held sequence refused
+with `TIMELINE_TRACK_ID_ALREADY_EXISTS` must show the table's sentence and must not show the
+old generic line. **Proven red** by answering the old line from the shell:
+
+```
+Expected: exactly one matching candidate
+  Actual: _TextContainingWidgetFinder:<Found 0 widgets with text containing already has a track with
+the engine names the reason, so the panel must print it
+```
+
+### What is still generic, deliberately
+
+Three panel sentences survive because they are not engine refusals at all: "Scrub to the
+point where the clip should be cut, then split again." (a missing playhead),
+"That clip does not name a sequence this window can read." (a clip with no `sequenceId`),
+and "Unlock the video track first." / "Add an unlocked video track first." (state the window
+itself reads). None of them can be answered by a code.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
