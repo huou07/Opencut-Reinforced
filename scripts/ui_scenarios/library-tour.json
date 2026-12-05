@@ -110,6 +110,35 @@
       "name": "guide"
     },
     {
+      "op": "scroll_until",
+      "description": "The keyboard table is the last section of the Guide, and it is the sheet's own list: two rows legitimately share the action 'Step one frame', so this proves the guide drew the shared rows and not a second copy.",
+      "selector": {
+        "key": "library-guide-shortcuts"
+      },
+      "scroll": "library-scroll",
+      "dy": -600
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "expect",
+      "key": "library-shortcut-group-Start"
+    },
+    {
+      "op": "expect",
+      "key": "library-shortcut-row-Start-Ctrl/⌘ K"
+    },
+    {
+      "op": "expect",
+      "key": "library-shortcut-row-Start-Ctrl/⌘ N"
+    },
+    {
+      "op": "shot",
+      "name": "guide-chords"
+    },
+    {
       "op": "tree",
       "name": "guide"
     },
