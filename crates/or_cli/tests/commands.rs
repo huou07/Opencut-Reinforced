@@ -148,6 +148,138 @@ fn help_and_invalid_input_have_expected_exit_behavior() {
     assert!(!String::from_utf8_lossy(&invalid_option.stderr).contains("panicked"));
 }
 
+/// A word `or` does not take is refused in one screen, with the words it does take.
+///
+/// Every refusal below the first word was already written this way — `or project
+/// craze` answers `unknown project action; expected create, audit, receipt,
+/// summary, rename or save`, 81 bytes — while the refusal ABOVE it, the one a
+/// person meets first, printed the whole 18 830-byte usage block after one line.
+/// So the most likely typo in the whole CLI (`or projet`) produced a screenful
+/// that named the mistake and then said nothing about it, and an agent that hit
+/// it paid 18 KB of context for a one-word mistake. A positional word was also
+/// called an `option`, which is a different mistake with a different fix.
+///
+/// The list this refusal prints comes from `usage()` through `bootstrap_words()`,
+/// so it cannot drift from the block it stands in for; this lane asks the binary
+/// whether every word that list prints is one the CLI actually answers.
+#[test]
+fn a_mistyped_word_is_refused_with_the_words_or_takes() {
+    let usage = String::from_utf8_lossy(&spawn(&["--help"]).stdout).into_owned();
+    let words: Vec<String> = usage
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            (parts.next() == Some("or")).then(|| parts.next()).flatten()
+        })
+        .flat_map(|first| {
+            let cleaned = first.trim_start_matches('<').trim_end_matches('>');
+            cleaned
+                .split('|')
+                .filter(|word| {
+                    !word.is_empty()
+                        && !word.starts_with('-')
+                        && word
+                            .chars()
+                            .all(|character| character.is_ascii_lowercase() || character == '-')
+                })
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(
+        words.len() >= 20,
+        "parsed {} bootstrap words out of the usage block",
+        words.len()
+    );
+
+    // Every word the refusal prints is a word the CLI answers, and the answer is
+    // not another refusal about the word itself.
+    for word in &words {
+        let output = spawn(&[word.as_str(), "--help"]);
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            !said.contains(&format!("unknown command: {word}")),
+            "`or --help` offers `{word}` and `or {word}` is not a verb: {said}"
+        );
+    }
+
+    // A typo answers in one screen: it names the word, suggests the verb meant,
+    // and lists what `or` takes.
+    for (typed, meant) in [
+        ("projet", "project"),
+        ("timelinez", "timeline"),
+        ("motio", "motion"),
+        ("effectz", "effects"),
+    ] {
+        let output = spawn(&[typed]);
+        assert!(!output.status.success(), "or {typed} must be refused");
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(
+            stderr.contains(&format!("unknown command: {typed}")),
+            "the refusal must name the word that was typed: {stderr}"
+        );
+        assert!(
+            stderr.contains(&format!("did you mean `or {meant}`?")),
+            "the refusal must name the verb meant instead: {stderr}"
+        );
+        assert!(
+            stderr.len() < 1_000,
+            "a one-word typo cost {} bytes; the usage block is 18 830: {stderr}",
+            stderr.len()
+        );
+        for word in &words {
+            assert!(
+                stderr.contains(word.as_str()),
+                "the refusal must still list `{word}`: {stderr}"
+            );
+        }
+    }
+
+    // A word where a flag belongs, and a flag where a word belongs, are two
+    // different mistakes and neither may be called the other.
+    let positional = String::from_utf8_lossy(&spawn(&["version", "summary"]).stderr).into_owned();
+    assert!(
+        positional.contains("unexpected argument: summary"),
+        "a word after a bootstrap verb is an argument, not an option: {positional}"
+    );
+    let flag = String::from_utf8_lossy(&spawn(&["version", "--summary"]).stderr).into_owned();
+    assert!(
+        flag.contains("unknown option: --summary"),
+        "a flag after a bootstrap verb is an option, and must be called one: {flag}"
+    );
+    let before = String::from_utf8_lossy(&spawn(&["--json"]).stderr).into_owned();
+    assert!(
+        before.contains("unknown option: --json") && before.contains("The verb comes first"),
+        "a flag before the verb must be refused with the order it belongs in: {before}"
+    );
+
+    // The two catalog verbs take nothing but --json, and say which word they did
+    // not understand instead of `unexpected argument` on its own.
+    for verb in ["commands", "queries"] {
+        let output = spawn(&[verb, "--jsom"]);
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(!output.status.success(), "or {verb} --jsom must be refused");
+        assert!(
+            said.contains("unknown option: --jsom"),
+            "or {verb} must name the flag it did not understand: {said}"
+        );
+        assert!(
+            said.contains(&format!("`or {verb}` takes only --json")),
+            "or {verb} must say what it does take: {said}"
+        );
+        let extra = spawn(&[verb, "extra"]);
+        let said = String::from_utf8_lossy(&extra.stderr).into_owned();
+        assert!(
+            said.contains("unexpected argument: extra"),
+            "or {verb} must name the word it did not understand: {said}"
+        );
+    }
+}
+
 /// Every verb the timeline help documents is dispatchable, and is named again
 /// when an action is unknown.
 ///

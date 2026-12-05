@@ -419,7 +419,7 @@ pub(super) fn run(args: Vec<OsString>) -> Result<CommandOutput, CliError> {
 
     let output = match root {
         "commands" => {
-            require_no_arguments(&args[1..], json)?;
+            require_no_arguments("commands", &args[1..], json)?;
             if json {
                 json_string(
                     serde_json::to_value(command_catalog())
@@ -458,7 +458,7 @@ pub(super) fn run(args: Vec<OsString>) -> Result<CommandOutput, CliError> {
             }
         }
         "queries" => {
-            require_no_arguments(&args[1..], json)?;
+            require_no_arguments("queries", &args[1..], json)?;
             if json {
                 json_string(
                     serde_json::to_value(query_catalog()).expect("query catalog is serializable"),
@@ -7256,12 +7256,28 @@ fn required_path(options: &Options, flag: &str, json: bool) -> Result<PathBuf, C
         .ok_or_else(|| CliError::usage(json, format!("{flag} requires a path")))
 }
 
-fn require_no_arguments(args: &[OsString], json: bool) -> Result<(), CliError> {
-    if args.is_empty() {
-        Ok(())
+/// A verb that takes nothing but `--json` names the word it did not understand.
+///
+/// `or commands extra` answered `unexpected argument` and stopped: the word was
+/// not named, and neither was the set it was being measured against, so a caller
+/// who typed `or commands --jsom` could not tell a typo from an unsupported flag
+/// by reading the answer. Every noun-level verb already names both (`unknown
+/// option: --bogus; this action takes --attach, --project`); these two are the
+/// bootstrap catalogs and were the last pair that did not.
+fn require_no_arguments(verb: &str, args: &[OsString], json: bool) -> Result<(), CliError> {
+    let Some(unexpected) = args.first() else {
+        return Ok(());
+    };
+    let word = unexpected.to_string_lossy();
+    let what = if word.starts_with('-') {
+        "unknown option"
     } else {
-        Err(CliError::usage(json, "unexpected argument"))
-    }
+        "unexpected argument"
+    };
+    Err(CliError::usage(
+        json,
+        format!("{what}: {word}; `or {verb}` takes only --json"),
+    ))
 }
 
 fn without_json_flag(args: Vec<OsString>, json: bool) -> Result<Vec<OsString>, CliError> {

@@ -2043,6 +2043,81 @@ no CLI verb, so a caller that reads `or queries` cannot reach them:
 which now reads its own filled sequence back in JSON and in text — **proven red** by
 dropping the clip lines from the renderer (`the clip: Sequence …`).
 
+## 38. The first refusal in the CLI printed 18,830 bytes after one line
+
+`or projet` is the most likely typo in the whole CLI, and it was the most expensive
+one to make. Measured on Debian:
+
+| command | bytes on stderr | first line |
+|---|---|---|
+| `or projet` | 18 831 | `unknown command: projet` |
+| `or project craze` | 81 | `unknown project action; expected create, audit, receipt, summary, rename or save` |
+| `or timeline craze` | 796 | `unknown timeline action; expected tracks, link, clips, …` |
+
+The refusal BELOW the first word was already written the way every noun's is: name
+the mistake, name the set it was measured against, stop. The refusal ABOVE it — the
+one a person meets first, with the whole CLI still unknown to them — appended
+`usage()`, 18 806 bytes of it, after a single line. So the answer to "I typed it
+wrong" was a screenful that named the mistake and then said nothing about it, and an
+agent that hit it paid 18 KB of context for a one-word error.
+
+Two more shapes in the same block:
+
+- A positional word was reported as an `option`: `or version summary` answered
+  `unknown option: summary`, and `or projet summary` answered `unknown option:
+  summary` — the second word, when the FIRST word is what the person got wrong.
+- A flag before the verb was reported as a command: `or --json` answered `unknown
+  command: --json`.
+
+And the two catalog verbs lost their word entirely: `or commands extra` and
+`or queries --jsom` both answered bare `unexpected argument`, naming neither the
+word nor the fact that the verb takes only `--json`.
+
+### The fix
+
+`crates/or_cli/src/main.rs` — `run_bootstrap` now refuses an unknown first word
+before it looks at anything else, with `bootstrap_words()`, `is_bootstrap_word()`,
+`refuse_word()` and `closest_word()`/`edit_distance()` beside it:
+
+```
+unknown command: projet
+
+did you mean `or project`?
+
+or takes: version, health, capabilities, tools, commands, queries, project, history,
+recovery, media, motion, effects, captions, export, mcp, timeline, workspace, assets,
+composition, lut, session.
+Run `or --help` for every verb.
+```
+
+283 bytes, down from 18 831. The word list is READ OUT OF `usage()` — the first word
+after `or` on every line, with `<version|health|capabilities>` split on `|` — because
+a hand-written list beside the block is the second description this crate has already
+paid for twice (`TIMELINE_ACTIONS` against the help block, `SEQUENCE_EDIT_COMMANDS`
+against the catalog). The suggestion is an edit distance of 2 for words of six letters
+or more and 1 below that, falling back to a prefix in either direction, so `motio` →
+`motion` and `time` → `timeline` both resolve.
+
+`crates/or_cli/src/commands.rs` — `require_no_arguments` takes the verb's own name
+and answers `unknown option: --jsom; `or commands` takes only --json` or
+`unexpected argument: extra; …` instead of `unexpected argument`.
+
+### Lanes
+
+`crates/or_cli/tests/commands.rs::a_mistyped_word_is_refused_with_the_words_or_takes`:
+parses the bootstrap words out of `or --help` (floor 20), then for every one of them
+runs `or <word> --help` and fails if it answers `unknown command: <word>`, so the
+list the refusal prints is a list the CLI answers; then for four typos asserts the
+word is named, the verb meant is named, the answer is under 1 000 bytes, and every
+word still appears; then separates an argument from an option in both directions and
+a flag before the verb; then checks both catalog verbs name the word they refused.
+
+**Proven red twice, on the two halves independently.** Restoring
+`answer.push_str(&format!("\n\n{}", usage()))` gives
+`a one-word typo cost 18859 bytes; the usage block is 18 830: unknown command: projet`.
+Forcing `closest_word` to `None` gives the `did you mean` assertion at
+`crates/or_cli/tests/commands.rs:225`.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

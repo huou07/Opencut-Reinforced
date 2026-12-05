@@ -97,6 +97,14 @@ The line is selected from the same static usage block by whole-word prefix, so
 there is no second table to keep in step, and a verb the CLI does not have says
 `no help for `or …`` and exits 2 rather than dumping every other verb.
 
+A word `or` does not take is refused in one screen, and the answer names the verb
+that was meant: `or projet` prints `unknown command: projet`, then
+`did you mean `or project`?`, then the twenty words `or` takes — 283 bytes, against
+the 18 831 it used to print by appending the whole usage block after one line. That
+list comes out of the usage block itself (`bootstrap_words()`), so it cannot drift
+from the block it stands in for, and a word after a verb is called an argument while
+a flag before one is called an option rather than both being called commands.
+
 `run_cli` refuses to pass `--attach` or `--json`, because it adds both: a caller
 that supplied its own could attach somewhere else than the session it is talking
 to. The server attaches through the *pointer* when it was started with

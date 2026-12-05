@@ -1,7 +1,7 @@
 # Specification — Installed agent workspace
 
 Status: READY
-Last reviewed: 2026-11-27
+Last reviewed: 2026-12-05
 
 Scope: the workspace the assistant opens by default — its index, guides, skills and
 tools, how the app installs and versions it, how it binds to the open project, and
@@ -171,6 +171,17 @@ could corrupt a project file.
   and `or effects` omitted `transitions` while both verbs dispatched. A noun that
   prints no help block of its own, and a nested noun with no scoped help, are
   OUTSIDE the check and MUST be named as such rather than silently skipped.
+- **AC11a** A word `or` does not take at all MUST be refused in one screen, naming
+  the word, the verb that was meant, and the words `or` DOES take. The list MUST be
+  derived from the usage block the CLI already carries (`bootstrap_words()`), never
+  restated beside it, because a second list is the defect this project has paid for
+  twice. The refusal MUST stay small (under 1 000 bytes): the shipped answer to
+  `or projet` was 18 831 bytes, because it appended the whole 18 806-byte usage
+  block after one line. A word after a verb MUST be called an argument and a flag
+  before one MUST be called an option, since calling both a command sends a person
+  looking in the wrong place. The check MUST ask the binary whether every word its
+  refusal lists is a verb that answers `--help`, so the list cannot advertise a word
+  the CLI does not have.
 - **AC11b** Every nested sub-action MUST refuse an option it does not take, proven
   by one unknown flag per sub-action through the shipped binary: a sub-action that
   answers anything but `unknown option: --bogus-flag-probe` is parsing nothing. The
@@ -228,6 +239,7 @@ could corrupt a project file.
 | AC9 | `tooling/or-agent-workspace/test/bundle.test.mjs::the scaffold writes a scene the V1 envelope accepts`; `tools.test.mjs` music/voiceover cases | node |
 | AC10 | `tooling/or-agent-workspace/test/bundle.test.mjs::{no rendered production content ships in the bundle, no hidden container metadata leaks into the bundle}` | node |
 | AC11 | `crates/or_cli/tests/commands.rs::the_timeline_help_and_its_refusal_name_the_same_surface` and `::every_noun_help_and_refusal_name_the_same_surface` — parse each noun's `--help`, assert every documented verb answers its own scoped help, and assert the refusal names every one, over `project`, `media`, `motion`, `workspace`, `export`, `assets`, `effects` and `composition`. **Proven red four ways**: the shipped constant missing four verbs reports `a refusal must name the whole surface; it omits ["loudness-target", "plan", "add-keyframe", "clear-animation"]`; a help line renamed to a verb that does not dispatch reports `["render-plan"]`; narrowing the project refusal reports `or project's refusal must name the whole surface; it omits ["audit", "receipt"]`; narrowing the effects one reports `["transitions"]` | cli |
+| AC11a | `crates/or_cli/tests/commands.rs::a_mistyped_word_is_refused_with_the_words_or_takes` — parses the bootstrap words out of `or --help` (floor 20), runs `or <word> --help` for every one, then four typos, then separates an argument from an option. **Proven red twice, on the two halves independently**: restoring `answer.push_str(&format!("\n\n{}", usage()))` reports `a one-word typo cost 18859 bytes; the usage block is 18 830: unknown command: projet`; forcing `closest_word` to `None` reports the `did you mean` assertion at `crates/or_cli/tests/commands.rs:225` | cli |
 | AC11b | `crates/or_cli/tests/commands.rs::every_nested_reading_verb_refuses_an_option_it_does_not_take` — one unknown flag per sub-action of all four nested groups, through the shipped binary. **Proven red twice**: with the guards removed it reports `or effects presets list ignores an option it does not take` AND `or effects transitions list ignores an option it does not take`; with either guard restored alone only the other is named | cli |
 | AC12 | `crates/or_cli/tests/commands.rs::every_flag_a_timeline_usage_line_prints_is_a_flag_that_verb_accepts` and `::every_flag_a_timeline_verb_accepts_is_a_flag_its_usage_line_prints` — for all 48 timeline verbs, parse the usage line's flag names and probe each one alone through the binary; the second lane runs the pairs in parallel (53 s serial, 4 s at eight workers). **Proven red three ways**: the shipped text reported `or timeline tracks documents --offset and refuses it` (plus `--limit`, and `roll-clip --edge`/`--to`); a flag added back to the `tracks` line reports `documents --limit and refuses it`; the three flags `set-clip-visual` accepted but never printed report `accepts --bypass and never prints it` (plus `--clear-effects`, `--preset`) | cli |
 | AC15 | `apps/or_app/test/project_error_message_test.dart::every timeline refusal a command can return reads as a sentence`, a table over the twenty codes `operation_error_code` emits for a timeline or media command, asserting both the sentence and that the engine's fragment did not win. **Proven red**: dropping the twenty clauses gives `Expected: contains 'it is locked' / Actual: 'the engine fragment'` — `TIMELINE_TRACK_LOCKED must read as a sentence a person can act on` | Dart unit |

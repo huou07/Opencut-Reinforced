@@ -107,23 +107,39 @@ fn run_bootstrap(args: Vec<OsString>) -> Result<String, String> {
         return run_tools(&args[1..]);
     }
 
-    if args.len() > 2 {
-        return Err(format!("unexpected argument\n\n{}", usage()));
-    }
-
     let command = &args[0];
-    let json = if args.len() == 2 {
-        if is(&args[1], "--json") {
-            true
-        } else {
+    // A word `or` does not take is refused with the words it does take, and
+    // nothing else. This block used to answer every one of them by printing the
+    // whole usage block, 18 830 bytes of it, so `or projet`, `or timelinez --json`
+    // and `or --json` each cost a screenful and named the mistake in one line at
+    // the top. The words come from `usage()` itself, so this list cannot drift
+    // from the block it is standing in for.
+    let mut rest = args[1..].iter();
+    if !is_bootstrap_word(command) {
+        return Err(refuse_word(command));
+    }
+    let json = match (rest.next(), rest.next()) {
+        (None, _) => false,
+        (Some(flag), None) if is(flag, "--json") => true,
+        (Some(flag), None) => {
             return Err(format!(
-                "unknown option: {}\n\n{}",
-                args[1].to_string_lossy(),
-                usage()
+                "{}{}\n\n{} takes only --json.\nRun `or --help` for every verb.",
+                if flag.to_string_lossy().starts_with('-') {
+                    "unknown option: "
+                } else {
+                    "unexpected argument: "
+                },
+                flag.to_string_lossy(),
+                command.to_string_lossy(),
             ));
         }
-    } else {
-        false
+        (Some(_), Some(extra)) => {
+            return Err(format!(
+                "unexpected argument: {}\n\n{} takes at most one more word, --json.\nRun `or --help` for every verb.",
+                extra.to_string_lossy(),
+                command.to_string_lossy(),
+            ));
+        }
     };
 
     if is(command, "version") {
@@ -153,12 +169,116 @@ fn run_bootstrap(args: Vec<OsString>) -> Result<String, String> {
                 .join("\n"))
         }
     } else {
-        Err(format!(
-            "unknown command: {}\n\n{}",
-            command.to_string_lossy(),
-            usage()
-        ))
+        // Unreachable in practice: every word `is_bootstrap_word` accepts is
+        // answered above. Kept so a new bootstrap verb fails loudly rather than
+        // silently falling through to the usage block.
+        Err(refuse_word(command))
     }
+}
+
+/// The words `or` itself takes, read out of the usage block rather than repeated.
+///
+/// A hand-written list here would be a second description of `usage()`, which is
+/// the defect this crate has paid for twice (`TIMELINE_ACTIONS` against the help
+/// block, `SEQUENCE_EDIT_COMMANDS` against the catalog). The first word after `or`
+/// is the verb; `or <version|health|capabilities> [--json]` spells three on one
+/// line, so a word wrapped in `<>` is split on `|`.
+fn bootstrap_words() -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    for line in usage().lines() {
+        let mut parts = line.split_whitespace();
+        if parts.next() != Some("or") {
+            continue;
+        }
+        let Some(first) = parts.next() else {
+            continue;
+        };
+        if first.starts_with('<') {
+            for spelling in first.trim_matches('<').trim_end_matches('>').split('|') {
+                if !spelling.is_empty() && !words.iter().any(|word| word == spelling) {
+                    words.push(spelling.to_owned());
+                }
+            }
+        } else if !first.starts_with('-')
+            && !first.starts_with('|')
+            && !words.iter().any(|word| word == first)
+        {
+            words.push(first.to_owned());
+        }
+    }
+    words
+}
+
+fn is_bootstrap_word(word: &OsStr) -> bool {
+    bootstrap_words()
+        .iter()
+        .any(|candidate| word == OsStr::new(candidate))
+}
+
+/// `unknown command` for a whole word, with the nearest verb when there is one.
+///
+/// A typo is the reason this refusal exists, and the answer to a typo is the word
+/// the person meant. Off by one edit, off by a trailing letter, or a prefix of a
+/// longer verb are all the same mistake, so all three are tried.
+fn refuse_word(command: &OsStr) -> String {
+    let typed = command.to_string_lossy();
+    if typed.starts_with('-') {
+        return format!(
+            "unknown option: {typed}\n\nThe verb comes first: `or <verb> --json`.\nRun `or --help` for every verb."
+        );
+    }
+    let words = bootstrap_words();
+    let mut answer = format!("unknown command: {typed}");
+    if let Some(near) = closest_word(&typed, &words) {
+        answer.push_str(&format!("\n\ndid you mean `or {near}`?"));
+    }
+    answer.push_str(&format!(
+        "\n\nor takes: {}.\nRun `or --help` for every verb.",
+        words.join(", ")
+    ));
+    answer
+}
+
+/// The nearest candidate within one edit, else a candidate the typed word prefixes.
+fn closest_word<'a>(typed: &str, candidates: &'a [String]) -> Option<&'a String> {
+    if typed.is_empty() {
+        return None;
+    }
+    let budget = if typed.len() >= 6 { 2 } else { 1 };
+    let mut best: Option<(usize, &String)> = None;
+    for candidate in candidates {
+        let distance = edit_distance(typed, candidate);
+        if distance <= budget && best.is_none_or(|(closest, _)| distance < closest) {
+            best = Some((distance, candidate));
+        }
+    }
+    if let Some((_, candidate)) = best {
+        return Some(candidate);
+    }
+    // `timeline` prefixes `timelinez` only in the other direction, so also accept
+    // a candidate the typed word begins: `time` is on its way to `timeline`.
+    candidates
+        .iter()
+        .filter(|candidate| candidate.starts_with(typed) || typed.starts_with(candidate.as_str()))
+        .min_by_key(|candidate| candidate.len())
+}
+
+/// Levenshtein distance over characters, two rows at a time.
+fn edit_distance(left: &str, right: &str) -> usize {
+    let right: Vec<char> = right.chars().collect();
+    let mut previous: Vec<usize> = (0..=right.len()).collect();
+    let mut current = vec![0usize; right.len() + 1];
+    for (row, left_char) in left.chars().enumerate() {
+        current[0] = row + 1;
+        for (column, right_char) in right.iter().enumerate() {
+            let substitution = previous[column] + usize::from(left_char != *right_char);
+            current[column + 1] = (previous[column + 1] + 1)
+                .min(current[column] + 1)
+                .min(substitution);
+        }
+        std::mem::swap(&mut previous, &mut current);
+    }
+    previous[right.len()]
 }
 
 /// `or tools` reports what this machine can actually run.
