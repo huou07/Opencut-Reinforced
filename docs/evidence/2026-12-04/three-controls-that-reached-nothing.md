@@ -1892,6 +1892,24 @@ and the `find("#[cfg(test)]")` cut).
 * `apps/or_app/test/project_error_message_test.dart::a composition render refusal names the next
   move` holds all five with their phrases and asserts the engine's text is not what a person reads.
 
+### And a queued render said "Render status."
+
+The watcher's progress line read `job.message` whenever the job had no frame count yet:
+
+```dart
+final progress = job.progressTotal == null || job.progressTotal == BigInt.zero
+    ? job.message
+    : '${job.progressCompleted} of ${job.progressTotal} frame(s)';
+```
+
+`message` is the bridge's answer to the QUESTION — `ExportResponse::status("Render status.", snapshot)`
+(`crates/or_app_bridge/src/preview.rs:983`, `:1025`) — so the first second of every render put
+"Render status." under the spinner: the app telling a person what it had asked the engine. It now says
+`Waiting to render…` for a queued job and `Rendering again…` for a running one, and the frame counter
+takes over the moment the job reports one. Lane `a queued render with no frame count says it is waiting`
+in `apps/or_app/test/composition_panel_test.dart`; **proven red** by restoring `job.message`:
+`Actual: _TextContainingWidgetFinder:<Found 0 widgets with text containing Waiting to render>`.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

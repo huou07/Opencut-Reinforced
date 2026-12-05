@@ -877,4 +877,56 @@ void main() {
       reason: "the engine's own fragment must not be what the row shows",
     );
   });
+
+  testWidgets('a queued render with no frame count says it is waiting', (
+    tester,
+  ) async {
+    // The bridge answers a status request with the message "Render status." — that is
+    // what it says about the QUESTION, not about the work. The row printed it verbatim
+    // while a job had no frame count yet, so the first second of every render read
+    // "Render status." under the spinner.
+    final queued = Completer<void>();
+    await tester.pumpWidget(
+      _host(
+        CompositionPanel(
+          compositions: [_link(id: 'link-waiting', state: 'stale')],
+          onRefresh: () {},
+          onRender: (id) async => const ProjectExportJob(
+            succeeded: true,
+            errorCode: '',
+            message: 'Render queued.',
+            jobId: 'job-waiting',
+            state: 'queued',
+          ),
+          onRenderStatus: (jobId) async {
+            if (queued.isCompleted) return _finished();
+            return const ProjectExportJob(
+              succeeded: true,
+              errorCode: '',
+              message: 'Render status.',
+              jobId: 'job-waiting',
+              state: 'queued',
+            );
+          },
+        ),
+      ),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('composition-render-link-waiting')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      find.textContaining('Waiting to render'),
+      findsOneWidget,
+      reason: 'a queued job must say it is waiting, not answer the question',
+    );
+    expect(
+      find.textContaining('Render status.'),
+      findsNothing,
+      reason: "the bridge's answer to the question is not progress",
+    );
+    queued.complete();
+    await tester.pumpAndSettle();
+  });
 }

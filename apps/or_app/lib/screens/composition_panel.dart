@@ -314,9 +314,13 @@ class _CompositionRowState extends State<_CompositionRow> {
     var last = '';
     while (mounted) {
       final job = await status(jobId);
+      // A job that has not reported a frame count yet used to put the ANSWER's own
+      // message on the row, which the bridge fills with "Render status." — the
+      // sentence it uses for "here is the record you asked about", not for a person
+      // watching a render. The two states it can be in have names of their own.
       final progress =
           job.progressTotal == null || job.progressTotal == BigInt.zero
-          ? job.message
+          ? (job.state == 'queued' ? 'Waiting to render…' : 'Rendering again…')
           : '${job.progressCompleted ?? BigInt.zero} of ${job.progressTotal} frame(s)';
       if (progress != last) {
         last = progress;
