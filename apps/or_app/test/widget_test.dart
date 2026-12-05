@@ -13655,6 +13655,49 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a refused canvas says why in words, not in engine prose', (
+    tester,
+  ) async {
+    // `set_timeline_sequence_canvas` answers `INVALID_SEQUENCE_CANVAS` with the
+    // engine's lower-case fragment ("choose an even canvas size between 16 and
+    // 7680 within a 4:1 ratio"), and the viewer printed the exception's own
+    // message. The app table has the sentence; this lane asserts the viewer asks
+    // for it. The two-sided size is the one way to reach the refusal from the
+    // menu, because every preset is valid — so the fake answers the code.
+    final gateway = _FakeProjectGateway()
+      ..canvasAnswer = const ProjectActionResult(
+        succeeded: false,
+        errorCode: 'INVALID_SEQUENCE_CANVAS',
+        message:
+            'choose an even canvas size between 16 and 7680 within a 4:1 ratio',
+      );
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/canvas-refused.orproj';
+    _setViewport(tester, const Size(1280, 800));
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Canvas refused');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('preview-canvas')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('preview-canvas-1080x1920')));
+    await tester.pumpAndSettle();
+
+    final banner = find.byKey(const ValueKey('preview-error'));
+    expect(banner, findsOneWidget);
+    final said = tester.widget<Text>(banner).data ?? '';
+    expect(
+      said,
+      contains('both sides are needed'),
+      reason: 'the banner must read as a sentence the table already holds',
+    );
+    expect(
+      said,
+      isNot(contains('4:1 ratio')),
+      reason: 'the engine fragment must not reach the banner',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'the preview zoom menu scales the viewer without a project edit',
     (tester) async {
@@ -16924,6 +16967,10 @@ class _FakeProjectGateway implements ProjectGateway {
   ProjectRationalRate? lastPreviewRate;
   double? lastPreviewSpeed;
   ProjectSequenceCanvas? lastSequenceCanvas;
+
+  /// What the canvas command answers instead of success, so a lane can drive a
+  /// refusal the engine really sends (`INVALID_SEQUENCE_CANVAS`).
+  ProjectActionResult? canvasAnswer;
   int lastSequenceShutterBasisPoints = 0;
 
   /// What the shutter write answers, when a lane needs it to refuse.
@@ -17286,7 +17333,7 @@ class _FakeProjectGateway implements ProjectGateway {
     ProjectSequenceCanvas? canvas,
   ) async {
     lastSequenceCanvas = canvas;
-    return ProjectActionResult(succeeded: true, view: current);
+    return canvasAnswer ?? ProjectActionResult(succeeded: true, view: current);
   }
 
   @override

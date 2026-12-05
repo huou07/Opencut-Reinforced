@@ -3152,6 +3152,53 @@ running.` — no other lane moves, which is what says the three were independent
 
 `flutter test --no-pub --concurrency=8` → 1 187 lanes pass (1 184 before).
 
+## 57. Two viewer refusals the table knew and the viewer did not ask about
+
+`apps/or_app/lib/screens/editor_viewer_panel.dart` lost its exceptions through one
+private switch:
+
+```dart
+String _errorMessage(Object error) => switch (error) {
+  ProjectGatewayException(:final message) => message,
+  _ => error.toString(),
+};
+```
+
+Two of the controls that reach it WRITE a project setting, and both refusals arrive
+with a code the app table already words:
+
+| control | code | the engine's line | the table's sentence |
+|---|---|---|---|
+| `_setCanvas` (`:615`, the `preview-canvas` menu) | `INVALID_SEQUENCE_CANVAS` (`crates/or_app_bridge/src/api/project.rs:1804`, `:1813`) | "choose an even canvas size between 16 and 7680 within a 4:1 ratio" | "That canvas cannot be used: both sides are needed, each even, between 16 and 7680 pixels, and no side more than four times the other." |
+| `_setFrameRate` (`:685`) | `INVALID_SEQUENCE_FRAME_RATE` (`crates/or_app_bridge/src/api/project.rs:1768`) | a `RationalRate` parse line | "That frame rate cannot be used. Pick one from the list, or type a whole-number rate like 30000/1001." |
+
+So a canvas the engine refused showed the engine's fragment in the
+`preview-error` banner, one line above the picker that produced it.
+
+### The fix
+
+`_errorMessage` answers `failureSentence(error)`
+(`apps/or_app/lib/project/project_error_message.dart`), the same translator the shell,
+the inspector, the export dialog and the composition panel use: a
+`ProjectGatewayException` and a `rust.ProjectBridgeError` both ask the table, and
+anything else keeps its own `toString` (a `FormatException` from a typed rate still
+reads as itself). The doc comment records both codes and why.
+
+### Proof
+
+`apps/or_app/test/widget_test.dart::a refused canvas says why in words, not in engine
+prose` gives the fake `canvasAnswer = ProjectActionResult(succeeded: false,
+errorCode: 'INVALID_SEQUENCE_CANVAS', message: 'choose an even canvas size between 16
+and 7680 within a 4:1 ratio')` — the exact shape `set_timeline_sequence_canvas`
+answers — opens the canvas menu, picks the portrait preset, and asserts the banner
+holds "both sides are needed" and NOT "4:1 ratio".
+
+Restoring the old switch fails with
+`Actual: 'choose an even canvas size between 16 and 7680 within a 4:1 ratio'` — the
+engine's own text where a sentence belongs.
+
+`flutter test --no-pub --concurrency=8` → 1 188 lanes pass (1 187 before).
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

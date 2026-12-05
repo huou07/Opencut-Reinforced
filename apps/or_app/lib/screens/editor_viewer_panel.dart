@@ -582,10 +582,16 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     }
   }
 
-  String _errorMessage(Object error) => switch (error) {
-    ProjectGatewayException(:final message) => message,
-    _ => error.toString(),
-  };
+  /// What a failed viewer action reads as.
+  ///
+  /// The canvas picker and the rate picker are the two controls here that write a
+  /// project setting, and both refusals carry a code the app table has a sentence
+  /// for — `INVALID_SEQUENCE_CANVAS` ("choose an even canvas size between 16 and
+  /// 7680 within a 4:1 ratio") and `INVALID_SEQUENCE_FRAME_RATE` ("frame rate
+  /// must be a whole number ratio"). Reading the exception's own message showed a
+  /// person the engine's lower-case fragment while the sentence existed, which is
+  /// the same defect the inspector and the export dialog were fixed for.
+  String _errorMessage(Object error) => failureSentence(error);
 
   void _onScrubChanged(double seconds) {
     final position = rationalTimeFromSeconds(seconds);

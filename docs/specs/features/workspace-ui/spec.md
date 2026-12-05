@@ -535,11 +535,20 @@ grow in Dart.
   `_refuseWhileRunning()`. No dialog and no picker may open behind the running
   action.
 
+- **AC33** A refusal the viewer shows MUST read as a sentence when the app table holds
+  one. `_errorMessage` in `apps/or_app/lib/screens/editor_viewer_panel.dart` returned
+  `ProjectGatewayException.message`, so `INVALID_SEQUENCE_CANVAS` — raised by
+  `set_timeline_sequence_canvas` with "choose an even canvas size between 16 and 7680
+  within a 4:1 ratio" — and `INVALID_SEQUENCE_FRAME_RATE` both printed the engine's
+  fragment in the `preview-error` banner. It answers `failureSentence`, and a failure
+  the table does not know keeps its own words.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
 |---|---|---|
 | AC32 | `apps/or_app/test/widget_test.dart::closing a project mid-action says why nothing happened` plus one lane per door (`New Project …`, `Open Project …`) — a save held open with `gateway.nextSaveCompleter`, then the door pressed; the sentence must be on screen, no dialog and no picker may open, and `closeCalls` must stay 0. One lane per door because a shared lane would pass on the other door's message. **Proven red** door by door: restoring `if (_busy) return;` in `apps/or_app/lib/shell/app_shell.dart:2741` fails only the New Project lane, `:3701` only the Open Project lane, `:9096` only the close lane — each `Expected: exactly one matching candidate / Actual: _TextWidgetFinder:<Found 0 widgets with text "Another project action is still running.` | widget |
+| AC33 | `apps/or_app/test/widget_test.dart::a refused canvas says why in words, not in engine prose` — the fake's `canvasAnswer` returns the exact shape `set_timeline_sequence_canvas` answers (`succeeded: false`, `INVALID_SEQUENCE_CANVAS`, the engine's fragment); the canvas menu is driven and the banner must hold "both sides are needed" and not "4:1 ratio". **Proven red** by restoring the old switch: `Actual: 'choose an even canvas size between 16 and 7680 within a 4:1 ratio'` | widget |
 | AC31 | `apps/or_app/test/widget_test.dart::a sequence the project refused says which refusal it was` — a fake whose `createTimelineSequence` answers `TIMELINE_SEQUENCE_LIMIT_EXCEEDED`, the picker's empty state driven to completion; the sentence about the sequence limit must be on screen and the old guess ("The name may be in use") must not. **Proven red** by restoring the guess: `Expected: exactly one matching candidate / Actual: _TextContainingWidgetFinder:<Found 0 widgets with text containing holds as many sequences as it can>` | widget |
 | AC30 | `apps/or_app/test/motion_library_test.dart::a refused render says why in words, not in a wire code` — the fake answers `succeeded: false, code: 'MOTION_INVALID_JSON', message: 'MOTION_INVALID_JSON'` (the shape the bridge sends) and the notice must hold "not JSON this build understands" and not the code; `apps/or_app/test/motion_render_failure_test.dart` holds the other halves (a code the table does not know keeps its own words, a refusal that never reached the bridge uses the fallback). **Proven red** by restoring `final message = view?.message ?? '';` | widget |
 | AC29 | `apps/or_app/test/bridge_error_guard_test.dart::every gateway method converts the bridge error a call can raise` — reads `pub fn … -> Result<_, ProjectBridgeError>` out of every non-generated Rust file with test MODULES removed by brace matching, then fails on any gateway member that calls one without converting. Measured both ways on `listCompositions` left un-converted: the old `indexOf` reader reports `All tests passed!`, the brace-matched reader reports `these gateway methods can raise a bridge error a surface cannot read: listCompositions calls listCompositions` | unit (source scan) |
