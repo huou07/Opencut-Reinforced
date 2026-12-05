@@ -359,7 +359,14 @@ class EditorShellPreviewScreen extends StatefulWidget {
   /// Carried as a callback rather than reached through the gateway here because the
   /// shell owns the session and the project's revision: a screen that dispatched a
   /// command itself would be a second place that knows how a project edit is run.
-  final Future<List<ProjectSequenceSummary>?> Function(String name)?
+  ///
+  /// The answer carries the reason a creation was refused — a null list with a
+  /// sentence — because the engine answers this door with three distinct codes
+  /// (`TIMELINE_SEQUENCE_NAME_INVALID`, `TIMELINE_SEQUENCE_ID_ALREADY_EXISTS`,
+  /// `TIMELINE_SEQUENCE_LIMIT_EXCEEDED`) and all three used to reach the person as
+  /// one guess: "The name may be in use, or the project may have reached its
+  /// sequence limit." A null ANSWER means there was no handler to ask.
+  final Future<(List<ProjectSequenceSummary>?, String?)?> Function(String name)?
   onCreateProjectSequence;
 
   /// Renames a held sequence, answering a sentence when it was refused.
@@ -3636,15 +3643,15 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       final name = await _askForSequenceName();
       if (name == null || !mounted) return;
       final made = await onCreateSequence?.call(name);
-      if (made == null) {
+      if (made == null) return;
+      final (listed, refusal) = made;
+      if (listed == null) {
         if (mounted) {
-          _showTimelineEditError(
-            'That sequence could not be made. The name may be in use, or the project may have reached its sequence limit.',
-          );
+          _showTimelineEditError(refusal ?? 'That sequence could not be made.');
         }
         return;
       }
-      sequences = made;
+      sequences = listed;
       if (sequences.isEmpty) return;
     }
     ProjectTimelineTrack? track = _firstVideoTrack(

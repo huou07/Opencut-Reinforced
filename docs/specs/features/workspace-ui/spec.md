@@ -517,10 +517,20 @@ grow in Dart.
   a code arrived, keeps the words when the table does not know them, and falls
   back only when no view came back at all.
 
+- **AC31** A refusal MUST reach the surface that is in front of the person, and it
+  MUST be the refusal that actually happened. `timeline.sequences.create` refuses
+  three ways with three codes and three sentences; the picker that offers to make a
+  shot answered every one with a single guess naming two of them, and the shared
+  runner reported the failed command as a snackbar behind the open dialog.
+  `onCreateProjectSequence` answers `(List<ProjectSequenceSummary>?, String?)` — the
+  list it made, or the engine's sentence — and passes `onFailure:` so the runner
+  does not report the same failure twice.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
 |---|---|---|
+| AC31 | `apps/or_app/test/widget_test.dart::a sequence the project refused says which refusal it was` — a fake whose `createTimelineSequence` answers `TIMELINE_SEQUENCE_LIMIT_EXCEEDED`, the picker's empty state driven to completion; the sentence about the sequence limit must be on screen and the old guess ("The name may be in use") must not. **Proven red** by restoring the guess: `Expected: exactly one matching candidate / Actual: _TextContainingWidgetFinder:<Found 0 widgets with text containing holds as many sequences as it can>` | widget |
 | AC30 | `apps/or_app/test/motion_library_test.dart::a refused render says why in words, not in a wire code` — the fake answers `succeeded: false, code: 'MOTION_INVALID_JSON', message: 'MOTION_INVALID_JSON'` (the shape the bridge sends) and the notice must hold "not JSON this build understands" and not the code; `apps/or_app/test/motion_render_failure_test.dart` holds the other halves (a code the table does not know keeps its own words, a refusal that never reached the bridge uses the fallback). **Proven red** by restoring `final message = view?.message ?? '';` | widget |
 | AC29 | `apps/or_app/test/bridge_error_guard_test.dart::every gateway method converts the bridge error a call can raise` — reads `pub fn … -> Result<_, ProjectBridgeError>` out of every non-generated Rust file with test MODULES removed by brace matching, then fails on any gateway member that calls one without converting. Measured both ways on `listCompositions` left un-converted: the old `indexOf` reader reports `All tests passed!`, the brace-matched reader reports `these gateway methods can raise a bridge error a surface cannot read: listCompositions calls listCompositions` | unit (source scan) |
 | AC28 | `apps/or_app/test/editor_inspector_clip_resolution_test.dart::a clip that resolves after its page only draws fresh audio` — mounts the panel at revision 5 with no clip, then remounts it at the SAME revision with the clip, and asserts the audio settings were read once and the `Reduce noise (dB)` field holds the re-read `0` rather than the `12` it was left with; `scripts/ui_scenarios/video-clip-audio.json` drives the same shape end to end (undo after setting 12 dB). **Proven red** by dropping the two clip conditions: `Expected: <1> / Actual: <0>` with the reason `the resolved clip is read once` | widget + journey |

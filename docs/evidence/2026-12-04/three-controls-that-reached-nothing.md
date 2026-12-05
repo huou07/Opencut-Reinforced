@@ -3040,6 +3040,51 @@ and not the code. Restoring
 holds the other two halves of the contract: a code the table does not know keeps its own
 words, and a refusal that never reached the bridge uses the fallback.
 
+## 55. Making a sequence answered one guess for three refusals
+
+`or_core`'s `timeline.sequences.create` refuses three ways, each with its own code and
+sentence (`crates/or_core/src/application/timeline.rs:2267-2280`):
+
+| code | the engine's line | the window's sentence |
+|---|---|---|
+| `TIMELINE_SEQUENCE_NAME_INVALID` | "a sequence needs a name of 1 to 200 bytes" | "A sequence needs a name of 1 to 200 letters or digits." |
+| `TIMELINE_SEQUENCE_ID_ALREADY_EXISTS` | "a sequence with that id is already held by this project" | "A sequence with that id is already in this project." |
+| `TIMELINE_SEQUENCE_LIMIT_EXCEEDED` | "this project already holds as many sequences as it can" | "This project already holds as many sequences as it can. Remove one you no longer use before adding another." |
+
+The picker that offers to MAKE a shot out of an empty project called
+`onCreateProjectSequence`, which answered `List<ProjectSequenceSummary>?` — a list, or
+null for every failure — and the screen replied with one guess:
+
+```
+'That sequence could not be made. The name may be in use, or the project may have reached its sequence limit.'
+```
+
+Two refusals were guessed at, the third (a name that is blank or longer than 200 bytes) was
+not mentioned, and the refusal itself was reported by
+`_runProjectActionAtSnapshot` as a snackbar BEHIND the dialog the person was still looking
+at, so on the surface in front of them nothing appeared at all.
+
+### The fix
+
+`_createProjectSequence` answers `(List<ProjectSequenceSummary>?, String?)` — the list it
+made, or the sentence the engine refused it with — and passes `onFailure:` so the shared
+runner does not report the same failure a second time behind the dialog. The screen prints
+`refusal ?? 'That sequence could not be made.'`; the guess is gone. The callback type is
+`Future<(List<ProjectSequenceSummary>?, String?)?>`: a null ANSWER still means "this host
+wired no handler", which is a different statement from "the engine said no", and only the
+latter has words.
+
+### Proof
+
+`apps/or_app/test/widget_test.dart::a sequence the project refused says which refusal it was`
+gives the fake `createSequenceFailure = 'TIMELINE_SEQUENCE_LIMIT_EXCEEDED'`, drives the
+picker's empty state, and asserts the sentence about the sequence limit is on screen while
+the old guess ("The name may be in use") is not. Restoring the guess fails with
+`Expected: exactly one matching candidate / Actual: _TextContainingWidgetFinder:<Found 0
+widgets with text containing holds as many sequences as it can>`.
+
+`flutter test --no-pub --concurrency=8` → 1 184 lanes pass.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

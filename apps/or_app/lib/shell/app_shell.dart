@@ -6612,11 +6612,24 @@ class _AppShellState extends State<AppShell> {
   /// The list is re-read rather than appended to locally: the engine trims the name and
   /// chooses the id, and a row the app invented would disagree with the one the project
   /// holds.
-  Future<List<ProjectSequenceSummary>?> _createProjectSequence(
+  /// Makes a sequence, answering the list it now belongs to or the sentence the
+  /// engine refused it with.
+  ///
+  /// The three refusals this door can answer are told apart by the caller's
+  /// sentence table, which is why the reason travels: the screen used to print one
+  /// guess naming two of them and the third was never mentioned.
+  Future<(List<ProjectSequenceSummary>?, String?)> _createProjectSequence(
     String name,
   ) async {
     final current = _activeProject;
-    if (current == null) return null;
+    if (current == null) {
+      return (null, 'There is no open project, so nothing was made.');
+    }
+    // The refusal is carried to the caller rather than shown here: the picker is the
+    // surface standing in front of the person, and a snackbar behind a dialog is how
+    // this door's reason went unseen. `onFailure` also stops the shared runner from
+    // reporting the same sentence a second time.
+    String? refusal;
     final result = await _runProjectActionAtSnapshot(
       current,
       (session, snapshot) => widget.projectGateway.createTimelineSequence(
@@ -6632,9 +6645,13 @@ class _AppShellState extends State<AppShell> {
         canvasWidth: 1920,
         canvasHeight: 1080,
       ),
+      onFailure: (message) => refusal = message,
     );
-    if (result == null) return null;
-    return _listProjectSequences();
+    // A null answer with no refusal means the action never ran: a newer revision,
+    // another action in flight, or a lost session. Each of those already showed its
+    // own message, so the answer here must not add a second, contradicting one.
+    if (result == null) return (null, refusal);
+    return (await _listProjectSequences(), null);
   }
 
   /// Every sequence the project holds, for the picker.

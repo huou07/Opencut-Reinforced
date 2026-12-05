@@ -6244,6 +6244,51 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a sequence the project refused says which refusal it was', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    // A timeline to place the shot on: the refusal this lane is about happens while
+    // MAKING the shot, which the picker offers when the project holds none.
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'video-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 0,
+        ),
+      ]
+      ..createSequenceFailure = 'TIMELINE_SEQUENCE_LIMIT_EXCEEDED';
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+
+    await _tapTimelineCreate(tester, 'Add sequence clip…');
+    await tester.enterText(
+      find.byKey(const ValueKey('sequence-name-field')),
+      'Shot A',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sequence-name-create')));
+    await tester.pumpAndSettle();
+
+    expect(gateway.createdSequences, isEmpty);
+    // The engine names this one; the window used to answer with one guess that named
+    // two OTHER refusals and left this one out entirely.
+    expect(
+      find.textContaining('holds as many sequences as it can'),
+      findsOneWidget,
+      reason: 'the refusal that happened is the one a person is told about',
+    );
+    expect(
+      find.textContaining('The name may be in use'),
+      findsNothing,
+      reason: 'a guess about a different refusal is not a message',
+    );
+    expect(gateway.placedCompoundClips, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('placing a sequence clip creates the track it needs', (
     tester,
   ) async {
@@ -16552,6 +16597,10 @@ class _FakeProjectGateway implements ProjectGateway {
   /// from one the picker only asked for.
   final List<String> createdSequences = [];
 
+  /// The code `createTimelineSequence` answers instead of making one, when a test
+  /// is about a refusal a person has to be able to read.
+  String? createSequenceFailure;
+
   @override
   Future<ProjectActionResult> createTimelineSequence(
     ProjectSessionHandle session,
@@ -16564,6 +16613,13 @@ class _FakeProjectGateway implements ProjectGateway {
   }) async {
     final handle = _session(session);
     if (current.revision != handle.view.revision) return _revisionConflict();
+    if (createSequenceFailure case final code?) {
+      return ProjectActionResult(
+        succeeded: false,
+        errorCode: code,
+        message: 'this project already holds as many sequences as it can',
+      );
+    }
     createdSequences.add(name);
     sequenceSummaries = [
       ...sequenceSummaries,
