@@ -505,10 +505,23 @@ grow in Dart.
   method, `listProjectSequences`, `sequenceTimeline`, `listShaders`, and the three
   identity reads that submit a render job — let the error through.
 
+- **AC30** A refused motion render MUST read as a sentence on every surface that
+  shows one. `crates/or_app_bridge/src/api/motion.rs` answers four rasteriser,
+  parser and encoder refusals as `failure(error.code(), error.code().to_owned(),
+  …)`, so `view.message` IS the wire code for them. The materialise dialog has
+  read `projectErrorMessage` since §4 of the evidence page; the library panel's
+  `_insert`/`_renderAgain` and the drag-to-timeline path in
+  `apps/or_app/lib/screens/editor_shell_preview_screen.dart` printed the message.
+  All three now go through `motionRenderFailure`
+  (`apps/or_app/lib/motion/motion_render_failure.dart`), which asks the table when
+  a code arrived, keeps the words when the table does not know them, and falls
+  back only when no view came back at all.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
 |---|---|---|
+| AC30 | `apps/or_app/test/motion_library_test.dart::a refused render says why in words, not in a wire code` — the fake answers `succeeded: false, code: 'MOTION_INVALID_JSON', message: 'MOTION_INVALID_JSON'` (the shape the bridge sends) and the notice must hold "not JSON this build understands" and not the code; `apps/or_app/test/motion_render_failure_test.dart` holds the other halves (a code the table does not know keeps its own words, a refusal that never reached the bridge uses the fallback). **Proven red** by restoring `final message = view?.message ?? '';` | widget |
 | AC29 | `apps/or_app/test/bridge_error_guard_test.dart::every gateway method converts the bridge error a call can raise` — reads `pub fn … -> Result<_, ProjectBridgeError>` out of every non-generated Rust file with test MODULES removed by brace matching, then fails on any gateway member that calls one without converting. Measured both ways on `listCompositions` left un-converted: the old `indexOf` reader reports `All tests passed!`, the brace-matched reader reports `these gateway methods can raise a bridge error a surface cannot read: listCompositions calls listCompositions` | unit (source scan) |
 | AC28 | `apps/or_app/test/editor_inspector_clip_resolution_test.dart::a clip that resolves after its page only draws fresh audio` — mounts the panel at revision 5 with no clip, then remounts it at the SAME revision with the clip, and asserts the audio settings were read once and the `Reduce noise (dB)` field holds the re-read `0` rather than the `12` it was left with; `scripts/ui_scenarios/video-clip-audio.json` drives the same shape end to end (undo after setting 12 dB). **Proven red** by dropping the two clip conditions: `Expected: <1> / Actual: <0>` with the reason `the resolved clip is read once` | widget + journey |
 | AC1, AC2 | `apps/or_app/test/library_screen_test.dart` (18), `widget_test.dart` | widget |

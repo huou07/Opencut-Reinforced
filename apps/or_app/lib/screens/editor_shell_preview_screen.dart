@@ -13,6 +13,7 @@ import '../design/or_colors.dart';
 import '../design/or_typography.dart';
 import '../design/or_spacing.dart';
 import '../motion/motion_insert_log.dart';
+import '../motion/motion_render_failure.dart';
 import 'editor_media_library.dart';
 import 'editor_viewer_panel.dart';
 import 'editor_inspector_panel.dart';
@@ -1224,13 +1225,17 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     final view = await _motionLibrary.materializeDrag(data, output);
     if (!mounted) return;
     if (view == null || !view.succeeded) {
-      final message = view?.message ?? '';
+      // The bridge forwards the rasteriser's refusals as
+      // `failure(error.code(), error.code().to_owned(), …)`, so the message here IS
+      // a wire code for four of them; the table is what turns it into a sentence.
       OrSnackBar.show(
         context,
-        message.isNotEmpty
-            ? message
-            : (_motionLibrary.error ??
-                  'The motion clip could not be rendered.'),
+        motionRenderFailure(
+          view?.code,
+          view?.message,
+          fallback:
+              _motionLibrary.error ?? 'The motion clip could not be rendered.',
+        ),
       );
       return;
     }

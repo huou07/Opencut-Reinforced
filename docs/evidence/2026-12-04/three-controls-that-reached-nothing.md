@@ -2999,6 +2999,47 @@ The guard's own premise now fails loudly in both directions:
 `flutter test --no-pub --concurrency=8` → 1 179 lanes pass; `flutter analyze --no-pub`
 clean.
 
+## 54. A refused motion render printed the wire code the bridge sent
+
+`crates/or_app_bridge/src/api/motion.rs` forwards four refusals from the rasteriser, the
+parser and the encoder as `failure(error.code(), error.code().to_owned(), …)` — the code is
+also the message:
+
+```
+88:        Err(error) => return failure(error.code(), error.code().to_owned(), &output),
+147:        Err(error) => return failure(error.code(), error.code().to_owned(), &output),
+200:        Err(error) => return failure(error.code(), error.code().to_owned(), output_path),
+405:        Err(error) => return failure(error.code(), error.code().to_owned(), output),
+```
+
+The materialise dialog was fixed for this in §4 (it reads `projectErrorMessage` and its own
+comment names the exact symptom: "this line used to read `MOTION_INVALID_SCENE:
+MOTION_INVALID_SCENE`"). Two other surfaces were not:
+
+- `apps/or_app/lib/motion/motion_library_panel.dart` `_insert` and `_renderAgain` printed
+  `view.message` — so a scene saved by a newer build answered `MOTION_UNSUPPORTED_SCHEMA_VERSION`
+  where the table has "That scene was written by a newer build than this one. Open it in the
+  build that wrote it, or render it there."
+- `apps/or_app/lib/screens/editor_shell_preview_screen.dart` `_insertMotionAsset` did the
+  same for a card dragged onto the timeline.
+
+Both now call one helper, `motionRenderFailure(code, message, fallback:)` in
+`apps/or_app/lib/motion/motion_render_failure.dart`, which asks `projectErrorMessage` when a
+code arrived and keeps the message as-is when the table does not know it (the encoder's own
+"the encoder could not finish the file: …" relies on that), falling back to the controller's
+error only when nothing came back at all.
+
+### Proof
+
+`apps/or_app/test/motion_library_test.dart::a refused render says why in words, not in a wire
+code` drives the panel with a fake whose `materializeScene`/`materializeAsset` answer
+`succeeded: false, code: 'MOTION_INVALID_JSON', message: 'MOTION_INVALID_JSON'` — the shape
+the bridge actually sends — and asserts the notice holds "not JSON this build understands"
+and not the code. Restoring
+`final message = view?.message ?? '';` fails it. `apps/or_app/test/motion_render_failure_test.dart`
+holds the other two halves of the contract: a code the table does not know keeps its own
+words, and a refusal that never reached the bridge uses the fallback.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

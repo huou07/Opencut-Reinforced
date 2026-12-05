@@ -363,6 +363,10 @@ class _FakeMotionGateway implements MotionLibraryGateway {
   /// What `library()` answers instead, when a test is about a refusal.
   MotionAssetLibraryView? libraryRefusal;
 
+  /// What the two materialise doors answer instead, when a test is about a
+  /// render that the rasteriser or the encoder refused.
+  MotionMaterializationView? materializeRefusal;
+
   @override
   Future<MotionAssetLibraryView> library(String root) async =>
       libraryRefusal ??
@@ -597,6 +601,7 @@ class _FakeMotionGateway implements MotionLibraryGateway {
     required int height,
   }) async {
     lastMaterializedOutput = outputPath;
+    if (materializeRefusal case final refusal?) return refusal;
     return MotionMaterializationView(
       succeeded: true,
       code: 'OK',
@@ -627,6 +632,7 @@ class _FakeMotionGateway implements MotionLibraryGateway {
     required int height,
   }) async {
     lastMaterializedOutput = outputPath;
+    if (materializeRefusal case final refusal?) return refusal;
     return MotionMaterializationView(
       succeeded: true,
       code: 'OK',
@@ -2069,6 +2075,86 @@ void main() {
     expect(log.last!.outputPath, isNot(firstOutput));
     expect(log.last!.frameCount, 150);
   });
+  testWidgets('a refused render says why in words, not in a wire code', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    late MotionLibraryController controller;
+    late _FakeMotionGateway gateway;
+    late Directory supportDir;
+    final notices = <String>[];
+    await tester.runAsync(() async {
+      supportDir = await Directory.systemTemp.createTemp('or-motion-refused-');
+      gateway = _FakeMotionGateway();
+      controller = MotionLibraryController(
+        gateway: gateway,
+        supportDirectory: () async => supportDir,
+      );
+      await controller.initialize();
+    });
+    addTearDown(() async {
+      controller.dispose();
+      await supportDir.delete(recursive: true);
+    });
+    await controller.select(controller.entries.first);
+    await controller.addSelectedToScene();
+    // The bridge forwards the rasteriser's refusals as
+    // `failure(error.code(), error.code().to_owned(), …)`, so the message IS the
+    // code — exactly what a person used to read under the render button.
+    gateway.materializeRefusal = MotionMaterializationView(
+      succeeded: false,
+      code: 'MOTION_INVALID_JSON',
+      message: 'MOTION_INVALID_JSON',
+      outputPath: '',
+      sceneId: '',
+      sceneName: '',
+      width: 0,
+      height: 0,
+      frameRateNumerator: 0,
+      frameRateDenominator: 0,
+      frameCount: BigInt.zero,
+      durationNumerator: 0,
+      durationDenominator: 0,
+      bytesWritten: BigInt.zero,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: OrTheme.dark,
+        home: Scaffold(
+          body: SizedBox(
+            width: 340,
+            height: 2000,
+            child: MotionLibraryPanel(
+              controller: controller,
+              outputDirectory: supportDir.path,
+              onInsertClip: (_) async => true,
+              onNotice: notices.add,
+              onOpenCodeMotion: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('motion-insert-draft')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 800));
+    final said = notices.join(' ');
+    expect(
+      said,
+      contains('not JSON this build understands'),
+      reason:
+          'the panel says what happened, in the table the rest of the app uses',
+    );
+    expect(
+      said,
+      isNot(contains('MOTION_INVALID_JSON')),
+      reason: 'a wire code is not a sentence',
+    );
+  });
+
   testWidgets(
     'the inspector edits scene typography without a bridge regeneration',
     (tester) async {

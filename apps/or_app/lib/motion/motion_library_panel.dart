@@ -9,6 +9,7 @@ import 'package:or_app_bridge/or_app_bridge.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
+import 'motion_render_failure.dart';
 import '../widgets/or_widgets.dart';
 import 'motion_insert_log.dart';
 import 'motion_library_controller.dart';
@@ -199,6 +200,20 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
     await showMotionSceneEditor(context, controller);
   }
 
+  /// The sentence a refused render deserves.
+  ///
+  /// The bridge forwards four rasteriser and encoder refusals as
+  /// `failure(error.code(), error.code().to_owned(), …)`
+  /// (`crates/or_app_bridge/src/api/motion.rs`), so `view.message` IS the wire
+  /// code for them: this panel used to print `MOTION_INVALID_JSON` where the
+  /// materialise dialog already prints the table's sentence. When no view came
+  /// back at all the controller's own error is the only thing there is.
+  String _refusal(MotionMaterializationView? view) => motionRenderFailure(
+    view?.code,
+    view?.message,
+    fallback: controller.error ?? 'The motion clip could not be rendered.',
+  );
+
   String? _outputPath(String label) {
     final directory = widget.outputDirectory;
     if (directory == null || directory.isEmpty) return null;
@@ -220,12 +235,7 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
           : await controller.materializeSelected(output);
       if (!mounted) return;
       if (view == null || !view.succeeded) {
-        final message = view?.message ?? '';
-        widget.onNotice(
-          message.isNotEmpty
-              ? message
-              : (controller.error ?? 'The motion clip could not be rendered.'),
-        );
+        widget.onNotice(_refusal(view));
         return;
       }
       final added = await widget.onInsertClip(view.outputPath);
@@ -262,10 +272,7 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
           : await controller.materializeDraft(output);
       if (!mounted) return;
       if (view == null || !view.succeeded) {
-        widget.onNotice(
-          view?.message ??
-              (controller.error ?? 'The motion clip could not be rendered.'),
-        );
+        widget.onNotice(_refusal(view));
         return;
       }
       final added = await widget.onInsertClip(view.outputPath);
