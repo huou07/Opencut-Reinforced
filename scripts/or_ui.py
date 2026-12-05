@@ -573,6 +573,28 @@ def require_companion_state(payload: dict) -> None:
     )
 
 
+def reset_run_stores(report_dir: Path) -> None:
+    """Removes the stores a previous run of the same scenario left behind.
+
+    Every run owns its own preset and usage folders under the report directory, so
+    a scenario can never touch the person's real ones — but the folder is the SAME
+    path on every run, and nothing cleared it. A second run therefore started with
+    the first run's state: `effect-favourites` asserts that no FAVOURITES group is
+    drawn before a star is pressed, and on the second run in a row it was, because
+    `temperature` was still starred; `effect-preset` asserts the look it saves is
+    not there yet, and on the second run it was.
+
+    Both read exactly like product defects — a group that draws itself, a look that
+    appears from nowhere — and both were reported as such by a sweep that ran every
+    scenario twice. A scenario is written to start from nothing, so the harness
+    starts it from nothing rather than trusting the last run's leftovers.
+    """
+    for name in ("presets", "usage"):
+        folder = report_dir / name
+        if folder.exists():
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 def stage_fixtures(payload: dict, report_dir: Path) -> None:
     """Copy host fixtures into the report directory before the app reads them.
 
@@ -668,6 +690,7 @@ def failure_reason(steps: list[dict], completed, target: str) -> str:
 def run_linux(payload: dict, report_dir: Path) -> int:
     require_linux_tools()
     report_dir.mkdir(parents=True, exist_ok=True)
+    reset_run_stores(report_dir)
     stage_fixtures(payload, report_dir)
     scenario_path = report_dir / "scenario.json"
     scenario_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -745,6 +768,7 @@ def run_macos(payload: dict, report_dir: Path) -> int:
     """Drive the real macOS app: one integration_test run builds and launches it."""
     require_macos_tools()
     report_dir.mkdir(parents=True, exist_ok=True)
+    reset_run_stores(report_dir)
     stage_fixtures(payload, report_dir)
     scenario_path = report_dir / "scenario.json"
     scenario_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -852,6 +876,7 @@ def windows_flutter() -> str | None:
 def run_windows(payload: dict, report_dir: Path) -> int:
     """Drive the real Windows app: one integration_test run builds and launches it."""
     report_dir.mkdir(parents=True, exist_ok=True)
+    reset_run_stores(report_dir)
     stage_fixtures(payload, report_dir)
     scenario_path = report_dir / "scenario.json"
     scenario_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")

@@ -304,6 +304,47 @@ class ScenarioContractCase(unittest.TestCase):
         # than raise, because a refusal is the whole point.
         self.assertFalse(module.local_tts_answer(9))
 
+    def test_a_run_starts_from_no_starred_effects_and_no_saved_looks(self) -> None:
+        # Every run owns its stores under the report directory, but the path is the
+        # same on every run and nothing cleared it, so a SECOND run of the same
+        # scenario began with the first run's state: `effect-favourites` asserts no
+        # FAVOURITES group is drawn before a star is pressed and found one, and
+        # `effect-preset` found the look it was about to save already there. Both
+        # read as product defects in a sweep that ran each scenario twice.
+        module = load()
+        with tempfile.TemporaryDirectory() as name:
+            report = Path(name)
+            for folder in ("presets", "usage"):
+                (report / folder).mkdir()
+                (report / folder / "leftover.json").write_text("{}", encoding="utf-8")
+            module.reset_run_stores(report)
+            self.assertFalse((report / "presets").exists())
+            self.assertFalse((report / "usage").exists())
+            # Missing is not an error: the first run of a scenario has neither.
+            module.reset_run_stores(report)
+            self.assertFalse((report / "usage").exists())
+
+    def test_scroll_until_looks_for_rows_the_viewport_has_not_built_yet(self) -> None:
+        # A long list builds a row and then scrolls it out again, so a loop that
+        # only looked for a VISIBLE row walked past the one it wanted: measured
+        # 2026-12-05 in `video-clip-audio`, where the inspector built
+        # `inspector-audio-gain_db` at 8 500 px of a 9 451 px list and the step
+        # failed `scroll_until: no widget matched` on every host. `scroll_until`
+        # now asks for the row whether or not it is on screen, and reveals it
+        # afterwards. The property is the ARGUMENT, not the finder's behaviour,
+        # because the runner is a Dart test this suite cannot mount.
+        source = (ROOT / "apps" / "or_app" / "integration_test"
+                  / "or_ui_scenario_test.dart").read_text(encoding="utf-8")
+        start = source.index("      case 'scroll_until':")
+        end = source.index("      case 'measure':", start)
+        case = source[start:end]
+        self.assertIn("_requireFinder(step, skipOffstage: false)", case,
+                      "scroll_until only sees rows the viewport has on screen")
+        self.assertIn("await _scrollIntoView(target)", case,
+                      "scroll_until must reveal the row it found for the next step")
+        self.assertIn("skipOffstage: skipOffstage", source,
+                      "the finder must be able to look past the viewport at all")
+
     def test_every_runner_names_the_step_that_failed(self) -> None:
         # The transcript holds the failing step and its detail, and the macOS
         # runner always said so. Linux and Windows printed

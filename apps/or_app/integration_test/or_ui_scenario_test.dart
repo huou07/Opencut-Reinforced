@@ -798,7 +798,15 @@ class _Runner {
         // So travel by position instead of by gesture: jump the named list by
         // `dy` until the target exists or the list reaches its end. A field that
         // is genuinely absent still fails, and it fails without a timeout.
-        final target = _requireFinder(step);
+        // A row that is built but sits outside the viewport is still a row the
+        // list can be scrolled TO, and the plain finder cannot see it: measured
+        // 2026-12-05 in `video-clip-audio`, where the inspector builds
+        // `inspector-audio-gain_db` at 8 500 px and it is gone again at the
+        // list's end at 9 451 px, so a loop that only looked for a VISIBLE row
+        // walked past it and then failed `no widget matched`. The loose finder
+        // stops at the row, and `ensureVisible` below brings it into view for
+        // the step that follows.
+        final target = _requireFinder(step, skipOffstage: false);
         final scroller = find.byKey(
           ValueKey('${step['scroll'] ?? 'inspector-scroll'}'),
         );
@@ -812,6 +820,16 @@ class _Runner {
         // is the stop condition, so the count a scenario happens to name is a
         // hint rather than a limit on how far the product may grow.
         final delta = -((step['dy'] as num?)?.toDouble() ?? -600);
+        // A panel that has not finished loading draws no scroll view at all, so
+        // `_scrollPosition` answers null for the first frames. That used to break
+        // the loop and fail the step in one frame. A missing scroll view is "not
+        // yet", not "not there": the budget below decides when it is genuinely
+        // absent, and names the view it waited for.
+        final scrollKey = '${step['scroll'] ?? 'inspector-scroll'}';
+        final budget = Duration(
+          milliseconds: _milliseconds(step['budget_ms'] ?? 8000),
+        );
+        final deadline = DateTime.now().add(budget);
         const limit = 256;
         for (var attempt = 0; attempt < limit; attempt++) {
           if (target.evaluate().isNotEmpty) {
@@ -820,13 +838,38 @@ class _Runner {
           }
           final position = _scrollPosition(scroller);
           if (position == null) {
-            break;
+            if (DateTime.now().isAfter(deadline)) {
+              fail('scroll_until: the scroll view $scrollKey never appeared');
+            }
+            await tester.pump(const Duration(milliseconds: 16));
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 8)),
+            );
+            continue;
           }
           final next = (position.pixels + delta)
               .clamp(position.minScrollExtent, position.maxScrollExtent)
               .toDouble();
-          if (next == position.pixels) break;
+          if (next == position.pixels) {
+            // The list is at its end and the target is not there yet. While a
+            // panel is still filling in the extent is zero for the first frames
+            // and grows as settings arrive, so "the end" here is often "not yet";
+            // the budget decides, not the first frame.
+            if (DateTime.now().isAfter(deadline)) break;
+            await tester.pump(const Duration(milliseconds: 16));
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 8)),
+            );
+            continue;
+          }
           position.jumpTo(next);
+          await _settle();
+        }
+        if (target.evaluate().isEmpty) {
+          // The list can sit at its end while rows are still being laid out: a
+          // section that grows as settings arrive moves the target past the
+          // position the loop stopped at, so one more settle is the difference
+          // between "the field is not there" and "the field was not there yet".
           await _settle();
         }
         if (target.evaluate().isEmpty) {
@@ -1179,7 +1222,7 @@ class _Runner {
   bool _scenarioHas(Map<String, Object?> step) =>
       _scenarioListing(step).isNotEmpty;
 
-  Finder _anyFinder(Map<String, Object?> step) {
+  Finder _anyFinder(Map<String, Object?> step, {bool skipOffstage = true}) {
     final selector = _selector(step);
     if (selector == null) {
       throw _StepFailure(
@@ -1188,7 +1231,7 @@ class _Runner {
       );
     }
     final scoped = _scopeFor(selector);
-    final base = _baseFinder(selector);
+    final base = _baseFinder(selector, skipOffstage: skipOffstage);
     return scoped == null ? base : find.descendant(of: scoped, matching: base);
   }
 
@@ -1220,23 +1263,35 @@ class _Runner {
     throw _StepFailure('bad_scenario', 'a within scope needs key or type');
   }
 
-  Finder _baseFinder(Map<String, Object?> selector) {
+  Finder _baseFinder(
+    Map<String, Object?> selector, {
+    bool skipOffstage = true,
+  }) {
     final key = selector['key'];
-    if (key != null) return find.byKey(ValueKey('$key'));
+    if (key != null) {
+      return find.byKey(ValueKey('$key'), skipOffstage: skipOffstage);
+    }
     final keyRegex = selector['key_regex'];
     if (keyRegex != null) {
       final pattern = RegExp('$keyRegex');
       return find.byWidgetPredicate((widget) {
         final key = widget.key;
         return key is ValueKey<String> && pattern.hasMatch(key.value);
-      });
+      }, skipOffstage: skipOffstage);
     }
     final labelRegex = selector['label_regex'];
-    if (labelRegex != null) return find.bySemanticsLabel(RegExp('$labelRegex'));
+    if (labelRegex != null) {
+      return find.bySemanticsLabel(
+        RegExp('$labelRegex'),
+        skipOffstage: skipOffstage,
+      );
+    }
     final label = selector['label'];
-    if (label != null) return find.bySemanticsLabel('$label');
+    if (label != null) {
+      return find.bySemanticsLabel('$label', skipOffstage: skipOffstage);
+    }
     final text = selector['text'];
-    if (text != null) return find.text('$text');
+    if (text != null) return find.text('$text', skipOffstage: skipOffstage);
     final role = selector['role'];
     if (role != null) {
       final node = _semanticsNodeForRole('$role', index: 0);
@@ -1258,8 +1313,8 @@ class _Runner {
   /// track" when every clip carries a generated id, and the alternatives are either
   /// a coordinate (forbidden) or a guess. It is still a semantic selector: the
   /// match order is the tree's order, not a pixel position.
-  Finder _requireFinder(Map<String, Object?> step) {
-    final finder = _anyFinder(step);
+  Finder _requireFinder(Map<String, Object?> step, {bool skipOffstage = true}) {
+    final finder = _anyFinder(step, skipOffstage: skipOffstage);
     final index = step['index'];
     if (index is int) return finder.at(index);
     return finder;

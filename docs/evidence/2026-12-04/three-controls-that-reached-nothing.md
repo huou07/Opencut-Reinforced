@@ -2390,6 +2390,60 @@ a lane that needs a program declares it or names why it cannot run. Measured: un
 `bash -lc`, where node exists at `/opt/homebrew/bin/node`, the lane passes 3/3 and
 `cargo test --workspace --offline` exits 0.
 
+## 45. A run began with the last run's stars, and a row the loop walked past
+
+Two defects in the harness that reports the evidence, both found by running the same
+shipped scenario twice in a row — which no sweep had ever done.
+
+**Every run owned its stores and never cleared them.** `scripts/or_ui.py` points the
+app at `<report-dir>/presets` and `<report-dir>/usage` through `OR_PRESET_ROOT` and
+`OR_USAGE_ROOT`, so a scenario cannot touch the developer's own looks. The directory
+is `apps/or_app/build/ui-harness` on every run. So a second `effect-favourites` began
+with `usage/effects.json` holding `{"schema": "or.effect-usage/1", "favourites":
+["temperature"], "recent": ["brightness"]}` and failed `step 16 (expect_absent)
+still_present: {'key': 'effect-browser-group-favourites'}` — the FAVOURITES group
+already existed because the star was already pressed. `effect-preset` failed the same
+way, having already saved `warm-film`. Both read exactly like product defects, and in
+a sweep that ran each scenario once they were invisible.
+
+`reset_run_stores(report_dir)` now removes both folders at the start of every Linux,
+macOS and Windows run, and `scripts/test_or_ui.py` asserts it on a folder holding a
+leftover of each — a missing folder is not an error. Each scenario was run twice in a
+row afterwards: `effect-favourites` PASS, PASS; `effect-preset` PASS, PASS;
+`track-effects` PASS, PASS.
+
+**`scroll_until` only looked at rows already on screen.** `video-clip-audio` failed
+`step 16 (scroll_until) no widget matched {key: 'inspector-audio-gain_db'}` on every
+host, twice in a row, while a `tree` probe showed the field built and drawn — `Gain
+(dB)`, rect top 511, value `0.000`. The probe that settled it printed the list's own
+numbers on each jump:
+
+```
+pixels=8000.0 max=10236.16 offstageToo=0 target=0
+pixels=8500.0 max=10061.63 offstageToo=1 target=0
+pixels=9000.0 max=9405.92  offstageToo=1 target=0
+pixels=9451.4 max=9451.4   offstageToo=0 target=0
+```
+
+The field is BUILT at 8 500 px and gone again at 9 000, because a long list builds a
+row and scrolls it back out; the list ends at 9 451. `find.byKey` skips offstage
+widgets by default, so the loop looked for a row it was scrolling past and failed
+after it had gone. The fix is one argument: `scroll_until` asks `_requireFinder(step,
+skipOffstage: false)` and then reveals the row with `ensureVisible`, so "a row exists
+somewhere in the list" is what the loop travels toward and "the row is on screen for
+the next step" is what it ends with. `_anyFinder`/`_baseFinder` gained the flag
+throughout, so key, key_regex, label, label_regex and text selectors all honour it.
+
+A guard reads the `scroll_until` case out of the runner and asserts both halves —
+the loose finder and the reveal:
+
+```
+AssertionError: '_requireFinder(step, skipOffstage: false)' not found in ... case 'scroll_until': ...
+```
+
+Verified on Debian/Xvfb: `video-clip-audio` PASS, PASS; `effect-reset` PASS;
+`effect-library` PASS.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

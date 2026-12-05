@@ -1,6 +1,6 @@
 # Agent-Facing UI Harness
 
-Last reviewed: 2026-11-25
+Last reviewed: 2026-12-05
 
 Scope: how to drive the real application by semantics instead of coordinates, and
 how to read the result. Prefer this over screenshots, MCP or vision.
@@ -57,6 +57,13 @@ before the first step (`Failed to foreground app; open returned 1`), the harness
 retries the launch once with a clean artifact directory; a second failure is
 reported, never folded into a pass.
 
+A run is reproducible: each one points the app at its own look store and effect
+usage store (`OR_PRESET_ROOT` and `OR_USAGE_ROOT` under the report directory) and
+`reset_run_stores` deletes both before the app launches. Without that, a second
+run of the same scenario began with the first run's state — `effect-favourites`
+found the FAVOURITES group it was about to create and `effect-preset` found the
+look it was about to save, both reading as product defects.
+
 `python3 scripts/or_tree_outline.py <tree-*.json>` prints one line per node with
 its global rect and actions — the fast way to read a screen.
 
@@ -69,7 +76,11 @@ context menus), `drag` (selector + `dx`/`dy` + optional `steps`), `resize`
 through the real picker and resolves it from the repository root). Use
 `scroll_until` rather than one large `scroll` for a section below the fold: long
 inspectors build rows lazily, so a single drag parks the list at the bottom and
-`ensureVisible` cannot find a row that was never built. A `copy:` fixture ending in `.orproj` becomes the
+`ensureVisible` cannot find a row that was never built. `scroll_until` looks for
+the row whether or not the viewport currently has it on screen (`skipOffstage:
+false`) and then reveals it, because a long list builds a row and scrolls it back
+out: `video-clip-audio` failed `no widget matched {key: inspector-audio-gain_db}`
+on every host while the row existed at 8 500 px of a 9 451 px list. A `copy:` fixture ending in `.orproj` becomes the
 project the scenario opens (copied to `scenario.orproj` in the scenario
 directory, so a save never writes into the repository fixture); other `copy:`
 fixtures are media.
