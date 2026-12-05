@@ -1649,6 +1649,146 @@ fn every_flag_a_timeline_verb_accepts_is_a_flag_its_usage_line_prints() {
     );
 }
 
+/// `--do` takes a command id, and both the help and every refusal name the list.
+///
+/// Found by using the verb: `or timeline in-sequence --do` answered `unknown command`
+/// for an id the catalog does not hold and `that command cannot be run inside a
+/// sequence` for one a sequence may not run. Neither sentence named the id the caller
+/// had passed, and `--help` printed `--do TIMELINE_COMMAND` and stopped — so the 27
+/// ids a sequence accepts were readable only in
+/// `crates/or_core/src/application/timeline.rs`. A verb whose whole argument is a name
+/// has to say which names it takes.
+#[test]
+fn the_sequence_command_list_is_printed_where_a_caller_can_read_it() {
+    let allowed = or_core::SEQUENCE_EDIT_COMMANDS;
+    assert!(allowed.len() > 20, "the list has {} ids", allowed.len());
+    // Every id is a real command, so the list cannot name a verb no door dispatches.
+    let catalog: Vec<&str> = or_core::command_catalog()
+        .iter()
+        .map(|descriptor| descriptor.id)
+        .collect();
+    let stray: Vec<&str> = allowed
+        .iter()
+        .copied()
+        .filter(|id| !catalog.contains(id))
+        .collect();
+    assert!(
+        stray.is_empty(),
+        "a sequence may run ids the catalog does not hold: {stray:?}"
+    );
+
+    // One: the help of the verb that takes them.
+    let help = run(&["timeline", "in-sequence", "--help"]);
+    let printed = String::from_utf8_lossy(&help.stdout).into_owned();
+    let missing: Vec<&str> = allowed
+        .iter()
+        .copied()
+        .filter(|id| !printed.contains(&format!("\n  {id}\n")) && !printed.ends_with(id))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "`or timeline in-sequence --help` does not print {missing:?}; the ids a sequence \
+         accepts must be readable from the verb that takes them:\n{printed}"
+    );
+
+    // Two: the two refusals, on a real project, each naming the id that was passed.
+    let project = AuditScratch::new("sequence-command-list");
+    let file = project.0.join("project.orproj");
+    let path = file.to_str().expect("a UTF-8 scratch path").to_owned();
+    let created = spawn(&[
+        "project", "create", "--file", &path, "--name", "Inside", "--json",
+    ]);
+    assert!(
+        created.status.success(),
+        "project create: {}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    let sequence = json(&[
+        "timeline",
+        "add-sequence",
+        "--project",
+        &path,
+        "--name",
+        "Shot A",
+        "--json",
+    ])["sequence_id"]
+        .as_str()
+        .expect("the created sequence's id")
+        .to_owned();
+
+    let unknown = spawn(&[
+        "timeline",
+        "in-sequence",
+        "--project",
+        &path,
+        "--id",
+        &sequence,
+        "--do",
+        "timeline.nonsense",
+    ]);
+    // A refusal in prose goes to stderr; the JSON envelope goes to stdout.
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&unknown.stdout),
+        String::from_utf8_lossy(&unknown.stderr)
+    );
+    assert!(!unknown.status.success(), "an unknown id must be refused");
+    assert!(
+        text.contains("timeline.nonsense"),
+        "the refusal does not name the id that was passed: {text}"
+    );
+    assert!(
+        text.contains("in-sequence --help"),
+        "the refusal does not say where the list is: {text}"
+    );
+
+    let refused = spawn(&[
+        "timeline",
+        "in-sequence",
+        "--project",
+        &path,
+        "--id",
+        &sequence,
+        "--do",
+        "timeline.sequences.create",
+    ]);
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&refused.stdout),
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert!(!refused.status.success(), "a project verb must be refused");
+    assert!(
+        text.contains("timeline.sequences.create"),
+        "the refusal does not name the id that was passed: {text}"
+    );
+
+    // Three: the JSON form carries the list as data, so an agent does not parse prose.
+    let envelope = spawn(&[
+        "timeline",
+        "in-sequence",
+        "--project",
+        &path,
+        "--id",
+        &sequence,
+        "--do",
+        "timeline.nonsense",
+        "--json",
+    ]);
+    let value: Value = serde_json::from_slice(&envelope.stdout).expect("a JSON refusal envelope");
+    let listed = value["error"]["details"]["allowed_commands"]
+        .as_array()
+        .expect("details.allowed_commands")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        listed,
+        allowed.to_vec(),
+        "the JSON refusal must carry the same list the help prints"
+    );
+}
+
 /// The long flags a usage line names, with duplicates collapsed.
 fn documented_flags(usage: &str) -> Vec<String> {
     let mut flags: Vec<String> = Vec::new();

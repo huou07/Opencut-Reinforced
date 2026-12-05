@@ -2558,7 +2558,8 @@ pub(super) fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliE
                     },
                 }),
                 json,
-            )?;
+            )
+            .map_err(|error| error.naming_sequence_command(&command_id))?;
             Ok(render_timeline_command(
                 &result,
                 attached,

@@ -70,6 +70,7 @@ mod media;
 mod queries;
 mod timeline;
 mod types;
+pub use timeline::SEQUENCE_EDIT_COMMANDS;
 use types::*;
 pub use types::*;
 

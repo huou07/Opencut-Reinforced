@@ -696,6 +696,27 @@ fn help_lines_for(path: &[String]) -> Option<String> {
     }
     let mut answer = lines.join("\n");
     answer.push_str("\n\nRun `or --help` for every verb.");
+    // The one verb whose help is INCOMPLETE without a list: `--do` takes a core
+    // command id, and the ids a sequence accepts are a fact of the engine
+    // (`or_core::SEQUENCE_EDIT_COMMANDS`), not of this usage block. Asked for
+    // `--help` the CLI used to print `--do TIMELINE_COMMAND` and stop, so the only
+    // way to learn what a sequence accepts was to read the crate; running
+    // `--do timeline.nonsense` and `--do timeline.sequences.create` answered
+    // `unknown command` and `that command cannot be run inside a sequence`, neither
+    // naming an id. Printed from the constant so this list cannot go stale.
+    if path
+        .iter()
+        .map(String::as_str)
+        .eq(["timeline", "in-sequence"])
+    {
+        answer.push_str(
+            "\n\nA sequence may run these commands with --do (or_core::SEQUENCE_EDIT_COMMANDS):",
+        );
+        for id in or_core::SEQUENCE_EDIT_COMMANDS {
+            answer.push_str("\n  ");
+            answer.push_str(id);
+        }
+    }
     Some(answer)
 }
 

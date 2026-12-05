@@ -1779,6 +1779,58 @@ lib/screens/editor_inspector_panel.dart:1328, lib/shell/app_shell.dart:7864
 `'Audio cleanup failed: ${error.message}'` — the prefix now goes away with it,
 because the sentence already reports the failure).
 
+## 34. `--do` took a command id, and neither the help nor the refusals named one
+
+`or timeline in-sequence --do TIMELINE_COMMAND` is the whole scoped-edit door: it carries an
+ordinary command id and its arguments, and the door refuses anything outside
+`SEQUENCE_EDIT_COMMANDS` (`crates/or_core/src/application/timeline.rs`). Measured on a scratch
+project:
+
+```
+$ or timeline in-sequence --project p.orproj --id $SEQ --do timeline.nonsense
+unknown command                                                        (exit 3)
+$ or timeline in-sequence --project p.orproj --id $SEQ --do timeline.sequences.create
+that command cannot be run inside a sequence                           (exit 3)
+$ or timeline in-sequence --project p.orproj --id $SEQ --do timeline.track.add --arguments '{}'
+operation arguments are invalid                                        (exit 3)
+$ or timeline in-sequence --help
+  or timeline in-sequence --project PATH|--attach DESCRIPTOR --id SEQUENCE_ID
+     --do TIMELINE_COMMAND [--arguments JSON | --input PATH.json] [--json]
+```
+
+Four questions and no answers: which ids exist, which of them a sequence may run, which id the
+refusal was about, and which arguments the id takes. The 27 ids lived in one `const` in
+`or_core`, so the only way to learn them was to read the crate.
+
+**The list itself was wrong.** It carried `timeline.sequence.settings` from ADR 0024 (2026-11-29)
+until this page — and that id is in `QUERIES`, not `COMMANDS`
+(`crates/or_core/src/application/types.rs`), so `apply_sequence_timeline_command` looked it up in
+`COMMANDS`, found nothing and answered `unknown command`. An entry in an allow-list that can never
+run reads to a caller as "this verb exists and you may not use it", which is worse than absence.
+Reading a held sequence's own rate, canvas and shutter is `project.sequence.timeline`, a read that
+needs no door.
+
+What changed:
+
+* `SEQUENCE_EDIT_COMMANDS` is `pub` and re-exported from `or_core` (26 ids now), so the CLI prints
+  the engine's list rather than a second copy of it.
+* `or timeline in-sequence --help` prints the ids under its usage line
+  (`main.rs::help_lines_for`, from the constant).
+* `CliError::naming_sequence_command` turns all three refusals into sentences that name the id that
+  was passed and point at that help, and puts the list in `details.allowed_commands` in the JSON
+  form so an agent does not parse prose.
+* `crates/or_cli/tests/commands.rs::the_sequence_command_list_is_printed_where_a_caller_can_read_it`
+  asserts every id is one `command_catalog()` holds, that the help prints all of them, that both
+  refusals name the id, and that the JSON list equals the constant. **Proven red twice**: removing
+  the help block reports `does not print ["timeline.track.add", …]`, and removing the refusal
+  wrapper reports `the refusal does not name the id that was passed: unknown command`. The
+  catalog check is what found `timeline.sequence.settings`.
+
+Not changed: `INVALID_ARGUMENTS` is still the shared code for bad arguments (the message now names
+the command), and the ids remain core command names rather than the CLI's kebab verbs — 39 of the 52
+catalog ids still answer no per-verb help, which is the larger discovery gap and a separate
+increment.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

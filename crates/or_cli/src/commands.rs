@@ -345,6 +345,53 @@ impl CliError {
         self
     }
 
+    /// Points a refused `in-sequence` edit at the list it was measured against.
+    ///
+    /// `or timeline in-sequence --do` takes a core COMMAND ID, and both of its refusals
+    /// used to be the engine's four words: `unknown command` for an id the catalog does
+    /// not hold, and `that command cannot be run inside a sequence` for one it holds but
+    /// a sequence may not run. Neither named the id the caller had passed, and neither
+    /// said where the 27 ids a sequence DOES accept are written — so the only way to use
+    /// the verb was to read `crates/or_core/src/application/timeline.rs`. Found by
+    /// running `--do timeline.nonsense`, `--do timeline.sequences.create` and
+    /// `--do timeline.clip.update` against a scratch project and getting two sentences
+    /// that answered neither question.
+    ///
+    /// The list is READ from `or_core::SEQUENCE_EDIT_COMMANDS` rather than restated, so
+    /// this message cannot disagree with the door it describes, and the JSON form carries
+    /// it as `details.allowed_commands` so an agent does not have to parse prose.
+    fn naming_sequence_command(mut self, command_id: &str) -> Self {
+        let allowed = or_core::SEQUENCE_EDIT_COMMANDS;
+        match self.code.as_str() {
+            "UNKNOWN_COMMAND" => {
+                self.message = format!(
+                    "unknown command: {command_id}; run `or timeline in-sequence --help` for the {} commands a sequence may run",
+                    allowed.len()
+                );
+            }
+            "TIMELINE_SEQUENCE_COMMAND_NOT_ALLOWED" => {
+                self.message = format!(
+                    "{command_id} cannot be run inside a sequence; run `or timeline in-sequence --help` for the {} commands it may run",
+                    allowed.len()
+                );
+            }
+            // The third refusal on this path, and the one a caller hits after guessing a
+            // verb correctly: `--arguments '{}'` answers the engine's shared
+            // "operation arguments are invalid", which names neither the command nor the
+            // flag it came from.
+            "INVALID_ARGUMENTS" => {
+                self.message = format!(
+                    "{command_id} was not given the arguments it takes; run `or timeline in-sequence --help` for the commands, and `or commands` for their ids"
+                );
+            }
+            _ => return self,
+        }
+        if let Some(details) = self.details.as_mut().and_then(Value::as_object_mut) {
+            details.insert("allowed_commands".to_owned(), json!(allowed));
+        }
+        self
+    }
+
     fn new(
         exit_code: u8,
         json: bool,

@@ -16,7 +16,7 @@ use super::*;
 /// of its own). The list is deliberately the timeline's own verbs rather than a new
 /// set, so a verb added for the root is one line away from working inside a sequence
 /// and its rules are never duplicated.
-const SEQUENCE_EDIT_COMMANDS: [&str; 27] = [
+pub const SEQUENCE_EDIT_COMMANDS: [&str; 26] = [
     TIMELINE_TRACK_ADD_ID,
     TIMELINE_TRACK_REMOVE_ID,
     TIMELINE_TRACK_SET_STATE_ID,
@@ -40,7 +40,12 @@ const SEQUENCE_EDIT_COMMANDS: [&str; 27] = [
     TIMELINE_MARKER_MOVE_ID,
     TIMELINE_MARKER_RENAME_ID,
     TIMELINE_MARKER_DELETE_ID,
-    TIMELINE_SEQUENCE_SETTINGS_ID,
+    // `timeline.sequence.settings` is NOT here even though the list once carried it: it is a
+    // QUERY (`QUERIES`, `TIMELINE_SEQUENCE_SETTINGS_ID`), so `apply_sequence_timeline_command`
+    // looked it up in `COMMANDS` and answered `unknown command` — an entry in the allow-list
+    // that could never run, promising a verb that did not exist. A lane that checks every id
+    // against `command_catalog()` found it (2026-12-05). Reading a held sequence's own rate,
+    // canvas and shutter is `project.sequence.timeline`, which is a read and needs no door.
     // A sequence's shutter is read by the renderer: `render_with_background` integrates the
     // window the nested programme states, so a shot authored at 180 degrees really is drawn
     // with motion blur. Leaving the verb out made that value settable only on the ROOT, which
