@@ -328,4 +328,23 @@ void main() {
   test('an empty message still says something', () {
     expect(projectErrorMessage(_error('SOMETHING_ELSE')), isNotEmpty);
   });
+
+  test('a composition render refusal names the next move', () {
+    // These five arrive on the same `ProjectExportJob` the export rows read, so a
+    // render that could not be queued used to put the engine's fragment on the row
+    // ("too many renders are already waiting"). The Rust lane that keeps this table
+    // honest is `every_composition_render_refusal_has_a_sentence_in_the_app_table`.
+    const codes = <String, String>{
+      'COMPOSITION_QUEUE_FULL': 'already rendering as many scenes',
+      'COMPOSITION_RUNTIME_UNAVAILABLE': 'shutting down as the window closes',
+      'COMPOSITION_JOB_UNAVAILABLE': 'could not be watched',
+      'COMPOSITION_JOB_NOT_FOUND': 'no longer listed',
+      'COMPOSITION_LEDGER_UNREADABLE': 'could not be read',
+    };
+    codes.forEach((code, phrase) {
+      final sentence = projectErrorMessage(_error(code, 'engine text'));
+      expect(sentence, contains(phrase), reason: code);
+      expect(sentence, isNot(contains('engine text')), reason: code);
+    });
+  });
 }

@@ -648,6 +648,52 @@ fn tracking_refusal_codes() -> Vec<String> {
 /// button. The panel now asks the app's table (see `summary` in
 /// `apps/or_app/lib/project/project_gateway.dart`), and this lane is what keeps the
 /// table complete: the codes are read out of the bridge, not written down here.
+/// The five codes a COMPOSITION RENDER can fail with, against the app's table.
+///
+/// `export_refusal_sentences.rs` covers the export request's codes and reads
+/// `exportRefusalSentence`; a composition render is a job too, but its row lives in
+/// `apps/or_app/lib/screens/composition_panel.dart`, which reaches the project layer
+/// rather than the shell's export flow. So its sentences belong to
+/// `projectErrorMessage` and nothing read them: pressing Render on a busy window put
+/// "The render could not start: too many renders are already waiting" on the row, and a
+/// job that lost its record said "the render job is no longer available" — both the
+/// engine talking (2026-12-05).
+#[test]
+fn every_composition_render_refusal_has_a_sentence_in_the_app_table() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/or_app_bridge/src/preview.rs");
+    let source = fs::read_to_string(&path).expect("the export request's source is readable");
+    let mut codes: Vec<String> = Vec::new();
+    let mut rest = source.as_str();
+    while let Some(start) = rest.find('"') {
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('"') else { break };
+        let code = &after[..end];
+        let looks_like_code = code.starts_with("COMPOSITION_")
+            && code.chars().all(|c| c.is_ascii_uppercase() || c == '_');
+        if looks_like_code && !codes.iter().any(|known| known == code) {
+            codes.push(code.to_owned());
+        }
+        rest = &after[end + 1..];
+    }
+    // A floor: the reader must not pass by finding nothing. Five codes exist today.
+    assert!(
+        codes.len() >= 5,
+        "the composition render's refusal codes must still be found; got {codes:?}"
+    );
+    let sentences = app_sentences();
+    let missing: Vec<&String> = codes
+        .iter()
+        .filter(|code| !sentences.contains(code))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "a person would read the engine's own words for {missing:?}; \
+         add them to projectErrorMessage in \
+         apps/or_app/lib/project/project_error_message.dart"
+    );
+}
+
 #[test]
 fn every_tracking_refusal_has_a_sentence_in_the_app_table() {
     let codes = tracking_refusal_codes();

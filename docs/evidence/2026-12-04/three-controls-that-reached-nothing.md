@@ -1831,6 +1831,67 @@ the command), and the ids remain core command names rather than the CLI's kebab 
 catalog ids still answer no per-verb help, which is the larger discovery gap and a separate
 increment.
 
+## 35. A render's refusals reached the row in the engine's own words
+
+A linked composition's render is a JOB (`ExportRequest::RenderComposition`), so its refusals
+arrive on the same `ProjectExportJob` the export rows read — `succeeded`, `error_code`,
+`message`, `state`, `failure_message`. The composition row printed them straight:
+
+```dart
+// apps/or_app/lib/screens/composition_panel.dart, before
+() => _answer = 'The render could not start: ${started.message}',
+_answer = job.state == 'cancelled' ? 'Stopped.' : (job.failureMessage ?? job.message);
+```
+
+Five codes reach those two lines and **none of them had a sentence anywhere**:
+
+| code | raised at | what a person read |
+|---|---|---|
+| `COMPOSITION_QUEUE_FULL` | `crates/or_app_bridge/src/preview.rs:947`, `:951` | "The render could not start: too many renders are already waiting" |
+| `COMPOSITION_RUNTIME_UNAVAILABLE` | `:955` | "The render could not start: the render runtime is shutting down" |
+| `COMPOSITION_JOB_UNAVAILABLE` | `:965` | "The render could not start: the new render job could not be inspected" |
+| `COMPOSITION_JOB_NOT_FOUND` | `:986`, `:1008`, `:1017`, `:1041` | "the render job is no longer available" |
+| `COMPOSITION_LEDGER_UNREADABLE` | `:886` | "this window has no project file, so its renders cannot be found" |
+
+`COMPOSITION_LEDGER_UNREADABLE` was the one in a table at all, and in the WRONG one for this
+surface: it sits in `projectErrorMessage`, while the row that draws it prints `job.message`. So
+even the sentence that existed was unreachable from the render row.
+
+Four of the five were also outside the reach of every existing lane. `crates/or_app_bridge/tests/
+export_refusal_sentences.rs` reads the export request's codes out of `crates/or_app_bridge/src/
+preview.rs` and compares them against `exportRefusalSentence` (`apps/or_app/lib/shell/export_flow.dart`)
+— but its filter was `code.contains("EXPORT") || code.starts_with("FFMPEG_")`, so a
+`COMPOSITION_*` literal in that same file was invisible. That is the third reader in this session
+whose FILTER was the defect rather than its comparison (after the digitless `codes_on_marked_lines`
+and the `find("#[cfg(test)]")` cut).
+
+### What changed
+
+* The five sentences are in `apps/or_app/lib/project/project_error_message.dart`, not in
+  `exportRefusalSentence`: `CompositionPanel` is a screen, and no screen in `apps/or_app/lib/screens/`
+  imports anything from `apps/or_app/lib/shell/` — the export table is reachable only from the shell
+  and from the child widget that already takes its job through the shell. Putting them in the export
+  table would have been a layering violation to save one import.
+* `CompositionPanel._render` and `_watchRender` now ask `projectErrorMessage(
+  ProjectGatewayException(code, message))`, whose fallback is the engine's own message — so an
+  unrecognised code still says something true rather than nothing.
+* New lane
+  `crates/or_app_bridge/tests/refusal_sentences.rs::every_composition_render_refusal_has_a_sentence_in_the_app_table`
+  reads every `COMPOSITION_*` literal out of `crates/or_app_bridge/src/preview.rs` (floor of five,
+  so a broken read cannot pass by finding nothing) and compares it with the app's table.
+  **Proven red** by deleting the `COMPOSITION_QUEUE_FULL` arm: `a person would read the engine's own
+  words for ["COMPOSITION_QUEUE_FULL"]; add them to projectErrorMessage in
+  apps/or_app/lib/project/project_error_message.dart`.
+* Two widget lanes in `apps/or_app/test/composition_panel_test.dart`, each proven red by reverting
+  its own arm:
+  * `a render refused because the queue is full says so in words` — with the old prefix restored,
+    `Expected: exactly one matching candidate / Actual: _TextContainingWidgetFinder:<Found 0 widgets
+    with text containing already rendering as many scenes>`.
+  * `a render that failed on a known code reads as a sentence` — with `job.failureMessage` restored,
+    `Actual: _TextContainingWidgetFinder:<Found 0 widgets with text containing no longer listed>`.
+* `apps/or_app/test/project_error_message_test.dart::a composition render refusal names the next
+  move` holds all five with their phrases and asserts the engine's text is not what a person reads.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

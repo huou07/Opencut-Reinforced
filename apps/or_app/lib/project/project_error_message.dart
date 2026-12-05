@@ -57,6 +57,25 @@ String projectErrorMessage(
   'COMPOSITION_SOURCE_UNREADABLE' =>
     'The source was rendered but could not be read back to record what it '
         'contains, so this link will still read as out of date.',
+  // The four a RENDER carries, not the link's own ledger. They arrive on the same
+  // `ProjectExportJob` the export rows read, and until 2026-12-05 none of them had a
+  // sentence anywhere — the composition row printed the engine's fragments ("the render
+  // job is no longer available", "too many renders are already waiting") because it
+  // formats `job.failureMessage` itself. They live in THIS table rather than in
+  // `exportRefusalSentence` because the composition panel is a screen and screens reach
+  // the project layer, not the shell's export flow.
+  'COMPOSITION_QUEUE_FULL' =>
+    'This window is already rendering as many scenes as it holds. Wait for one to '
+        'finish, then render again.',
+  'COMPOSITION_RUNTIME_UNAVAILABLE' =>
+    'The render engine is shutting down as the window closes. Reopen the project '
+        'and render again.',
+  'COMPOSITION_JOB_UNAVAILABLE' =>
+    'The render was queued but could not be watched, so how far it got is unknown. '
+        'Render again.',
+  'COMPOSITION_JOB_NOT_FOUND' =>
+    'That render is no longer listed — it may have finished, or the app was '
+        'restarted.',
   'ASSET_INVALID_FILE' => 'That file is not an asset this build can open.',
   'ASSET_UNKNOWN_KIND' =>
     'That asset is a kind this build does not know how to place.',
