@@ -1480,7 +1480,9 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
     String id,
   ) async {
-    final rows = await _host(session).compositionDependencies(id: id);
+    final rows = await _converted(
+      () => _host(session).compositionDependencies(id: id),
+    );
     return [
       for (final row in rows)
         ProjectCompositionDependency(
@@ -1496,7 +1498,7 @@ class RustProjectGateway implements ProjectGateway {
   Future<List<ProjectComposition>> listCompositions(
     ProjectSessionHandle session,
   ) async {
-    final rows = await _host(session).listCompositions();
+    final rows = await _converted(() => _host(session).listCompositions());
     return [
       for (final row in rows)
         ProjectComposition(
@@ -1518,13 +1520,13 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
     String id, {
     required bool watching,
-  }) async =>
-      await _host(session)
-          .setCompositionAutoRefresh(id: id, watching: watching);
+  }) async => await _converted(
+    () => _host(session).setCompositionAutoRefresh(id: id, watching: watching),
+  );
 
   @override
   Future<int> compositionFingerprint(ProjectSessionHandle session) async =>
-      (await _host(session).compositionFingerprint()).toInt();
+      (await _converted(() => _host(session).compositionFingerprint())).toInt();
 
   @override
   Future<ProjectExportJob> renderComposition(
@@ -1534,7 +1536,9 @@ class RustProjectGateway implements ProjectGateway {
     // The identity comes from the session's own describe(), not from a read model the
     // form happened to hold: a render is submitted to the runtime that owns the project,
     // and a stale read model would name a revision the host has already moved past.
-    final identity = _readModel(await _host(session).summary());
+    final identity = _readModel(
+      await _converted(() => _host(session).summary()),
+    );
     return _exportJob(
       await _host(session).renderComposition(
         projectId: identity.projectId,
@@ -1549,7 +1553,9 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
     String jobId,
   ) async {
-    final identity = _readModel(await _host(session).summary());
+    final identity = _readModel(
+      await _converted(() => _host(session).summary()),
+    );
     return _exportJob(
       await _host(session).compositionRenderStatus(
         projectId: identity.projectId,
@@ -1564,7 +1570,9 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
     String jobId,
   ) async {
-    final identity = _readModel(await _host(session).summary());
+    final identity = _readModel(
+      await _converted(() => _host(session).summary()),
+    );
     return _exportJob(
       await _host(session).cancelCompositionRender(
         projectId: identity.projectId,
@@ -1579,7 +1587,9 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
     String id,
   ) async {
-    final view = await _host(session).refreshComposition(id: id);
+    final view = await _converted(
+      () => _host(session).refreshComposition(id: id),
+    );
     return ProjectCompositionRefresh(
       id: view.id,
       rendered: view.rendered,
@@ -1777,7 +1787,7 @@ class RustProjectGateway implements ProjectGateway {
   Future<ProjectSequenceList> listProjectSequences(
     ProjectSessionHandle session,
   ) async {
-    final list = await _host(session).projectSequences();
+    final list = await _converted(() => _host(session).projectSequences());
     return ProjectSequenceList(
       projectId: list.projectId,
       projectInstanceId: list.projectInstanceId,
@@ -1832,7 +1842,9 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
     String sequenceId,
   ) async {
-    final view = await _host(session).sequenceTimeline(sequenceId: sequenceId);
+    final view = await _converted(
+      () => _host(session).sequenceTimeline(sequenceId: sequenceId),
+    );
     return ProjectSequenceTimeline(
       projectId: view.projectId,
       projectInstanceId: view.projectInstanceId,
@@ -3767,7 +3779,9 @@ class _RustProjectSession
 
   @override
   Future<List<ProjectShaderSummary>> listShaders() async {
-    final listing = await host.projectShaders();
+    final listing = await RustProjectGateway._converted(
+      () => host.projectShaders(),
+    );
     return listing.items
         .map(
           (shader) => ProjectShaderSummary(

@@ -120,11 +120,99 @@ Iterable<File> _rustFiles() sync* {
   }
 }
 
-/// A source file up to its first test module: a fixture built in a test says
+/// A source file with its test MODULES removed: a fixture built in a test says
 /// nothing about what a caller can raise.
+///
+/// Brace-matched rather than cut at the first `#[cfg(test)]`, because that
+/// attribute also marks a mid-file module and the odd test-only accessor —
+/// `crates/or_app_bridge/src/api/project.rs` has one at line 3 577 of 11 000,
+/// so cutting there hid every `Result<_, ProjectBridgeError>` below it from this
+/// guard: eleven methods, including `listCompositions`, `compositionDependencies`
+/// and `setCompositionAutoRefresh`, were reported clean while letting the error
+/// through. The same defect was fixed in `crates/or_app_bridge/tests/refusal_sentences.rs`
+/// for the same reason.
 String _withoutTests(String source) {
-  final tests = source.indexOf('#[cfg(test)]');
-  return tests < 0 ? source : source.substring(0, tests);
+  final out = StringBuffer();
+  var index = 0;
+  while (index < source.length) {
+    final at = source.indexOf('#[cfg(test)]', index);
+    if (at < 0) {
+      out.write(source.substring(index));
+      break;
+    }
+    final lineStart = source.lastIndexOf('\n', at) + 1;
+    if (source.substring(lineStart, at).trim().isNotEmpty) {
+      // Inside a doc comment or a string: not an attribute.
+      out.write(source.substring(index, at + 12));
+      index = at + 12;
+      continue;
+    }
+    var cursor = at + 12;
+    while (true) {
+      while (cursor < source.length && ' \t\r\n'.contains(source[cursor])) {
+        cursor += 1;
+      }
+      if (cursor < source.length && source[cursor] == '#') {
+        final close = source.indexOf(']', cursor);
+        cursor = close < 0 ? source.length : close + 1;
+        continue;
+      }
+      break;
+    }
+    final isModule =
+        source.startsWith('mod ', cursor) ||
+        source.startsWith('pub mod ', cursor) ||
+        source.startsWith('pub(super) mod ', cursor) ||
+        source.startsWith('pub(crate) mod ', cursor);
+    if (!isModule) {
+      // A test-only free function: kept, so a `pub` body that calls one is still
+      // read.
+      out.write(source.substring(index, at + 12));
+      index = at + 12;
+      continue;
+    }
+    var depth = 0;
+    var i = source.indexOf('{', cursor);
+    while (i < source.length) {
+      final c = source[i];
+      if (c == '/' && i + 1 < source.length && source[i + 1] == '/') {
+        final end = source.indexOf('\n', i);
+        i = end < 0 ? source.length : end;
+        continue;
+      }
+      if (c == '/' && i + 1 < source.length && source[i + 1] == '*') {
+        final close = source.indexOf('*/', i + 2);
+        i = close < 0 ? source.length : close + 2;
+        continue;
+      }
+      if (c == '"' || c == "'") {
+        final quote = c;
+        i += 1;
+        while (i < source.length) {
+          if (source[i] == '\\') {
+            i += 2;
+            continue;
+          }
+          if (source[i] == quote) break;
+          i += 1;
+        }
+        i += 1;
+        continue;
+      }
+      if (c == '{') depth += 1;
+      if (c == '}') {
+        depth -= 1;
+        if (depth == 0) {
+          i += 1;
+          break;
+        }
+      }
+      i += 1;
+    }
+    out.write(source.substring(index, lineStart));
+    index = i;
+  }
+  return out.toString();
 }
 
 String _camel(String snake) {

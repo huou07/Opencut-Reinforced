@@ -493,10 +493,23 @@ grow in Dart.
   `apps/or_app/lib/screens/editor_inspector_panel.dart` now also reloads on a
   change of the resolved clip's id or content kind.
 
+- **AC29** A bridge refusal MUST reach a surface as the window's own exception, and
+  the guard that proves it MUST read the Rust sources without cutting them short.
+  `rust.ProjectBridgeError` is generated, implements `FrbException`, and has no
+  `toString`, so an unconverted one reaches a person as
+  `Instance of 'ProjectBridgeError'` with both the code and the reason gone. The
+  reader in `apps/or_app/test/bridge_error_guard_test.dart` used to cut every Rust
+  file at its first `#[cfg(test)]`; `crates/or_app_bridge/src/api/project.rs`
+  mentions that attribute at line 3 577 inside a doc comment, so eleven thousand
+  lines were invisible and eleven gateway methods — every composition-ledger
+  method, `listProjectSequences`, `sequenceTimeline`, `listShaders`, and the three
+  identity reads that submit a render job — let the error through.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
 |---|---|---|
+| AC29 | `apps/or_app/test/bridge_error_guard_test.dart::every gateway method converts the bridge error a call can raise` — reads `pub fn … -> Result<_, ProjectBridgeError>` out of every non-generated Rust file with test MODULES removed by brace matching, then fails on any gateway member that calls one without converting. Measured both ways on `listCompositions` left un-converted: the old `indexOf` reader reports `All tests passed!`, the brace-matched reader reports `these gateway methods can raise a bridge error a surface cannot read: listCompositions calls listCompositions` | unit (source scan) |
 | AC28 | `apps/or_app/test/editor_inspector_clip_resolution_test.dart::a clip that resolves after its page only draws fresh audio` — mounts the panel at revision 5 with no clip, then remounts it at the SAME revision with the clip, and asserts the audio settings were read once and the `Reduce noise (dB)` field holds the re-read `0` rather than the `12` it was left with; `scripts/ui_scenarios/video-clip-audio.json` drives the same shape end to end (undo after setting 12 dB). **Proven red** by dropping the two clip conditions: `Expected: <1> / Actual: <0>` with the reason `the resolved clip is read once` | widget + journey |
 | AC1, AC2 | `apps/or_app/test/library_screen_test.dart` (18), `widget_test.dart` | widget |
 | AC27 | `apps/or_app/test/widget_test.dart::the whole failed preview tile is the retry target` (a `PREVIEW_UNAVAILABLE` preview draws *The preview request failed, so nothing came back. Retry to ask again.* as its semantics label, and tapping the tile corner still asks again); `apps/or_app/test/media_preview_kinds_test.dart::a failed preview says which reason it failed for` (each of the four codes, plus an unknown code and a null, mapped). **Proven red** by restoring `final failure = 'Preview unavailable. Retry.';`: `Expected: exactly one matching candidate / Actual: _ElementPredicateWidgetFinder:<Found 0 widgets with a semantics label named "The preview request failed …">` | widget |

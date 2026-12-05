@@ -2928,6 +2928,77 @@ point where the clip should be cut, then split again." (a missing playhead),
 and "Unlock the video track first." / "Add an unlocked video track first." (state the window
 itself reads). None of them can be answered by a code.
 
+## 53. The guard that holds the bridge's errors said eleven call sites were clean
+
+`apps/or_app/test/bridge_error_guard_test.dart` reads both sides from source: which Rust
+functions answer `Result<_, ProjectBridgeError>`, and whether the gateway method that calls
+one converts it. It cut every Rust file at its FIRST `#[cfg(test)]`.
+
+### The mechanism
+
+`crates/or_app_bridge/src/api/project.rs` mentions that attribute at line 3 577 — inside a
+DOC COMMENT:
+
+```
+/// `#[cfg(test)]` because the PRODUCT never asks this question: it always knows the
+```
+
+`String.indexOf` does not know the difference between an attribute and prose about one, so
+eleven thousand lines of that file were invisible to the guard, including
+`list_compositions`, `composition_dependencies`, `set_composition_auto_refresh`,
+`composition_fingerprint`, `refresh_composition`, `sequence_timeline` and `project_shaders`.
+The Dart side then reported those methods clean while they let the error through
+unconverted — and an unconverted `rust.ProjectBridgeError` has no `toString`, so a surface
+showing the caught object reads `Instance of 'ProjectBridgeError'`.
+
+Eleven sites, measured by running the same scan with a brace-matched reader:
+
+```
+LEAK compositionDependencies calls compositionDependencies
+LEAK listCompositions calls listCompositions
+LEAK setCompositionAutoRefresh calls setCompositionAutoRefresh
+LEAK compositionFingerprint calls compositionFingerprint
+LEAK renderComposition calls summary
+LEAK compositionRenderStatus calls summary
+LEAK cancelCompositionRender calls summary
+LEAK refreshComposition calls refreshComposition
+LEAK listProjectSequences calls projectSequences
+LEAK sequenceTimeline calls sequenceTimeline
+LEAK listShaders calls projectShaders
+```
+
+Three of them are reached on the panel a person opens while a render is stale, so the worst
+one is not rare: `renderComposition` calls `summary()` to learn the identity a job is
+submitted under, and a refused `summary` reached the panel as a Dart type name in the
+render row.
+
+### The fix
+
+- `_withoutTests` in `apps/or_app/test/bridge_error_guard_test.dart` now brace-matches and
+  removes ONLY an attribute followed by a `mod` declaration — honouring `pub `,
+  `pub(super) ` and `pub(crate) ` — and leaves a `#[cfg(test)] fn` alone, because a `pub`
+  body that calls a test-only accessor is still a body to read. Comments and both kinds of
+  string literal are skipped while matching braces, so a `}` inside one cannot end a module
+  early. Same rule, same reason, as `without_test_modules` in
+  `crates/or_app_bridge/tests/refusal_sentences.rs` (§29).
+- Eleven call sites wrapped in `_converted`: the seven composition methods,
+  `listProjectSequences`, `sequenceTimeline`, `listShaders` (which calls through
+  `RustProjectGateway._converted`, because `_RustProjectSession` has no helper of its own),
+  and the three `_readModel(await _host(session).summary())` bodies that render and cancel a
+  composition.
+
+### Proof
+
+The guard's own premise now fails loudly in both directions:
+
+| reader | `listCompositions` left un-converted |
+|---|---|
+| the old `indexOf` cut | `All tests passed!` — the defect this section is about |
+| the brace-matched reader | `these gateway methods can raise a bridge error a surface cannot read: listCompositions calls listCompositions` |
+
+`flutter test --no-pub --concurrency=8` → 1 179 lanes pass; `flutter analyze --no-pub`
+clean.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
