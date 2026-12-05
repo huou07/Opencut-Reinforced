@@ -1510,6 +1510,85 @@ house style is a summary sentence followed by explanation. The distinction that 
 narrower: only a block with NO `///` blank line at all can be a merge, because a block
 that separates its paragraphs has already said where the break is.
 
+## 31. `or tools` documented six of its ten actions nowhere, and dropped every flag
+
+`or tools` is the one noun whose actions dispatch in `main.rs` rather than through the
+noun tables `every_dispatchable_verb_is_documented` reads (`crates/or_cli/tests/commands.rs:357`),
+so no lane had ever asked it a question. Three defects in `crates/or_cli/src/main.rs`:
+
+1. **Six actions answered `no help for`.** The usage block advertised the family as
+   `or tools [list|check <id>|launch <id>|run <id> [-- args...]] [--json]` plus
+   `or tools start <id> […] | status [<id>] | stop <id>`, so `setup`, `remove` and the
+   four job flags (`--input`, `--artboard`, `--state-machine`, `--animation`) were
+   documented nowhere a terminal could reach:
+   ```
+   $ or tools setup --help
+   no help for `or tools setup`
+   $ or tools start --help          # the whole group, not the action
+     or tools start <id> [--input PATH] [--artboard NAME] [--state-machine NAME] [--animation NAME] [-- args...] | status [<id>] | stop <id> [--json]
+   ```
+   `setup` and `remove` are the two the PANEL uses to install and uninstall a companion
+   (`docs/features/external-tools.md`), so the terminal half of the one workflow an
+   agent needs most was undocumented.
+2. **Every action silently dropped every flag it did not read.** The family scanned for
+   `--json` and matched the action word; nothing else was ever validated. Measured:
+   `or tools list --jsonn` printed the whole table, `or tools status --zzz` answered
+   `--zzz has not run on this machine yet`, and `or tools list --attach /tmp/x.json` —
+   a flag no `tools` action can honour, because none of them reaches a session —
+   succeeded. `every_nested_reading_verb_refuses_an_option_it_does_not_take` already
+   covered four other groups and named this one in its own comment.
+3. **`--json` past the `--` was taken away from the tool.** The whole argument list was
+   scanned and every copy stripped, so `or tools run node -- script.js --json` removed
+   node's own flag AND answered in `or`'s JSON envelope:
+   ```
+   $ or tools run node -- -e 'console.log(JSON.stringify(process.argv.slice(1)))' --json
+   node: bad option: --json
+   ```
+   That contradicts the documented "arguments are passed to the process, never through a
+   shell" in the one verb whose entire job is to pass them.
+
+The fourth defect was in the MCP server, exposed by the third fix: `run_or_owned`
+(`crates/or_cli/src/mcp.rs:357`) appended `--attach <path> --json` at the END of the
+command, so a `tools provenance write … -- CMD` had them on the tool's side of the
+separator. It worked only because `or tools` validated nothing. `or mcp`'s
+`run_cli` therefore now inserts its own flags before the separator, and passes no
+`--attach` to a `tools` verb — which reaches no session.
+
+Fixes, in the same commit:
+
+- one usage line per action (ten lines, each naming its own flags), so `or tools <action>
+  --help` answers the action and `or tools --help` lists all ten;
+- `fn tools_flags(action, sub_action) -> Option<&'static [&'static str]>` plus
+  `fn refuse_unknown_tools_flags(own: &[OsString])`, called before anything dispatches:
+  `unknown option: --jsonn; or tools list takes no options`,
+  `unknown option: --jsonn; or tools provenance takes only --file`. A `None` from the
+  table means "not a shape the table knows" and is left to the dispatcher's sentence,
+  so a mistyped sub-verb still gets `unknown effects presets action; expected …` rather
+  than a complaint about an unrelated flag;
+- `run_tools` splits its argument list at the first `--`: flags before it are `or`'s,
+  everything from it on is the tool's.
+
+Three lanes, each proven red:
+
+| lane | mutation | failure |
+|---|---|---|
+| `every_tools_action_answers_help_about_itself` | restore the bracketed usage line | `or tools list --help was refused: no help for \`or tools list\`` |
+| `every_tools_action_refuses_a_flag_it_does_not_take` | delete the `refuse_unknown_tools_flags` call | `or tools list ignores an option it does not take:` + the whole table |
+| `the_json_flag_stops_being_ours_at_the_separator` | restore the whole-list scan | `the tool must receive its own argument, got: { "id": "node", … }` |
+
+The action list in the first lane is read from `run_tools`'s own OUTER match arms by
+brace depth, not from a hand-written list: `provenance` has a nested match whose
+`read`/`write` arms are sub-actions, and `or tools read --help` is correctly a refusal.
+A floor of nine guards the reader. Two dead ends are worth recording: a first version
+matched `Some("…")` anywhere in the function and collected the nested `read`/`write`
+arms (which failed on the correct `no help for` refusals), and grouping `provenance`
+with the plain actions made `or tools provenance --file x` answer "takes no options"
+to a person who had only mistyped the verb.
+
+Verified: `cargo test -p or_cli` 181 lanes across four binaries, `cargo clippy -p or_cli
+--all-targets --locked -- -D warnings` clean, `cargo fmt --all` applied,
+`scripts/check_doc_links.py` PASS, `scripts/check_doc_freshness.sh --quiet` PASS.
+
 
 ## What was NOT done, and why
 

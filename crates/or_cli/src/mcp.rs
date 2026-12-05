@@ -365,11 +365,31 @@ impl Server {
         let attach = self.attach_path()?;
         let executable = std::env::current_exe()
             .map_err(|error| format!("could not locate the or executable: {error}"))?;
-        let output = Command::new(executable)
-            .args(args)
-            .arg("--attach")
-            .arg(&attach)
-            .arg("--json")
+        // `--attach` and `--json` are for `or`, so they go BEFORE a `--` separator.
+        // Appending them at the end put them on the far side of it — inside the command
+        // line the verb hands to a companion (`or tools run|start|provenance write`) —
+        // where the tool either rejected them or ran them as its own arguments, and the
+        // verb's own answer came back as text instead of JSON.
+        // `--attach` and `--json` are for `or`, so they go BEFORE a `--` separator.
+        // Appending them at the end put them on the far side of it — inside the command
+        // line the verb hands to a companion (`or tools run|start|provenance write`) —
+        // where the tool either rejected them or ran them as its own arguments, and the
+        // verb's own answer came back as text instead of JSON. A `tools` verb reaches no
+        // session, so it gets no `--attach` at all: passing one worked only while
+        // `or tools` validated nothing and dropped it silently.
+        let attaches = args.first().map(String::as_str) != Some("tools");
+        let separator = args.iter().position(|argument| argument == "--");
+        let own_end = separator.unwrap_or(args.len());
+        let mut command = Command::new(executable);
+        command.args(&args[..own_end]);
+        if attaches {
+            command.arg("--attach").arg(&attach);
+        }
+        command.arg("--json");
+        if let Some(separator) = separator {
+            command.args(&args[separator..]);
+        }
+        let output = command
             .output()
             .map_err(|error| format!("could not run the or CLI: {error}"))?;
         let stdout = String::from_utf8_lossy(&output.stdout);

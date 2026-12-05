@@ -1763,6 +1763,207 @@ fn a_verb_advertised_with_an_alternation_answers_to_both_spellings() {
     }
 }
 
+/// Every `or tools` action answers help about itself.
+///
+/// `or tools` is the one noun whose actions dispatch in `main.rs` rather than through
+/// the noun tables `every_dispatchable_verb_is_documented` reads, so nothing checked
+/// them: six of the ten actions answered `no help for \`or tools setup\`` while the
+/// usage block advertised the group as `[list|check <id>|launch <id>|run <id> …]`, a
+/// line that names four actions and tells none of them what they take. The person
+/// got either a refusal or the whole group line, and the flags (`--input`,
+/// `--artboard`, `--state-machine`, `--animation`, `--args`) were documented nowhere
+/// the terminal could reach.
+///
+/// The action list is read from `run_tools`'s own match arms, so an action added to
+/// the dispatcher without a usage line fails here rather than shipping undocumented.
+#[test]
+fn every_tools_action_answers_help_about_itself() {
+    let main = read_source("../src/main.rs");
+    let start = main
+        .find("fn run_tools(")
+        .expect("the tools dispatcher is in main.rs");
+    let body = &main[start..];
+    let end = body.find("\n}\n").expect("run_tools is closed");
+    // Only the OUTER match arms are actions a person can type: `provenance` has its own
+    // nested match whose `read`/`write` arms are sub-actions of `or tools provenance`,
+    // and `or tools read --help` is correctly a refusal. Brace depth decides rather than
+    // a hand-written exclusion list that would go stale the day a second group grows
+    // sub-actions: the function body opens depth 1 and the `match command` opens depth 2,
+    // so an arm of THAT match starts on a line whose depth is 2.
+    let mut actions: Vec<String> = Vec::new();
+    let mut depth = 0usize;
+    for line in body[..end].lines() {
+        let arm = line.trim();
+        if depth == 2 {
+            // `None | Some("list")` is an arm too, so every `Some("…")` on the line counts.
+            let mut rest = arm;
+            while let Some(at) = rest.find("Some(\"") {
+                let after = &rest[at + 6..];
+                let Some(close) = after.find('"') else {
+                    break;
+                };
+                let name = &after[..close];
+                if !name.is_empty() && !actions.iter().any(|seen| seen == name) {
+                    actions.push(name.to_owned());
+                }
+                rest = &after[close..];
+            }
+        }
+        depth += line.matches('{').count();
+        depth -= line.matches('}').count();
+    }
+    // `list` is dispatched by `None | Some("list")`, so it is in the arms above; the
+    // floor is what stops a reader that found nothing from passing.
+    assert!(
+        actions.len() >= 9,
+        "the tools actions must still be found; got {actions:?}"
+    );
+    let mut refused = Vec::new();
+    for action in &actions {
+        let output = spawn(&["tools", action.as_str(), "--help"]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if !output.status.success() {
+            refused.push(format!("or tools {action} --help was refused: {stderr}"));
+            continue;
+        }
+        // The line has to name the action and its own flags, not restate the group.
+        if !stdout.contains(&format!("or tools {action}")) {
+            refused.push(format!(
+                "or tools {action} --help does not describe itself:\n{stdout}"
+            ));
+        }
+    }
+    assert!(
+        refused.is_empty(),
+        "an action a person can run must answer help about itself:\n  {}",
+        refused.join("\n  ")
+    );
+    // The group lists every action, because that is what a person asking about
+    // `or tools` wants, and a refusal for a missing one must still say so.
+    let group = run(&["tools", "--help"]);
+    let text = String::from_utf8_lossy(&group.stdout);
+    for action in &actions {
+        assert!(
+            text.contains(&format!("or tools {action}")),
+            "`or tools --help` must list or tools {action}\n{text}"
+        );
+    }
+}
+
+/// `--json` before the `--` is `or`'s; after it, it belongs to the tool.
+///
+/// `run_tools` scanned the WHOLE argument list for `--json` and stripped every copy,
+/// including the ones past the separator that hands the rest to a companion. So
+/// `or tools run node -- script.js --json` took the flag away from node and answered in
+/// the JSON envelope instead — the documented "arguments are passed to the process"
+/// rewritten by one word, silently, in the one verb whose job is to pass them.
+#[test]
+fn the_json_flag_stops_being_ours_at_the_separator() {
+    let script = std::env::temp_dir().join(format!("or-argv-{}.js", std::process::id()));
+    std::fs::write(
+        &script,
+        "console.log(JSON.stringify(process.argv.slice(2)));\n",
+    )
+    .expect("write the argument printer");
+    let script = script.to_string_lossy().into_owned();
+
+    // Past the separator: the tool sees the flag, and the answer is the tool's own text.
+    let passed = spawn(&["tools", "run", "node", "--", &script, "--json"]);
+    let printed = String::from_utf8_lossy(&passed.stdout);
+    assert!(
+        printed.contains("--json"),
+        "the tool must receive its own argument, got: {printed} / {}",
+        String::from_utf8_lossy(&passed.stderr)
+    );
+    assert!(
+        !printed.trim_start().starts_with('{'),
+        "the tool's own --json must not turn or's envelope on: {printed}"
+    );
+
+    // Before it: `or` answers in JSON and the tool sees only its own arguments.
+    let envelope = spawn(&["tools", "run", "node", "--json", "--", &script, "--json"]);
+    let printed = String::from_utf8_lossy(&envelope.stdout);
+    assert!(
+        printed.contains("\"success\""),
+        "or's own --json must still answer in JSON: {printed}"
+    );
+    let _ = std::fs::remove_file(&script);
+}
+
+/// `or tools` refuses a flag its action does not take, instead of dropping it.
+///
+/// The family validated nothing: `run_tools` scanned for `--json` and then matched the
+/// action word, so every other flag was carried through untouched and ignored by the
+/// arm that did not read it. `or tools list --jsonn` printed the whole table as if
+/// nothing had been asked, and `--attach` — which no `tools` verb takes, because none
+/// of them reaches a session — was silently dropped for years. That is the same defect
+/// `every_nested_reading_verb_refuses_an_option_it_does_not_take` found in
+/// `effects presets list`, in the one noun its four groups did not cover.
+#[test]
+fn every_tools_action_refuses_a_flag_it_does_not_take() {
+    for action in [
+        "list", "check", "launch", "status", "stop", "setup", "remove", "run", "start",
+    ] {
+        let probe = spawn(&["tools", action, "--bogus-flag-probe"]);
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&probe.stdout),
+            String::from_utf8_lossy(&probe.stderr)
+        );
+        assert!(
+            text.contains("unknown option: --bogus-flag-probe"),
+            "or tools {action} ignores an option it does not take:\n{text}"
+        );
+    }
+    // The nested group is probed per sub-action, because `provenance` with no verb is a
+    // different question: it takes only `--json`, and its read/write flags belong to a
+    // verb that was named.
+    for sub_action in ["read", "write"] {
+        let probe = spawn(&["tools", "provenance", sub_action, "--bogus-flag-probe"]);
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&probe.stdout),
+            String::from_utf8_lossy(&probe.stderr)
+        );
+        assert!(
+            text.contains("unknown option: --bogus-flag-probe"),
+            "or tools provenance {sub_action} ignores an option it does not take:\n{text}"
+        );
+    }
+    // `--attach` names no action it could belong to: `tools` reaches no session.
+    let attached = spawn(&["tools", "list", "--attach", "/tmp/any.json"]);
+    let text = String::from_utf8_lossy(&attached.stderr);
+    assert!(
+        text.contains("unknown option: --attach"),
+        "or tools must refuse a session argument it cannot use:\n{text}"
+    );
+    // And the flags an action DOES take are still accepted, in both their shapes.
+    for accepted in [
+        vec!["tools", "status", "--json"],
+        vec!["tools", "check", "ffmpeg"],
+        vec![
+            "tools",
+            "provenance",
+            "read",
+            "--file",
+            "/tmp/no-such-sidecar.json",
+        ],
+    ] {
+        let output = spawn(&accepted);
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            !text.contains("unknown option"),
+            "`or {}` must accept its own flags:\n{text}",
+            accepted.join(" ")
+        );
+    }
+}
+
 /// A verb that does not exist says so instead of printing the whole block.
 #[test]
 fn help_for_a_verb_the_cli_does_not_have_is_refused() {

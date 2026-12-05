@@ -51,7 +51,13 @@ broken install should say why instead of opening a window that dies.
 - **R5** A project-scoped tool without a folder is never reported as installed.
 - **R6** `or tools run` refuses an id outside the catalog and a tool that is not
   ready, so a typo never spawns something else; `or tools check <id>` exits
-  non-zero for an unknown id but not for a missing tool.
+  non-zero for an unknown id but not for a missing tool. Every ACTION answers
+  `--help` about itself, the group lists all of them, and an action refuses a flag
+  it does not take instead of dropping it: `or tools list --jsonn` answered with the
+  whole table until 2026-12-05, and `--attach` — which no `tools` action takes,
+  because none of them reaches a session — was silently discarded for as long as
+  the family existed. `--json` before a `--` is `or`'s; after it, it belongs to the
+  tool (R7).
 - **R7** Arguments reach the process as an argument vector, never through a
   shell; a user-supplied path is passed where it lies and OR does not copy it. A
   user-supplied input path MUST be turned ABSOLUTE first, because a job runs with the
@@ -243,6 +249,7 @@ broken install should say why instead of opening a window that dies.
     that omits them fails in the least diagnosable way available.
 
 ## Test mapping
+| R6 | `crates/or_cli/tests/commands.rs::every_tools_action_answers_help_about_itself` (the action list is read from `run_tools`'s own outer match arms by brace depth, so an action added to the dispatcher without a usage line fails; **proven red** by restoring the old bracketed block → `or tools list --help was refused: no help for \`or tools list\``), `every_tools_action_refuses_a_flag_it_does_not_take` (**proven red** by deleting the `refuse_unknown_tools_flags` call → `or tools list ignores an option it does not take` followed by the whole table), and `the_json_flag_stops_being_ours_at_the_separator` (**proven red** by restoring the whole-list scan → `the tool must receive its own argument, got: { "id": "node", … }`) | unit |
 | R14 | `crates/or_core/src/external_tools.rs::tests::the_html_adapter_is_a_sidecar_that_writes_frames_and_stitches_them` — the HTML adapter as the catalog states it: project-scoped, probed through `puppeteer`'s own manifest, `run` None because there is nothing to launch directly, a `node` job whose input extensions are `html`/`htm`, a script the project owns, a FOLDER output and a stitch, and an output set that names Video while `OutputKind::Video::is_structured()` stays false. **Proven red** by giving the entry a `run` (`node`): the lane fails on `there is nothing to launch directly, only a job to start` | unit |
 | R14c | `crates/or_core/src/external_tools.rs::tests::the_blender_adapter_renders_frames_headlessly_and_stitches_them` (the program is `blender`, the arguments carry `--background` and `--factory-startup`, the input accepts `blend|py`, the output is a stitched `Folder`; **proven red** by deleting the flag → `a person's own preferences, add-ons and startup file must not change a render`) plus a real render: `or tools start blender --input or-scene.py` → vp9 1280×720, 90 frames, 41 496 bytes, first and last frame differing | unit, integration |
 | R14b | `crates/or_core/src/external_tools.rs::tests::the_manim_adapter_drives_its_own_cli_to_one_file` (the program is `python3`, the input is `py`, the output is `JobOutput::File`, there is no stitch, and the descriptor claims `Video` only; **proven red** by switching the output to `Folder` → `Manim muxes the video itself, so the job promises a file rather than a folder`) plus a real render: `or tools start manim --input scene.py` → 854×480 h264, 45 frames, 31 001 bytes, frame 0 and frame 44 differing | unit, integration |

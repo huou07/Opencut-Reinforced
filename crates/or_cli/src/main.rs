@@ -165,11 +165,106 @@ fn run_bootstrap(args: Vec<OsString>) -> Result<String, String> {
 ///
 /// The same catalog and probe the app uses; the CLI never guesses from a file
 /// being present, and it never installs anything.
+/// The flags `or tools` itself takes for one action, before any `--`.
+///
+/// Read by `refuse_unknown_tools_flags`. A flag outside this list is a typo, and
+/// `or tools list --jsonn` used to print the whole table as if nothing had been asked:
+/// the only verb family in the CLI that parsed nothing and therefore refused nothing,
+/// which is the same failure `every_nested_reading_verb_refuses_an_option_it_does_not_take`
+/// found in `effects presets list`. Arguments after `--` are the companion's and are
+/// never checked here.
+fn tools_flags(action: Option<&str>, sub_action: Option<&str>) -> Option<&'static [&'static str]> {
+    const PLAIN: &[&str] = &["--json"];
+    const JOB: &[&str] = &[
+        "--json",
+        "--input",
+        "--artboard",
+        "--state-machine",
+        "--animation",
+    ];
+    const PROVENANCE_WRITE: &[&str] = &[
+        "--json",
+        "--tool",
+        "--output",
+        "--version",
+        "--source-project",
+        "--manifest",
+        "--file",
+    ];
+    const PROVENANCE_READ: &[&str] = &["--json", "--file"];
+    match (action, sub_action) {
+        (None | Some("list" | "check" | "launch" | "status" | "stop" | "setup" | "remove"), _) => {
+            Some(PLAIN)
+        }
+        (Some("run"), _) => Some(PLAIN),
+        (Some("start"), _) => Some(JOB),
+        (Some("provenance"), Some("read")) => Some(PROVENANCE_READ),
+        (Some("provenance"), Some("write")) => Some(PROVENANCE_WRITE),
+        // Bare `or tools provenance` takes only `--json`. An UNKNOWN sub-action is left
+        // to the dispatcher, whose sentence names the two that exist: refusing `--file`
+        // first would answer "takes no options" to a person who only mistyped the verb.
+        (Some("provenance"), None) => Some(PLAIN),
+        // `None` means "this is not a shape the table knows", which the dispatcher's own
+        // refusal answers; a table that guessed would refuse a valid verb.
+        _ => None,
+    }
+}
+
+/// Refuses an `or tools` flag the action does not take, naming the ones it does.
+fn refuse_unknown_tools_flags(own: &[OsString]) -> Result<(), String> {
+    let text = |argument: &OsString| argument.to_string_lossy().into_owned();
+    let action = own.first().map(&text);
+    let sub_action = if action.as_deref() == Some("provenance") {
+        own.get(1).map(&text)
+    } else {
+        None
+    };
+    let Some(allowed) = tools_flags(action.as_deref(), sub_action.as_deref()) else {
+        return Ok(());
+    };
+    for argument in own {
+        let flag = text(argument);
+        if !flag.starts_with("--") || flag == "--" {
+            continue;
+        }
+        if allowed.contains(&flag.as_str()) {
+            continue;
+        }
+        let described = allowed
+            .iter()
+            .filter(|flag| **flag != "--json")
+            .copied()
+            .collect::<Vec<_>>();
+        let takes = if described.is_empty() {
+            "no options".to_owned()
+        } else {
+            format!("only {}", described.join(", "))
+        };
+        return Err(format!(
+            "unknown option: {flag}; or tools {} takes {takes}",
+            action.unwrap_or_default()
+        ));
+    }
+    Ok(())
+}
+
 fn run_tools(args: &[OsString]) -> Result<String, String> {
-    let json = args.iter().any(|argument| is(argument, "--json"));
-    let words: Vec<&OsString> = args
+    // `--json` is a flag for `or`, and only up to the `--` that hands the rest to a
+    // tool. The whole list used to be scanned and every `--json` stripped, so
+    // `or tools run node -- script.js --json` took `--json` away from node AND answered
+    // in JSON instead of the envelope the caller did not ask for: a documented
+    // "arguments are passed to the process" that quietly rewrote one of them.
+    let separator = args.iter().position(|argument| is(argument, "--"));
+    let (own, passed) = match separator {
+        Some(at) => (&args[..at], &args[at..]),
+        None => (args, &args[args.len()..]),
+    };
+    refuse_unknown_tools_flags(own)?;
+    let json = own.iter().any(|argument| is(argument, "--json"));
+    let words: Vec<&OsString> = own
         .iter()
         .filter(|argument| !is(argument, "--json"))
+        .chain(passed.iter())
         .collect();
     let command = words.first().map(|word| word.to_string_lossy().to_string());
     match command.as_deref() {
@@ -229,9 +324,8 @@ fn run_tools(args: &[OsString]) -> Result<String, String> {
             };
             match action.as_deref() {
                 Some("read") => {
-                    let file = flag("--file").ok_or_else(|| {
-                        "tools provenance read needs --file PATH".to_owned()
-                    })?;
+                    let file = flag("--file")
+                        .ok_or_else(|| "tools provenance read needs --file PATH".to_owned())?;
                     let text = std::fs::read_to_string(&file)
                         .map_err(|error| format!("{file}: {error}"))?;
                     let record = or_core::ToolProvenance::from_json(&text)?;
@@ -256,12 +350,13 @@ fn run_tools(args: &[OsString]) -> Result<String, String> {
                         .ok_or_else(|| "tools provenance write needs --tool ID".to_owned())?;
                     let output = flag("--output")
                         .ok_or_else(|| "tools provenance write needs --output PATH".to_owned())?;
-                    let separator = words
-                        .iter()
-                        .position(|word| is(word, "--"))
-                        .ok_or_else(|| {
-                            "tools provenance write needs the command after --".to_owned()
-                        })?;
+                    let separator =
+                        words
+                            .iter()
+                            .position(|word| is(word, "--"))
+                            .ok_or_else(|| {
+                                "tools provenance write needs the command after --".to_owned()
+                            })?;
                     let command: Vec<String> = words
                         .iter()
                         .skip(separator + 1)
@@ -284,8 +379,7 @@ fn run_tools(args: &[OsString]) -> Result<String, String> {
                             .to_string()
                     });
                     let encoded = record.to_json()?;
-                    std::fs::write(&file, &encoded)
-                        .map_err(|error| format!("{file}: {error}"))?;
+                    std::fs::write(&file, &encoded).map_err(|error| format!("{file}: {error}"))?;
                     if json {
                         // A caller that asked for JSON gets the record it just
                         // wrote and the path it landed at, so an agent never
@@ -327,7 +421,10 @@ fn run_tools(args: &[OsString]) -> Result<String, String> {
                     text = if output.success {
                         format!("{} {}", id, if remove { "removed" } else { "set up" })
                     } else {
-                        format!("{id} could not be {}", if remove { "removed" } else { "set up" })
+                        format!(
+                            "{id} could not be {}",
+                            if remove { "removed" } else { "set up" }
+                        )
                     };
                 }
                 Ok(text)
@@ -368,9 +465,10 @@ fn run_tools(args: &[OsString]) -> Result<String, String> {
                 ("--animation", &mut choices.animation),
             ] {
                 if let Some(index) = rest.iter().position(|word| word == flag) {
-                    let value = rest.get(index + 1).cloned().ok_or_else(|| {
-                        format!("{flag} needs the name it should draw")
-                    })?;
+                    let value = rest
+                        .get(index + 1)
+                        .cloned()
+                        .ok_or_else(|| format!("{flag} needs the name it should draw"))?;
                     *slot = Some(value);
                     rest.drain(index..=index + 1);
                 }
@@ -409,10 +507,7 @@ fn run_tools(args: &[OsString]) -> Result<String, String> {
                         Some(run) if json => {
                             serde_json::to_string_pretty(&run).map_err(|error| error.to_string())
                         }
-                        Some(run) => Ok(format!(
-                            "{} {}\n{}",
-                            run.id, run.detail, run.command
-                        )),
+                        Some(run) => Ok(format!("{} {}\n{}", run.id, run.detail, run.command)),
                         None => Err(format!("{id} has not run on this machine yet.")),
                     }
                 }
@@ -498,9 +593,13 @@ fn run_tools(args: &[OsString]) -> Result<String, String> {
             }
         }
         Some(other) => Err(format!(
-            "unknown tools command: {other}\n\nUsage: or tools [list|check <id>|launch <id>|run <id> [-- args...]] [--json]\n       or tools <start|status|stop> [<id>] [-- args...] [--json]
-       or tools provenance write --tool ID --output PATH [--version V] [--source-project P] [--manifest M] [--file SIDECAR] -- CMD...
-       or tools provenance read --file SIDECAR [--json]"
+            // The refusal names the same surface `or tools --help` prints, because the
+            // two lists being separate is how `setup` and `remove` came to be missing
+            // from the help block entirely: this arm listed three groups while the
+            // dispatcher ran ten actions.
+            "unknown tools command: {other}\n\n{}",
+            help_lines_for(&["tools".to_owned()])
+                .unwrap_or_else(|| "Run `or --help` for every verb.".to_owned())
         )),
     }
 }
@@ -511,7 +610,7 @@ fn is(value: &OsStr, expected: &str) -> bool {
 
 fn usage() -> &'static str {
     "Usage:\n  or <version|health|capabilities> [--json]
-  or tools [list|check <id>|launch <id>|run <id> [-- args...]] [--json]\n  or tools start <id> [--input PATH] [--artboard NAME] [--state-machine NAME] [--animation NAME] [-- args...] | status [<id>] | stop <id> [--json]\n  or tools provenance <read|write> ... [--json]\n  or <commands|queries> [--json]\n  or project create --file PATH --name NAME [--json]\n  or project audit --file PROJECT [--baseline SNAPSHOT.json] [--json]
+  or tools list [--json]\n  or tools check <id> [--json]\n  or tools launch <id> [--json]\n  or tools run <id> [-- args...] [--json]\n  or tools start <id> [--input PATH] [--artboard NAME] [--state-machine NAME] [--animation NAME] [-- args...] [--json]\n  or tools status [<id>] [--json]\n  or tools stop <id> [--json]\n  or tools setup <id> [--json]\n  or tools remove <id> [--json]\n  or tools provenance read --file SIDECAR [--json]\n  or tools provenance write --tool ID --output PATH [--version V] [--source-project P] [--manifest M] [--file SIDECAR] -- CMD... [--json]\n  or <commands|queries> [--json]\n  or project create --file PATH --name NAME [--json]\n  or project audit --file PROJECT [--baseline SNAPSHOT.json] [--json]
   or project receipt --sidecar OUTPUT.snapshot.json [--project PROJECT.orproj] [--json]
   or project summary --file PATH|--attach DESCRIPTOR [--json]\n  or project rename --file PATH|--attach DESCRIPTOR --name NAME [--json]\n  or project save --attach DESCRIPTOR [--json]\n  or history <undo|redo> --attach DESCRIPTOR [--json]\n  or recovery <status|apply|discard> --file PATH [--json]\n  or media probe --file PATH [--json]\n  or media list --project PATH|--attach DESCRIPTOR [--query TEXT] [--offset N] [--limit N] [--json]\n  or media get --project PATH|--attach DESCRIPTOR --id MEDIA_ID [--json]\n  or media add --project PATH|--attach DESCRIPTOR --source PATH [--asset ASSET_ID] [--json]\n  or media relink --project PATH|--attach DESCRIPTOR --id MEDIA_ID --source PATH [--asset ASSET_ID] [--json]\n  or media relink --project PATH --all-from DIR [--json]\n  or media missing --project PATH [--search DIR] [--json]\n  or media remove --project PATH|--attach DESCRIPTOR --id MEDIA_ID [--json]\n  or media clean-audio --source PATH --out PATH [--noise-floor-db N] [--reduction N] [--json]\n  or motion <validate|inspect> --file PATH [--json]\n  or motion evaluate --file PATH --at NUM/DEN [--json]\n  or motion layout --file PATH --at NUM/DEN [--json]
   or motion audit --file PATH [--samples N] [--json]
