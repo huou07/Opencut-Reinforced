@@ -4718,7 +4718,19 @@ class _AppShellState extends State<AppShell> {
       final view = result.view;
       if (!result.succeeded || view == null) {
         if (mounted) {
-          _showUnavailable('The track could not be added.');
+          // The refusal is a code, and the window's one table already answers every
+          // one this command can return — `TIMELINE_LIMIT_EXCEEDED` (a timeline is
+          // full at 256 tracks), `TIMELINE_TRACK_ID_ALREADY_EXISTS`,
+          // `HISTORY_STORAGE_FAILURE`, `REVISION_CONFLICT`. This used to answer
+          // "The track could not be added." for all of them, so the one case a person
+          // can act on — a full timeline — read like a collapsed button.
+          _showUnavailable(
+            result.errorCode.isEmpty
+                ? 'The track could not be added.'
+                : projectErrorMessage(
+                    ProjectGatewayException(result.errorCode, result.message),
+                  ),
+          );
         }
         return null;
       }

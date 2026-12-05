@@ -10569,6 +10569,44 @@ void main() {
     },
   );
 
+  testWidgets('a track a full timeline refused says why', (tester) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..initialMedia = [
+        ProjectMediaItem(
+          mediaId: 'media-full',
+          sourceUri: Uri.file('/tmp/full.mp4').toString(),
+          formatNames: const ['mp4'],
+          duration: '2 s',
+          videoDetails: '1920×1080 h264',
+          audioDetails: null,
+          containerDuration: ProjectRationalTime(BigInt.from(2), 1),
+        ),
+      ];
+    final picker = _FakeProjectPicker()..savePath = '/tmp/timeline-full.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'A full timeline');
+
+    // The engine refuses the 257th track with `TIMELINE_LIMIT_EXCEEDED`, and the
+    // path that adds a track on the way to placing a clip answered every refusal
+    // of that command with the same four words — "The track could not be added." —
+    // so the one case a person can act on (a timeline with no room left) read like
+    // a button that did nothing.
+    gateway.nextTimelineFailure = 'TIMELINE_LIMIT_EXCEEDED';
+    await tester.tap(
+      find.byKey(const ValueKey('media-add-timeline-media-full')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(gateway.addTimelineTrackCalls, 1);
+    expect(find.text('The track could not be added.'), findsNothing);
+    expect(
+      find.textContaining('reached a limit this build sets'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('project switch clears the previous timeline read snapshot', (
     tester,
   ) async {

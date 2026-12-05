@@ -2604,6 +2604,88 @@ a refused import says what the file is, not what the matrix is:
   (the sentence arm renamed) — the summary showed the engine's fragment again
 ```
 
+## 48. A track that could not be added said only that
+
+Drop a file on a timeline whose next track the engine will not hold and the only thing
+the window said was:
+
+```
+The track could not be added.
+```
+
+That line is true of four different refusals, and it is actionable for none of them.
+
+### What the command can answer
+
+`timeline.track.add` (`crates/or_core/src/application/timeline.rs:74`
+`apply_timeline_track_add`) refuses four ways, and every one already had a sentence in
+`apps/or_app/lib/project/project_error_message.dart`:
+
+| code | when |
+|---|---|
+| `TIMELINE_LIMIT_EXCEEDED` | the 257th track (`crates/or_core/src/timeline.rs:16` `MAX_TIMELINE_TRACKS = 256`) |
+| `TIMELINE_TRACK_ID_ALREADY_EXISTS` | a track id already in the project |
+| `HISTORY_STORAGE_FAILURE` | the timeline could not reserve room for the undo entry |
+| `REVISION_CONFLICT` | the project moved since the dialog read it |
+
+The generic line lived in `_ensureTimelineTrack`
+(`apps/or_app/lib/shell/app_shell.dart`), the one function that adds a track on the way
+to placing a clip — it exists so a media insert never answers "Add a compatible Video or
+Audio track first." (`showInsertTimelineDialog`,
+`apps/or_app/lib/screens/editor_timeline_panel.dart`). Before the fix its refusal branch
+was:
+
+```dart
+if (!result.succeeded || view == null) {
+  if (mounted) _showUnavailable('The track could not be added.');
+  return null;
+}
+```
+
+so a person with a full timeline, a duplicate id or a stale revision read the same four
+words. The engine's own text was not shown either, which is what makes this worse than an
+untranslated code: `TIMELINE_LIMIT_EXCEEDED` says "The project has reached a limit this
+build sets. Remove something before adding more.", and that sentence was in the table and
+unreachable from this path.
+
+### What changed
+
+`_ensureTimelineTrack` asks the window's one table:
+
+```dart
+_showUnavailable(
+  result.errorCode.isEmpty
+      ? 'The track could not be added.'
+      : projectErrorMessage(
+          ProjectGatewayException(result.errorCode, result.message),
+        ),
+);
+```
+
+The generic line survives only as the fallback for a host that answers no code at all,
+and no path in this tree does — it keeps `_showUnavailable` fed with something rather
+than an empty string.
+
+### The lane
+
+`a track a full timeline refused says why` in `apps/or_app/test/widget_test.dart` drives
+the real path: one video item in the library, no tracks, and `nextTimelineFailure =
+'TIMELINE_LIMIT_EXCEEDED'` on the fake, which is exactly what
+`_timelineOperationFailure` shapes from a code the engine returns. Tapping the library
+row asks for the track first, and the lane asserts that
+
+- `addTimelineTrackCalls == 1` (the refusal came from the track add, not from the insert),
+- `The track could not be added.` is NOT on screen,
+- the table's sentence `reached a limit this build sets` IS,
+- and no exception escaped.
+
+Red proof (the previous branch restored):
+
+```
+Expected: no matching candidates
+  Actual: _TextWidgetFinder:<Found 1 widget with text "The track could not be added.">
+```
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

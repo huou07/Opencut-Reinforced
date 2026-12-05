@@ -388,6 +388,19 @@ requirement is satisfied by a per-platform implementation.
   where it would be written and where a hand-patched file would be read. A project
   holding no sequences writes no `sequences` key at all.
 
+- **AC13** Every refusal of `timeline.track.add` reaches a person as a sentence
+  that names the limit, and none of them collapses into one generic line. The
+  command answers `TIMELINE_LIMIT_EXCEEDED` at the 257th track
+  (`crates/or_core/src/timeline.rs` `MAX_TIMELINE_TRACKS = 256`),
+  `TIMELINE_TRACK_ID_ALREADY_EXISTS`, `HISTORY_STORAGE_FAILURE` and
+  `REVISION_CONFLICT`, and all four have a sentence in
+  `projectErrorMessage`. The path that adds a track on the way to placing a clip
+  (`_ensureTimelineTrack`, which exists so a media insert never answers "Add a
+  compatible Video or Audio track first.") answered "The track could not be added."
+  for every one of them, so the one case a person can act on — a timeline with no
+  room left — read like a button that did nothing. Proven by
+  `apps/or_app/test/widget_test.dart::a track a full timeline refused says why`.
+
 ### R16e — a sequence is edited from inside itself
 
 A held sequence's timeline is edited by the SAME commands that edit the root timeline, reached through one scoped verb (`timeline.sequences.command`) that names the sequence and carries one ordinary command call.
@@ -631,6 +644,7 @@ governs a name at creation.
 | Criterion | Check | Kind |
 |---|---|---|
 | AC1 | `crates/or_core/src/application/tests/{clips,tracks,trim,markers}.rs`; `crates/or_cli/tests/commands.rs` | unit + integration |
+| AC13 | `apps/or_app/test/widget_test.dart::a track a full timeline refused says why` (a media insert on a timeline whose next track the engine refuses with `TIMELINE_LIMIT_EXCEEDED`). **Proven red** by restoring the generic line: `Expected: no matching candidates / Actual: _TextWidgetFinder:<Found 1 widget with text "The track could not be added.">` | widget |
 | AC2 | `crates/or_core/src/application/tests/trim.rs` (split at an interior point) | unit |
 | AC3 | `crates/or_core/src/application/tests/clips.rs` (ripple delete scope) | unit |
 | AC4 | `crates/or_core/src/application/tests/clips.rs` (group move = one history entry) | unit |
