@@ -210,3 +210,21 @@ class ImportMediaIntent extends Intent {
 class ImportFolderIntent extends Intent {
   const ImportFolderIntent();
 }
+
+/// Starts a new project (⌘N). The menu bar has printed this chord since the
+/// menu existed, and nothing bound it: a menu shortcut label is a picture, not
+/// a binding, so the entry only ever responded to a pointer.
+class NewProjectIntent extends Intent {
+  const NewProjectIntent();
+}
+
+/// Opens the project picker (⌘O), for the same reason.
+class OpenProjectIntent extends Intent {
+  const OpenProjectIntent();
+}
+
+/// Opens Settings (⌘,). The menu bar offers it and the shortcut sheet did not
+/// list it, so the chord was undiscoverable in both directions.
+class OpenSettingsIntent extends Intent {
+  const OpenSettingsIntent();
+}

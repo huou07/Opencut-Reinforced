@@ -26,7 +26,12 @@ class OrShortcutGroup {
 /// The source of truth for what a key does is the two maps in
 /// `lib/shell/app_shell.dart` (`_alwaysShortcuts`, `_editingShortcuts`); this
 /// list is the readable mirror of them, so a new binding belongs in both places
-/// and `test/shortcut_sheet_test.dart` keeps the count honest.
+/// and `test/shortcut_sheet_test.dart` keeps the count honest IN BOTH
+/// DIRECTIONS: every bound key is listed here, and every chord written here
+/// actually dispatches when pressed. The second direction is the one that was
+/// missing — this list promised "Ctrl/⌘ N", "Ctrl/⌘ O" and "Ctrl/⌘ ⇧ I" for a
+/// year while nothing bound the first two and the third was really a bare
+/// Shift+I, because a menu's shortcut label is a picture rather than a binding.
 const List<OrShortcutGroup> orShortcutGroups = [
   OrShortcutGroup('Start', [
     OrShortcut('Ctrl/⌘ K', 'Command palette'),
@@ -34,6 +39,7 @@ const List<OrShortcutGroup> orShortcutGroups = [
     OrShortcut('Ctrl/⌘ O', 'Open project'),
     OrShortcut('Ctrl/⌘ I', 'Import media'),
     OrShortcut('Ctrl/⌘ ⇧ I', 'Import a folder'),
+    OrShortcut('Ctrl/⌘ ,', 'Settings'),
   ]),
   OrShortcutGroup('While editing', [
     OrShortcut('Ctrl/⌘ S', 'Save'),

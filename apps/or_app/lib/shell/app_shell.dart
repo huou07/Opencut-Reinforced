@@ -217,6 +217,15 @@ class AppShell extends StatefulWidget {
 /// so an action that merely no-ops is not enough.
 const Map<ShortcutActivator, Intent> _alwaysShortcuts = {
   OrCommandActivator(LogicalKeyboardKey.keyK): OpenCommandPaletteIntent(),
+  // The menu bar has printed ⌘N, ⌘O and ⌘, since it existed, and a menu
+  // shortcut label is a picture rather than a binding (Flutter says so in
+  // `MenuAnchor`: shortcuts are not handled automatically), so none of the
+  // three chords did anything and the sheet's "Ctrl/⌘ N" was a promise the
+  // app did not keep. They belong here, beside K, S and E: a command chord a
+  // text field would never receive.
+  OrCommandActivator(LogicalKeyboardKey.keyN): NewProjectIntent(),
+  OrCommandActivator(LogicalKeyboardKey.keyO): OpenProjectIntent(),
+  OrCommandActivator(LogicalKeyboardKey.comma): OpenSettingsIntent(),
   OrCommandActivator(LogicalKeyboardKey.keyS): SaveProjectIntent(),
   OrCommandActivator(LogicalKeyboardKey.keyE): ExportProjectIntent(),
   OrCommandActivator(LogicalKeyboardKey.keyA, shift: true):
@@ -244,7 +253,12 @@ const Map<ShortcutActivator, Intent> _editingShortcuts = {
   SingleActivator(LogicalKeyboardKey.minus): ZoomTimelineIntent(0.8),
   SingleActivator(LogicalKeyboardKey.numpadSubtract): ZoomTimelineIntent(0.8),
   SingleActivator(LogicalKeyboardKey.f5): FitTimelineIntent(),
+  // Both forms, because the sheet prints "Ctrl/⌘ ⇧ I" and the guide prints
+  // "Shift+I": the bare form is the one that always worked, and a command form
+  // a person is told to press must also work rather than leave the chord dead.
   SingleActivator(LogicalKeyboardKey.keyI, shift: true): ImportFolderIntent(),
+  OrCommandActivator(LogicalKeyboardKey.keyI, shift: true):
+      ImportFolderIntent(),
   OrCommandActivator(LogicalKeyboardKey.keyD): DuplicateTimelineClipIntent(),
   SingleActivator(LogicalKeyboardKey.delete): DeleteTimelineClipIntent(),
   SingleActivator(LogicalKeyboardKey.backspace): DeleteTimelineClipIntent(),
@@ -1169,6 +1183,26 @@ class _AppShellState extends State<AppShell> {
                       return null;
                     },
                   ),
+              NewProjectIntent: CallbackAction<NewProjectIntent>(
+                onInvoke: (_) {
+                  if (!orTextFieldHasFocus()) unawaited(_createProject());
+                  return null;
+                },
+              ),
+              OpenProjectIntent: CallbackAction<OpenProjectIntent>(
+                onInvoke: (_) {
+                  if (!orTextFieldHasFocus()) unawaited(_openProject());
+                  return null;
+                },
+              ),
+              OpenSettingsIntent: CallbackAction<OpenSettingsIntent>(
+                onInvoke: (_) {
+                  if (!orTextFieldHasFocus()) {
+                    _select(AppDestination.settings);
+                  }
+                  return null;
+                },
+              ),
               SaveProjectIntent: CallbackAction<SaveProjectIntent>(
                 onInvoke: (_) {
                   if (!orTextFieldHasFocus()) unawaited(_saveProject());

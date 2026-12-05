@@ -1590,6 +1590,73 @@ Verified: `cargo test -p or_cli` 181 lanes across four binaries, `cargo clippy -
 `scripts/check_doc_links.py` PASS, `scripts/check_doc_freshness.sh --quiet` PASS.
 
 
+## 32. The shortcut sheet printed four chords the app never bound
+
+The sheet is the one place a beginner is told what a key does, and its own comment
+promised it was "the readable mirror" of the shell's two maps. It was a mirror only one
+way: `test/shortcut_sheet_test.dart` proved that every key the maps BIND appears in the
+sheet, and nothing asked whether every chord the sheet PRINTS dispatches.
+
+Four did not.
+
+| printed | what was really bound | what pressing it did |
+|---|---|---|
+| `Ctrl/⌘ N` | nothing | nothing |
+| `Ctrl/⌘ O` | nothing | nothing |
+| `Ctrl/⌘ ⇧ I` | `SingleActivator(keyI, shift: true)` — a bare Shift+I | nothing with a modifier held |
+| (`Ctrl/⌘ ,` was not printed at all) | nothing | nothing |
+
+The first two existed only as a menu label. `apps/or_app/lib/shell/platform_menus.dart:103`
+and `:108` pass `SingleActivator(LogicalKeyboardKey.keyN, meta: true)` to a menu entry, and
+Flutter's own documentation says what that means
+(`~/.local/share/flutter/packages/flutter/lib/src/material/menu_anchor.dart:799-812`):
+"Even though the shortcut labels are displayed in the menu, shortcuts are not
+automatically handled." `MenuBar` installs `_kMenuTraversalShortcuts` and nothing else
+(`:71-80`), and no `ShortcutRegistry` existed anywhere in `apps/or_app/lib`. So the File
+menu offered New and Open with a chord beside them, and the only way to reach either was
+the pointer.
+
+The third is the same class in the other direction: `Shift+I` worked, so nobody
+noticed that the sheet's command spelling of it did not. `OrCommandActivator.accepts`
+(`apps/or_app/lib/shell/or_shortcuts.dart:18-26`) requires control or meta and requires
+shift to match exactly, which is exactly how the two spellings diverge.
+
+Measured before the fix, by dispatching real key events through the shell's own map:
+
+```
+NOTHING  <-  Ctrl+N          NOTHING  <-  Ctrl+Shift+I
+NOTHING  <-  Ctrl+O          NOTHING  <-  Ctrl+comma
+SaveProjectIntent  <-  Ctrl+S
+ImportFolderIntent <-  Shift+I alone
+```
+
+Fixed by binding the four: `NewProjectIntent`, `OpenProjectIntent` and
+`OpenSettingsIntent` are new intents in `apps/or_app/lib/shell/or_shortcuts.dart`, placed
+in `_alwaysShortcuts` beside K, S and E because a command chord is one a text field would
+never receive; the folder import gained the command spelling beside the bare one; and the
+sheet prints `Ctrl/⌘ ,` for Settings, which the menu bar had offered all along and the
+sheet had omitted.
+
+Two directions are now both proved:
+
+| lane | what it asks |
+|---|---|
+| `test/shortcut_sheet_test.dart` → `every chord the sheet prints actually dispatches` | resolves every printed row into modifier sets and keys and presses them through `orShellShortcuts(textInputFocused: false)`; fails naming the row |
+| `test/shortcut_sheet_test.dart` → `no command chord lives only in a menu label` | reads `platform_menus.dart` for `SingleActivator(…, meta: true)` and requires the same key in the shell map |
+| `test/widget_test.dart` → `the chords the menu bar printed actually work` | presses ⌘N, ⌘O and ⌘, in the real shell and asserts the effect a person sees: the new-project dialog, one picker call, the Settings screen |
+
+Mutation results:
+
+| mutation | lane |
+|---|---|
+| the three new bindings removed | `the sheet prints these chords and pressing them does nothing: ['Ctrl/⌘ N (New project)', 'Ctrl/⌘ O (Open project)', 'Ctrl/⌘ , (Settings)']`; `the menu bar prints these chords and nothing binds them: [keyN, keyO, comma]`; widget lane `Expected: exactly one matching candidate / Actual: Found 0 widgets with key [<'new-project-name'>]` with reason `⌘N has to open the new-project dialog` |
+| the command spelling of the folder import removed | `every chord the sheet prints actually dispatches` fails on `Ctrl/⌘ ⇧ I (Import a folder)` |
+
+A dead end worth recording: the first version of the dispatch lane only collected the
+intents the map holds, so an intent bound but never dispatched by `Actions` would have
+passed — the map's presence is not a working chord. Pressing the keys is the property
+that matters, and it is the one that caught all four.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

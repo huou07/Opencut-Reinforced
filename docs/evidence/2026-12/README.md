@@ -1,6 +1,6 @@
 # Evidence — 2026-12
 
-Last reviewed: 2026-12-04
+Last reviewed: 2026-12-05
 
 Scope: every dated receipt written in 2026-12, newest day first. The index for the
 whole tree is [../README.md](../README.md); the reporting vocabulary is in
@@ -103,3 +103,4 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 | 2026-12-04 | three controls that reached nothing | four effect kinds no lane could reach, a saved transition that could not be forgotten, and a sequence drill-in drawn behind the Media tab |
 | 2026-12-05 | a refusal from the bridge printed a type name | `ProjectBridgeError` has no `toString`, so three surfaces read `Instance of 'ProjectBridgeError'`; twelve gateway methods let it through unconverted; the workspace error report was never mounted, so a broken series drew an empty screen; and 26 codes the bridge writes itself were answered by no table — while two readers could not see them because they cut every source at the first `#[cfg(test)]` |
 | 2026-12-05 | the tools nobody could look up | `or tools` documented six of its ten actions nowhere, dropped every flag it did not read, and took `--json` away from a companion past the `--`; the MCP server appended its own flags on the wrong side of the same separator |
+| 2026-12-05 | the chords a menu only drew | the shortcut sheet printed `Ctrl/⌘ N`, `Ctrl/⌘ O` and `Ctrl/⌘ ⇧ I` while nothing bound the first two (a menu's `shortcut:` is a label, not a binding) and the third was really a bare Shift+I; ⌘, was offered by the menu bar and printed nowhere; two lanes now press every chord the sheet prints and every command chord the menus print (§32) |

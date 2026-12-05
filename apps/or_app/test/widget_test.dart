@@ -734,6 +734,51 @@ void main() {
     },
   );
 
+  testWidgets('the chords the menu bar printed actually work', (tester) async {
+    // The File menu has printed ⌘N and ⌘O, and the OR menu ⌘, since they
+    // existed. A menu's `shortcut:` is a picture: `MenuAnchor` renders the
+    // label and handles nothing, so all three chords did nothing at all and the
+    // only way to reach those commands was a pointer. Each one is asserted
+    // here through the effect a person would see, not through the intent.
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()..savePath = '/tmp/or-chord';
+    await _mount(tester, gateway: gateway, picker: picker);
+
+    Future<void> press(LogicalKeyboardKey key) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+    }
+
+    await press(LogicalKeyboardKey.keyN);
+    expect(
+      find.byKey(const ValueKey('new-project-name')),
+      findsOneWidget,
+      reason: '⌘N has to open the new-project dialog',
+    );
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('new-project-name')), findsNothing);
+    expect(gateway.createCalls, 0);
+
+    await press(LogicalKeyboardKey.keyO);
+    expect(
+      picker.openCalls,
+      1,
+      reason: '⌘O has to ask the picker for a project',
+    );
+
+    await press(LogicalKeyboardKey.comma);
+    expect(
+      find.byKey(const ValueKey('settings-appearance')),
+      findsOneWidget,
+      reason: '⌘, has to open Settings',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('new project asks for a name and opens the created workspace', (
     tester,
   ) async {

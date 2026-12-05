@@ -236,8 +236,13 @@ file holds. A version-1 settings file opens in guided mode.
 - Every binding is readable on screen: `?` (Shift+slash) or `Ctrl/Cmd+/` opens
   the shortcut sheet, the palette carries **Keyboard Shortcuts**, and the
   library's Guide tab ends with a pointer to both. The sheet is a mirror of the
-  shell map, and `test/shortcut_sheet_test.dart` fails when a key is bound
-  without a printed row, so a new binding cannot ship undocumented. `?` is bound
+  shell map in BOTH directions, and `test/shortcut_sheet_test.dart` fails when a
+  key is bound without a printed row AND when a printed chord does not dispatch:
+  the sheet promised `Ctrl/⌘ N`, `Ctrl/⌘ O` and `Ctrl/⌘ ⇧ I` while nothing bound
+  the first two — a menu's `shortcut:` is a displayed label that Flutter does not
+  handle — and the third was really a bare `Shift+I`. `Ctrl/⌘ ,` was in the menu
+  bar and absent here. All four now dispatch, and a second lane fails when a
+  command chord exists only as a menu label. `?` is bound
   as slash plus shift because the logical key stays slash on a real keyboard —
   binding `question` looks right and never fires.
 - One gesture dispatches one command; no optimistic edit geometry in Flutter.
