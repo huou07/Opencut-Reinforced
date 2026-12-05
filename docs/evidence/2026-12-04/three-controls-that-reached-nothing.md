@@ -2341,6 +2341,37 @@ eleven so a broken read fails loudly.
 needs a LUT_1D_SIZE or LUT_3D_SIZE line before its values.'`. Returning early from
 `_forgetLut` after the confirmation → `Expected: ['warm-film'] / Actual: []`.
 
+## 43. A scratch folder named from the clock alone
+
+The macOS gate at `88204811` came back red on ONE lane, and not the same lane twice:
+
+    api::timeline::sequence_verb_tests::a_sequence_nothing_draws_can_be_removed_and_one_that_is_drawn_cannot
+    called `Result::unwrap()` on an `Err` value: ProjectFileSessionError { code: DestinationExists,
+    detail: "a file already exists at the new project location" }
+    test result: FAILED. 358 passed; 1 failed; 16 ignored
+
+`crates/or_app_bridge/src/api/project.rs` built its test host's folder as
+`temp_dir()/or-bridge-test-<pid>-<nanos>` and then `create_dir_all` — the pid
+separates processes, so two parallel THREADS of one test binary land in the same
+namespace and rely on the clock to differ. macOS resolves `SystemTime::now()`
+coarsely; when two lanes read the same nanosecond, the second `create_dir_all`
+succeeds on a folder the first lane already owns and its `create_new` finds a file
+inside it. Nothing in the lane was wrong: the name was. This is the same defect
+`docs/reference/testing.md:512` already records as "uniqueness is not optional",
+just in a helper that had not been converted.
+
+`or_scratch::Scratch` — already a dev-dependency of this crate, and the reason the
+22 385 leaked `or-*` folders stopped growing — names from a process-wide counter as
+well as the clock and removes the folder in `Drop`, including when a lane panics.
+`TestHostDirectory` now holds one. The two per-module `temporary(name)` helpers
+(`crates/or_app_bridge/src/api/project_preview.rs`,
+`crates/or_app_bridge/src/api/project_tracking.rs`) carried the identical race and
+four hand-written `remove_dir_all` calls each — cleanup that only ran on the happy
+path — so they take the guard too, and the four calls are gone.
+
+`cargo test -p or_app_bridge --lib` → 360 passed / 16 ignored. The lane that failed
+is one of the 360.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
