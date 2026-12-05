@@ -2372,6 +2372,24 @@ path — so they take the guard too, and the four calls are gone.
 `cargo test -p or_app_bridge --lib` → 360 passed / 16 ignored. The lane that failed
 is one of the 360.
 
+## 44. Two lanes that failed only on another host
+
+The three-host pass on `88204811` found the product green everywhere and two lanes
+red for reasons about the host:
+
+| host | lane | what it said | what it was |
+|---|---|---|---|
+| Windows | `a lookup table is added from the row that lists tables` / `a table is removed from the row that shows it` | `Expected: ['warm-film']` style name mismatch | the fake split the picked path on `Platform.pathSeparator`; a forward-slash path has no backslash, so the whole path became the name |
+| macOS | `the_json_flag_stops_being_ours_at_the_separator` | `or's own --json must still answer in JSON: ` (empty) | the gate's PATH has no `/opt/homebrew/bin`, so `or tools run node` answered `Node.js is not ready: node: No such file or directory (os error 2)` and printed nothing on stdout |
+
+Neither was a product defect and both were persisted in the gate as if they were.
+The Windows one is a one-line fix (`RegExp(r'[\\/]')`). The macOS one now asks the app's
+own probe — `or tools check node --json` — and prints the host's reason instead of
+failing, which is the same contract a UI scenario keeps with `requires.companion`:
+a lane that needs a program declares it or names why it cannot run. Measured: under
+`bash -lc`, where node exists at `/opt/homebrew/bin/node`, the lane passes 3/3 and
+`cargo test --workspace --offline` exits 0.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

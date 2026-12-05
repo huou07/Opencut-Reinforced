@@ -230,6 +230,22 @@ runner's two counts differ for the same suite, and why the totals must not be
 compared across hosts as if one host's number covered another — the passing count
 plus the declared skips is the number that matches.
 
+### One Rust lane needs a real companion, and now says so
+
+`crates/or_cli/tests/commands.rs::the_json_flag_stops_being_ours_at_the_separator`
+drives `or tools run node -- script.js --json`, because `or tools run` only runs a
+catalog tool and node is the only entry with a generic command line. The gate's PATH
+is not the person's: on macOS it has no `/opt/homebrew/bin`, so the lane failed with
+
+    or's own --json must still answer in JSON:
+
+— empty stdout — while the real answer was `Node.js is not ready: node: No such file
+or directory (os error 2)`. It now asks the app's own probe first
+(`or tools check node --json`) and prints `no usable node on this host: <the probe's
+detail>` instead of failing; a host with node runs every assertion as before. Same
+rule as a UI scenario's declared `requires`: a lane that needs a program says so,
+rather than failing on a host that never claimed to have it.
+
 ### The Rust lane differs per host for a second, separate reason
 
 `cargo test --workspace` also counts differently, and the cause is entirely
