@@ -1,0 +1,103 @@
+{
+  "name": "command-palette-keyboard",
+  "harness": "or_ui",
+  "description": "The palette driven the way a keyboard user drives it: Cmd/Ctrl+K, type a word, watch the highlighted row, move it with the arrows, run it with Enter. The journey never taps a row, because tapping a row is the thing that already worked.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "steps": [
+    {
+      "op": "expect",
+      "key": "home-new-project",
+      "role": "button"
+    },
+    {
+      "op": "key",
+      "chord": "cmd+k"
+    },
+    {
+      "op": "pump",
+      "ms": 500
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "command-palette-query"
+      },
+      "value": "Library"
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "shot",
+      "name": "palette-narrowed"
+    },
+    {
+      "op": "tree",
+      "name": "palette-narrowed"
+    },
+    {
+      "op": "key",
+      "chord": "enter"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "Library",
+      "budget_ms": 15000
+    },
+    {
+      "op": "expect_absent",
+      "key": "command-palette-query"
+    },
+    {
+      "op": "shot",
+      "name": "after-enter"
+    },
+    {
+      "op": "key",
+      "chord": "cmd+k"
+    },
+    {
+      "op": "pump",
+      "ms": 500
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "command-palette-query"
+      },
+      "value": "o"
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "key",
+      "chord": "arrowup"
+    },
+    {
+      "op": "pump",
+      "ms": 200
+    },
+    {
+      "op": "shot",
+      "name": "palette-wrapped"
+    },
+    {
+      "op": "key",
+      "chord": "escape"
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "expect_absent",
+      "key": "command-palette-query"
+    }
+  ]
+}

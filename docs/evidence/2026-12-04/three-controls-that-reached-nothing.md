@@ -2168,6 +2168,62 @@ Proven red twice on the finished reader: removing the `tooltip:` line reports
 six controls `apps/or_app/lib/shell/app_top_bar.dart` names from outside
 (`:111`, `:372`, `:400`, `:412`, `:456`) plus `editor_timeline_panel.dart:1422`.
 
+## 40. The palette a keyboard could not drive
+
+`apps/or_app/lib/shell/command_palette.dart` drew a search field, a filtered list
+and one `InkWell` per row. Typing narrowed the list. Nothing else worked:
+
+| what a person pressed | what happened |
+|---|---|
+| `Enter` after typing `save` | nothing at all — no `onSubmitted`, no action, palette still open |
+| `ArrowDown` / `ArrowUp` | nothing — no row ever took focus |
+| `Tab`, then `Enter` | the first row ran, which is the only route that existed |
+
+Measured with a probe over the real dialog: `MATCHES=1`, then
+`AFTER_ENTER ran=0 dialogOpen=1`. After a `Tab`, `AFTER_TAB_ENTER ran=1`. So every
+command in the palette was two keystrokes away from a keyboard user only if they
+guessed that Tab moves into the list, and nothing on screen said which row Enter
+would run.
+
+### The fix
+
+The field keeps focus while a person types, so the arrows and Enter are read by a
+`Focus(canRequestFocus: false, onKeyEvent: …)` ancestor rather than by a
+`FocusableActionDetector` per row — one listener, no focus fight with the text
+field. `_onKey` answers `KeyDownEvent`/`KeyRepeatEvent` only:
+
+- `ArrowDown`/`ArrowUp` move `_highlighted` by ±1 modulo the match count (so
+  ArrowUp from the first row wraps to the last), and scroll the row into view.
+- `Enter`/`numpadEnter` pops the selection of `_highlighted`, clamped to the list.
+- Everything else is `KeyEventResult.ignored`, so Escape still closes the dialog
+  through `ModalBarrier`.
+
+The highlighted row is painted `OrColors.surfaceSelected` with its icon in
+`OrColors.selection`; `onChanged` resets `_highlighted` to 0, so narrowing the
+query can never leave the highlight pointing at a command that is no longer on
+screen.
+
+### The lane
+
+`apps/or_app/test/command_palette_test.dart` (five tests): Enter runs the
+highlighted command and closes the palette; the arrows move it, both directions,
+with the wrap; typing again puts it back on the first match; Enter on an empty
+result list runs nothing and leaves the palette open ("an empty list is not a
+decision"); Escape still closes it. The colour assertion reads the `Container`
+inside the row rather than looking for an icon, so removing the highlight fails
+even though the row is still tappable.
+
+Proven red three ways: `onKeyEvent` answering `KeyEventResult.ignored` fails three
+lanes; `onChanged: (_) => setState(() {})` (no reset) fails "typing again …" with
+`Expected: ['save'] / Actual: ['split']`; painting every row transparent fails the
+colour assertion with `Actual: Color(alpha: 0.0000, …)`.
+
+One trap worth recording: the first draft of the highlight test typed `split`,
+which matched exactly ONE command, so there was no second row to compare against
+and `_rowColour` threw `Bad state: No element`. A highlight test needs at least two
+matches; the fixture's commands are all prefixed `Zulu` so a query of `zulu`
+matches three and nothing else does.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

@@ -428,11 +428,21 @@ grow in Dart.
   against its own mutant, because a neighbouring control's tooltip was inside the
   window.
 
+- **AC24** The command palette MUST run the highlighted command on Enter and move
+  the highlight with the arrow keys. Before this, typing a command and pressing
+  Enter did nothing at all (the field had no `onSubmitted` and the rows are
+  reachable only by Tab), and nothing on screen said which row Enter would run —
+  measured: `afterDownEnter open=1 ran=[]`. The highlight MUST follow the LIST:
+  narrowing the query resets it to the first match, so a stale index cannot point
+  at a command the person is no longer looking at. Enter on an empty result list
+  MUST run nothing and leave the palette open.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
 |---|---|---|
 | AC1, AC2 | `apps/or_app/test/library_screen_test.dart` (18), `widget_test.dart` | widget |
+| AC24 | `apps/or_app/test/command_palette_test.dart` (five: Enter runs the highlight and closes the palette; ArrowDown/ArrowUp move it and wrap; typing again puts it back on the first match; Enter on an empty list runs nothing and leaves the palette; Escape still closes). **Proven red three ways**: `onKeyEvent` returning `KeyEventResult.ignored` fails three lanes; `onChanged: (_) => setState(() {})` (no reset) fails "typing again …" with `Expected: ['save'] / Actual: ['split']`; the missing highlight drawing is what the first lane's finder reads | widget |
 | AC23 | `apps/or_app/test/icon_button_name_test.dart::every icon-only control carries a name` — brace-matches every `IconButton(` in `apps/or_app/lib` (100 of them) and follows the `child:` chain to a `Tooltip(message: …)`. **Proven red twice**: removing `tooltip: 'Clear the search'` from `apps/or_app/lib/screens/effect_browser_panel.dart` reports `lib/screens/effect_browser_panel.dart:438`; dropping the wrapper reader reports the six controls `app_top_bar.dart` names from outside (`lib/shell/app_top_bar.dart:111, 372, 400, 412, 456` and `editor_timeline_panel.dart:1422`) | widget |
 | AC3, AC4 | `apps/or_app/test/shortcut_sheet_test.dart`; `apps/or_app/test/library_catalog_test.dart::shortcut rows do not hard-code one desktop modifier` | widget |
 | AC5 | `scripts/ui_scenarios/compact-editor-journey.json` | journey |

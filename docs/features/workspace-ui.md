@@ -29,6 +29,16 @@ has one. The panel is three sentences and three actions (New Project, Open
 Library, Read Guide) — no tour, no overlay, no modal. Dismissal is stored in
 `welcome.json` beside the other preferences, and a preference file that cannot
 be read shows the panel rather than hiding the only explanation a beginner gets.
+The command palette is keyboard-first: typing narrows the list, the arrow keys
+move a highlighted row, and Enter runs it. It did not use to — pressing Enter after
+typing did nothing at all, because the search field has no `onSubmitted` and the
+rows are reachable only by Tab (`?` on a bare host: `afterDownEnter open=1
+ran=[]`). The palette now reads the arrows and Enter from an ancestor of the
+field, draws the highlighted row in `OrColors.surfaceSelected`, and puts the
+highlight back on the first match whenever the query changes, so a stale index
+cannot point Enter at a command no longer on screen. `test/command_palette_test.dart`
+holds all five behaviours and fails when the ancestor stops listening.
+
 The command palette's **Show the Introduction** action brings the panel back
 without restarting: a person who dismissed it without reading the machine facts
 has no other route to them, and the panel is the only place the machine warning
