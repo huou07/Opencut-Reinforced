@@ -1,10 +1,16 @@
 # Evidence — 2026-12
 
-Last reviewed: 2026-12-05
+Last reviewed: 2026-12-06
 
 Scope: every dated receipt written in 2026-12, newest day first. The index for the
 whole tree is [../README.md](../README.md); the reporting vocabulary is in
 [../../operations/verification.md](../../operations/verification.md).
+
+## 2026-12-06
+
+| Receipt | Read it when | Filepath |
+|---|---|---|
+| a field kept the number the undo removed | `_selectedInspectorClip` returns null for a clip page whose revision is behind the project's, so `_loadSettings` refreshed the visual fields and skipped the audio read; when the page caught up the rows were drawn again from controllers nothing had re-read. `video-clip-audio` failed `expected "0" but the field holds "12"` on two runs in five; `didUpdateWidget` now reloads when the resolved CLIP arrives (§50) | [2026-12-04/three-controls-that-reached-nothing.md](../2026-12-04/three-controls-that-reached-nothing.md) §50 |
 
 ## 2026-12-05
 

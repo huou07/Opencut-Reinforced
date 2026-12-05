@@ -1,7 +1,7 @@
 # Specification — Workspace and UI shell
 
 Status: READY
-Last reviewed: 2026-12-05
+Last reviewed: 2026-12-06
 
 Scope: the shell slots and destinations, the editor layout, the Library, Settings,
 guided mode, and the interaction rules that every user-visible surface must obey.
@@ -477,10 +477,27 @@ grow in Dart.
   semantics label. A code this build has not learned keeps the general sentence:
   something is missing and asking again is all that is on offer.
 
+- **AC28** The inspector MUST re-read a clip's settings when the resolved CLIP
+  arrives, not only when a revision changes. The shell resolves the selected clip
+  out of the clip page whose `project_revision` matches the project's own
+  (`_selectedInspectorClip` in
+  `apps/or_app/lib/screens/editor_shell_preview_screen.dart`), and a
+  `project_changed` event lands the new revision before the page catches up — so
+  a reload can run with no clip at all, refresh the visual fields, and skip the
+  audio read, whose rows are offered only for a resolved media clip. When the
+  page caught up, the rows were drawn again from text controllers nothing had
+  re-read. Measured on `scripts/ui_scenarios/video-clip-audio.json`: after an
+  undo the `Reduce noise (dB)` field held the pre-undo 12 while the project said
+  0 (`step 33 (expect_value) wrong_value … expected "0" but the field holds
+  "12"`, twice in five runs). `didUpdateWidget` in
+  `apps/or_app/lib/screens/editor_inspector_panel.dart` now also reloads on a
+  change of the resolved clip's id or content kind.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
 |---|---|---|
+| AC28 | `apps/or_app/test/editor_inspector_clip_resolution_test.dart::a clip that resolves after its page only draws fresh audio` — mounts the panel at revision 5 with no clip, then remounts it at the SAME revision with the clip, and asserts the audio settings were read once and the `Reduce noise (dB)` field holds the re-read `0` rather than the `12` it was left with; `scripts/ui_scenarios/video-clip-audio.json` drives the same shape end to end (undo after setting 12 dB). **Proven red** by dropping the two clip conditions: `Expected: <1> / Actual: <0>` with the reason `the resolved clip is read once` | widget + journey |
 | AC1, AC2 | `apps/or_app/test/library_screen_test.dart` (18), `widget_test.dart` | widget |
 | AC27 | `apps/or_app/test/widget_test.dart::the whole failed preview tile is the retry target` (a `PREVIEW_UNAVAILABLE` preview draws *The preview request failed, so nothing came back. Retry to ask again.* as its semantics label, and tapping the tile corner still asks again); `apps/or_app/test/media_preview_kinds_test.dart::a failed preview says which reason it failed for` (each of the four codes, plus an unknown code and a null, mapped). **Proven red** by restoring `final failure = 'Preview unavailable. Retry.';`: `Expected: exactly one matching candidate / Actual: _ElementPredicateWidgetFinder:<Found 0 widgets with a semantics label named "The preview request failed …">` | widget |
 | AC26 | `apps/or_app/test/widget_test.dart::a look the store would not remove says so and stays` — a `deletePreset` that records the name and answers `false`, a `loadPresets` that keeps returning the same look; asserts the store was asked once, the chip is still drawn, and `effect-preset-error` reads the sentence. **Proven red** by restoring the previous body: `Expected: exactly one matching candidate / Actual: _KeyWidgetFinder:<Found 0 widgets with key [<'effect-preset-error'>]: []>` | widget |

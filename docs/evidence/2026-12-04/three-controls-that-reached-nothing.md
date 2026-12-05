@@ -2743,6 +2743,83 @@ Proven red by restoring the fixed line in the tile:
   named "The preview request failed, so nothing came back. Retry to ask again.">
 ```
 
+## 50. The inspector kept the audio numbers of the revision it could not read
+
+`scripts/ui_scenarios/video-clip-audio.json` set `Reduce noise (dB)` to 12, pressed
+`Ctrl/⌘ Z`, and asserted the field was back to `0`. It failed like this on two
+consecutive runs, then passed on five:
+
+```
+step 33 (expect_value) wrong_value: {'key': 'inspector-audio-noise_reduction_db'}
+  - expected "0" but the field holds "12"
+```
+
+The field was not stale because the undo did not happen — the project's own settings
+read `0`. It was stale because the panel never re-read them.
+
+### The mechanism
+
+`apps/or_app/lib/screens/editor_shell_preview_screen.dart` resolves the clip the panel
+is about from `widget.timelineClipPages`, and `_selectedInspectorClip` returns **null**
+for any page whose `projectRevision` is not the project's own. A `project_changed`
+event lands the new project revision in the shell (`apps/or_app/lib/shell/app_shell.dart:4114`
+→ `_refreshProjectState`) *before* the clip page for that revision has been fetched, so
+for a frame or two the shell holds revision 5 while the clip page still says 4, and
+
+- `clip: _selectedInspectorClip` is null,
+- `_showsClipAudio` (`apps/or_app/lib/screens/editor_inspector_panel.dart:1279`) is
+  therefore false, because it needs `clip?.contentKind == media`,
+- `_loadSettings` refreshes the VISUAL fields and skips the audio read entirely.
+
+Then the clip page catches up, the clip resolves, and the audio rows are drawn again
+from `_audioFields` — the controllers still holding the pre-undo text. Nothing re-read
+them, because `didUpdateWidget` only reloads on a change of project id, instance id,
+revision, track id, clip id, or which kind of track is selected. The clip arriving is
+none of those.
+
+Instrumented with temporary `debugPrint` lines in `_loadSettings`, `_writeAudioSettings`
+and `didUpdateWidget` and read out of `apps/or_app/build/ui-harness/run.log`, the two
+shapes are visible:
+
+```
+# failing run             # passing run
+load gen=6 rev=5 clip=<id> audio=false     load gen=6 rev=5 clip=<id> audio=true
+visual returned gen=6 rev=5 …              visual returned gen=6 rev=5 …
+load gen=7 rev=6 clip=<id> audio=false     load gen=7 rev=6 clip=<id> audio=true
+                                           read audio gen=7 noise=0
+```
+
+### The fix
+
+`didUpdateWidget` now also reloads when the resolved clip itself changes
+(`oldWidget.clip?.clipId` / `contentKind`), so the moment the clip page catches up the
+panel re-reads the settings it is about to draw. The comment in the file records the
+measurement, because the condition looks redundant next to `clipId` until you know the
+two arrive in different frames.
+
+### Proof
+
+`apps/or_app/test/editor_inspector_clip_resolution_test.dart::a clip that resolves after
+its page only draws fresh audio` mounts the panel with revision 5 and no clip, then
+remounts it with the clip and the SAME revision, and asserts the audio settings were
+read once and the field holds the re-read `0` rather than the `12` it was left with.
+
+Proven red by dropping the two conditions (so the panel matches the shape it had):
+
+```
+    oldWidget.clip?.clipId != widget.clip?.clipId || …
+→ Expected: <1>
+  Actual: <0>
+  the resolved clip is read once
+```
+
+### What else it says
+
+The journey itself was right to demand this: an undo that leaves a control showing the
+value it undid is the kind of thing a person reports as "undo did not work". Two runs of
+`video-clip-audio` pass after the fix, three consecutive runs pass, and the whole Dart
+suite is green at 1 178 lanes.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

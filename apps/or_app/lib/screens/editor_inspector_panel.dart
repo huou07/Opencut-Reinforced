@@ -807,7 +807,18 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         oldWidget.trackId != widget.trackId ||
         oldWidget.clipId != widget.clipId ||
         oldWidget.isVisualTrack != widget.isVisualTrack ||
-        oldWidget.isAudioTrack != widget.isAudioTrack) {
+        oldWidget.isAudioTrack != widget.isAudioTrack ||
+        // The CLIP itself, not only its id: the shell resolves a clip out of the
+        // clip page whose `project_revision` matches the project it holds, so a
+        // revision that lands before the clip page does leaves this panel
+        // reloading with `clip == null` — the visual fields are refreshed and the
+        // audio ones are skipped, because only a resolved media clip shows them.
+        // When the page catches up the rows are DRAWN again (from `clip`) but no
+        // revision changed, so nothing re-read them. Measured on the
+        // `video-clip-audio` journey: after an undo the "Reduce noise" field held
+        // the pre-undo 12 dB while the project said 0.
+        oldWidget.clip?.clipId != widget.clip?.clipId ||
+        oldWidget.clip?.contentKind != widget.clip?.contentKind) {
       _loadSettings();
       unawaited(_loadTransitionPresets());
     }
