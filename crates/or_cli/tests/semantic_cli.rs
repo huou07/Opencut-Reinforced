@@ -8882,4 +8882,66 @@ fn a_sequence_can_be_filled_without_leaving_the_sequence() {
         tracks.is_empty(),
         "the root timeline must not gain the sequence's track"
     );
+
+    // And the sequence can be READ BACK. `or timeline sequences` answers a summary, so
+    // before this verb existed the only surface that could see the track and clip just
+    // placed was the window: the CLI could create, fill and never verify.
+    let (read, _) = json_success(path_args(
+        &["timeline", "sequence-timeline"],
+        "--project",
+        &path,
+        &["--id", &sequence_id, "--json"],
+    ));
+    let inner_timeline = read["sequence_timeline"]
+        .as_object()
+        .expect("the sequence's own timeline");
+    assert_eq!(
+        inner_timeline["sequence_id"].as_str(),
+        Some(sequence_id.as_str())
+    );
+    let inner_tracks = inner_timeline["tracks"]
+        .as_array()
+        .expect("the sequence's tracks");
+    assert_eq!(inner_tracks.len(), 1, "the track added inside the sequence");
+    let inner_clips = inner_tracks[0]["clips"]
+        .as_array()
+        .expect("the track's clips");
+    assert_eq!(inner_clips.len(), 1, "the clip placed inside the sequence");
+    assert_eq!(
+        inner_clips[0]["clip_id"].as_str(),
+        Some("33333333-3333-4333-8333-333333333333")
+    );
+
+    // The plain-text answer carries the same facts, because a person reading a terminal
+    // is the other caller of this verb: the track, the clip and the sequence's own rate.
+    let text = cli(path_args(
+        &["timeline", "sequence-timeline"],
+        "--project",
+        &path,
+        &["--id", &sequence_id],
+    ));
+    assert!(text.status.success());
+    let said = String::from_utf8_lossy(&text.stdout).into_owned();
+    assert!(said.contains("\"Inner\""), "the sequence's name: {said}");
+    assert!(
+        said.contains("22222222-2222-4222-8222-222222222222"),
+        "the track: {said}"
+    );
+    assert!(
+        said.contains("33333333-3333-4333-8333-333333333333"),
+        "the clip: {said}"
+    );
+
+    // The refusal for a sequence the project does not hold names the reason rather than
+    // answering an empty document.
+    assert_cli_error(
+        path_args(
+            &["timeline", "sequence-timeline"],
+            "--project",
+            &path,
+            &["--id", "99999999-9999-4999-8999-999999999999", "--json"],
+        ),
+        3,
+        "not held by the project",
+    );
 }

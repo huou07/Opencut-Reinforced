@@ -4155,6 +4155,7 @@ const TIMELINE_ACTIONS: &[&str] = &[
     "set-bus",
     "remove-bus",
     "sequences",
+    "sequence-timeline",
     "add-sequence",
     "remove-sequence",
     "rename-sequence",

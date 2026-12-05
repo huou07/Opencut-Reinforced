@@ -1989,6 +1989,60 @@ its modifier` compares key + modifier both ways.
   now expects `Cmd K`/`Ctrl K`, because the guide draws the sheet's own spelling
   (`Ctrl/⌘ K` → `Cmd K`) instead of a second `$commandKey+${keys}` format.
 
+## 37. A query the engine published, no verb reached, and the summary that was mistaken for it
+
+`or_core::query_catalog()` publishes eleven read ids. The CLI named ten of them. The
+eleventh, `project.sequence.timeline`, was answered by the core
+(`crates/or_core/src/application/mod.rs:842`), carried by `QueryResult.sequence_timeline`,
+consumed by the bridge twice (`crates/or_app_bridge/src/api/project.rs:1364`,
+`crates/or_app_bridge/src/api/timeline.rs:2568`) and by `crates/or_app_bridge/src/preview.rs:5283`
+— and reachable from no `or` verb at all:
+
+```
+$ or timeline sequences --project p.orproj --json     # a SUMMARY: id, name, tracks, clips
+{"sequences": [{"id": "7b97…", "name": "Shot A", "tracks": 1, "clips": 0}]}
+$ or timeline tracks --project p.orproj --json        # the ROOT timeline, not the shot's
+{"timeline_tracks_v2": []}
+$ or timeline clips --project p.orproj --track 1111…  # the track inside the shot
+{"error": {"code": "TIMELINE_TRACK_NOT_FOUND", …}}
+```
+
+So the loop the mission cares about — a person or an agent CREATES a sequence, fills it
+through `or timeline in-sequence`, and then verifies what it built — closed only in the
+window. `or timeline in-sequence --help` names the 26 verbs a sequence accepts (§34), and
+nothing could show what those verbs had done.
+
+### The verb
+
+`or timeline sequence-timeline --project PATH|--attach DESCRIPTOR --id SEQUENCE_ID [--json]`
+answers `project.sequence.timeline`. The text form states the sequence's own rate, canvas
+and shutter, its markers, then each track with its state and each clip through `clip_line`,
+a helper the ROOT `or timeline clips` renderer now shares so the two surfaces cannot print
+one clip two ways:
+
+```
+Sequence 7b978f8d-5f8f-49e9-b4e4-1d1aa10467b9 "Shot A" at revision 3:
+Frame rate: 24/1 fps; canvas: 1920x1080; shutter closed (one instant per frame)
+No markers.
+11111111-1111-4111-8111-111111111111 video (0 clips, locked=false, visible=true, muted=false, solo=false)
+```
+
+`--id` that is not a sequence answers `--id must be a sequence ID`; a well-formed id the
+project does not hold answers `TIMELINE_SEQUENCE_NOT_FOUND` / "the sequence this command
+names is not held by the project" rather than an empty document.
+
+### The guard that makes it a class rather than an instance
+
+`crates/or_cli/tests/commands.rs::every_read_the_engine_publishes_is_reachable_from_the_cli`
+walks `or_core::query_catalog()` and fails on any id no CLI source names — the catalog is
+the authority, so a twelfth query cannot be published unreachable. **Proven red** by
+renaming the id in the dispatch: `these query ids are published by the engine and named by
+no CLI verb, so a caller that reads `or queries` cannot reach them:
+["project.sequence.timeline"]`. The read itself is proved end to end in
+`crates/or_cli/tests/semantic_cli.rs::a_sequence_can_be_filled_without_leaving_the_sequence`,
+which now reads its own filled sequence back in JSON and in text — **proven red** by
+dropping the clip lines from the renderer (`the clip: Sequence …`).
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

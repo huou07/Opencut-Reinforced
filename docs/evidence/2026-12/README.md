@@ -14,6 +14,7 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 | a disk that was spent on nothing | you are reclaiming disk space and need to know what is safe | `docs/evidence/2026-12-04/a-disk-that-was-spent-on-nothing.md` |
 | the same disk on two more hosts | you are reclaiming space on Windows or macOS and want the measured rules | `docs/evidence/2026-12-04/the-same-disk-on-two-more-hosts.md` |
 | three controls that reached nothing | you are auditing which features really form a workflow, or why a control in the editor did nothing | `docs/evidence/2026-12-04/three-controls-that-reached-nothing.md` |
+| the read nobody could reach | `or queries` lists an id and you cannot find the verb that answers it — `project.sequence.timeline` had none, so a filled sequence could be read only in the window (§37 of the same page) | `docs/evidence/2026-12-04/three-controls-that-reached-nothing.md` |
 | the chords a guide taught backwards | the in-app guide names a key and you want to know whether it is the key the shell binds — the guide's 24-row copy is gone, `lib/library/shortcut_rows.dart` is the one list, and the zoom step no longer claims `[` / `]` (§36 of the same page) | `docs/evidence/2026-12-04/three-controls-that-reached-nothing.md` |
 
 ## 2026-12-03

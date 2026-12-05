@@ -2375,6 +2375,22 @@ pub(super) fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliE
             }
             Ok(text.trim_end().to_owned())
         }
+        "sequence-timeline" => {
+            let options =
+                Options::parse(action_args, &["--project", "--attach", "--id"], &[], json)?;
+            let (path, attached) = media_project_path(&options, json)?;
+            let sequence_id = required_name(&options, "--id", json)?
+                .parse::<SequenceId>()
+                .map_err(|_| CliError::usage(json, "--id must be a sequence ID"))?;
+            let result = timeline_query(
+                &path,
+                attached,
+                "project.sequence.timeline",
+                json!({ "sequence_id": sequence_id }),
+                json,
+            )?;
+            render_timeline_sequence_timeline(&result, json)
+        }
         "add-sequence" => {
             let options = Options::parse(
                 action_args,
@@ -3570,46 +3586,131 @@ fn render_timeline_clips(result: &QueryResult, json: bool) -> Result<String, Cli
     if page.items.is_empty() {
         lines.push("No clips in this page.".to_owned());
     } else {
-        lines.extend(page.items.iter().map(|clip| match &clip.content {
-            ClipContent::Media {
-                media_id,
-                source_range,
-                playback_rate: _,
-                reversed: _,
-                frozen: _,
-            } => format!(
-                "{} media={} at={} source={} duration={}",
-                clip.clip_id,
-                media_id,
-                format_cli_rational(clip.timeline_start),
-                format_cli_rational(source_range.start()),
-                format_cli_rational(clip.timeline_duration)
-            ),
-            ClipContent::Text { text, .. } => format!(
-                "{} text={:?} at={} duration={}",
-                clip.clip_id,
-                text,
-                format_cli_rational(clip.timeline_start),
-                format_cli_rational(clip.timeline_duration)
-            ),
-            ClipContent::Caption { text, .. } => format!(
-                "{} caption={:?} at={} duration={}",
-                clip.clip_id,
-                text,
-                format_cli_rational(clip.timeline_start),
-                format_cli_rational(clip.timeline_duration)
-            ),
-            ClipContent::Compound { sequence_id } => format!(
-                "{} compound={} at={} duration={}",
-                clip.clip_id,
-                sequence_id,
-                format_cli_rational(clip.timeline_start),
-                format_cli_rational(clip.timeline_duration)
-            ),
-        }));
+        lines.extend(page.items.iter().map(clip_line));
     }
     if let Some(next_offset) = page.next_offset {
         lines.push(format!("Next offset: {next_offset}"));
+    }
+    Ok(lines.join("\n"))
+}
+
+/// One clip as a text line, shared by the root timeline and a held sequence.
+///
+/// The two surfaces answer different queries, and a sequence's clips used to be drawn
+/// only by the window; a CLI that printed a different shape for the same clip would be
+/// a second description of it.
+fn clip_line(clip: &TimelineClipState) -> String {
+    match &clip.content {
+        ClipContent::Media {
+            media_id,
+            source_range,
+            playback_rate: _,
+            reversed: _,
+            frozen: _,
+        } => format!(
+            "{} media={} at={} source={} duration={}",
+            clip.clip_id,
+            media_id,
+            format_cli_rational(clip.timeline_start),
+            format_cli_rational(source_range.start()),
+            format_cli_rational(clip.timeline_duration)
+        ),
+        ClipContent::Text { text, .. } => format!(
+            "{} text={:?} at={} duration={}",
+            clip.clip_id,
+            text,
+            format_cli_rational(clip.timeline_start),
+            format_cli_rational(clip.timeline_duration)
+        ),
+        ClipContent::Caption { text, .. } => format!(
+            "{} caption={:?} at={} duration={}",
+            clip.clip_id,
+            text,
+            format_cli_rational(clip.timeline_start),
+            format_cli_rational(clip.timeline_duration)
+        ),
+        ClipContent::Compound { sequence_id } => format!(
+            "{} compound={} at={} duration={}",
+            clip.clip_id,
+            sequence_id,
+            format_cli_rational(clip.timeline_start),
+            format_cli_rational(clip.timeline_duration)
+        ),
+    }
+}
+
+/// One held sequence, whole: the settings a renderer reads plus every track and clip.
+///
+/// `or timeline sequences` answers a SUMMARY (name, how many tracks, how many clips) and
+/// `project.sequence.timeline` — the query the drill-in panel uses — had no verb at all,
+/// so a caller could create a sequence, add a track inside it and fill it, and then had no
+/// way to read back what it had built. `or timeline in-sequence --help` names the 26 verbs
+/// a sequence accepts; this is the read that closes the loop around them.
+fn render_timeline_sequence_timeline(result: &QueryResult, json: bool) -> Result<String, CliError> {
+    let sequence = result.sequence_timeline.as_ref().ok_or_else(|| {
+        CliError::operation_message(json, "project.sequence.timeline returned no sequence")
+    })?;
+    if json {
+        return Ok(json_string(
+            serde_json::to_value(result).expect("a sequence timeline is serializable"),
+        ));
+    }
+    let rate = sequence
+        .sequence_frame_rate
+        .map(format_cli_rate)
+        .unwrap_or_else(|| "unset".to_owned());
+    let canvas = sequence
+        .sequence_canvas
+        .map(|canvas| format!("{}x{}", canvas.width(), canvas.height()))
+        .unwrap_or_else(|| "unset".to_owned());
+    let mut lines = vec![format!(
+        "Sequence {} \"{}\" at revision {}:",
+        sequence.sequence_id, sequence.name, result.summary.project_revision
+    )];
+    lines.push(format!(
+        "Frame rate: {rate}; canvas: {canvas}; {}",
+        sequence.shutter.summary()
+    ));
+    if sequence.markers.is_empty() {
+        lines.push("No markers.".to_owned());
+    } else {
+        lines.push(format!("{} marker(s):", sequence.markers.len()));
+        lines.extend(sequence.markers.iter().map(|marker| {
+            format!(
+                "  {} at={} label={}",
+                marker.marker_id,
+                format_cli_rational(marker.timeline_time),
+                marker.label
+            )
+        }));
+    }
+    if sequence.tracks.is_empty() {
+        lines.push("No tracks.".to_owned());
+    } else {
+        for track in &sequence.tracks {
+            let kind = match track.kind {
+                TrackKind::Video => "video",
+                TrackKind::Audio => "audio",
+                TrackKind::Text => "text",
+                TrackKind::Caption => "caption",
+            };
+            lines.push(format!(
+                "{} {} ({} clips, locked={}, visible={}, muted={}, solo={})",
+                track.track_id,
+                kind,
+                track.clips.len(),
+                track.state.locked(),
+                track.state.visible(),
+                track.state.muted(),
+                track.state.solo(),
+            ));
+            lines.extend(
+                track
+                    .clips
+                    .iter()
+                    .map(|clip| format!("  {}", clip_line(clip))),
+            );
+        }
     }
     Ok(lines.join("\n"))
 }

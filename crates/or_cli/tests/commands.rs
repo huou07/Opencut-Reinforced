@@ -349,6 +349,35 @@ fn the_text_catalog_says_what_the_json_catalog_says() {
     }
 }
 
+/// Every read the engine publishes must be reachable from the CLI.
+///
+/// `or queries` lists eleven ids and the CLI is the source of truth an agent reads,
+/// but a catalog entry is only a NAME: `project.sequence.timeline` was published,
+/// answered by the bridge, and reached by no verb at all — so a caller could create
+/// a sequence, add a track inside it and fill it with clips, and then had no way to
+/// read back what it had built (`or timeline sequences` answers a summary). The
+/// check is against `or_core::query_catalog()` rather than a list written here, so a
+/// new query cannot be published and left unreachable.
+#[test]
+fn every_read_the_engine_publishes_is_reachable_from_the_cli() {
+    let sources = read_command_sources();
+    let missing: Vec<&str> = or_core::query_catalog()
+        .iter()
+        .map(|descriptor| descriptor.id)
+        .filter(|id| !sources.contains(&format!("\"{id}\"")))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "these query ids are published by the engine and named by no CLI verb, so a \
+         caller that reads `or queries` cannot reach them: {missing:?}"
+    );
+    assert!(
+        or_core::query_catalog().len() >= 11,
+        "the catalog must still hold every read; found {}",
+        or_core::query_catalog().len()
+    );
+}
+
 /// The lane cannot ask the binary which verbs it dispatches, so it embeds the list. That is
 /// the right trade here: the list is the SPEC of the surface, and a verb added without a line
 /// of help is exactly what must fail. When this lane goes red the fix is a help line or a
