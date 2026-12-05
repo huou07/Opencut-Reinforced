@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'package:or_app_bridge/or_app_bridge.dart' as rust;
 
+import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 
 import '../design/or_colors.dart';
@@ -208,7 +209,11 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
       final result = await save(draft.name, draft.licence);
       if (!mounted) return;
       if (!result.ok) {
-        setState(() => _presetError = result.message);
+        setState(
+          () => _presetError = projectErrorMessage(
+            ProjectGatewayException(result.code, result.message),
+          ),
+        );
         return;
       }
       await _loadPresets();

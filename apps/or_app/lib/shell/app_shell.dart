@@ -2585,7 +2585,7 @@ class _AppShellState extends State<AppShell> {
           identical(session, _activeSession)) {
         await _refreshProjectState(session);
       }
-      _showUnavailable(error.message);
+      _showUnavailable(projectErrorMessage(error));
       return false;
     } catch (_) {
       _showUnavailable(
@@ -2798,8 +2798,15 @@ class _AppShellState extends State<AppShell> {
         current,
         rate,
       );
-      if (!result.succeeded && result.message.isNotEmpty) {
-        _showUnavailable(result.message);
+      if (!result.succeeded) {
+        // The sequence settings are refused by code, so the window's one sentence
+        // table answers first: the engine's own text for `INVALID_SEQUENCE_FRAME_RATE`
+        // is a fragment, and a sentence for it already existed and was unreachable.
+        _showUnavailable(
+          projectErrorMessage(
+            ProjectGatewayException(result.errorCode, result.message),
+          ),
+        );
       }
     } on ProjectGatewayException catch (error) {
       _showProjectError(error);
@@ -2859,7 +2866,7 @@ class _AppShellState extends State<AppShell> {
       sequence = await widget.projectGateway.timelineSequenceSettings(session);
       tracks = await widget.projectGateway.listTimelineTracks(session);
     } on ProjectGatewayException catch (error) {
-      _showUnavailable(error.message);
+      _showUnavailable(projectErrorMessage(error));
       return;
     }
     if (!mounted) return;
@@ -3014,7 +3021,7 @@ class _AppShellState extends State<AppShell> {
       setState(() => _projectNotice = notice);
       _openWorkspace();
     } on ProjectGatewayException catch (error) {
-      _showUnavailable(error.message);
+      _showUnavailable(projectErrorMessage(error));
     }
   }
 
@@ -3207,7 +3214,7 @@ class _AppShellState extends State<AppShell> {
       sequence = await widget.projectGateway.timelineSequenceSettings(session);
       tracks = await widget.projectGateway.listTimelineTracks(session);
     } on ProjectGatewayException catch (error) {
-      _showUnavailable(error.message);
+      _showUnavailable(projectErrorMessage(error));
       return null;
     }
     if (!mounted) return null;
@@ -3393,8 +3400,12 @@ class _AppShellState extends State<AppShell> {
         current,
         template.canvas,
       );
-      if (!result.succeeded && result.message.isNotEmpty && mounted) {
-        _showUnavailable(result.message);
+      if (!result.succeeded && mounted) {
+        _showUnavailable(
+          projectErrorMessage(
+            ProjectGatewayException(result.errorCode, result.message),
+          ),
+        );
       }
     } on ProjectGatewayException catch (error) {
       _showProjectError(error);
@@ -4193,7 +4204,7 @@ class _AppShellState extends State<AppShell> {
       }
       return updated;
     } on ProjectGatewayException catch (error) {
-      _reportProjectActionFailure(error.message, onFailure);
+      _reportProjectActionFailure(projectErrorMessage(error), onFailure);
       return null;
     } catch (_) {
       _reportProjectActionFailure('The project action failed.', onFailure);
@@ -4476,7 +4487,7 @@ class _AppShellState extends State<AppShell> {
         destination,
       );
     } on ProjectGatewayException catch (error) {
-      failure = error.message;
+      failure = projectErrorMessage(error);
     }
     if (!mounted) return;
     if (receipt == null) {
@@ -4733,9 +4744,11 @@ class _AppShellState extends State<AppShell> {
     } on ProjectGatewayException catch (error) {
       // The import path reports a precise reason for a file it cannot read:
       // CAPTION_FILE_TOO_LARGE, CAPTION_FORMAT_UNSUPPORTED, CAPTION_FILE_INVALID
-      // or CAPTION_FILE_READ_FAILED. Replacing that with a generic sentence
-      // leaves the user with no way to tell a wrong format from a broken file.
-      _showUnavailable(error.message);
+      // or CAPTION_FILE_READ_FAILED. The table answers none of those, and its
+      // fallback IS `error.message`, so the precise reason still reaches the
+      // person while a code the table does know reads as its sentence instead of
+      // the engine's log line.
+      _showUnavailable(projectErrorMessage(error));
     } catch (_) {
       _showUnavailable('The selected caption file could not be imported.');
     } finally {
@@ -4922,7 +4935,7 @@ class _AppShellState extends State<AppShell> {
         onSuccess: (message) => setState(() => _projectNotice = message),
       );
     } on ProjectGatewayException catch (error) {
-      _showUnavailable(error.message);
+      _showUnavailable(projectErrorMessage(error));
     } on SocketException {
       _showUnavailable(
         'The speech model could not be downloaded. Check your internet connection.',
@@ -5170,7 +5183,8 @@ class _AppShellState extends State<AppShell> {
                                         ) {
                                           if (!dialogContext.mounted) return;
                                           setDialogState(
-                                            () => errorText = error.message,
+                                            () => errorText =
+                                                projectErrorMessage(error),
                                           );
                                         } catch (error) {
                                           if (!dialogContext.mounted) return;
@@ -5248,7 +5262,8 @@ class _AppShellState extends State<AppShell> {
                                         ) {
                                           if (!dialogContext.mounted) return;
                                           setDialogState(
-                                            () => errorText = error.message,
+                                            () => errorText =
+                                                projectErrorMessage(error),
                                           );
                                         } catch (_) {
                                           if (!dialogContext.mounted) return;
@@ -5308,7 +5323,7 @@ class _AppShellState extends State<AppShell> {
         selected.modelId,
       );
     } on ProjectGatewayException catch (error) {
-      _showUnavailable(error.message);
+      _showUnavailable(projectErrorMessage(error));
       return null;
     }
   }
@@ -5358,7 +5373,7 @@ class _AppShellState extends State<AppShell> {
         );
       }
     } on ProjectGatewayException catch (error) {
-      _showUnavailable(error.message);
+      _showUnavailable(projectErrorMessage(error));
     } catch (error) {
       // A refused download (non-HTTPS source, truncated transfer, unreachable
       // network) used to collapse into 'could not be changed', which hides
@@ -6547,7 +6562,7 @@ class _AppShellState extends State<AppShell> {
         ProjectGatewayException(result.errorCode, result.message),
       );
     } on ProjectGatewayException catch (error) {
-      return error.message;
+      return projectErrorMessage(error);
     } catch (_) {
       return 'The sequence "$currentName" could not be removed.';
     }
@@ -7094,7 +7109,7 @@ class _AppShellState extends State<AppShell> {
         clipId: clipId,
       );
     } on ProjectGatewayException catch (error) {
-      _showUnavailable(error.message);
+      _showUnavailable(projectErrorMessage(error));
       return;
     }
     if (!mounted) return;
@@ -7847,7 +7862,9 @@ class _AppShellState extends State<AppShell> {
         reductionDb: 12,
       );
     } on ProjectGatewayException catch (error) {
-      _showUnavailable('Audio cleanup failed: ${error.message}');
+      // The sentence already says what happened; the "Audio cleanup failed:"
+      // prefix in front of it read as a second report of the same thing.
+      _showUnavailable(projectErrorMessage(error));
       return;
     }
     if (!mounted || !identical(session, _activeSession)) return;
@@ -8084,7 +8101,7 @@ class _AppShellState extends State<AppShell> {
       _queueMediaPreviews(session, items);
     } on ProjectGatewayException catch (error) {
       if (mounted && identical(session, _activeSession)) {
-        setState(() => _mediaLoadError = error.message);
+        setState(() => _mediaLoadError = projectErrorMessage(error));
       }
     } catch (_) {
       if (mounted && identical(session, _activeSession)) {
@@ -8157,7 +8174,7 @@ class _AppShellState extends State<AppShell> {
           generation != _mediaRefreshGeneration) {
         return;
       }
-      setState(() => _mediaLoadError = error.message);
+      setState(() => _mediaLoadError = projectErrorMessage(error));
     }
   }
 
@@ -8277,7 +8294,7 @@ class _AppShellState extends State<AppShell> {
         if (_timelineRequestIsCurrent(session, generation)) {
           setState(() {
             _timelineLoading = false;
-            _timelineLoadError = error.message;
+            _timelineLoadError = projectErrorMessage(error);
           });
         }
         return;
@@ -8390,7 +8407,7 @@ class _AppShellState extends State<AppShell> {
       });
     } on ProjectGatewayException catch (error) {
       if (_timelineRequestIsCurrent(session, generation)) {
-        setState(() => _timelineLoadError = error.message);
+        setState(() => _timelineLoadError = projectErrorMessage(error));
       }
     } catch (_) {
       if (_timelineRequestIsCurrent(session, generation)) {
@@ -8448,7 +8465,7 @@ class _AppShellState extends State<AppShell> {
       });
     } on ProjectGatewayException catch (error) {
       if (_timelineRequestIsCurrent(session, generation)) {
-        setState(() => _timelineLoadError = error.message);
+        setState(() => _timelineLoadError = projectErrorMessage(error));
       }
     } catch (_) {
       if (_timelineRequestIsCurrent(session, generation)) {
@@ -8561,7 +8578,7 @@ class _AppShellState extends State<AppShell> {
           generation == _mediaRefreshGeneration) {
         setState(() {
           _mediaLoading = false;
-          _mediaLoadError = error.message;
+          _mediaLoadError = projectErrorMessage(error);
         });
       }
     } catch (_) {
@@ -9065,7 +9082,9 @@ class _AppShellState extends State<AppShell> {
       if (choice == _LeaveChoice.save) {
         final result = await widget.projectGateway.save(tab.session);
         if (!result.succeeded) {
-          _showUnavailable(result.message);
+          _showProjectError(
+            ProjectGatewayException(result.errorCode, result.message),
+          );
           return;
         }
       }

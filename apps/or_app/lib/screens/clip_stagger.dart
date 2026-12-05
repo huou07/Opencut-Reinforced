@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
+import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 import 'clip_motion_presets.dart';
 
@@ -80,15 +81,15 @@ Future<StaggerOutcome> applyStagger({
         animation: next,
       );
       if (!result.succeeded) {
-        failure = result.message.isEmpty
-            ? 'The animation was not saved.'
-            : result.message;
+        failure = projectErrorMessage(
+          ProjectGatewayException(result.errorCode, result.message),
+        );
         break;
       }
       current = result.view ?? current;
       applied.add(step.clipId);
     } on ProjectGatewayException catch (error) {
-      failure = error.message;
+      failure = projectErrorMessage(error);
       break;
     }
   }

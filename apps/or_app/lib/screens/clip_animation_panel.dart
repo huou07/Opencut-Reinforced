@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
+import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 import 'clip_motion_presets.dart';
 
@@ -105,7 +106,7 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
     } on ProjectGatewayException catch (error) {
       if (!mounted || generation != _generation) return;
       setState(() {
-        _error = error.message;
+        _error = projectErrorMessage(error);
         _loading = false;
       });
     }
@@ -129,9 +130,9 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
       if (!result.succeeded) {
         setState(() {
           _saving = false;
-          _error = result.message.isEmpty
-              ? 'The keyframes were not saved.'
-              : result.message;
+          _error = projectErrorMessage(
+            ProjectGatewayException(result.errorCode, result.message),
+          );
         });
         return;
       }
@@ -143,7 +144,7 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _error = error.message;
+        _error = projectErrorMessage(error);
       });
     }
   }
@@ -231,7 +232,7 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
       if (!mounted) return;
       setState(() {
         _tracking = false;
-        _error = error.message;
+        _error = projectErrorMessage(error);
       });
     }
   }

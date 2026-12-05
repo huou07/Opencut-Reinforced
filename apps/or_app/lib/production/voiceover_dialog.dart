@@ -5,6 +5,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
 import '../design/or_colors.dart';
+import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 import 'cloud_voice_service.dart';
 import 'local_tts_server_manager.dart';
@@ -829,7 +830,7 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
     } on LocalTtsException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } on ProjectGatewayException catch (error) {
-      if (mounted) setState(() => _error = error.message);
+      if (mounted) setState(() => _error = projectErrorMessage(error));
     } catch (error) {
       if (mounted) {
         setState(() => _error = 'Voiceover could not be completed: $error');

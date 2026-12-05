@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 import 'music_dialog.dart';
 import 'record_voice_dialog.dart';
@@ -95,7 +96,7 @@ class AudioToolFlows {
     } on VoiceoverException catch (error) {
       unavailable(error.message);
     } on ProjectGatewayException catch (error) {
-      unavailable(error.message);
+      unavailable(projectErrorMessage(error));
     }
   }
 

@@ -4112,6 +4112,39 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a refused shutter change reads as a sentence', (tester) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..shutterAnswer = const ProjectActionResult(
+        succeeded: false,
+        errorCode: 'INVALID_SEQUENCE_SHUTTER',
+        message:
+            'a shutter of 120000 basis points is past the 100000 basis points '
+            'this build accepts',
+      );
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/sequence-shutter-refused.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Sequence shutter refused');
+
+    await tester.tap(find.byKey(const ValueKey('inspector-sequence-shutter')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('360° shutter').last);
+    await tester.pumpAndSettle();
+
+    // The engine's own text for this code is a log line that names basis points;
+    // the table's sentence says what the person can do about it.
+    expect(
+      find.textContaining('longer than three frames at this rate'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('basis points this build accepts'),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('copy and paste recreate the clip at the playhead', (
     tester,
   ) async {
@@ -16256,6 +16289,9 @@ class _FakeProjectGateway implements ProjectGateway {
   double? lastPreviewSpeed;
   ProjectSequenceCanvas? lastSequenceCanvas;
   int lastSequenceShutterBasisPoints = 0;
+
+  /// What the shutter write answers, when a lane needs it to refuse.
+  ProjectActionResult? shutterAnswer;
   int? lastMasterGainMillidecibels;
   int? lastMasterCeilingMillidecibels;
   int? lastExportShortSide;
@@ -16622,7 +16658,7 @@ class _FakeProjectGateway implements ProjectGateway {
     int fractionBasisPoints,
   ) async {
     lastSequenceShutterBasisPoints = fractionBasisPoints;
-    return ProjectActionResult(succeeded: true, view: current);
+    return shutterAnswer ?? ProjectActionResult(succeeded: true, view: current);
   }
 
   @override

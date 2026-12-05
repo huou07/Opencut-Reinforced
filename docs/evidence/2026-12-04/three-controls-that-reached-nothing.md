@@ -1666,6 +1666,119 @@ intents the map holds, so an intent bound but never dispatched by `Actions` woul
 passed — the map's presence is not a working chord. Pressing the keys is the property
 that matters, and it is the one that caught all four.
 
+## 33. A refusal the table could answer still reached the screen as a log line
+
+The table `apps/or_app/lib/project/project_error_message.dart` decides how a
+refusal reads. `crates/or_app_bridge/tests/refusal_sentences.rs` proves every code
+the bridge can raise has a row in it, and section 29 closed the last of those gaps.
+Both are about the TABLE. Nothing asked whether the surface that shows a refusal
+asks for a sentence at all.
+
+### The measurement
+
+`ProjectActionResult.message` is the engine's own text by construction:
+`action_operation_error` copies `error.to_string()` (`crates/or_app_bridge/src/
+api/project.rs:4461`) and `action_error` copies `ProjectBridgeError.message`
+(`:4470`). Both are written for a log. For `INVALID_SEQUENCE_SHUTTER` the engine
+says
+
+```
+a shutter of 12000 basis points is past the 100000 basis points this build accepts
+```
+
+and the table already answered "That shutter is longer than three frames at this
+rate, which this build does not sample. Shorten it, or raise the frame rate."
+Nobody read the second sentence, because the shutter dropdown printed the first:
+
+```dart
+if (!result.succeeded) {
+  OrSnackBar.show(
+    context,
+    result.message.isEmpty ? 'The shutter could not be changed.' : result.message,
+  );
+```
+
+Twenty-four arms had that shape. Eleven of them can show a code the table knows:
+
+| surface | code that has a sentence and never got it |
+|---|---|
+| `lib/screens/editor_shell_preview_screen.dart:1489` (`_setSequenceShutter`) | `INVALID_SEQUENCE_SHUTTER` |
+| `lib/screens/editor_shell_preview_screen.dart:1585` (`_setTimelineMaster`) | `INVALID_MASTER` |
+| `lib/shell/app_shell.dart:2801` (`_applyInitialFrameRate`) | `INVALID_SEQUENCE_FRAME_RATE` |
+| `lib/shell/app_shell.dart:3396` (`_applyTemplateCanvas`) | `INVALID_SEQUENCE_CANVAS` |
+| `lib/screens/editor_timeline_panel.dart:1977` (`_writeSelectionLink`) | `INVALID_CLIP_ID`, `INVALID_ARGUMENTS` |
+| `lib/screens/editor_timeline_panel.dart:2704` (`_commitPointerGesture`) | every code an edit raises |
+| `lib/screens/clip_stagger.dart:83`/`:91` | `REVISION_CONFLICT` |
+| `lib/screens/clip_animation_panel.dart:132`/`:146`/`:235` | `REVISION_CONFLICT`, `TIMELINE_CLIP_NOT_FOUND` |
+| `lib/production/ducking_service.dart:54` | `TIMELINE_NOTHING_TO_DUCK` |
+| `lib/production/music_dialog.dart:297`, `lib/production/voiceover_service.dart:623` | every code their commands raise |
+| `lib/shell/export_flow.dart:268` | `INVALID_SEQUENCE_FRAME_RATE` |
+
+`_writeSelectionLink` made the same refusal read two ways in one gesture: the
+snackbar printed `result.message` and the next line forwarded `result.message`
+again to `onTimelineEditError`.
+
+### The fix
+
+Every arm now asks the table. `projectErrorMessage(ProjectGatewayException(code,
+message))` answers a sentence for a code it knows and falls through to the engine's
+own message for one it does not, so no refusal became less specific.
+
+Two arms deliberately keep the engine's text: `_captionImport`'s comment says the
+import path reports `CAPTION_FILE_TOO_LARGE` / `CAPTION_FORMAT_UNSUPPORTED` /
+`CAPTION_FILE_INVALID` / `CAPTION_FILE_READ_FAILED`, and the table does not answer
+any of the four — "Only SubRip (.srt) and WebVTT (.vtt) are supported." is a better
+sentence than any generic one, so the fallthrough is the correct behaviour, not a
+gap. The comment now says so instead of implying the message is being swallowed.
+
+### The lane
+
+`apps/or_app/test/gateway_refusal_surface_test.dart` reads every
+`on ProjectGatewayException catch` arm out of `lib` by brace matching and refuses
+one that mentions `.message` without asking `projectErrorMessage(`,
+`_showProjectError(` or `failureSentence(`. Two lessons are built into it:
+
+- The arm's own line begins with the `}` that closed the previous arm. Counting the
+  whole line nets zero depth and the reader stops after the header, which made the
+  first version pass against a reverted site. The depth now starts at one and is
+  counted only after the arm's opening brace; a third assertion feeds a three-line
+  sample through the reader so the reader itself is covered.
+- `flutter test` runs with `apps/or_app` as the root, so the bridge sources are at
+  `../../crates/...` from the test file — the same relative shape
+  `bridge_error_guard_test.dart` already uses.
+
+### The behavioural lane
+
+The source scan proves the call is made; one widget lane proves it reaches a
+person. `apps/or_app/test/widget_test.dart`,
+`a refused shutter change reads as a sentence`: `_FakeProjectGateway` gained
+`ProjectActionResult? shutterAnswer;` and `setTimelineSequenceShutter` answers it
+when set, so the lane drives the REAL path (open the project inspector's shutter
+dropdown, pick 360°) against a refusal carrying the engine's own text —
+
+```
+INVALID_SEQUENCE_SHUTTER: a shutter of 120000 basis points is past the 100000
+basis points this build accepts
+```
+
+— and asserts the snackbar holds "longer than three frames at this rate" and does
+NOT hold "basis points this build accepts". Restoring the old
+`result.message.isEmpty ? 'The shutter could not be changed.' : result.message`
+makes it fail, so the sentence is proved to be the table's and not a coincidence of
+wording.
+
+Mutation: restoring `_error = error.message;` in
+`apps/or_app/lib/screens/editor_inspector_panel.dart:1328` fails with
+
+```
+these arms show the engine message where a sentence belongs:
+lib/screens/editor_inspector_panel.dart:1328, lib/shell/app_shell.dart:7864
+```
+
+(the second line is the audio-cleanup arm, which was still printing
+`'Audio cleanup failed: ${error.message}'` — the prefix now goes away with it,
+because the sentence already reports the failure).
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

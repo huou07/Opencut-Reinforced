@@ -1486,9 +1486,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       if (!result.succeeded) {
         OrSnackBar.show(
           context,
-          result.message.isEmpty
-              ? 'The shutter could not be changed.'
-              : result.message,
+          projectErrorMessage(
+            ProjectGatewayException(result.errorCode, result.message),
+          ),
         );
         return;
       }
@@ -1582,9 +1582,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       if (!result.succeeded) {
         OrSnackBar.show(
           context,
-          result.message.isEmpty
-              ? 'The master could not be changed.'
-              : result.message,
+          projectErrorMessage(
+            ProjectGatewayException(result.errorCode, result.message),
+          ),
         );
         return;
       }

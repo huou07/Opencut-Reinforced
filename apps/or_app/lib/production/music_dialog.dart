@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
+import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 import 'ducking_service.dart';
 import 'music_prompt.dart';
@@ -190,7 +191,7 @@ class _MusicDialogState extends State<MusicDialog> {
     } on DuckingException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } on ProjectGatewayException catch (error) {
-      if (mounted) setState(() => _error = error.message);
+      if (mounted) setState(() => _error = projectErrorMessage(error));
     } catch (error) {
       if (mounted) {
         setState(() => _error = 'The music bed could not be added: $error');
@@ -294,7 +295,9 @@ class _MusicDialogState extends State<MusicDialog> {
   ) async {
     if (!result.succeeded) {
       throw MusicException(
-        result.message.isEmpty ? 'Could not $action.' : result.message,
+        projectErrorMessage(
+          ProjectGatewayException(result.errorCode, result.message),
+        ),
       );
     }
     return result.view ?? await widget.gateway.summary(widget.session);

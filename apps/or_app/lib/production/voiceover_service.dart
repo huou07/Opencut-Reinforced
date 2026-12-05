@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 import '../support/host_platform.dart';
 
@@ -620,7 +621,9 @@ class VoiceoverApplier {
   ) async {
     if (!result.succeeded) {
       throw VoiceoverException(
-        result.message.isEmpty ? 'Could not $action.' : result.message,
+        projectErrorMessage(
+          ProjectGatewayException(result.errorCode, result.message),
+        ),
       );
     }
     return result.view ?? await gateway.summary(session);

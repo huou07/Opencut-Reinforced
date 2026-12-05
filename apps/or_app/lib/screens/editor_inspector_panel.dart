@@ -9,6 +9,7 @@ import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../production/effect_kind_naming.dart';
+import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 import '../widgets/or_widgets.dart';
 import 'clip_animation_panel.dart';
@@ -496,7 +497,13 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       licence: draft.licence,
     );
     if (!mounted) return;
-    setState(() => _transitionPresetError = result.ok ? null : result.message);
+    setState(
+      () => _transitionPresetError = result.ok
+          ? null
+          : projectErrorMessage(
+              ProjectGatewayException(result.code, result.message),
+            ),
+    );
     if (result.ok) await _loadTransitionPresets();
   }
 
@@ -1320,7 +1327,7 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       }
     } on ProjectGatewayException catch (error) {
       if (!mounted || generation != _loadGeneration) return;
-      setState(() => _error = error.message);
+      setState(() => _error = projectErrorMessage(error));
     } catch (_) {
       if (!mounted || generation != _loadGeneration) return;
       setState(() => _error = 'Video settings could not be loaded.');
@@ -2732,7 +2739,11 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
         }
       });
     } else {
-      setState(() => _shaderError = result.message);
+      setState(
+        () => _shaderError = projectErrorMessage(
+          ProjectGatewayException(result.errorCode, result.message),
+        ),
+      );
     }
   }
 

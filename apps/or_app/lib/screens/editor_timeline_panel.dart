@@ -10,6 +10,7 @@ import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../motion/motion_library_models.dart';
+import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 import '../widgets/or_widgets.dart';
 import 'clip_motion_presets.dart';
@@ -1972,13 +1973,16 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     );
     if (!mounted) return;
     if (!result.succeeded) {
-      OrSnackBar.show(
-        context,
-        result.message.isEmpty
-            ? 'The clips could not be ${unlink ? 'unlinked' : 'linked'}.'
-            : result.message,
+      // The refusal asks the window's sentence table before it is shown. Printing
+      // `result.message` put the engine's fragment on screen -- "the sequence holds
+      // no clip ..." for a stale selection -- even where the table had a sentence
+      // for the code, and forwarded the same fragment a second time through
+      // `onTimelineEditError`, so one refusal read two ways in one gesture.
+      final sentence = projectErrorMessage(
+        ProjectGatewayException(result.errorCode, result.message),
       );
-      widget.onTimelineEditError?.call(result.message);
+      OrSnackBar.show(context, sentence);
+      widget.onTimelineEditError?.call(sentence);
       return;
     }
     OrSnackBar.show(
@@ -2700,9 +2704,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
       }
     } on ProjectGatewayException catch (error) {
       if (!mounted) return;
-      widget.onTimelineEditError?.call(
-        error.message.isEmpty ? 'The timeline edit failed.' : error.message,
-      );
+      widget.onTimelineEditError?.call(projectErrorMessage(error));
       widget.onRefresh?.call();
     } catch (_) {
       if (!mounted) return;
