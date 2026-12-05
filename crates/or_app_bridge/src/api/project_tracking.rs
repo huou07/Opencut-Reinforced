@@ -565,15 +565,14 @@ mod tracking_tests {
         }
     }
 
-    fn temporary(name: &str) -> PathBuf {
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("a clock")
-            .as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("or-track-{name}-{}-{unique}", std::process::id()));
-        std::fs::create_dir_all(&path).expect("a temporary directory");
-        path
+    /// A scratch folder no other lane holds, removed on the way out.
+    ///
+    /// Same reason as the transition lanes' helper: the name it replaces carried
+    /// only a process id and a clock reading, so two lanes in parallel threads could
+    /// share one folder, and a lane that failed left it behind. `or_scratch` names
+    /// from a counter as well and cleans up on panic.
+    fn temporary(name: &str) -> or_scratch::Scratch {
+        or_scratch::Scratch::new(&format!("track-{name}"))
     }
 
     /// Writes a picture that pans `step` pixels a frame, and plays it back.
@@ -758,7 +757,7 @@ mod tracking_tests {
     #[test]
     fn a_pan_written_into_a_file_comes_back_as_keyframes_on_the_clip() {
         let directory = temporary("round-trip");
-        let handle = host(&directory);
+        let handle = host(directory.path());
         let identity = identity(&handle);
         let rate = handle.set_timeline_sequence_frame_rate(
             identity.project_id.clone(),
@@ -771,7 +770,7 @@ mod tracking_tests {
         );
         assert!(rate.succeeded, "the rate must stick: {}", rate.message);
 
-        let media = panning_clip(&directory, 6, 20);
+        let media = panning_clip(directory.path(), 6, 20);
         let (track_id, clip_id) = clip_on_a_video_track(&handle, &identity, &media, (19, 24));
 
         let view = track(&handle, &identity, &track_id, &clip_id);
@@ -831,7 +830,6 @@ mod tracking_tests {
             animation.opacity_basis_points.is_empty() && animation.scale_x_milli.is_empty(),
             "a translation measurement says nothing about opacity or scale, and must not write them"
         );
-        let _ = std::fs::remove_dir_all(&directory);
     }
 
     /// A project with no frame rate cannot be sampled, and says so.
@@ -842,7 +840,7 @@ mod tracking_tests {
     #[test]
     fn a_sequence_with_no_frame_rate_is_refused_rather_than_guessed_at() {
         let directory = temporary("no-rate");
-        let handle = host(&directory);
+        let handle = host(directory.path());
         let identity = identity(&handle);
         let media = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../or_media/tests/fixtures/tiny_h264_aac.mp4");
@@ -852,7 +850,6 @@ mod tracking_tests {
         assert!(!view.succeeded, "a sequence with no rate cannot be sampled");
         assert_eq!(view.error_code, "NO_SEQUENCE_RATE");
         assert_eq!(view.keyframes, 0, "a refused walk writes nothing");
-        let _ = std::fs::remove_dir_all(&directory);
     }
 
     /// A text clip has no picture, and the refusal says which kind it is.
@@ -863,7 +860,7 @@ mod tracking_tests {
     #[test]
     fn a_text_clip_has_no_picture_to_follow() {
         let directory = temporary("text");
-        let handle = host(&directory);
+        let handle = host(directory.path());
         let identity = identity(&handle);
         let added = handle.add_timeline_track(
             identity.project_id.clone(),
@@ -908,6 +905,5 @@ mod tracking_tests {
         );
         assert!(!view.succeeded, "a title has nothing to follow");
         assert_eq!(view.error_code, "NOT_A_MEDIA_CLIP");
-        let _ = std::fs::remove_dir_all(&directory);
     }
 }

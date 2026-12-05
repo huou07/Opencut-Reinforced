@@ -4698,34 +4698,40 @@ pub(super) mod tests {
         TranscriptionResponse,
     };
     use or_ipc::{ExportRequestHandler, LiveProjectHost, TranscriptionRequestHandler};
+    use std::path::Path;
     use std::sync::Arc;
 
-    pub(crate) struct TestHostDirectory(PathBuf);
+    pub(crate) struct TestHostDirectory(or_scratch::Scratch);
 
     impl TestHostDirectory {
-        pub(crate) fn root(&self) -> &PathBuf {
-            &self.0
+        pub(crate) fn root(&self) -> &Path {
+            self.0.path()
         }
 
+        /// A directory no other lane holds.
+        ///
+        /// This used to be `temp_dir()/or-bridge-test-<pid>-<nanos>` plus
+        /// `create_dir_all`. Both halves were wrong in the same direction: macOS
+        /// resolves `SystemTime::now()` coarsely enough that two lanes running in
+        /// parallel threads read the SAME nanosecond, and `create_dir_all` then
+        /// succeeds on a directory the other lane already owns — so the second
+        /// `create_new` answered
+        ///
+        ///     ProjectFileSessionError { code: DestinationExists, detail: "a file
+        ///     already exists at the new project location" }
+        ///
+        /// on a directory that looked freshly made. It was the only red lane in the
+        /// macOS gate at `88204811` (`358 passed; 1 failed`), and it moved between
+        /// runs because the collision is a race. `or_scratch::Scratch` names its
+        /// directories from a process-wide counter as well as the clock, and removes
+        /// them on the way out including when a lane panics, which is why this is a
+        /// reuse rather than a second copy of the same idea.
         pub(crate) fn new() -> Self {
-            let unique = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos();
-            let path = std::env::temp_dir()
-                .join(format!("or-bridge-test-{}-{unique}", std::process::id()));
-            std::fs::create_dir_all(&path).unwrap();
-            Self(path)
+            Self(or_scratch::Scratch::new("bridge-host"))
         }
 
         fn project(&self) -> PathBuf {
-            self.0.join("unused.orproj")
-        }
-    }
-
-    impl Drop for TestHostDirectory {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            self.root().join("unused.orproj")
         }
     }
 

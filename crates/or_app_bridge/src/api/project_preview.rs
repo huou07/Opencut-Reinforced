@@ -634,17 +634,16 @@ mod clip_transition_preview_tests {
     /// the lane checks the drawn frame against it directly.
     const CLIP_COLOUR: [u8; 3] = [40, 90, 200];
 
-    fn temporary(name: &str) -> PathBuf {
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("a clock")
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "or-clip-preview-{name}-{}-{unique}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&path).expect("a temporary directory");
-        path
+    /// A scratch folder no other lane holds, removed on the way out.
+    ///
+    /// The hand-built name this replaces was `temp_dir()/or-clip-preview-<name>-
+    /// <pid>-<nanos>`: two lanes opening the same label in parallel threads could
+    /// read the same nanosecond and then share one folder, and each cleaned it up
+    /// under the other. `or_scratch` adds a process-wide counter and removes the
+    /// folder even when a lane panics, so the four `remove_dir_all` calls these
+    /// lanes carried are gone with it.
+    fn temporary(name: &str) -> or_scratch::Scratch {
+        or_scratch::Scratch::new(&format!("clip-preview-{name}"))
     }
 
     fn host(directory: &Path) -> ProjectHostHandle {
@@ -794,8 +793,8 @@ mod clip_transition_preview_tests {
     #[test]
     fn the_join_is_drawn_over_the_clips_own_picture() {
         let directory = temporary("own-footage");
-        let handle = host(&directory);
-        let media = painted_clip(&directory, 96, 64);
+        let handle = host(directory.path());
+        let media = painted_clip(directory.path(), 96, 64);
         let ids = prepare(&handle, &media);
         let view = handle.preview_clip_transition(
             ids.project_id.clone(),
@@ -856,7 +855,6 @@ mod clip_transition_preview_tests {
             }
             assert_eq!(pixel[3], 255, "a preview frame is opaque");
         }
-        let _ = std::fs::remove_dir_all(&directory);
     }
 
     /// A portrait clip is fitted inside the swatch, not stretched across it.
@@ -887,8 +885,8 @@ mod clip_transition_preview_tests {
     #[test]
     fn a_clip_with_no_readable_media_is_refused() {
         let directory = temporary("missing-media");
-        let handle = host(&directory);
-        let media = painted_clip(&directory, 96, 64);
+        let handle = host(directory.path());
+        let media = painted_clip(directory.path(), 96, 64);
         let ids = prepare(&handle, &media);
         std::fs::remove_file(&media).expect("the media goes away");
         let view = handle.preview_clip_transition(
@@ -905,15 +903,14 @@ mod clip_transition_preview_tests {
         assert!(!view.ok, "a clip with no picture cannot be previewed");
         assert_eq!(view.code, "MEDIA_UNREADABLE");
         assert!(view.png.is_empty(), "a refused preview draws nothing");
-        let _ = std::fs::remove_dir_all(&directory);
     }
 
     /// An unknown join name is refused rather than defaulted to a dissolve.
     #[test]
     fn an_unknown_join_is_refused() {
         let directory = temporary("unknown-kind");
-        let handle = host(&directory);
-        let media = painted_clip(&directory, 96, 64);
+        let handle = host(directory.path());
+        let media = painted_clip(directory.path(), 96, 64);
         let ids = prepare(&handle, &media);
         let view = handle.preview_clip_transition(
             ids.project_id.clone(),
@@ -928,6 +925,5 @@ mod clip_transition_preview_tests {
         );
         assert!(!view.ok);
         assert_eq!(view.code, "TRANSITION_NOT_FOUND");
-        let _ = std::fs::remove_dir_all(&directory);
     }
 }

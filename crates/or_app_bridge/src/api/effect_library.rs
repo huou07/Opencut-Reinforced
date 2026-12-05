@@ -1716,21 +1716,13 @@ mod lut_import_tests {
     const WARM_FILM: &str = "LUT_1D_SIZE 3\n0.0 0.0 0.05\n0.5 0.45 0.4\n1.0 1.0 0.9\n";
 
     struct Scratch {
-        directory: PathBuf,
+        directory: or_scratch::Scratch,
         project: PathBuf,
     }
 
     impl Scratch {
         fn new(name: &str) -> Self {
-            let directory = std::env::temp_dir().join(format!(
-                "or-lut-import-{name}-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .expect("a clock")
-                    .as_nanos()
-            ));
-            std::fs::create_dir_all(&directory).expect("a temporary directory");
+            let directory = or_scratch::Scratch::new(&format!("lut-import-{name}"));
             let project = directory.join("tables.orproj");
             ProjectFileSession::create_new(project.clone(), "Tables").expect("a new project");
             Self { directory, project }
@@ -1761,12 +1753,6 @@ mod lut_import_tests {
             or_core::LutLibrary::beside_project(&self.project)
                 .root()
                 .to_path_buf()
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.directory);
         }
     }
 
