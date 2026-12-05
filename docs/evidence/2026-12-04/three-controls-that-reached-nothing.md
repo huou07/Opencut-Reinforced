@@ -1472,6 +1472,44 @@ command enum carries — stopped being reported as stale.
 
 Twelve lanes in `crates/or_app_bridge/tests/refusal_sentences.rs` pass; the Dart suite is
 1 147 lanes; `cargo test -p or_app_bridge --lib` is 354 passed / 16 ignored.
+## 30. Fourteen doc comments described the member above or below them
+
+Dart attaches a `///` block to the next declaration, and only when the two are adjacent.
+Nothing in the toolchain says a word when they are not: `flutter analyze` is clean,
+`dart format` is clean, and `dart doc` silently drops the detached block. Inserting a
+member by anchoring on the text before another one is what produces it, which is the same
+failure `scripts/check-lane-attributes.py` catches for `#[test]`.
+
+Three shapes were on this tree, fourteen times over:
+
+| shape | example | what a person reads |
+|---|---|---|
+| block, blank line, declaration | `apps/or_app/lib/screens/editor_viewer_panel.dart:486` (`seekBy`), `apps/or_app/lib/screens/editor_inspector_panel.dart:81`, `apps/or_app/lib/project/recent_projects.dart:89` | the member looks undocumented |
+| block, blank line, SECOND block, one declaration | `apps/or_app/lib/shell/app_shell.dart` — `_subscribeTo` carried `_activateTab`'s two paragraphs while `Future<void> _activateTab(String id)` at `:8956` had none | a function documented by a stranger's prose |
+| two summaries concatenated, no `///` blank line | `apps/or_app/lib/project/project_gateway.dart:749` — `enum ProjectLoudnessTarget` opened "The programme's integrated loudness … The delivery level a loudness correction aims at." | two unrelated paragraphs, one declaration |
+
+The third shape is why the misplacements were invisible to review: every individual
+sentence is true and belongs SOMEWHERE in the file.
+
+All fourteen were moved to the member they describe, and the shape now has a guard:
+`scripts/check-dart-doc-comments.py` (exits 1 and names the file, line and shape).
+`scripts/test_check_dart_doc_comments.py` feeds it twelve cases, including the one that
+matters for false positives — a continuation line that starts lowercase after a full stop
+is the tree's style and is NOT reported, so the merge rule keys on a capitalised line.
+
+Two mutation results:
+
+| mutation | guard |
+|---|---|
+| `/// …content.\n  ///\n  /// Presentation only…` collapsed to two adjacent lines in `apps/or_app/lib/screens/editor_viewer_panel.dart` | `apps/or_app/lib/screens/editor_viewer_panel.dart:486: a second summary with no blank line: Presentation only: no project revision is involved.` |
+| the same guard run against the four files as they were at `f77ad750` (`/tmp/old/`) | nine lines reported, including `project_gateway.dart:1945: a second summary with no blank line: One shader a project holds.` — the sentence that belonged to `ProjectShaderSummary` while it sat above `ProjectSequenceSummary` |
+
+A first attempt at this scan was useless and is worth recording: it looked for a
+capitalised line after a sentence end ANYWHERE, which flagged 757 blocks — the tree's
+house style is a summary sentence followed by explanation. The distinction that works is
+narrower: only a block with NO `///` blank line at all can be a merge, because a block
+that separates its paragraphs has already said where the break is.
+
 
 ## What was NOT done, and why
 

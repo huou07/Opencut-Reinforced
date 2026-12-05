@@ -337,6 +337,21 @@ if ! python3 scripts/check-lane-attributes.py; then
   failed=1
 fi
 
+# A Dart doc comment attaches to the next declaration only when they are adjacent, and
+# nothing says a word when they are not. Three shapes have cost time on this tree: a block
+# followed by a blank line (its declaration reads as undocumented), two blocks above one
+# function (the first is dropped silently), and two summaries concatenated with no `///`
+# blank line (a function reads as documented by two strangers). Inserting a member by
+# anchoring on the text before another one produces the second and third. `flutter analyze`
+# and `dart format` both accept all three.
+if ! python3 scripts/check-dart-doc-comments.py; then
+  failed=1
+fi
+if ! python3 scripts/test_check_dart_doc_comments.py >/dev/null; then
+  python3 scripts/test_check_dart_doc_comments.py || true
+  fail "the Dart doc-comment guard's own checks failed"
+fi
+
 # The acceptance gate's own reporting has to be checkable without running it.
 # It once printed `PROJECT_ACCEPTANCE=FAIL — 0 check(s) failed:` while a lane had
 # just failed, because three hand-written arms set the flag without naming the

@@ -86,6 +86,7 @@ abstract interface class RecentProjectStore {
 }
 
 /// Stores only project locations and display metadata, never project contents.
+///
 /// The canonical project and recovery files remain owned by the Rust core.
 class PersistentRecentProjectStore implements RecentProjectStore {
   PersistentRecentProjectStore({

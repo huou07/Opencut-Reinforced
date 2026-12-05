@@ -78,6 +78,7 @@ int? _basisPercentToBasisPoints(String text) {
 
 /// A corner position in percent, which a pin is allowed to put outside the
 /// frame: `-40` means forty percent of a layer width to the left of the layer.
+///
 /// The bound is the core's `CornerPin::MAX_BASIS_POINTS`, ten layer widths.
 int? _signedBasisPercentToBasisPoints(String text) {
   final value = _finiteNumber(text);
@@ -5616,6 +5617,7 @@ const _visualFieldKeys = [
 ];
 
 /// The eight corner fields, clockwise from the top left, each an x then a y.
+///
 /// Declared as a flat list because that is the order the panel draws them and
 /// the order [values] is read in.
 const _cornerPinFieldKeys = [

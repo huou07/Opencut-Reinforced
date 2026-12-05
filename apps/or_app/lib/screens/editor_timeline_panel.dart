@@ -2183,6 +2183,7 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
   }
 
   /// The full clip dialog, kept for the operations that need exact numbers.
+  ///
   /// Reached from the context menu's "Advanced clip actions…" item.
   Future<void> _openClipDialog(
     ProjectTimelineTrack track,

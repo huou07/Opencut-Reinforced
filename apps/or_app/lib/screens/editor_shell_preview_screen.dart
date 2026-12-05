@@ -839,6 +839,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
 
   /// Presentation preferences change from three places — Settings, the viewer
   /// header and the guided row itself — so they are written through one method.
+  ///
   /// A failed write keeps the in-session value and says so; it never silently
   /// pretends the preference stuck.
   Future<void> _saveEditorSettings(
@@ -1653,8 +1654,6 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     unawaited(_refreshSelectedVisualSettings());
   }
 
-  /// Transform of the selected visual clip, kept in step with the selection so
-  /// the viewer can draw handles without asking the inspector.
   /// Blade mode keeps the pointer a cutting tool until the owner leaves it,
   /// which is how every desktop editor lets you make ten cuts without
   /// re-arming a command for each one.
@@ -1663,6 +1662,9 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   /// Owns the media search field's text so a keystroke re-filters the library
   /// without rebuilding the editor.
   final TextEditingController _mediaSearchController = TextEditingController();
+
+  /// Transform of the selected visual clip, kept in step with the selection so
+  /// the viewer can draw handles without asking the inspector.
   ProjectTimelineVisualSettings? _selectedVisualSettings;
   int _visualSettingsGeneration = 0;
 

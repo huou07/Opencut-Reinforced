@@ -1277,8 +1277,6 @@ class MotionLibraryController extends ChangeNotifier {
 
   // -- draft history ----------------------------------------------------
 
-  /// Undoes the last change to the composition draft. Project history is separate:
-  /// this never touches the project revision.
   /// Restores the previous draft state, or the next one after an undo.
   void _applySnapshot(_SceneSnapshot snapshot) {
     _draftSceneJson = snapshot.sceneJson;
@@ -1294,6 +1292,10 @@ class MotionLibraryController extends ChangeNotifier {
     _notify();
   }
 
+  /// Undoes the last change to the composition draft.
+  ///
+  /// Project history is separate: this never touches the project revision, so a
+  /// draft undo cannot take back an edit that was already applied to the project.
   void undoScene() {
     if (_undoStack.isEmpty) return;
     _redoStack.add(_snapshot());

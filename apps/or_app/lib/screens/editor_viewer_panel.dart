@@ -483,6 +483,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
   }
 
   /// Seek by a signed number of seconds, clamped to the loaded content.
+  ///
   /// Presentation only: no project revision is involved.
   @override
   void seekBy(double seconds) {
@@ -1512,8 +1513,6 @@ class _PreviewRulerPainter extends CustomPainter {
   bool shouldRepaint(covariant _PreviewRulerPainter oldDelegate) => false;
 }
 
-/// `0.5×`, `1.5×`, `2×`: a speed badge reads better as a decimal than as the
-/// canonical `3/2` the model stores.
 /// Transport readout. A configured sequence rate renders SMPTE-style
 /// `HH:MM:SS:FF`; without one it falls back to the clock so the exact rational
 /// pair (`0/1 · 0/1`) never leaks into the primary label.
@@ -1667,6 +1666,8 @@ const _canvasGroups = <_CanvasGroup>[
 
 const _previewSpeeds = <double>[0.25, 0.5, 0.75, 1, 1.5, 2];
 
+/// `0.5×`, `1.5×`, `2×`: a speed badge reads better as a decimal than as the
+/// canonical `3/2` the model stores.
 String _speedLabel(double speed) =>
     speed == speed.roundToDouble() ? speed.toInt().toString() : '$speed';
 

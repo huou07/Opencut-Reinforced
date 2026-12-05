@@ -1,6 +1,6 @@
 # Tooling Inventory
 
-Last reviewed: 2026-11-25
+Last reviewed: 2026-12-05
 
 Scope: the scripts and machine-local tools an agent uses, and what each is for.
 Host-specific commands are in [operations/local-macos.md](../operations/local-macos.md).
@@ -27,6 +27,8 @@ Host-specific commands are in [operations/local-macos.md](../operations/local-ma
 | `scripts/build_windows_ffmpeg.sh` | build the Windows prefix with Media Foundation (`h264_mf`), NVENC, VP9 and AAC; requires the codec prefix to carry `ffnvcodec.pc` first |
 | `scripts/check_doc_links.py`, `scripts/check_doc_freshness.sh`, `scripts/check_doc_routing.py`, `scripts/check_claims.py` | documentation, routing and claim gates |
 | `scripts/check_or_core_deps.py` | keeps `or_core` free of GPU/media/audio/text/AI dependencies |
+| `scripts/check-lane-attributes.py` | fails a Rust test function that asserts but lost its `#[test]`, which `cargo test` reports as every OTHER lane green; inserting a function by anchoring on the text above another one is what consumes the attribute |
+| `scripts/check-dart-doc-comments.py` | fails a Dart `///` block that is not attached to the declaration it describes: a block followed by a blank line, two blocks above one declaration, or two summaries concatenated with no `///` blank line. `flutter analyze` and `dart format` accept all three silently, and the third makes a function read as documented by two strangers; `scripts/test_check_dart_doc_comments.py` feeds the reader twelve cases |
 | `scripts/run_local_lane.sh`, `scripts/run_android_lane.sh` | platform lanes for future/other-platform work |
 | `scripts/stage_desktop_runtime.py` | stage the pinned Whisper engine, the speech adapter and the `or` CLI into any desktop bundle, then start the staged binaries when the target matches the host; the one copy rule for macOS, Linux and Windows |
 | `scripts/test_stage_desktop_runtime.py` | checks that the stager produces the same payload for Linux and Windows bundles and that its smoke check reports a binary that cannot start |

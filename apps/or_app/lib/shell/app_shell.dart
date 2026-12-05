@@ -746,6 +746,7 @@ class _AppShellState extends State<AppShell> {
   String? _projectNotice;
 
   /// A stale-checkpoint notice is the only one that offers a discard action.
+  ///
   /// The kind comes from the recovery outcome, not from parsing the sentence.
   bool get _projectNoticeIsStale =>
       _projectNotice?.startsWith('A stale recovery checkpoint') ?? false;
@@ -8914,11 +8915,6 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
-  /// Brings one tab to the front, opening its project if it is not the active one.
-  ///
-  /// Switching tabs is an **open**, not a swap: the previous tab stays open with
-  /// its own session, so the editor's playhead, selection and unsaved changes for
-  /// it are not discarded by looking at another project.
   /// Points the shell's two event streams at one session.
   ///
   /// The shell holds one subscription pair, so switching tabs has to move them.
@@ -8953,6 +8949,11 @@ class _AppShellState extends State<AppShell> {
     _lastMediaArtifactSequence = BigInt.zero;
   }
 
+  /// Brings one tab to the front, opening its project if it is not the active one.
+  ///
+  /// Switching tabs is an **open**, not a swap: the previous tab stays open with
+  /// its own session, so the editor's playhead, selection and unsaved changes for
+  /// it are not discarded by looking at another project.
   Future<void> _activateTab(String id) async {
     final tab = _tabs.tabFor(id);
     if (tab == null || identical(tab.session, _activeSession)) {

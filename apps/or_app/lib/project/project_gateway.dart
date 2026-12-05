@@ -745,7 +745,6 @@ class ProjectPreviewState {
   ];
 }
 
-/// The programme's integrated loudness, measured the way a delivery spec means it.
 /// The delivery level a loudness correction aims at.
 enum ProjectLoudnessTarget {
   broadcast('Broadcast', -23.0),
@@ -798,6 +797,7 @@ class ProjectLoudnessCorrection {
   final String summary;
 }
 
+/// The programme's integrated loudness, measured the way a delivery spec means it.
 class ProjectLoudness {
   const ProjectLoudness({
     required this.integratedLufs,
@@ -1941,7 +1941,6 @@ class ProjectTimelineTracks {
   final List<ProjectAudioBus> buses;
 }
 
-/// One sequence the project holds, as a picker needs it.
 /// One shader a project holds.
 class ProjectShaderSummary {
   const ProjectShaderSummary({
@@ -1955,6 +1954,7 @@ class ProjectShaderSummary {
   final String source;
 }
 
+/// One sequence the project holds, as a picker needs it.
 class ProjectSequenceSummary {
   const ProjectSequenceSummary({
     required this.id,
@@ -2483,6 +2483,7 @@ class ProjectTimelineVisualSettings {
   final int bypassedEffects;
 
   /// The clip's effect stack in evaluation order, as the bridge's kind codes.
+  ///
   /// The bypass mask is an index into this, so a control that offers a toggle
   /// needs it; a mask without the order cannot say which bit is which effect.
   final List<int> effectStack;
@@ -3849,7 +3850,6 @@ class ProjectTimelineEq {
   );
 }
 
-/// A peak compressor with a soft knee.
 /// A delay line with feedback, as the inspector shows it.
 class ProjectTimelineEcho {
   const ProjectTimelineEcho({
@@ -3929,6 +3929,7 @@ class ProjectTimelineVoiceEnhance {
   );
 }
 
+/// A peak compressor with a soft knee.
 class ProjectTimelineCompressor {
   const ProjectTimelineCompressor({
     this.thresholdMillidecibels = -18000,
