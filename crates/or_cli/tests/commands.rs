@@ -2202,6 +2202,27 @@ fn the_json_flag_stops_being_ours_at_the_separator() {
     .expect("write the argument printer");
     let script = script.to_string_lossy().into_owned();
 
+    // `or tools check node` answers from the catalog, and the catalog can say a
+    // tool is ready while the binary this test shells out to cannot find it: the
+    // gate on macOS runs with the rust toolchain and the FFmpeg shims prepended to
+    // a PATH that has no `/opt/homebrew/bin`, and `check` and `run` then disagree.
+    // Measured on that host: `check node --json` answered `state: ready`, and
+    // `or tools run node -- -e …` answered `Node.js is not ready: node: No such
+    // file or directory (os error 2)` with rc 2. So the precondition this lane
+    // actually needs is the one it is about to rely on: ask the same door it will
+    // pass the flag through, and skip with that door's own words if it refuses.
+    let probe = spawn(&["tools", "run", "node", "--", &script, "--probe"]);
+    if !String::from_utf8_lossy(&probe.stdout).contains("--probe") {
+        let reason = String::from_utf8_lossy(&probe.stderr);
+        println!(
+            "the_json_flag_stops_being_ours_at_the_separator: `or tools run node` cannot \
+             start a script here: {}",
+            reason.trim()
+        );
+        let _ = std::fs::remove_file(&script);
+        return;
+    }
+
     // Past the separator: the tool sees the flag, and the answer is the tool's own text.
     let passed = spawn(&["tools", "run", "node", "--", &script, "--json"]);
     let printed = String::from_utf8_lossy(&passed.stdout);
