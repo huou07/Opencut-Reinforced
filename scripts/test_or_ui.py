@@ -324,6 +324,43 @@ class ScenarioContractCase(unittest.TestCase):
             module.reset_run_stores(report)
             self.assertFalse((report / "usage").exists())
 
+    def test_no_measured_block_times_its_own_settle(self) -> None:
+        # A `measure` block times the wall clock of the steps inside it, so an
+        # action that settles by default puts the HARNESS's budget in the number.
+        # Measured 2026-12-06: `project-open-from-recents` reported p50 1 606 ms
+        # because its tap carried no `settle: false` — `_settle()` alone is about
+        # 340 ms of pumps — and the same block answers p50 162 ms once the tap
+        # stops settling. Four scenarios had the shape, so it is checked here
+        # rather than remembered at each site.
+        acts = {"tap", "secondary_tap", "shift_tap", "long_press", "drag", "key",
+                "enter_text", "scroll", "picker"}
+        offenders = []
+        for path in sorted(SCENARIOS.glob("*.json")):
+            scenario = json.loads(path.read_text(encoding="utf-8"))
+
+            def walk(steps: object) -> None:
+                if not isinstance(steps, list):
+                    return
+                for step in steps:
+                    if not isinstance(step, dict):
+                        continue
+                    if step.get("op") == "measure":
+                        for inner in step.get("steps") or []:
+                            if (isinstance(inner, dict)
+                                    and inner.get("op") in acts
+                                    and inner.get("settle") is not False):
+                                offenders.append(
+                                    f"{path.name}: {step.get('name')} "
+                                    f"{inner.get('op')} settles")
+                        continue
+                    walk(step.get("steps"))
+
+            walk(scenario.get("steps"))
+        self.assertEqual(
+            offenders, [],
+            "a measured step that settles times the harness, not the app; "
+            f"add \"settle\": false: {offenders}")
+
     def test_scroll_until_looks_for_rows_the_viewport_has_not_built_yet(self) -> None:
         # A long list builds a row and then scrolls it out again, so a loop that
         # only looked for a VISIBLE row walked past the one it wanted: measured

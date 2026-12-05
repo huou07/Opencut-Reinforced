@@ -106,7 +106,8 @@
           "op": "tap",
           "selector": {
             "key": "export-project"
-          }
+          },
+          "settle": false
         },
         {
           "op": "wait",
@@ -117,7 +118,8 @@
           "op": "tap",
           "selector": {
             "text": "Continue"
-          }
+          },
+          "settle": false
         },
         {
           "op": "wait",

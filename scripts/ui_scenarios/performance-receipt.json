@@ -1,6 +1,8 @@
 {
  "name": "performance-receipt",
-  "hosts": ["macos"],
+ "hosts": [
+  "macos"
+ ],
  "viewport": {
   "width": 1440,
   "height": 900
@@ -107,7 +109,8 @@
      "op": "tap",
      "selector": {
       "key": "export-project"
-     }
+     },
+     "settle": false
     },
     {
      "op": "wait",
@@ -118,7 +121,8 @@
      "op": "tap",
      "selector": {
       "text": "Continue"
-     }
+     },
+     "settle": false
     },
     {
      "op": "wait",

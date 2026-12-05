@@ -3309,6 +3309,67 @@ one under test (§53 is the first: the bridge guard cut its input at a doc comme
     # → the_json_flag_stops_being_ours_at_the_separator: no usable node on this host:
     #   node: No such file or directory (os error 2) … 1 passed
 
+## 59. The project-open number was measuring the harness
+
+`scripts/ui_scenarios/interaction-latency.json` reported `project-open-from-recents`
+at **p50 1 606–1 691 ms** across four runs on 2026-12-05/06, and the same block had
+been recorded at 1 449.79 ms on the M5 in 2026-11-14
+(`docs/reference/quality.md:409`). Both read like a slow open. They were not.
+
+`measure` times the wall clock of the steps inside it (`_measure`,
+`apps/or_app/integration_test/or_ui_scenario_test.dart:1098`), and `_settle()`
+inside a measured step is 20 × (pump 16 ms + `runAsync` 8 ms) — about **340 ms** of
+harness budget per action. Every other measured block in the file turns that off
+(`"settle": false`) except this one:
+
+```json
+{ "op": "tap", "selector": { "key_regex": "^recent-project-" }, "allow_multiple": true }
+```
+
+The block was also written to measure an action that no longer happens: the tap
+opens a project, and `wait` for `No timeline tracks` then returns in **0.4–1.2 ms**
+because the empty timeline is already drawn. Splitting the block, on this host:
+
+| step | p50 |
+|---|---|
+| the tap alone, settling (the shipped form) | 1 606–1 691 ms |
+| the tap alone, `settle: false` | 6.96–10.46 ms |
+| `wait` for `No timeline tracks` on its own | 0.40–0.85 ms |
+| the two together, `settle: false` | **151.8–162.0 ms** |
+
+The last row is the number the block was always trying to record: a project opens
+from the recents list, and its first frame is on screen, in about 160 ms on this
+host. The 1.4–1.7 s rows were the harness waiting on itself.
+
+**Four scenarios had the shape**, so the rule is held by a check rather than by
+memory: `apps/or_app/test`-style source scanning would not do here — the rule is
+about a JSON file, so the test is hermetic Python.
+`scripts/test_or_ui.py::test_no_measured_block_times_its_own_settle` walks every
+`measure` block in every shipped scenario and fails an action inside one that does
+not carry `"settle": false`. Red: removing it from `export-encode` reports
+`a measured step that settles times the harness, not the app; add "settle": false:
+['export-encode.json: export-end-to-end tap settles']`.
+
+Fixed files: `scripts/ui_scenarios/interaction-latency.json` (the recents tap),
+`export-encode.json`, `export-long.json` and `performance-receipt.json` (the
+`export-project` and `Continue` taps in `export-end-to-end`). Measured after:
+
+| scenario | before | after |
+|---|---|---|
+| `interaction-latency` `project-open-from-recents` | p50 1 606–1 691 ms | **p50 151.8–162.0 ms** |
+| `interaction-latency` `screen-switch-projects-and-home` | p50 133 ms | p50 120 ms (unchanged within noise) |
+| `interaction-latency` `preview-frame-step-forward-and-back` | p50 6.8 ms | p50 6.6 ms (unchanged) |
+| `export-encode` `export-end-to-end` | p50 3 179 ms | p50 **760 ms** |
+
+The export row is the same defect on a path where it matters more: a three-second
+export was reported at 3.2 s because two taps inside it each paid 340 ms, and the
+`Continue` tap paid it twice over (settle plus the dialog's own animation).
+
+`apps/or_app/build/ui-harness/run.log` also carries the shell's own timings — a
+temporary `debugPrint` showed `openProject=4ms summary=1ms fetches=71ms
+startProject=78ms` for one open, which is what told us the remaining wall clock was
+not in the gateway.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

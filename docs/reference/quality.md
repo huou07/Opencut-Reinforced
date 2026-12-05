@@ -411,6 +411,16 @@ change:
   moved backwards is the export dialog's p95 (165.3 → 231.1 ms); it is a debug-lane
   wall clock on a machine also running a UI sweep, so it is recorded rather than
   acted on, and the p50 is the number to compare.
+- **A correction, 2026-12-06**: the `project open from recents 1 449.79 ms` in the
+  row above measured the harness, not the app. `measure` times the wall clock of
+  the steps inside it, and `_settle()` is about 340 ms of pumps per action; the
+  block's tap was the only one in the file without `"settle": false`. Split on
+  this host: tap alone settling 1 606–1 691 ms, tap alone without settling
+  7–10 ms, the shipped pair without settling **151.8–162.0 ms**. `export-encode`'s
+  `export-end-to-end` moved from 3 179 ms to **760 ms** for the same reason, and
+  `scripts/test_or_ui.py::test_no_measured_block_times_its_own_settle` now refuses
+  the shape in any shipped scenario
+  (`docs/evidence/2026-12-04/three-controls-that-reached-nothing.md` §59).
 
 ### A cached title costs no key (2026-11-14)
 
