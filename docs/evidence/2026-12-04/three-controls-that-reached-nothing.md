@@ -1652,6 +1652,15 @@ Mutation results:
 | the three new bindings removed | `the sheet prints these chords and pressing them does nothing: ['Ctrl/⌘ N (New project)', 'Ctrl/⌘ O (Open project)', 'Ctrl/⌘ , (Settings)']`; `the menu bar prints these chords and nothing binds them: [keyN, keyO, comma]`; widget lane `Expected: exactly one matching candidate / Actual: Found 0 widgets with key [<'new-project-name'>]` with reason `⌘N has to open the new-project dialog` |
 | the command spelling of the folder import removed | `every chord the sheet prints actually dispatches` fails on `Ctrl/⌘ ⇧ I (Import a folder)` |
 
+The library's Guide tab carried the same third row independently —
+`apps/or_app/lib/library/usage_guide.dart:247` is `GuideShortcut('Shift+I', 'Import
+folder', command: true)`, which `apps/or_app/lib/screens/library_screen.dart:1193`
+renders as `Cmd+Shift+I` / `Ctrl+Shift+I` — so two surfaces told a person to press a
+modifier form nothing handled. One binding repaired both; the guide's rows stay checked as
+prose (`apps/or_app/test/library_catalog_test.dart` asserts none of them hard-codes
+`Cmd+` or `Ctrl+`), not as chords, because its spellings (`Left / Right`, `Alt+Arrow`) are
+English rather than keys.
+
 A dead end worth recording: the first version of the dispatch lane only collected the
 intents the map holds, so an intent bound but never dispatched by `Actions` would have
 passed — the map's presence is not a working chord. Pressing the keys is the property
