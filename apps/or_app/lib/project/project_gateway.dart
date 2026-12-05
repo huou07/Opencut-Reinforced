@@ -328,6 +328,21 @@ abstract interface class ProjectLutHandle {
   /// Every `.cube` the project's folder holds, sorted by name.
   Future<List<String>> listLuts();
 
+  /// Stores a `.cube` file the person picked in the project's own table folder.
+  ///
+  /// `name` empty means the file's own stem, which is the name the table already
+  /// has everywhere else; a name is what a clip stores, so a typed one is kept.
+  /// Answers the stored table, so the inspector can reload the list it draws and
+  /// a lane can read what arrived.
+  Future<ProjectLutImport> importLut({required String path, String name = ''});
+
+  /// Removes a table from the project's folder, answering whether one was there.
+  ///
+  /// A clip that names it keeps the name: the renderer already reports a table it
+  /// cannot resolve, and rewriting a grade because a folder was tidied would be
+  /// the app editing the project behind the person.
+  Future<bool> removeLut(String name);
+
   /// Every shader this project holds, with its source, for the inspector's picker.
   ///
   /// A shader is chosen by NAME in the clip's settings, so the list is what a person
@@ -555,6 +570,29 @@ class ProjectPresetSave {
   final bool ok;
   final String code;
   final String message;
+}
+
+/// What adding a `.cube` to a project's folder did.
+class ProjectLutImport {
+  const ProjectLutImport({
+    required this.ok,
+    required this.code,
+    required this.message,
+    required this.name,
+    required this.size,
+    required this.is3d,
+  });
+
+  final bool ok;
+  final String code;
+  final String message;
+
+  /// The name the table is stored under, which is what a clip references.
+  final String name;
+
+  /// The number of points on a side, so a picker can say what arrived.
+  final int size;
+  final bool is3d;
 }
 
 /// Exact project time. `secondsForDisplay` is for layout and ruler labels only.

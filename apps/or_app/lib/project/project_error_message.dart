@@ -437,6 +437,22 @@ String projectErrorMessage(
   'INVALID_CURVE' => 'One of these curve points is outside what the curve can hold. Put it back between 0 and 100 % at a point that is not shared with another.',
   'INVALID_LUT' => 'The table intensity has to stay between 0 and 100 %.',
   'LUT_STORAGE' => 'This project has no file on disk yet, so it has no lookup-table folder to read. Save the project, then import the table.',
+  // The library's own wrapper code, for the paths that name no parser refusal — a file
+  // read at apply time rather than at import, for instance. The import path unwraps to
+  // the parser's sentence, which is the one that names the line to look at.
+  'LUT_INVALID' => 'That table could not be read as a .cube. Re-export it, and check that it starts with a LUT_1D_SIZE or LUT_3D_SIZE line.',
+  'LUT_INVALID_NAME' => 'That file\'s name cannot be a table name: use letters, numbers, spaces, dashes, underscores or dots, up to 60 characters, and no leading dot.',
+  'LUT_MISSING' => 'This project holds no table under that name. Add the .cube from the inspector, or pick another table.',
+  'LUT_TOO_LARGE' => 'That .cube is larger than the 8 MB a lookup table may be. A 65-point table is about 1.7 MB, so the file may not be a table at all.',
+  // The parser's own refusals. A `.cube` is a text format people edit by hand and
+  // write from other tools, so these are the sentences a grade that "did nothing"
+  // actually needs — each names the line of the file to look at.
+  'LUT_NO_HEADER' => 'That file is not a lookup table: a .cube needs a LUT_1D_SIZE or LUT_3D_SIZE line before its values. Check that the file was not saved as a photograph or a video by mistake.',
+  'LUT_SIZE_OUT_OF_RANGE' => 'That table declares a size outside the 2 to 65 points a side this build reads. Re-export it at a size in that range.',
+  'LUT_BAD_VALUE' => 'One of the values in that table is not a number between 0 and 1. A .cube holds one red, green and blue value per line — check for a blank line or a stray header among them.',
+  'LUT_COUNT_MISMATCH' => 'That table declares one size and holds another number of values, so part of it would be ignored. Re-export it, and check that the size line matches the values.',
+  'LUT_AMBIGUOUS_KIND' => 'That file declares both a 1D and a 3D size, so which one to read is anyone\'s guess. Keep one of the two size lines and import again.',
+  'LUT_BAD_DOMAIN' => 'That table declares a value range other than 0 to 1, which this build does not rescale. Export it in the 0 to 1 domain, which is what Resolve and ffmpeg write by default.',
   'INVALID_SHADER_REFERENCE' => "This shader's intensity has to stay between 0 and 100 %, and every value it reads has to be inside the range it declares.",
   'INVALID_KEYFRAME_EASING' => 'That easing is not one this build knows. Choose linear, ease in, ease out, ease in and out, or a spring.',
   'INVALID_PLAYBACK_RATE' => 'That speed cannot be written exactly: a clip’s rate has to be a whole-number ratio. Pick a speed from the list instead of typing one.',

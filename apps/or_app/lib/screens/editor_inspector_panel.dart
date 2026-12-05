@@ -324,6 +324,7 @@ class EditorInspectorPanel extends StatefulWidget {
     this.onSetSequenceFrameRate,
     this.sequenceShutterBasisPoints = 0,
     this.onSetSequenceShutter,
+    this.pickLutTable,
     required this.onUpdate,
     required this.onUpdateAudio,
     this.onUpdatePlaybackRate,
@@ -358,6 +359,14 @@ class EditorInspectorPanel extends StatefulWidget {
   /// Zero is the closed shutter, and it is the default a project that never
   /// asked for one is in.
   final int sequenceShutterBasisPoints;
+
+  /// Asks the host for one `.cube` file to add to this project's table folder.
+  ///
+  /// The inspector does not open file dialogs itself: which panel a host offers,
+  /// and whether a sandboxed build may read the answer, is the host's business.
+  /// Null means the host has no way to pick one, and then no import control is
+  /// drawn — which is what keeps this row honest on a build without a picker.
+  final Future<String?> Function()? pickLutTable;
   final ValueChanged<int>? onSetSequenceShutter;
   final int trackCount;
   final int clipCount;
@@ -2686,6 +2695,122 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     );
   }
 
+  /// Adds one picked `.cube` to this project's table folder.
+  ///
+  /// The file is read by the bridge, not here, because the eight-megabyte cap is a
+  /// fact about the file: a host that answered with the bytes would already have
+  /// loaded something this build refuses to store. A stored table is offered
+  /// immediately — a person who picked a table and cannot find it in the menu would
+  /// reasonably conclude the import failed.
+  Future<void> _importLut() async {
+    final handle = widget.session;
+    final pick = widget.pickLutTable;
+    if (handle is! ProjectLutHandle || pick == null) return;
+    final luts = handle as ProjectLutHandle;
+    final path = await pick();
+    if (path == null || path.isEmpty || !mounted) return;
+    setState(() => _saving = true);
+    final ProjectLutImport imported;
+    try {
+      imported = await luts.importLut(path: path);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _lutError = 'That table could not be added: ${failureSentence(error)}';
+      });
+      return;
+    }
+    if (!mounted) return;
+    final refusal = imported.ok
+        ? null
+        : projectErrorMessage(
+            ProjectGatewayException(imported.code, imported.message),
+          );
+    final names = imported.ok ? await luts.listLuts() : const <String>[];
+    if (!mounted) return;
+    setState(() {
+      _saving = false;
+      _lutError = refusal;
+      if (!imported.ok) return;
+      _lutNames
+        ..clear()
+        ..addAll(names);
+      // Choosing the table that was just added is what the person meant by
+      // importing it; leaving the menu on "No table" would hide the work.
+      _lutName = imported.name;
+      _lutPercent = 100;
+      _updateLut = true;
+    });
+  }
+
+  /// Removes the named table from this project's folder.
+  ///
+  /// A clip that still names it keeps naming it: the renderer already reports a
+  /// name it cannot resolve, and quietly ungrading every clip that used the table
+  /// would be the app editing a grade nobody asked it to touch.
+  Future<void> _forgetLut(String name) async {
+    final handle = widget.session;
+    if (handle is! ProjectLutHandle) return;
+    final luts = handle as ProjectLutHandle;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Remove "$name"?'),
+        content: const Text(
+          'The table is deleted from this project. Clips that use it keep naming '
+          'it, and the renderer will say the table is missing until another is '
+          'chosen.',
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('inspector-visual-lut-remove-cancel'),
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Keep'),
+          ),
+          TextButton(
+            key: const ValueKey('inspector-visual-lut-remove-accept'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (yes != true || !mounted) return;
+    setState(() => _saving = true);
+    bool removed;
+    try {
+      removed = await luts.removeLut(name);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _lutError =
+            'That table could not be removed: ${failureSentence(error)}';
+      });
+      return;
+    }
+    if (!mounted) return;
+    final names = await luts.listLuts();
+    if (!mounted) return;
+    setState(() {
+      _saving = false;
+      _lutError = removed
+          ? null
+          : 'There was no table called "$name" left to remove.';
+      _lutNames
+        ..clear()
+        ..addAll(names);
+      if (!_lutNames.contains(_lutName)) {
+        _lutName = '';
+        _updateLut = true;
+      }
+    });
+  }
+
+  /// The last table import's or removal's refusal, shown beside the picker.
+  String? _lutError;
+
   /// Opens the shader editor for the selected shader, or for a new one.
   ///
   /// Creating or editing a shader RELOADS the library afterwards, because the picker
@@ -2882,6 +3007,43 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                   });
                 },
         ),
+        if (widget.pickLutTable != null) ...[
+          const SizedBox(height: OrSpacing.x1),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  key: const ValueKey('inspector-visual-lut-import'),
+                  onPressed:
+                      widget.busy || _saving || _loading || widget.trackLocked
+                      ? null
+                      : () => unawaited(_importLut()),
+                  child: const Text('Add a .cube table'),
+                ),
+              ),
+              if (_lutName.isNotEmpty) ...[
+                const SizedBox(width: OrSpacing.x2),
+                IconButton(
+                  key: const ValueKey('inspector-visual-lut-remove'),
+                  tooltip: 'Remove this table from the project',
+                  icon: const Icon(Icons.delete_outline, size: 16),
+                  onPressed:
+                      widget.busy || _saving || _loading || widget.trackLocked
+                      ? null
+                      : () => unawaited(_forgetLut(_lutName)),
+                ),
+              ],
+            ],
+          ),
+        ],
+        if (_lutError != null) ...[
+          const SizedBox(height: OrSpacing.x1),
+          Text(
+            _lutError!,
+            key: const ValueKey('inspector-visual-lut-error'),
+            style: TextStyle(color: OrColors.danger, fontSize: OrType.tinySize),
+          ),
+        ],
         if (_lutName.isNotEmpty) ...[
           const SizedBox(height: OrSpacing.x1),
           Row(

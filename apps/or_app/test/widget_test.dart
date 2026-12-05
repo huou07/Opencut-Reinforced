@@ -4920,6 +4920,183 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a lookup table is added from the row that lists tables', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _tableProjectGateway('graded');
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/graded.orproj'
+      ..companionInputPath = '/tmp/picked/warm-film.cube';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Graded cut');
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-graded-clip')));
+    await tester.pumpAndSettle();
+
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey('inspector-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-visual-lut-import'),
+    );
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('inspector-visual-lut-import')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('inspector-visual-lut-import')));
+    await tester.pumpAndSettle();
+
+    // The picker was asked for a `.cube` and nothing else: the extension filter is
+    // what stops a person at the dialog instead of after the bridge reads a file.
+    expect(picker.lastCompanionInputExtensions, ['cube']);
+    final session = gateway.lastSession!;
+    expect(
+      session.importedLuts.single.path,
+      '/tmp/picked/warm-film.cube',
+      reason: 'the path is what crosses the seam; the bridge reads the file',
+    );
+    // The new table is offered at once, and it is the one now chosen: a person who
+    // picked a table and still saw "No table" would think the import had failed.
+    expect(session.lutNames, ['warm-film']);
+    expect(
+      tester
+          .widget<DropdownButton<String>>(
+            find.byKey(const ValueKey('inspector-visual-lut')),
+          )
+          .value,
+      'warm-film',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a table that is not a table says why in words', (tester) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _tableProjectGateway('refused');
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/refused.orproj'
+      ..companionInputPath = '/tmp/picked/holiday.jpg.cube';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Refused table');
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-refused-clip')));
+    await tester.pumpAndSettle();
+
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey('inspector-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-visual-lut-import'),
+    );
+    gateway.lastSession!.importAnswer = const ProjectLutImport(
+      ok: false,
+      code: 'LUT_NO_HEADER',
+      message: 'A .cube file needs a LUT_1D_SIZE or LUT_3D_SIZE line before its values.',
+      name: '',
+      size: 0,
+      is3d: false,
+    );
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('inspector-visual-lut-import')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('inspector-visual-lut-import')));
+    await tester.pumpAndSettle();
+
+    final error = find.byKey(const ValueKey('inspector-visual-lut-error'));
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-visual-lut-error'),
+    );
+    expect(error, findsOneWidget, reason: 'a refused table is not silence');
+    final text = tester.widget<Text>(error).data!;
+    expect(
+      text.contains('LUT_NO_HEADER'),
+      isFalse,
+      reason: 'a wire code is not a sentence: \'$text\'',
+    );
+    // The app's OWN words, not the engine's: the table's sentence says what the file
+    // probably is, which the engine cannot — a raw `message` would pass a check that
+    // looked only for "needs a LUT_1D_SIZE line" and fail the person holding it.
+    expect(text, contains('not a lookup table'));
+    // Nothing was stored, so the menu still offers nothing.
+    expect(gateway.lastSession!.lutNames, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a table is removed from the row that shows it', (tester) async {
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _tableProjectGateway('forget');
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/forget.orproj'
+      ..companionInputPath = '/tmp/picked/warm-film.cube';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Forget a table');
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-forget-clip')));
+    await tester.pumpAndSettle();
+
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey('inspector-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await _scrollInspectorTo(
+      tester,
+      scrollable,
+      const ValueKey('inspector-visual-lut-import'),
+    );
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('inspector-visual-lut-import')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('inspector-visual-lut-import')));
+    await tester.pumpAndSettle();
+
+    // Keep has to be a real answer, not a decoration.
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('inspector-visual-lut-remove')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('inspector-visual-lut-remove')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('inspector-visual-lut-remove-cancel')),
+    );
+    await tester.pumpAndSettle();
+    expect(gateway.lastSession!.removedLuts, isEmpty);
+
+    await tester.tap(find.byKey(const ValueKey('inspector-visual-lut-remove')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('inspector-visual-lut-remove-accept')),
+    );
+    await tester.pumpAndSettle();
+
+    final session = gateway.lastSession!;
+    expect(session.removedLuts, ['warm-film']);
+    expect(session.lutNames, isEmpty);
+    // The table that left can no longer be the one this layer names.
+    expect(
+      tester
+          .widget<DropdownButton<String>>(
+            find.byKey(const ValueKey('inspector-visual-lut')),
+          )
+          .value,
+      isNull,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('the four stylize looks reach the clip through the inspector', (
     tester,
   ) async {
@@ -6157,6 +6334,16 @@ void main() {
 
     // Backing out of the question removes nothing: the answer is a file on
     // disk and the store keeps no undo.
+    //
+    // `ensureVisible` rather than the scroll above: the row that lists saved
+    // transitions sits above a section whose height depends on what the project
+    // holds, so a scroll that stops as soon as the key EXISTS can leave the icon
+    // under the pinned Apply row — the finder finds it and the tap lands on the
+    // wrong widget.
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('transition-forget-saved-saved-by-mistake')),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(
       find.byKey(const ValueKey('transition-forget-saved-saved-by-mistake')),
     );
@@ -15406,6 +15593,31 @@ Future<void> _mountClipWorkspace(
 /// a finder for a row below the fold matches nothing and `scrollUntilVisible`
 /// cannot start. This walks the scroll position instead, stopping as soon as the
 /// widget exists or a step moves nothing.
+/// A one-clip video project for the inspector's lookup-table row.
+///
+/// The clip is selected by tapping `timeline-clip-<prefix>-clip`, so the prefix keeps
+/// the lanes apart in one file.
+_FakeProjectGateway _tableProjectGateway(String prefix) {
+  final clip = ProjectTimelineClip(
+    clipId: '$prefix-clip',
+    mediaId: '$prefix-media',
+    timelineStart: ProjectRationalTime(BigInt.zero, 1),
+    sourceStart: ProjectRationalTime(BigInt.zero, 1),
+    timelineDuration: ProjectRationalTime(BigInt.from(2), 1),
+  );
+  return _FakeProjectGateway()
+    ..initialTimelineTracks = [
+      ProjectTimelineTrack(
+        trackId: '$prefix-track',
+        kind: ProjectTimelineTrackKind.video,
+        clipCount: 1,
+      ),
+    ]
+    ..initialTimelineClips = {
+      '$prefix-track': [clip],
+    };
+}
+
 Future<void> _scrollInspectorTo(
   WidgetTester tester,
   Finder scrollable,
@@ -19004,7 +19216,8 @@ int _compareRational(ProjectRationalTime left, ProjectRationalTime right) =>
       right.numerator * BigInt.from(left.denominator),
     );
 
-class _FakeSession implements ProjectSessionHandle, ProjectTransitionHandle {
+class _FakeSession
+    implements ProjectSessionHandle, ProjectTransitionHandle, ProjectLutHandle {
   _FakeSession(this.path, this.view);
 
   final String path;
@@ -19033,6 +19246,96 @@ class _FakeSession implements ProjectSessionHandle, ProjectTransitionHandle {
 
   /// The transitions this session says are saved, in the order it lists them.
   final List<ProjectTransitionPreset> transitionPresets = [];
+
+  /// The `.cube` tables this project's folder holds, and every pick that arrived.
+  ///
+  /// A list rather than a map because that is what the inspector draws, and the
+  /// picks are recorded so a lane can assert the PATH the host was asked for —
+  /// the file is read by the bridge, so this seam only ever carries it.
+  final List<String> lutNames = [];
+  final List<({String path, String name})> importedLuts = [];
+  final List<String> removedLuts = [];
+
+  /// What `importLut` answers; by default it stores the table it was handed, the
+  /// way the bridge does, so the list the inspector redraws matches the file.
+  ProjectLutImport? importAnswer;
+
+  @override
+  Future<List<String>> listLuts() async => List.of(lutNames);
+
+  @override
+  Future<ProjectLutImport> importLut({
+    required String path,
+    String name = '',
+  }) async {
+    importedLuts.add((path: path, name: name));
+    final answer =
+        importAnswer ??
+        ProjectLutImport(
+          ok: true,
+          code: '',
+          message: '',
+          name: name.isNotEmpty
+              ? name
+              : path
+                    .split(Platform.pathSeparator)
+                    .last
+                    .replaceFirst(RegExp(r'\.cube$', caseSensitive: false), ''),
+          size: 3,
+          is3d: false,
+        );
+    if (answer.ok && !lutNames.contains(answer.name)) lutNames.add(answer.name);
+    return answer;
+  }
+
+  @override
+  Future<bool> removeLut(String name) async {
+    removedLuts.add(name);
+    final before = lutNames.length;
+    lutNames.remove(name);
+    return lutNames.length != before;
+  }
+
+  @override
+  Future<List<ProjectShaderSummary>> listShaders() async => const [];
+
+  // The inspector's LUT row is what these lanes drive; a shader edit is a dialog
+  // of its own, so these answer a refusal rather than inventing a library.
+  @override
+  Future<ProjectActionResult> addShader(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String name,
+    required String source,
+  }) async => const ProjectActionResult(
+    succeeded: false,
+    errorCode: 'UNSUPPORTED_CLIP_CONTENT',
+    message: 'this fake holds no shader library',
+  );
+
+  @override
+  Future<ProjectActionResult> updateShader(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String shaderId,
+    required String name,
+    required String source,
+  }) async => const ProjectActionResult(
+    succeeded: false,
+    errorCode: 'UNSUPPORTED_CLIP_CONTENT',
+    message: 'this fake holds no shader library',
+  );
+
+  @override
+  Future<ProjectActionResult> removeShader(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String shaderId,
+  }) async => const ProjectActionResult(
+    succeeded: false,
+    errorCode: 'UNSUPPORTED_CLIP_CONTENT',
+    message: 'this fake holds no shader library',
+  );
 
   /// Every save the surface asked for, so a lane can assert both the name, which
   /// cut it meant AND the terms it was saved under.

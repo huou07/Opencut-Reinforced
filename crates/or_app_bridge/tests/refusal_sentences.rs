@@ -713,6 +713,51 @@ fn every_tracking_refusal_has_a_sentence_in_the_app_table() {
     );
 }
 
+/// Every code a lookup table can be refused with, from the enums that decide them.
+///
+/// Two enums, one surface: the library (`LutLibraryError` — a name, a missing table, a
+/// file past the cap, a folder that will not write) and the parser it wraps
+/// (`LutError` — the file is not a table). `or lut import` has always answered both, and
+/// the window's table answered neither until a `.cube` could be picked in the inspector.
+fn lut_refusal_codes() -> Vec<String> {
+    let mut codes: Vec<String> = Vec::new();
+    for file in [
+        "../../crates/or_core/src/lut_library.rs",
+        "../../crates/or_core/src/lut.rs",
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
+        let source = fs::read_to_string(&path).expect("the lookup table enums are readable");
+        for piece in source.split("=> \"LUT_").skip(1) {
+            let Some(close) = piece.find('"') else {
+                continue;
+            };
+            codes.push(format!("LUT_{}", &piece[..close]));
+        }
+    }
+    codes.sort();
+    codes.dedup();
+    codes
+}
+
+#[test]
+fn every_lookup_table_refusal_has_a_sentence_in_the_app_table() {
+    let codes = lut_refusal_codes();
+    assert!(
+        codes.len() >= 11,
+        "both lookup table enums must be found; got {codes:?}"
+    );
+    let sentences = app_sentences();
+    let missing: Vec<String> = codes
+        .into_iter()
+        .filter(|code| !sentences.contains(code))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "a person would read the engine's own words for {missing:?}; \
+         add them to apps/or_app/lib/project/project_error_message.dart"
+    );
+}
+
 /// Every code noise reduction can answer, from the enum that decides them.
 ///
 /// `crates/or_app_bridge/src/api/project_media.rs` answered every cleanup failure with

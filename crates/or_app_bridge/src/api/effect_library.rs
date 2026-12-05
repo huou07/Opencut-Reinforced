@@ -19,6 +19,35 @@ pub struct ProjectLutView {
     pub is_3d: bool,
 }
 
+/// What adding a `.cube` to the project's folder did.
+///
+/// The table's own size and kind travel back with it, because the picker that
+/// asks for the file cannot read a `.cube` and the list it reloads afterwards
+/// would otherwise say nothing about what arrived.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectLutImportView {
+    pub ok: bool,
+    pub code: String,
+    pub message: String,
+    /// The name the table is stored under, which is what a clip references.
+    pub name: String,
+    pub size: u32,
+    pub is_3d: bool,
+}
+
+impl ProjectLutImportView {
+    fn failed(code: &str, message: &str) -> Self {
+        Self {
+            ok: false,
+            code: code.to_owned(),
+            message: message.to_owned(),
+            name: String::new(),
+            size: 0,
+            is_3d: false,
+        }
+    }
+}
+
 /// One catalogue entry as the browser needs it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EffectCatalogEntryView {
@@ -855,6 +884,20 @@ pub(crate) fn effect_values(
     }
 }
 
+/// A library refusal's own code and sentence.
+///
+/// A `.cube` that does not parse is the case this exists for: the library wraps
+/// the parser's error, and reporting the wrapper would answer `LUT_INVALID` for a
+/// file missing its header, one whose values are not numbers and one declaring
+/// both a 1D and a 3D size — three different mistakes with three different
+/// sentences. The parser's code is the one a person can act on.
+fn lut_refusal(error: &or_core::LutLibraryError) -> (&'static str, String) {
+    match error {
+        or_core::LutLibraryError::Invalid(inner) => (inner.code(), inner.message().to_owned()),
+        other => (other.code(), other.message()),
+    }
+}
+
 /// Where the presets live, so the panel can say it rather than looking empty.
 pub fn effect_preset_root() -> String {
     or_core::PresetStore::default().root().display().to_string()
@@ -1475,6 +1518,105 @@ impl ProjectHostHandle {
             })
             .collect()
     }
+
+    /// Stores a `.cube` file in the project's own table folder.
+    ///
+    /// The path is read HERE rather than handed to the engine as bytes: an
+    /// eight-megabyte cap is about the FILE, so the size is asked of the
+    /// filesystem before the text is loaded, and the text is what the library
+    /// parses — so the folder can never hold a file this build would refuse to
+    /// apply.
+    ///
+    /// An empty `name` takes the file's own stem, which is the name the table
+    /// already has everywhere else and the rule `or lut import` applies. A name
+    /// is what a clip stores, so a caller that typed one keeps it.
+    pub fn import_lut(&self, path: String, name: String) -> ProjectLutImportView {
+        let Some(project_path) = self.host.project_path() else {
+            return ProjectLutImportView::failed(
+                or_core::LutLibraryError::Storage.code(),
+                "This project has no file on disk yet, so it has no lookup-table folder to write.",
+            );
+        };
+        let file = std::path::Path::new(&path);
+        let name = if name.trim().is_empty() {
+            match file
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+            {
+                Some(stem) => stem,
+                None => {
+                    return ProjectLutImportView::failed(
+                        or_core::LutLibraryError::InvalidName.code(),
+                        "That file has no name to store a table under.",
+                    );
+                }
+            }
+        } else {
+            name
+        };
+        let metadata = match std::fs::metadata(file) {
+            Ok(metadata) => metadata,
+            Err(_) => {
+                return ProjectLutImportView::failed(
+                    or_core::LutLibraryError::Storage.code(),
+                    "That .cube file could not be read.",
+                );
+            }
+        };
+        if metadata.len() > or_core::MAX_LUT_FILE_BYTES {
+            let library = or_core::LutLibrary::beside_project(&project_path);
+            return ProjectLutImportView::failed(
+                or_core::LutLibraryError::TooLarge.code(),
+                &format!(
+                    "A .cube larger than 8 MB is not a table this build reads, so nothing was \
+                     added to {}.",
+                    library.root().display()
+                ),
+            );
+        }
+        let text = match std::fs::read_to_string(file) {
+            Ok(text) => text,
+            Err(_) => {
+                return ProjectLutImportView::failed(
+                    or_core::LutLibraryError::Invalid(or_core::LutError::NoHeader).code(),
+                    "That file is not text, so it cannot be a .cube table.",
+                );
+            }
+        };
+        let library = or_core::LutLibrary::beside_project(&project_path);
+        if let Err(error) = library.import(&name, &text) {
+            let (code, message) = lut_refusal(&error);
+            return ProjectLutImportView::failed(code, &message);
+        }
+        match library.load(&name) {
+            Ok(lut) => ProjectLutImportView {
+                ok: true,
+                code: String::new(),
+                message: format!("Added {name}"),
+                name,
+                size: lut.size() as u32,
+                is_3d: lut.is_3d(),
+            },
+            Err(error) => {
+                let (code, message) = lut_refusal(&error);
+                ProjectLutImportView::failed(code, &message)
+            }
+        }
+    }
+
+    /// Removes a table from the project's folder. Answers whether one was there.
+    ///
+    /// A clip that names the table keeps its reference: the renderer already
+    /// reports a name it cannot resolve, and rewriting a person's grade because
+    /// they tidied a folder would be the app editing their project behind them.
+    pub fn remove_lut(&self, name: String) -> bool {
+        let Some(project_path) = self.host.project_path() else {
+            return false;
+        };
+        or_core::LutLibrary::beside_project(&project_path)
+            .remove(&name)
+            .unwrap_or(false)
+    }
 }
 
 #[cfg(test)]
@@ -1559,5 +1701,189 @@ mod track_stack_tests {
         // A known name with a missing required value is also nothing.
         assert!(EffectReference::from_wire_values("gaussian_blur", None, None, None).is_none());
         let _ = entry("brightness", Some(1), false);
+    }
+}
+
+#[cfg(test)]
+mod lut_import_tests {
+    use super::{ProjectHostHandle, ProjectLutImportView};
+    use crate::preview::PreviewRuntime;
+    use or_core::ProjectFileSession;
+    use or_ipc::LiveProjectHost;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+
+    const WARM_FILM: &str = "LUT_1D_SIZE 3\n0.0 0.0 0.05\n0.5 0.45 0.4\n1.0 1.0 0.9\n";
+
+    struct Scratch {
+        directory: PathBuf,
+        project: PathBuf,
+    }
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let directory = std::env::temp_dir().join(format!(
+                "or-lut-import-{name}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .expect("a clock")
+                    .as_nanos()
+            ));
+            std::fs::create_dir_all(&directory).expect("a temporary directory");
+            let project = directory.join("tables.orproj");
+            ProjectFileSession::create_new(project.clone(), "Tables").expect("a new project");
+            Self { directory, project }
+        }
+
+        fn write(&self, name: &str, text: &str) -> String {
+            let path = self.directory.join(name);
+            std::fs::write(&path, text).expect("a written file");
+            path.display().to_string()
+        }
+
+        fn host(&self) -> ProjectHostHandle {
+            ProjectHostHandle {
+                host: LiveProjectHost::in_process_with_runtimes(
+                    ProjectFileSession::open(self.project.clone()).expect("the project opens"),
+                    None,
+                    None,
+                    None,
+                ),
+                project_path: self.project.clone(),
+                media_artifact_service: None,
+                transcription_service: None,
+                preview_runtime: Arc::new(PreviewRuntime::new()),
+            }
+        }
+
+        fn folder(&self) -> PathBuf {
+            or_core::LutLibrary::beside_project(&self.project)
+                .root()
+                .to_path_buf()
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.directory);
+        }
+    }
+
+    /// Adding a picked `.cube` stores it under the file's own name, and the list
+    /// the inspector reloads afterwards is the authority on what arrived.
+    ///
+    /// This is the round trip the panel performs: pick a file, import, reload the
+    /// dropdown. A table written but not listed would leave a person unable to
+    /// pick the file they just chose.
+    #[test]
+    fn a_picked_cube_is_stored_under_its_own_name_and_listed() {
+        let scratch = Scratch::new("named");
+        let host = scratch.host();
+        let source = scratch.write("warm-film.cube", WARM_FILM);
+
+        let imported: ProjectLutImportView = host.import_lut(source, String::new());
+        assert!(imported.ok, "the table was refused: {}", imported.message);
+        assert_eq!(
+            imported.name, "warm-film",
+            "the stem is the name a clip stores"
+        );
+        assert_eq!(imported.size, 3);
+        assert!(!imported.is_3d);
+        assert!(
+            scratch.folder().join("warm-film.cube").is_file(),
+            "the table was not written into {}",
+            scratch.folder().display()
+        );
+        let listed: Vec<String> = host.list_luts().into_iter().map(|lut| lut.name).collect();
+        assert_eq!(listed, vec!["warm-film".to_owned()]);
+    }
+
+    /// A name a person typed is the name the clip will carry.
+    #[test]
+    fn a_stated_name_is_the_name_it_is_stored_under() {
+        let scratch = Scratch::new("stated");
+        let host = scratch.host();
+        let source = scratch.write("anything.cube", WARM_FILM);
+
+        let imported = host.import_lut(source, "House Warm".to_owned());
+        assert!(imported.ok, "the table was refused: {}", imported.message);
+        assert_eq!(imported.name, "House Warm");
+        assert!(scratch.folder().join("House Warm.cube").is_file());
+    }
+
+    /// A file that is not a table this build reads is refused BY NAME, and the
+    /// folder is left as it was: `import` parses before it writes, so a refusal
+    /// here is what keeps an unreadable `.cube` out of a project.
+    #[test]
+    fn a_cube_that_does_not_parse_is_refused_and_writes_nothing() {
+        let scratch = Scratch::new("invalid");
+        let host = scratch.host();
+        let source = scratch.write("broken.cube", "0.0 0.0 0.0\n");
+
+        let imported = host.import_lut(source, String::new());
+        assert!(!imported.ok);
+        assert_eq!(imported.code, "LUT_NO_HEADER");
+        assert_eq!(
+            imported.message,
+            "A .cube file needs a LUT_1D_SIZE or LUT_3D_SIZE line before its values."
+        );
+        assert!(
+            host.list_luts().is_empty(),
+            "a refused table must not appear in the folder"
+        );
+    }
+
+    /// An eight-megabyte cap is about the file, so it is answered from the
+    /// filesystem rather than after loading the text.
+    #[test]
+    fn a_file_past_the_cap_is_refused_before_it_is_read() {
+        let scratch = Scratch::new("too-large");
+        let host = scratch.host();
+        let path = scratch.directory.join("huge.cube");
+        std::fs::write(&path, WARM_FILM).expect("a table");
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("the file opens");
+        file.set_len(or_core::MAX_LUT_FILE_BYTES + 1)
+            .expect("the file is grown");
+
+        let imported = host.import_lut(path.display().to_string(), String::new());
+        assert!(!imported.ok);
+        assert_eq!(imported.code, "LUT_TOO_LARGE");
+        assert!(
+            imported.message.contains("not a table this build reads"),
+            "the refusal has to say why: {}",
+            imported.message
+        );
+        assert!(host.list_luts().is_empty());
+    }
+
+    /// Removing a table answers whether one was there, and asking twice is not
+    /// an error: the second answer is simply `false`.
+    #[test]
+    fn removing_a_table_says_whether_one_was_there() {
+        let scratch = Scratch::new("remove");
+        let host = scratch.host();
+        let source = scratch.write("warm-film.cube", WARM_FILM);
+        assert!(host.import_lut(source, String::new()).ok);
+
+        assert!(host.remove_lut("warm-film".to_owned()));
+        assert!(host.list_luts().is_empty());
+        assert!(!host.remove_lut("warm-film".to_owned()));
+    }
+
+    /// The root the refusal names is the folder beside the project, so a person
+    /// can open it.
+    #[test]
+    fn the_folder_is_the_one_beside_the_project() {
+        let scratch = Scratch::new("folder");
+        let folder = scratch.folder();
+        let root: &Path = Path::new(&folder);
+        assert_eq!(
+            root.file_name().and_then(|name| name.to_str()),
+            Some(".tables.or-luts")
+        );
     }
 }

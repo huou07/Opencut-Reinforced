@@ -305,6 +305,22 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required String clipId,
   });
 
+  /// Stores a `.cube` file in the project's own table folder.
+  ///
+  /// The path is read HERE rather than handed to the engine as bytes: an
+  /// eight-megabyte cap is about the FILE, so the size is asked of the
+  /// filesystem before the text is loaded, and the text is what the library
+  /// parses — so the folder can never hold a file this build would refuse to
+  /// apply.
+  ///
+  /// An empty `name` takes the file's own stem, which is the name the table
+  /// already has everywhere else and the rule `or lut import` applies. A name
+  /// is what a clip stores, so a caller that typed one keeps it.
+  Future<ProjectLutImportView> importLut({
+    required String path,
+    required String name,
+  });
+
   /// Imports one file as ordinary media, recording no catalogue asset.
   Future<ProjectActionResult> importMedia({
     required String projectId,
@@ -768,6 +784,13 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required BigInt expectedRevision,
     required List<String> candidates,
   });
+
+  /// Removes a table from the project's folder. Answers whether one was there.
+  ///
+  /// A clip that names the table keeps its reference: the renderer already
+  /// reports a name it cannot resolve, and rewriting a person's grade because
+  /// they tidied a folder would be the app editing their project behind them.
+  Future<bool> removeLut({required String name});
 
   Future<ProjectActionResult> removeMedia({
     required String projectId,

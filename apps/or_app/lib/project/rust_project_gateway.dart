@@ -3718,6 +3718,25 @@ class _RustProjectSession
   }
 
   @override
+  Future<ProjectLutImport> importLut({
+    required String path,
+    String name = '',
+  }) async {
+    final imported = await host.importLut(path: path, name: name);
+    return ProjectLutImport(
+      ok: imported.ok,
+      code: imported.code,
+      message: imported.message,
+      name: imported.name,
+      size: imported.size,
+      is3d: imported.is3D,
+    );
+  }
+
+  @override
+  Future<bool> removeLut(String name) => host.removeLut(name: name);
+
+  @override
   Future<ProjectActionResult> addShader(
     ProjectSessionHandle session,
     ProjectReadModel current, {

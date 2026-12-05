@@ -1847,6 +1847,7 @@ class _AppShellState extends State<AppShell> {
               onInsertMotionClip: _addMaterializedIllustration,
               pickMotionImage: _pickMotionImage,
               pickMotionScene: _pickMotionScene,
+              pickLutTable: _pickLutTable,
               onImportCaptions: _importTimelineCaptions,
               onExportCaptions: _exportTimelineCaptions,
               onGenerateCaptions: _generateCaptions,
@@ -2357,6 +2358,32 @@ class _AppShellState extends State<AppShell> {
   /// takes no type filter at all. One labelled file dialog matches the control,
   /// and the extension is still checked afterwards because a platform picker is
   /// a hint, not a guarantee.
+  /// Asks for one `.cube` lookup table to add to the open project.
+  ///
+  /// The extension is checked here as well as offered to the panel, because a
+  /// platform picker is a hint and not a guarantee: a file with any other
+  /// extension is refused before the bridge reads it.
+  Future<String?> _pickLutTable() async {
+    try {
+      final source = await widget.projectFilePicker.openCompanionInput(
+        label: 'Lookup table (.cube)',
+        extensions: const ['cube'],
+      );
+      if (source == null || source.isEmpty) return null;
+      if (!source.toLowerCase().endsWith('.cube')) {
+        _showUnavailable('Choose a lookup table (.cube).');
+        return null;
+      }
+      return source;
+    } on ProjectSafStorageException catch (error) {
+      _showUnavailable(error.message);
+      return null;
+    } catch (_) {
+      _showUnavailable('A lookup table could not be selected.');
+      return null;
+    }
+  }
+
   Future<String?> _pickMotionScene() async {
     try {
       final source = await widget.projectFilePicker.openCompanionInput(

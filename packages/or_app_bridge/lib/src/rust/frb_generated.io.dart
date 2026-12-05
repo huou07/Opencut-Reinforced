@@ -696,6 +696,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ProjectLutImportView dco_decode_project_lut_import_view(dynamic raw);
+
+  @protected
   ProjectLutView dco_decode_project_lut_view(dynamic raw);
 
   @protected
@@ -1773,6 +1776,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectLoudnessCorrectionView sse_decode_project_loudness_correction_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectLutImportView sse_decode_project_lut_import_view(
     SseDeserializer deserializer,
   );
 
@@ -3111,6 +3119,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_loudness_correction_view(
     ProjectLoudnessCorrectionView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_lut_import_view(
+    ProjectLutImportView self,
     SseSerializer serializer,
   );
 

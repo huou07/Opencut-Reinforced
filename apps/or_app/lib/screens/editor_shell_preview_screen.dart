@@ -99,6 +99,7 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onInsertMotionClip,
     this.pickMotionImage,
     this.pickMotionScene,
+    this.pickLutTable,
     this.onImportCaptions,
     this.onExportCaptions,
     this.onExport,
@@ -269,6 +270,11 @@ class EditorShellPreviewScreen extends StatefulWidget {
 
   /// Returns one `.ormotion.json` path, or null when the picker is cancelled.
   final Future<String?> Function()? pickMotionScene;
+
+  /// Returns one `.cube` file to add to the open project's table folder, or null
+  /// when the picker is cancelled. The inspector reads the file through the
+  /// bridge, so only the path crosses this seam.
+  final Future<String?> Function()? pickLutTable;
   final VoidCallback? onImportCaptions;
   final VoidCallback? onExportCaptions;
 
@@ -2882,6 +2888,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                             )
                           : EditorInspectorPanel(
                               showHeader: widget.assistant == null,
+                              pickLutTable: widget.pickLutTable,
                               isProjectWorkspace: widget.isProjectWorkspace,
                               project: widget.project,
                               gateway: widget.projectGateway,
@@ -3435,6 +3442,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             return SizedBox(
               height: height,
               child: EditorInspectorPanel(
+                pickLutTable: widget.pickLutTable,
                 isProjectWorkspace: widget.isProjectWorkspace,
                 project: widget.project,
                 gateway: widget.projectGateway,

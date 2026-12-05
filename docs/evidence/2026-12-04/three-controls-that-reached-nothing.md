@@ -2276,6 +2276,71 @@ printed the value. The first draft of both lanes used the key event and asserted
 against a callback the harness could never call; the lanes now use the platform
 action, which is what a real keyboard sends.
 
+## 42. A lookup table could be named but never added
+
+The inspector's LOOKUP TABLE dropdown (`key: 'inspector-visual-lut'`) lists
+`<project>.or-luts/*.cube` through `ProjectLutHandle.listLuts()` →
+`crates/or_app_bridge/src/api/effect_library.rs:1464 pub fn list_luts`, and the
+strength slider beside it writes the grade. Nowhere in the window was there a way
+to ADD one. `grep -rn "importLut\|import_lut"` over `crates/or_app_bridge/src`,
+`packages/or_app_bridge/lib/src/rust/api/*.dart` and `apps/or_app/lib` answered
+nothing; `or lut import --project P --file PATH.cube` existed in the CLI alone. A
+person who bought a `.cube` had to know that the tables live in a folder whose name
+is the project's own path plus `.or-luts`, and copy the file there by hand.
+`scripts/ui_scenarios/lut-look.json` stages exactly that (`fixtures:
+["lut:crates/or_core/tests/fixtures/warm-film.cube"]`), which is how the gap stayed
+invisible: the journey provided the state the product could not produce.
+
+The shader half of the same row was already symmetric — `_editShader`,
+`ShaderEditorDialog`, `inspector-visual-shader-edit` — so a person could write a
+shader in the window and not add a table.
+
+**What was added.** The bridge gained `import_lut(path, name)` and `remove_lut(name)`
+(`crates/or_app_bridge/src/api/effect_library.rs`), answering
+`ProjectLutImportView { ok, code, message, name, size, is3D }`. The cap is answered
+from the FILESYSTEM (`std::fs::metadata` before `read_to_string`) because eight
+megabytes is a fact about the file, not about the parse — a host that handed the
+bytes over would already have loaded something this build refuses to store. The
+library parses before it writes (`LutLibrary::import` writes `.cube.tmp` then
+renames), so the folder can never hold a table this build would not apply.
+
+One defect inside the new lane, worth keeping: `LutLibrary::import` WRAPS the
+parser's error, so a first version answered `LUT_INVALID` for a file with no header
+— three different mistakes (no header, a value that is not a number, both a 1D and a
+3D size declared) collapsed into one code. `fn lut_refusal(&LutLibraryError)` unwraps
+`Invalid(inner)` to the parser's own code and sentence, and both the import and the
+reload path go through it.
+
+**The window.** `EditorInspectorPanel.pickLutTable` (`Future<String?> Function()?`)
+carries the seam: null means the host has no picker, and then no import control is
+drawn at all — which is what keeps the row honest on a build without one. The shell
+supplies `_pickLutTable` (`openCompanionInput(label: 'Lookup table (.cube)',
+extensions: const ['cube'])`, plus its own extension check, because a platform
+picker is a hint and not a guarantee). The inspector reads the file through the
+bridge, so only a PATH crosses the seam.
+
+`inspector-visual-lut-import` adds; `inspector-visual-lut-remove` deletes after an
+`AlertDialog` (`inspector-visual-lut-remove-cancel` "Keep" /
+`inspector-visual-lut-remove-accept` "Remove"); `inspector-visual-lut-error` shows
+the refusal. The stored table is offered AND chosen at once — a person who picked a
+table and still saw "No table" would reasonably conclude the import failed. A
+removal that leaves a clip naming the table keeps the name: the renderer already
+says a table is missing, and quietly ungrading a clip would be the app editing a
+grade nobody asked it to touch.
+
+**Sentences.** `LUT_INVALID_NAME`, `LUT_MISSING`, `LUT_TOO_LARGE`, `LUT_INVALID` and
+the six parser codes gained app sentences, and
+`every_lookup_table_refusal_has_a_sentence_in_the_app_table`
+(`crates/or_app_bridge/tests/refusal_sentences.rs`) reads BOTH enums
+(`LutLibraryError`, `LutError`) rather than a hand-written list, with a floor of
+eleven so a broken read fails loudly.
+
+**Mutations.** Removing the import control entirely → the lane dies at
+`Bad state: No element` in `ensureVisible`. Replacing the sentence with
+`imported.message` → `Expected: contains 'not a lookup table' / Actual: 'A .cube file
+needs a LUT_1D_SIZE or LUT_3D_SIZE line before its values.'`. Returning early from
+`_forgetLut` after the confirmation → `Expected: ['warm-film'] / Actual: []`.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
