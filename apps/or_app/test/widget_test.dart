@@ -3167,6 +3167,73 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('Enter does what the marker dialogs\' buttons do', (
+    tester,
+  ) async {
+    // Both dialogs autofocus a single-line name field and offer one obvious
+    // button. Typing a name and pressing Enter is the shape every desktop app
+    // teaches, so it has to run the same command the button runs.
+    _setViewport(tester, const Size(1280, 800));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'marker-enter-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 0,
+        ),
+      ];
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: _FakeProjectPicker()..savePath = '/tmp/marker-enter.orproj',
+    );
+    await _createProject(tester, 'Marker enter');
+
+    await _tapTimelineCreate(tester, 'Add marker at playhead');
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('timeline-marker-time')),
+      '2/1',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('timeline-marker-label')),
+      'Typed and entered',
+    );
+    await tester.pump();
+    // A TextField learns about Enter from the platform's text-input action, not
+    // from a key event in the widget tree, so this is the honest shape: measured
+    // first, `sendKeyEvent(enter)` never reaches `onSubmitted` in a widget test.
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(
+      gateway.addTimelineMarkerCalls,
+      1,
+      reason: 'Enter in the label field has to add the marker',
+    );
+    expect(gateway.lastMarkerLabel, 'Typed and entered');
+    expect(find.text('Typed and entered'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('timeline-marker-marker-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('timeline-marker-rename-marker-1')),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('timeline-marker-rename-label-marker-1')),
+      'Renamed by Enter',
+    );
+    await tester.pump();
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(
+      gateway.renameTimelineMarkerCalls,
+      1,
+      reason: 'Enter in the rename field has to rename the marker',
+    );
+    expect(gateway.lastMarkerLabel, 'Renamed by Enter');
+  });
+
   testWidgets('marker ruler uses canonical marker commands for all actions', (
     tester,
   ) async {

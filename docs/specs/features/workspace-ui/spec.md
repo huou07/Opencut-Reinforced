@@ -437,11 +437,28 @@ grow in Dart.
   at a command the person is no longer looking at. Enter on an empty result list
   MUST run nothing and leave the palette open.
 
+- **AC25** A dialog that autofocuses a single-line text field MUST run its primary
+  action when Enter is pressed, and the field's `onSubmitted` MUST call the SAME
+  function the button calls rather than a second copy of it. Two dialogs broke
+  this — the marker "Add"/"Rename" dialogs in
+  `apps/or_app/lib/screens/editor_timeline_panel.dart` and
+  `apps/or_app/lib/screens/editor_timeline_actions.dart`, whose fields had no
+  `onSubmitted` at all, and the motion library's "Save scene to library" dialog —
+  and a sweep of every `TextField` in `apps/or_app/lib` with `autofocus: true`, a
+  single line and no `onSubmitted` leaves exactly one file:
+  `apps/or_app/lib/shell/command_palette.dart`, where Enter is deliberately read by
+  the ancestor `Focus` (AC24) because that list is the thing being driven, not a
+  form. A probe also found that the motion dialog disposed its
+  `TextEditingController` while the route was still animating out, so EVERY save
+  printed `A TextEditingController was used after being disposed` — invisible
+  because no lane had ever opened that dialog.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
 |---|---|---|
 | AC1, AC2 | `apps/or_app/test/library_screen_test.dart` (18), `widget_test.dart` | widget |
+| AC25 | `apps/or_app/test/widget_test.dart::Enter does what the marker dialogs' buttons do` (the label field of Add Marker and the field of Rename Marker, each pressed with the platform's `TextInputAction.done`, then the gateway counters and the drawn label); `apps/or_app/test/motion_library_test.dart::Enter in the scene-name field saves the scene` (the dialog closes and the notice names the typed name). **Proven red three ways**: dropping either `onSubmitted` gives `Expected: <1> / Actual: <0>` on the matching gateway counter; restoring `field.dispose()` without the settle delay throws `A TextEditingController was used after being disposed`. A trap recorded here: `tester.sendKeyEvent(LogicalKeyboardKey.enter)` does NOT reach `onSubmitted` in a widget test — measured on a bare `TextField` (`SUBMITTED` never printed), so the lanes use `tester.testTextInput.receiveAction(TextInputAction.done)`, which is what the platform sends | widget |
 | AC24 | `apps/or_app/test/command_palette_test.dart` (five: Enter runs the highlight and closes the palette; ArrowDown/ArrowUp move it and wrap; typing again puts it back on the first match; Enter on an empty list runs nothing and leaves the palette; Escape still closes). **Proven red three ways**: `onKeyEvent` returning `KeyEventResult.ignored` fails three lanes; `onChanged: (_) => setState(() {})` (no reset) fails "typing again …" with `Expected: ['save'] / Actual: ['split']`; the missing highlight drawing is what the first lane's finder reads | widget |
 | AC23 | `apps/or_app/test/icon_button_name_test.dart::every icon-only control carries a name` — brace-matches every `IconButton(` in `apps/or_app/lib` (100 of them) and follows the `child:` chain to a `Tooltip(message: …)`. **Proven red twice**: removing `tooltip: 'Clear the search'` from `apps/or_app/lib/screens/effect_browser_panel.dart` reports `lib/screens/effect_browser_panel.dart:438`; dropping the wrapper reader reports the six controls `app_top_bar.dart` names from outside (`lib/shell/app_top_bar.dart:111, 372, 400, 412, 456` and `editor_timeline_panel.dart:1422`) | widget |
 | AC3, AC4 | `apps/or_app/test/shortcut_sheet_test.dart`; `apps/or_app/test/library_catalog_test.dart::shortcut rows do not hard-code one desktop modifier` | widget |

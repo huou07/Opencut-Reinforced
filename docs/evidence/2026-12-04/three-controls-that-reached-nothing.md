@@ -2224,6 +2224,58 @@ and `_rowColour` threw `Bad state: No element`. A highlight test needs at least 
 matches; the fixture's commands are all prefixed `Zulu` so a query of `zulu`
 matches three and nothing else does.
 
+## 41. Three dialogs whose Enter key did nothing
+
+A sweep of every `TextField` in `apps/or_app/lib` with `autofocus: true`, a single
+line, and no `onSubmitted` found three, in two shapes:
+
+| dialog | file | what Enter did |
+|---|---|---|
+| Add Marker (label field) | `apps/or_app/lib/screens/editor_timeline_panel.dart` | nothing |
+| Rename Marker | `apps/or_app/lib/screens/editor_timeline_actions.dart` | nothing |
+| Save scene to library | `apps/or_app/lib/motion/motion_library_panel.dart` | nothing |
+
+All three are forms: a name, one obvious button, and `autofocus` on the field so the
+next thing a person types lands there. Pressing Enter is the shape every desktop app
+teaches, and in all three it was a no-op — the button's action was reachable only by
+picking up the pointer. The sweep leaves exactly one file with the same shape and no
+`onSubmitted`: `apps/or_app/lib/shell/command_palette.dart`, where Enter is
+deliberately read by an ancestor `Focus` (section 40), because that list is what the
+chord drives rather than a form.
+
+### The second defect, found by opening the motion dialog for the first time
+
+Writing the lane for the scene-name dialog immediately threw:
+
+```
+A TextEditingController was used after being disposed.
+```
+
+`_askSceneName` popped the route, then called `field.dispose()` on the next line,
+while the route was still animating out and its field still painting. EVERY save
+printed that assertion, and no lane had ever seen it because nothing in
+`test/motion_library_test.dart` had ever pressed "Save to library". The fix waits
+for the exit animation exactly as `editor_timeline_actions.dart` already did for the
+same reason.
+
+### The fix, and the one-function rule
+
+Each dialog gained a local `save(context)` / `add(context)` / `rename(context)` and
+BOTH the field's `onSubmitted` and the button's `onPressed` call it. The marker
+dialogs had their validation and command duplicated inside the button closure; that
+copy is gone, so Enter and a click cannot drift apart. Removing either `onSubmitted`
+fails its lane with `Expected: <1> / Actual: <0>` on the gateway counter; restoring
+`field.dispose()` without the settle delay fails with the assertion above.
+
+### A trap for the next lane
+
+`tester.sendKeyEvent(LogicalKeyboardKey.enter)` does NOT reach `onSubmitted` in a
+widget test. Measured on a bare `TextField` with a print in `onSubmitted`: the key
+event produced nothing, `tester.testTextInput.receiveAction(TextInputAction.done)`
+printed the value. The first draft of both lanes used the key event and asserted
+against a callback the harness could never call; the lanes now use the platform
+action, which is what a real keyboard sends.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

@@ -295,6 +295,10 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
 
   Future<String?> _askSceneName() async {
     final field = TextEditingController(text: 'Composition');
+    // One place decides what "Save" means, so Enter in the name field and a
+    // click on the button cannot drift apart.
+    void save(BuildContext dialogContext) =>
+        Navigator.of(dialogContext).pop(field.text.trim());
     final name = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
@@ -304,6 +308,7 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
           key: const ValueKey('motion-scene-name'),
           controller: field,
           autofocus: true,
+          onSubmitted: (_) => save(context),
           decoration: const InputDecoration(labelText: 'Name'),
         ),
         actions: [
@@ -313,12 +318,18 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
           ),
           FilledButton(
             key: const ValueKey('motion-scene-save-confirm'),
-            onPressed: () => Navigator.of(context).pop(field.text.trim()),
+            onPressed: () => save(context),
             child: const Text('Save'),
           ),
         ],
       ),
     );
+    // The route is still animating out when this returns, and its field keeps
+    // painting for the length of that animation: disposing the controller here
+    // threw `A TextEditingController was used after being disposed` on EVERY
+    // save, which no lane could see because nothing had ever opened this
+    // dialog. `editor_timeline_actions.dart` waits for the same reason.
+    await Future<void>.delayed(const Duration(milliseconds: 250));
     field.dispose();
     return name == null || name.isEmpty ? null : name;
   }

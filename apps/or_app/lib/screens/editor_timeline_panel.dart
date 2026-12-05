@@ -4932,6 +4932,21 @@ Future<void> showAddTimelineMarkerDialog({
   void updateValidity() => canAdd.value = fieldsAreValid();
   timeController.addListener(updateValidity);
   labelController.addListener(updateValidity);
+  // One place decides what "Add" means, so Enter in the label field and a click
+  // on the button cannot drift apart.
+  void add(BuildContext dialogContext) {
+    final time = ProjectRationalTime.tryParse(timeController.text);
+    final label = labelController.text.trim();
+    if (time == null ||
+        time.numerator < BigInt.zero ||
+        label.isEmpty ||
+        label.length > 256) {
+      return;
+    }
+    Navigator.of(dialogContext).pop();
+    unawaited(onAdd(project, time, label));
+  }
+
   try {
     await showDialog<void>(
       context: context,
@@ -4953,6 +4968,7 @@ Future<void> showAddTimelineMarkerDialog({
                 key: const ValueKey('timeline-marker-label'),
                 controller: labelController,
                 autofocus: true,
+                onSubmitted: (_) => add(dialogContext),
                 decoration: const InputDecoration(
                   labelText: 'Label',
                   hintText: 'Marker label',
@@ -4971,22 +4987,7 @@ Future<void> showAddTimelineMarkerDialog({
             valueListenable: canAdd,
             builder: (context, valid, child) => FilledButton(
               key: const ValueKey('timeline-confirm-add-marker'),
-              onPressed: valid
-                  ? () {
-                      final time = ProjectRationalTime.tryParse(
-                        timeController.text,
-                      );
-                      final label = labelController.text.trim();
-                      if (time == null ||
-                          time.numerator < BigInt.zero ||
-                          label.isEmpty ||
-                          label.length > 256) {
-                        return;
-                      }
-                      Navigator.of(dialogContext).pop();
-                      unawaited(onAdd(project, time, label));
-                    }
-                  : null,
+              onPressed: valid ? () => add(dialogContext) : null,
               child: const Text('Add'),
             ),
           ),

@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app_bridge/or_app_bridge.dart';
 import 'package:or_app/design/or_theme.dart';
@@ -2191,5 +2191,66 @@ void main() {
     );
     await tester.pump();
     expect(controller.nodeCornerRadius('card'), 0);
+  });
+
+  testWidgets('Enter in the scene-name field saves the scene', (tester) async {
+    tester.view.physicalSize = const Size(900, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    late MotionLibraryController controller;
+    late Directory support;
+    await tester.runAsync(() async {
+      (controller, _, support) = await buildController();
+    });
+    await controller.select(controller.entries.first);
+    await controller.addSelectedToScene();
+    final notices = <String>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: OrTheme.dark,
+        home: Scaffold(
+          body: SizedBox(
+            width: 340,
+            height: 2000,
+            child: MotionLibraryPanel(
+              controller: controller,
+              outputDirectory: support.path,
+              onInsertClip: (_) async => true,
+              onNotice: notices.add,
+              onOpenCodeMotion: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.ensureVisible(find.byKey(const ValueKey('motion-save-scene')));
+    await tester.tap(find.byKey(const ValueKey('motion-save-scene')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('motion-scene-name')), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const ValueKey('motion-scene-name')),
+      'Entered name',
+    );
+    await tester.pump();
+    // A TextField learns about Enter from the platform's text-input action
+    // rather than from a key event in the tree; measured first, a
+    // `sendKeyEvent(enter)` never reaches `onSubmitted`.
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('motion-scene-name')),
+      findsNothing,
+      reason: 'Enter in the name field has to close the dialog',
+    );
+    expect(
+      notices.join(' '),
+      contains('Saved Entered name'),
+      reason: 'Enter has to save the scene the button would have saved',
+    );
   });
 }
