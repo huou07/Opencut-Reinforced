@@ -1337,17 +1337,13 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     return gateway.compositionDependencies(session, id);
   }
 
-  /// Renders one link again and re-reads the list.
-  ///
-  /// The list is re-read because the answer to "did it work" is the LEDGER's, not this
-  /// function's: a render can succeed and the source move on again in the same second,
-  /// and a row drawn as `current` from an assumption would be a claim nobody checked.
   /// Asks one render to keep itself current, or stops asking, and reads the list again.
   ///
   /// The list is re-read because the row's bell is drawn from the LEDGER: a write this
-  /// screen assumed landed would show a watch the file does not have. The gateway's
-  /// answer is discarded for the same reason — the ledger is the authority, and the
-  /// answer that matters is the one that comes back through `listCompositions`.
+  /// screen assumed landed would show a watch the file does not have, and a render can
+  /// succeed while the source moves on again in the same second. The gateway's answer is
+  /// therefore not drawn — the ledger is the authority, and the answer that matters is
+  /// the one that comes back through `listCompositions`.
   Future<bool> _toggleCompositionWatch(
     String id, {
     required bool watching,
