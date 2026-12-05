@@ -2152,6 +2152,27 @@ fn every_tools_action_answers_help_about_itself() {
     }
 }
 
+/// Why `or tools run node` cannot work here, when it cannot.
+///
+/// Answers with the probe's own detail, so the skip line names the program and the
+/// reason on the host that lacks it.
+fn missing_node() -> Option<String> {
+    let probe = spawn(&["tools", "check", "node", "--json"]);
+    let text = String::from_utf8_lossy(&probe.stdout);
+    let Ok(status) = serde_json::from_str::<Value>(text.trim()) else {
+        return Some(format!("`or tools check node` did not answer JSON: {text}"));
+    };
+    if status["state"] == Value::String("ready".to_owned()) {
+        return None;
+    }
+    Some(format!(
+        "no usable node on this host: {}",
+        status["detail"]
+            .as_str()
+            .unwrap_or("the probe said nothing")
+    ))
+}
+
 /// `--json` before the `--` is `or`'s; after it, it belongs to the tool.
 ///
 /// `run_tools` scanned the WHOLE argument list for `--json` and stripped every copy,
@@ -2161,6 +2182,18 @@ fn every_tools_action_answers_help_about_itself() {
 /// rewritten by one word, silently, in the one verb whose job is to pass them.
 #[test]
 fn the_json_flag_stops_being_ours_at_the_separator() {
+    // The one lane in this file that needs a REAL companion: `or tools run` only
+    // runs a catalog tool, and node is the only one with a generic command line.
+    // Declared rather than assumed, because the gate's PATH is not the person's:
+    // on macOS it has no `/opt/homebrew/bin`, so node is missing and this lane
+    // failed with an empty stdout — `or's own --json must still answer in JSON: `
+    // — which reads as a broken `--json` boundary and is a missing program. The
+    // probe is the app's own answer to "is it there", so a host that has it runs
+    // the lane and a host that does not says why.
+    if let Some(reason) = missing_node() {
+        println!("the_json_flag_stops_being_ours_at_the_separator: {reason}");
+        return;
+    }
     let script = std::env::temp_dir().join(format!("or-argv-{}.js", std::process::id()));
     std::fs::write(
         &script,

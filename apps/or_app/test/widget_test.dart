@@ -19275,10 +19275,15 @@ class _FakeSession
           ok: true,
           code: '',
           message: '',
+          // Both separators, not `Platform.pathSeparator`: the path a lane hands
+          // this fake is written with forward slashes, and on Windows the platform
+          // separator is the backslash, so splitting on the platform's alone left
+          // the WHOLE path as the name and the lane failed on a host difference
+          // rather than on the row.
           name: name.isNotEmpty
               ? name
               : path
-                    .split(Platform.pathSeparator)
+                    .split(RegExp(r'[\\/]'))
                     .last
                     .replaceFirst(RegExp(r'\.cube$', caseSensitive: false), ''),
           size: 3,
