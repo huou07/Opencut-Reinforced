@@ -10,6 +10,7 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 
 | Receipt | Read it when | Filepath |
 |---|---|---|
+| two doors wore a stranger's doc | the doc-comment guard cannot see a paragraph merged into a block that already had a break, so `_askForTitleText` carried "Takes a clip out of a held sequence…" and `_editSequenceMarker` carried the title door's paragraph while `_removeSequenceClip` and `_insertSequenceTitle` had none; each moved to its own declaration and the guard's header now names the shape it cannot see (§51) | [2026-12-04/three-controls-that-reached-nothing.md](../2026-12-04/three-controls-that-reached-nothing.md) §51 |
 | a field kept the number the undo removed | `_selectedInspectorClip` returns null for a clip page whose revision is behind the project's, so `_loadSettings` refreshed the visual fields and skipped the audio read; when the page caught up the rows were drawn again from controllers nothing had re-read. `video-clip-audio` failed `expected "0" but the field holds "12"` on two runs in five; `didUpdateWidget` now reloads when the resolved CLIP arrives (§50) | [2026-12-04/three-controls-that-reached-nothing.md](../2026-12-04/three-controls-that-reached-nothing.md) §50 |
 
 ## 2026-12-05

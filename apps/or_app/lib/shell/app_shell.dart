@@ -6680,7 +6680,6 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
-  /// Takes a clip out of a held sequence, answering whether it landed.
   /// Asks for the words a title will carry.
   ///
   /// Answers null when the person backed out, so the caller does not insert an empty
@@ -6691,11 +6690,6 @@ class _AppShellState extends State<AppShell> {
     builder: (_) => const TitleTextDialog(),
   );
 
-  /// Puts a title INSIDE a sequence, through the scoped verb.
-  ///
-  /// The gap this closes: the window could make a sequence, add a track and take a clip
-  /// out, but had no way to put one in — so every sequence made here stayed empty and the
-  /// compound clip drawing it was transparent.
   /// Moves, renames or deletes a marker of a held sequence, answering whether it landed.
   ///
   /// Which verb runs comes from WHICH argument arrived — a time moves, a label renames, neither
@@ -6769,6 +6763,11 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  /// Puts a title INSIDE a sequence, through the scoped verb.
+  ///
+  /// The gap this closes: the window could make a sequence, add a track and take a clip
+  /// out, but had no way to put one in — so every sequence made here stayed empty and the
+  /// compound clip drawing it was transparent.
   Future<bool> _insertSequenceTitle(
     String sequenceId,
     ProjectSequenceTitleTarget target,
@@ -6793,6 +6792,7 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  /// Takes a clip out of a held sequence, answering whether it landed.
   Future<bool> _removeSequenceClip(String sequenceId, String clipId) async {
     final session = _activeSession;
     final current = _activeProject;

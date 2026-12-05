@@ -2820,6 +2820,43 @@ value it undid is the kind of thing a person reports as "undo did not work". Two
 `video-clip-audio` pass after the fix, three consecutive runs pass, and the whole Dart
 suite is green at 1 178 lanes.
 
+## 51. Two doc paragraphs sat on the wrong doors, in the shape the guard cannot see
+
+`scripts/check-dart-doc-comments.py` (section 30) catches a block with no `///` blank line
+whose lines read as two summaries. It cannot catch a block that ALREADY had a paragraph
+break with a stray paragraph merged in above it — so those were found by reading, and two
+were on the same file, one of them twice.
+
+`apps/or_app/lib/shell/app_shell.dart`, in the run of eighteen sequence doors:
+
+| the paragraph | where it sat | whose it is |
+|---|---|---|
+| "Takes a clip out of a held sequence, answering whether it landed." | above `_askForTitleText` | `_removeSequenceClip`, which had none |
+| "Puts a title INSIDE a sequence, through the scoped verb. …" | above `_editSequenceMarker` | `_insertSequenceTitle`, which had none |
+
+Both are the shape an insertion by anchoring produces: the new member's own block landed
+between an existing summary and its declaration, so the summary attached to the new
+member and the member it described was left bare. `_insertSequenceTitle` and
+`_removeSequenceClip` read as undocumented while two neighbouring doors each wore a
+stranger's sentence.
+
+### The fix
+
+Each paragraph moved above its own declaration, and the guard's header now records the
+shape it cannot see — with the two sites named — so the next reader knows the script
+narrows the search rather than closing it. The concatenation rule is unchanged: a
+capitalised line after a full stop inside a block that has a `///` blank line is the
+tree's house style, and tightening it there reported dozens of correct comments (measured:
+the per-pair version flagged `apps/or_app/lib/production/local_tts_service.dart:373` and
+ten others).
+
+### Proof
+
+`python3 scripts/check-dart-doc-comments.py` → `every doc comment in 162 Dart file(s) is
+attached to its declaration`; `python3 -m unittest scripts.test_check_dart_doc_comments`
+→ 12 cases OK, including the false-positive case that keeps the rule keyed on a
+capitalised line. `flutter analyze --no-pub` clean.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

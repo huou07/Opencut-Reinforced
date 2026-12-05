@@ -12,6 +12,14 @@ shapes lose that attachment and neither the analyzer nor the formatter says a wo
     when an insertion loses its separating line, and it is the only one of the three that
     changes what a person reads rather than what `dart doc` sees.
 
+The concatenation check looks only at a block with NO `///` blank line, because a blank
+line is this tree's paragraph separator and hard-wrapped prose puts a capitalised line
+after a full stop all the time. That leaves one shape it cannot see: a block that already
+HAD a paragraph break, with a stray paragraph merged in above it. Two of those were found
+by reading (`_editSequenceMarker` in `apps/or_app/lib/shell/app_shell.dart` carried the
+title door's paragraph, and `_toggleCompositionWatch` carried the same sentence twice), so
+this script narrows the search; it does not close it.
+
 Both happened on this tree: `_setProjectSequenceOutput` carried the docs of
 `_createProjectSequence` and `_renameProjectSequence` while neither had any, and
 `_activateTab` lost its two paragraphs to `_subscribeTo`. Inserting a function by
