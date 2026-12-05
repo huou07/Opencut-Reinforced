@@ -946,21 +946,29 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                       ),
                     ),
                   ),
-                  InkResponse(
-                    key: ValueKey('transition-preview-saved-${preset.slug}'),
-                    onTap: () => setState(
-                      () => _previewingTransitionSlug =
-                          _previewingTransitionSlug == preset.slug
-                          ? null
-                          : preset.slug,
-                    ),
-                    radius: 12,
-                    child: Icon(
-                      _previewingTransitionSlug == preset.slug
-                          ? Icons.visibility_off
-                          : Icons.visibility,
-                      size: 14,
-                      color: OrColors.textSecondary,
+                  Tooltip(
+                    // Named for the same reason the bin beside it is: an eye and
+                    // an eye with a slash are the only difference a screen reader
+                    // would otherwise hear, which is nothing.
+                    message: _previewingTransitionSlug == preset.slug
+                        ? 'Stop previewing this transition'
+                        : 'Preview this transition',
+                    child: InkResponse(
+                      key: ValueKey('transition-preview-saved-${preset.slug}'),
+                      onTap: () => setState(
+                        () => _previewingTransitionSlug =
+                            _previewingTransitionSlug == preset.slug
+                            ? null
+                            : preset.slug,
+                      ),
+                      radius: 12,
+                      child: Icon(
+                        _previewingTransitionSlug == preset.slug
+                            ? Icons.visibility_off
+                            : Icons.visibility,
+                        size: 14,
+                        color: OrColors.textSecondary,
+                      ),
                     ),
                   ),
                 ],

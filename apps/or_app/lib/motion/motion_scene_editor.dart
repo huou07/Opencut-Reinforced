@@ -1268,35 +1268,40 @@ class _MotionSceneInspectorState extends State<MotionSceneInspector> {
   Widget _outlineButton(String name, Color? color, {bool selected = false}) {
     return Padding(
       padding: const EdgeInsets.only(right: OrSpacing.x1),
-      child: GestureDetector(
-        key: ValueKey('${widget.scope}-node-outline-$name'),
-        onTap: () {
-          if (color == null) {
-            unawaited(controller.clearSelectionStroke());
-            return;
-          }
-          unawaited(
-            controller.setSelectionStroke(
-              red: (color.r * 255).round(),
-              green: (color.g * 255).round(),
-              blue: (color.b * 255).round(),
+      child: Semantics(
+        label: 'Draw the outline of this layer in $name',
+        selected: selected,
+        button: true,
+        child: GestureDetector(
+          key: ValueKey('${widget.scope}-node-outline-$name'),
+          onTap: () {
+            if (color == null) {
+              unawaited(controller.clearSelectionStroke());
+              return;
+            }
+            unawaited(
+              controller.setSelectionStroke(
+                red: (color.r * 255).round(),
+                green: (color.g * 255).round(),
+                blue: (color.b * 255).round(),
+              ),
+            );
+          },
+          child: Container(
+            width: 18,
+            height: 18,
+            decoration: BoxDecoration(
+              color: color ?? OrColors.background,
+              borderRadius: BorderRadius.circular(OrRadii.small),
+              border: Border.all(
+                color: selected ? OrColors.selection : OrColors.border,
+                width: selected ? 2 : 1,
+              ),
             ),
-          );
-        },
-        child: Container(
-          width: 18,
-          height: 18,
-          decoration: BoxDecoration(
-            color: color ?? OrColors.background,
-            borderRadius: BorderRadius.circular(OrRadii.small),
-            border: Border.all(
-              color: selected ? OrColors.selection : OrColors.border,
-              width: selected ? 2 : 1,
-            ),
+            child: color == null
+                ? const Icon(Icons.block, size: 10, color: OrColors.textMuted)
+                : null,
           ),
-          child: color == null
-              ? const Icon(Icons.block, size: 10, color: OrColors.textMuted)
-              : null,
         ),
       ),
     );
@@ -1443,15 +1448,19 @@ class MotionSceneLayerList extends StatelessWidget {
           ),
           child: Row(
             children: [
-              InkWell(
-                key: ValueKey('$scope-layer-check-${node.nodeId}'),
-                onTap: () => controller.toggleNodeSelection(node.nodeId),
-                child: Icon(
-                  selected
-                      ? Icons.check_box_outlined
-                      : Icons.check_box_outline_blank,
-                  size: 14,
-                  color: selected ? OrColors.selection : OrColors.textMuted,
+              Semantics(
+                label: 'Select this layer',
+                selected: selected,
+                child: InkWell(
+                  key: ValueKey('$scope-layer-check-${node.nodeId}'),
+                  onTap: () => controller.toggleNodeSelection(node.nodeId),
+                  child: Icon(
+                    selected
+                        ? Icons.check_box_outlined
+                        : Icons.check_box_outline_blank,
+                    size: 14,
+                    color: selected ? OrColors.selection : OrColors.textMuted,
+                  ),
                 ),
               ),
               const SizedBox(width: OrSpacing.x1),

@@ -632,9 +632,18 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
               ),
             ),
           ),
-          InkWell(
-            onTap: controller.clearMessages,
-            child: const Icon(Icons.close, size: 14, color: OrColors.textMuted),
+          // Named from the outside, because the glyph is the whole control: a
+          // bare cross announces a button with no name to a screen reader.
+          Tooltip(
+            message: 'Dismiss the message',
+            child: InkWell(
+              onTap: controller.clearMessages,
+              child: const Icon(
+                Icons.close,
+                size: 14,
+                color: OrColors.textMuted,
+              ),
+            ),
           ),
         ],
       ),
@@ -681,15 +690,19 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
           padding: const EdgeInsets.all(OrSpacing.x2),
           child: Row(
             children: [
-              InkWell(
-                key: ValueKey('motion-asset-select-${entry.assetId}'),
-                onTap: () => controller.toggleAssetSelection(entry.assetId),
-                child: Icon(
-                  marked
-                      ? Icons.check_box_outlined
-                      : Icons.check_box_outline_blank,
-                  size: 16,
-                  color: marked ? OrColors.selection : OrColors.textMuted,
+              Semantics(
+                label: 'Select this scene for a group action',
+                selected: marked,
+                child: InkWell(
+                  key: ValueKey('motion-asset-select-${entry.assetId}'),
+                  onTap: () => controller.toggleAssetSelection(entry.assetId),
+                  child: Icon(
+                    marked
+                        ? Icons.check_box_outlined
+                        : Icons.check_box_outline_blank,
+                    size: 16,
+                    color: marked ? OrColors.selection : OrColors.textMuted,
+                  ),
                 ),
               ),
               const SizedBox(width: OrSpacing.x1),

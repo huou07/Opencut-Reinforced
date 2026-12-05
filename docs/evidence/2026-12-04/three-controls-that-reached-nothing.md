@@ -3415,6 +3415,52 @@ and deletes the set. Restoring the original file makes it fail at the first pres
 `Expected: at least one matching candidate / Actual: _TextWidgetFinder:<Found 0
 widgets with text "This track is locked. Unlock it to edit its clips.">`.
 
+## 61. Six glyph-only tap targets announced nothing
+
+§39 named the one `IconButton` in a hundred with no name. The same defect exists
+without an `IconButton`, and the lane that was written for §39 could not see it: an
+`InkWell` or `InkResponse` whose whole child is a glyph announces an empty label and
+an empty tooltip exactly as a bare `IconButton` does.
+
+Measured the same way — two shapes mounted side by side under `ensureSemantics()`:
+
+| shape | `label` | `tooltip` |
+|---|---|---|
+| `InkResponse(onTap: …, child: Icon(Icons.star))` | `[]` | `[]` |
+| the same under `Semantics(label: 'Star this look')` | `[Star this look]` | `[]` |
+
+Six sites, each a control a person hits repeatedly:
+
+| file:line | control | what it drew |
+|---|---|---|
+| `apps/or_app/lib/motion/motion_library_panel.dart:633` | message dismiss | a bare `Icons.close` |
+| `apps/or_app/lib/motion/motion_library_panel.dart:684` | per-asset select | `check_box_outline_blank` / `check_box_outlined` |
+| `apps/or_app/lib/motion/motion_scene_editor.dart:1271` | layer-outline swatch | a colour box, or `Icons.block` for "no outline" |
+| `apps/or_app/lib/motion/motion_scene_editor.dart:1446` | layer checkbox | the same box pair as above |
+| `apps/or_app/lib/screens/editor_inspector_panel.dart:949` | saved-transition eye | `visibility` / `visibility_off` |
+| `apps/or_app/lib/screens/transition_preview.dart:304` | replay | `Icons.replay` |
+
+The bin beside that eye was already named (§2) — so within one row of the inspector
+one icon explained itself and the one beside it did not.
+
+Named with `Tooltip(message: …)` where the control is a verb whose name is short
+("Dismiss the message", "Preview this transition" / "Stop previewing this
+transition"), and with `Semantics(label: …, selected: …)` where the control's STATE
+is half its meaning (the two checkboxes, the outline swatch, the replay button).
+
+Deliberately NOT named: the drag handles in `apps/or_app/lib/screens/
+viewer_transform_overlay.dart` and `apps/or_app/lib/screens/viewer_mask_overlay.dart`
+(`GestureDetector` with `onPanStart`/`onUpdate`/`onEnd` and no `onTap`). They have no
+keyboard or screen-reader operation to announce, so a label would announce a control
+nobody can operate.
+
+The check is a second test in `apps/or_app/test/icon_button_name_test.dart`, and its
+first draft could not work: `greaterThan(30)` on the candidate count failed with
+`Actual: <7>` — the real number is small because most `InkWell`s draw words next to
+their glyph — so the floor is `greaterThan(5)` and the reader's honesty is proven by
+removing one label:
+`Actual: ['lib/screens/transition_preview.dart:305']`.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

@@ -301,14 +301,18 @@ class TransitionPreviewState extends State<TransitionPreview>
               if (!widget.paused &&
                   widget.kind.isNotEmpty &&
                   widget.kind != 'none')
-                InkResponse(
-                  key: const ValueKey('transition-preview-replay'),
-                  onTap: replay,
-                  radius: 12,
-                  child: const Icon(
-                    Icons.replay,
-                    size: 14,
-                    color: OrColors.textSecondary,
+                Semantics(
+                  label: 'Play this transition again',
+                  button: true,
+                  child: InkResponse(
+                    key: const ValueKey('transition-preview-replay'),
+                    onTap: replay,
+                    radius: 12,
+                    child: const Icon(
+                      Icons.replay,
+                      size: 14,
+                      color: OrColors.textSecondary,
+                    ),
                   ),
                 ),
             ],

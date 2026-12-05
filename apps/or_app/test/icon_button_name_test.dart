@@ -21,6 +21,19 @@ import 'package:flutter_test/flutter_test.dart';
 /// PASSED against its own mutant: the neighbouring control's `tooltip:` was
 /// inside the window, so removing this button's name changed nothing the lane
 /// could see.
+///
+/// The second class is the same defect without an `IconButton`: an `InkWell` or
+/// `InkResponse` whose whole child is a glyph, with an `onTap` and no name. The
+/// sweep of `apps/or_app/lib` found six — a message's dismiss cross, two motion
+/// checkboxes, a layer-outline swatch, the saved-transition eye and a replay
+/// button. Measured the same way: a bare `InkResponse(child: Icon(…))` reports
+/// `label=[]` and `tooltip=[]`, and the same control under
+/// `Semantics(label: …)` reports the label.
+///
+/// A drag handle is NOT this class and is deliberately out of scope: the two
+/// viewer overlays draw `GestureDetector`s whose `onPanStart`/`onUpdate`/`onEnd`
+/// are the whole control, with no `onTap`, so a label there would announce a
+/// control nobody can operate from a screen reader.
 void main() {
   test('every icon-only control carries a name', () {
     final offenders = <String>[];
@@ -88,6 +101,72 @@ void main() {
       contains('ValueKey'),
     );
   });
+
+  test('every glyph-only tap target carries a name', () {
+    final offenders = <String>[];
+    var controls = 0;
+    for (final file in _dartFiles()) {
+      final source = file.readAsStringSync();
+      for (final opener in const ['InkWell(', 'InkResponse(']) {
+        var search = 0;
+        while (true) {
+          final index = source.indexOf(opener, search);
+          if (index < 0) break;
+          search = index + 1;
+          final lineStart = source.lastIndexOf('\n', index) + 1;
+          if (source.substring(lineStart, index).contains('//')) continue;
+          if (index > 0 && _isWordCharacter(source[index - 1])) continue;
+          final open = index + opener.length - 1;
+          final arguments = _balanced(source, open);
+          // A widget with words in it announces those words; only a control whose
+          // whole child is a glyph has nothing to say.
+          if (!arguments.contains('Icon(')) continue;
+          if (arguments.contains('Text(')) continue;
+          if (!arguments.contains('onTap:')) continue;
+          if (arguments.contains('tooltip:')) continue;
+          controls += 1;
+          if (_namedEnclosure(source, index)) continue;
+          offenders.add('${file.path}:${_lineOf(source, index)}');
+        }
+      }
+    }
+    expect(
+      controls,
+      greaterThan(5),
+      reason: 'the glyph-only controls are still found',
+    );
+    expect(
+      offenders,
+      isEmpty,
+      reason:
+          'a tap target that draws only a glyph announces no name: '
+          '${offenders.join(', ')}',
+    );
+  });
+}
+
+/// Whether [index] sits inside a `Tooltip(message: …)` or `Semantics(label: …)`.
+///
+/// Unlike [_namedByWrapper] this looks for the ENCLOSING widget rather than the
+/// immediate `child:` chain, because the controls in this class are nested
+/// several layers down (`Semantics(label: …, child: InkWell(… child: Icon(…)))`)
+/// and reading only the two words before the constructor would call them bare.
+bool _namedEnclosure(String source, int index) {
+  for (final wrapper in const ['Tooltip(', 'Semantics(']) {
+    var search = 0;
+    while (true) {
+      final open = source.indexOf(wrapper, search);
+      if (open < 0) break;
+      search = open + 1;
+      if (open > index) break;
+      final arguments = _balanced(source, open + wrapper.length - 1);
+      if (open + arguments.length < index) continue;
+      if (arguments.contains(wrapper == 'Tooltip(' ? 'message:' : 'label:')) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 bool _isWordCharacter(String character) =>

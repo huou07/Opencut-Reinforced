@@ -428,6 +428,19 @@ grow in Dart.
   against its own mutant, because a neighbouring control's tooltip was inside the
   window.
 
+- **AC23a** The same rule covers the icon-only tap targets that are not
+  `IconButton`s. An `InkWell` or `InkResponse` whose whole child is a glyph, with an
+  `onTap:` and no name, has an empty label and an empty tooltip for the same reason —
+  measured on a bare `InkResponse(child: Icon(Icons.star))` (`label=[] tooltip=[]`)
+  against the same control under `Semantics(label: 'Star this look')`
+  (`label=[Star this look]`). The sweep found six: the motion library's message
+  dismiss cross, its per-asset select checkbox, the scene editor's layer-outline
+  swatch and its layer checkbox, the saved-transition eye in the inspector, and the
+  transition preview's replay button. A drag handle is deliberately out of scope:
+  the two viewer overlays draw `GestureDetector`s whose `onPanStart`/`onUpdate`/
+  `onEnd` are the whole control and which have no `onTap`, so there is nothing a
+  screen reader could operate.
+
 - **AC24** The command palette MUST run the highlighted command on Enter and move
   the highlight with the arrow keys. Before this, typing a command and pressing
   Enter did nothing at all (the field had no `onSubmitted` and the rows are
@@ -561,6 +574,7 @@ grow in Dart.
 | AC26 | `apps/or_app/test/widget_test.dart::a look the store would not remove says so and stays` — a `deletePreset` that records the name and answers `false`, a `loadPresets` that keeps returning the same look; asserts the store was asked once, the chip is still drawn, and `effect-preset-error` reads the sentence. **Proven red** by restoring the previous body: `Expected: exactly one matching candidate / Actual: _KeyWidgetFinder:<Found 0 widgets with key [<'effect-preset-error'>]: []>` | widget |
 | AC25 | `apps/or_app/test/widget_test.dart::Enter does what the marker dialogs' buttons do` (the label field of Add Marker and the field of Rename Marker, each pressed with the platform's `TextInputAction.done`, then the gateway counters and the drawn label); `apps/or_app/test/motion_library_test.dart::Enter in the scene-name field saves the scene` (the dialog closes and the notice names the typed name). **Proven red three ways**: dropping either `onSubmitted` gives `Expected: <1> / Actual: <0>` on the matching gateway counter; restoring `field.dispose()` without the settle delay throws `A TextEditingController was used after being disposed`. A trap recorded here: `tester.sendKeyEvent(LogicalKeyboardKey.enter)` does NOT reach `onSubmitted` in a widget test — measured on a bare `TextField` (`SUBMITTED` never printed), so the lanes use `tester.testTextInput.receiveAction(TextInputAction.done)`, which is what the platform sends | widget |
 | AC24 | `apps/or_app/test/command_palette_test.dart` (five: Enter runs the highlight and closes the palette; ArrowDown/ArrowUp move it and wrap; typing again puts it back on the first match; Enter on an empty list runs nothing and leaves the palette; Escape still closes). **Proven red three ways**: `onKeyEvent` returning `KeyEventResult.ignored` fails three lanes; `onChanged: (_) => setState(() {})` (no reset) fails "typing again …" with `Expected: ['save'] / Actual: ['split']`; the missing highlight drawing is what the first lane's finder reads | widget |
+| AC23a | `apps/or_app/test/icon_button_name_test.dart::every glyph-only tap target carries a name` (brace-matches each `InkWell(`/`InkResponse(` whose arguments hold an `Icon(` and an `onTap:` and no `Text(`, then requires a `tooltip:`, a `Semantics(label: …)` or a `Tooltip(message: …)` enclosing it). **Proven red** by dropping the label from one: `Actual: ['lib/screens/transition_preview.dart:305']` | widget |
 | AC23 | `apps/or_app/test/icon_button_name_test.dart::every icon-only control carries a name` — brace-matches every `IconButton(` in `apps/or_app/lib` (100 of them) and follows the `child:` chain to a `Tooltip(message: …)`. **Proven red twice**: removing `tooltip: 'Clear the search'` from `apps/or_app/lib/screens/effect_browser_panel.dart` reports `lib/screens/effect_browser_panel.dart:438`; dropping the wrapper reader reports the six controls `app_top_bar.dart` names from outside (`lib/shell/app_top_bar.dart:111, 372, 400, 412, 456` and `editor_timeline_panel.dart:1422`) | widget |
 | AC3, AC4 | `apps/or_app/test/shortcut_sheet_test.dart`; `apps/or_app/test/library_catalog_test.dart::shortcut rows do not hard-code one desktop modifier` | widget |
 | AC5 | `scripts/ui_scenarios/compact-editor-journey.json` | journey |
