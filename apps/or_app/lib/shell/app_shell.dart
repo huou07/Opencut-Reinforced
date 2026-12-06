@@ -21,6 +21,7 @@ import '../library/edit_styles.dart';
 import '../library/project_templates.dart';
 import '../library/sound_library.dart';
 import '../library/asset_bytes_write.dart';
+import '../library/catalogue_bytes.dart';
 import '../production/speech_model_choice.dart';
 import '../library/text_presets.dart';
 import '../design/or_spacing.dart';
@@ -143,7 +144,16 @@ class AppShell extends StatefulWidget {
     this.deliveryProbe = deliveryLooksReusable,
     this.workspaceRoot = workspaceForProjectPath,
     this.workspaceReader = readWorkspaceFromBridge,
+    this.catalogueLookup = catalogueEntryForFile,
   });
+
+  /// Asks which catalogue entry a file's own bytes are.
+  ///
+  /// Injected for the same reason as [workspaceReader]: a widget lane describes a
+  /// replacement without writing the bytes of a bundled sound to disk, and a build
+  /// whose catalogue cannot be read answers null from here rather than at every
+  /// caller. Production passes the real lookup, which hashes the file.
+  final Future<CatalogueMatch?> Function(String path) catalogueLookup;
 
   /// Reads a workspace folder. Injected so a widget lane can describe a series
   /// without a real bridge, and so the shell keeps one place that knows the bridge.
@@ -8239,7 +8249,17 @@ class _AppShellState extends State<AppShell> {
         return;
       }
     }
-    await _runProjectAction((session, current) {
+    // Which catalogue entry the replacement bytes are is a question only the
+    // catalogue can answer: a relink states a PATH, so an item that recorded
+    // `or-sfx-tick` and is pointed at `or-sfx-click` keeps crediting the tick. The
+    // credit a licence owes is then wrong, and no surface could correct it while
+    // the app only called the relink that says nothing.
+    final replacement = sources.single;
+    final recorded = item.assetId;
+    final match = await widget.catalogueLookup(replacement);
+    if (!mounted || !identical(session, _activeSession)) return;
+    final restated = match != null && match.id != recorded;
+    final settled = await _runProjectAction((session, current) {
       if (!identical(session, _activeSession)) {
         return Future.value(
           const ProjectActionResult(
@@ -8249,13 +8269,43 @@ class _AppShellState extends State<AppShell> {
           ),
         );
       }
+      if (restated) {
+        return widget.projectGateway.relinkCatalogueAsset(
+          session,
+          current,
+          item.mediaId,
+          replacement,
+          assetId: match.id,
+        );
+      }
       return widget.projectGateway.relinkMedia(
         session,
         current,
         item.mediaId,
-        sources.single,
+        replacement,
       );
     });
+    if (settled == null || !mounted || !identical(session, _activeSession)) {
+      return;
+    }
+    if (restated) {
+      _showNotice(
+        recorded == null
+            ? 'Relinked to ${match.label}, so the credit its licence asks for is '
+                  'now recorded.'
+            : 'Relinked to ${match.label}, so its credit replaced the one this '
+                  'file recorded.',
+      );
+    } else if (match == null && recorded != null) {
+      // The engine keeps the recorded credit when a relink says nothing, and this
+      // replacement's bytes are no catalogue entry — so the credit is now a claim
+      // about a file that is not that asset. Saying which one is still recorded is
+      // the honest answer; the command has no way to be told to forget it.
+      _showNotice(
+        'Relinked. The new file is not the bundled asset this item recorded, so '
+        'the credit it owes has not changed.',
+      );
+    }
   }
 
   Future<void> _loadMoreMedia() async {

@@ -800,6 +800,127 @@ mod credit_tests {
         );
     }
 
+    /// A WAV file this host can probe, written into `directory`.
+    ///
+    /// A real file rather than a hand-written `MediaItem`: the relink path probes
+    /// the replacement, so a lane that skips the probe would not exercise the code
+    /// the app calls.
+    fn write_wav(directory: &std::path::Path, name: &str, wavelength: usize) -> std::path::PathBuf {
+        std::fs::create_dir_all(directory).unwrap();
+        let file = directory.join(name);
+        let samples: Vec<i16> = (0..48_000)
+            .map(|sample| {
+                let phase =
+                    sample as f64 * 2.0 * std::f64::consts::PI * wavelength as f64 / 48_000.0;
+                (phase.sin() * 8_000.0) as i16
+            })
+            .collect();
+        let mut bytes: Vec<u8> = Vec::new();
+        bytes.extend_from_slice(b"RIFF");
+        let data_len = (samples.len() * 2) as u32;
+        bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16_u32.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&48_000_u32.to_le_bytes());
+        bytes.extend_from_slice(&96_000_u32.to_le_bytes());
+        bytes.extend_from_slice(&2_u16.to_le_bytes());
+        bytes.extend_from_slice(&16_u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data_len.to_le_bytes());
+        for sample in &samples {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        std::fs::write(&file, &bytes).unwrap();
+        file
+    }
+
+    /// A relink that NAMES the entry restates the credit, and one that says nothing
+    /// keeps it — through the bridge the window actually calls.
+    ///
+    /// The engine's rule is asserted in `or_core`; what this lane adds is that the
+    /// bridge's two entry points reach different rules, because the app now chooses
+    /// between them by asking the catalogue what the replacement's bytes are. A
+    /// `relink_media_recording` that dropped its `asset_id` would leave the window's
+    /// correction silently ineffective while every engine lane stayed green.
+    #[test]
+    fn a_relink_that_names_an_asset_restates_the_credit_and_one_that_does_not_keeps_it() {
+        use crate::api::project::tests::{TestHostDirectory, handle_without_artifact_service};
+
+        let directory = TestHostDirectory::new();
+        let host = handle_without_artifact_service(&directory);
+        let first = write_wav(&directory.root().join("a"), "tick.wav", 440);
+        let second = write_wav(&directory.root().join("b"), "click.wav", 660);
+        let project = host.project_view().unwrap();
+        let imported = host.import_media_recording(
+            project.project_id.clone(),
+            project.project_instance_id.clone(),
+            project.revision,
+            first.to_string_lossy().into_owned(),
+            Some(a_catalogued_sound().to_owned()),
+        );
+        assert!(
+            imported.succeeded,
+            "{} {}",
+            imported.error_code, imported.message
+        );
+        assert!(imported.view.is_some(), "the import answers the project");
+        let media_id = host
+            .list_media_page(0, 10, None)
+            .expect("the library answers")
+            .items[0]
+            .media_id
+            .clone();
+        // A sound other than the one recorded, so the two answers cannot coincide.
+        let other = or_core::ASSETS
+            .iter()
+            .find(|entry| {
+                entry.kind == AssetKind::SoundEffect
+                    && entry.source.bytes > 0
+                    && entry.id != a_catalogued_sound()
+            })
+            .map(|entry| entry.id)
+            .expect("the catalogue ships more than one sound");
+
+        // One: silence keeps the recorded credit, which is what a moved file needs.
+        let silent = host.relink_media(
+            project.project_id.clone(),
+            project.project_instance_id.clone(),
+            host.project_view().unwrap().revision,
+            media_id.clone(),
+            second.to_string_lossy().into_owned(),
+        );
+        assert!(silent.succeeded, "{} {}", silent.error_code, silent.message);
+        let kept = host
+            .list_media_page(0, 10, None)
+            .expect("the library answers");
+        assert_eq!(
+            kept.items[0].asset_id.as_deref(),
+            Some(a_catalogued_sound()),
+            "a relink that says nothing must not drop the credit a licence owes"
+        );
+
+        // Two: a stated id wins, which is how the window corrects a wrong credit.
+        let stated = host.relink_media_recording(
+            project.project_id.clone(),
+            project.project_instance_id.clone(),
+            host.project_view().unwrap().revision,
+            media_id,
+            second.to_string_lossy().into_owned(),
+            Some(other.to_owned()),
+        );
+        assert!(stated.succeeded, "{} {}", stated.error_code, stated.message);
+        let restated = host
+            .list_media_page(0, 10, None)
+            .expect("the library answers");
+        assert_eq!(
+            restated.items[0].asset_id.as_deref(),
+            Some(other),
+            "a caller that says what the bytes are is the one that knows"
+        );
+    }
+
     /// A receipt written for another project must not read as agreement.
     ///
     /// `differences()` answers an empty list when the two snapshots name different

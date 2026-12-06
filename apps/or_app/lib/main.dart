@@ -15,6 +15,7 @@ import 'production/delivery_memory.dart';
 import 'production/editor_settings.dart';
 import 'project/export_capability.dart';
 import 'screens/workspace_panel.dart';
+import 'library/catalogue_bytes.dart';
 import 'shell/app_shell.dart';
 import 'shell/session_restore.dart';
 
@@ -116,7 +117,11 @@ class OrApp extends StatelessWidget {
     this.deliveryProbe = deliveryLooksReusable,
     this.workspaceRoot,
     this.workspaceReader,
+    this.catalogueLookup = catalogueEntryForFile,
   });
+
+  /// Asks which catalogue entry a file's bytes are. See [AppShell.catalogueLookup].
+  final Future<CatalogueMatch?> Function(String path) catalogueLookup;
 
   /// Finds the workspace folder a project belongs to. Null uses the real lookup.
   final String? Function(String projectPath)? workspaceRoot;
@@ -173,6 +178,7 @@ class OrApp extends StatelessWidget {
         deliveryProbe: deliveryProbe,
         workspaceRoot: workspaceRoot ?? workspaceForProjectPath,
         workspaceReader: workspaceReader ?? readWorkspaceFromBridge,
+        catalogueLookup: catalogueLookup,
       ),
     );
   }

@@ -1,0 +1,105 @@
+{
+  "format": "opencut-reinforced-project",
+  "project": {
+    "id": "e571c838-5d90-4c57-855a-afa5bbd1d722",
+    "media": [
+      {
+        "asset_id": "or-sfx-tick",
+        "id": "0c05c256-16e2-46d4-aa78-951c0f9d69af",
+        "metadata": {
+          "duration": {
+            "denominator": 50,
+            "numerator": 3
+          },
+          "file_size_bytes": 5804,
+          "format_names": [
+            "wav"
+          ],
+          "streams": [
+            {
+              "kind": "audio",
+              "metadata": {
+                "channel_layout": null,
+                "channels": 1,
+                "codec_name": "pcm_s16le",
+                "duration": {
+                  "denominator": 50,
+                  "numerator": 3
+                },
+                "index": 0,
+                "sample_rate": 48000
+              }
+            }
+          ]
+        },
+        "source": {
+          "kind": "local_file",
+          "uri": "file:///nonexistent-or-credit/tick.wav"
+        }
+      }
+    ],
+    "name": "Relink credit",
+    "revision": 3,
+    "timeline": {
+      "markers": [],
+      "sequence_canvas": null,
+      "sequence_frame_rate": null,
+      "tracks": [
+        {
+          "clips": [
+            {
+              "content": {
+                "media_id": "0c05c256-16e2-46d4-aa78-951c0f9d69af",
+                "source_range": {
+                  "duration": {
+                    "denominator": 25,
+                    "numerator": 1
+                  },
+                  "start": {
+                    "denominator": 1,
+                    "numerator": 0
+                  }
+                },
+                "type": "media"
+              },
+              "id": "741fab93-eb08-481b-9260-c6639fcd1f79",
+              "settings": {
+                "kind": "audio",
+                "value": {
+                  "fade_in": {
+                    "denominator": 1,
+                    "numerator": 0
+                  },
+                  "fade_out": {
+                    "denominator": 1,
+                    "numerator": 0
+                  },
+                  "gain_millidecibels": 0,
+                  "noise_reduction_decibels": 0,
+                  "pan_basis_points": 0
+                }
+              },
+              "timeline_duration": {
+                "denominator": 25,
+                "numerator": 1
+              },
+              "timeline_start": {
+                "denominator": 1,
+                "numerator": 0
+              }
+            }
+          ],
+          "id": "891bafbf-7699-4f3e-b91b-385d718278fd",
+          "kind": "audio",
+          "state": {
+            "locked": false,
+            "muted": false,
+            "solo": false,
+            "visible": true
+          }
+        }
+      ]
+    }
+  },
+  "schema_version": 17
+}

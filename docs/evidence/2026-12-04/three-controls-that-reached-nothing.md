@@ -4080,6 +4080,59 @@ hand-written (SIL OFL 1.1, from `assets/fonts/…`) and nothing compares them to
 files in `assets/fonts/`. And the panel still does not list which sounds a project has
 USED — that answer lives in the export dialog, which reads the open session.
 
+## 73. A project credited a sound its file no longer was
+
+`relinkMediaRecording` was the one bridge method of the 141 the app's `ProjectGateway`
+declares that no caller reached. The reason it existed is that a relink states a PATH: the
+engine keeps the credit the project already recorded, because moving a file is not a claim
+that it stopped being the same asset. Measured on the shipped binary:
+
+```
+or media add --project p.orproj --source tick.wav --asset or-sfx-tick
+or assets credits --project p.orproj      -> ["or-sfx-tick"]
+or media relink --project p.orproj --id <media> --source click.wav
+or assets credits --project p.orproj      -> ["or-sfx-tick"]      # the bytes are Click's now
+```
+
+`or media relink --asset or-sfx-click` corrects it, so the engine and the CLI were never the
+gap — the window was. It called only the silent form, so an item that recorded one bundled
+sound and was pointed at another's bytes kept crediting the one it no longer was, and no
+surface could say otherwise. The export dialog reads `projectAssetCredits`, so the wrong
+line reached the credits a person publishes with.
+
+The window now asks the catalogue which entry the replacement's bytes are and, when that is
+a DIFFERENT entry, calls the relink that states it. The question is answered by recorded
+length first and by digest only when a catalogue entry has that length (`sha256` over the
+whole file is a read of however many gigabytes the person just picked), and the matching
+rule itself lives in the core — `catalogue_entry_for_digest` compares the recorded length
+AND the recorded digest, so two surfaces cannot decide "the same asset" differently. Three
+outcomes, each with its own answer: a different entry restates the credit and says which
+one; the same entry relinks silently, because nothing changed; the same entry as before is
+not re-stated, so an undo keeps its meaning. Bytes that are no catalogue entry keep the
+recorded credit and the window says so — "the credit it owes has not changed" — rather than
+implying a correction the command cannot make.
+
+Measured in the running app (`scripts/ui_scenarios/relink-credit.json`, 20 steps, against a
+real project built by the binary and then pointed at a file that is gone): the row menu's
+`Relink Source` is given `or-sfx-click`'s 3 884 bytes, the notice reads
+`Relinked to Click, so its credit replaced the one this file recorded.`, and the SAVED
+project reports `project.media.0.asset_id == "or-sfx-click"` — read out of the file, not out
+of the tree. With the window sending the silent relink again the lane fails at
+`step 14 (wait_label) timeout: {'label_regex': 'Relinked to Click'}`.
+
+The diagnostic that found the last precondition is worth recording: the first version of the
+journey relinked successfully and the project then refused it with
+`That media has no stream this track can show. Put it on a track of its own kind.` — the
+fixture's clip asked for 3/50 s of the item while the replacement click is 1/25 s, and the
+engine refuses a relink that leaves a clip pointing at frames the new file does not have.
+The fixture was shortened; the refusal was correct.
+
+What this does NOT do: nothing re-reads the digest of a file after it settles, so a file
+REPLACED IN PLACE by different bytes still keeps its credit (the same gap
+`2026-11-22/project-credits-linkage.md` records about open-time verification), and the app
+does not offer to forget a credit — the engine has `without_asset_id` but no verb asks for
+it.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

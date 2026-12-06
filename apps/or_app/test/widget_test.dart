@@ -26,6 +26,7 @@ import 'package:or_app/project/export_capability.dart';
 import 'package:or_app/project/export_profile.dart';
 import 'package:or_app/project/project_file_picker.dart';
 import 'package:or_app/project/project_gateway.dart';
+import 'package:or_app/library/catalogue_bytes.dart';
 import 'package:or_app/screens/clip_animation_panel.dart';
 import 'package:or_app/screens/automation_editor.dart';
 import 'package:or_app/screens/effect_browser_panel.dart';
@@ -3075,6 +3076,100 @@ void main() {
     expect(find.text('replacement.wav'), findsOneWidget);
     expect(find.text('original.wav'), findsNothing);
   });
+
+  testWidgets('relinking onto a different bundled asset restates the credit', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    final media = _cataloguedMediaFixture(
+      'media-relink-credit',
+      '/tmp/missing/tick.wav',
+    );
+    final gateway = _FakeProjectGateway()..initialMedia = [media];
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/relink-credit.orproj'
+      ..mediaPath = '/tmp/recovered/click.wav';
+    await _mount(
+      tester,
+      gateway: gateway,
+      picker: picker,
+      // The replacement's bytes are a DIFFERENT bundled sound, which is the case
+      // the engine cannot see on its own: a relink states a path, so the tick's
+      // credit would otherwise survive a replacement with the click.
+      catalogueLookup: (path) async => path.endsWith('click.wav')
+          ? const CatalogueMatch(id: 'or-sfx-click', label: 'Click')
+          : null,
+    );
+    await _createProject(tester, 'Relink Credit');
+
+    await tester.tap(
+      find.byKey(const ValueKey('media-actions-media-relink-credit')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('media-relink-media-relink-credit')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(gateway.relinkCatalogueCalls, 1);
+    expect(gateway.lastRelinkCatalogueAssetId, 'or-sfx-click');
+    expect(
+      gateway.relinkMediaCalls,
+      0,
+      reason: 'a relink that names an entry must not also be sent as one that says nothing',
+    );
+    expect(gateway.lastSession!.media.single.assetId, 'or-sfx-click');
+    expect(
+      find.textContaining('Relinked to Click'),
+      findsOneWidget,
+      reason: 'the person is told which credit the project now records',
+    );
+  });
+
+  testWidgets(
+    'a relink onto an ordinary file leaves the recorded credit alone',
+    (tester) async {
+      _setViewport(tester, const Size(1440, 900));
+      final media = _cataloguedMediaFixture(
+        'media-relink-plain',
+        '/tmp/missing/tick.wav',
+      );
+      final gateway = _FakeProjectGateway()..initialMedia = [media];
+      final picker = _FakeProjectPicker()
+        ..savePath = '/tmp/relink-plain.orproj'
+        ..mediaPath = '/tmp/recovered/take-2.wav';
+      await _mount(
+        tester,
+        gateway: gateway,
+        picker: picker,
+        catalogueLookup: (_) async => null,
+      );
+      await _createProject(tester, 'Relink Plain');
+
+      await tester.tap(
+        find.byKey(const ValueKey('media-actions-media-relink-plain')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('media-relink-media-relink-plain')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(gateway.relinkCatalogueCalls, 0);
+      expect(gateway.relinkMediaCalls, 1);
+      expect(
+        gateway.lastSession!.media.single.assetId,
+        'or-sfx-tick',
+        reason:
+            'silence preserves: a file that moved is not a file that changed',
+      );
+      expect(
+        find.textContaining('the credit it owes has not changed'),
+        findsOneWidget,
+        reason: 'a credit that is now a claim about the wrong file must be said out loud',
+      );
+    },
+  );
 
   testWidgets('relink requires exactly one replacement source', (tester) async {
     _setViewport(tester, const Size(1440, 900));
@@ -16389,6 +16484,13 @@ Future<void> _mount(
   /// Reads a workspace folder. Only reached when [workspaceRoot] answers a path.
   Future<WorkspaceReadResult> Function(String root)? workspaceReader,
 
+  /// Answers which catalogue entry a replacement file's bytes are.
+  ///
+  /// Default "no entry describes them", so a lane that relinks an ordinary file
+  /// sends exactly what it sent before this lookup existed; the lanes about the
+  /// credit pass a function that names an entry.
+  Future<CatalogueMatch?> Function(String path)? catalogueLookup,
+
   /// False when the lane expects a spinner to keep running.
   ///
   /// A window restoring a tab row shows progress while it reopens files, and
@@ -16414,6 +16516,7 @@ Future<void> _mount(
       deliveryProbe: deliveryProbe ?? deliveryLooksReusable,
       workspaceRoot: workspaceRoot ?? ((_) => null),
       workspaceReader: workspaceReader,
+      catalogueLookup: catalogueLookup ?? ((_) async => null),
     ),
   );
   if (settle) await tester.pumpAndSettle();
@@ -17462,6 +17565,8 @@ class _FakeProjectGateway implements ProjectGateway {
   int importMediaCalls = 0;
   String? lastImportedPath;
   int relinkMediaCalls = 0;
+  int relinkCatalogueCalls = 0;
+  String? lastRelinkCatalogueAssetId;
   int removeMediaCalls = 0;
   String? lastImportSource;
   String? lastCataloguedAssetId;
@@ -19642,6 +19747,22 @@ class _FakeProjectGateway implements ProjectGateway {
   }
 
   @override
+  Future<ProjectActionResult> relinkCatalogueAsset(
+    ProjectSessionHandle handle,
+    ProjectReadModel current,
+    String mediaId,
+    String source, {
+    required String assetId,
+  }) async {
+    relinkCatalogueCalls++;
+    lastRelinkCatalogueAssetId = assetId;
+    return _relink(handle, current, mediaId, source, assetId: assetId);
+  }
+
+  /// The relink that says nothing. Counted apart from the one that names an entry,
+  /// because the difference between them is what the credit depends on.
+
+  @override
   Future<ProjectActionResult> relinkMedia(
     ProjectSessionHandle handle,
     ProjectReadModel current,
@@ -19649,6 +19770,16 @@ class _FakeProjectGateway implements ProjectGateway {
     String source,
   ) async {
     relinkMediaCalls++;
+    return _relink(handle, current, mediaId, source, assetId: null);
+  }
+
+  Future<ProjectActionResult> _relink(
+    ProjectSessionHandle handle,
+    ProjectReadModel current,
+    String mediaId,
+    String source, {
+    required String? assetId,
+  }) async {
     lastRelinkMediaId = mediaId;
     lastRelinkSource = source;
     final session = _session(handle);
@@ -19678,6 +19809,9 @@ class _FakeProjectGateway implements ProjectGateway {
       containerDuration: previous.containerDuration,
       firstVideoDuration: previous.firstVideoDuration,
       firstAudioDuration: previous.firstAudioDuration,
+      // A relink that states an id restates the credit; one that states none keeps
+      // the recorded one, which is the engine's own rule.
+      assetId: assetId ?? previous.assetId,
     );
     session.view = _copyView(
       session.view,
@@ -20188,6 +20322,23 @@ ProjectMediaItem _mediaFixture(String id, String path) => ProjectMediaItem(
   videoDetails: '1920×1080 h264',
   audioDetails: 'AAC',
 );
+
+/// A media item the project records as one bundled sound.
+///
+/// The credit exists only when a project says which entry its bytes are, so a lane
+/// about restating it has to start from a catalogued row — the same shape
+/// `importCatalogueAsset` writes.
+ProjectMediaItem _cataloguedMediaFixture(String id, String path) =>
+    ProjectMediaItem(
+      mediaId: id,
+      sourceUri: Uri.file(path).toString(),
+      formatNames: const ['wav'],
+      duration: '3 s',
+      videoDetails: null,
+      audioDetails: '48000 Hz 1 ch pcm_s16le',
+      assetId: 'or-sfx-tick',
+      assetCredit: 'Sound generated by Opencut Reinforced.',
+    );
 
 ProjectMediaItem _audioMediaFixture(String id, String path) => ProjectMediaItem(
   mediaId: id,

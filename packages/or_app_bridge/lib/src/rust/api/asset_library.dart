@@ -31,6 +31,25 @@ Future<AssetEntryView?> assetLibraryEntry({required String id}) =>
 Future<List<String>> assetLibraryCredits({required List<String> ids}) =>
     RustLib.instance.api.crateApiAssetLibraryAssetLibraryCredits(ids: ids);
 
+/// The catalogue entry whose bytes a file is, given its digest and its length.
+///
+/// The licence question a relink asks is which entry the replacement bytes are,
+/// and this is the only thing that can answer it: a file's name is whatever a
+/// person typed and its folder is wherever they kept a copy. Both recorded facts
+/// must agree — a digest alone would match a file whose length the catalogue
+/// recorded wrong, and a length alone matches every file of that size.
+///
+/// `None` when no entry describes the bytes. A template records no digest because
+/// it is a recipe rather than a file, so it matches nothing here — which is a
+/// different answer from "the wrong bytes", and the reason this is not a bool.
+Future<String?> catalogueEntryForDigest({
+  required String sha256,
+  required BigInt bytes,
+}) => RustLib.instance.api.crateApiAssetLibraryCatalogueEntryForDigest(
+  sha256: sha256,
+  bytes: bytes,
+);
+
 /// The licence question a shipping decision asks, in one sentence.
 ///
 /// Answered from the decomposed fields rather than the label, which is what makes

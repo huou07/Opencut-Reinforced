@@ -2874,6 +2874,24 @@ class RustProjectGateway implements ProjectGateway {
   );
 
   @override
+  Future<ProjectActionResult> relinkCatalogueAsset(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String mediaId,
+    String source, {
+    required String assetId,
+  }) async => _action(
+    await _host(session).relinkMediaRecording(
+      projectId: current.projectId,
+      projectInstanceId: current.projectInstanceId,
+      expectedRevision: current.revision,
+      mediaId: mediaId,
+      path: source,
+      assetId: assetId,
+    ),
+  );
+
+  @override
   Future<ProjectActionResult> removeMedia(
     ProjectSessionHandle session,
     ProjectReadModel current,

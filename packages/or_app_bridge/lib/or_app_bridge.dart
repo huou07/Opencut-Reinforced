@@ -8,6 +8,7 @@ export 'src/rust/api/asset_library.dart'
         assetLibraryCredits,
         assetLibraryEntry,
         assetLibraryLicenceSummary,
+        catalogueEntryForDigest,
         renderAssetBytes,
         searchAssetLibrary;
 export 'src/rust/api/user_asset.dart'

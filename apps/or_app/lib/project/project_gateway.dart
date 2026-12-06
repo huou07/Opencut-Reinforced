@@ -5200,6 +5200,21 @@ abstract interface class ProjectGateway {
     String source,
   );
 
+  /// Relinks one item, restating which catalogue entry the new bytes are.
+  ///
+  /// A separate name for the same reason [importCatalogueAsset] has one: a relink
+  /// that NAMES the entry is a different claim from a relink that says nothing.
+  /// [relinkMedia] leaves the recorded credit alone, which is right when a file
+  /// moved and wrong when the replacement is different content — the engine cannot
+  /// tell those apart, so the caller that knows has to say so.
+  Future<ProjectActionResult> relinkCatalogueAsset(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String mediaId,
+    String source, {
+    required String assetId,
+  });
+
   /// Relinks every source whose file this host cannot see to a file the folder
   /// listing offered.
   ///

@@ -104,6 +104,32 @@ pub fn asset_library_credits(ids: Vec<String>) -> Vec<String> {
     lines
 }
 
+/// The catalogue entry whose bytes a file is, given its digest and its length.
+///
+/// The licence question a relink asks is which entry the replacement bytes are,
+/// and this is the only thing that can answer it: a file's name is whatever a
+/// person typed and its folder is wherever they kept a copy. Both recorded facts
+/// must agree — a digest alone would match a file whose length the catalogue
+/// recorded wrong, and a length alone matches every file of that size.
+///
+/// `None` when no entry describes the bytes. A template records no digest because
+/// it is a recipe rather than a file, so it matches nothing here — which is a
+/// different answer from "the wrong bytes", and the reason this is not a bool.
+pub fn catalogue_entry_for_digest(sha256: String, bytes: u64) -> Option<String> {
+    let digest = sha256.trim().to_ascii_lowercase();
+    if digest.is_empty() || bytes == 0 {
+        return None;
+    }
+    or_core::ASSETS
+        .iter()
+        .find(|entry| {
+            !entry.source.sha256.is_empty()
+                && entry.source.bytes == bytes
+                && entry.source.sha256 == digest
+        })
+        .map(|entry| entry.id.to_owned())
+}
+
 /// The licence question a shipping decision asks, in one sentence.
 ///
 /// Answered from the decomposed fields rather than the label, which is what makes
@@ -325,6 +351,31 @@ mod tests {
             }
         }
         assert!(render_asset_bytes("no-such-asset".to_owned()).is_none());
+    }
+
+    #[test]
+    fn a_digest_names_the_entry_it_is_and_nothing_else() {
+        let tick = or_core::asset_entry("or-sfx-tick").expect("the tick is bundled");
+        let named = catalogue_entry_for_digest(tick.source.sha256.to_owned(), tick.source.bytes);
+        assert_eq!(named.as_deref(), Some("or-sfx-tick"));
+        // The same digest with the wrong length is not that entry: the catalogue
+        // records both facts, so a caller that checks both is asking its question.
+        assert_eq!(
+            catalogue_entry_for_digest(tick.source.sha256.to_owned(), tick.source.bytes + 1),
+            None
+        );
+        // An uppercase spelling is the same bytes, and a person pasting a digest
+        // out of `sha256sum` should not have to know which case the catalogue uses.
+        assert_eq!(
+            catalogue_entry_for_digest(tick.source.sha256.to_uppercase(), tick.source.bytes)
+                .as_deref(),
+            Some("or-sfx-tick")
+        );
+        // A template records no digest, so no file is its bytes.
+        let template = or_core::asset_entry("or-template-lower-third").expect("bundled");
+        assert_eq!(template.source.sha256, "");
+        assert_eq!(catalogue_entry_for_digest(String::new(), 0), None);
+        assert_eq!(catalogue_entry_for_digest("00".repeat(32), 5804), None);
     }
 
     #[test]
