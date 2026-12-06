@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
+import '../library/asset_kinds.dart';
 import '../project/project_gateway.dart';
 import '../widgets/or_widgets.dart';
 
@@ -56,23 +57,6 @@ class _AssetCatalogPanelState extends State<AssetCatalogPanel> {
   /// The entry whose bytes are being written, so the row can say so and a second
   /// press cannot start a second write of the same file.
   String? _adding;
-
-  /// The kinds the catalogue holds, in the order the sections are offered.
-  ///
-  /// A `const` here rather than read from the engine: the panel needs the LABEL
-  /// for a chip before it has a result to read a kind from, and eight static
-  /// strings are not a second source of truth about behaviour.
-  static const _kinds = <(String, String)>[
-    ('', 'Everything'),
-    ('template', 'Templates'),
-    ('sound_effect', 'Sound effects'),
-    ('music', 'Music'),
-    ('animation', 'Animations'),
-    ('image', 'Images'),
-    ('font', 'Fonts'),
-    ('lut', 'Looks'),
-    ('model', '3D models'),
-  ];
 
   @override
   void initState() {
@@ -172,7 +156,7 @@ class _AssetCatalogPanelState extends State<AssetCatalogPanel> {
             spacing: OrSpacing.x1,
             runSpacing: OrSpacing.x1,
             children: [
-              for (final (wire, label) in _kinds)
+              for (final (wire, label) in assetKindSections)
                 ChoiceChip(
                   key: ValueKey<String>('asset-catalog-kind-$wire'),
                   label: Text(label),

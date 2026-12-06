@@ -170,7 +170,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
               removeUserAsset: widget.removeUserAsset,
               userAssetCredits: widget.userAssetCredits,
             ),
-            LibraryTab.guide => _GuideList(host: _host),
+            LibraryTab.guide => _GuideList(
+              host: _host,
+              searchAssets: widget.searchAssets,
+            ),
           },
         ],
       ),
@@ -992,7 +995,9 @@ class _SoundList extends StatelessWidget {
         const SizedBox(height: OrSpacing.x3),
         Text(
           'These effects are synthesised by the app, not recorded: no '
-          'third-party audio is bundled, so nothing here needs attribution.',
+          'third-party audio is bundled. Their licence, and the one credit line '
+          'they ask for, are stated in Assets — read from the catalogue rather '
+          'than written down again here.',
           key: const ValueKey('library-sound-licence'),
           style: OrType.metadata.copyWith(color: OrColors.textMuted),
         ),
@@ -1130,16 +1135,21 @@ class _AssetList extends StatelessWidget {
             onShowLicence: licenceSummary,
             onAdd: addAsset,
           ),
-        const ContentCreditsPanel(),
+        ContentCreditsPanel(searchAssets: searchAssets),
       ],
     );
   }
 }
 
 class _GuideList extends StatelessWidget {
-  const _GuideList({required this.host});
+  const _GuideList({required this.host, required this.searchAssets});
 
   final HostPlatform host;
+
+  /// Passed through to the credits panel, which reads the catalogue rather than
+  /// restating it.
+  final Future<List<AssetEntry>> Function(String text, String kind)?
+  searchAssets;
 
   @override
   Widget build(BuildContext context) {
@@ -1243,7 +1253,7 @@ class _GuideList extends StatelessWidget {
             style: OrType.metadata.copyWith(color: OrColors.textSecondary),
           ),
         ),
-        const ContentCreditsPanel(),
+        ContentCreditsPanel(searchAssets: searchAssets),
       ],
     );
   }

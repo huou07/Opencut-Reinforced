@@ -87,10 +87,14 @@ a sound can be browsed before a project exists. Four tabs:
   elsewhere. The guide used to keep its own 24-row copy beside the sheet's 33;
   the two drifted, and the guide told a first-time user the bracket keys zoom
   while `[` and `]` seek five seconds (`GuideSection` has no `shortcuts` field
-  any more, so a second table is a compile error). It ends with **Bundled content and licences**: every bundled font
-  and every generated asset, with the licence as a person reads it, what it
-  permits and where it came from (`library/content_credits.dart` is the one
-  source). The Text tab states the font licence beside the looks and the Sound
+  any more, so a second table is a compile error). It ends with **Bundled content and licences**: the bundled catalogue
+  read as licence rows — one per kind, with the licence, the attribution it
+  obliges and whether paid videos are allowed, each DERIVED from the entries
+  rather than written beside them (`library/asset_kinds.dart` holds the one list
+  of kinds both this panel and the assets tab use) — and then the content the
+  catalogue does not describe: the two bundled fonts, the per-project music
+  generator and the motion library, which `library/content_credits.dart` states
+  by hand with where each came from. The Text tab states the font licence beside the looks and the Sound
   tab states that the effects are synthesised rather than recorded.
 
 **My assets** is a fifth thing on that tab, above the bundled catalogue: the files
