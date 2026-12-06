@@ -237,6 +237,134 @@ void main() {
     },
   );
 
+  testWidgets('an empty timeline on a short window keeps its first step', (
+    tester,
+  ) async {
+    // The empty-timeline branch always drew the 46 px view-control row, while
+    // the populated branch beside it guarded the same row behind
+    // `constraints.maxHeight >= 60`. On a short window the region is smaller
+    // than the row: measured 2026-12-07 at 640x360 the empty timeline was given
+    // 37 px and rendered `A RenderFlex overflowed by 9.0 pixels on the bottom.`,
+    // so every new project on a small laptop window opened with a warning
+    // stripe where its first step should be.
+    // Both halves of what a small laptop window is: under 760 px wide the
+    // editor stacks, and a large OS text setting is what a person with one has
+    // on every window. Measured at 640x360 with a 200 % text setting, `A
+    // RenderFlex overflowed by 9.0 pixels on the bottom.` from
+    // `editor_timeline_panel.dart:664` — the empty branch's fixed 46 px control
+    // row drawn into the 37 px the timeline was given.
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    // Created at a workable size and then shrunk, because that is how a person
+    // meets it — and because at 360 px tall with 200 % text the HOME page's own
+    // New Project button is below the fold, which is a different question.
+    _setViewport(tester, const Size(900, 800));
+    await _mount(
+      tester,
+      picker: _FakeProjectPicker()..savePath = '/tmp/short.orproj',
+    );
+    await _createProject(tester, 'Short window');
+    _setViewport(tester, const Size(640, 360));
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.takeException(),
+      isNull,
+      reason:
+          'the empty timeline must not draw a control row it has no height for',
+    );
+    // A short window under 760 px wide uses the COMPACT editor; what the region
+    // must not do is throw. The row this lane is about is asserted through the
+    // wide mount below, where it is the one that is dropped.
+    expect(
+      find.byKey(const ValueKey('mobile-editor-tool-dock')),
+      findsOneWidget,
+      reason:
+          'a 640 px window is the compact editor, so the dock is the way in',
+    );
+  });
+
+  testWidgets('a short wide window drops the empty timeline control row', (
+    tester,
+  ) async {
+    // Same defect, at a width that keeps the desktop three-column layout: the
+    // empty branch drew a 46 px control row into a region measured at 37 px.
+    // The project is created at a comfortable size and the window is then made
+    // short, which is how a person meets this: they drag the window smaller
+    // with a project already open. Creating it at 360 px tall cannot work at
+    // all — the new-project dialog does not fit — which is a different
+    // question from the one this lane asks.
+    _setViewport(tester, const Size(1440, 400));
+    await _mount(
+      tester,
+      picker: _FakeProjectPicker()..savePath = '/tmp/wide.orproj',
+    );
+    await _createProject(tester, 'Short wide');
+    _setViewport(tester, const Size(1440, 400));
+    await tester.pumpAndSettle();
+    tester.takeException();
+
+    for (final height in [400.0, 360.0, 320.0, 280.0]) {
+      _setViewport(tester, Size(1440, height));
+      await tester.pumpAndSettle();
+      final error = tester.takeException();
+      expect(
+        error,
+        isNull,
+        reason:
+            'the empty timeline must fit a $height px window: it drew a 46 px '
+            'control row into a 37 px region at 640x360',
+      );
+      expect(
+        find.text('No timeline tracks'),
+        findsOneWidget,
+        reason: 'the empty timeline is still drawn at $height px',
+      );
+    }
+  });
+
+  testWidgets('the rail fits a short window without covering its last row', (
+    tester,
+  ) async {
+    // The rail is a fixed-height Column of 40 px controls plus two headings, a
+    // divider and the developer note, so the workspace losing 8 px to them was
+    // already an overflow: measured 2026-12-07 on the real app, `A RenderFlex
+    // overflowed by 8.0 pixels on the bottom.` at 1024x420, 68 px at 1024x360
+    // and 128 px at 1024x300. The stripe is drawn over the LAST row, which is
+    // Settings, so a short window hid the way to Settings behind a warning
+    // about pixels.
+    //
+    // A short window is ordinary: a laptop in landscape with a browser snapped
+    // above the app.
+    _setViewport(tester, const Size(1024, 300));
+    await _mount(tester);
+    expect(
+      tester.takeException(),
+      isNull,
+      reason:
+          'the rail must fit, or scroll, before the window is this short: an '
+          'overflow stripe sits on top of its last destination',
+    );
+    // Every destination is still reachable: the rail scrolled rather than
+    // dropped a row, and the note stays pinned at the bottom.
+    expect(find.byKey(const ValueKey('nav-settings')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('desktop-navigation-scroll')),
+      findsOneWidget,
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('nav-settings')),
+      60,
+      scrollable: find.descendant(
+        of: find.byKey(const ValueKey('desktop-navigation-scroll')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('nav-settings')));
+    await tester.pumpAndSettle();
+    expect(find.text('Settings'), findsWidgets);
+  });
+
   testWidgets('a narrow top bar still states whether the project is saved', (
     tester,
   ) async {

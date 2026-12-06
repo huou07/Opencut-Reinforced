@@ -61,6 +61,16 @@ class DesktopNavigation extends StatelessWidget {
         ? AppDestination.settings
         : selected;
 
+    // The rail scrolls when the window is short. Its rows are fixed-height
+    // controls, so a Column that also had to hold the divider and the developer
+    // note overflowed the moment the workspace lost 8 px to them — measured on
+    // 2026-12-07 at 1024 px wide: `A RenderFlex overflowed by 8.0 pixels on the
+    // bottom.` at 420 px tall, 68 px at 360, 128 px at 300. A window that short
+    // is ordinary on a laptop in landscape with a browser snapped above it, and
+    // an overflow stripe is drawn over the LAST destination, which is Settings.
+    //
+    // The destinations scroll; the developer note stays pinned, because it is a
+    // statement about the build rather than a row a person travels to.
     return SizedBox(
       width: OrSpacing.sidebarWidth,
       child: Material(
@@ -68,36 +78,46 @@ class DesktopNavigation extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(
-                OrSpacing.x3,
-                OrSpacing.x4,
-                OrSpacing.x3,
-                OrSpacing.x2,
+            Expanded(
+              child: SingleChildScrollView(
+                key: const ValueKey('desktop-navigation-scroll'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        OrSpacing.x3,
+                        OrSpacing.x4,
+                        OrSpacing.x3,
+                        OrSpacing.x2,
+                      ),
+                      child: _NavigationHeading('WORKSPACE'),
+                    ),
+                    for (final destination
+                        in AppDestinationPresentation.workspace)
+                      _DesktopDestination(
+                        destination: destination,
+                        selected: current == destination,
+                        onTap: () => onSelected(destination),
+                      ),
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        OrSpacing.x3,
+                        OrSpacing.x6,
+                        OrSpacing.x3,
+                        OrSpacing.x2,
+                      ),
+                      child: _NavigationHeading('APPLICATION'),
+                    ),
+                    _DesktopDestination(
+                      destination: AppDestination.settings,
+                      selected: current == AppDestination.settings,
+                      onTap: () => onSelected(AppDestination.settings),
+                    ),
+                  ],
+                ),
               ),
-              child: _NavigationHeading('WORKSPACE'),
             ),
-            for (final destination in AppDestinationPresentation.workspace)
-              _DesktopDestination(
-                destination: destination,
-                selected: current == destination,
-                onTap: () => onSelected(destination),
-              ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(
-                OrSpacing.x3,
-                OrSpacing.x6,
-                OrSpacing.x3,
-                OrSpacing.x2,
-              ),
-              child: _NavigationHeading('APPLICATION'),
-            ),
-            _DesktopDestination(
-              destination: AppDestination.settings,
-              selected: current == AppDestination.settings,
-              onTap: () => onSelected(AppDestination.settings),
-            ),
-            const Spacer(),
             const Divider(height: 1),
             const Padding(
               padding: EdgeInsets.all(OrSpacing.x4),

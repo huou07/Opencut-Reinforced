@@ -4343,6 +4343,89 @@ about to read anyway, but it does so a second time when the file is large and is
 no entry; and it says nothing about a file that is a catalogue entry under two
 ids, which the catalogue forbids by id but does not check by digest.
 
+## 77. A short window covered the way to Settings with a warning about pixels
+
+The window is not always the shape the design was measured on. Two regions of the
+shell assumed otherwise, and both were found by asking a different question than the
+one the last three sections asked: not "is this control reachable", but "what does the
+app draw when the window is 300 pixels tall".
+
+**The navigation rail, at 1024 px wide.** It is a fixed `Column`: two headings, four
+40 px destinations, a divider, and the "Developer Preview" note. Nothing in it
+scrolls, and a `Spacer` above the divider takes whatever is left — so the moment there
+was nothing left, the column overflowed. Measured on the real app at three heights,
+with no user action beyond opening the window:
+
+```
+1024x420  A RenderFlex overflowed by 8.0 pixels on the bottom.
+1024x360  A RenderFlex overflowed by 68 pixels on the bottom.
+1024x300  A RenderFlex overflowed by 128 pixels on the bottom.
+      Column:lib/shell/app_navigation.dart:68:16
+```
+
+The stripe is drawn over the BOTTOM of the overflowing box, and the bottom of that
+column is the last destination — Settings. A person on a laptop in landscape with a
+browser snapped above the app therefore had the way to Settings painted over, with no
+scroll to reach it, because the rail had no scroll view at all.
+
+The destinations now scroll (`desktop-navigation-scroll`) and the note stays pinned,
+because the note is a statement about the build rather than a row a person travels to.
+At 300 px tall the rail scrolls about 130 px; nothing is dropped, so nothing has to be
+justified as less important than something else.
+
+**The empty timeline, at 640x360 with a 200 % text setting.** The panel had two
+branches that disagreed about the same 46 px view-control row:
+
+```
+if (snapshot.items.isEmpty) { … _timelineViewControls(), … }      // always drawn
+else { … if (constraints.maxHeight >= 60) _timelineViewControls(), … }  // guarded
+```
+
+The populated branch already knew the row does not fit a region this short. The empty
+branch drew it anyway, into the 37 px the timeline was given:
+
+```
+A RenderFlex overflowed by 9.0 pixels on the bottom.
+      Column:lib/screens/editor_timeline_panel.dart:664:14
+```
+
+Which means EVERY new project opened on such a window carried a warning stripe where
+its first step should be — the import button and the two "Add … track" links — because
+the stripe is drawn over the bottom of the region, and the region is where the first
+step lives. The empty branch now uses the same guard as its sibling. The controls are
+not lost: they are in the timeline's `+` menu, which is the one place the panel's own
+comment says creation lives.
+
+**What both have in common, and why it took three sections to reach them.** AC38's lane
+compares the ARGUMENTS each mount of a widget receives, and it was the right tool for
+the three defects before this one. These two are not mounts: they are single widgets
+whose layout depends on a window dimension that no lane had ever varied. The repository
+had four scenario lanes at 320 px wide and none at any height below 640, so "the app
+fits a small window" was a claim with no measurement behind it. There are now two
+lanes, one per axis of the claim: `short-window.json` walks all four destinations at
+1024x300, and `short-window-compact.json` opens a project at 640x360 with 200 % text.
+
+**Proven red on both doors**, by restoring each layout in turn:
+
+```
+# the rail
+step 0 (pump) exception: None - A RenderFlex overflowed by 128 pixels on the bottom.
+
+# the empty timeline
+step 3 (tap) exception: {'key': 'confirm-new-project'} - A RenderFlex overflowed by 9.0
+pixels on the bottom.
+```
+
+and in the widget lanes, `Expected: null / Actual: FlutterError:<A RenderFlex overflowed
+by 128 pixels on the bottom.>` and `… by 9.0 pixels on the bottom.`
+
+What this does NOT do: it makes no claim about the region below 300 px tall or about
+what the editor does at 280 px (its viewer and timeline share a fixed flex split, and
+the strip that survives at 360 px has not been judged at 200 px); and the compact
+editor at a 200 % text setting on a 360 px-tall window still cannot reach Home's New
+Project button, which is below the fold rather than broken, and is a question about
+that page rather than about the shell.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

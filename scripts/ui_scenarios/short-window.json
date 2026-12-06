@@ -1,0 +1,74 @@
+{
+  "name": "short-window",
+  "viewport": {
+    "width": 1024,
+    "height": 300
+  },
+  "description": "Every destination at a 300 px-tall window. The navigation rail is a fixed column of 40 px controls plus two headings, a divider and the developer note, measured to overflow by 128 px at this height; the empty timeline drew its 46 px control row into a region smaller than the row.",
+  "steps": [
+    {
+      "op": "pump",
+      "ms": 1200
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "desktop-navigation-scroll"
+      }
+    },
+    {
+      "op": "tree",
+      "name": "home-short"
+    },
+    {
+      "op": "shot",
+      "name": "home-short"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-library"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 900
+    },
+    {
+      "op": "shot",
+      "name": "library-short"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-settings"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 900
+    },
+    {
+      "op": "shot",
+      "name": "settings-short"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 900
+    },
+    {
+      "op": "tree",
+      "name": "projects-short"
+    },
+    {
+      "op": "shot",
+      "name": "projects-short"
+    }
+  ]
+}

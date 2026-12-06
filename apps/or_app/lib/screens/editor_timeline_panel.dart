@@ -658,88 +658,99 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
       // This panel gets a small share of a short screen, so the empty state
       // must scroll: it previously overflowed by 154 px at 320x640 and 86 px at
       // 390x844, which is the emulator viewport.
-      // The control row always renders: zoom, snapping and the creation menu
-      // must stay reachable from the first empty timeline, otherwise the empty
-      // state is the only place that can create anything.
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _timelineViewControls(),
-          Expanded(
-            child: SingleChildScrollView(
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Text(
-                      'No timeline tracks',
-                      style: TextStyle(
-                        color: OrColors.textSecondary,
-                        fontSize: OrType.metadataSize,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(height: OrSpacing.x2),
-                    if (widget.mediaItems.isEmpty &&
-                        widget.isProjectWorkspace &&
-                        widget.onImportMedia != null) ...[
+      //
+      // The control row is DROPPED when the region cannot hold it, by the same
+      // rule the populated branch below already used. It is a fixed 46 px, and
+      // the region is not: measured 2026-12-07 at 640x360 — a small laptop
+      // window in landscape — the empty timeline was given 37 px and the row
+      // overflowed it by 9 px, `A RenderFlex overflowed by 9.0 pixels on the
+      // bottom.` Every empty project on such a window opened with a warning
+      // stripe instead of a first step. The controls are still reachable
+      // through the `+` menu and the panel's own toolbar once anything exists.
+      return LayoutBuilder(
+        builder: (context, constraints) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (constraints.maxHeight >= 60) _timelineViewControls(),
+            Expanded(
+              child: SingleChildScrollView(
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
                       const Text(
-                        'Import a video or audio file to start editing.',
+                        'No timeline tracks',
+                        style: TextStyle(
+                          color: OrColors.textSecondary,
+                          fontSize: OrType.metadataSize,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(height: OrSpacing.x2),
+                      if (widget.mediaItems.isEmpty &&
+                          widget.isProjectWorkspace &&
+                          widget.onImportMedia != null) ...[
+                        const Text(
+                          'Import a video or audio file to start editing.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: OrColors.textMuted,
+                            fontSize: OrType.metadataCompactSize,
+                          ),
+                        ),
+                        const SizedBox(height: OrSpacing.x2),
+                        FilledButton.icon(
+                          key: const ValueKey('timeline-empty-import-media'),
+                          onPressed: widget.busy ? null : widget.onImportMedia,
+                          icon: const Icon(Icons.add, size: 16),
+                          label: const Text('Import Media'),
+                        ),
+                        const SizedBox(height: OrSpacing.x2),
+                      ],
+                      // One filled action, then quiet text links. Five bordered
+                      // buttons competed for the same click and the `+` menu
+                      // already lists the rest of the track kinds.
+                      Wrap(
+                        spacing: OrSpacing.x2,
+                        alignment: WrapAlignment.center,
+                        children: [
+                          TextButton.icon(
+                            key: const ValueKey('timeline-empty-add-video'),
+                            onPressed: widget.busy
+                                ? null
+                                : widget.onAddVideoTrack,
+                            icon: const Icon(Icons.movie_outlined, size: 16),
+                            label: const Text('Add video track'),
+                          ),
+                          TextButton.icon(
+                            key: const ValueKey('timeline-empty-add-audio'),
+                            onPressed: widget.busy
+                                ? null
+                                : widget.onAddAudioTrack,
+                            icon: const Icon(
+                              Icons.graphic_eq_outlined,
+                              size: 16,
+                            ),
+                            label: const Text('Add audio track'),
+                          ),
+                        ],
+                      ),
+                      Text(
+                        'More track kinds, titles, captions and markers are in '
+                        'the + menu above.',
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           color: OrColors.textMuted,
                           fontSize: OrType.metadataCompactSize,
                         ),
                       ),
-                      const SizedBox(height: OrSpacing.x2),
-                      FilledButton.icon(
-                        key: const ValueKey('timeline-empty-import-media'),
-                        onPressed: widget.busy ? null : widget.onImportMedia,
-                        icon: const Icon(Icons.add, size: 16),
-                        label: const Text('Import Media'),
-                      ),
-                      const SizedBox(height: OrSpacing.x2),
                     ],
-                    // One filled action, then quiet text links. Five bordered
-                    // buttons competed for the same click and the `+` menu
-                    // already lists the rest of the track kinds.
-                    Wrap(
-                      spacing: OrSpacing.x2,
-                      alignment: WrapAlignment.center,
-                      children: [
-                        TextButton.icon(
-                          key: const ValueKey('timeline-empty-add-video'),
-                          onPressed: widget.busy
-                              ? null
-                              : widget.onAddVideoTrack,
-                          icon: const Icon(Icons.movie_outlined, size: 16),
-                          label: const Text('Add video track'),
-                        ),
-                        TextButton.icon(
-                          key: const ValueKey('timeline-empty-add-audio'),
-                          onPressed: widget.busy
-                              ? null
-                              : widget.onAddAudioTrack,
-                          icon: const Icon(Icons.graphic_eq_outlined, size: 16),
-                          label: const Text('Add audio track'),
-                        ),
-                      ],
-                    ),
-                    Text(
-                      'More track kinds, titles, captions and markers are in '
-                      'the + menu above.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: OrColors.textMuted,
-                        fontSize: OrType.metadataCompactSize,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       );
     }
 
