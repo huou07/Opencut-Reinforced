@@ -2743,6 +2743,11 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                       widget.onAskTitleText == null || _openSequence == null
                       ? null
                       : _addCaptionInsideOpenSequence,
+                  onEditSequenceOutput:
+                      widget.onSetSequenceOutput == null ||
+                          _openSequence == null
+                      ? null
+                      : (read) => _editOpenSequenceOutput(read),
                   masterGainMillidecibels: _masterGain,
                   masterCeilingMillidecibels: _masterCeiling,
                   loudnessCorrection: _loudnessCorrection,
@@ -4173,6 +4178,7 @@ class _EditorToolPanel extends StatelessWidget {
     this.onAskSequenceCaption,
     this.onAskMoveSequenceClip,
     this.onTrimSequenceClip,
+    this.onEditSequenceOutput,
     this.onResetMeterHolds,
     this.compositions = const [],
     this.onReloadCompositions,
@@ -4248,6 +4254,14 @@ class _EditorToolPanel extends StatelessWidget {
   /// Asks the screen to trim one edge of a clip inside the sequence.
   final void Function(ProjectSequenceClipTarget target, String edge)?
   onTrimSequenceClip;
+
+  /// Asks the screen to restate the open sequence's canvas, rate and shutter.
+  ///
+  /// The dialog is the screen's, for the same reason the title's is: the panel is a
+  /// list of rows and the three values are a form. Carried separately from the other
+  /// sequence answers because it is the only one whose question is about the SHOT
+  /// rather than about something inside it.
+  final ValueChanged<ProjectSequenceTimeline>? onEditSequenceOutput;
 
   /// Reads the files one render read, when a row is expanded.
   ///
@@ -4411,6 +4425,9 @@ class _EditorToolPanel extends StatelessWidget {
         onAskCaption: onAskSequenceCaption,
         onAskMove: onAskMoveSequenceClip,
         onTrimClip: onTrimSequenceClip,
+        onEditOutput: onEditSequenceOutput == null || sequence == null
+            ? null
+            : () => onEditSequenceOutput!(sequence!),
       );
     }
     if (selectedTool == 'Media' && isProjectWorkspace) {

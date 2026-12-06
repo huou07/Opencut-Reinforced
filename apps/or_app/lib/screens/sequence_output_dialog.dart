@@ -33,6 +33,19 @@ class SequenceOutputDialog extends StatefulWidget {
   State<SequenceOutputDialog> createState() => _SequenceOutputDialogState();
 }
 
+/// The shutter angle a sequence's own number states, in degrees.
+///
+/// One conversion, in one place, because there were two and they disagreed: this
+/// file multiplies by `360 / 10_000` (360 degrees IS one frame interval) while the
+/// contents panel divided by a hundred, so a 180 degree shutter — 5 000
+/// ten-thousandths — was drawn as "50.0° shutter" on the panel a person opens to
+/// find out what shape their shot is.
+double shutterDegreesOf(int basisPoints) => basisPoints * 360 / 10000;
+
+/// The same angle as a person reads it, one decimal place.
+String shutterAngleLabel(int basisPoints) =>
+    '${shutterDegreesOf(basisPoints).toStringAsFixed(1)}°';
+
 /// What the dialog answered. Absent means "leave it alone" for that value.
 class SequenceOutputAnswer {
   const SequenceOutputAnswer({
@@ -104,7 +117,7 @@ class _SequenceOutputDialogState extends State<SequenceOutputDialog> {
   }
 
   /// The shutter an angle, from the engine's ten-thousandths of a frame interval.
-  static double _degreesOf(int basisPoints) => basisPoints * 360 / 10000;
+  static double _degreesOf(int basisPoints) => shutterDegreesOf(basisPoints);
 
   /// A shutter stated in DEGREES, converted to ten-thousandths of a frame.
   ///

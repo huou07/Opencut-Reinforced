@@ -5,6 +5,7 @@ import 'package:or_app/design/or_spacing.dart';
 import 'package:or_app/design/or_typography.dart';
 import 'package:or_app/project/project_gateway.dart';
 import 'package:or_app/screens/editor_panel_header.dart';
+import 'package:or_app/screens/sequence_output_dialog.dart';
 
 /// What a sequence a compound clip draws actually contains.
 ///
@@ -662,7 +663,7 @@ class SequenceContentsPanel extends StatelessWidget {
               '${read.tracks.length} track(s) · ${read.clipCount} clip(s) · '
               '${read.sequenceCanvas == null ? "no canvas" : "${read.sequenceCanvas!.width}x${read.sequenceCanvas!.height}"} · '
               '${read.sequenceFrameRate == null ? "no rate" : "${read.sequenceFrameRate!.numerator}/${read.sequenceFrameRate!.denominator} fps"} · '
-              '${read.shutterBasisPoints == 0 ? "closed shutter" : "${read.shutterBasisPoints / 100}° shutter"}',
+              '${read.shutterBasisPoints == 0 ? "closed shutter" : "${shutterAngleLabel(read.shutterBasisPoints)} shutter"}',
               key: const ValueKey('sequence-contents-counts'),
               style: TextStyle(
                 color: OrColors.textMuted,

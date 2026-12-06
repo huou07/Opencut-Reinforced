@@ -414,6 +414,26 @@ requirement is satisfied by a per-platform implementation.
   gone. Proven by
   `apps/or_app/test/widget_test.dart::an edit key on a locked track says why nothing happened`.
 
+- **AC36** A held sequence's own canvas, frame rate and shutter are reachable from
+  EVERY surface that can open it, and the shutter those surfaces draw is the one the
+  renderer integrates. R16w made the three settable "wherever the sequence can be
+  opened" and only the compact Inspector sheet was wired: `_EditorToolPanel` carried
+  no `onEditSequenceOutput` field, so the rail's `SequenceContentsPanel` mount passed
+  no `onEditOutput` and `sequence-contents-output` — the button, drawn only when its
+  callback arrived — did not exist on a wide window. A person on the rail could
+  rename a sequence and remove it but not say what shape it is. And the two places
+  that turned the engine's ten-thousandths of a frame into words disagreed: the
+  output dialog multiplied by `360 / 10_000` while the contents panel divided by a
+  hundred, so a 180 degree shutter (5 000) was drawn as `50.0° shutter` on the panel
+  a person opens to find out what shape their shot is. One conversion
+  (`shutterDegreesOf`, `shutterAngleLabel` in
+  `apps/or_app/lib/screens/sequence_output_dialog.dart`) now serves both, and the
+  panel's `onEditOutput` is derived from the same fact as every other door there.
+  Proven by `apps/or_app/test/widget_test.dart::the rail drill-in can restate the
+  shot it is showing` and `apps/or_app/test/sequence_contents_panel_test.dart::the
+  counts line states the shutter a camera would`, and by
+  `scripts/ui_scenarios/sequence-output-rail.json` at 1440x900.
+
 ### R16e — a sequence is edited from inside itself
 
 A held sequence's timeline is edited by the SAME commands that edit the root timeline, reached through one scoped verb (`timeline.sequences.command`) that names the sequence and carries one ordinary command call.
@@ -658,6 +678,7 @@ governs a name at creation.
 | Criterion | Check | Kind |
 |---|---|---|
 | AC1 | `crates/or_core/src/application/tests/{clips,tracks,trim,markers}.rs`; `crates/or_cli/tests/commands.rs` | unit + integration |
+| AC36 | `apps/or_app/test/widget_test.dart::the rail drill-in can restate the shot it is showing` — 1440x900, the drill-in reached through the compound clip's own menu, `sequence-contents-output` must be drawn, and a shutter alone must reach `setSequenceOutput` as `('sequence-shot', null, null, null, null, 2500)`. **Proven red** by deleting the rail's `onEditSequenceOutput` wiring: `Found 0 widgets with key [<'sequence-contents-output'>]`. `apps/or_app/test/sequence_contents_panel_test.dart::the counts line states the shutter a camera would` — 5 000 basis points must read `180.0° shutter` and zero must read `closed shutter`; **proven red** by restoring `/ 100`: `Actual: '0 track(s) · 0 clip(s) · no canvas · no rate · 50.0° shutter'`. `scripts/ui_scenarios/sequence-output-rail.json` drives both through the real window at 1440x900 — before the wiring it failed `step 16 (expect) not_found: {'key': 'sequence-contents-output'}`, and after it the counts line reads `0 track(s) · 0 clip(s) · 1920x1080 · 24/1 fps · 180.0° shutter` in the semantics tree | widget + journey |
 | AC34 | `apps/or_app/test/widget_test.dart::an edit key on a locked track says why nothing happened` (delete, split, duplicate, ripple delete and a shift-selected set on a locked track). **Proven red** by restoring the silent guard: `Expected: at least one matching candidate / Actual: _TextWidgetFinder:<Found 0 widgets with text "This track is locked. Unlock it to edit its clips.">` | widget |
 | AC13 | `apps/or_app/test/widget_test.dart::a track a full timeline refused says why` (a media insert on a timeline whose next track the engine refuses with `TIMELINE_LIMIT_EXCEEDED`). **Proven red** by restoring the generic line: `Expected: no matching candidates / Actual: _TextWidgetFinder:<Found 1 widget with text "The track could not be added.">` | widget |
 | AC2 | `crates/or_core/src/application/tests/trim.rs` (split at an interior point) | unit |

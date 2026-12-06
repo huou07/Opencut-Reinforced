@@ -6609,6 +6609,77 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the rail drill-in can restate the shot it is showing', (
+    tester,
+  ) async {
+    // The other half of the same drift: the compact sheet passed `onEditOutput`
+    // and the DESKTOP RAIL passed nothing, so the button that states a
+    // sequence's canvas, rate and shutter existed only on a phone-sized window —
+    // while the capability matrix said the three were statable "from the contents
+    // panel". Measured with `scripts/or_ui.py` at 1440x900 before the fix:
+    // `step 16 (expect) not_found: {'key': 'sequence-contents-output'}`.
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'shot-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'shot-track': [
+          ProjectTimelineClip(
+            clipId: 'shot-clip',
+            contentKind: ProjectTimelineClipContentKind.compound,
+            sequenceId: 'sequence-shot',
+            sequenceName: 'Shot A',
+            timelineStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+          ),
+        ],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/rail-shot.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Rail shot');
+
+    await tester.tap(
+      find.byKey(const ValueKey('timeline-clip-shot-clip')),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show sequence contents'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('sequence-contents-output')),
+      findsOneWidget,
+      reason:
+          'a wide window could rename and remove a sequence but not say what '
+          'shape it is, so the one canvas, rate and shutter a shot has was '
+          'answerable only from the terminal or from a phone',
+    );
+
+    await tester.tap(find.byKey(const ValueKey('sequence-contents-output')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('sequence-output-dialog')),
+      findsOneWidget,
+    );
+    // A shutter alone is a complete answer: the other two fields keep what the
+    // sequence states rather than being restated by a person who came for this.
+    await tester.enterText(
+      find.byKey(const ValueKey('sequence-output-shutter')),
+      '90',
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('sequence-output-apply')));
+    await tester.pumpAndSettle();
+    expect(gateway.sequenceOutputs, [
+      ('sequence-shot', null, null, null, null, 2500),
+    ]);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a saved transition can be forgotten from the row that made it', (
     tester,
   ) async {

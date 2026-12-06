@@ -54,6 +54,62 @@ Future<void> _pump(WidgetTester tester, SequenceContentsPanel panel) =>
     tester.pumpWidget(MaterialApp(home: Scaffold(body: panel)));
 
 void main() {
+  testWidgets('the counts line states the shutter a camera would', (
+    tester,
+  ) async {
+    // Two conversions answered the same question and disagreed: the output dialog
+    // multiplied by 360/10 000 (360 degrees IS one frame interval) while this
+    // panel divided by a hundred, so a 180 degree shutter — 5 000
+    // ten-thousandths — was drawn as "50.0° shutter" on the very panel a person
+    // opens to find out what shape their shot is. 5 000 was measured on Debian
+    // through the real window before the fix.
+    await _pump(
+      tester,
+      SequenceContentsPanel(
+        sequence: ProjectSequenceTimeline(
+          projectId: 'project',
+          projectInstanceId: 'instance',
+          projectRevision: 3,
+          sequenceId: 'sequence-1',
+          name: 'Shot A',
+          tracks: const [],
+          shutterBasisPoints: 5000,
+        ),
+        loading: false,
+        error: null,
+      ),
+    );
+    await tester.pump();
+    final counts = tester.widget<Text>(
+      find.byKey(const ValueKey('sequence-contents-counts')),
+    );
+    expect(counts.data, contains('180.0° shutter'));
+    expect(counts.data, isNot(contains('50.0°')));
+
+    // Zero is a CLOSED shutter rather than "0.0°", which reads like a setting
+    // nobody made.
+    await _pump(
+      tester,
+      SequenceContentsPanel(
+        sequence: ProjectSequenceTimeline(
+          projectId: 'project',
+          projectInstanceId: 'instance',
+          projectRevision: 3,
+          sequenceId: 'sequence-1',
+          name: 'Shot A',
+          tracks: const [],
+        ),
+        loading: false,
+        error: null,
+      ),
+    );
+    await tester.pump();
+    final closed = tester.widget<Text>(
+      find.byKey(const ValueKey('sequence-contents-counts')),
+    );
+    expect(closed.data, contains('closed shutter'));
+  });
+
   testWidgets('a sequence can be removed from the panel that is reading it', (
     tester,
   ) async {

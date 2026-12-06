@@ -3898,6 +3898,74 @@ this is `SequenceContentsPanel` (three). Each was measured rather than guessed, 
 found by asking what the compact branch DOES NOT pass. The panel's own doc already says the
 control is drawn only when the callback arrives; the mounts are where that rule is broken.
 
+## 70. The wide window could not say what shape a shot is, and the shutter it did say was wrong
+
+§69 gave the compact Inspector sheet the three doors the deskop rail already had. Diffing
+the TWO mounts afterwards — every named argument of `SequenceContentsPanel` at
+`apps/or_app/lib/screens/editor_shell_preview_screen.dart:3441` (compact) against `:4398`
+(the rail) — showed the drift ran the other way for a fourth door: the sheet passed
+`onEditOutput` and the rail passed NOTHING, so `sequence-contents-output` existed only on a
+window narrower than 980 px.
+
+Measured at 1440x900 through the real window (`scripts/or_ui.py`, Debian/Xvfb), a shot made
+from the timeline's own picker and opened through its compound clip's menu:
+`step 16 (expect) not_found: {'key': 'sequence-contents-output'} - no widget matched
+{key: sequence-contents-output}`. The semantics tree at that point held
+`sequence-contents-rename`, `-remove`, `-refresh` and `-close` and no output button.
+
+The cause is structural rather than a forgotten argument: `_EditorToolPanel`
+(`apps/or_app/lib/screens/editor_shell_preview_screen.dart:4117`) never had an
+`onEditSequenceOutput` field at all — `grep -n "EditOutput"` over that class found only the
+compact sheet's own use at `:3453` — so the rail's copy could not pass what it never
+received. R16w says the three values MUST be settable "wherever the sequence can be opened";
+the capability matrix row meanwhile said a sequence's output "is statable from the contents
+panel". Only one of the two surfaces could.
+
+The fix is the same shape as §69: the field, one gated argument on the rail's mount, and
+the panel's existing rule (draw the button exactly when a handler arrived):
+
+```dart
+onEditSequenceOutput:
+    widget.onSetSequenceOutput == null || _openSequence == null
+    ? null
+    : (read) => _editOpenSequenceOutput(read),
+```
+and in `_toolBody`: `onEditOutput: onEditSequenceOutput == null || sequence == null ? null :
+() => onEditSequenceOutput!(sequence!)`.
+
+**Then the same button showed the second defect.** With the door reachable, setting a 180
+degree shutter on that shot left the contents panel reading
+`0 track(s) · 0 clip(s) · 1920x1080 · 24/1 fps · 50.0° shutter`. 5 000 ten-thousandths of a
+frame interval is 180 degrees (360 degrees IS one interval), which is what
+`apps/or_app/lib/screens/sequence_output_dialog.dart:107` computes — and what the dialog's
+own field had just shown the person — while
+`apps/or_app/lib/screens/sequence_contents_panel.dart:665` divided by a hundred. Two
+conversions of one engine number, disagreeing by a factor of 3.6, on the two halves of one
+feature: the form that SETS the shutter and the panel that REPORTS it. The panel now calls
+`shutterAngleLabel` from the dialog's file, so there is one conversion and the panel cannot
+drift from the form again. Measured after the fix, same journey:
+`0 track(s) · 0 clip(s) · 1920x1080 · 24/1 fps · 180.0° shutter`.
+
+Lanes: `apps/or_app/test/widget_test.dart::the rail drill-in can restate the shot it is
+showing` (1440x900; **proven red** by deleting the rail wiring — `Found 0 widgets with key
+[<'sequence-contents-output'>]`), `apps/or_app/test/sequence_contents_panel_test.dart::the
+counts line states the shutter a camera would` (5 000 must read `180.0° shutter`, zero must
+read `closed shutter`; **proven red** by restoring `/ 100` —
+`Actual: '0 track(s) · 0 clip(s) · no canvas · no rate · 50.0° shutter'`), and
+`scripts/ui_scenarios/sequence-output-rail.json` (25 steps at 1440x900) which drives the
+whole thing through the real host: make a shot from the picker, place it, open it from its
+menu, press the output button, type 180, apply, read the counts line.
+
+**What this pair says about §69's fix.** Two increments in a row found the same class of
+defect in the two mounts of one panel, and both were found by diffing the mounts rather than
+by reading the panel. The panel's rule — every control is drawn exactly when its handler
+arrived — makes a missing handler silent, so the nine arguments the two mounts share hide the
+one they do not. That is now the SECOND time a mount has been fixed one argument at a time
+(§69 added three, this adds a fourth), which is the case for a single constructor shared by
+both surfaces; it is NOT done here because the two mounts are ~14 and ~20 arguments over a
+widget with 15 fields and the rail's copy is built inside a 5 000-line build method, so the
+change is a real refactor with its own regression surface rather than a fifth argument.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
