@@ -61,6 +61,34 @@ void main() {
       reason: 'a name nothing mentions must read as unreached',
     );
   });
+
+  test('the exclusion reads a Windows path as the file it is', () {
+    // The suffix test compared raw paths, so on Windows — where the walk answers
+    // `…\\test\\gateway_contract_test.dart` — this lane was NOT excluded from its own
+    // search, its `aDoorThatWasNeverWritten` string counted as a mention, and the
+    // negative control above failed on the only host that spells a path that way. The
+    // lane was green on Linux and macOS for five days of work before a Windows gate
+    // found it, which is what a host-dependent guard costs.
+    expect(
+      _isContractFile(
+        r'C:\Users\hp\or-verify\apps\or_app\test\gateway_contract_test.dart',
+      ),
+      isTrue,
+      reason: 'a Windows path to this lane must be excluded like a POSIX one',
+    );
+    expect(
+      _isContractFile(
+        r'C:\Users\hp\or-verify\apps\or_app\lib\project\project_gateway.dart',
+      ),
+      isTrue,
+      reason: 'the contract itself is excluded on both spellings',
+    );
+    expect(
+      _isContractFile('/repo/apps/or_app/test/widget_test.dart'),
+      isFalse,
+      reason: 'an ordinary lane is a caller, so it must not be excluded',
+    );
+  });
 }
 
 /// Every method the abstract contract declares, in source order.
@@ -113,7 +141,16 @@ bool _isReached(String name) {
 /// This lane has to be excluded or it would find every name in its own search strings:
 /// the negative control below would report a name nothing mentions as reached, which is
 /// exactly the failure that makes a guard worthless.
-bool _isContractFile(String path) =>
-    path.endsWith('lib/project/project_gateway.dart') ||
-    path.endsWith('lib/project/rust_project_gateway.dart') ||
-    path.endsWith('test/gateway_contract_test.dart');
+///
+/// The comparison is against a `/`-separated suffix, so the path is normalised first. It
+/// was not, and the lane passed on Linux and macOS and failed on Windows — where
+/// `Directory.listSync` answers `…\test\gateway_contract_test.dart`, the exclusion
+/// missed this file, and its own `aDoorThatWasNeverWritten` string made the negative
+/// control read as reached. A guard that only works on the host it was written on is the
+/// same shape of worthless check it exists to prevent.
+bool _isContractFile(String path) {
+  final normalised = path.replaceAll(r'\', '/');
+  return normalised.endsWith('lib/project/project_gateway.dart') ||
+      normalised.endsWith('lib/project/rust_project_gateway.dart') ||
+      normalised.endsWith('test/gateway_contract_test.dart');
+}

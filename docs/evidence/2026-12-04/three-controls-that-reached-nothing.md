@@ -4232,6 +4232,34 @@ these declarations are reached by nothing but themselves, so the contract promis
 door the app does not have: refreshCompositionSilently
 ```
 
+### The lane itself only worked on two of the three hosts
+
+`apps/or_app/test/gateway_contract_test.dart` excludes three files from its own search:
+the contract, the Rust-backed implementation, and itself. It excluded itself with
+`path.endsWith('test/gateway_contract_test.dart')`, and `Directory.listSync` answers a
+Windows path with backslashes, so on Windows the exclusion missed, the lane's own
+`aDoorThatWasNeverWritten` string counted as a mention, and the negative control failed:
+
+```
+C:/Users/hp/or-verify/apps/or_app/test/gateway_contract_test.dart:
+  the gateway is the only place a declaration may live
+00:00 +1211 ~7 -1: Some tests failed.
+```
+
+Debian and macOS had been green for the whole increment. The fix normalises the path
+(`path.replaceAll(r'\', '/')`) and a third lane now pins it with a Windows-shaped
+literal, so the guard cannot rot back:
+
+```
+Expected: true
+  Actual: <false>
+```
+
+for `_isContractFile(r'C:\Users\hp\or-verify\apps\or_app\test\gateway_contract_test.dart')`
+when the normalisation is removed. This is the same lesson as the sentence lane in §76 and
+the four-lane `_busy` guard before it: a check written and run on one host has only been
+shown to work on that host, and "the gate is green" means all three.
+
 What it does NOT do: it counts a mention anywhere, so a door reached only by a test
 double passes; it cannot see a capability the engine publishes that no declaration exists
 for at all; and it says nothing about whether a reachable door's ARGUMENTS are the right
