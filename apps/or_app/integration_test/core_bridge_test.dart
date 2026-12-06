@@ -2456,13 +2456,6 @@ class _ObservedRustProjectGateway implements ProjectGateway {
   ) => _gateway.addTimelineTrack(session, current, kind);
 
   @override
-  Future<ProjectActionResult> importTimelineCaptions(
-    ProjectSessionHandle session,
-    ProjectReadModel current,
-    String path,
-  ) => _gateway.importTimelineCaptions(session, current, path);
-
-  @override
   Future<ProjectActionResult> importReviewedTimelineCaptions(
     ProjectSessionHandle session,
     ProjectReadModel current,
@@ -2576,12 +2569,6 @@ class _ObservedRustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
     String id,
   ) => _gateway.compositionDependencies(session, id);
-
-  @override
-  Future<ProjectCompositionRefresh> refreshComposition(
-    ProjectSessionHandle session,
-    String id,
-  ) => _gateway.refreshComposition(session, id);
 
   @override
   Future<ProjectBusResult> updateTimelineBusRoom(

@@ -16915,6 +16915,23 @@ final Uint8List _onePixelPng = Uint8List.fromList(<int>[
   0x82,
 ]);
 
+/// What the fake's render answers for one link: the ledger state it leaves behind.
+///
+/// It used to be `ProjectCompositionRefresh`, the shape the removed blocking door
+/// returned. A render in this app is a JOB (`renderComposition`), so the only thing the
+/// fake ever read from that shape was the state a finished render leaves — and a type
+/// that exists for one field of one double is the kind of thing that outlives the door
+/// it was written for.
+class ProjectCompositionRenderOutcome {
+  const ProjectCompositionRenderOutcome({
+    required this.state,
+    this.rendered = true,
+  });
+
+  final String state;
+  final bool rendered;
+}
+
 class _FakeProjectGateway implements ProjectGateway {
   /// What a sequence's own timeline answers, so a lane can decide how long a shot is.
   ///
@@ -17168,15 +17185,6 @@ class _FakeProjectGateway implements ProjectGateway {
     required String clipId,
   }) async => const ProjectActionResult(succeeded: true);
 
-  @override
-  Future<ProjectActionResult> runSequenceCommand(
-    ProjectSessionHandle session,
-    ProjectReadModel current, {
-    required String sequenceId,
-    required String commandId,
-    required String arguments,
-  }) async => const ProjectActionResult(succeeded: true);
-
   /// Every sequence the app made, in order, so a lane can tell a create that ran
   /// from one the picker only asked for.
   final List<String> createdSequences = [];
@@ -17389,7 +17397,6 @@ class _FakeProjectGateway implements ProjectGateway {
   int captionImportCalls = 0;
   int captionPreviewCalls = 0;
   int startTranscriptionCalls = 0;
-  String? importedCaptionPath;
   List<ProjectCaptionCue>? lastReviewedCaptions;
 
   /// Lets a widget test exercise the gateway's refusal path.
@@ -18446,21 +18453,6 @@ class _FakeProjectGateway implements ProjectGateway {
   }
 
   @override
-  Future<ProjectActionResult> importTimelineCaptions(
-    ProjectSessionHandle handle,
-    ProjectReadModel current,
-    String path,
-  ) async {
-    captionImportCalls++;
-    importedCaptionPath = path;
-    return ProjectActionResult(
-      succeeded: true,
-      message: 'Imported captions from $path.',
-      view: _session(handle).view,
-    );
-  }
-
-  @override
   Future<ProjectActionResult> importReviewedTimelineCaptions(
     ProjectSessionHandle handle,
     ProjectReadModel current,
@@ -18671,13 +18663,10 @@ class _FakeProjectGateway implements ProjectGateway {
     String id,
   ) async => dependenciesByLink[id] ?? const [];
 
-  /// What a refresh answered, keyed by link id. An id that is absent answers the one
-  /// thing a stale link can say here: that it was rendered and is current now.
-  Map<String, ProjectCompositionRefresh> refreshesByLink = const {};
-
-  /// Every id a refresh was asked about, in order, so a lane can prove the button asked
-  /// once rather than on every rebuild.
-  final List<String> refreshedLinks = [];
+  /// What a render answered, keyed by link id. An id that is absent answers the one
+  /// thing a render of a stale link can say here: that it was rendered and is current
+  /// now.
+  Map<String, ProjectCompositionRenderOutcome> refreshesByLink = const {};
 
   /// The job triple a render row uses now.
   ///
@@ -18699,12 +18688,7 @@ class _FakeProjectGateway implements ProjectGateway {
     // the answer, and "the row settles" is the claim this lane makes.
     final answer =
         refreshesByLink[id] ??
-        ProjectCompositionRefresh(
-          id: id,
-          rendered: true,
-          state: 'current',
-          frameCount: 30,
-        );
+        const ProjectCompositionRenderOutcome(state: 'current');
     if (answer.rendered) {
       compositions = [
         for (final row in compositions)
@@ -18758,44 +18742,6 @@ class _FakeProjectGateway implements ProjectGateway {
       jobId: 'job-fake',
       state: 'cancelled',
     );
-  }
-
-  @override
-  Future<ProjectCompositionRefresh> refreshComposition(
-    ProjectSessionHandle handle,
-    String id,
-  ) async {
-    refreshedLinks.add(id);
-    final answer =
-        refreshesByLink[id] ??
-        ProjectCompositionRefresh(
-          id: id,
-          rendered: true,
-          state: 'current',
-          frameCount: 30,
-        );
-    // The fake keeps the contract the real gateway has: a render that was recorded changes
-    // what the NEXT list says. A fake whose list never moved could not tell a shell that
-    // re-reads the ledger from one that assumed the answer.
-    if (answer.rendered) {
-      compositions = [
-        for (final row in compositions)
-          if (row.id == id)
-            ProjectComposition(
-              id: row.id,
-              mediaId: row.mediaId,
-              sourceKind: row.sourceKind,
-              source: row.source,
-              output: row.output,
-              state: answer.state,
-              detail: row.detail,
-              dependencies: row.dependencies,
-            )
-          else
-            row,
-      ];
-    }
-    return answer;
   }
 
   @override

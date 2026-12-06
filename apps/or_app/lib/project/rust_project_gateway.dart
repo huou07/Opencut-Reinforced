@@ -1262,20 +1262,6 @@ class RustProjectGateway implements ProjectGateway {
   );
 
   @override
-  Future<ProjectActionResult> importTimelineCaptions(
-    ProjectSessionHandle session,
-    ProjectReadModel current,
-    String path,
-  ) async => _action(
-    await _host(session).importTimelineCaptions(
-      projectId: current.projectId,
-      projectInstanceId: current.projectInstanceId,
-      expectedRevision: current.revision,
-      path: path,
-    ),
-  );
-
-  @override
   Future<ProjectActionResult> importReviewedTimelineCaptions(
     ProjectSessionHandle session,
     ProjectReadModel current,
@@ -1579,25 +1565,6 @@ class RustProjectGateway implements ProjectGateway {
         projectInstanceId: identity.projectInstanceId,
         jobId: jobId,
       ),
-    );
-  }
-
-  @override
-  Future<ProjectCompositionRefresh> refreshComposition(
-    ProjectSessionHandle session,
-    String id,
-  ) async {
-    final view = await _converted(
-      () => _host(session).refreshComposition(id: id),
-    );
-    return ProjectCompositionRefresh(
-      id: view.id,
-      rendered: view.rendered,
-      refusal: view.refusal,
-      state: view.state,
-      output: view.output,
-      frameCount: view.frameCount.toInt(),
-      bytesWritten: view.bytesWritten.toInt(),
     );
   }
 
@@ -2181,24 +2148,6 @@ class RustProjectGateway implements ProjectGateway {
       expectedRevision: current.revision,
       sequenceId: sequenceId,
       clipId: clipId,
-    ),
-  );
-
-  @override
-  Future<ProjectActionResult> runSequenceCommand(
-    ProjectSessionHandle session,
-    ProjectReadModel current, {
-    required String sequenceId,
-    required String commandId,
-    required String arguments,
-  }) async => _action(
-    await _host(session).runSequenceCommand(
-      projectId: current.projectId,
-      projectInstanceId: current.projectInstanceId,
-      expectedRevision: current.revision,
-      sequenceId: sequenceId,
-      commandId: commandId,
-      arguments: arguments,
     ),
   );
 

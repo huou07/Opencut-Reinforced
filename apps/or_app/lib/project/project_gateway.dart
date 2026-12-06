@@ -1017,47 +1017,6 @@ class ProjectReadModel {
   final String descriptorPath;
 }
 
-/// One rendered composition and whether its source has moved on.
-///
-/// A stale render is invisible in the timeline today: the clip holds bytes, and the
-/// code that made them is not part of what a person sees. This is the row that says
-/// so, and the STATE is computed by the engine rather than cached, because the only
-/// moment the answer matters is the moment somebody edited the source.
-/// What asking one render to happen again came back with.
-///
-/// `rendered` false is an ANSWER, not a failure: a link that needs no render is a normal
-/// answer to a normal question, and [refusal] says which state asked for something else.
-/// A render that was asked for and did not finish arrives as an exception instead, so a
-/// caller can never mistake "nothing to do" for "it tried and broke".
-class ProjectCompositionRefresh {
-  const ProjectCompositionRefresh({
-    required this.id,
-    required this.rendered,
-    this.refusal = '',
-    this.state = '',
-    this.output = '',
-    this.frameCount = 0,
-    this.bytesWritten = 0,
-  });
-
-  final String id;
-  final bool rendered;
-
-  /// Why nothing was rendered, empty when something was.
-  final String refusal;
-
-  /// The link's state after the call.
-  final String state;
-  final String output;
-  final int frameCount;
-  final int bytesWritten;
-
-  /// The one line a row can draw.
-  String get label => rendered
-      ? 'Rendered again ($frameCount frames).'
-      : 'Left alone — $refusal.';
-}
-
 /// One file a render reads beside its own source.
 class ProjectCompositionDependency {
   const ProjectCompositionDependency({
@@ -1090,6 +1049,12 @@ class ProjectCompositionDependency {
       : 'unchanged';
 }
 
+/// One rendered composition and whether its source has moved on.
+///
+/// A stale render is invisible in the timeline today: the clip holds bytes, and the
+/// code that made them is not part of what a person sees. This is the row that says
+/// so, and the STATE is computed by the engine rather than cached, because the only
+/// moment the answer matters is the moment somebody edited the source.
 class ProjectComposition {
   const ProjectComposition({
     required this.id,
@@ -4494,11 +4459,6 @@ abstract interface class ProjectGateway {
     ProjectReadModel current,
     ProjectTimelineTrackKind kind,
   );
-  Future<ProjectActionResult> importTimelineCaptions(
-    ProjectSessionHandle session,
-    ProjectReadModel current,
-    String path,
-  );
   Future<ProjectActionResult> importReviewedTimelineCaptions(
     ProjectSessionHandle session,
     ProjectReadModel current,
@@ -4584,21 +4544,11 @@ abstract interface class ProjectGateway {
     String id,
   );
 
-  /// Asks one render to happen again, and says what came of it.
-  ///
-  /// A render that did not finish throws rather than answering: a link that needs no
-  /// render is a normal answer, and a failure is not one, so the two must arrive by
-  /// different routes.
-  Future<ProjectCompositionRefresh> refreshComposition(
-    ProjectSessionHandle session,
-    String id,
-  );
-
   /// Starts rendering one link as a job, and answers the job it queued.
   ///
-  /// The job form rather than [refreshComposition], because a render can be long: a
-  /// caller that awaited a blocking call froze for its whole length and had no way to
-  /// stop it. This returns as soon as the work is queued, and the row polls.
+  /// A render can be long, so this answers a job rather than blocking: a caller that
+  /// awaited it froze for its whole length and had no way to stop it. It returns as soon
+  /// as the work is queued, and the row polls.
   Future<ProjectExportJob> renderComposition(
     ProjectSessionHandle session,
     String id,
@@ -4745,14 +4695,13 @@ abstract interface class ProjectGateway {
     required ProjectTimelineTrackKind kind,
   });
 
-  /// Takes a clip out of a held sequence.
   /// Puts a title INSIDE a held sequence.
   ///
-  /// Its own method rather than a loose `runSequenceCommand` call from the window: the
-  /// panel has to build the engine's clip-settings envelope for `timeline.clip.insert_content`,
-  /// and an envelope spelled by hand in Dart is a second definition of a shape the core
-  /// owns — it goes stale the day a field is added, and it fails at the ENGINE with an
-  /// arguments error rather than at the caller.
+  /// A verb rather than a loose command-envelope call from the window: the panel has to
+  /// build the engine's clip-settings envelope for `timeline.clip.insert_content`, and an
+  /// envelope spelled by hand in Dart is a second definition of a shape the core owns —
+  /// it goes stale the day a field is added, and it fails at the ENGINE with an arguments
+  /// error rather than at the caller.
   /// Puts a caption clip inside a held sequence, on the caption track that holds it.
   ///
   /// `insertSequenceTextClip` writes a TITLE, and a title on a caption track is refused by the
@@ -4875,23 +4824,9 @@ abstract interface class ProjectGateway {
     required String clipId,
   });
 
-  /// Runs one ordinary timeline command inside a held sequence.
-  ///
-  /// The command is named and its arguments are JSON, rather than one method per inner
-  /// verb: the inside of a sequence is edited by the timeline's OWN verbs, and a
-  /// gateway that spelled out 24 of them would be a second copy of a list the engine
-  /// already keeps.
-  Future<ProjectActionResult> runSequenceCommand(
-    ProjectSessionHandle session,
-    ProjectReadModel current, {
-    required String sequenceId,
-    required String commandId,
-    required String arguments,
-  });
-
   /// Moves a clip INSIDE a sequence.
   ///
-  /// A verb rather than a [runSequenceCommand] call from each panel handler: the inner
+  /// A verb rather than a loose command-envelope call from each panel handler: the inner
   /// command's arguments are the engine's own, taken from the envelope for the same verb, and
   /// a surface that spelled them would be a second definition of a shape the engine publishes.
   Future<ProjectActionResult> moveSequenceClip(

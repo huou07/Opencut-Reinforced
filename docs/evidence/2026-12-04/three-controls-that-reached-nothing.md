@@ -4180,6 +4180,64 @@ badge today, so it was changed the same way and stays unproven by any lane; and 
 measures a text scale above 200 %, where a single unbreakable word could still be wider
 than the panel.
 
+## 75. Three doors on the app's own contract were reached by nothing
+
+`ProjectGateway` is the window's description of what the engine can do. Three of its
+methods were reached by no production code at all:
+
+```
+importTimelineCaptions   lib/project/project_gateway.dart:4497
+refreshComposition       lib/project/project_gateway.dart:4592
+runSequenceCommand       lib/project/project_gateway.dart:4884
+```
+
+Measured by reading the contract's declarations out of source and then searching
+everything else in `apps/or_app` for each name: 138 declarations, 3 unreached, and each
+one had a live sibling the app actually uses. `importTimelineCaptions` was superseded by
+`previewTimelineCaptions` plus `importReviewedTimelineCaptions`, which is what
+`_importTimelineCaptions` (`lib/shell/app_shell.dart:4784`) has called since caption
+review shipped — the old door was the shape where a person could not see the cues before
+they landed. `refreshComposition` was superseded by `renderComposition`, a job form the
+row can poll and stop, because the blocking door froze the window for the length of a
+render. `runSequenceCommand` was the escape hatch under 22 named verbs.
+
+None of the three was wrong. Each was a SECOND way to do something, and the cost of a
+second way is paid by the next reader: the contract said the app could import captions
+without review, refresh a render by blocking, and run an arbitrary inner command, and a
+contributor implementing against any of them would have built a surface calling a door
+the product had already left. The dead doors also hid the real question — whether a verb
+the ENGINE publishes has no way into the window — behind a method that looked like the
+way in.
+
+They are gone: the three declarations, their two implementations, the fake bodies in
+`apps/or_app/test/widget_test.dart` and the forwarding bodies in
+`apps/or_app/integration_test/core_bridge_test.dart`, `ProjectCompositionRefresh` (the
+shape only `refreshComposition` returned, whose one field the fake's render body read),
+and the two doc sentences that pointed at the removed names. The bridge still exposes
+`import_timeline_captions` and `refresh_composition` because they are the IPC surface the
+CLI drives and its own lanes press them; this is the APP's contract, and the app does not
+use them.
+
+A lane now holds the line: `apps/or_app/test/gateway_contract_test.dart` reads the
+declarations out of the contract and fails if any of them is mentioned nowhere but the two
+files that spell it. It excludes its own source — without that, its negative control
+(a name nothing mentions must read unreached) passed on its own search strings, which is
+the exact shape of a guard that is worthless. **Proven red** by putting a door no caller
+mentions back on the contract:
+
+```
+Expected: empty
+  Actual: ['refreshCompositionSilently']
+these declarations are reached by nothing but themselves, so the contract promises a
+door the app does not have: refreshCompositionSilently
+```
+
+What it does NOT do: it counts a mention anywhere, so a door reached only by a test
+double passes; it cannot see a capability the engine publishes that no declaration exists
+for at all; and it says nothing about whether a reachable door's ARGUMENTS are the right
+ones. Those are the capability matrix's job, and the matrix's own rule — a row is only
+EXISTING_GOOD when a person can reach it — is not something source reading can verify.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
