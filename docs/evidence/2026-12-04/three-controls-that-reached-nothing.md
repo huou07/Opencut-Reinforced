@@ -3730,7 +3730,10 @@ parameters genuinely vary by call site (`OrPanel`, `ActionChip`, `BoxDecoration`
 now a reusable check rather than a one-off: a shared panel mounted twice must be handed the same
 answers or say why not.
 
-## 66. A compound clip's preview asked a drawn frame for a descriptor
+## 67. A compound clip's preview asked a drawn frame for a descriptor
+
+*(Numbered 66 when commit `83078c1f` was written; renumbered here because two sections
+shared the number. That commit's message still says §66.)*
 
 A compound clip has no source to decode: its picture is the nested programme rendered at
 that instant, and `crates/or_app_bridge/src/preview.rs` pushes it as the one frame variant
@@ -3778,7 +3781,7 @@ existing. A compile is the guard here: a new frame variant must answer `size()` 
 /PanicException/ was still present after 8000ms`. `cargo test -p or_app_bridge --lib` 360
 lanes pass with the fix.
 
-## 67. Two controls that could not survive the display scale the OS was set to
+## 68. Two controls that could not survive the display scale the OS was set to
 
 The harness has carried a `text_scale` field since the 200 % text work, and exactly one
 scenario used it (`scripts/ui_scenarios/first-video-text-200.json`, 1280x800). Measuring the
