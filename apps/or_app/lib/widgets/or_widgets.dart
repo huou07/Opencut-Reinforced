@@ -216,19 +216,42 @@ class OrPanel extends StatelessWidget {
                 OrSpacing.x3,
                 OrSpacing.x3,
               ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      title!,
-                      style: const TextStyle(
-                        fontSize: OrType.bodySize,
-                        fontWeight: FontWeight.w600,
-                      ),
+              // The header is a title and, when a panel has one, a badge
+              // that states something about the whole panel. The badge is a
+              // sentence rather than a word — `Large centred headline for an
+              // opening frame.` — so at a phone-sized window the two cannot
+              // share a row: measured `A RenderFlex overflowed by 22 pixels on
+              // the right` twice on the Library's Text tab at 320x440, once per
+              // preset card, with the sentence clipped behind the panel's own
+              // border. Below the shell breakpoint the badge gets its own line,
+              // which keeps every word; above it nothing changes.
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final header = Text(
+                    title!,
+                    style: const TextStyle(
+                      fontSize: OrType.bodySize,
+                      fontWeight: FontWeight.w600,
                     ),
-                  ),
-                  ?trailing,
-                ],
+                  );
+                  if (trailing == null) return header;
+                  if (OrBreakpoints.isCompact(constraints.maxWidth)) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        header,
+                        const SizedBox(height: OrSpacing.x2),
+                        trailing!,
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(child: header),
+                      ?trailing,
+                    ],
+                  );
+                },
               ),
             ),
           if (title != null) const Divider(height: 1),

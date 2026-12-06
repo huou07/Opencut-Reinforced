@@ -495,6 +495,47 @@ void main() {
     );
   });
 
+  /// The Text tab's cards state a whole sentence about themselves, and the
+  /// panel header used to put that sentence on the same row as the preset's
+  /// name. At a phone-sized window the row had 258 px for both: measured
+  /// `A RenderFlex overflowed by 22 pixels on the right` (and 20 px on the
+  /// next card) at 320x440 in the running app, which is a render exception a
+  /// person sees as a striped bar, not as a missing badge.
+  testWidgets('a panel badge survives a phone-sized window', (tester) async {
+    tester.view.physicalSize = const Size(320, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: OrTheme.dark,
+        home: Scaffold(
+          body: LibraryScreen(
+            canPickProjects: false,
+            projectOpen: false,
+            onUseTemplate: (_) {},
+            onApplyEditStyle: (_) {},
+            onReviewAgentPlan: () {},
+            onReadDirection: (_) {},
+            myDirections: const [],
+            onAddTextPreset: (_) {},
+            onAddSoundEffect: (_) {},
+            onOpenEditor: () {},
+            initialTab: LibraryTab.text,
+            hostPlatform: _host(macOS: true),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    // The words are still there: the badge moved to its own line, it was not
+    // dropped or clipped away.
+    expect(
+      find.text(textPresets.first.description, skipOffstage: false),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('the text and sound tabs say where their licences are', (
     tester,
   ) async {

@@ -4133,6 +4133,53 @@ REPLACED IN PLACE by different bytes still keeps its credit (the same gap
 does not offer to forget a credit — the engine has `without_asset_id` but no verb asks for
 it.
 
+## 74. Every panel header clipped its own badge on a phone
+
+`OrPanel` and `OrSectionHeader` are the two shapes every panel in the app is built from, and
+both drew the trailing badge on the same row as the title. A badge is a sentence about the
+whole panel rather than a word — the Library's text presets state
+`Large centred headline for an opening frame.` — so at a phone-sized window the row cannot
+hold both, and the badge went past the panel's own border with a striped bar over it.
+Measured in the running app, on the Library's Text tab at 320x440:
+
+```
+A RenderFlex overflowed by 22 pixels on the right
+  creator: Row ← Padding ← Column ← Padding ← DecoratedBox ← Container ← OrPanel ←
+    _TextPresetCard ← Padding ← Column ← _TextPresetList ← Column ← ⋯
+  constraints: BoxConstraints(w=258.0, 0.0<=h<=Infinity)
+A RenderFlex overflowed by 20 pixels on the right   (the next card, a longer sentence)
+```
+
+Two of them, one per preset card, and the harness refused the journey at the next tap
+(`Multiple exceptions (2) were detected during the running of the current test`). Nothing
+had ever looked: the panel shapes are used by every screen, and every lane that mounts one
+either uses a desktop-sized window or asserts keys rather than layout.
+
+The header is now built from the width it actually has. Below `OrBreakpoints.isCompact`
+(760 px) the badge takes its own line under the title, so a sentence stays a sentence; above
+it the row is what it was. A panel with no badge is unchanged at every width, which is why
+the fix could not be "wrap everything in a scroll view": the overflow is one badge too wide
+for one row, not a page too wide for one window.
+
+Measured with the fix, same window and same journey: `RESULT: OR_UI=PASS`, and the eleven
+screens the app draws are unchanged at 1440x900. Without it the journey fails at
+`step 10 (tap) exception: {'key': 'library-tab-text'}`; restoring the old header makes the
+widget lane report `A RenderFlex overflowed by 255 pixels on the right` (and seven more
+lengths up to 255 px on the other cards), which is why the lane asserts
+`tester.takeException()` is null rather than a pixel count.
+
+The same badge at 200 % display scale — `scripts/ui_scenarios/library-compact-scale.json`,
+the same 320x440 journey with `text_scale: 2.0` — failed on the old header with
+`Multiple exceptions (7)` and seven distinct overflow lengths per card
+(`79, 130, 159, 174, 206, 269, 273 pixels on the right`) and passes on the new one with no
+render exception at all, so a badge on its own line is wide enough for the words it
+carries at twice the type size.
+
+What this does NOT do: `OrSectionHeader` has the same shape and no caller that passes a
+badge today, so it was changed the same way and stays unproven by any lane; and nothing
+measures a text scale above 200 %, where a single unbreakable word could still be wider
+than the panel.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
