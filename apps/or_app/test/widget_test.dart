@@ -6328,6 +6328,56 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the compact media insert creates the track it needs too', (
+    tester,
+  ) async {
+    // The rail passed `onEnsureTrack` to `_EditorToolPanel` and the compact
+    // sheet's mount did not, so on a phone-sized window the media dialog lost the
+    // branch that creates the track its insert needs and answered "Add a
+    // compatible Video or Audio track first." — the same dead end the rail had
+    // already closed. Measured at 800x900 through the real window before the fix:
+    // the tree held that sentence where the rail's tree holds "Insert Clip".
+    _setViewport(tester, const Size(800, 900));
+    final gateway = _FakeProjectGateway()
+      ..initialMedia = [
+        ProjectMediaItem(
+          mediaId: 'media-compact',
+          sourceUri: Uri.file('/tmp/compact.mp4').toString(),
+          formatNames: const ['mp4'],
+          duration: '2 s',
+          videoDetails: '1920×1080 h264',
+          audioDetails: null,
+          containerDuration: ProjectRationalTime(BigInt.from(2), 1),
+        ),
+      ];
+    final picker = _FakeProjectPicker()..savePath = '/tmp/compact-media.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Compact media');
+    expect(gateway.addTimelineTrackCalls, 0);
+
+    // The dock is the only way to the library at this width.
+    await tester.tap(find.byKey(const ValueKey('mobile-editor-tool-media')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('media-add-timeline-media-compact')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      gateway.addTimelineTrackCalls,
+      1,
+      reason:
+          'the sheet has to create the track its insert needs, the way the rail '
+          'does, rather than name the chore',
+    );
+    expect(
+      find.text('Add a compatible Video or Audio track first.'),
+      findsNothing,
+    );
+    expect(find.text('Insert Clip'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('placing a sequence clip creates the track it needs', (
     tester,
   ) async {

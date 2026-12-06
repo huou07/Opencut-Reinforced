@@ -3966,6 +3966,65 @@ both surfaces; it is NOT done here because the two mounts are ~14 and ~20 argume
 widget with 15 fields and the rail's copy is built inside a 5 000-line build method, so the
 change is a real refactor with its own regression surface rather than a fifth argument.
 
+## 71. Adding a clip on a phone told the person to add a track
+
+The third mount gap in the same family, found by the same diff (every `on*` argument of
+every widget with more than one construction site, across `apps/or_app/lib`): 118 widget
+classes carry `on*` constructor parameters, and eight of them are mounted with a DIFFERENT
+set of them at two or more sites. Seven are deliberate (`EditorShellPreviewScreen`'s
+`onClose` and its 93 argument-less error state, the three `_TimelinePointerSurface` sites
+that are three different gestures, `EffectBrowserPanel`'s preset row, `ObjectDragDetector`'s
+tap-less variants, `_TopBarIcon`). Three are the `_EditorToolPanel` problem this session has
+now fixed three times.
+
+Measured at 800x900 through the real window, one media file imported and its
+`media-add-timeline-…` action tapped on a project with no tracks:
+
+```
+'Add a compatible Video or Audio track first.'
+```
+
+where the rail at 1440x900 answers `'Insert Clip'` — with the same media, on the same
+build. `showInsertTimelineDialog`
+(`apps/or_app/lib/screens/editor_timeline_panel.dart:4694`) creates the track its insert
+needs through `onEnsureTrack` and falls back to the sentence only when a handler is absent
+or a compatible track is LOCKED; the rail's mount passes `onEnsureTrack`
+(`apps/or_app/lib/screens/editor_shell_preview_screen.dart:2776`) and the sheet's did not.
+So on a phone-sized window the media dialog named a chore — "add a track" — for a track it
+would have created itself, which is the exact defect the rail's copy was fixed for in the
+sequence picker (§52's third correction).
+
+The fix is one gated argument, drawn from the same fact as the argument beside it:
+`onEnsureTrack: widget.isProjectWorkspace && !widget.busy ? widget.onEnsureTrack : null`.
+After it, the same journey at the same width opens the insert dialog and lands
+`V1, 1 clip`.
+
+Lanes: `apps/or_app/test/widget_test.dart::the compact media insert creates the track it
+needs too` (800x900, the dock's Media tool, the row's add action; **proven red** by removing
+the argument — `Expected: <1> / Actual: <0>` on `addTimelineTrackCalls`) and
+`scripts/ui_scenarios/compact-auto-track.json` (23 steps at 800x900; fails at step 12 with
+`not_found: {'text': 'Insert Clip'}` without the fix).
+
+**The count, stated plainly.** Three increments in this session — §69, §70 and this one —
+were all one missing argument on a second mount of one panel, and each was found by
+diffing the mounts rather than by reading the code. `_EditorToolPanel` is declared with 50
+`on*` fields and mounted twice (106 arguments at the rail, 38 at the sheet), so the class
+BEFORE this session's second and third fixes passed a different subset of the same 50
+fields on each mount, and nothing in the language, the analyzer or any lane objected. The
+honest structural answer is one constructor both surfaces share — a `_EditorToolPanelArgs`
+value object, or the sheet mounting the rail's panel rather than a second call — and it is
+NOT done here: the sheet's mount is 14 arguments over a widget whose rail copy is built
+inside a 5 000-line build method, so it is a refactor with its own regression surface
+rather than a fourth argument. What IS done is that the diff is now written down as a
+lane-shaped check it can be repeated from (below), so the next mount cannot drift silently.
+
+The diff that found all three, in one paragraph so the next session can repeat it without
+inventing it: walk `apps/or_app/lib`, take every `class X extends {StatelessWidget,
+StatefulWidget, State<…>}`, read the `this.on…` names its constructor declares, then for
+each such class find every `X(` in the tree, balance the parentheses, and collect the
+`on…` names passed at nesting depth 0. A site that omits a declared name is a candidate;
+a class whose TWO sites omit different names is the defect. 118 classes carry `on…`
+parameters; 8 are mounted with differing sets; 7 of those are deliberate.
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

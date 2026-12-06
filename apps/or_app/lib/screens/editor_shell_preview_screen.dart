@@ -3643,6 +3643,15 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 onAddMediaToTimeline: widget.busy
                     ? null
                     : widget.onAddMediaToTimeline,
+                // The rail passes this and the sheet did not, so on a phone-sized
+                // window adding a clip to an empty timeline answered "Add a
+                // compatible Video or Audio track first." — the dead end the
+                // media dialog had already closed by creating the track its
+                // insert needs (`showInsertTimelineDialog`). Same rule on both
+                // mounts, because the sentence is the same sentence.
+                onEnsureTrack: widget.isProjectWorkspace && !widget.busy
+                    ? widget.onEnsureTrack
+                    : null,
                 onAddTextTrack: widget.busy ? null : widget.onAddTextTrack,
                 onAddCaptionTrack: widget.busy
                     ? null

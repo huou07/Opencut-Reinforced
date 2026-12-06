@@ -1,0 +1,130 @@
+{
+  "name": "compact-auto-track",
+  "harness": "or_ui",
+  "description": "Adding one media file on a phone-sized window: the sheet's mount of the tool panel passed no `onEnsureTrack`, so `showInsertTimelineDialog` lost the branch that creates the track its insert needs and answered \"Add a compatible Video or Audio track first.\" — the dead end the rail had already closed. The same gesture now opens the insert dialog on both mounts.",
+  "viewport": {
+    "width": 800,
+    "height": 900
+  },
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/tiny_h264_aac.mp4"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Compact auto track"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label": "No timeline tracks",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "mobile-editor-tool-media"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "media-import"
+      }
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "wait_label",
+      "label": "tiny_h264_aac.mp4",
+      "budget_ms": 40000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "tree",
+      "name": "after-add-tap"
+    },
+    {
+      "op": "shot",
+      "name": "after-add-tap"
+    },
+    {
+      "op": "expect",
+      "text": "Insert Clip"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1200
+    },
+    {
+      "op": "tree",
+      "name": "after-confirm"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "mobile-tool-sheet-close"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 800
+    },
+    {
+      "op": "shot",
+      "name": "after-confirm"
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "V1, 1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "expect_absent",
+      "selector": {
+        "text": "Add a compatible Video or Audio track first."
+      }
+    },
+    {
+      "op": "tree",
+      "name": "inserted"
+    },
+    {
+      "op": "shot",
+      "name": "inserted"
+    }
+  ]
+}
