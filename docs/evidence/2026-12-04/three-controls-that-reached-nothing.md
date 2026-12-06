@@ -3730,6 +3730,54 @@ parameters genuinely vary by call site (`OrPanel`, `ActionChip`, `BoxDecoration`
 now a reusable check rather than a one-off: a shared panel mounted twice must be handed the same
 answers or say why not.
 
+## 66. A compound clip's preview asked a drawn frame for a descriptor
+
+A compound clip has no source to decode: its picture is the nested programme rendered at
+that instant, and `crates/or_app_bridge/src/preview.rs` pushes it as the one frame variant
+this process DREW rather than decoded:
+
+```rust
+enum DecodedVideoFrame { Rgba(or_media::VideoFrame), Nv12(or_media::VideoFrame), Drawn(DrawnFrame) }
+struct DrawnFrame { width: u32, height: u32, pixels: Vec<u8> }
+```
+
+Its `descriptor()` answered `Self::Drawn(_) => unreachable!("a drawn frame is sized, not
+described")`, and the comment above it said why that was safe: "Nothing outside this module
+asks for a descriptor without asking for the size first". The canvas size for a preview that
+was NOT given a fixed size was exactly that:
+
+```rust
+fixed_size.unwrap_or_else(|| frames.first().map(|(frame, _)| {
+    fit_size(frame.descriptor().width(), frame.descriptor().height())
+}).unwrap_or((MAX_BLANK_WIDTH, MAX_BLANK_HEIGHT)))
+```
+
+So a project whose first live layer is a compound clip panicked inside a preview, and the
+window's own title bar carried the text — measured, at 1440x900 and at 390x844:
+
+```
+PanicException(internal error: entered unreachable code: a drawn frame is sized, not described)
+```
+
+`sized()` already existed three functions below for exactly this reason and answered both
+variants; two of the three call sites used it.
+
+### What changed
+
+The one site now asks `frame.size()` and `descriptor()` is deleted, so the variant that has
+no descriptor cannot be asked for one — the `unreachable!` is not made reachable, it stops
+existing. A compile is the guard here: a new frame variant must answer `size()` because
+`size()` is the only way to ask.
+
+### The lane
+
+`scripts/ui_scenarios/compound-preview.json` (17 steps, 1440x900): makes a shot from the
+`+` menu's own "Add sequence clip…", places it, and asserts no control labelled
+`PanicException` appears. Red-proven by putting the `descriptor()` call and its method back:
+`step 15 (wait_label_absent) timeout: {'label_regex': 'PanicException'} - a control labelled
+/PanicException/ was still present after 8000ms`. `cargo test -p or_app_bridge --lib` 360
+lanes pass with the fix.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

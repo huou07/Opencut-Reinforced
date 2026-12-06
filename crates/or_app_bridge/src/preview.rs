@@ -2506,11 +2506,18 @@ mod desktop {
                 ));
             }
 
+            // `size()`, not `descriptor()`: a compound clip pushes a `Drawn` frame,
+            // which came from the compositor rather than a decoder and therefore has
+            // no descriptor to give. Asking for one panicked — `a drawn frame is
+            // sized, not described` — and the viewer's own title bar showed
+            // `PanicException(internal error: …)` for a project whose first live
+            // layer was a compound clip on any path that did not state a size.
             let (width, height) = fixed_size.unwrap_or_else(|| {
                 frames
                     .first()
                     .map(|(frame, _)| {
-                        fit_size(frame.descriptor().width(), frame.descriptor().height())
+                        let (drawn_width, drawn_height) = frame.size();
+                        fit_size(drawn_width, drawn_height)
                     })
                     .unwrap_or((MAX_BLANK_WIDTH, MAX_BLANK_HEIGHT))
             });
@@ -3424,16 +3431,6 @@ mod desktop {
     }
 
     impl DecodedVideoFrame {
-        fn descriptor(&self) -> &or_runtime::FrameDescriptor {
-            match self {
-                Self::Rgba(frame) | Self::Nv12(frame) => frame.descriptor(),
-                // Nothing outside this module asks for a descriptor without asking
-                // for the size first, and a drawn frame has no descriptor to give:
-                // panicking here would make a nested sequence crash a preview.
-                Self::Drawn(_) => unreachable!("a drawn frame is sized, not described"),
-            }
-        }
-
         /// The frame's own size, whatever produced it.
         ///
         /// A source frame takes it from its descriptor; a drawn one carries it. This
