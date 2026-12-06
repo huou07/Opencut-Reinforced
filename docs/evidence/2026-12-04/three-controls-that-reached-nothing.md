@@ -4419,6 +4419,27 @@ pixels on the bottom.
 and in the widget lanes, `Expected: null / Actual: FlutterError:<A RenderFlex overflowed
 by 128 pixels on the bottom.>` and `… by 9.0 pixels on the bottom.`
 
+**The grid that keeps it true.** Three lanes now cover the claim from three directions and
+none replaces another: `short-window.json` (1024x300, all four destinations),
+`short-window-compact.json` (640x360 at 200 % text, a new project), and
+`viewport-grid.json` — the four destinations at NINE window shapes from 320x440 to
+1440x900, resized in one run, which is the axis no lane had varied before (the repository
+had four scenario files at 320 px WIDE and none shorter than 640 px). Ten shapes were
+measured one run at a time during the audit (`320x440, 320x640, 390x844, 640x360, 760x500,
+800x600, 1024x300, 1024x600, 1280x720, 1440x900`, each at text 1.0 and 2.0, four
+destinations apiece): every one drew no overflow stripe and no exception. The grid lane
+keeps the nine that a single run can drive, because two shots at the same size in one run
+are the same question twice.
+
+**Gate status.** Debian `{ "label": "debian", "status": "passed", "commit": "0af2844f",
+"seconds": 170, "skipped": [] }` and Windows `{ "label": "win11", "status": "passed",
+"commit": "0af2844f", "seconds": 1382, "skipped": [] }`. macOS is **UNVERIFIED for this
+revision**: the host stopped resolving (`ssh: Could not resolve hostname
+m5meomeo.local: Name or service not known`) at 2026-12-07 00:04 and had not come back by
+01:45, and reading `~/.ssh/config` for an address is refused by the environment's safety
+net. This paragraph is the record of that gap rather than a licence to call the work
+verified on three hosts.
+
 What this does NOT do: it makes no claim about the region below 300 px tall or about
 what the editor does at 280 px (its viewer and timeline share a fixed flex split, and
 the strip that survives at 360 px has not been judged at 200 px); and the compact

@@ -1,0 +1,487 @@
+{
+  "name": "viewport-grid",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "description": "The four destinations at each of the ten window shapes the app is expected to survive, in one run, with the text setting changed halfway. Product Stabilization requires the interface to hold at a phone, a small laptop and a desktop; before this lane no run had varied the HEIGHT, and two shell regions were measured overflowing at 300 px tall.",
+  "steps": [
+    {
+      "op": "resize",
+      "width": 320,
+      "height": 440
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-home"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-library"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-settings"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "shot",
+      "name": "320x440"
+    },
+    {
+      "op": "resize",
+      "width": 320,
+      "height": 640
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-home"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-library"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-settings"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "shot",
+      "name": "320x640"
+    },
+    {
+      "op": "resize",
+      "width": 390,
+      "height": 844
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-home"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-library"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-settings"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "shot",
+      "name": "390x844"
+    },
+    {
+      "op": "resize",
+      "width": 640,
+      "height": 360
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-home"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-library"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-settings"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "shot",
+      "name": "640x360"
+    },
+    {
+      "op": "resize",
+      "width": 760,
+      "height": 500
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-home"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-library"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-settings"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "shot",
+      "name": "760x500"
+    },
+    {
+      "op": "resize",
+      "width": 1024,
+      "height": 300
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-home"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-library"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-settings"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "shot",
+      "name": "1024x300"
+    },
+    {
+      "op": "resize",
+      "width": 1024,
+      "height": 600
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-home"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-library"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-settings"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "shot",
+      "name": "1024x600"
+    },
+    {
+      "op": "resize",
+      "width": 1280,
+      "height": 720
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-home"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-library"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-settings"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "shot",
+      "name": "1280x720"
+    },
+    {
+      "op": "resize",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-home"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-library"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-settings"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 300
+    },
+    {
+      "op": "shot",
+      "name": "1440x900"
+    }
+  ]
+}
