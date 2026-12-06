@@ -3165,6 +3165,18 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             onProjectChanged: widget.onProjectChanged,
             selectedTextClip: _selectedTextClip,
             onCommitTextFormatting: _commitTextFormatting,
+            // The same three answers the desktop viewer gets. Without them a
+            // phone-sized window drew NO transform box for a selected clip (the
+            // overlay is built only when `selectedVisualSettings` and
+            // `onCommitTransform` are both present), so a clip could be selected
+            // and moved on the timeline but never moved in the picture; and with
+            // `hasTimelineContent` false the placeholder said "Drag a clip to the
+            // timeline to preview it" beside a timeline that already held clips.
+            selectedVisualSettings: _selectedVisualSettings,
+            onCommitTransform: _commitSelectedTransform,
+            hasTimelineContent: widget.timelineClipPages.values.any(
+              (page) => page.totalCount > 0,
+            ),
             showGuides: _showGuides,
             onShowGuidesChanged: (value) => unawaited(
               _saveEditorSettings(
@@ -4733,8 +4745,10 @@ String _toolDockDescription(
   if (tool == 'Media' && isProjectWorkspace) {
     return 'Open the project media library';
   }
-  if (tool == 'Inspector' && hasClipSelection) {
-    return 'Edit selected clip settings';
+  if (tool == 'Inspector') {
+    return hasClipSelection
+        ? 'Edit selected clip settings'
+        : 'Read this project and sequence';
   }
   if (tool == 'Assistant' && assistantAvailable) {
     return 'Open the assistant';
@@ -4752,7 +4766,9 @@ String _toolDockName(
   required bool hasClipSelection,
 }) {
   if (tool == 'Media' && isProjectWorkspace) return 'Media library';
-  if (tool == 'Inspector' && hasClipSelection) return 'Clip settings';
+  if (tool == 'Inspector') {
+    return hasClipSelection ? 'Clip settings' : 'Project facts';
+  }
   return tool;
 }
 
@@ -4789,7 +4805,14 @@ class _MobileToolDock extends StatelessWidget {
           children: [
             for (final tool in [
               _editorTools.first,
-              if (hasClipSelection)
+              // Offered with or without a selection: with one it edits the clip,
+              // and with none it is the only place the sequence and project facts
+              // are stated (`_projectInspector`). It used to need a selection, so
+              // on a phone-sized window a project with nothing selected had no
+              // inspector at all — not a closed door, a wall — while the desktop
+              // rail beside it showed the frame rate, the shutter, the duration
+              // and the name.
+              if (isProjectWorkspace)
                 const _EditorTool('Inspector', Icons.tune_outlined),
               if (isProjectWorkspace)
                 const _EditorTool('Assistant', Icons.chat_bubble_outline),

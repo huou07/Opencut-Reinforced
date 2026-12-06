@@ -3630,6 +3630,49 @@ carry `byTooltip('Open $tool')`, and Media keeps its own sentence. Red-proven by
 The lesson is §62's, one copy further out: a description of another widget's behaviour has
 to be READ from that widget's rule, not restated beside it.
 
+## 65. The compact viewer had no transform box, and no inspector without a selection
+
+The same two-mount oversight as §63, one panel over. Comparing the desktop and compact
+mounts of `EditorViewerPanel` (`apps/or_app/lib/screens/editor_shell_preview_screen.dart`)
+leaves three parameters only the desktop one answers:
+
+```
+selectedVisualSettings, onCommitTransform, hasTimelineContent
+```
+
+- The overlay is built only `else if (widget.selectedVisualSettings != null &&
+  widget.onCommitTransform != null)` (`apps/or_app/lib/screens/editor_viewer_panel.dart`),
+  so on a phone-sized window a selected clip had NO transform box and no mask or corner-pin
+  button (`_maskButton`/`_pinButton` both return `SizedBox.shrink()` without
+  `selectedVisualSettings`). The clip could be selected and moved on the timeline and never
+  moved in the picture.
+- `hasTimelineContent` false made `_viewerPlaceholder` say **"Drag a clip to the timeline to
+  preview it"** beside a timeline that already held one.
+
+And a third defect on the same surface, found while measuring the two: the dock offered the
+**Inspector** button only `if (hasClipSelection)`. With nothing selected — which is the state
+a project opens in — a phone-sized window had no inspector at all, while the desktop rail
+beside it showed the SEQUENCE section (frame rate, shutter, duration, track and clip counts)
+and the PROJECT section (name, path). Measuring the desktop tree with no selection confirms
+those rows exist: `SEQUENCE`, `Frame rate`, `Shutter`, `Duration`, `PROJECT`.
+
+### What changed
+
+- The compact mount passes the three answers, with a comment naming both consequences.
+- The dock offers Inspector whenever `isProjectWorkspace`, the way the desktop rail does, and
+  its tooltip/name say what it will show: "Read this project and sequence" / "Project facts"
+  with no selection, "Edit selected clip settings" / "Clip settings" with one.
+
+### The lanes
+
+- `scripts/ui_scenarios/compact-editor-transform.json` (26 steps, 320x440): import a real
+  video clip through the media sheet, select it, `expect viewer-transform-overlay`, tree +
+  shot, drag `viewer-transform-handle-br` by 18x14, then expect the overlay again. Red-proven
+  by stashing the mount fix, which fails at step 18 with
+  `not_found: {'key': 'viewer-transform-overlay'}`.
+- `apps/or_app/test/widget_test.dart::the dock describes a tool the sheet draws as a tool`
+  (§64) also covers the Inspector being present with no selection.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

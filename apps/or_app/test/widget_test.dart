@@ -2074,6 +2074,14 @@ void main() {
     await _mount(tester, gateway: gateway, picker: picker);
     await _createProject(tester, 'Compact dock');
 
+    // The Inspector is offered with no selection: with none it is the only place
+    // the sequence and project facts are stated, and it used to need a selection,
+    // so a phone-sized window on a fresh project had no inspector at all.
+    expect(
+      find.byTooltip('Read this project and sequence'),
+      findsOneWidget,
+      reason: 'no selection still has facts to state',
+    );
     for (final tool in ['Scopes', 'Levels', 'Text', 'Audio', 'Motion']) {
       expect(
         find.byTooltip('Open $tool'),
