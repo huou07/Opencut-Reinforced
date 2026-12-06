@@ -9589,9 +9589,15 @@ class _ProjectNameDialogState extends State<_ProjectNameDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    // `scrollable`, because this is the first dialog a person meets and its two
+    // rows (name, frame rate with a two-line helper) overflow a 440 px window at
+    // 200 % text: measured `A RenderFlex overflowed by 22 pixels on the bottom`
+    // with the frame-rate dropdown cut off. A name dialog has to survive the
+    // display scale the OS was set to.
+    scrollable: true,
     title: Text(widget.title),
     content: SizedBox(
-      width: 380,
+      width: OrDialogSizes.width(context, 380),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -3778,6 +3778,50 @@ existing. A compile is the guard here: a new frame variant must answer `size()` 
 /PanicException/ was still present after 8000ms`. `cargo test -p or_app_bridge --lib` 360
 lanes pass with the fix.
 
+## 67. Two controls that could not survive the display scale the OS was set to
+
+The harness has carried a `text_scale` field since the 200 % text work, and exactly one
+scenario used it (`scripts/ui_scenarios/first-video-text-200.json`, 1280x800). Measuring the
+FIRST dialog and the FIRST phone-sized control at 200 % found two overflows on ordinary
+buttons:
+
+- `_ProjectNameDialog` (`apps/or_app/lib/shell/app_shell.dart`) — the new-project dialog, i.e.
+  the first thing a person meets. Its `Column` (name field + frame-rate dropdown with a
+  two-line helper) overflowed at 320x440/200 %:
+
+  ```
+  A RenderFlex overflowed by 22 pixels on the bottom.
+  The relevant error-causing widget was: Column Column:.../lib/shell/app_shell.dart:9595:14
+  ```
+
+  with the frame-rate menu cut off, and its content was a bare `SizedBox(width: 380)` — wider
+  than a 320 px window allows once the dialog's own padding is taken. Now `scrollable: true`
+  and `width: OrDialogSizes.width(context, 380)` (the existing helper whose doc already says a
+  fixed width overflows on a small window or a 125 % display scale).
+
+- `_MobileToolDock` — a fixed 58 px bar around a fixed 56 px button whose label grows with the
+  text scale, so the column inside had 50 px of usable height at 200 %:
+
+  ```
+  A RenderFlex overflowed by 3.0 pixels on the bottom.   (×16 in one run)
+  The relevant error-causing widget was: Column Column:.../editor_shell_preview_screen.dart:4882:32
+  ```
+
+  Both heights now come from `_heightFor(context, …)`, which multiplies by
+  `MediaQuery.textScalerOf(context).scale(1)` and clamps at 1.5× so the dock cannot take the
+  height the timeline needs (past the cap the full name stays in the tooltip and the semantic
+  label).
+
+### The lane
+
+`scripts/ui_scenarios/compact-large-text.json` (12 steps, 390x844, `text_scale: 2.0`): makes a
+project, expects `mobile-editor-tool-dock`, reaches `timeline-empty-add-video` (which needs
+`scroll_until`, because the empty state scrolls), adds a track and waits for `V1`. Red both
+ways: with only the dialog reverted the lane dies at `step 3 (tap) exception: {'key':
+'confirm-new-project'} - Multiple exceptions (8) were detected …`; with only the dock reverted it
+dies at the same step with the 16 `overflowed by 3.0 pixels on the bottom` reports. Green with
+both. The Dart suite stays at 1 193 lanes and `flutter analyze --no-pub` is clean.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

@@ -1,0 +1,74 @@
+{
+  "name": "compact-large-text",
+  "harness": "or_ui",
+  "description": "Opens a project on a phone-sized window at the 200 % display scale the OS was set to, and creates a track. Two controls could not survive that scale: the new-project dialog's column overflowed by 22 px with the frame-rate menu cut off (measured `A RenderFlex overflowed by 22 pixels on the bottom` at 320x440), and the dock was a fixed 58 px bar around a 56 px button whose label grows with the text scale, so its column overflowed by 3.0 px sixteen times in one run and the names were clipped. This asserts the dialog reaches its confirm button and the panel reaches a track at 390x844 with text_scale 2.0.",
+  "viewport": {
+    "width": 390,
+    "height": 844
+  },
+  "text_scale": 2.0,
+  "steps": [
+    {
+      "op": "expect",
+      "key": "home-new-project",
+      "role": "button"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "home-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Big type"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "No timeline tracks",
+      "budget_ms": 20000
+    },
+    {
+      "op": "expect",
+      "key": "mobile-editor-tool-dock"
+    },
+    {
+      "op": "pump",
+      "ms": 1500
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "key": "timeline-empty-add-video"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-add-video"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "V1",
+      "budget_ms": 20000
+    },
+    {
+      "op": "pump",
+      "ms": 1200
+    },
+    {
+      "op": "shot",
+      "name": "compact-large-text"
+    }
+  ]
+}

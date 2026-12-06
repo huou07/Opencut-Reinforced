@@ -4802,11 +4802,29 @@ class _MobileToolDock extends StatelessWidget {
   final bool assistantAvailable;
   final ValueChanged<String> onSelected;
 
+  /// How much taller a dock button has to be for the display scale it is drawn
+  /// at.
+  ///
+  /// The dock used to be a fixed 58 px with a 56 px button inside it, and the
+  /// label under the icon grows with the OS text scale, so at 200 % the column
+  /// overflowed its 50 px of usable height — measured `A RenderFlex overflowed
+  /// by 3.0 pixels on the bottom` on a 320x440 window, sixteen times in one run,
+  /// with the label clipped. A dock whose names cannot be read is a dock with
+  /// icons only.
+  static double _heightFor(BuildContext context, double atOne) {
+    final scale = MediaQuery.textScalerOf(context).scale(1);
+    // Capped at 1.5, not left to grow freely: the dock shares a short column
+    // with the viewer and the timeline, so a 200 % name that doubled the bar
+    // would take the height the timeline needs. Past the cap the label keeps its
+    // single line and the full name stays in the tooltip and the semantic label.
+    return (atOne * (scale < 1 ? 1 : scale)).clamp(atOne, atOne * 1.5);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Container(
       key: const ValueKey('mobile-editor-tool-dock'),
-      height: 58,
+      height: _heightFor(context, 58),
       decoration: const BoxDecoration(
         color: OrColors.backgroundRaised,
         border: Border(top: BorderSide(color: OrColors.border)),
@@ -4863,7 +4881,7 @@ class _MobileToolDock extends StatelessWidget {
                       onTap: () => onSelected(tool.label),
                       child: Container(
                         width: 62,
-                        height: 56,
+                        height: _heightFor(context, 56),
                         // Selection is carried by a fill and a border as
                         // well as colour, so it survives a colour-blind or
                         // greyscale reading.
