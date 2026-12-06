@@ -1254,6 +1254,150 @@ fn relinking_a_folder_applies_one_match_and_refuses_two() {
     );
 }
 
+/// A folder that replaces one synthesised sound with another restates the credit.
+///
+/// `--all-from` matches by FILE NAME, which is the honest way to find a moved file and
+/// exactly how a person swaps one sound for another: render Click, name the file after
+/// the Tick the project recorded, drop the folder in. The single-file relink learned this
+/// on 2026-12-06 (`--asset`, or the window asking the catalogue); the batch path kept
+/// inheriting the old id, so the project went on printing a licence for an asset its
+/// bytes were not. Asking is one read of a file the relink reads anyway.
+#[test]
+fn a_batch_relink_restates_a_credit_whose_bytes_are_another_entry() {
+    let directory = AuditScratch::new("media-relink-all-credit");
+    let project = directory.0.join("relink-credit.orproj");
+    let project_text = project.to_str().expect("utf-8 path");
+    run(&[
+        "project",
+        "create",
+        "--file",
+        project_text,
+        "--name",
+        "Relink credit",
+    ]);
+    let tick = directory.0.join("or-sfx-tick.wav");
+    let click = directory.0.join("or-sfx-click.wav");
+    let tick_text = tick.to_str().expect("utf-8 path");
+    run(&[
+        "assets",
+        "render",
+        "--id",
+        "or-sfx-tick",
+        "--out",
+        tick_text,
+    ]);
+    run(&[
+        "assets",
+        "render",
+        "--id",
+        "or-sfx-click",
+        "--out",
+        click.to_str().expect("utf-8 path"),
+    ]);
+    run(&[
+        "media",
+        "add",
+        "--project",
+        project_text,
+        "--source",
+        tick_text,
+        "--asset",
+        "or-sfx-tick",
+    ]);
+    let before = json(&["assets", "credits", "--project", project_text, "--json"]);
+    assert_eq!(
+        before["asset_ids"].as_array().map(Vec::len),
+        Some(1),
+        "the project records the tick: {before}"
+    );
+    assert_eq!(before["asset_ids"][0], "or-sfx-tick");
+
+    // The folder offers CLICK's bytes under the TICK's name.
+    let replaced = directory.0.join("replaced");
+    std::fs::create_dir_all(&replaced).expect("the replacement folder");
+    std::fs::copy(&click, replaced.join("or-sfx-tick.wav")).expect("copy the other sound");
+    std::fs::remove_file(&tick).expect("remove the original");
+    let applied = json(&[
+        "media",
+        "relink",
+        "--project",
+        project_text,
+        "--all-from",
+        replaced.to_str().expect("utf-8 path"),
+        "--json",
+    ]);
+    assert_eq!(
+        applied["relinked"].as_array().map(Vec::len),
+        Some(1),
+        "the one unambiguous name is relinked: {applied}"
+    );
+
+    let after = json(&["assets", "credits", "--project", project_text, "--json"]);
+    assert_eq!(
+        after["asset_ids"][0], "or-sfx-click",
+        "the credit must follow the bytes, not the file name: {after}"
+    );
+}
+
+/// A batch that finds the same asset again keeps the credit it already recorded.
+///
+/// The other half of the rule: restating is a claim about which entry the bytes are, so
+/// a move of the same sound must record the same one rather than dropping it or doubling
+/// it.
+#[test]
+fn a_batch_relink_of_the_same_sound_keeps_one_credit() {
+    let directory = AuditScratch::new("media-relink-all-same");
+    let project = directory.0.join("relink-same.orproj");
+    let project_text = project.to_str().expect("utf-8 path");
+    run(&[
+        "project",
+        "create",
+        "--file",
+        project_text,
+        "--name",
+        "Relink same",
+    ]);
+    let sound = directory.0.join("or-sfx-tick.wav");
+    let sound_text = sound.to_str().expect("utf-8 path");
+    run(&[
+        "assets",
+        "render",
+        "--id",
+        "or-sfx-tick",
+        "--out",
+        sound_text,
+    ]);
+    run(&[
+        "media",
+        "add",
+        "--project",
+        project_text,
+        "--source",
+        sound_text,
+        "--asset",
+        "or-sfx-tick",
+    ]);
+    let moved = directory.0.join("moved");
+    std::fs::create_dir_all(&moved).expect("the new folder");
+    std::fs::copy(&sound, moved.join("or-sfx-tick.wav")).expect("copy the sound");
+    std::fs::remove_file(&sound).expect("remove the original");
+    run(&[
+        "media",
+        "relink",
+        "--project",
+        project_text,
+        "--all-from",
+        moved.to_str().expect("utf-8 path"),
+    ]);
+    let after = json(&["assets", "credits", "--project", project_text, "--json"]);
+    assert_eq!(
+        after["asset_ids"].as_array().map(Vec::len),
+        Some(1),
+        "one asset, one credit: {after}"
+    );
+    assert_eq!(after["asset_ids"][0], "or-sfx-tick");
+}
+
 /// A batch relinks every unambiguous source, not just the first.
 ///
 /// Each relink in `--all-from` opens the project, writes it and saves. The second

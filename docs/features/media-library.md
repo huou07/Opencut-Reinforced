@@ -93,9 +93,17 @@ debug build may link a different, smaller set. See
   a claim that it stopped being the same asset) and only a caller that knows which entry
   the new bytes are can say so. The window asks the catalogue — by recorded length
   first, by digest only when an entry has that length — and calls the relink that states
-  the id; `catalogue_entry_for_digest` in the core is the rule, so the window and the CLI
-  cannot decide "the same asset" differently. Bytes that are no catalogue entry keep the
+  the id; `catalogue_entry_for_bytes` in the core is the rule (length AND digest, and
+  nothing for an entry that describes no single file), so the window and the CLI cannot
+  decide "the same asset" differently. Bytes that are no catalogue entry keep the
   recorded credit and the window says so instead of implying it was corrected (§73).
+- The BATCH door applies the same rule, and it is the one that needs it most: matching by
+  file name is exactly how a person swaps one synthesised sound for another, so a folder
+  of replacements can relink all four sounds of a project to different ones. Both
+  `or media relink --all-from DIR` and the window's `Relink N Missing…` read the file they
+  are about to relink and restate the id the catalogue names for those bytes, because the
+  credits list is what the export dialog prints for a person to paste into a description
+  (§76). A replacement that is no catalogue entry keeps the recorded credit.
 - A source this host cannot inspect is reported AVAILABLE rather than falsely
   missing: an Android SAF document is only checkable by asking its provider, and a
   `file:` URI this platform cannot resolve is a file this host cannot see, so it is

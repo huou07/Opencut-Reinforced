@@ -78,6 +78,27 @@ File _fixtureSource(String path) {
   return direct;
 }
 
+/// The directory a `folder:` fixture names, found the same way `_fixtureSource`
+/// finds a file: a path the scenario states, or the same path under one of the
+/// six directories above the working directory.
+///
+/// A directory needs its own walk because `File.existsSync` is false for one, so
+/// a fixture resolved through the file helper would be silently skipped and the
+/// batch door would answer "no folder" for a scenario that names one.
+Directory _fixtureFolder(String path) {
+  final direct = Directory(path);
+  if (direct.existsSync()) return direct;
+  var directory = Directory.current;
+  for (var depth = 0; depth < 6; depth++) {
+    final candidate = Directory('${directory.path}/$path');
+    if (candidate.existsSync()) return candidate;
+    final parent = directory.parent;
+    if (parent.path == directory.path) break;
+    directory = parent;
+  }
+  return direct;
+}
+
 /// Where the scenario, its fixtures and its evidence live on this target.
 class _Locations {
   static bool get onAndroid => Platform.isAndroid;
@@ -1760,6 +1781,7 @@ class _FixturePicker extends FileSelectorProjectPicker {
     // A `.cube` is not media and not a project: it belongs in the project's own
     // lut folder, which is where the engine looks for the table a clip names.
     final lutFixtures = <String>[];
+    final folderFixtures = <Directory>[];
     for (final fixture in fixtures) {
       // `copy:` is the media an import picks; `input:` is the file a companion
       // job's dialog answers, which may be a video rather than a scene;
@@ -1767,7 +1789,20 @@ class _FixturePicker extends FileSelectorProjectPicker {
       final isInput = fixture.startsWith('input:');
       final isRecovery = fixture.startsWith('recovery:');
       final isLut = fixture.startsWith('lut:');
-      if (!fixture.startsWith('copy:') && !isInput && !isRecovery && !isLut) {
+      final isFolder = fixture.startsWith('folder:');
+      if (!fixture.startsWith('copy:') &&
+          !isInput &&
+          !isRecovery &&
+          !isLut &&
+          !isFolder) {
+        continue;
+      }
+      // A `folder:` fixture is where a batch relink looks: the door offers one
+      // directory and the engine matches each missing source by its own file
+      // name, so a lane that answered with a single file would not exercise it.
+      if (isFolder) {
+        final folder = _fixtureFolder(fixture.substring('folder:'.length));
+        if (folder.existsSync()) folderFixtures.add(folder);
         continue;
       }
       final prefix = isLut
@@ -1832,6 +1867,15 @@ class _FixturePicker extends FileSelectorProjectPicker {
       File(recoveryFixture)
           .copySync('${directory.path}/.scenario.orproj.or-recovery');
     }
+    if (folderFixtures.isNotEmpty) {
+      final offered = Directory('${directory.path}/offered')..createSync();
+      mediaFolder = offered.path;
+      for (final folder in folderFixtures) {
+        for (final file in folder.listSync().whereType<File>()) {
+          file.copySync('${offered.path}/${file.uri.pathSegments.last}');
+        }
+      }
+    }
     if (lutFixtures.isNotEmpty) {
       final folder = Directory('${directory.path}/.scenario.or-luts')
         ..createSync(recursive: true);
@@ -1873,6 +1917,11 @@ class _FixturePicker extends FileSelectorProjectPicker {
   late final String media;
   late final String badMedia;
   late final String project;
+
+  /// The directory a batch relink is handed, or null when the scenario does not
+  /// offer one — the batch then reports every source as unmatched, which is what
+  /// a cancelled folder dialog does.
+  String? mediaFolder;
   String next = 'media';
 
   String _wav(String name) {
@@ -1989,4 +2038,9 @@ class _FixturePicker extends FileSelectorProjectPicker {
 
   @override
   Future<List<String>> openMediaSources() async => [_resolved];
+
+  @override
+  Future<List<String>> openMediaFolderPaths() async => mediaFolder == null
+      ? const []
+      : enumerateMediaFolderPaths(Directory(mediaFolder!));
 }

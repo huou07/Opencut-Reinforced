@@ -219,6 +219,37 @@ impl AssetEntry {
     }
 }
 
+/// The catalogue entry whose recorded bytes are exactly these, if any.
+///
+/// Both facts the catalogue records must agree — the length AND the digest — because
+/// either one alone is a guess: a digest with the wrong length is a different file
+/// that was written by a different build, and a length with no digest belongs to an
+/// entry that describes no single file (a template is a recipe, not bytes).
+///
+/// This is the question a RELINK has to ask. A relink states a new file and says
+/// nothing about which catalogue asset the bytes are, so the engine keeps whatever
+/// credit the item recorded (`MediaItem::inheriting_asset_of`) — correct for a file
+/// that moved, wrong for a file that was replaced by a different one, because the
+/// licence the project then prints names an asset the bytes no longer are. A caller
+/// that can see the bytes asks here and restates the credit; the answer lives in the
+/// core rather than in each caller so the window and the terminal cannot disagree
+/// about what counts as "the same asset".
+pub fn catalogue_entry_for_bytes(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let digest = crate::sha256_hex(bytes);
+    let length = bytes.len() as u64;
+    ASSETS
+        .iter()
+        .find(|entry| {
+            !entry.source.sha256.is_empty()
+                && entry.source.bytes == length
+                && entry.source.sha256 == digest
+        })
+        .map(|entry| entry.id)
+}
+
 /// The licence shipped content may be used under, written once each.
 ///
 /// These are the licences this build actually carries content under. They are
@@ -590,6 +621,36 @@ pub fn attribution_for(id: &str) -> Option<&'static str> {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn bytes_that_are_not_an_entry_name_no_entry() {
+        // The negatives are what a relink gets wrong in the dangerous direction: a false
+        // positive restates a credit for an asset the file is not, and every other asset
+        // in the project is then credited by association.
+        assert_eq!(catalogue_entry_for_bytes(&[]), None);
+        assert_eq!(catalogue_entry_for_bytes(&[0u8, 1, 2, 3]), None);
+        // A file of exactly the right LENGTH with the wrong content is the shape a
+        // version skew produces, and both recorded facts have to agree for it to pass.
+        for entry in ASSETS {
+            if entry.source.sha256.is_empty() {
+                continue;
+            }
+            let wrong = vec![7u8; entry.source.bytes as usize];
+            assert_eq!(
+                catalogue_entry_for_bytes(&wrong),
+                None,
+                "{} must not be named by bytes of its own length and other content",
+                entry.id
+            );
+        }
+        // An entry that describes no single file (a template is a recipe) can never be
+        // named by bytes, which is why the empty digest has to be skipped rather than
+        // compared.
+        assert!(
+            ASSETS.iter().any(|entry| entry.source.sha256.is_empty()),
+            "the catalogue still carries an entry with no file, or this guard is vacuous"
+        );
+    }
 
     #[test]
     fn every_entry_id_is_unique() {

@@ -3586,7 +3586,15 @@ fn relink_every_missing_source(
                 // must see the first one's save, so the session is reopened rather
                 // than reused. A batch that reused it would relink every source
                 // against the revision the first one started from.
-                match headless_media_relink(project_path, item.id(), &source, None, json) {
+                // The credit is restated when the file under this name is a DIFFERENT
+                // catalogue entry: a folder of replacements is exactly where a person
+                // swaps one synthesised sound for another, and inheriting the old credit
+                // would print a licence for an asset the bytes are not. Asking costs one
+                // read of a file the relink is about to read anyway.
+                let restated = std::fs::read(&source)
+                    .ok()
+                    .and_then(|bytes| or_core::catalogue_entry_for_bytes(&bytes));
+                match headless_media_relink(project_path, item.id(), &source, restated, json) {
                     Ok(_) => relinked.push(json!({
                         "media_id": item.id(),
                         "source": source.to_string_lossy(),
