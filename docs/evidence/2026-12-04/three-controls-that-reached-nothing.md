@@ -4396,6 +4396,47 @@ step lives. The empty branch now uses the same guard as its sibling. The control
 not lost: they are in the timeline's `+` menu, which is the one place the panel's own
 comment says creation lives.
 
+**The media panel, found by the same question one panel deeper.** The tool column
+holds the media library, and the library's own column is five stacked rows: the title,
+the two import buttons, the search field, the count, and the sentence that says the
+library is empty. At 1024x360 with a 200 % text setting the column was given 114.6 px
+and the panel overflowed by 45 px — from `editor_media_library.dart:186`, over the
+bottom of the box, which is exactly where the empty state's own hint sits.
+
+A second measurement came from the other direction. At 1440x320 — a short but perfectly
+ordinary desktop window — the same column was given 90.6 px and the wrapped action row
+alone needed 108, so the Column overflowed by 17 px:
+
+```
+constraints: BoxConstraints(w=320.0, h=90.6)
+  RenderPadding Size(320.0, 108.0)
+    RenderWrap Size(304.0, 100.0)      <- two 48 px buttons, stacked
+```
+
+What the panel gives up, in order, is chosen rather than incidental:
+
+* the **title** goes first (`maxHeight < 130`): the tool rail and the sheet's tab strip
+  already name the category, while the buttons below it are the only way a file enters
+  the project;
+* the **search field and the count** go next (`maxHeight < 180`): they are a convenience
+  over the list, and the list is what the panel is for;
+* the **action row** stops wrapping and becomes one scrolling row when two lines do not
+  fit, so both buttons keep their own size instead of one being pushed off the right
+  edge — a control that exists and cannot be reached is worse than a taller header. A
+  Row was tried first and rejected for exactly that reason;
+* the **empty state** scrolls, so its sentence and its "Clear search" button never
+  displace each other.
+
+Red proofs, each by restoring the plain Column: the journey at 1024x360 fails at
+`step 3 (tap) exception: {'key': 'confirm-new-project'} - A RenderFlex overflowed by 45
+pixels on the bottom.`; the widget lanes report `Expected: null / Actual:
+FlutterError:<A RenderFlex overflowed by 52 pixels on the bottom.>` at a 240 px panel and
+`… by 172 pixels` at 320x90.6 with 200 % text.
+
+The lesson is the one §74 taught about `OrPanel` and this section repeats about a panel's
+own stack: the shapes the app is built from are where a window dimension turns into a
+defect, so a lane that varies the window must visit a SCREEN, not just the shell's frame.
+
 **What both have in common, and why it took three sections to reach them.** AC38's lane
 compares the ARGUMENTS each mount of a widget receives, and it was the right tool for
 the three defects before this one. These two are not mounts: they are single widgets

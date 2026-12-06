@@ -180,332 +180,388 @@ class EditorMediaLibraryPanel extends StatelessWidget {
               )
               .toList(growable: false);
     final filtering = needle.isNotEmpty;
+    // The actions are built once and laid out two ways. Wide enough, they Wrap,
+    // so a narrow column stacks them rather than pushing one off the edge.
+    // Shorter than their own two lines, they become one scrolling row instead:
+    // measured 2026-12-07 at 1440x320 with a 200 % text setting the panel was
+    // given 90.6 px and the wrapped pair needed 108, so the containing Column
+    // overflowed by 17 px over the empty state's hint. A row that scrolls keeps
+    // both actions at full size and at one line; neither is dropped.
+    final actions = <Widget>[
+      OutlinedButton.icon(
+        key: const ValueKey('media-import'),
+        onPressed: onImport,
+        icon: const Icon(Icons.add, size: 16),
+        label: const Text('Import Media'),
+      ),
+      OutlinedButton.icon(
+        key: const ValueKey('media-import-folder'),
+        onPressed: onImportFolder,
+        icon: const Icon(Icons.create_new_folder_outlined, size: 16),
+        label: const Text('Import Folder'),
+      ),
+      // Drawn only when something is actually missing: a repair button on a
+      // healthy library is a control that teaches people it does nothing, and
+      // the count goes in the label so the row says how much work it is about
+      // to do.
+      if (onRelinkMissing != null && missingCount > 0)
+        OutlinedButton.icon(
+          key: const ValueKey('media-relink-missing'),
+          onPressed: onRelinkMissing,
+          icon: const Icon(Icons.link_off, size: 16),
+          label: Text('Relink $missingCount Missing…'),
+        ),
+    ];
     return ColoredBox(
       key: const ValueKey('project-media-panel'),
       color: OrColors.backgroundRaised,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (showTitle) ...[
-            EditorPanelHeader(
-              title: 'Media',
-              trailing: onClose == null
-                  ? null
-                  : IconButton(
-                      key: const ValueKey('mobile-tool-sheet-close'),
-                      tooltip: 'Close tool panel',
-                      onPressed: onClose,
-                      icon: const Icon(Icons.close_outlined),
-                    ),
-            ),
-            const Divider(height: 1),
-          ] else if (onClose != null)
-            Align(
-              alignment: Alignment.centerRight,
-              child: IconButton(
-                key: const ValueKey('mobile-tool-sheet-close'),
-                tooltip: 'Close tool panel',
-                onPressed: onClose,
-                icon: const Icon(Icons.close_outlined),
-              ),
-            ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              OrSpacing.x2,
-              OrSpacing.x2,
-              OrSpacing.x2,
-              0,
-            ),
-            child: Wrap(
-              spacing: OrSpacing.x1,
-              runSpacing: OrSpacing.x1,
-              children: [
-                OutlinedButton.icon(
-                  key: const ValueKey('media-import'),
-                  onPressed: onImport,
-                  icon: const Icon(Icons.add, size: 16),
-                  label: const Text('Import Media'),
-                ),
-                OutlinedButton.icon(
-                  key: const ValueKey('media-import-folder'),
-                  onPressed: onImportFolder,
-                  icon: const Icon(Icons.create_new_folder_outlined, size: 16),
-                  label: const Text('Import Folder'),
-                ),
-                // Drawn only when something is actually missing: a repair button on
-                // a healthy library is a control that teaches people it does
-                // nothing, and the count goes in the label so the row says how much
-                // work it is about to do.
-                if (onRelinkMissing != null && missingCount > 0)
-                  OutlinedButton.icon(
-                    key: const ValueKey('media-relink-missing'),
-                    onPressed: onRelinkMissing,
-                    icon: const Icon(Icons.link_off, size: 16),
-                    label: Text('Relink $missingCount Missing…'),
-                  ),
-              ],
-            ),
-          ),
-          // The FIELD is drawn whenever there is a page, not only when the page has
-          // rows. While a search is in flight the panel narrows to nothing — the
-          // local filter runs over the rows the new page has not arrived for — and a
-          // field that disappeared at that moment took its own value with it: the
-          // cursor, the selection and any further typing. Measured by a lane that
-          // types one character at a time, which lost its input after the second.
-          if (page != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                OrSpacing.x2,
-                OrSpacing.x2,
-                OrSpacing.x2,
-                0,
-              ),
-              child: TextField(
-                key: const ValueKey('media-search'),
-                controller: searchController,
-                // The engine searches the whole library; the local filter below is
-                // what keeps the field responsive while that answer is in flight, so
-                // the two are not alternatives. `onSearch` carries every keystroke
-                // because a search a person has to press Enter for is not the same
-                // control as a filter that answers as they type.
-                onChanged: onSearch,
-                textInputAction: TextInputAction.search,
-                style: const TextStyle(
-                  color: OrColors.text,
-                  fontSize: OrType.metadataCompactSize,
-                ),
-                decoration: InputDecoration(
-                  isDense: true,
-                  hintText: 'Search media',
-                  hintStyle: const TextStyle(
-                    color: OrColors.textMuted,
-                    fontSize: OrType.metadataCompactSize,
-                  ),
-                  prefixIcon: const Icon(
-                    Icons.search,
-                    size: 16,
-                    color: OrColors.textMuted,
-                  ),
-                  prefixIconConstraints: const BoxConstraints(
-                    minWidth: 30,
-                    minHeight: 30,
-                  ),
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: OrSpacing.x2,
-                    vertical: OrSpacing.x1,
-                  ),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(OrRadii.small),
-                    borderSide: const BorderSide(color: OrColors.border),
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(OrRadii.small),
-                    borderSide: const BorderSide(color: OrColors.border),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(OrRadii.small),
-                    borderSide: const BorderSide(color: OrColors.selection),
-                  ),
-                ),
-              ),
-            ),
-          if (page != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                OrSpacing.x3,
-                OrSpacing.x2,
-                OrSpacing.x3,
-                0,
-              ),
-              child: Text(
-                // A search is answered by the ENGINE over the whole library, so the
-                // page in hand is a page of matches and its `totalCount` counts
-                // matches. That is why the filtered line says "match" rather than
-                // "of N items": the number beside it is the answer, not the size of
-                // the library. An unfiltered page is still a slice of everything, so
-                // it keeps saying how much of it is on screen.
-                switch ((filtering, page?.nextOffset != null)) {
-                  (true, true) =>
-                    '${items.length} of ${page?.totalCount ?? items.length} '
-                        'matches · more available',
-                  (true, false) =>
-                    '${page?.totalCount ?? items.length} '
-                        '${(page?.totalCount ?? items.length) == 1 ? 'match' : 'matches'}',
-                  (false, true) =>
-                    '${library.length} '
-                        '${library.length == 1 ? 'item' : 'items'} · more available',
-                  (false, false) =>
-                    '${library.length} '
-                        '${library.length == 1 ? 'item' : 'items'}',
-                },
-                key: const ValueKey('media-count'),
-                style: const TextStyle(
-                  color: OrColors.textMuted,
-                  fontSize: OrType.tinySize,
-                ),
-              ),
-            ),
-          if (loading && items.isEmpty)
-            const Expanded(
-              child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
-            )
-          else if (items.isEmpty && error == null && filtering)
-            Expanded(
-              child: Align(
-                alignment: Alignment.topCenter,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    OrSpacing.x3,
-                    OrSpacing.x4,
-                    OrSpacing.x3,
-                    0,
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        // A filter runs over the pages this panel has LOADED, so an
-                        // empty result is a fact about those rows, not about the
-                        // library: saying "no media matches" while fifty of two
-                        // hundred and twelve items are in hand is the same wrong
-                        // answer the CLI's bounded folder walk had to stop giving.
-                        // When more pages exist the sentence says what was searched
-                        // and the button beside it loads the rest.
-                        _emptySearchSentence(
-                          searchController?.text ?? '',
-                          page,
+      child: LayoutBuilder(
+        // The panel is the tool column's share of the window, which at a 200 %
+        // text setting and a short window is less than its own header. It
+        // DROPS the search field and the count when there is no room for them,
+        // by the same rule the timeline uses for its control row: a convenience
+        // over the list yields to the list, the import buttons and the way into
+        // a missing file. Measured 2026-12-07 at 1024x360 with 200 % text, the
+        // tool column was given 114.6 px and the top-level Column overflowed by
+        // 45 px over the empty state's own hint.
+        builder: (context, constraints) {
+          final roomy = constraints.maxHeight >= 180;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (showTitle) ...[
+                EditorPanelHeader(
+                  title: 'Media',
+                  trailing: onClose == null
+                      ? null
+                      : IconButton(
+                          key: const ValueKey('mobile-tool-sheet-close'),
+                          tooltip: 'Close tool panel',
+                          onPressed: onClose,
+                          icon: const Icon(Icons.close_outlined),
                         ),
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: OrColors.textMuted,
-                          fontSize: OrType.metadataCompactSize,
+                ),
+                const Divider(height: 1),
+              ] else if (onClose != null)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: IconButton(
+                    key: const ValueKey('mobile-tool-sheet-close'),
+                    tooltip: 'Close tool panel',
+                    onPressed: onClose,
+                    icon: const Icon(Icons.close_outlined),
+                  ),
+                ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  OrSpacing.x2,
+                  OrSpacing.x2,
+                  OrSpacing.x2,
+                  0,
+                ),
+                child: roomy
+                    ? Wrap(
+                        spacing: OrSpacing.x1,
+                        runSpacing: OrSpacing.x1,
+                        children: actions,
+                      )
+                    : SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (final action in actions) ...[
+                              action,
+                              const SizedBox(width: OrSpacing.x1),
+                            ],
+                          ],
                         ),
                       ),
-                      if (onClearSearch != null) ...[
-                        const SizedBox(height: OrSpacing.x2),
-                        TextButton(
-                          key: const ValueKey('media-search-clear'),
-                          onPressed: onClearSearch,
-                          child: const Text('Clear search'),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
               ),
-            )
-          else if (items.isEmpty && error == null)
-            // A centred sentence in the middle of a tall panel reads as a
-            // broken panel. The hint sits under the actions that resolve it.
-            const Expanded(
-              child: Align(
-                alignment: Alignment.topCenter,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    OrSpacing.x3,
-                    OrSpacing.x4,
-                    OrSpacing.x3,
+              // The FIELD is drawn whenever there is a page, not only when the page has
+              // rows. While a search is in flight the panel narrows to nothing — the
+              // local filter runs over the rows the new page has not arrived for — and a
+              // field that disappeared at that moment took its own value with it: the
+              // cursor, the selection and any further typing. Measured by a lane that
+              // types one character at a time, which lost its input after the second.
+              if (page != null && roomy)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    OrSpacing.x2,
+                    OrSpacing.x2,
+                    OrSpacing.x2,
                     0,
                   ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.video_library_outlined,
-                        size: 22,
+                  child: TextField(
+                    key: const ValueKey('media-search'),
+                    controller: searchController,
+                    // The engine searches the whole library; the local filter below is
+                    // what keeps the field responsive while that answer is in flight, so
+                    // the two are not alternatives. `onSearch` carries every keystroke
+                    // because a search a person has to press Enter for is not the same
+                    // control as a filter that answers as they type.
+                    onChanged: onSearch,
+                    textInputAction: TextInputAction.search,
+                    style: const TextStyle(
+                      color: OrColors.text,
+                      fontSize: OrType.metadataCompactSize,
+                    ),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: 'Search media',
+                      hintStyle: const TextStyle(
+                        color: OrColors.textMuted,
+                        fontSize: OrType.metadataCompactSize,
+                      ),
+                      prefixIcon: const Icon(
+                        Icons.search,
+                        size: 16,
                         color: OrColors.textMuted,
                       ),
-                      SizedBox(height: OrSpacing.x2),
-                      Text(
-                        'Import a video, image or audio file to start.',
-                        key: ValueKey('media-library-empty'),
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: OrColors.textMuted,
-                          fontSize: OrType.metadataCompactSize,
+                      prefixIconConstraints: const BoxConstraints(
+                        minWidth: 30,
+                        minHeight: 30,
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: OrSpacing.x2,
+                        vertical: OrSpacing.x1,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(OrRadii.small),
+                        borderSide: const BorderSide(color: OrColors.border),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(OrRadii.small),
+                        borderSide: const BorderSide(color: OrColors.border),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(OrRadii.small),
+                        borderSide: const BorderSide(color: OrColors.selection),
+                      ),
+                    ),
+                  ),
+                ),
+              if (page != null && roomy)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    OrSpacing.x3,
+                    OrSpacing.x2,
+                    OrSpacing.x3,
+                    0,
+                  ),
+                  child: Text(
+                    // A search is answered by the ENGINE over the whole library, so the
+                    // page in hand is a page of matches and its `totalCount` counts
+                    // matches. That is why the filtered line says "match" rather than
+                    // "of N items": the number beside it is the answer, not the size of
+                    // the library. An unfiltered page is still a slice of everything, so
+                    // it keeps saying how much of it is on screen.
+                    switch ((filtering, page?.nextOffset != null)) {
+                      (true, true) =>
+                        '${items.length} of ${page?.totalCount ?? items.length} '
+                            'matches · more available',
+                      (true, false) =>
+                        '${page?.totalCount ?? items.length} '
+                            '${(page?.totalCount ?? items.length) == 1 ? 'match' : 'matches'}',
+                      (false, true) =>
+                        '${library.length} '
+                            '${library.length == 1 ? 'item' : 'items'} · more available',
+                      (false, false) =>
+                        '${library.length} '
+                            '${library.length == 1 ? 'item' : 'items'}',
+                    },
+                    key: const ValueKey('media-count'),
+                    style: const TextStyle(
+                      color: OrColors.textMuted,
+                      fontSize: OrType.tinySize,
+                    ),
+                  ),
+                ),
+              if (loading && items.isEmpty)
+                const Expanded(
+                  child: Center(
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                )
+              else if (items.isEmpty && error == null && filtering)
+                Expanded(
+                  // A sentence about the search, drawn in whatever height the panel
+                  // has left. At a 200 % text setting the sentence wraps to four
+                  // lines and the button under it no longer fit: measured
+                  // 2026-12-07 at 1024x600 with 200 % text, `A RenderFlex
+                  // overflowed by 52 pixels on the bottom.` from
+                  // `editor_media_library.dart:365`. The hint scrolls, so a longer
+                  // sentence costs scroll rather than losing its own Clear search
+                  // button — which is the way OUT of the state the sentence is
+                  // about.
+                  child: SingleChildScrollView(
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          OrSpacing.x3,
+                          OrSpacing.x4,
+                          OrSpacing.x3,
+                          0,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              // A filter runs over the pages this panel has LOADED, so an
+                              // empty result is a fact about those rows, not about the
+                              // library: saying "no media matches" while fifty of two
+                              // hundred and twelve items are in hand is the same wrong
+                              // answer the CLI's bounded folder walk had to stop giving.
+                              // When more pages exist the sentence says what was searched
+                              // and the button beside it loads the rest.
+                              _emptySearchSentence(
+                                searchController?.text ?? '',
+                                page,
+                              ),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: OrColors.textMuted,
+                                fontSize: OrType.metadataCompactSize,
+                              ),
+                            ),
+                            if (onClearSearch != null) ...[
+                              const SizedBox(height: OrSpacing.x2),
+                              TextButton(
+                                key: const ValueKey('media-search-clear'),
+                                onPressed: onClearSearch,
+                                child: const Text('Clear search'),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
+                    ),
+                  ),
+                )
+              else if (items.isEmpty && error == null)
+                // A centred sentence in the middle of a tall panel reads as a
+                // broken panel. The hint sits under the actions that resolve it.
+                //
+                // It scrolls for the same reason as the filtered branch above: the
+                // hint and its own instruction are taller than a short panel under
+                // a large text setting.
+                const Expanded(
+                  child: SingleChildScrollView(
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          OrSpacing.x3,
+                          OrSpacing.x4,
+                          OrSpacing.x3,
+                          0,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.video_library_outlined,
+                              size: 22,
+                              color: OrColors.textMuted,
+                            ),
+                            SizedBox(height: OrSpacing.x2),
+                            Text(
+                              'Import a video, image or audio file to start.',
+                              key: ValueKey('media-library-empty'),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: OrColors.textMuted,
+                                fontSize: OrType.metadataCompactSize,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              else
+                Expanded(
+                  child: ListView(
+                    key: const ValueKey('media-list'),
+                    padding: const EdgeInsets.all(OrSpacing.x2),
+                    children: [
+                      for (final item in items)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: OrSpacing.x2),
+                          child: EditorMediaLibraryItem(
+                            item: item,
+                            preview:
+                                liveUpdates[item.mediaId] ??
+                                previews[item.mediaId],
+                            onRetry: onRetryPreview == null
+                                ? null
+                                : () => onRetryPreview!(item),
+                            onAddToTimeline: onInsertMedia == null
+                                ? null
+                                : () => unawaited(onInsertMedia!(item)),
+                            onRemove: onRemove == null
+                                ? null
+                                : () => onRemove!(item),
+                            onRelink: onRelink == null
+                                ? null
+                                : () => onRelink!(item),
+                            onGenerateCaptions:
+                                onGenerateCaptions == null ||
+                                    item.audioDetails == null
+                                ? null
+                                : () => unawaited(onGenerateCaptions!(item)),
+                            onManageSpeechModel: onManageSpeechModel,
+                            onCleanUpAudio:
+                                onCleanUpAudio == null ||
+                                    item.audioDetails == null
+                                ? null
+                                : () => unawaited(onCleanUpAudio!(item)),
+                          ),
+                        ),
+                      if (error != null) ...[
+                        Padding(
+                          padding: const EdgeInsets.all(OrSpacing.x2),
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Text(
+                              error!,
+                              key: const ValueKey('media-library-error'),
+                              style: const TextStyle(
+                                color: OrColors.textSecondary,
+                                fontSize: OrType.tinySize,
+                              ),
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          key: const ValueKey('media-library-retry'),
+                          // A retry while another page request is in flight would
+                          // queue the same load twice and reset the appended page.
+                          onPressed: loading || loadingMore ? null : onRefresh,
+                          child: const Text('Retry'),
+                        ),
+                      ],
+                      if (page?.nextOffset != null)
+                        TextButton.icon(
+                          key: const ValueKey('media-load-more'),
+                          onPressed: loadingMore ? null : onLoadMore,
+                          icon: loadingMore
+                              ? const SizedBox.square(
+                                  dimension: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.expand_more, size: 17),
+                          label: const Text('Load more'),
+                        ),
                     ],
                   ),
                 ),
-              ),
-            )
-          else
-            Expanded(
-              child: ListView(
-                key: const ValueKey('media-list'),
-                padding: const EdgeInsets.all(OrSpacing.x2),
-                children: [
-                  for (final item in items)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: OrSpacing.x2),
-                      child: EditorMediaLibraryItem(
-                        item: item,
-                        preview:
-                            liveUpdates[item.mediaId] ?? previews[item.mediaId],
-                        onRetry: onRetryPreview == null
-                            ? null
-                            : () => onRetryPreview!(item),
-                        onAddToTimeline: onInsertMedia == null
-                            ? null
-                            : () => unawaited(onInsertMedia!(item)),
-                        onRemove: onRemove == null
-                            ? null
-                            : () => onRemove!(item),
-                        onRelink: onRelink == null
-                            ? null
-                            : () => onRelink!(item),
-                        onGenerateCaptions:
-                            onGenerateCaptions == null ||
-                                item.audioDetails == null
-                            ? null
-                            : () => unawaited(onGenerateCaptions!(item)),
-                        onManageSpeechModel: onManageSpeechModel,
-                        onCleanUpAudio:
-                            onCleanUpAudio == null || item.audioDetails == null
-                            ? null
-                            : () => unawaited(onCleanUpAudio!(item)),
-                      ),
-                    ),
-                  if (error != null) ...[
-                    Padding(
-                      padding: const EdgeInsets.all(OrSpacing.x2),
-                      child: Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          error!,
-                          key: const ValueKey('media-library-error'),
-                          style: const TextStyle(
-                            color: OrColors.textSecondary,
-                            fontSize: OrType.tinySize,
-                          ),
-                        ),
-                      ),
-                    ),
-                    TextButton(
-                      key: const ValueKey('media-library-retry'),
-                      // A retry while another page request is in flight would
-                      // queue the same load twice and reset the appended page.
-                      onPressed: loading || loadingMore ? null : onRefresh,
-                      child: const Text('Retry'),
-                    ),
-                  ],
-                  if (page?.nextOffset != null)
-                    TextButton.icon(
-                      key: const ValueKey('media-load-more'),
-                      onPressed: loadingMore ? null : onLoadMore,
-                      icon: loadingMore
-                          ? const SizedBox.square(
-                              dimension: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.expand_more, size: 17),
-                      label: const Text('Load more'),
-                    ),
-                ],
-              ),
-            ),
-        ],
+            ],
+          );
+        },
       ),
     );
   }

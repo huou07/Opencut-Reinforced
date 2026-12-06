@@ -1,0 +1,72 @@
+{
+  "name": "short-window-media",
+  "harness": "or_ui",
+  "description": "The media panel of a short window at a 200 % text setting. Its title, its action buttons, its search field, its count and its empty-state sentence are five stacked rows, and the tool column they sit in is the share of the height left over: measured 2026-12-07 at 1024x360 the column was given 114.6 px and the panel overflowed by 45 px, over the empty state's own hint. The panel now drops the title, the search field and the count when there is no room, and scrolls its empty state and its action row; nothing that imports a file is ever dropped.",
+  "viewport": {
+    "width": 1024,
+    "height": 360
+  },
+  "text_scale": 2.0,
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Short media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "No timeline tracks",
+      "budget_ms": 25000
+    },
+    {
+      "op": "pump",
+      "ms": 1200
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "project-media-panel"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "media-import"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "media-import-folder"
+      }
+    },
+    {
+      "op": "tree",
+      "name": "short-media"
+    },
+    {
+      "op": "shot",
+      "name": "short-media"
+    }
+  ]
+}

@@ -6551,6 +6551,139 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the empty media library keeps its own way out at 200 % text', (
+    tester,
+  ) async {
+    // The empty state is a sentence plus the button that resolves it, drawn in
+    // whatever height the panel has left. At a 200 % text setting the sentence
+    // wraps to four lines and the button no longer fit: measured 2026-12-07 on
+    // the real app at 1024x600, `A RenderFlex overflowed by 52 pixels on the
+    // bottom.` from `editor_media_library.dart:365` — and the stripe is drawn
+    // over the bottom of the box, which is where "Clear search" and "Import"
+    // live. The state that most needs its own way out is the one that lost it.
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    _setViewport(tester, const Size(1024, 600));
+    final search = TextEditingController(text: 'nothing-matches-this');
+    addTearDown(search.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            // The panel is the tool column's share of a short window at a 200 %
+            // text setting. Measured 2026-12-07: with the sentences drawn in a
+            // plain Column, 240 px overflowed by 52 px and 210 px by 82 px, and
+            // both fit once the empty state scrolls.
+            height: 240,
+            child: EditorMediaLibraryPanel(
+              searchController: search,
+              onSearch: (_) {},
+              page: ProjectMediaPage(
+                projectId: 'project',
+                projectInstanceId: 'instance',
+                projectRevision: BigInt.one,
+                items: const [],
+                totalCount: 0,
+                offset: 0,
+                limit: 50,
+                nextOffset: null,
+              ),
+              previews: const {},
+              loading: false,
+              loadingMore: false,
+              error: null,
+              onImport: () {},
+              onImportFolder: () {},
+              onLoadMore: () {},
+              onRefresh: () {},
+              onRemove: (_) {},
+              onRelink: (_) {},
+              onGenerateCaptions: (_) async {},
+              onCleanUpAudio: (_) async {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(
+      tester.takeException(),
+      isNull,
+      reason:
+          'the empty-search sentence and its Clear search button must both fit, '
+          'or scroll, rather than overflow the panel they are the only content of',
+    );
+    // Both ways in keep their size and their words: the panel's job is files,
+    // and a short window must not be the reason one of them is unreachable.
+    expect(find.byKey(const ValueKey('media-search-clear')), findsOneWidget);
+  });
+
+  testWidgets('a short media panel keeps both import buttons reachable', (
+    tester,
+  ) async {
+    // The panel at 1440x320 with a 200 % text setting was given 90.6 px. Its
+    // wrapped action row alone needed 108, so the containing Column overflowed
+    // by 17 px — over the empty state's hint, at the bottom of the box. A
+    // control that exists and cannot be reached is worse than a taller header,
+    // so below the room two lines need the actions become one scrolling row and
+    // stay at full size.
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    _setViewport(tester, const Size(1440, 320));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 320,
+            height: 90.6,
+            child: EditorMediaLibraryPanel(
+              showTitle: false,
+              page: ProjectMediaPage(
+                projectId: 'project',
+                projectInstanceId: 'instance',
+                projectRevision: BigInt.one,
+                items: const [],
+                totalCount: 0,
+                offset: 0,
+                limit: 50,
+                nextOffset: null,
+              ),
+              previews: const {},
+              loading: false,
+              loadingMore: false,
+              error: null,
+              onImport: () {},
+              onImportFolder: () {},
+              onLoadMore: () {},
+              onRefresh: () {},
+              onRemove: (_) {},
+              onRelink: (_) {},
+              onGenerateCaptions: (_) async {},
+              onCleanUpAudio: (_) async {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(
+      tester.takeException(),
+      isNull,
+      reason: 'the action row must fit the panel, or scroll inside it',
+    );
+    for (final key in ['media-import', 'media-import-folder']) {
+      final finder = find.byKey(ValueKey(key));
+      expect(finder, findsOneWidget, reason: '$key must still be drawn');
+      // Reachable means laid out at its own size, not clipped to nothing: the
+      // scrolling row scrolls, it does not shrink a button.
+      expect(
+        tester.getSize(finder).height,
+        greaterThan(20),
+        reason: '$key must keep a real height',
+      );
+    }
+  });
+
   testWidgets('the compact media insert creates the track it needs too', (
     tester,
   ) async {
