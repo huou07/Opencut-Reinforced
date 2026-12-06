@@ -1,7 +1,7 @@
 {
   "name": "sequence-output-rail",
   "harness": "or_ui",
-  "description": "A wide window opens a shot's contents and states what shape the shot is. The button that answers canvas, rate and shutter was wired into the compact Inspector sheet only, so on the rail beside the viewer the three values a nested programme reads were unreachable \u2014 while the capability matrix said they were statable from the contents panel.",
+  "description": "A wide window opens a shot's contents and states what shape the shot is. The button that answers canvas, rate and shutter was wired into the compact Inspector sheet only, so on the rail beside the viewer the three values a nested programme reads were unreachable — while the capability matrix said they were statable from the contents panel.",
   "viewport": {
     "width": 1440,
     "height": 900
@@ -40,7 +40,7 @@
     {
       "op": "tap",
       "selector": {
-        "text": "Add sequence clip\u2026"
+        "text": "Add sequence clip…"
       }
     },
     {
@@ -69,7 +69,7 @@
     {
       "op": "tap",
       "selector": {
-        "text": "Shot A \u00b7 0 clip(s)"
+        "text": "Shot A · 0 clip(s)"
       }
     },
     {
@@ -112,10 +112,6 @@
       "op": "wait_key",
       "key": "sequence-output-dialog",
       "budget_ms": 10000
-    },
-    {
-      "op": "shot",
-      "name": "output-dialog"
     },
     {
       "op": "shot",
