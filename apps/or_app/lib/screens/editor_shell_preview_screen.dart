@@ -3454,6 +3454,26 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                     widget.onSetSequenceOutput == null || _openSequence == null
                     ? null
                     : () => _editOpenSequenceOutput(_openSequence!),
+                // The same three answers the desktop rail's drill-in gets. The
+                // panel draws each control only when its callback arrived
+                // (`sequence-contents-remove` under `if (onRemove != null)`, and
+                // `_titleOffer`/`_captionOffer` return null without theirs), so
+                // omitting them here meant a phone-sized window could not remove
+                // a sequence, add a title to it or add a caption to it — while
+                // the rail beside it drew all three. Measured at 800x900 on the
+                // Inspector sheet's drill-in: the header held four buttons and
+                // neither offer appeared over an empty sequence.
+                onRemove: widget.onRemoveSequence == null || _openSequence == null
+                    ? null
+                    : _removeOpenSequence,
+                onAskTitle:
+                    widget.onAskTitleText == null || _openSequence == null
+                    ? null
+                    : _askForSequenceTitle,
+                onAskCaption:
+                    widget.onAskTitleText == null || _openSequence == null
+                    ? null
+                    : _addCaptionInsideOpenSequence,
                 onAskMove: _moveClipInsideOpenSequence,
                 onTrimClip: _trimClipInsideOpenSequence,
               ),

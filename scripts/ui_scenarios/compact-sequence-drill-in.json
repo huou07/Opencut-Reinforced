@@ -1,0 +1,203 @@
+{
+  "name": "compact-sequence-drill-in",
+  "harness": "or_ui",
+  "description": "The drill-in the compact Inspector sheet draws, reached at a narrow window (800x900, still under the editor's 980 px breakpoint, so the sheet is the only tool surface). The sheet's own SequenceContentsPanel mount passed neither onRemove nor onAskTitle nor onAskCaption, and the panel draws `sequence-contents-remove` only when its callback arrived and offers a title or a caption only with theirs — so the header drew four buttons where the desktop rail drew five, and nothing on a phone could remove a sequence or put a title in one. Measured before the fix on this host: the drill-in opened, the counts line read `0 track(s) · 0 clip(s) · 1920x1080 · 24/1 fps · closed shutter`, and `sequence-contents-remove` was absent. This asserts the remove button exists, that the engine's refusal (a compound clip still draws the shot) leaves the panel and its name in place, and that adding a text track makes the title offer appear. The refusal's own sentence is not asserted here: it arrives as a snackbar above the sheet's route, and a semantics tree taken from inside that route cannot see it — `apps/or_app/test/widget_test.dart` asserts the sentence itself ('a refused sequence removal says why and keeps the panel').",
+  "viewport": {
+    "width": 800,
+    "height": 900
+  },
+  "steps": [
+    {
+      "op": "expect",
+      "key": "home-new-project",
+      "role": "button"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "home-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Compact shot"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "No timeline tracks",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-create-menu"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Add sequence clip…"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "sequence-name-field",
+      "budget_ms": 10000
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "sequence-name-field"
+      },
+      "value": "Shot A"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "sequence-name-create"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Place a sequence clip",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Shot A · 0 clip(s)"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "V1, 1 clip",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1500
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-selection-actions"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1200
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Show sequence contents"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1200
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "mobile-editor-tool-inspector"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "sequence-contents-panel",
+      "budget_ms": 20000
+    },
+    {
+      "op": "shot",
+      "name": "compact-drill-in"
+    },
+    {
+      "op": "tree",
+      "name": "compact-drill-in"
+    },
+    {
+      "op": "expect",
+      "key": "sequence-contents-remove"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "sequence-contents-remove"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "sequence-remove-confirm",
+      "budget_ms": 10000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "sequence-remove-accept"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1500
+    },
+    {
+      "op": "expect",
+      "key": "sequence-contents-panel"
+    },
+    {
+      "op": "wait_key",
+      "key": "sequence-contents-panel",
+      "budget_ms": 10000
+    },
+    {
+      "op": "shot",
+      "name": "after-refused-removal"
+    },
+    {
+      "op": "tree",
+      "name": "after-refused-removal"
+    },
+    {
+      "op": "expect",
+      "key": "sequence-contents-panel"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "sequence-add-text-track"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1500
+    },
+    {
+      "op": "shot",
+      "name": "compact-drill-in-text-track"
+    },
+    {
+      "op": "tree",
+      "name": "compact-drill-in-text-track"
+    },
+    {
+      "op": "expect",
+      "key": "sequence-insert-title"
+    }
+  ]
+}

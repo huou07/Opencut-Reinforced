@@ -6514,6 +6514,101 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the compact drill-in offers the same three doors as the rail', (
+    tester,
+  ) async {
+    // The compact Inspector sheet mounts `SequenceContentsPanel` beside the
+    // desktop rail's copy, and the two mounts drifted: the sheet passed no
+    // `onRemove`, `onAskTitle` or `onAskCaption`. The panel draws a control only
+    // when its callback arrived, so at 800x900 — still under the editor's own
+    // 980 px breakpoint, which makes the sheet the only tool surface — a person
+    // could open a shot's contents and then neither remove the shot, put a title
+    // in it nor caption it, while the rail beside it on a wide window drew all
+    // three. Measured with `scripts/or_ui.py` before the fix: the drill-in opened
+    // and `sequence-contents-remove` was absent.
+    _setViewport(tester, const Size(800, 900));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'shot-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..sequenceTracks = [
+        const ProjectSequenceTrack(
+          trackId: 'inner-text',
+          kind: ProjectTimelineTrackKind.text,
+          state: ProjectTimelineTrackState.defaults,
+          clips: [],
+        ),
+      ]
+      ..initialTimelineClips = {
+        'shot-track': [
+          ProjectTimelineClip(
+            clipId: 'shot-clip',
+            contentKind: ProjectTimelineClipContentKind.compound,
+            sequenceId: 'sequence-shot',
+            sequenceName: 'Shot A',
+            timelineStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+          ),
+        ],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/compact-shot.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Compact shot');
+
+    // The drill-in is reached the way a person reaches it on a phone: the clip's
+    // menu, then the dock's Inspector, whose sheet REPLACES the inspector while a
+    // sequence is open.
+    await tester.tap(
+      find.byKey(const ValueKey('timeline-clip-shot-clip')),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show sequence contents'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('mobile-editor-tool-inspector')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('sequence-contents-panel')),
+      findsOneWidget,
+      reason: 'the sheet has to draw the drill-in a compact window can reach',
+    );
+    expect(
+      find.byKey(const ValueKey('sequence-contents-remove')),
+      findsOneWidget,
+      reason:
+          'the rail could remove a sequence and the sheet could not, so a shot '
+          'made by mistake stayed in every picker on a phone',
+    );
+    expect(
+      find.byKey(const ValueKey('sequence-insert-title')),
+      findsOneWidget,
+      reason:
+          'a sequence with a text track and no clips is where a title goes, and '
+          'the sheet offered no way to put one there',
+    );
+    // The caption door is gated on the sequence having a caption TRACK, and this
+    // one has only a text track: an offer here would be a button the engine
+    // refuses. Absent is the correct answer, and asserting it keeps the fix from
+    // becoming a mount that hands every door over regardless of the content.
+    expect(find.byKey(const ValueKey('sequence-insert-caption')), findsNothing);
+
+    // Backing out removes nothing, which is what makes the button an answer
+    // rather than a decoration.
+    await tester.tap(find.byKey(const ValueKey('sequence-contents-remove')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sequence-remove-cancel')));
+    await tester.pumpAndSettle();
+    expect(gateway.removedSequences, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a saved transition can be forgotten from the row that made it', (
     tester,
   ) async {

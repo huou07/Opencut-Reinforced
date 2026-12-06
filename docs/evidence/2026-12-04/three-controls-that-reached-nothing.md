@@ -3825,6 +3825,79 @@ ways: with only the dialog reverted the lane dies at `step 3 (tap) exception: {'
 dies at the same step with the 16 `overflowed by 3.0 pixels on the bottom` reports. Green with
 both. The Dart suite stays at 1 193 lanes and `flutter analyze --no-pub` is clean.
 
+## 69. The drill-in on a phone could not remove a sequence, title it or caption it
+
+`SequenceContentsPanel` has one rule for every control it owns: draw nothing when the callback
+did not arrive. `sequence-contents-remove` sits under `if (onRemove != null)`, and `_titleOffer`
+and `_captionOffer` return `null` without `onAskTitle` / `onAskCaption`. The rule is right — a
+door the shell cannot walk is worse than no door — but it means a mount that forgets a callback
+does not draw a disabled button, it draws NOTHING, and nothing is what both a person and a lane
+report as "this build cannot do it".
+
+The panel has two mounts in `apps/or_app/lib/screens/editor_shell_preview_screen.dart`: the
+desktop rail's `_EditorToolPanel` branch, which passed every callback but `onEditOutput`, and the
+compact Inspector sheet's drill-in inside `_showMobileToolSheet`, which passed neither
+`onRemove` nor `onAskTitle` nor `onAskCaption`. On a phone that sheet is the only way in: the
+clip's `secondary_tap` lands under the tool dock (the handoff's third open item), so the drill-in
+opens from the dock's Inspector and nowhere else. Measured on Debian at 800x900 — still under
+`OrBreakpoints.editorCompact`, 980 px, so the sheet is the tool surface there too — the drill-in
+opened and the header drew FOUR buttons where the rail draws five:
+
+```
+structure "Dialog" 0,0 800x900
+structure "Shot A" 92,172 416x17
+button         508,162 40x38      <- output, rename, refresh, close
+button         548,162 40x38
+button         588,162 40x38
+button         628,162 40x38
+structure "0 track(s) · 0 clip(s) · 1920x1080 · 24/1 fps · closed shutter" 96,200 608x17
+button    "Add a video track" 96,262 155x32
+button    "Add a audio track" 259,262 155x32
+button    "Add a text track" 422,262 144x32
+```
+
+and after adding a text track the counts line read `1 track(s) · 0 clip(s)` with no
+`sequence-insert-title` above it — while the rail on the same data drew both.
+
+The fix is three arguments on that one mount, the same three the rail passes:
+`onRemove: _removeOpenSequence`, `onAskTitle: _askForSequenceTitle`,
+`onAskCaption: _addCaptionInsideOpenSequence`, each gated on the field it needs. All three
+handlers already existed on the screen; nothing in the engine, the bridge or the shell changed,
+and the caption door stays absent for a sequence with no CAPTION track because the engine's pair
+rule refuses a caption on a text track.
+
+### The lanes
+
+- `apps/or_app/test/widget_test.dart::the compact drill-in offers the same three doors as the
+  rail` — 800x900, a compound clip, the drill-in reached through the clip's menu and the dock's
+  Inspector. Asserts the panel, `sequence-contents-remove`, `sequence-insert-title`, the ABSENCE
+  of `sequence-insert-caption` (the sequence holds a text track, not a caption one), and that
+  Keep removes nothing. Red with the three callbacks removed:
+  `Expected: exactly one matching candidate / Actual: _KeyWidgetFinder:<Found 0 widgets with key
+  [<'sequence-contents-remove'>]: []>`.
+- `scripts/ui_scenarios/compact-sequence-drill-in.json` — the same shape through the real app:
+  makes a project, places a sequence clip through the + menu, opens the drill-in, asserts the
+  remove door, answers its question with Remove and waits for the panel to still be there (the
+  compound clip still draws the shot, so `TIMELINE_SEQUENCE_IN_USE` refuses and the panel stays),
+  then adds a text track and asserts `sequence-insert-title`. Before the fix:
+  `step 23 (expect) not_found: {'key': 'sequence-contents-remove'} - no widget matched`. After
+  it: `RESULT: OR_UI=PASS`, 38 steps, and the header's fifth button is the one this section adds.
+
+The journey does NOT assert the refusal's sentence, and the tree shows why: the sentence arrives
+as a snackbar on the overlay, above the sheet's own route, and a semantics tree read from inside
+that route does not contain it (measured — the tree after `sequence-remove-accept` holds 17 nodes
+and none of them is the message). The sentence itself is held by `::a refused sequence removal
+says why and keeps the panel`, which asserts `find.textContaining('still draws that sequence')`
+on the rail's mount.
+
+### What the sweep lesson says about the gap
+
+This is the third drift of the same shape found by mounting the two branches side by side: §66
+was `EditorInspectorPanel` (four parameters), §63 was `EditorTimelinePanel` (four parameters) and
+this is `SequenceContentsPanel` (three). Each was measured rather than guessed, and each was
+found by asking what the compact branch DOES NOT pass. The panel's own doc already says the
+control is drawn only when the callback arrives; the mounts are where that rule is broken.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
