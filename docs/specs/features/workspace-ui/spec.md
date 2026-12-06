@@ -280,7 +280,12 @@ grow in Dart.
 - **AC3** The shortcut sheet lists every bound key, and `shortcut_sheet_test.dart`
   fails when a binding lacks a row.
 - **AC4** A shortcut does not fire while a text field has focus.
-- **AC5** The compact layout keeps every tool reachable through the dock sheet.
+- **AC5** The compact layout keeps every tool reachable through the dock sheet,
+  and a tool the dock offers opens the SAME panel the desktop rail opens. A
+  sheet that answers a tool with "Unavailable in this Developer Preview" is a
+  dead control: `Levels` and `Scopes` did exactly that at 320x440 while the
+  rail beside the viewer drew `CompositionPanel` + `MeterPanel` and
+  `ScopesPanel`.
 - **AC6** The menu bar disables the same entries on every platform under the same
   conditions.
 - **AC7** A template creates a project without media and without asking for a
@@ -577,7 +582,7 @@ grow in Dart.
 | AC23a | `apps/or_app/test/icon_button_name_test.dart::every glyph-only tap target carries a name` (brace-matches each `InkWell(`/`InkResponse(` whose arguments hold an `Icon(` and an `onTap:` and no `Text(`, then requires a `tooltip:`, a `Semantics(label: …)` or a `Tooltip(message: …)` enclosing it). **Proven red** by dropping the label from one: `Actual: ['lib/screens/transition_preview.dart:305']` | widget |
 | AC23 | `apps/or_app/test/icon_button_name_test.dart::every icon-only control carries a name` — brace-matches every `IconButton(` in `apps/or_app/lib` (100 of them) and follows the `child:` chain to a `Tooltip(message: …)`. **Proven red twice**: removing `tooltip: 'Clear the search'` from `apps/or_app/lib/screens/effect_browser_panel.dart` reports `lib/screens/effect_browser_panel.dart:438`; dropping the wrapper reader reports the six controls `app_top_bar.dart` names from outside (`lib/shell/app_top_bar.dart:111, 372, 400, 412, 456` and `editor_timeline_panel.dart:1422`) | widget |
 | AC3, AC4 | `apps/or_app/test/shortcut_sheet_test.dart`; `apps/or_app/test/library_catalog_test.dart::shortcut rows do not hard-code one desktop modifier` | widget |
-| AC5 | `scripts/ui_scenarios/compact-editor-journey.json` | journey |
+| AC5 | `scripts/ui_scenarios/compact-editor-journey.json`; `scripts/ui_scenarios/compact-levels-scopes.json` (320x440: the dock's Levels button must draw `meter-tracks`, the Scopes button `scopes-histogram`; fails at step 8 with `not_found: {'key': 'meter-tracks'}` on the build that answered both with a placeholder) | journey |
 | R10c | `scripts/ui_scenarios/first-video-text-200.json` (the whole first-video journey at `text_scale: 2.0`; failed at step 13 with the overflow before the clamp, passes with zero framework errors after it) | journey |
 | R10b | `apps/or_app/test/widget_test.dart::a narrow top bar still states whether the project is saved` and `::a narrow top bar still says what the export is doing` (both proven red by stashing `apps/or_app/lib/shell/app_top_bar.dart`); `scripts/ui_scenarios/first-video-1024.json` (the whole journey at 1024×700) | widget + journey |
 | R10a | `apps/or_app/test/widget_test.dart::a shortcut still works when no node owns the keyboard` (unfocuses the tree, then `C` must still arm the blade tool); `scripts/ui_scenarios/blade-cut.json` | widget + journey |
@@ -627,5 +632,8 @@ measurement paths are not exercised on a machine with a failing probe.
 - **First-run failure path.** The host-facts path when a probe fails is not
   exercised on a machine where the probe can fail. A fake capability reporter
   injected into the first-run panel would answer it.
-- **Compact-layout coverage.** The 980 px stacking rule has one journey; whether
-  every tool needs its own compact case is undecided.
+- **Compact-layout coverage.** The 980 px stacking rule has two journeys now —
+  `compact-editor-journey.json` for the media sheet and
+  `compact-levels-scopes.json` for the meter, the scopes and the composition
+  list — and the sheet reuses `_EditorToolPanel`, so a tool needs a compact
+  case only when its panel requires a width the sheet does not have.

@@ -3381,6 +3381,15 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
 
   Future<void> _showMobileToolSheet(String tool) async {
     setState(() => _selectedTool = tool);
+    // The desktop rail states the master's real setting and keeps the render
+    // list current while its Levels panel is open; the sheet has to do the same
+    // reads to say anything true, and to stop watching when it closes — a poll
+    // nobody is looking at is a stat per file for nothing.
+    if (tool == 'Levels') {
+      _compositionWatch.start();
+      unawaited(_loadMasterSettings());
+      unawaited(_reloadCompositionsByHand());
+    }
     final height = MediaQuery.of(context).size.height * 0.82;
     await showModalBottomSheet<void>(
       context: context,
@@ -3465,15 +3474,37 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
               ),
             );
           }
+          // Levels and Scopes belong to this list for the same reason Media
+          // does: the three of them read state the screen already holds, and
+          // without a branch here a phone-sized window answered the dock's
+          // Levels and Scopes buttons with "Unavailable in this Developer
+          // Preview" while the desktop rail drew both panels.
           if ((tool == 'Media' ||
                   tool == 'Text' ||
                   tool == 'Audio' ||
-                  tool == 'Motion') &&
+                  tool == 'Motion' ||
+                  tool == 'Levels' ||
+                  tool == 'Scopes') &&
               widget.isProjectWorkspace) {
             return SizedBox(
               height: height,
               child: _EditorToolPanel(
+                compact: true,
                 motionLibrary: _motionLibrary,
+                compositions: _compositionRows,
+                onReloadCompositions:
+                    widget.projectGateway != null &&
+                        widget.projectSession != null
+                    ? _reloadCompositionsByHand
+                    : null,
+                onOpenCompositionClip: _openCompositionClip,
+                onLoadCompositionDependencies: _loadCompositionDependencies,
+                onRenderComposition: _renderComposition,
+                onCompositionRenderStatus: _compositionRenderStatus,
+                onCancelCompositionRender: _cancelCompositionRender,
+                onCompositionRenderFinished: () =>
+                    unawaited(_loadCompositions()),
+                onToggleCompositionWatch: _toggleCompositionWatch,
                 motionOutputDirectory: widget.motionOutputDirectory,
                 motionInsertLog: widget.motionInsertLog,
                 onInsertMotionClip: widget.onInsertMotionClip,
@@ -3500,7 +3531,11 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 selectedTool: tool,
                 onSelectedTool: (picked) {
                   setState(() => _selectedTool = picked);
-                  if (picked == 'Levels') unawaited(_loadMasterSettings());
+                  if (picked == 'Levels') {
+                    _compositionWatch.start();
+                    unawaited(_loadMasterSettings());
+                    unawaited(_reloadCompositionsByHand());
+                  }
                 },
                 mediaSearchController: _mediaSearchController,
                 isProjectWorkspace: true,
@@ -3562,6 +3597,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
         },
       ),
     );
+    if (tool == 'Levels' && mounted) _compositionWatch.stop();
   }
 
   void _showTimelineEditError(String message) {
@@ -4091,9 +4127,17 @@ class _EditorToolPanel extends StatelessWidget {
     this.onAskLoudnessCorrection,
     this.onApplyLoudnessCorrection,
     this.onSetMaster,
+    this.compact = false,
   });
 
   final String selectedTool;
+
+  /// Whether the panel is drawn inside a narrow sheet rather than beside the
+  /// viewer.
+  ///
+  /// The scopes stack instead of sitting side by side at that width, which is
+  /// the difference between three readable shapes and three slivers.
+  final bool compact;
   final ValueChanged<String> onSelectedTool;
 
   /// Opens the clip a render went into, by the media item the link names.
@@ -4485,7 +4529,10 @@ class _EditorToolPanel extends StatelessWidget {
               child: SingleChildScrollView(
                 key: const ValueKey('scopes-scroll'),
                 padding: const EdgeInsets.all(OrSpacing.x2),
-                child: ScopesPanel(scopes: previewState?.scopes),
+                child: ScopesPanel(
+                  scopes: previewState?.scopes,
+                  compact: compact,
+                ),
               ),
             ),
           ],

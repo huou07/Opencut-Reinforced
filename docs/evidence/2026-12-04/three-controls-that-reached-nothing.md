@@ -3461,6 +3461,61 @@ their glyph — so the floor is `greaterThan(5)` and the reader's honesty is pro
 removing one label:
 `Actual: ['lib/screens/transition_preview.dart:305']`.
 
+## 62. The compact dock's Levels and Scopes buttons opened a placeholder
+
+The desktop rail beside the viewer draws two panels that read state the screen already
+holds: **Levels** is `CompositionPanel` over `MeterPanel`
+(`apps/or_app/lib/screens/editor_shell_preview_screen.dart`, the `selectedTool == 'Levels'`
+branch of `_EditorToolPanel._toolBody`) and **Scopes** is `ScopesPanel`. On a phone-sized
+window the same two tools are buttons on `_MobileToolDock`, and tapping either opened a
+sheet reading **"Unavailable in this Developer Preview"**.
+
+The sheet's branch list was the whole defect: `_showMobileToolSheet` handled `Inspector`
+(and the drill-in), `Assistant`, and `(Media | Text | Audio | Motion) && isProjectWorkspace`,
+then fell to `return _UnavailableToolSheet(tool: tool);`. `Levels` and `Scopes` matched
+nothing, so the two tools a narrow window needs MOST — a meter and a scope are what you
+watch while a fader moves, and the compact layout has no room to show them beside the
+picture — were the two it refused.
+
+Measured before the fix, with a throwaway scenario at 320x440 (deleted afterwards): tapping
+`mobile-editor-tool-levels` and `mobile-editor-tool-scopes` both answered
+`RESULT: OR_UI=PASS` — nothing asserts the content of a sheet — while the semantics tree
+held `label: "Levels"` then `label: "Unavailable in this Developer Preview"`, and the same
+for `"Scopes"`. No lane and no shipped journey covered it: `compact-editor-journey.json`
+taps only `mobile-editor-tool-media`.
+
+### What changed
+
+- The branch condition names all six tools that have a panel, and the sheet's
+  `_EditorToolPanel` now passes what the desktop mount passes: `compositions`,
+  `onReloadCompositions`, `onOpenCompositionClip`, `onLoadCompositionDependencies`,
+  `onRenderComposition`, `onCompositionRenderStatus`, `onCancelCompositionRender`,
+  `onCompositionRenderFinished`, `onToggleCompositionWatch`, and `compact: true`.
+- The Levels prologue runs for the sheet too, on BOTH routes: opening the sheet straight
+  onto Levels starts `_compositionWatch`, `_loadMasterSettings()` and
+  `_reloadCompositionsByHand()` before the sheet is built, the in-sheet tab switch repeats
+  them when a person moves from another tool to Levels, and `_compositionWatch.stop()` runs
+  when the sheet closes — the desktop rail's comment is the reason: a poll nobody is looking
+  at is a stat per file for nothing.
+- `ScopesPanel` gained `compact` (it already had the constructor parameter and the doc
+  comment saying the three shapes stack instead of sitting side by side; the desktop mount
+  simply never passed it, and the sheet could not construct the panel at all).
+
+### The lane
+
+`scripts/ui_scenarios/compact-levels-scopes.json` — 18 steps at 320x440: make a project,
+tap the dock's Levels button, expect `meter-tracks`, dump the tree and take a shot, press
+Escape, tap Scopes, expect `scopes-histogram`, dump and shoot. Both keys are the panels'
+own: `meter-tracks` (`apps/or_app/lib/screens/meter_panel.dart`) and `scopes-histogram`
+(`apps/or_app/lib/screens/scopes_panel.dart`). On the previous build it fails at step 8:
+
+```
+step 8 (expect) not_found: {'key': 'meter-tracks'} - no widget matched {key: meter-tracks}
+```
+
+`scopes-empty` was the first assertion tried and is wrong: a project with no frame yet
+still draws the three shapes, so the honest key is `scopes-histogram`.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
