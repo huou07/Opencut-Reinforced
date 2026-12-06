@@ -4437,6 +4437,54 @@ The lesson is the one §74 taught about `OrPanel` and this section repeats about
 own stack: the shapes the app is built from are where a window dimension turns into a
 defect, so a lane that varies the window must visit a SCREEN, not just the shell's frame.
 
+**Then the same question at a phone size with large text, which is a different
+window.** Asking what a SHAPE draws found the two regions above; asking what a
+PERSON SETTING draws found more, and none of it threw. At 320x440 with a 200 % text
+setting the workspace is left 197 px by the two bars above it and the tool dock below
+it, and the compact layout split those 197 as 4:2 — so the timeline got 18 px. Its
+empty state then rendered its import button and two "Add … track" links BELOW its own
+clip, and the journey that taps one was answered:
+
+```
+step 16 (tap) not_hittable: {'key': 'timeline-empty-add-audio'} - the centre of
+{key: timeline-empty-add-audio} is covered by RenderDecoratedBox ->
+RenderConstrainedBox -> RenderStack -> RenderMetaData -> RenderFlex -> RenderFlex:
+tap would land on another widget and report success without acting
+```
+
+No exception, no stripe: the controls were drawn, at the right size, in the wrong
+place. A lane that only watches for framework errors cannot see this, which is why it
+survived every sweep since the compact layout was written.
+
+The split is now height- and scale-aware — below 360 px tall AND above a 130 % text
+setting the timeline takes two thirds, because the work is in the timeline, and the
+viewer at 65 px still shows the frame. Both conditions, because a short window at a
+normal setting fits the old split (a lane pins 320x440) and a tall window at 200 % has
+room for both panels.
+
+Making the viewer that small surfaced three more overflows inside it, each measured
+before it was touched:
+
+* `A RenderFlex overflowed by 20 pixels on the bottom.` from the scrub row, in a 65 px
+  panel. Under 120 px the scrub row goes; the timeline's own ruler still drags the
+  playhead and the readout still states where it is.
+* the transport row needs ~400 px with four 44 px touch targets, a rate label and a
+  readout, and drew 105 px past a 296 px panel — which put the PLAY control itself
+  outside the viewer. Under 400 px wide the readout and the rate's words go; the
+  buttons stay, and the rate menu keeps a 44 px square so the contact floor holds.
+* the two clock labels under the ruler are 316 px wide at 200 % text, also 105 px past
+  the panel. They are a second statement of numbers the ruler and the readout already
+  give, so under 340 px they are not drawn.
+
+Red proofs: the journey above fails at `step 16` on the old split, and the widget lane
+reports `Expected: null / Actual: FlutterError:<A RenderFlex overflowed by 105 pixels on
+the right.>` on the old viewer.
+
+What this does NOT do: the viewer below 90 px tall drops its transport entirely, and no
+lane has judged that at a window shorter than 440 px where the picture itself is under
+30 px — the honest statement is that the picture is what survives, not that it is
+comfortable.
+
 **What both have in common, and why it took three sections to reach them.** AC38's lane
 compares the ARGUMENTS each mount of a widget receives, and it was the right tool for
 the three defects before this one. These two are not mounts: they are single widgets

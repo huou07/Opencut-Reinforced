@@ -266,7 +266,6 @@ void main() {
     await _createProject(tester, 'Short window');
     _setViewport(tester, const Size(640, 360));
     await tester.pumpAndSettle();
-
     expect(
       tester.takeException(),
       isNull,
@@ -13651,6 +13650,60 @@ void main() {
       tester,
       clipId: 'compact-touch-clip',
       minimumWidth: 44,
+    );
+  });
+
+  testWidgets('a phone with large text spends its height on the timeline', (
+    tester,
+  ) async {
+    // Everything outside the workspace takes a fixed share of a 320x440 window —
+    // two bars above it, the tool dock below it — and with a 200 % text setting
+    // those bars are taller than at 100 %. The workspace was left 197 px, the
+    // compact layout's 4:2 split gave the timeline 18, and its empty state drew
+    // three buttons below its own clip: the journey that taps one was answered
+    // `not_hittable … covered by RenderDecoratedBox`. Nothing threw, so no lane
+    // that only looks for exceptions would have found it.
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    // Mounted at a phone's WIDTH but a workable height, then shrunk: at 440 px
+    // tall the home page's own New Project button is below the fold at 200 %
+    // text, which is a fact about that page rather than about this layout.
+    await _mountClipWorkspace(
+      tester,
+      size: const Size(320, 900),
+      name: 'Phone at 200 percent',
+    );
+    _setViewport(tester, const Size(320, 440));
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.takeException(),
+      isNull,
+      reason:
+          'nothing in the compact editor may overflow at a phone size with a '
+          'large text setting: at 320 wide the transport row alone needed 400 px',
+    );
+    final timeline = tester.getSize(
+      find.byKey(const ValueKey('editor-timeline-region')),
+    );
+    final viewer = tester.getSize(
+      find.byKey(const ValueKey('editor-viewer-panel')),
+    );
+    expect(
+      timeline.height,
+      greaterThan(viewer.height),
+      reason:
+          'on a phone with large text the work is in the timeline: it must get '
+          'the larger share, or its first step is drawn outside its own region',
+    );
+    // Measured, not inferred: the old 4:2 split gave the timeline 18 px of the
+    // 197 the workspace had, which is shorter than the timeline's own ruler.
+    expect(
+      timeline.height,
+      greaterThanOrEqualTo(100),
+      reason:
+          'a timeline shorter than its ruler cannot show even one lane, which '
+          'is what made every control in it unreachable rather than merely tight',
     );
   });
 

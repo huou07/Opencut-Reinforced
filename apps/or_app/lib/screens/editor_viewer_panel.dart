@@ -925,6 +925,63 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
   );
 
+  /// The frame-rate menu, with or without the words.
+  ///
+  /// The label is what makes the transport row wide, so on a panel too narrow
+  /// for the whole row the menu keeps a compact box and loses the text: the
+  /// choice is still one press away and the menu's own items still say what the
+  /// rates are.
+  Widget _frameRateButton(
+    ProjectRationalRate? frameRate, {
+    required bool showLabel,
+  }) {
+    return PopupMenuButton<EditorFrameRateChoice>(
+      key: const ValueKey('preview-frame-rate'),
+      tooltip: frameRate == null
+          ? 'Choose a sequence frame rate to enable playback'
+          : 'Sequence frame rate (playback and export)',
+      enabled: _connected && widget.project != null && !_busy,
+      onSelected: (choice) => unawaited(_setFrameRate(choice.rate)),
+      itemBuilder: (context) => [
+        for (final choice in _rateChoices)
+          PopupMenuItem(value: choice, child: Text(choice.label)),
+      ],
+      child: SizedBox(
+        height: _transportControlSize,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Center(
+            widthFactor: 1,
+            child: showLabel
+                ? Text(
+                    frameRate == null
+                        ? 'Set frame rate'
+                        : frameRateLabel(frameRate),
+                    key: const ValueKey('preview-rate-label'),
+                    style: TextStyle(
+                      color: frameRate == null
+                          ? OrColors.selection
+                          : OrColors.textSecondary,
+                      fontSize: OrType.tinySize,
+                      fontWeight: frameRate == null
+                          ? FontWeight.w600
+                          : FontWeight.w400,
+                    ),
+                  )
+                // A square, not a shrink-wrapped icon: the compact
+                // presentation is the touch one and its target floor is 44 px on
+                // BOTH sides, which a `Center(widthFactor: 1)` around an 18 px
+                // icon answers at 30.
+                : SizedBox.square(
+                    dimension: _transportControlSize,
+                    child: const Icon(Icons.speed_outlined, size: 18),
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildViewerSurface() {
     final textureId = _textureId;
     final preview = _preview;
@@ -1143,6 +1200,20 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
           // which the live position readout and the timeline's own ruler still
           // convey. It never clips and never squeezes away a control.
           final shortPanel = constraints.maxHeight < 200;
+          // Below this the panel can hold the picture and the frame buttons and
+          // nothing else. Measured 2026-12-07 at 320x440 with a 200 % text
+          // setting: the workspace was left 197 px for the viewer and the
+          // timeline together, the viewer was given 65, and the scrub row alone
+          // overflowed it by 20 px — `A RenderFlex overflowed by 20 pixels on the
+          // bottom.` from this column. Scrubbing is not lost: the timeline's own
+          // ruler drags the playhead, and the position readout still states where
+          // it is.
+          final tinyPanel = constraints.maxHeight < 120;
+          // And below this it cannot hold the transport row either: at 200 %
+          // text that row alone is 53 px. What is left is the picture, which is
+          // the one thing the viewer is for; play, step and seek live on the
+          // timeline's transport and in the full-screen view.
+          final surfaceOnly = constraints.maxHeight < 90;
           return Column(
             children: [
               if (!widget.compact)
@@ -1174,327 +1245,361 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                   ),
                 ),
               Expanded(child: _buildViewerSurface()),
-              Container(
-                key: const ValueKey('editor-viewer-transport'),
-                decoration: const BoxDecoration(
-                  color: OrColors.backgroundRaised,
-                  border: Border(top: BorderSide(color: OrColors.border)),
-                ),
-                padding: const EdgeInsets.fromLTRB(
-                  OrSpacing.x3,
-                  OrSpacing.x1,
-                  OrSpacing.x3,
-                  OrSpacing.x1,
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (hasRange) ...[
-                      if (!shortPanel)
-                        SizedBox(
-                          height: 8,
-                          child: CustomPaint(
-                            painter: _PreviewRulerPainter(),
-                            size: Size.infinite,
-                          ),
-                        ),
-                      SizedBox(
-                        height: 32,
-                        child: SliderTheme(
-                          data: SliderTheme.of(context).copyWith(
-                            trackHeight: 2,
-                            activeTrackColor: OrColors.selection,
-                            inactiveTrackColor: OrColors.borderStrong,
-                            thumbColor: OrColors.text,
-                            overlayShape: const RoundSliderOverlayShape(
-                              overlayRadius: 10,
+              if (!surfaceOnly)
+                Container(
+                  key: const ValueKey('editor-viewer-transport'),
+                  decoration: const BoxDecoration(
+                    color: OrColors.backgroundRaised,
+                    border: Border(top: BorderSide(color: OrColors.border)),
+                  ),
+                  padding: const EdgeInsets.fromLTRB(
+                    OrSpacing.x3,
+                    OrSpacing.x1,
+                    OrSpacing.x3,
+                    OrSpacing.x1,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (hasRange) ...[
+                        if (!shortPanel)
+                          SizedBox(
+                            height: 8,
+                            child: CustomPaint(
+                              painter: _PreviewRulerPainter(),
+                              size: Size.infinite,
                             ),
                           ),
-                          child: Slider(
-                            key: const ValueKey('preview-scrub-ruler'),
-                            min: 0,
-                            max: rulerMaximum,
-                            value: sliderValue,
-                            onChanged: _busy || !_connected
-                                ? null
-                                : _onScrubChanged,
-                            onChangeEnd: _busy || !_connected
-                                ? null
-                                : (seconds) {
-                                    setState(() => _scrubPosition = null);
-                                    unawaited(
-                                      _run(
-                                        (gateway, session) =>
-                                            gateway.previewSeek(
-                                              session,
-                                              rationalTimeFromSeconds(seconds),
-                                            ),
+                        if (!tinyPanel)
+                          SizedBox(
+                            height: 32,
+                            child: SliderTheme(
+                              data: SliderTheme.of(context).copyWith(
+                                trackHeight: 2,
+                                activeTrackColor: OrColors.selection,
+                                inactiveTrackColor: OrColors.borderStrong,
+                                thumbColor: OrColors.text,
+                                overlayShape: const RoundSliderOverlayShape(
+                                  overlayRadius: 10,
+                                ),
+                              ),
+                              child: Slider(
+                                key: const ValueKey('preview-scrub-ruler'),
+                                min: 0,
+                                max: rulerMaximum,
+                                value: sliderValue,
+                                onChanged: _busy || !_connected
+                                    ? null
+                                    : _onScrubChanged,
+                                onChangeEnd: _busy || !_connected
+                                    ? null
+                                    : (seconds) {
+                                        setState(() => _scrubPosition = null);
+                                        unawaited(
+                                          _run(
+                                            (gateway, session) =>
+                                                gateway.previewSeek(
+                                                  session,
+                                                  rationalTimeFromSeconds(
+                                                    seconds,
+                                                  ),
+                                                ),
+                                          ),
+                                        );
+                                      },
+                              ),
+                            ),
+                          ),
+                        if (!shortPanel)
+                          // Two clock labels are about 316 px at a 200 % text
+                          // setting — wider than a phone's whole viewer. Measured
+                          // 2026-12-07 at 320x440 with 200 % text, the panel was
+                          // 296 px and the pair overflowed it by 105: `A
+                          // RenderFlex overflowed by 105 pixels on the right.`
+                          // They are a SECOND statement of two numbers the ruler
+                          // and the position readout already give.
+                          LayoutBuilder(
+                            builder: (context, rulerConstraints) =>
+                                rulerConstraints.maxWidth < 340
+                                ? const SizedBox.shrink()
+                                : Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(
+                                        clockLabel(0),
+                                        style: const TextStyle(
+                                          color: OrColors.textMuted,
+                                          fontFamily: 'monospace',
+                                          fontSize: OrType.tinySize,
+                                        ),
                                       ),
-                                    );
-                                  },
+                                      Text(
+                                        clockLabel(endSeconds),
+                                        style: const TextStyle(
+                                          color: OrColors.textMuted,
+                                          fontFamily: 'monospace',
+                                          fontSize: OrType.tinySize,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                           ),
-                        ),
+                      ],
+                      // A narrow viewer keeps the controls it cannot live
+                      // without (step, play, time, rate). Skip and speed are
+                      // extras that would squeeze the time readout to nothing;
+                      // the full-screen transport still offers both.
+                      LayoutBuilder(
+                        builder: (context, rowConstraints) {
+                          final wide = rowConstraints.maxWidth >= 360;
+                          // With four 44 px touch targets, a rate label and a
+                          // position readout this row needs about 400 px. Below
+                          // that it drew 105 px past its own edge, which put the
+                          // play control itself outside the panel. What goes is
+                          // the readout (the application bar states the position)
+                          // and the rate's words (the menu is still the menu); the
+                          // controls a person presses stay.
+                          final tight = rowConstraints.maxWidth < 400;
+                          return Row(
+                            children: [
+                              if (wide && !widget.compact)
+                                IconButton(
+                                  key: const ValueKey('preview-skip-back'),
+                                  tooltip: 'Back 5 seconds ([)',
+                                  style: _transportButtonStyle,
+                                  onPressed: canSeek ? () => seekBy(-5) : null,
+                                  icon: const Icon(Icons.replay_5, size: 18),
+                                ),
+                              IconButton(
+                                key: const ValueKey('preview-previous-frame'),
+                                tooltip: 'Previous frame',
+                                style: _transportButtonStyle,
+                                onPressed: canStep
+                                    ? () => unawaited(
+                                        _run(
+                                          (
+                                            gateway,
+                                            session,
+                                          ) => gateway.previewStep(
+                                            session,
+                                            ProjectPreviewFrameStep.previous,
+                                          ),
+                                        ),
+                                      )
+                                    : null,
+                                icon: const Icon(
+                                  Icons.skip_previous_outlined,
+                                  size: 18,
+                                ),
+                              ),
+                              IconButton(
+                                key: const ValueKey('preview-play'),
+                                tooltip: preview?.playing == true
+                                    ? 'Pause'
+                                    : 'Play',
+                                style: _transportButtonStyle,
+                                onPressed: preview?.playing == true
+                                    ? () => unawaited(
+                                        _run((gateway, session) {
+                                          return gateway.previewPause(session);
+                                        }),
+                                      )
+                                    : canPlay
+                                    ? () => unawaited(
+                                        _run((gateway, session) {
+                                          return gateway.previewPlay(session);
+                                        }),
+                                      )
+                                    : null,
+                                icon: Icon(
+                                  preview?.playing == true
+                                      ? Icons.pause_outlined
+                                      : Icons.play_arrow_outlined,
+                                  size: 20,
+                                ),
+                              ),
+                              IconButton(
+                                key: const ValueKey('preview-next-frame'),
+                                tooltip: 'Next frame',
+                                style: _transportButtonStyle,
+                                onPressed: canStep
+                                    ? () => unawaited(
+                                        _run(
+                                          (gateway, session) =>
+                                              gateway.previewStep(
+                                                session,
+                                                ProjectPreviewFrameStep.next,
+                                              ),
+                                        ),
+                                      )
+                                    : null,
+                                icon: const Icon(
+                                  Icons.skip_next_outlined,
+                                  size: 18,
+                                ),
+                              ),
+                              if (wide && !widget.compact)
+                                IconButton(
+                                  key: const ValueKey('preview-skip-forward'),
+                                  tooltip: 'Forward 5 seconds (])',
+                                  style: _transportButtonStyle,
+                                  onPressed: canSeek ? () => seekBy(5) : null,
+                                  icon: const Icon(Icons.forward_5, size: 18),
+                                ),
+                              if (widget.compact)
+                                IconButton(
+                                  key: const ValueKey('preview-fullscreen'),
+                                  tooltip: 'Full screen preview',
+                                  style: _transportButtonStyle,
+                                  onPressed:
+                                      preview == null || preview.width == 0
+                                      ? null
+                                      : _openFullscreen,
+                                  icon: const Icon(Icons.fullscreen, size: 18),
+                                ),
+                              if (!tight)
+                                Expanded(
+                                  child: Tooltip(
+                                    message: shownPosition == null
+                                        ? 'Playhead position'
+                                        : 'Exact ${shownPosition.canonical}'
+                                              '${preview?.presentedTime == null ? '' : ' · presented ${preview!.presentedTime!.canonical}'}',
+                                    child: Text(
+                                      shownPosition == null
+                                          ? '00:00:00:00'
+                                          : _timeFeedback(
+                                              shownPosition,
+                                              preview?.presentedTime,
+                                              frameRate,
+                                            ),
+                                      key: const ValueKey(
+                                        'preview-time-readout',
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        color: OrColors.textSecondary,
+                                        fontFamily: 'monospace',
+                                        fontSize: OrType.tinySize,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              // A 246 px viewer cannot hold three transport buttons
+                              // plus a rate label. Flexible keeps the row on the
+                              // panel instead of painting the label off its edge.
+                              if (tight)
+                                _frameRateButton(frameRate, showLabel: false)
+                              else
+                                Flexible(
+                                  child: PopupMenuButton<EditorFrameRateChoice>(
+                                    key: const ValueKey('preview-frame-rate'),
+                                    tooltip: frameRate == null
+                                        ? 'Choose a sequence frame rate to enable playback'
+                                        : 'Sequence frame rate (playback and export)',
+                                    enabled:
+                                        _connected &&
+                                        widget.project != null &&
+                                        !_busy,
+                                    onSelected: (choice) =>
+                                        unawaited(_setFrameRate(choice.rate)),
+                                    itemBuilder: (context) => [
+                                      for (final choice in _rateChoices)
+                                        PopupMenuItem(
+                                          value: choice,
+                                          child: Text(choice.label),
+                                        ),
+                                    ],
+                                    child: SizedBox(
+                                      height: _transportControlSize,
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                        ),
+                                        child: Center(
+                                          widthFactor: 1,
+                                          child: Text(
+                                            frameRate == null
+                                                ? 'Set frame rate'
+                                                : frameRateLabel(frameRate),
+                                            key: const ValueKey(
+                                              'preview-rate-label',
+                                            ),
+                                            style: TextStyle(
+                                              color: frameRate == null
+                                                  ? OrColors.selection
+                                                  : OrColors.textSecondary,
+                                              fontSize: OrType.tinySize,
+                                              fontWeight: frameRate == null
+                                                  ? FontWeight.w600
+                                                  : FontWeight.w400,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              if (wide && !widget.compact)
+                                PopupMenuButton<double>(
+                                  key: const ValueKey('preview-speed'),
+                                  tooltip: 'Playback speed',
+                                  enabled: _connected && !_busy,
+                                  onSelected: (speed) =>
+                                      unawaited(_setSpeed(speed)),
+                                  itemBuilder: (context) =>
+                                      _speedMenuItems('preview', _speed),
+                                  child: SizedBox(
+                                    height: _transportControlSize,
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                      ),
+                                      child: Center(
+                                        widthFactor: 1,
+                                        child: Text(
+                                          '${_speedLabel(_speed)}×',
+                                          key: const ValueKey(
+                                            'preview-speed-label',
+                                          ),
+                                          style: TextStyle(
+                                            color: _speed == 1
+                                                ? OrColors.textSecondary
+                                                : OrColors.selection,
+                                            fontSize: OrType.tinySize,
+                                            fontWeight: _speed == 1
+                                                ? FontWeight.w400
+                                                : FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          );
+                        },
                       ),
-                      if (!shortPanel)
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              clockLabel(0),
-                              style: const TextStyle(
-                                color: OrColors.textMuted,
-                                fontFamily: 'monospace',
-                                fontSize: OrType.tinySize,
-                              ),
+                      if (_error != null)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: OrSpacing.x1),
+                          child: Text(
+                            _error!,
+                            key: const ValueKey('preview-error'),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: OrColors.danger,
+                              fontSize: OrType.tinySize,
                             ),
-                            Text(
-                              clockLabel(endSeconds),
-                              style: const TextStyle(
-                                color: OrColors.textMuted,
-                                fontFamily: 'monospace',
-                                fontSize: OrType.tinySize,
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
                     ],
-                    // A narrow viewer keeps the controls it cannot live
-                    // without (step, play, time, rate). Skip and speed are
-                    // extras that would squeeze the time readout to nothing;
-                    // the full-screen transport still offers both.
-                    LayoutBuilder(
-                      builder: (context, rowConstraints) {
-                        final wide = rowConstraints.maxWidth >= 360;
-                        return Row(
-                          children: [
-                            if (wide && !widget.compact)
-                              IconButton(
-                                key: const ValueKey('preview-skip-back'),
-                                tooltip: 'Back 5 seconds ([)',
-                                style: _transportButtonStyle,
-                                onPressed: canSeek ? () => seekBy(-5) : null,
-                                icon: const Icon(Icons.replay_5, size: 18),
-                              ),
-                            IconButton(
-                              key: const ValueKey('preview-previous-frame'),
-                              tooltip: 'Previous frame',
-                              style: _transportButtonStyle,
-                              onPressed: canStep
-                                  ? () => unawaited(
-                                      _run(
-                                        (gateway, session) =>
-                                            gateway.previewStep(
-                                              session,
-                                              ProjectPreviewFrameStep.previous,
-                                            ),
-                                      ),
-                                    )
-                                  : null,
-                              icon: const Icon(
-                                Icons.skip_previous_outlined,
-                                size: 18,
-                              ),
-                            ),
-                            IconButton(
-                              key: const ValueKey('preview-play'),
-                              tooltip: preview?.playing == true
-                                  ? 'Pause'
-                                  : 'Play',
-                              style: _transportButtonStyle,
-                              onPressed: preview?.playing == true
-                                  ? () => unawaited(
-                                      _run((gateway, session) {
-                                        return gateway.previewPause(session);
-                                      }),
-                                    )
-                                  : canPlay
-                                  ? () => unawaited(
-                                      _run((gateway, session) {
-                                        return gateway.previewPlay(session);
-                                      }),
-                                    )
-                                  : null,
-                              icon: Icon(
-                                preview?.playing == true
-                                    ? Icons.pause_outlined
-                                    : Icons.play_arrow_outlined,
-                                size: 20,
-                              ),
-                            ),
-                            IconButton(
-                              key: const ValueKey('preview-next-frame'),
-                              tooltip: 'Next frame',
-                              style: _transportButtonStyle,
-                              onPressed: canStep
-                                  ? () => unawaited(
-                                      _run(
-                                        (gateway, session) =>
-                                            gateway.previewStep(
-                                              session,
-                                              ProjectPreviewFrameStep.next,
-                                            ),
-                                      ),
-                                    )
-                                  : null,
-                              icon: const Icon(
-                                Icons.skip_next_outlined,
-                                size: 18,
-                              ),
-                            ),
-                            if (wide && !widget.compact)
-                              IconButton(
-                                key: const ValueKey('preview-skip-forward'),
-                                tooltip: 'Forward 5 seconds (])',
-                                style: _transportButtonStyle,
-                                onPressed: canSeek ? () => seekBy(5) : null,
-                                icon: const Icon(Icons.forward_5, size: 18),
-                              ),
-                            if (widget.compact)
-                              IconButton(
-                                key: const ValueKey('preview-fullscreen'),
-                                tooltip: 'Full screen preview',
-                                style: _transportButtonStyle,
-                                onPressed: preview == null || preview.width == 0
-                                    ? null
-                                    : _openFullscreen,
-                                icon: const Icon(Icons.fullscreen, size: 18),
-                              ),
-                            Expanded(
-                              child: Tooltip(
-                                message: shownPosition == null
-                                    ? 'Playhead position'
-                                    : 'Exact ${shownPosition.canonical}'
-                                          '${preview?.presentedTime == null ? '' : ' · presented ${preview!.presentedTime!.canonical}'}',
-                                child: Text(
-                                  shownPosition == null
-                                      ? '00:00:00:00'
-                                      : _timeFeedback(
-                                          shownPosition,
-                                          preview?.presentedTime,
-                                          frameRate,
-                                        ),
-                                  key: const ValueKey('preview-time-readout'),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                    color: OrColors.textSecondary,
-                                    fontFamily: 'monospace',
-                                    fontSize: OrType.tinySize,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            // A 246 px viewer cannot hold three transport buttons
-                            // plus a rate label. Flexible keeps the row on the
-                            // panel instead of painting the label off its edge.
-                            Flexible(
-                              child: PopupMenuButton<EditorFrameRateChoice>(
-                                key: const ValueKey('preview-frame-rate'),
-                                tooltip: frameRate == null
-                                    ? 'Choose a sequence frame rate to enable playback'
-                                    : 'Sequence frame rate (playback and export)',
-                                enabled:
-                                    _connected &&
-                                    widget.project != null &&
-                                    !_busy,
-                                onSelected: (choice) =>
-                                    unawaited(_setFrameRate(choice.rate)),
-                                itemBuilder: (context) => [
-                                  for (final choice in _rateChoices)
-                                    PopupMenuItem(
-                                      value: choice,
-                                      child: Text(choice.label),
-                                    ),
-                                ],
-                                child: SizedBox(
-                                  height: _transportControlSize,
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 6,
-                                    ),
-                                    child: Center(
-                                      widthFactor: 1,
-                                      child: Text(
-                                        frameRate == null
-                                            ? 'Set frame rate'
-                                            : frameRateLabel(frameRate),
-                                        key: const ValueKey(
-                                          'preview-rate-label',
-                                        ),
-                                        style: TextStyle(
-                                          color: frameRate == null
-                                              ? OrColors.selection
-                                              : OrColors.textSecondary,
-                                          fontSize: OrType.tinySize,
-                                          fontWeight: frameRate == null
-                                              ? FontWeight.w600
-                                              : FontWeight.w400,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            if (wide && !widget.compact)
-                              PopupMenuButton<double>(
-                                key: const ValueKey('preview-speed'),
-                                tooltip: 'Playback speed',
-                                enabled: _connected && !_busy,
-                                onSelected: (speed) =>
-                                    unawaited(_setSpeed(speed)),
-                                itemBuilder: (context) =>
-                                    _speedMenuItems('preview', _speed),
-                                child: SizedBox(
-                                  height: _transportControlSize,
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 6,
-                                    ),
-                                    child: Center(
-                                      widthFactor: 1,
-                                      child: Text(
-                                        '${_speedLabel(_speed)}×',
-                                        key: const ValueKey(
-                                          'preview-speed-label',
-                                        ),
-                                        style: TextStyle(
-                                          color: _speed == 1
-                                              ? OrColors.textSecondary
-                                              : OrColors.selection,
-                                          fontSize: OrType.tinySize,
-                                          fontWeight: _speed == 1
-                                              ? FontWeight.w400
-                                              : FontWeight.w600,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        );
-                      },
-                    ),
-                    if (_error != null)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: OrSpacing.x1),
-                        child: Text(
-                          _error!,
-                          key: const ValueKey('preview-error'),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: OrColors.danger,
-                            fontSize: OrType.tinySize,
-                          ),
-                        ),
-                      ),
-                  ],
+                  ),
                 ),
-              ),
             ],
           );
         },
