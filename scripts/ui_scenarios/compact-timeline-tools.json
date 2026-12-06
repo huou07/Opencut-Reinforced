@@ -1,0 +1,102 @@
+{
+  "name": "compact-timeline-tools",
+  "harness": "or_ui",
+  "description": "The compact timeline's outreach of the blade tool, the sequence-clip picker and Add marker. The desktop mount handed EditorTimelinePanel four answers the compact mount did not (bladeMode, onToggleBladeMode, onInsertSequenceClip, onRequestMarker), so at 320x440 the blade button was drawn with a null onPressed and the + menu dropped 'Add sequence clip…' and 'Add marker at playhead' entirely: a phone-sized window could not arm the blade, place a shot or drop a marker at all. This asserts the menu carries both rows and that the blade button arms after a tap.",
+  "viewport": {
+    "width": 390,
+    "height": 844
+  },
+  "steps": [
+    {
+      "op": "expect",
+      "key": "home-new-project",
+      "role": "button"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "home-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Compact tools"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "No timeline tracks",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-add-video"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1500
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-create-menu"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1200
+    },
+    {
+      "op": "expect",
+      "text": "Add sequence clip…"
+    },
+    {
+      "op": "expect",
+      "text": "Add marker at playhead"
+    },
+    {
+      "op": "tree",
+      "name": "compact-plus-menu"
+    },
+    {
+      "op": "shot",
+      "name": "compact-plus-menu"
+    },
+    {
+      "op": "key",
+      "chord": "escape"
+    },
+    {
+      "op": "pump",
+      "ms": 800
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-blade-toggle"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1000
+    },
+    {
+      "op": "tree",
+      "name": "compact-blade-armed"
+    },
+    {
+      "op": "shot",
+      "name": "compact-blade-armed"
+    }
+  ]
+}

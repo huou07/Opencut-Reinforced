@@ -3185,6 +3185,22 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
             onMotionAssetDropped: _insertMotionAsset,
             key: _timelineKey,
             compact: true,
+            // The blade tool, the sequence-clip picker and "add marker" are the
+            // same controls on both layouts, and the mount below has to hand the
+            // panel the same four answers the desktop mount does: without them the
+            // blade button is DRAWN disabled (its `onPressed` is null) and the +
+            // menu silently lost two rows — a phone-sized window could not arm the
+            // blade, place a shot or drop a marker at all.
+            bladeMode: _bladeMode,
+            onToggleBladeMode: () => setBladeMode(!_bladeMode),
+            onInsertSequenceClip:
+                widget.onInsertTimelineCompoundClip != null &&
+                    widget.onListProjectSequences != null
+                ? _showAddTimelineSequenceClip
+                : null,
+            onRequestMarker: widget.isProjectWorkspace
+                ? _showAddTimelineMarker
+                : null,
             gateway: widget.projectGateway,
             session: widget.projectSession,
             previewState: _previewState,

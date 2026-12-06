@@ -3516,6 +3516,57 @@ step 8 (expect) not_found: {'key': 'meter-tracks'} - no widget matched {key: met
 `scopes-empty` was the first assertion tried and is wrong: a project with no frame yet
 still draws the three shapes, so the honest key is `scopes-histogram`.
 
+## 63. The compact timeline could not arm the blade, place a shot or drop a marker
+
+Two mounts of the same panel disagree only at the top of the file. The desktop mount of
+`EditorTimelinePanel` (`apps/or_app/lib/screens/editor_shell_preview_screen.dart`, the
+`_desktopLayout` branch) passes eighty parameters; the compact one (`_compactLayout`)
+passed seventy-six. Parsing both argument lists by brace depth gives exactly four the
+compact mount never named:
+
+```
+bladeMode, onToggleBladeMode, onInsertSequenceClip, onRequestMarker
+```
+
+What each omission costs on a phone-sized window:
+
+| absent | what a person sees |
+|---|---|
+| `bladeMode` / `onToggleBladeMode` | `IconButton(key: 'timeline-blade-toggle', onPressed: widget.onToggleBladeMode)` is DRAWN and disabled — a greyed scissors beside the zoom controls, with the tooltip still saying "Blade tool (C) · click a clip to cut it" |
+| `onInsertSequenceClip` | `timelineMenuItems(hasSequenceClip: panel.onInsertSequenceClip != null)` answers false, so the + menu silently has no "Add sequence clip…" row — a shot cannot be placed from the compact layout at all |
+| `onRequestMarker` | the + menu has no "Add marker at playhead" row, and `M` reaches `addMarkerAtPlayhead` on a panel whose marker handler is null |
+
+Measured before the fix with a scenario at 390x844 (deleted afterwards): after tapping
+`timeline-blade-toggle` the tree's blade node kept `flags: isButton, hasEnabledState,
+hasSelectedState` and no `isEnabled`, and its tooltip stayed `"Blade tool (C) · click a
+clip to cut it"` — the tap landed, the state never changed. The + menu's row list ended at
+"Export captions (SRT)…" where the desktop list carries "Add sequence clip…", "Add marker
+at playhead" before it.
+
+Why nothing caught it: `compact-editor-journey.json` uses the dock sheet and the media
+insert, never the blade button or the + menu, and no lane compares the two mounts.
+
+### The fix
+
+The compact mount now passes the same four answers the desktop mount does (`_bladeMode`,
+`setBladeMode(!_bladeMode)`, `_showAddTimelineSequenceClip` behind the same
+`onInsertTimelineCompoundClip != null && onListProjectSequences != null` guard, and
+`_showAddTimelineMarker` behind `isProjectWorkspace`), with a comment naming the three
+controls the omission cost.
+
+### The lane
+
+`scripts/ui_scenarios/compact-timeline-tools.json`, 19 steps at 390x844: make a project,
+add a video track, open the + menu, expect `Add sequence clip…` and `Add marker at
+playhead`, tree + shot, Escape, tap the blade button, tree + shot. On the previous build it
+fails at step 9:
+
+```
+step 9 (expect) not_found: {'text': 'Add sequence clip…'} - no widget matched {text: Add sequence clip…}
+```
+
+and on the fixed build the armed tree holds `Blade tool on · click a clip to cut it`.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
