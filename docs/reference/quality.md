@@ -56,6 +56,25 @@ thousandth of a frame budget. Two lanes in
 pins the payload size, one prints the per-call cost. Evidence:
 `docs/evidence/2026-11-16/preview-snapshot-cost.md`.
 
+## A lane found three mount defects in one session, so the diff is now a lane (2026-12-06)
+
+Three increments this session fixed the same defect shape: a widget that draws a control
+only when its callback ARRIVED was mounted twice, and the second mount omitted an argument.
+`SequenceContentsPanel` had no `onRemove`/`onAskTitle`/`onAskCaption` on the compact sheet
+(§69), no `onEditOutput` on the desktop rail (§70), and `_EditorToolPanel` had no
+`onEnsureTrack` on the sheet (§71) — each one a control or a sentence that existed on one
+mount and not the other, with the same build, the same file and the same project.
+
+`apps/or_app/test/mount_drift_test.dart` is that diff on every commit: 118 widget classes
+carry `on…` constructor parameters, 8 are mounted with differing sets, and 6 records explain
+why those are deliberate. Each record states the exact set a mount omits, so it cannot hide
+a newly dropped callback on a class it names. The cost is a 2-second source scan in the
+widget lane, no new dependency, and no runtime change.
+
+What it does NOT cover, recorded so the next reader does not over-trust it: a callback that
+reaches a mount and is dropped one level lower, and whether the argument's VALUE is the right
+one. It closes the hole three defects came through, not every hole of that shape.
+
 ## Attributes
 
 | Attribute | Target | Measured by | Gate |

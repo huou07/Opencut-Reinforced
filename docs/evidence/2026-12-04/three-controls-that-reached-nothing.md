@@ -4018,13 +4018,17 @@ inside a 5 000-line build method, so it is a refactor with its own regression su
 rather than a fourth argument. What IS done is that the diff is now written down as a
 lane-shaped check it can be repeated from (below), so the next mount cannot drift silently.
 
-The diff that found all three, in one paragraph so the next session can repeat it without
-inventing it: walk `apps/or_app/lib`, take every `class X extends {StatelessWidget,
-StatefulWidget, State<…>}`, read the `this.on…` names its constructor declares, then for
-each such class find every `X(` in the tree, balance the parentheses, and collect the
-`on…` names passed at nesting depth 0. A site that omits a declared name is a candidate;
-a class whose TWO sites omit different names is the defect. 118 classes carry `on…`
-parameters; 8 are mounted with differing sets; 7 of those are deliberate.
+**The diff that found all three is now a lane**, `apps/or_app/test/mount_drift_test.dart`: it
+walks `apps/or_app/lib`, takes every `class X extends {StatelessWidget, StatefulWidget}`, reads
+the `this.on…` names its constructor declares, finds every `X(` in the tree, balances the
+parentheses and collects the `on…` names passed at nesting depth 0. A class whose two sites
+omit different names fails. 118 classes carry `on…` parameters; 8 are mounted with differing
+sets; 6 records cover them and each record states the EXACT omitted set, so the allowlist
+cannot hide a newly dropped callback on a class it names — proven by deleting the §71
+argument again and watching `_EditorToolPanel` report
+`recorded:   omits [onClose]` against an observed site omitting twelve names.
+Two lanes, not one: the second asserts every record still describes a real difference, so a
+refactor that removes one has to remove its line.
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
