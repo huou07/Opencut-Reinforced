@@ -3673,6 +3673,63 @@ those rows exist: `SEQUENCE`, `Frame rate`, `Shutter`, `Duration`, `PROJECT`.
 - `apps/or_app/test/widget_test.dart::the dock describes a tool the sheet draws as a tool`
   (§64) also covers the Inspector being present with no selection.
 
+## 66. The compact inspector could not reverse a clip, hold a frame, or set the sequence rate
+
+The third mount of the same family. `EditorInspectorPanel` is constructed twice in
+`apps/or_app/lib/screens/editor_shell_preview_screen.dart` — once on the desktop right rail
+(`:2882`) and once inside the compact tool sheet (`:3465`) — and the sheet's copy omits six
+parameters the rail's passes:
+
+```
+onSetReversed, onSetFrozen, onSetSequenceFrameRate, onSetSequenceShutter,
+sequenceShutterBasisPoints, showHeader
+```
+
+Five of them are functional, and the panel hides rather than disables a row whose callback is
+missing: `_reverseRow` (`apps/or_app/lib/screens/editor_inspector_panel.dart:2183`) and
+`_freezeRow` (`:2234`) both open with `if (clip == null || widget.onSetReversed == null) return
+const SizedBox.shrink();`, and `_projectInspector` (`:3643`) draws the frame rate and shutter as
+read-only `_inspectorFactRow`s when their setters are null. So on a phone-sized window:
+
+- a media clip had **no Reverse switch** and **no Hold-this-frame switch** at all;
+- the sequence's **frame rate and shutter** could be read but not changed — the two values a
+  project's whole timing rests on;
+- and nothing said any of it was missing, because an absent row looks like a feature that does
+  not exist rather than a control this layout forgot.
+
+Measured at 320x440 on a selected video clip: the sheet's inspector tree held
+`TRANSFORM`, `PLACEMENT`, `X (%)`, `Y (%)`, `Width (%)`, `Rotation (°)`, `Reset`, `Apply` and
+nothing else — no `Play backwards`, no `Hold this frame`.
+
+### What changed
+
+The sheet's mount passes the same five answers the rail does
+(`widget.onSetSequenceFrameRate`, `_sequenceShutterBasisPoints`, `_canWrite ? _setSequenceShutter
+: null`, `widget.onSetTimelineClipReversed`, `widget.onSetTimelineClipFrozen`), with a comment
+naming what their absence cost.
+
+### The lane
+
+`scripts/ui_scenarios/compact-inspector-clip-actions.json` (24 steps, 320x440): import a real video
+clip through the media sheet, select it, open the dock's Inspector, expect
+`inspector-clip-frozen` and `inspector-clip-reversed`, tree + shot. Red-proven by stashing the
+mount fix, which fails at step 21:
+
+```
+step 21 (expect) not_found: {'key': 'inspector-clip-frozen'} - no widget matched {key: inspector-clip-frozen}
+```
+
+### The general finding
+
+`/tmp/mountscan2.py` — brace-match every `Name(` … `)` in `apps/or_app/lib`, keep the widgets
+built at two or more places with ten or more named arguments, and report an argument at least two
+mounts pass and another does not — lists exactly three defects, all in this file and all fixed in
+this range: `EditorTimelinePanel` (§63, four arguments), `EditorViewerPanel` (§65, three) and this
+one (five, plus the cosmetic `showHeader`). Everything else it reports is a widget whose
+parameters genuinely vary by call site (`OrPanel`, `ActionChip`, `BoxDecoration`), so the scan is
+now a reusable check rather than a one-off: a shared panel mounted twice must be handed the same
+answers or say why not.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

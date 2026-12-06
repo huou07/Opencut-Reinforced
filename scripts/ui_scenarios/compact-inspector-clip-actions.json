@@ -1,0 +1,138 @@
+{
+  "name": "compact-inspector-clip-actions",
+  "harness": "or_ui",
+  "description": "The compact inspector, on a selected video clip. Its mount passed neither `onSetReversed`, `onSetFrozen`, `onSetSequenceFrameRate` nor `onSetSequenceShutter`, and the row builders return `SizedBox.shrink()` when their callback is null \u2014 so a phone-sized window had no Reverse and no Hold-this-frame switch at all, and the sequence's frame rate and shutter were facts it could read but not change, while the desktop rail beside it drew both switches. This asserts both switches exist.",
+  "viewport": {
+    "width": 320,
+    "height": 440
+  },
+  "fixtures": [
+    "copy:crates/or_media/tests/fixtures/tiny_h264_aac.mp4"
+  ],
+  "steps": [
+    {
+      "op": "expect",
+      "key": "home-new-project",
+      "role": "button"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "home-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Compact transform"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "No timeline tracks",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-empty-add-video"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "V1",
+      "budget_ms": 20000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "mobile-editor-tool-media"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "media-import",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "media-import"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label_regex": "tiny_h264_aac",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "mobile-tool-sheet-close"
+      }
+    },
+    {
+      "op": "expect",
+      "key_regex": "^timeline-clip-[0-9a-f-]+$"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1500
+    },
+    {
+      "op": "expect",
+      "key": "viewer-transform-overlay"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "mobile-editor-tool-inspector"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1500
+    },
+    {
+      "op": "expect",
+      "key": "inspector-clip-frozen"
+    },
+    {
+      "op": "expect",
+      "key": "inspector-clip-reversed"
+    },
+    {
+      "op": "tree",
+      "name": "compact-inspector-video"
+    }
+  ]
+}

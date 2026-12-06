@@ -3481,6 +3481,18 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 busy: widget.busy,
                 sequenceFrameRate: _previewState.value?.sequenceFrameRate,
                 contentEnd: _previewState.value?.contentEnd,
+                // The same four answers the desktop rail's inspector gets. A row
+                // whose callback is null is not drawn at all
+                // (`_reverseRow`/`_freezeRow` return `SizedBox.shrink()`, and the
+                // shutter becomes a fact row), so omitting them here meant a
+                // phone-sized window could not reverse or freeze a clip, and could
+                // not change the sequence's frame rate or shutter, from the one
+                // inspector it had.
+                onSetSequenceFrameRate: widget.onSetSequenceFrameRate,
+                sequenceShutterBasisPoints: _sequenceShutterBasisPoints,
+                onSetSequenceShutter: _canWrite ? _setSequenceShutter : null,
+                onSetReversed: widget.onSetTimelineClipReversed,
+                onSetFrozen: widget.onSetTimelineClipFrozen,
                 playhead: _previewState.value?.position,
                 trackCount: widget.timelineTracks?.items.length ?? 0,
                 clipCount: widget.timelineClipPages.values.fold<int>(
