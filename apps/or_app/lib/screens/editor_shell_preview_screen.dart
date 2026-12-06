@@ -3463,7 +3463,8 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 // the rail beside it drew all three. Measured at 800x900 on the
                 // Inspector sheet's drill-in: the header held four buttons and
                 // neither offer appeared over an empty sequence.
-                onRemove: widget.onRemoveSequence == null || _openSequence == null
+                onRemove:
+                    widget.onRemoveSequence == null || _openSequence == null
                     ? null
                     : _removeOpenSequence,
                 onAskTitle:
