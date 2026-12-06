@@ -3389,6 +3389,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
           selected: _selectedTool,
           hasClipSelection: _selectedClipId != null,
           isProjectWorkspace: widget.isProjectWorkspace,
+          assistantAvailable: widget.assistant != null,
           onSelected: _showMobileToolSheet,
         ),
       ],
@@ -4703,17 +4704,74 @@ class _ToolbarScrollState extends State<_ToolbarScroll> {
   );
 }
 
+/// The tools whose panels the compact sheet can actually draw.
+///
+/// One list, read by both the sheet's branch and the dock's own tooltip: the
+/// dock used to describe every tool it did not name as "unavailable in this
+/// Developer Preview", which was false for Levels and Scopes (the sheet drew
+/// both once its branch named them) and false for Text, Audio and Motion on a
+/// project with no track of that kind (the sheet draws them, they are simply
+/// empty). A description that disagrees with the control is a small lie that
+/// costs a person a tap and their trust.
+const _toolSheetTools = {
+  'Media',
+  'Text',
+  'Audio',
+  'Motion',
+  'Scopes',
+  'Levels',
+};
+
+/// The sentence a dock button carries, in the same voice the rest of the app
+/// uses: what the tap does, not what this build lacks.
+String _toolDockDescription(
+  String tool, {
+  required bool isProjectWorkspace,
+  required bool hasClipSelection,
+  required bool assistantAvailable,
+}) {
+  if (tool == 'Media' && isProjectWorkspace) {
+    return 'Open the project media library';
+  }
+  if (tool == 'Inspector' && hasClipSelection) {
+    return 'Edit selected clip settings';
+  }
+  if (tool == 'Assistant' && assistantAvailable) {
+    return 'Open the assistant';
+  }
+  if (isProjectWorkspace && _toolSheetTools.contains(tool)) {
+    return 'Open $tool';
+  }
+  return '$tool — unavailable in this Developer Preview';
+}
+
+/// The accessible name of a dock button, shorter than its tooltip.
+String _toolDockName(
+  String tool, {
+  required bool isProjectWorkspace,
+  required bool hasClipSelection,
+}) {
+  if (tool == 'Media' && isProjectWorkspace) return 'Media library';
+  if (tool == 'Inspector' && hasClipSelection) return 'Clip settings';
+  return tool;
+}
+
 class _MobileToolDock extends StatelessWidget {
   const _MobileToolDock({
     required this.selected,
     required this.hasClipSelection,
     required this.isProjectWorkspace,
+    required this.assistantAvailable,
     required this.onSelected,
   });
 
   final String selected;
   final bool hasClipSelection;
   final bool isProjectWorkspace;
+
+  /// Whether the screen holds an assistant, which is what the sheet's own
+  /// Assistant branch tests. The dock asks instead of assuming.
+  final bool assistantAvailable;
   final ValueChanged<String> onSelected;
 
   @override
@@ -4738,22 +4796,30 @@ class _MobileToolDock extends StatelessWidget {
               ..._editorTools.skip(1),
             ])
               Tooltip(
-                message: tool.label == 'Media' && isProjectWorkspace
-                    ? 'Open the project media library'
-                    : tool.label == 'Inspector' && hasClipSelection
-                    ? 'Edit selected clip settings'
-                    : '${tool.label} — unavailable in this Developer Preview',
+                // "Unavailable" is a claim about the sheet, and it outlived the
+                // sheet's own list of branches twice: the dock said Scopes and
+                // Levels were unavailable while the sheet answered both with a
+                // panel, and it said the same about Text, Audio and Motion on any
+                // project that had none of their tracks. The sentence now comes
+                // from one predicate, `toolSheetIsDrawn`, which is the same list
+                // `_showMobileToolSheet` branches on.
+                message: _toolDockDescription(
+                  tool.label,
+                  isProjectWorkspace: isProjectWorkspace,
+                  hasClipSelection: hasClipSelection,
+                  assistantAvailable: assistantAvailable,
+                ),
                 // The dock carries the same semantics as the desktop tool
                 // rail, so an icon-only control is not silent to a screen
                 // reader on one layout and not the other.
                 child: Semantics(
                   button: true,
                   selected: selected == tool.label,
-                  label: tool.label == 'Media' && isProjectWorkspace
-                      ? 'Media library'
-                      : tool.label == 'Inspector' && hasClipSelection
-                      ? 'Clip settings'
-                      : tool.label,
+                  label: _toolDockName(
+                    tool.label,
+                    isProjectWorkspace: isProjectWorkspace,
+                    hasClipSelection: hasClipSelection,
+                  ),
                   child: OrFocusRing(
                     child: InkWell(
                       key: ValueKey(

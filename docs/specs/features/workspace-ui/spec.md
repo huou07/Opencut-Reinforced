@@ -286,6 +286,11 @@ grow in Dart.
   dead control: `Levels` and `Scopes` did exactly that at 320x440 while the
   rail beside the viewer drew `CompositionPanel` + `MeterPanel` and
   `ScopesPanel`.
+  A tool's DESCRIPTION is part of that rule too: the dock's own tooltip is a claim
+  about the sheet, and it outlived the sheet's branch list twice — it said
+  `Scopes`, `Levels`, `Text`, `Audio` and `Motion` were "unavailable in this
+  Developer Preview" while the sheet drew all five. Both come from one list
+  (`_toolSheetTools`, `_toolDockDescription`).
   The same rule binds the panel the two layouts SHARE: the compact mount of
   `EditorTimelinePanel` omitted `bladeMode`, `onToggleBladeMode`,
   `onInsertSequenceClip` and `onRequestMarker`, so the blade button drew
@@ -588,7 +593,7 @@ grow in Dart.
 | AC23a | `apps/or_app/test/icon_button_name_test.dart::every glyph-only tap target carries a name` (brace-matches each `InkWell(`/`InkResponse(` whose arguments hold an `Icon(` and an `onTap:` and no `Text(`, then requires a `tooltip:`, a `Semantics(label: …)` or a `Tooltip(message: …)` enclosing it). **Proven red** by dropping the label from one: `Actual: ['lib/screens/transition_preview.dart:305']` | widget |
 | AC23 | `apps/or_app/test/icon_button_name_test.dart::every icon-only control carries a name` — brace-matches every `IconButton(` in `apps/or_app/lib` (100 of them) and follows the `child:` chain to a `Tooltip(message: …)`. **Proven red twice**: removing `tooltip: 'Clear the search'` from `apps/or_app/lib/screens/effect_browser_panel.dart` reports `lib/screens/effect_browser_panel.dart:438`; dropping the wrapper reader reports the six controls `app_top_bar.dart` names from outside (`lib/shell/app_top_bar.dart:111, 372, 400, 412, 456` and `editor_timeline_panel.dart:1422`) | widget |
 | AC3, AC4 | `apps/or_app/test/shortcut_sheet_test.dart`; `apps/or_app/test/library_catalog_test.dart::shortcut rows do not hard-code one desktop modifier` | widget |
-| AC5 | `scripts/ui_scenarios/compact-editor-journey.json`; `scripts/ui_scenarios/compact-levels-scopes.json` and `scripts/ui_scenarios/compact-timeline-tools.json` (390x844: the + menu must carry `Add sequence clip…` and `Add marker at playhead`, and the blade button must arm; fails at step 9 with `not_found: {'text': 'Add sequence clip…'}` on the build whose compact mount omitted the four parameters) (320x440: the dock's Levels button must draw `meter-tracks`, the Scopes button `scopes-histogram`; fails at step 8 with `not_found: {'key': 'meter-tracks'}` on the build that answered both with a placeholder) | journey |
+| AC5 | `apps/or_app/test/widget_test.dart::the dock describes a tool the sheet draws as a tool` (390x844: every tool the sheet draws must carry `byTooltip('Open $tool')`); `scripts/ui_scenarios/compact-editor-journey.json`; `scripts/ui_scenarios/compact-levels-scopes.json` and `scripts/ui_scenarios/compact-timeline-tools.json` (390x844: the + menu must carry `Add sequence clip…` and `Add marker at playhead`, and the blade button must arm; fails at step 9 with `not_found: {'text': 'Add sequence clip…'}` on the build whose compact mount omitted the four parameters) (320x440: the dock's Levels button must draw `meter-tracks`, the Scopes button `scopes-histogram`; fails at step 8 with `not_found: {'key': 'meter-tracks'}` on the build that answered both with a placeholder) | journey |
 | R10c | `scripts/ui_scenarios/first-video-text-200.json` (the whole first-video journey at `text_scale: 2.0`; failed at step 13 with the overflow before the clamp, passes with zero framework errors after it) | journey |
 | R10b | `apps/or_app/test/widget_test.dart::a narrow top bar still states whether the project is saved` and `::a narrow top bar still says what the export is doing` (both proven red by stashing `apps/or_app/lib/shell/app_top_bar.dart`); `scripts/ui_scenarios/first-video-1024.json` (the whole journey at 1024×700) | widget + journey |
 | R10a | `apps/or_app/test/widget_test.dart::a shortcut still works when no node owns the keyboard` (unfocuses the tree, then `C` must still arm the blade tool); `scripts/ui_scenarios/blade-cut.json` | widget + journey |

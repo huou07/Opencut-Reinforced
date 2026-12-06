@@ -2058,6 +2058,37 @@ void main() {
     expect(find.byKey(const ValueKey('media-import')), findsOneWidget);
   });
 
+  testWidgets('the dock describes a tool the sheet draws as a tool', (
+    tester,
+  ) async {
+    // The dock's own tooltip is a claim about the sheet below it, and it outlived
+    // the sheet's branch list twice: it said Scopes and Levels were "unavailable
+    // in this Developer Preview" while the sheet answered both with a panel, and
+    // it said the same about Text, Audio and Motion on a project that had no track
+    // of that kind. A description that disagrees with the control costs a tap and
+    // the trust behind it.
+    _setViewport(tester, const Size(390, 844));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/or-compact-dock.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Compact dock');
+
+    for (final tool in ['Scopes', 'Levels', 'Text', 'Audio', 'Motion']) {
+      expect(
+        find.byTooltip('Open $tool'),
+        findsOneWidget,
+        reason:
+            'the sheet draws $tool, so the dock may not call it unavailable',
+      );
+    }
+    expect(
+      find.byTooltip('Open the project media library'),
+      findsOneWidget,
+      reason: 'the media library has its own sentence',
+    );
+  });
+
   testWidgets('a first page failure still offers a retry', (tester) async {
     // The media panel is a desktop pane; a compact window reaches it through
     // the tool sheet instead, so this test states the layout it exercises.

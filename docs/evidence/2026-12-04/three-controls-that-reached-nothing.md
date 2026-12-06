@@ -3567,6 +3567,69 @@ step 9 (expect) not_found: {'text': 'Add sequence clip…'} - no widget matched 
 
 and on the fixed build the armed tree holds `Blade tool on · click a clip to cut it`.
 
+## 64. The dock still called five tools unavailable after the sheet drew them
+
+Fixing §62 (the sheet's branch list) left a second copy of the same claim behind, in the
+dock's own tooltip:
+
+```dart
+message: tool.label == 'Media' && isProjectWorkspace
+    ? 'Open the project media library'
+    : tool.label == 'Inspector' && hasClipSelection
+    ? 'Edit selected clip settings'
+    : '${tool.label} — unavailable in this Developer Preview',
+```
+
+That ternary was written when the sheet really did answer almost everything with a
+placeholder. After §62 the sheet draws `Scopes` and `Levels`, and it has always drawn
+`Text`, `Audio` and `Motion` on a project workspace — those three are `_ToolActionsPanel`
+and `_EditorToolPanel` branches, and on a fresh project they are simply EMPTY rather than
+absent. So a person on a phone-sized window read "Scopes — unavailable in this Developer
+Preview", tapped anyway, and got a working scope; and read the same sentence on Text,
+Audio and Motion, which open the panels that add their first track.
+
+Measured at 390x844 on a fresh project, from the semantics tree:
+
+```
+tooltip: "Open the project media library"
+tooltip: "Assistant — unavailable in this Developer Preview"
+tooltip: "Text — unavailable in this Developer Preview"
+tooltip: "Audio — unavailable in this Developer Preview"
+tooltip: "Motion — unavailable in this Developer Preview"
+tooltip: "Scopes — unavailable in this Developer Preview"
+tooltip: "Levels — unavailable in this Developer Preview"
+```
+
+### What changed
+
+The sentence and the accessible name come from two functions above `_MobileToolDock`
+(`_toolDockDescription`, `_toolDockName`) driven by ONE list, `_toolSheetTools`, which is
+the same set the sheet branches on. `_MobileToolDock` gained `assistantAvailable` (the
+sheet's own Assistant branch tests `widget.assistant != null`, so the dock asks rather than
+assumes), and the Assistant sentence now reads "Open the assistant" when that is true. After
+the change the same tree reads:
+
+```
+tooltip: "Open the project media library"
+tooltip: "Open the assistant"
+tooltip: "Open Text"
+tooltip: "Open Audio"
+tooltip: "Open Motion"
+tooltip: "Open Scopes"
+tooltip: "Open Levels"
+```
+
+### The lane
+
+`apps/or_app/test/widget_test.dart::the dock describes a tool the sheet draws as a tool`
+(390x844, fresh project): every one of `Scopes`, `Levels`, `Text`, `Audio`, `Motion` must
+carry `byTooltip('Open $tool')`, and Media keeps its own sentence. Red-proven by deleting the
+`_toolSheetTools` branch from `_toolDockDescription`: the lane fails with
+`the sheet draws Scopes, so the dock may not call it unavailable`.
+
+The lesson is §62's, one copy further out: a description of another widget's behaviour has
+to be READ from that widget's rule, not restated beside it.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
