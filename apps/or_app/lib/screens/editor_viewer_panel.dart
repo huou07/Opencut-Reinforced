@@ -2105,6 +2105,15 @@ class _FullscreenPreviewState extends State<_FullscreenPreview> {
                   final endLabel = hasRange && rate != null
                       ? _timecodeLabel(end, rate.numerator / rate.denominator)
                       : clockLabel(hasRange ? end : 0);
+                  // Four 44 px targets, a time readout, an end label and a speed
+                  // chip need about 436 px. Measured 2026-12-07 at 320 wide with
+                  // a 200 % text setting, the transport row drew `A RenderFlex
+                  // overflowed by 148 pixels on the right.` — and in full screen
+                  // there is no second surface to fall back on, so what went over
+                  // the edge was the way out. The end label and the readout go
+                  // first: the scrubber above already says where the playhead is,
+                  // and every control a person presses stays.
+                  final tight = MediaQuery.sizeOf(context).width < 400;
                   return Stack(
                     fit: StackFit.expand,
                     children: [
@@ -2355,36 +2364,38 @@ class _FullscreenPreviewState extends State<_FullscreenPreview> {
                                         icon: Icons.forward_5,
                                         onPressed: () => widget.onSeekBy(5),
                                       ),
-                                      const SizedBox(width: OrSpacing.x3),
-                                      Flexible(
-                                        child: Text(
-                                          preview == null
-                                              ? '00:00:00:00'
-                                              : _timeFeedback(
-                                                  preview.position,
-                                                  preview.presentedTime,
-                                                  preview.sequenceFrameRate,
-                                                ),
-                                          key: const ValueKey(
-                                            'fullscreen-time-readout',
+                                      if (!tight) ...[
+                                        const SizedBox(width: OrSpacing.x3),
+                                        Flexible(
+                                          child: Text(
+                                            preview == null
+                                                ? '00:00:00:00'
+                                                : _timeFeedback(
+                                                    preview.position,
+                                                    preview.presentedTime,
+                                                    preview.sequenceFrameRate,
+                                                  ),
+                                            key: const ValueKey(
+                                              'fullscreen-time-readout',
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontFamily: 'monospace',
+                                              fontSize: OrType.metadataSize,
+                                            ),
                                           ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        Text(
+                                          hasRange ? ' / $endLabel' : '',
                                           style: const TextStyle(
-                                            color: Colors.white,
+                                            color: OrColors.textSecondary,
                                             fontFamily: 'monospace',
-                                            fontSize: OrType.metadataSize,
+                                            fontSize: OrType.tinySize,
                                           ),
                                         ),
-                                      ),
-                                      Text(
-                                        hasRange ? ' / $endLabel' : '',
-                                        style: const TextStyle(
-                                          color: OrColors.textSecondary,
-                                          fontFamily: 'monospace',
-                                          fontSize: OrType.tinySize,
-                                        ),
-                                      ),
+                                      ],
                                       const Spacer(),
                                       ValueListenableBuilder<double>(
                                         valueListenable: widget.speed,

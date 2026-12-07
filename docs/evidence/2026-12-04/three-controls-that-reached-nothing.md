@@ -4588,6 +4588,52 @@ editor at a 200 % text setting on a 360 px-tall window still cannot reach Home's
 Project button, which is below the fold rather than broken, and is a question about
 that page rather than about the shell.
 
+## 78. Full screen hid the way out behind its own transport
+
+Full screen is the only surface in the product with no second place to look. Every
+other panel this week could lose a row and still leave the person a way back: the
+rail scrolls, the timeline has a `+` menu, a dialog can be dismissed. Deep in full
+screen, a control that runs past the edge is simply gone.
+
+Measured in the real app (`scripts/or_ui.py`), opening the canvas journey at
+1440x900, entering full screen, and then making the window the size a phone has
+at a 200 % text setting:
+
+```
+step 21 (resize) exception: None - A RenderFlex overflowed by 148 pixels on the right.
+Row:editor_viewer_panel.dart:2329  constraints: BoxConstraints(0.0<=w<=288.0, 0.0<=h<=Infinity)
+```
+
+The row is three 44 px transport buttons, a flexible time readout, an end label, a
+`Spacer`, a speed chip and the exit button. Four targets alone are 176 px, the
+readout wants about 90, the end label about 70, the chip 51 and the exit button 44
+— 436 px of content in a 288 px row, so what went over the right edge was the
+close button. A person who entered full screen on a phone could not leave it.
+
+The fix follows the rule the rest of this week's work settled on: drop what the
+surface repeats before it drops what the person presses. Below 400 px of row width
+the readout and the end label go — the scrubber directly above already says where
+the playhead is, and the position is on the application bar behind it — and every
+control stays at its 44 px touch floor. The `tight` decision reads
+`MediaQuery.sizeOf(context).width`, the same figure the rest of the viewer uses,
+rather than the row's own constraints, because the row is inside a `Stack` and its
+constraints are the frame's, not the panel's.
+
+Lanes: `scripts/ui_scenarios/fullscreen-phone.json` (36 steps) opens the canvas
+journey at 1440x900, enters full screen, resizes to 320x440 at 200 %, and asserts
+no render exception plus `fullscreen-play`, `-skip-back`, `-skip-forward`, `-close`
+and the speed menu's 2× item all reachable, with `fullscreen-time-readout` absent.
+Proven red by restoring the row: `step 21 (resize) exception: None - A RenderFlex
+overflowed by 148 pixels on the right.` `scripts/ui_scenarios/fullscreen-short-200.json`
+(1024x360 at 200 %) and `scripts/ui_scenarios/canvas-export-transport.json`
+(1440x900, the lane that existed) both still pass, so the wide transport is
+unchanged.
+
+What this does NOT do: it does not measure the full-screen surface on a phone whose
+window is SHORTER than 360 px, where the scrubber itself may need a tier; and it
+does not judge whether the remaining buttons are in the best ORDER once two of the
+five rows are gone.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
