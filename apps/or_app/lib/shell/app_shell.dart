@@ -5140,6 +5140,11 @@ class _AppShellState extends State<AppShell> {
             (model) => model.providerAvailable,
           );
           return AlertDialog(
+            // The body is a paragraph, an optional warning and a bounded list of
+            // models: the list is capped, the paragraph is not, and at a large
+            // text setting the three together are taller than a phone. The
+            // dialog scrolls so the model rows stay reachable.
+            scrollable: true,
             title: const Text('Speech model'),
             content: SizedBox(
               width: 600,
@@ -7310,6 +7315,9 @@ class _AppShellState extends State<AppShell> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
+          // Value, slider and the quiet-until line: short at 100 %, taller than
+          // a phone's dialog box at 200 %.
+          scrollable: true,
           title: const Text('Clip volume'),
           content: SizedBox(
             width: 340,
@@ -9511,6 +9519,9 @@ class _ExportFrameRateDialogState extends State<_ExportFrameRateDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    // Two paragraphs and six rate chips: the reason the dialog exists is the
+    // explanation, so it must not be the part that is clipped.
+    scrollable: true,
     title: const Text('Set a frame rate to export'),
     content: SizedBox(
       width: 380,

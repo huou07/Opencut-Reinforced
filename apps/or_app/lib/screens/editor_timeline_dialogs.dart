@@ -81,6 +81,12 @@ Future<ProjectRationalRate?> showPlaybackSpeedDialog(
     context: context,
     builder: (dialogContext) => StatefulBuilder(
       builder: (dialogContext, setDialogState) => AlertDialog(
+        // The family rule every dialog here follows: a `Column` of fields long
+        // enough to outgrow a short window scrolls instead of clipping. Measured
+        // 2026-12-07 with the swept 200 % text setting, this form is only just
+        // short enough at 320x440 — one more field would have been the difference
+        // between reachable and drawn past the bottom.
+        scrollable: true,
         title: const Text('Clip speed'),
         content: SizedBox(
           width: 360,

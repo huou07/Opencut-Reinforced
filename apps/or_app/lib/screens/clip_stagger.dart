@@ -126,6 +126,9 @@ class _StaggerDialogState extends State<_StaggerDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       key: const ValueKey('stagger-dialog'),
+      // A delay field per clip: the column grows with the selection, so a long
+      // list cannot be trusted to fit any window it is opened in.
+      scrollable: true,
       title: const Text('Stagger animation'),
       content: SizedBox(
         width: 360,

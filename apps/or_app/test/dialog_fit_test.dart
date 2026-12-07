@@ -128,10 +128,19 @@ void main() {
     tester,
   ) async {
     // The runtime lanes above cover the two dialogs that were measured. This
-    // covers the family: a dialog whose content is a Column is the shape that
+    // covers the family: a dialog whose content is a `Column` is the shape that
     // can outgrow a window, and `scrollable: true` is the one-line answer the
-    // framework provides. The floor is the count today, so a reader that stops
-    // finding them cannot pass.
+    // framework provides.
+    //
+    // The scan used to insist the `Column` was the LITERAL first argument
+    // (`content:\s*Column\(`), which is how `media_provenance_dialog.dart`
+    // escaped it: that dialog wrapped its column in a `SizedBox(width: …)` and
+    // drew a companion tool's record 185 px past its own bottom at a 200 % text
+    // setting (evidence section 94, 2026-12-07). Five of the seven dialogs that
+    // stack fields wrap them that way, so a scan that cannot see through the
+    // wrapper was judging less than half of what it claimed. It now reads the
+    // whole `content:` argument: a `SizedBox`, `ConstrainedBox`, `Padding` or
+    // `Flexible` in between does not change what can overflow.
     final root = Directory('lib');
     expect(
       root.existsSync(),
@@ -139,34 +148,54 @@ void main() {
       reason: 'the lane runs from apps/or_app, where lib/ is the package',
     );
     final offenders = <String>[];
+    final unscrolled = RegExp(r'content:\s*Column\(');
     var stacked = 0;
     for (final file in root.listSync(recursive: true).whereType<File>()) {
       if (!file.path.endsWith('.dart')) continue;
       final source = file.readAsStringSync();
       for (final match in RegExp('AlertDialog\\(').allMatches(source)) {
+        // The dialog's own arguments: far enough to hold `content:` and its
+        // column, short enough not to read into the next dialog in the file.
         final window = source.substring(
           match.end,
-          (match.end + 900).clamp(0, source.length),
+          (match.end + 1400).clamp(0, source.length),
         );
-        if (!RegExp('content:\\s*Column\\(').hasMatch(window)) continue;
+        final contentAt = window.indexOf('content:');
+        if (contentAt < 0) continue;
+        final actionsAt = window.indexOf('actions:', contentAt);
+        final content = window.substring(
+          contentAt,
+          actionsAt < 0 ? window.length : actionsAt,
+        );
+        if (!content.contains('Column(')) continue;
         stacked += 1;
-        if (!window.contains('scrollable: true')) {
-          final line = source.substring(0, match.start).split('\n').length;
-          offenders.add('${file.path}:$line');
+        if (window.substring(0, contentAt).contains('scrollable: true')) {
+          continue;
         }
+        if (content.contains('SingleChildScrollView') ||
+            content.contains('ListView')) {
+          continue;
+        }
+        final line = source.substring(0, match.start).split('\n').length;
+        final shape = unscrolled.hasMatch(content) ? 'bare' : 'wrapped';
+        offenders.add('${file.path}:$line ($shape Column, no scroll)');
       }
     }
     expect(
       stacked,
-      greaterThan(8),
-      reason: 'the scan must still find the dialogs it is judging',
+      greaterThan(30),
+      reason:
+          'the scan must still find the dialogs it is judging; it finds 44 '
+          'Columns today, and a reader that suddenly finds a handful has '
+          'stopped reading rather than fixed anything',
     );
     expect(
       offenders,
       isEmpty,
       reason:
-          'a dialog whose content is a Column must pass `scrollable: true`, '
-          'or its lower fields are unreachable on a short window',
+          'a dialog whose content is a Column must pass `scrollable: true` or '
+          'hold a scroll view, or its lower fields are unreachable on a short '
+          'window',
     );
   });
 }

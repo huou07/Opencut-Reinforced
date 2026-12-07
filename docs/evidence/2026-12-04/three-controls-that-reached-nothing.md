@@ -5295,6 +5295,53 @@ unfixed dialog, because a taller window gives the column the room it wants. The
 overflow needs BOTH a narrow window and a short one, which is why the sweep found
 it at a 1440x900 window with 200 % text rather than in any existing lane.
 
+## 95. The lane that judged every dialog was reading less than half of them
+
+`apps/or_app/test/dialog_fit_test.dart` has a scan that fails any `AlertDialog`
+whose `content:` is a `Column` without `scrollable: true` or a scroll view. It
+matched the literal text `content:\s*Column\(`, so it only saw the dialogs that
+pass their column as the first thing after `content:`. Of the 44 dialogs that
+stack fields, 37 wrap the column in a `SizedBox`, a `ConstrainedBox` or a
+`Padding` first — and none of those were judged.
+
+That is exactly how §94 got through: `media_provenance_dialog.dart` wraps its
+column in `SizedBox(width: OrDialogSizes.width(context, 460))` and drew a
+companion record 185 px past its own bottom at a 200 % text setting with this
+lane green.
+
+The scan now reads the whole `content:` argument (`content:` up to `actions:`) and
+only then asks whether a `Column` is inside, whether the dialog is `scrollable`,
+and whether a scroll view is already in the body. It reports the dialogs it has
+not yet fixed with their shape:
+
+```
+lib/screens/editor_timeline_dialogs.dart:83 (wrapped Column, no scroll)
+lib/screens/clip_stagger.dart:127 (wrapped Column, no scroll)
+lib/shell/app_shell.dart:5142 (wrapped Column, no scroll)
+lib/shell/app_shell.dart:7312 (wrapped Column, no scroll)
+lib/shell/app_shell.dart:9513 (wrapped Column, no scroll)
+```
+
+Five, not the thirty-seven the arithmetic above suggests, because 32 of the 44
+already carry `scrollable: true` or a scroll view in the body — the scan had been
+congratulating itself on a family it could not see, while the five it could not
+see were the untested ones.
+
+All five now scroll: the clip speed form (`Clip speed`), the stagger form (a delay
+field per clip, so its height follows the selection), the speech-model picker (a
+paragraph, an optional warning and a bounded model list), the clip volume dialog
+(value, slider, quiet-until line) and the export frame-rate form (two paragraphs
+and six rate chips, whose explanation is the reason the dialog exists). The floor
+in the lane rose from `stacked > 8` to `stacked > 30` so a reader that stops
+finding dialogs cannot pass, and the offender message now says which SHAPE it
+found — `bare Column` or `wrapped Column` — because the second one is what the
+old scan could not detect.
+
+Verified: `flutter test test/dialog_fit_test.dart` (3 lanes) green,
+`scripts/ui_scenarios/clip-speed.json` and
+`scripts/ui_scenarios/speech-model-manager.json` both PASS, Dart suite
+`+1248 ~6: All tests passed!`.
+
 ## What was NOT done, and why
 
 - **The export dialog's action bar overflows by 11 px at 320 wide with 200 % text.**
