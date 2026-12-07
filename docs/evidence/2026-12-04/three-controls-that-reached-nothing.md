@@ -6069,8 +6069,59 @@ catalogue: the same seven, in the same order
 rendered sounds and the catalogue's sound effects must be one list, in one order /
 left: [… "or-sfx-chime-extra"] / right: [… "or-sfx-chime"]`.
 
+One lane had to change with it, and the reason is worth keeping. The Sound tab's
+own list (`apps/or_app/lib/library/sound_library.dart`) names each effect too — it
+is a view, and it stays one, because the tab draws before a project exists and a
+catalogue read would make an empty project show an empty tab. Its lane,
+`apps/or_app/test/library_catalog_test.dart`, used to parse the label and summary
+out of `crates/or_audio/src/sfx.rs` with a regex keyed on the three fields that no
+longer exist there; it parsed NOTHING and the failure was
+`sound effects the tab and the renderer name the same seven sounds`. It now has two
+lanes: the tab's words are compared with the CATALOGUE (the register), and the tab's
+lengths are compared with the RENDERER (the only thing that can answer a duration,
+because the catalogue records a digest and a byte count rather than a length).
+
 Verification: `cargo test -p or_audio --lib` 134 passed, `cargo test --workspace`
 97 `test result: ok` blocks, 0 failures.
+
+## 112. One export mistake, three sentences waiting to disagree
+
+A destination that is a folder is refused in three places, all reachable:
+
+```
+crates/or_media/src/audio_export.rs:72     WavPcmExportWriter::create
+crates/or_media/src/encoder.rs:964         FfmpegExportWriter::create_with_profile
+crates/or_media/src/encoder.rs:2451        check_export_destination   (what the app asks first)
+```
+
+The first two are the writers that would die at their first frame; the third is the
+preflight `apps/or_app/lib` calls before queueing a job precisely so the answer
+arrives while the export dialog is still open
+(`crates/or_app_bridge/src/api/project.rs:2175`). All three carried the same
+sentence typed out separately, in two different spellings of the same construction
+(`&str` and `.to_owned()`), so a fourth door added later had nothing to copy but
+the wrong instinct.
+
+One constant now: `crates/or_media/src/encoder.rs:403`
+`pub const EXPORT_DESTINATION_IS_A_FOLDER: &str = "Export destination is a folder.
+Choose a file name and try again.";`. The three sites use it, and the existing
+integration lane (`crates/or_media/tests/software_export.rs:438`) still passes
+because no word changed.
+
+A new lane in `crates/or_media/src/encoder.rs` `mod destination_tests` —
+`a_destination_that_is_a_folder_answers_with_one_sentence` — asks all three doors
+and requires the same answer, which is what makes the constant load-bearing rather
+than decorative. **Proven red** by rewording the audio writer only:
+
+```
+assertion `left == right` failed: the early answer, the container writer and the
+  audio writer must be one sentence
+  left: "Export destination is a folder. Choose a file name."
+ right: "Export destination is a folder. Choose a file name and try again."
+```
+
+Verification: `cargo test -p or_media` 9 `test result: ok` blocks, 0 failures;
+`cargo test --workspace` 97 `test result: ok`, 0 failures; `cargo fmt --all` clean.
 
 ## What was NOT done, and why
 

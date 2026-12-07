@@ -130,38 +130,61 @@ void main() {
       expect(soundEffectById('no-such-sound'), isNull);
     });
 
-    test('the tab and the renderer name the same seven sounds', () {
-      // The bytes are rendered in Rust and the tab is drawn in Dart, so the two
-      // tables are the same list written twice. This lane reads the Rust table
-      // and compares it with the Dart one: a label, a summary or a length that
-      // drifts on one side would otherwise show one thing and insert another,
-      // which is exactly what the deleted second renderer used to do.
-      final source = File('../../crates/or_audio/src/sfx.rs')
+    test('the tab shows the words the catalogue records', () {
+      // The words a person reads are the CATALOGUE's, and since 2026-12-08 they
+      // exist in exactly one place: the renderer used to carry its own label,
+      // summary and tags for all seven effects, identical to the catalogue's
+      // (evidence §111). This tab is a view, so it is compared with the register
+      // rather than with the renderer.
+      final catalogue = File('../../crates/or_core/src/asset_catalog.rs')
           .readAsStringSync();
-      final rust = <String, (String, String, int)>{};
+      final recorded = <String, (String, String)>{};
       for (final match in RegExp(
         r'id: "(or-sfx-[a-z]+)",\s*'
         r'label: "([^"]+)",\s*'
-        r'summary: "([^"]+)",\s*'
-        r'tags: &\[[^\]]*\],\s*'
+        r'kind: AssetKind::SoundEffect,\s*'
+        r'summary: "([^"]+)",',
+      ).allMatches(catalogue)) {
+        recorded[match.group(1)!] = (match.group(2)!, match.group(3)!);
+      }
+      expect(
+        recorded.length,
+        soundEffects.length,
+        reason: 'asset_catalog.rs parsed',
+      );
+      for (final effect in soundEffects) {
+        final entry = recorded[effect.id];
+        expect(
+          entry,
+          isNotNull,
+          reason: '${effect.id} has no catalogue entry to draw its words from',
+        );
+        expect(effect.name, entry!.$1, reason: '${effect.id} label');
+        expect(effect.description, entry.$2, reason: '${effect.id} summary');
+      }
+    });
+
+    test('the tab and the renderer agree on every length', () {
+      // The length is the one fact the catalogue does not record: an entry
+      // carries a digest and a byte count, not a duration. So it is compared with
+      // the renderer, which is the only thing that can answer it.
+      final source = File('../../crates/or_audio/src/sfx.rs')
+          .readAsStringSync();
+      final rendered = <String, int>{};
+      for (final match in RegExp(
+        r'id: "(or-sfx-[a-z]+)",\s*'
         r'shape: SfxShape::\w+,\s*'
         r'duration_milliseconds: ([0-9_]+),',
       ).allMatches(source)) {
-        rust[match.group(1)!] = (
-          match.group(2)!,
-          match.group(3)!,
-          int.parse(match.group(4)!.replaceAll('_', '')),
+        rendered[match.group(1)!] = int.parse(
+          match.group(2)!.replaceAll('_', ''),
         );
       }
-      expect(rust.length, soundEffects.length, reason: 'sfx.rs parsed');
+      expect(rendered.length, soundEffects.length, reason: 'sfx.rs parsed');
       for (final effect in soundEffects) {
-        final rendered = rust[effect.id];
-        expect(rendered, isNotNull, reason: '${effect.id} is not in sfx.rs');
-        expect(effect.name, rendered!.$1, reason: '${effect.id} label');
-        expect(effect.description, rendered.$2, reason: '${effect.id} summary');
         expect(
           effect.durationMilliseconds,
-          rendered.$3,
+          rendered[effect.id],
           reason: '${effect.id} length',
         );
       }

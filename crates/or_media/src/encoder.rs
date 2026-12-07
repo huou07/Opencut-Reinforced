@@ -392,6 +392,17 @@ const AUDIO_RATE: u32 = 48_000;
 const COMPRESSED_AUDIO_QUEUE_FRAMES: usize = 4_096;
 static STAGING_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
+/// The one sentence an export states when the destination is a folder.
+///
+/// Three surfaces can reach this: the WAV writer in
+/// `crates/or_media/src/audio_export.rs`, the container writer below it, and
+/// `check_export_destination`, which asks before a job is queued so the answer
+/// arrives while the dialog the owner just used is still on screen. The answer
+/// was written out three times; a person comparing two exports would be reading
+/// one sentence either way, so it lives here.
+pub const EXPORT_DESTINATION_IS_A_FOLDER: &str =
+    "Export destination is a folder. Choose a file name and try again.";
+
 /// Failure while preparing or writing a software export profile.
 #[derive(Debug)]
 pub struct ExportEncodeError(String);
@@ -960,9 +971,7 @@ impl FfmpegExportWriter {
         }
         let destination = destination.as_ref().to_path_buf();
         if destination.is_dir() {
-            return Err(ExportEncodeError(
-                "Export destination is a folder. Choose a file name and try again.".to_owned(),
-            ));
+            return Err(ExportEncodeError(EXPORT_DESTINATION_IS_A_FOLDER.to_owned()));
         }
         let staging_directory = create_staging_directory(&destination)?;
         let mut staging_guard = StagingDirectoryGuard::new(staging_directory.clone());
@@ -2448,7 +2457,7 @@ fn describe_staging_failure(parent: &Path, error: &std::io::Error) -> String {
 pub fn check_export_destination(destination: &Path) -> Result<(), ExportEncodeError> {
     if destination.is_dir() {
         return Err(ExportEncodeError(
-            "Export destination is a folder. Choose a file name and try again.".to_string(),
+            EXPORT_DESTINATION_IS_A_FOLDER.to_string(),
         ));
     }
     let parent = destination
@@ -2701,8 +2710,10 @@ mod quality_tests {
 #[cfg(all(test, unix))]
 mod destination_tests {
     use super::{
-        ExportWriterOptions, FfmpegExportProfile, FfmpegExportWriter, check_export_destination,
+        EXPORT_DESTINATION_IS_A_FOLDER, ExportWriterOptions, FfmpegExportProfile,
+        FfmpegExportWriter, SoftwareExportProfile, check_export_destination,
     };
+    use crate::audio_export::WavPcmExportWriter;
     use std::os::unix::fs::PermissionsExt;
 
     fn scratch(name: &str) -> std::path::PathBuf {
@@ -2741,6 +2752,44 @@ mod destination_tests {
             .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
         allow_writes(&directory);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// One sentence, so two exports cannot answer the same mistake differently.
+    ///
+    /// A destination that is a folder is reachable through three doors: the WAV
+    /// writer (`crates/or_media/src/audio_export.rs`), the container writer and
+    /// `check_export_destination`, which the app calls before queueing a job so a
+    /// person hears about it while the dialog is still open. The sentence lived in
+    /// all three; this lane is what keeps it in one after a fourth door is added.
+    #[test]
+    fn a_destination_that_is_a_folder_answers_with_one_sentence() {
+        let directory = scratch("is-a-folder");
+        let early = check_export_destination(&directory).expect_err("a folder is not a file");
+        assert_eq!(early.to_string(), EXPORT_DESTINATION_IS_A_FOLDER);
+        // Both writers, because a container export and an audio-only export are
+        // two different files with one answer between them.
+        let container = match FfmpegExportWriter::create_with_profile(
+            &directory,
+            SoftwareExportProfile::WebmVp9Opus,
+            64,
+            48,
+            30,
+            1,
+        ) {
+            Ok(_) => panic!("a folder must not open as a container destination"),
+            Err(error) => error,
+        };
+        assert_eq!(container.to_string(), EXPORT_DESTINATION_IS_A_FOLDER);
+        let audio = match WavPcmExportWriter::create(&directory) {
+            Ok(_) => panic!("a folder must not open as an audio destination"),
+            Err(error) => error,
+        };
+        assert_eq!(
+            audio.to_string(),
+            EXPORT_DESTINATION_IS_A_FOLDER,
+            "the early answer, the container writer and the audio writer must be one sentence"
+        );
         let _ = std::fs::remove_dir_all(&directory);
     }
 

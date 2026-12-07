@@ -69,7 +69,7 @@ impl WavPcmExportWriter {
         let destination = destination.as_ref().to_path_buf();
         if destination.is_dir() {
             return Err(ExportEncodeError::from_message(
-                "Export destination is a folder. Choose a file name and try again.",
+                crate::encoder::EXPORT_DESTINATION_IS_A_FOLDER,
             ));
         }
         let staging_directory = create_staging_directory(&destination)?;
