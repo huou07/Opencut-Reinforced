@@ -484,6 +484,9 @@ class OrWordsWithAction extends StatelessWidget {
   /// The row width under which the action moves below the words.
   final double stackBelow;
 
+  /// The share of the row the action may take before its own content wraps.
+  static const double _actionShare = 0.55;
+
   @override
   Widget build(BuildContext context) {
     final control = action;
@@ -500,12 +503,24 @@ class OrWordsWithAction extends StatelessWidget {
             ],
           );
         }
+        // The action is capped at a little over half the row. Without the cap
+        // it gets the REMAINING width unbounded — a `Row` lays its non-flex
+        // children out with infinite maxWidth — so a `Wrap` of buttons inside it
+        // never wraps and a `Column` of a progress bar plus a rate sentence sizes
+        // to its widest child. Measured 2026-12-07: the speech runtime row at
+        // 1024x360 with a 200 % text setting drew its numbers 60 px past the
+        // panel, past the very bar they describe.
         return Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(child: words),
             SizedBox(width: gap),
-            control,
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: constraints.maxWidth * _actionShare,
+              ),
+              child: control,
+            ),
           ],
         );
       },

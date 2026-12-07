@@ -5032,6 +5032,39 @@ the key and voice controls` reports all three old overflows
 `cloud-voice-save-elevenlabs`, `cloud-voice-test-elevenlabs` and
 `cloud-voice-clone-create` are still drawn.
 
+## 89. The shared words-with-action row gave its action unlimited width
+
+`OrWordsWithAction` — the shape sections 81–88 kept applying — laid the action out as a
+plain non-flex child of a `Row`. Flutter gives such a child `BoxConstraints` with
+`maxWidth: infinity`, so a `Wrap` of buttons inside it never wrapped and a `Column` of a
+progress bar plus a sentence sized to its widest child: the or-helper was bug-free at
+320 wide and wrong at 1024x360, where the speech-runtime row's numbers were drawn
+`A RenderFlex overflowed by 27 pixels on the right.` (measured 2026-12-07 through
+`apps/or_app/test/runtime_setup_panel_test.dart`; the probe that first saw it, mounting
+panels at three window shapes with a 200 % text setting, measured 60 px with a slightly
+different fake service).
+
+The fix caps the action at `_actionShare = 0.55` of the row's own width with a
+`ConstrainedBox`, so the action's content wraps to the space it really has. The row
+keeps the same shape above `stackBelow`; nothing is dropped, and a 320-wide window is
+unaffected because the stacking branch already handled it.
+
+Red proof: `apps/or_app/test/runtime_setup_panel_test.dart::a short wide window keeps
+the runtime numbers inside the row` reports
+`Expected: null / Actual: FlutterError:<A RenderFlex overflowed by 27 pixels on the
+right.>` against the uncapped helper.
+
+Two probe results were REJECTED rather than fixed, and are recorded so the next person
+does not repeat them:
+- `NarrationSettingsDialog` appeared to overflow by 34 px at 320 wide — but only when the
+  dialog was mounted as a body child inside a `SingleChildScrollView`. Opened through
+  `showDialog`, which is how both call sites use it
+  (`apps/or_app/lib/screens/settings_screen.dart:167`,
+  `apps/or_app/lib/production/voiceover_dialog.dart:643`), it is clean at every probed
+  shape. The apparent defect was the probe.
+- `VoiceoverDialog` opened through `showDialog` at 320x640, 320x440 and 1024x360 with a
+  200 % text setting is clean after section 85.
+
 ## What was NOT done, and why
 
 - **The export dialog's action bar overflows by 11 px at 320 wide with 200 % text.**
