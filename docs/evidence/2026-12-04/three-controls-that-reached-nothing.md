@@ -4960,6 +4960,50 @@ mount without a bridge), so the scan names suspects, not defects; the unprobed t
 (`_ExportFrameRateDialog`, which already carries `scrollable: true` at `:9646` per the
 2026-11-14 measurement quoted in its own comment).
 
+## 87. The reveal button on a saved export was drawn past the message
+
+`OrSnackBar` is the one transient message surface, and the export completion message
+is the one that carries an action: the host's reveal label (`Show in Explorer` on
+Windows, `Show in Finder` on macOS, `Show in Files` on Linux). The action was passed
+through `SnackBar.action`, which Material draws on the message's own row.
+
+Measured 2026-12-07 in a widget lane at 320 wide with a 200 % text setting, one label
+at a time:
+
+```
+Show in Explorer   A RenderFlex overflowed by 306 pixels on the right.
+Show in Finder     A RenderFlex overflowed by 195 pixels on the right.
+Show in Files      A RenderFlex overflowed by 165 pixels on the right.
+Reveal             A RenderFlex overflowed by 5.3 pixels on the right.
+```
+
+The row was `Size(274.0, 48.0)` with `mainAxisAlignment: end`. So the label the HOST
+chooses decided whether the control was readable, and the longest label failed by six
+times the row's own height budget.
+
+**The framework's own escape hatch does not work here.** `SnackBar.actionOverflowThreshold`
+is documented as the point where the action moves to its own row, and setting it to
+`0.0` (every action overflows) changed nothing: the same 306 px, from the same render
+object. The framework's estimate counts the close button's 48 px tap target as 24 px
+(`snack_bar.dart`, `actionAndIconWidth` uses `iconButton?.iconSize`), which is exactly
+the kind of near-miss that a threshold cannot fix — the estimate says the row fits and
+the layout disagrees.
+
+The fix moves the action INSIDE the content, which the framework hands to an
+`Expanded`: a `Column(mainAxisSize: min, crossAxisAlignment: start)` holding the message
+(2 lines, ellipsis, unchanged) and, when there is an action, a zero-padding `TextButton`
+keyed `or-snackbar-action`. After the fix every one of the four labels measures 0 px.
+
+Red proof: `apps/or_app/test/widget_test.dart::a snackbar action stays readable on a
+phone at 200 % text` walks all four labels and asserts no exception, the label's own
+text on screen, AND the message text still present — a fix that dropped the message to
+make room would pass an exception-only check. Against the old bar it reports
+`Actual: FlutterError:<A RenderFlex overflowed by 306 pixels on the right.>`
+
+Not done: no journey lane. The message appears only when a real export finishes, so a
+scenario would need a full export per label; the widget lane covers the geometry, which
+is what the defect was.
+
 ## What was NOT done, and why
 
 - **The export dialog's action bar overflows by 11 px at 320 wide with 200 % text.**

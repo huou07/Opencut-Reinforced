@@ -51,15 +51,42 @@ class OrSnackBar {
           // (measured 2026-10-18 through scripts/or_ui.py's compact journey), and
           // a message that cannot be read because it is clipped is worse than
           // one that ellipsizes.
-          content: Text(message, maxLines: 2, overflow: TextOverflow.ellipsis),
           behavior: SnackBarBehavior.floating,
           margin: margin,
           backgroundColor: OrColors.surface,
           showCloseIcon: true,
           duration: duration,
-          action: actionLabel == null || onAction == null
-              ? null
-              : SnackBarAction(label: actionLabel, onPressed: onAction),
+          // The action is drawn INSIDE the content instead of through
+          // `SnackBar.action`. The framework puts a snackbar action on the
+          // message's own row and only moves it to a row of its own when
+          // `actionAndIconWidth / snackBarWidth > actionOverflowThreshold`, and
+          // in this theme the close button's 48 px tap target is counted as
+          // 24 px, so the estimate passes while the layout does not. Measured
+          // 2026-12-07 at 320 wide with a 200 % text setting: the export
+          // completion message with `Show in Explorer` (the Windows label)
+          // overflowed by 306 px, `Show in Finder` by 195, `Show in Files` by
+          // 165 and even `Reveal` by 5.3 with the close icon on. `content` is
+          // handed to an `Expanded`, so a column there can be as tall as the
+          // message needs and as narrow as the window is.
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(message, maxLines: 2, overflow: TextOverflow.ellipsis),
+              if (actionLabel != null && onAction != null)
+                TextButton(
+                  key: const ValueKey('or-snackbar-action'),
+                  onPressed: onAction,
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    foregroundColor: OrColors.selection,
+                  ),
+                  child: Text(actionLabel),
+                ),
+            ],
+          ),
         ),
       );
   }

@@ -14172,6 +14172,63 @@ void main() {
     );
   });
 
+  testWidgets('a snackbar action stays readable on a phone at 200 % text', (
+    tester,
+  ) async {
+    // The export completion message carries the host's reveal label, which is
+    // `Show in Explorer` on Windows — the longest of the three. Material decides
+    // whether an action goes on the message's row or its own from an estimate
+    // that counts the close button's tap target as 24 px, so at this size the
+    // estimate passed and the button was drawn 306 px past the bar. The action
+    // is now part of the content, which the framework hands to an `Expanded`.
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 440);
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    for (final label in const [
+      'Show in Explorer',
+      'Show in Finder',
+      'Show in Files',
+      'Reveal',
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: OrTheme.dark,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => OrSnackBar.show(
+                  context,
+                  'Exported export-project.mp4 · 12.4 MB',
+                  actionLabel: label,
+                  onAction: () {},
+                ),
+                child: const Text('export'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('export'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(
+        tester.takeException(),
+        isNull,
+        reason: 'the "$label" action must fit the bar it belongs to',
+      );
+      expect(find.text(label), findsOneWidget);
+      // The message and the action both survive: a fix that dropped either
+      // would pass an exception-only check.
+      expect(
+        find.textContaining('Exported export-project.mp4'),
+        findsOneWidget,
+      );
+      await tester.pumpAndSettle(const Duration(seconds: 5));
+    }
+  });
+
   testWidgets('the shared snackbar carries the OR message styling', (
     tester,
   ) async {
