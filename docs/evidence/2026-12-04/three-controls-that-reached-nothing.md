@@ -5221,6 +5221,45 @@ sees. The same applied to the settings lanes: `SettingsScreen` needs `Scaffold`
 `capabilities` never complete, or the sections leave their placeholder before the
 row can be judged.
 
+## 93. The motion scene editor could not be used on a phone at all
+
+The expanded scene editor puts the canvas and its properties beside each other.
+The properties column is a FIXED 260 px — a scene's layer list and its numbers are
+unreadable narrower — so the pair needs about 720 px before anything wraps. Below
+that the dialog did not wrap: it drew its properties panel past its own edge.
+
+Measured 2026-12-07 in the real dialog at a 320 px window with a 200 % text
+setting:
+
+```
+A RenderFlex overflowed by 16 pixels on the right.  Row:lib/motion/motion_scene_editor.dart:1700  (canvas beside properties)
+A RenderFlex overflowed by 576 pixels on the right. Row:lib/motion/motion_scene_editor.dart:1722  (Add text / Add from library / select all)
+```
+
+The second number appeared once the first was fixed, which is what made this one
+worth chasing: the outer row hid an action row that was three times its own width.
+Neither could be scrolled to, so a person editing a scene on a phone could not
+reach the properties of anything they selected.
+
+Fixes in `apps/or_app/lib/motion/motion_scene_editor.dart`:
+
+- the canvas-and-properties row is now a `LayoutBuilder` with
+  `final side = constraints.maxWidth < 720;`: below 720 the two stack inside one
+  `SingleChildScrollView`, above it they sit side by side exactly as before;
+- the canvas's own action row became a `Wrap` (`spacing: OrSpacing.x2`,
+  `runSpacing: OrSpacing.x1`), so `Add from library` and select-all drop to the
+  next line rather than hanging 576 px out.
+
+The threshold is measured against the row's own width, not the window's, because
+the dialog's `insetPadding` and the 260 px column are both subtracted from it.
+
+Lane: `apps/or_app/test/motion_library_test.dart::the expanded editor fits a phone
+at 200 % text` (320x640, 200 %, opens the expanded editor through
+`motion-scene-expand`, asserts no overflow and that `motion-editor-add-text`,
+`motion-editor-add-asset`, `motion-editor-select-all` and `motion-editor-close`
+are all still drawn). **Proven red** against HEAD: `Actual: ['overflowed by 16
+pixels on the right @ Row:…/motion_scene_editor.dart:1700']`.
+
 ## What was NOT done, and why
 
 - **The export dialog's action bar overflows by 11 px at 320 wide with 200 % text.**

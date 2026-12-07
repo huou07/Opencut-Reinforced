@@ -1768,6 +1768,82 @@ void main() {
     },
   );
 
+  testWidgets('the expanded editor fits a phone at 200 % text', (tester) async {
+    // The dialog puts the canvas and a FIXED 260 px properties column side by
+    // side, and its action row was a `Row` with a `Spacer`. Measured 2026-12-07 in
+    // the real dialog at a 320 px window with a 200 % text setting: `A RenderFlex
+    // overflowed by 16 pixels on the right.` from the outer row — the properties
+    // panel drawn past the dialog's own edge — and `… by 576 pixels` from the
+    // action row inside it. Neither could be scrolled to, so a person editing a
+    // scene on a phone could not reach the properties at all.
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    late MotionLibraryController controller;
+    late Directory support;
+    await tester.runAsync(() async {
+      (controller, _, support) = await buildController();
+    });
+    await controller.select(controller.entries.first);
+    await controller.addSelectedToScene();
+    final overflows = <String>[];
+    final previous = FlutterError.onError;
+    FlutterError.onError = (details) {
+      final text = details.toString();
+      final match = RegExp(r'overflowed by ([0-9.]+) pixels[^.]*')
+          .firstMatch(text);
+      if (match == null) return;
+      final creator = text
+          .split('\n')
+          .firstWhere(
+            (line) => line.contains('file:///home/huou07/Projects/OR/apps'),
+            orElse: () => '',
+          )
+          .trim();
+      overflows.add('${match.group(0)} @ $creator');
+    };
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: OrTheme.dark,
+        home: Scaffold(
+          body: SizedBox(
+            width: 320,
+            height: 640,
+            child: MotionLibraryPanel(
+              controller: controller,
+              outputDirectory: support.path,
+              onInsertClip: (_) async => true,
+              onNotice: (_) {},
+              onOpenCodeMotion: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('motion-scene-expand')));
+    await tester.pumpAndSettle();
+    FlutterError.onError = previous;
+    tester.takeException();
+
+    expect(overflows, isEmpty);
+    expect(find.text('Edit scene'), findsOneWidget);
+    for (final key in const [
+      'motion-editor-add-text',
+      'motion-editor-add-asset',
+      'motion-editor-select-all',
+      'motion-editor-close',
+    ]) {
+      expect(
+        find.byKey(ValueKey(key), skipOffstage: false),
+        findsOneWidget,
+        reason: '$key must survive a phone at 200 % text',
+      );
+    }
+  });
+
   testWidgets('the library bar appears for a ticked or select-all row', (
     tester,
   ) async {

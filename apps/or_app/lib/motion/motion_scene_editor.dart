@@ -1697,99 +1697,128 @@ class _MotionSceneEditorDialogState extends State<_MotionSceneEditorDialog> {
                       OrSpacing.x4,
                       OrSpacing.x4,
                     ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              MotionSceneCanvas(
-                                controller: controller,
-                                maxHeight: 520,
-                                scope: 'motion-editor',
-                              ),
-                              const SizedBox(height: OrSpacing.x2),
-                              Row(
-                                children: [
-                                  OutlinedButton.icon(
-                                    key: const ValueKey(
-                                      'motion-editor-add-text',
-                                    ),
-                                    onPressed: controller.busy
-                                        ? null
-                                        : () => unawaited(
-                                            controller.addTextNode(),
-                                          ),
-                                    icon: const Icon(Icons.title, size: 16),
-                                    label: const Text('Add text'),
-                                  ),
-                                  const SizedBox(width: OrSpacing.x2),
-                                  OutlinedButton.icon(
-                                    key: const ValueKey(
-                                      'motion-editor-add-asset',
-                                    ),
-                                    onPressed: controller.busy
-                                        ? null
-                                        : () => unawaited(
-                                            showAddAssetSheet(
-                                              context,
-                                              controller,
-                                            ),
-                                          ),
-                                    icon: const Icon(
-                                      Icons.add_photo_alternate_outlined,
-                                      size: 16,
-                                    ),
-                                    label: const Text('Add from library'),
-                                  ),
-                                  const Spacer(),
-                                  IconButton(
-                                    key: const ValueKey(
-                                      'motion-editor-select-all',
-                                    ),
-                                    iconSize: 18,
-                                    tooltip: 'Select every object',
-                                    onPressed: controller.sceneNodes.isEmpty
-                                        ? null
-                                        : controller.selectAllNodes,
-                                    icon: const Icon(Icons.select_all),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: OrSpacing.x3),
-                        SizedBox(
-                          width: 260,
-                          child: SingleChildScrollView(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                    // The canvas and the 260 px inspector sit side by side when
+                    // the window can hold both, and stack when it cannot.
+                    //
+                    // Measured 2026-12-07 in the real dialog at a 320 px window
+                    // with a 200 % text setting: `A RenderFlex overflowed by 16
+                    // pixels on the right.` The inspector column is a FIXED 260 px
+                    // — a scene's layers and properties are unreadable narrower —
+                    // so the pair simply does not fit a phone and the dialog drew
+                    // its properties panel past its own edge, where nothing could
+                    // scroll to it.
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final side = constraints.maxWidth < 720;
+                        final canvas = Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            MotionSceneCanvas(
+                              controller: controller,
+                              maxHeight: 520,
+                              scope: 'motion-editor',
+                            ),
+                            const SizedBox(height: OrSpacing.x2),
+                            // A `Wrap`, not a `Row` with a `Spacer`: two labelled
+                            // buttons and a select-all do not fit the dialog at a
+                            // phone width with a large text setting, and a `Row`
+                            // drew them 576 px past the edge rather than dropping
+                            // one to the next line (measured 2026-12-07 at 320 px
+                            // with a 200 % text setting).
+                            Wrap(
+                              spacing: OrSpacing.x2,
+                              runSpacing: OrSpacing.x1,
+                              crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
-                                MotionSceneInspector(
-                                  controller: controller,
-                                  scope: 'motion-editor',
+                                OutlinedButton.icon(
+                                  key: const ValueKey('motion-editor-add-text'),
+                                  onPressed: controller.busy
+                                      ? null
+                                      : () =>
+                                            unawaited(controller.addTextNode()),
+                                  icon: const Icon(Icons.title, size: 16),
+                                  label: const Text('Add text'),
                                 ),
-                                const Divider(height: OrSpacing.x4),
-                                Text(
-                                  'Layers (${controller.sceneNodes.length})',
-                                  style: const TextStyle(
-                                    color: OrColors.textMuted,
-                                    fontSize: OrType.tinySize,
+                                OutlinedButton.icon(
+                                  key: const ValueKey(
+                                    'motion-editor-add-asset',
                                   ),
+                                  onPressed: controller.busy
+                                      ? null
+                                      : () => unawaited(
+                                          showAddAssetSheet(
+                                            context,
+                                            controller,
+                                          ),
+                                        ),
+                                  icon: const Icon(
+                                    Icons.add_photo_alternate_outlined,
+                                    size: 16,
+                                  ),
+                                  label: const Text('Add from library'),
                                 ),
-                                const SizedBox(height: OrSpacing.x1),
-                                MotionSceneLayerList(
-                                  controller: controller,
-                                  maxRows: 24,
-                                  scope: 'motion-editor',
+                                IconButton(
+                                  key: const ValueKey(
+                                    'motion-editor-select-all',
+                                  ),
+                                  iconSize: 18,
+                                  tooltip: 'Select every object',
+                                  onPressed: controller.sceneNodes.isEmpty
+                                      ? null
+                                      : controller.selectAllNodes,
+                                  icon: const Icon(Icons.select_all),
                                 ),
                               ],
                             ),
-                          ),
-                        ),
-                      ],
+                          ],
+                        );
+                        final properties = Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            MotionSceneInspector(
+                              controller: controller,
+                              scope: 'motion-editor',
+                            ),
+                            const Divider(height: OrSpacing.x4),
+                            Text(
+                              'Layers (${controller.sceneNodes.length})',
+                              style: const TextStyle(
+                                color: OrColors.textMuted,
+                                fontSize: OrType.tinySize,
+                              ),
+                            ),
+                            const SizedBox(height: OrSpacing.x1),
+                            MotionSceneLayerList(
+                              controller: controller,
+                              maxRows: 24,
+                              scope: 'motion-editor',
+                            ),
+                          ],
+                        );
+                        if (side) {
+                          return SingleChildScrollView(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                canvas,
+                                const SizedBox(height: OrSpacing.x3),
+                                properties,
+                              ],
+                            ),
+                          );
+                        }
+                        return Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(child: canvas),
+                            const SizedBox(width: OrSpacing.x3),
+                            SizedBox(
+                              width: 260,
+                              child: SingleChildScrollView(child: properties),
+                            ),
+                          ],
+                        );
+                      },
                     ),
                   ),
                 ),
