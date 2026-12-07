@@ -6036,6 +6036,42 @@ would have told a person their download had completed.
 Verification: Dart `+1311 ~6: All tests passed!`, `flutter analyze --no-pub lib`
 clean, `bash scripts/check-repo.sh` green (1 894 tracked files).
 
+## 111. The sound catalogue's own words were written down twice
+
+Every bundled effect had a label, a summary and a set of tags in TWO places — the
+renderer that produces its bytes and the catalogue that describes it:
+
+```
+crates/or_audio/src/sfx.rs:73   SFX_SOUNDS: label "Tick", summary "A very short high blip
+                                for a cut or a countdown.", tags ["tick", "blip", …]
+crates/or_core/src/asset_catalog.rs:336  id or-sfx-tick, the same three strings
+```
+
+All seven entries were identical in both files, which is exactly the shape that
+survives review: two copies that agree today and are edited separately tomorrow.
+The library panel reads the catalogue's copy, so an edit to the renderer's would
+have changed nothing on screen — and an edit to the catalogue's would have left the
+renderer describing a different sound than the one it renders.
+
+`SfxSpec` now carries only what a renderer needs — `id`, `shape`,
+`duration_milliseconds` — and the three text fields are gone. The lane that guarded
+the old pair order still asserts a real fact: every rendered id is in the catalogue
+with a non-empty label, summary and tags. A new lane asserts BOTH directions, which
+nothing did before:
+
+```
+rendered:  ["or-sfx-tick", "or-sfx-click", "or-sfx-pop", "or-sfx-whoosh",
+            "or-sfx-riser", "or-sfx-impact", "or-sfx-chime"]
+catalogue: the same seven, in the same order
+```
+
+**Proven red** by renaming one rendered id: `assertion left == right failed: the
+rendered sounds and the catalogue's sound effects must be one list, in one order /
+left: [… "or-sfx-chime-extra"] / right: [… "or-sfx-chime"]`.
+
+Verification: `cargo test -p or_audio --lib` 134 passed, `cargo test --workspace`
+97 `test result: ok` blocks, 0 failures.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

@@ -57,11 +57,13 @@ pub enum SfxShape {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SfxSpec {
     /// The catalogue id, so a sound is named the same way everywhere.
+    ///
+    /// The label, the summary and the tags a person reads live in
+    /// `or_core::asset_catalog` and are NOT repeated here. They were, for all seven
+    /// effects, and the two copies were identical — which meant an edit to one
+    /// left the library describing a sound the renderer no longer made. This
+    /// struct answers only what the renderer needs: which shape, how long.
     pub id: &'static str,
-    pub label: &'static str,
-    pub summary: &'static str,
-    /// The catalogue tags, so a search finds it by the words a person uses.
-    pub tags: &'static [&'static str],
     pub shape: SfxShape,
     pub duration_milliseconds: u32,
 }
@@ -73,57 +75,36 @@ pub struct SfxSpec {
 pub const SFX_SOUNDS: &[SfxSpec] = &[
     SfxSpec {
         id: "or-sfx-tick",
-        label: "Tick",
-        summary: "A very short high blip for a cut or a countdown.",
-        tags: &["tick", "blip", "short", "cut", "countdown", "click", "ui"],
         shape: SfxShape::Tick,
         duration_milliseconds: 60,
     },
     SfxSpec {
         id: "or-sfx-click",
-        label: "Click",
-        summary: "A dry transient for a button, a snap or a marker.",
-        tags: &["click", "snap", "marker", "button", "dry", "transient"],
         shape: SfxShape::Click,
         duration_milliseconds: 40,
     },
     SfxSpec {
         id: "or-sfx-pop",
-        label: "Pop",
-        summary: "A small pitch drop that lands a word or an on-screen item.",
-        tags: &["pop", "drop", "land", "word", "item", "small"],
         shape: SfxShape::Pop,
         duration_milliseconds: 140,
     },
     SfxSpec {
         id: "or-sfx-whoosh",
-        label: "Whoosh",
-        summary: "Noise sweeping past for a transition or a wipe.",
-        tags: &["whoosh", "sweep", "transition", "wipe", "air", "motion"],
         shape: SfxShape::Whoosh,
         duration_milliseconds: 700,
     },
     SfxSpec {
         id: "or-sfx-riser",
-        label: "Riser",
-        summary: "A rising tone that builds into a reveal.",
-        tags: &["riser", "rise", "build", "reveal", "tension", "up"],
         shape: SfxShape::Riser,
         duration_milliseconds: 1_400,
     },
     SfxSpec {
         id: "or-sfx-impact",
-        label: "Impact",
-        summary: "A low hit that lands a cut or a title.",
-        tags: &["impact", "hit", "boom", "low", "title", "land"],
         shape: SfxShape::Impact,
         duration_milliseconds: 500,
     },
     SfxSpec {
         id: "or-sfx-chime",
-        label: "Chime",
-        summary: "Two soft tones for a confirmation or an end card.",
-        tags: &["chime", "bell", "tone", "confirm", "end", "soft"],
         shape: SfxShape::Chime,
         duration_milliseconds: 1_000,
     },
@@ -478,6 +459,27 @@ mod tests {
         assert!(render_wav_by_id("or-sfx-tick").is_some());
     }
 
+    /// The renderer and the catalogue name the same sounds, and only those.
+    ///
+    /// The label, the summary and the tags used to be duplicated in both places.
+    /// Removing them from here leaves one risk in their place: a sound added to
+    /// this list that the catalogue does not describe would ship with no name, and
+    /// a sound the catalogue describes that this list cannot render would be a row
+    /// a person can add and never hear. Both directions are asserted.
+    #[test]
+    fn the_catalogue_and_this_renderer_name_the_same_sounds() {
+        let catalogue: Vec<&str> = or_core::ASSETS
+            .iter()
+            .filter(|entry| entry.kind == or_core::AssetKind::SoundEffect)
+            .map(|entry| entry.id)
+            .collect();
+        let rendered: Vec<&str> = SFX_SOUNDS.iter().map(|spec| spec.id).collect();
+        assert_eq!(
+            rendered, catalogue,
+            "the rendered sounds and the catalogue's sound effects must be one list, in one order"
+        );
+    }
+
     /// Every generated id is spelled the way the catalogue spells it.
     #[test]
     fn every_generated_sound_is_named_after_its_catalogue_entry() {
@@ -487,8 +489,13 @@ mod tests {
                 "{} is not a bundled effect id",
                 spec.id
             );
-            assert!(!spec.label.is_empty(), "{} has no label", spec.id);
-            assert!(!spec.tags.is_empty(), "{} has no tags", spec.id);
+            // The words a person reads live in the catalogue; what this module
+            // has to answer is that the catalogue carries them for the id it renders.
+            let entry = or_core::asset_entry(spec.id)
+                .unwrap_or_else(|| panic!("{} is rendered but not in the catalogue", spec.id));
+            assert!(!entry.label.is_empty(), "{} has no label", spec.id);
+            assert!(!entry.summary.is_empty(), "{} has no summary", spec.id);
+            assert!(!entry.tags.is_empty(), "{} has no tags", spec.id);
         }
     }
 }

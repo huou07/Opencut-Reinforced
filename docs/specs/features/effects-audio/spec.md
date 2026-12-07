@@ -1810,6 +1810,14 @@ CLI without a second code path.
   A version 13 file still opens and is rewritten as version 14, and the old `"value"`
   spelling is read without a migration.
 
+- **R-ONE-WORD** A generated sound's label, summary and tags MUST be recorded once,
+  in the catalogue, and the renderer MUST NOT repeat them. Measured 2026-12-08:
+  `crates/or_audio/src/sfx.rs:73` carried all three strings for all seven effects,
+  identical to `crates/or_core/src/asset_catalog.rs:336` and onward, so an edit to
+  either copy left the library describing a sound the renderer no longer made.
+  `SfxSpec` now carries `id`, `shape` and `duration_milliseconds` only, and one lane
+  asserts the two lists are the same sounds in the same order.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -1936,6 +1944,7 @@ CLI without a second code path.
 | AC47 | `crates/or_core/src/timeline.rs::{a_muted_bus_is_silent_even_when_it_holds_a_room, a_bus_mute_and_solo_are_written_only_when_they_are_set}`, `crates/or_app_bridge/src/preview.rs::a_muted_bus_contributes_nothing_and_unmuting_restores_it` (**proven red**: the mute branch removed leaves the room's tail at 0.00003067973855834146), `crates/or_app_bridge/src/api/timeline.rs::editing_a_room_leaves_the_mute_and_solo_alone`, `crates/or_cli/tests/commands.rs::a_bus_can_be_muted_and_soloed_without_losing_its_room`, `apps/or_app/test/track_bus_picker_test.dart::{muting a group sends both flags, and only mute changed, the mute switch is lit between presses, a group with no mute control where a track has no group}` (**proven red**: the write not folded back into the dialog leaves the chip unlit — `Expected: true Actual: <false>`) | unit, cli, widget |
 | AC37 | `crates/or_core/src/transition_preset.rs::tests::{a_preset_remembers_which_cut_it_was_captured_from, a_preset_file_without_a_side_reads_as_the_incoming_cut}`, `crates/or_app_bridge/src/api/effect_library.rs::tests::the_cut_a_preset_was_captured_from_survives_into_the_view`, `crates/or_cli/tests/semantic_cli.rs::a_transition_preset_is_saved_from_a_cut_and_comes_back_exact` (both edges through one clip; **proven red** on the side being dropped at save), `apps/or_app/test/widget_test.dart::a preset saved from the outgoing cut lands on the outgoing cut` (**proven red**: `Expected: fadeThroughBlack / Actual: none`) | unit, cli, widget |
 | AC38 | `crates/or_core/src/application/tests/linking.rs::linking_a_clip_that_is_already_in_a_group_does_not_strand_its_old_partner` (**proven red**: the abandoned member kept the old group id and the file would not decode), `apps/or_app/test/widget_test.dart::{a group draws a bracket around the clips it holds, an unlinked clip draws no bracket, a group with one member loaded draws no bracket}` (**proven red** twice: the walk skipping every named group draws no join; removing the `members.length < 2` guard draws a bracket around a single loaded clip) | unit, widget |
+| R-ONE-WORD | `crates/or_audio/src/sfx.rs::the_catalogue_and_this_renderer_name_the_same_sounds` — the rendered ids and the catalogue's sound-effect ids must be one list in one order; `::every_generated_sound_is_named_after_its_catalogue_entry` also asserts the catalogue carries a non-empty label, summary and tags for every rendered id. **Proven red** by renaming one rendered id: `assertion left == right failed … left: [… "or-sfx-chime-extra"] / right: [… "or-sfx-chime"]` | Rust unit |
 
 
 Recorded test gaps: no CPU-cost measurement of keyframe sampling under load; no

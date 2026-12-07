@@ -37,6 +37,8 @@ same −1 dBFS ceiling — and it renders a complete RIFF/WAVE file:
 pub const SAMPLE_RATE: u32 = 48_000;
 pub const CEILING: f64 = 0.891;
 pub const SFX_SOUNDS: &[SfxSpec];           // the seven, using the CATALOGUE ids
+                                            // (the label, summary and tags live only in
+                                            // the catalogue since 2026-12-08, §111)
 pub fn render_wav(spec: &SfxSpec) -> Vec<u8>;
 pub fn render_wav_by_id(id: &str) -> Option<Vec<u8>>;
 pub fn bytes_sha256(bytes: &[u8]) -> String;
