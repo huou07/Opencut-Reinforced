@@ -5631,6 +5631,49 @@ purpose (the variable is checked where it is built).
 Verification: Dart `+1260 ~6: All tests passed!`, `flutter analyze --no-pub lib`
 clean, `bash scripts/check-repo.sh` green.
 
+## 102. Two workflows decided which take was theirs, in two copies
+
+The music generator and the narrating workflow both synthesise a file, import it,
+and then have to find it again before placing it on a track. Both did that with a
+private copy of the same two functions:
+
+```
+apps/or_app/lib/production/music_dialog.dart       _findImportedMedia, _mediaDurationMs
+apps/or_app/lib/production/voiceover_service.dart  _findImportedMedia, _mediaDurationMs
+```
+
+A normalised comparison of the two copies showed `_mediaDurationMs` identical to
+the character and `_findImportedMedia` identical apart from the `widget.` prefix on
+the gateway. Two copies of a rule that decides WHICH library item gets placed is
+the shape that lets one workflow pick the take it just made and the other pick the
+take before it — and nothing in the repo would notice, because each copy is only
+exercised through its own dialog.
+
+Both now call `apps/or_app/lib/support/findImportedMedia` (and `mediaPlacementMs`)
+in the new `apps/or_app/lib/support/imported_media.dart`. The move is deliberately
+behaviour-preserving, and the doc comment records the two decisions the copy had
+made implicitly but never stated: the newest page is read last-first because the
+import that just happened is the LAST row, and a row whose path merely ends in the
+same file name is a match because a `content://` or percent-escaped URI cannot be
+compared as a path.
+
+`apps/or_app/test/imported_media_test.dart` (nine lanes) pins both: the newest
+match wins even when an older row is the exact path, a same-named file elsewhere
+is still found, only the last page is read when the library is longer than one
+(`offsetsAsked == [0, 151]` for 251 items), a path that is not in the library
+answers nothing, a file shorter than the measurement is placed at its own length
+(a narrator reads past the end of the file that was written), a measured length
+shorter than the file is kept, a file with no duration falls back to the
+measurement, and a container duration is used when no audio stream was probed.
+**Proven red** by walking the page forwards instead of backwards:
+`Expected: 'newer' / Actual: 'exact-but-older'` in two lanes. The page size in the
+second lane is asserted through the fake's record of the offsets it was asked for,
+so a change from "last page" to "every page" fails rather than quietly costing a
+loop.
+
+Verification: Dart `+1269 ~6: All tests passed!`, `flutter analyze --no-pub lib`
+clean, `bash scripts/check-repo.sh` green.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

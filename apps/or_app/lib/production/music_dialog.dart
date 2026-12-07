@@ -5,6 +5,7 @@ import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
+import '../support/imported_media.dart';
 import '../support/timeline_labels.dart';
 import 'ducking_service.dart';
 import 'music_prompt.dart';
@@ -216,7 +217,11 @@ class _MusicDialogState extends State<MusicDialog> {
       bed.path,
     );
     current = await _advance(current, imported, 'import the music bed');
-    final media = await _findImportedMedia(bed.path);
+    final media = await findImportedMedia(
+      widget.gateway,
+      widget.session,
+      bed.path,
+    );
     if (media == null) {
       throw const MusicException('The music bed was imported but not found.');
     }
@@ -234,7 +239,7 @@ class _MusicDialogState extends State<MusicDialog> {
       throw const MusicException('The new music track was not found.');
     }
     final trackId = audioTracks.last.trackId;
-    final durationMs = _mediaDurationMs(media, bed.durationMs);
+    final durationMs = mediaPlacementMs(media, bed.durationMs);
     final inserted = await widget.gateway.insertTimelineClip(
       widget.session,
       current,
@@ -308,41 +313,6 @@ class _MusicDialogState extends State<MusicDialog> {
       );
     }
     return result.view ?? await widget.gateway.summary(widget.session);
-  }
-
-  Future<ProjectMediaItem?> _findImportedMedia(String path) async {
-    var page = await widget.gateway.listMediaPage(
-      widget.session,
-      offset: 0,
-      limit: 100,
-    );
-    if (page.totalCount > 100) {
-      page = await widget.gateway.listMediaPage(
-        widget.session,
-        offset: page.totalCount - 100,
-        limit: 100,
-      );
-    }
-    final expected = Uri.file(path).toString();
-    final name = path.split('/').last;
-    for (final item in page.items.reversed) {
-      if (item.sourceUri == expected ||
-          item.sourceUri.endsWith(name) ||
-          (Uri.tryParse(item.sourceUri)?.toFilePath() == path)) {
-        return item;
-      }
-    }
-    return null;
-  }
-
-  int _mediaDurationMs(ProjectMediaItem media, int measuredMs) {
-    final duration = media.firstAudioDuration ?? media.containerDuration;
-    if (duration == null || duration.denominator == 0) return measuredMs;
-    final mediaMs =
-        (duration.numerator * BigInt.from(1000)) ~/
-        BigInt.from(duration.denominator);
-    if (mediaMs <= BigInt.zero) return measuredMs;
-    return mediaMs.toInt() < measuredMs ? mediaMs.toInt() : measuredMs;
   }
 
   @override

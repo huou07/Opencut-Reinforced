@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
+import '../support/imported_media.dart';
 import '../support/host_platform.dart';
 
 /// One installed macOS voice as `say -v ?` reports it.
@@ -561,13 +562,13 @@ class VoiceoverApplier {
         imported,
         'import narration line ${line.index}',
       );
-      final media = await _findImportedMedia(session, line.path);
+      final media = await findImportedMedia(gateway, session, line.path);
       if (media == null) {
         throw VoiceoverException(
           'Narration line ${line.index} was imported but not found in the library.',
         );
       }
-      final duration = _mediaDurationMs(media, line.durationMs);
+      final duration = mediaPlacementMs(media, line.durationMs);
       final inserted = await gateway.insertTimelineClip(
         session,
         current,
@@ -627,40 +628,6 @@ class VoiceoverApplier {
       );
     }
     return result.view ?? await gateway.summary(session);
-  }
-
-  Future<ProjectMediaItem?> _findImportedMedia(
-    ProjectSessionHandle session,
-    String path,
-  ) async {
-    var page = await gateway.listMediaPage(session, offset: 0, limit: 100);
-    if (page.totalCount > 100) {
-      page = await gateway.listMediaPage(
-        session,
-        offset: page.totalCount - 100,
-        limit: 100,
-      );
-    }
-    final expected = Uri.file(path).toString();
-    final name = path.split('/').last;
-    for (final item in page.items.reversed) {
-      if (item.sourceUri == expected ||
-          item.sourceUri.endsWith(name) ||
-          (Uri.tryParse(item.sourceUri)?.toFilePath() == path)) {
-        return item;
-      }
-    }
-    return null;
-  }
-
-  int _mediaDurationMs(ProjectMediaItem media, int measuredMs) {
-    final duration = media.firstAudioDuration ?? media.containerDuration;
-    if (duration == null || duration.denominator == 0) return measuredMs;
-    final mediaMs =
-        (duration.numerator * BigInt.from(1000)) ~/
-        BigInt.from(duration.denominator);
-    if (mediaMs <= BigInt.zero) return measuredMs;
-    return mediaMs.toInt() < measuredMs ? mediaMs.toInt() : measuredMs;
   }
 }
 
