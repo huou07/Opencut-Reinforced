@@ -1496,13 +1496,7 @@ fn render_composition_job(response: &ExportResponse, json: bool) -> Result<Strin
     if json {
         return Ok(json_string(json!({
             "job_id": job.id.to_string(),
-            "state": match job.state {
-                JobState::Queued => "queued",
-                JobState::Running => "running",
-                JobState::Succeeded => "succeeded",
-                JobState::Failed => "failed",
-                JobState::Cancelled => "cancelled",
-            },
+            "state": job.state.name(),
             "progress_completed": job.progress.map(|progress| progress.completed),
             "progress_total": job.progress.map(|progress| progress.total),
             "detail": job.detail,
@@ -4984,7 +4978,7 @@ fn run_export_status(args: &[OsString], json: bool) -> Result<String, CliError> 
         ))
     } else {
         Ok(match (&response.job, response.message.as_str()) {
-            (Some(job), _) => format!("Export {}: {}.", job.id, job_state_label(job.state)),
+            (Some(job), _) => format!("Export {}: {}.", job.id, JobState::name(job.state)),
             (None, message) => format!("Export {job_id}: {message}"),
         })
     }
@@ -5026,13 +5020,12 @@ fn run_export_cancel(args: &[OsString], json: bool) -> Result<String, CliError> 
     } else {
         Ok(format!(
             "Export {job_id}: {}.",
-            job_state_label(
-                response
-                    .job
-                    .as_ref()
-                    .map(|job| job.state)
-                    .unwrap_or(JobState::Cancelled)
-            )
+            response
+                .job
+                .as_ref()
+                .map(|job| job.state)
+                .unwrap_or(JobState::Cancelled)
+                .name()
         ))
     }
 }
@@ -5162,16 +5155,6 @@ fn parse_export_quality(value: &OsStr, json: bool) -> Result<ExportQuality, CliE
             json,
             "--quality must be `quality` or `speed`",
         )),
-    }
-}
-
-fn job_state_label(state: JobState) -> &'static str {
-    match state {
-        JobState::Queued => "queued",
-        JobState::Running => "running",
-        JobState::Succeeded => "succeeded",
-        JobState::Failed => "failed",
-        JobState::Cancelled => "cancelled",
     }
 }
 

@@ -14,7 +14,7 @@ use or_core::{
     ApplicationRequest, ApplicationResponse, AudioSettings, CacheArtifactKind, CaptionFileFormat,
     ClipContent, ClipId, ClipSettings, CommandEnvelope, CompositionSourceKind, CompositionState,
     CompressorSettings, EchoSettings, EffectReference, EqSettings, ExportRequest, ExportResponse,
-    FontIdentity, ImportedCaption, JobId, JobSnapshot, JobState, KeyframeTrack, MediaArtifactEvent,
+    FontIdentity, ImportedCaption, JobId, JobSnapshot, KeyframeTrack, MediaArtifactEvent,
     MediaArtifactEventState, MediaArtifactRequest, MediaArtifactRequestState, MediaArtifactService,
     MediaId, MediaItem, MediaStreamMetadata, OperationError, OperationErrorCode,
     ProjectFileSession, ProjectId, ProjectInstanceId, ProjectRecoveryError, ProjectRevision,
@@ -3079,16 +3079,9 @@ fn export_job_view(response: ExportResponse) -> ProjectExportJobView {
         job_id: job
             .as_ref()
             .map_or_else(String::new, |job| job.id.to_string()),
-        state: job.as_ref().map_or_else(String::new, |job| {
-            match job.state {
-                JobState::Queued => "queued",
-                JobState::Running => "running",
-                JobState::Succeeded => "succeeded",
-                JobState::Failed => "failed",
-                JobState::Cancelled => "cancelled",
-            }
-            .to_owned()
-        }),
+        state: job
+            .as_ref()
+            .map_or_else(String::new, |job| job.state.name().to_owned()),
         progress_completed: job
             .as_ref()
             .and_then(|job: &JobSnapshot| job.progress.map(|progress| progress.completed)),

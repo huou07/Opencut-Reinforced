@@ -217,14 +217,13 @@ pub(crate) fn transcription_job_view(job: JobSnapshot) -> ProjectTranscriptionJo
     }
 }
 
+/// The job state's name, for the callers inside this crate that used to spell it.
+///
+/// Kept as a function rather than deleted so the two modules that already import
+/// it (`project_transcription.rs`) keep their call sites; the arms live in
+/// `or_core::JobState::name`.
 pub(crate) fn job_state_name(state: JobState) -> &'static str {
-    match state {
-        JobState::Queued => "queued",
-        JobState::Running => "running",
-        JobState::Succeeded => "succeeded",
-        JobState::Failed => "failed",
-        JobState::Cancelled => "cancelled",
-    }
+    state.name()
 }
 
 pub(crate) fn transcription_proposal_view(

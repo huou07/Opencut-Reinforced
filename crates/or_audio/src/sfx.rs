@@ -20,8 +20,6 @@
 //!   full scale ([`CEILING`] is −1 dBFS), so an effect can sit under a music bed
 //!   without the sum clipping.
 
-use sha2::{Digest, Sha256};
-
 /// The sample rate every effect is written at.
 ///
 /// The engine's own rate, so an imported effect needs no resampling to sit beside
@@ -148,23 +146,6 @@ pub fn render_wav(spec: &SfxSpec) -> Vec<u8> {
 /// Renders an effect by id, or `None` for an id this build does not generate.
 pub fn render_wav_by_id(id: &str) -> Option<Vec<u8>> {
     sfx_spec(id).map(render_wav)
-}
-
-/// The SHA-256 of an effect's bytes, lowercase hex.
-///
-/// The same form the catalogue records, so a caller can verify a render without
-/// knowing how a hash is spelled.
-pub fn bytes_sha256(bytes: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    let digest: [u8; 32] = hasher.finalize().into();
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut text = String::with_capacity(64);
-    for byte in digest {
-        text.push(HEX[(byte >> 4) as usize] as char);
-        text.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    text
 }
 
 fn render_samples(spec: &SfxSpec, sample_rate: u32) -> Vec<f64> {
@@ -358,7 +339,7 @@ mod tests {
             );
             assert_eq!(
                 entry.source.sha256,
-                bytes_sha256(&rendered),
+                or_core::sha256_hex(&rendered),
                 "{} renders different bytes than the catalogue records",
                 spec.id
             );
@@ -378,7 +359,7 @@ mod tests {
                 rendered.len()
             );
             assert_eq!(
-                bytes_sha256(&rendered),
+                or_core::sha256_hex(&rendered),
                 *sha256,
                 "{id} renders different bytes than the catalogue records"
             );

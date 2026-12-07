@@ -522,6 +522,16 @@ set from the other.
   with any other: `motion_scene_new` opened a FIXED `or-motion-empty` folder, so two
   requests at once wrote into one directory.
 
+- **R-ONE-KIND-NAME** A motion node kind MUST be written with one name, and that
+  name MUST be the one the scene file stores. Measured 2026-12-08:
+  `crates/or_motion/src/lib.rs:1051` and
+  `crates/or_app_bridge/src/api/motion_library.rs:1127` each held the same seven-arm
+  match, while the stored spelling comes from
+  `#[serde(rename_all = "snake_case")]` — so a kind added to one copy would have
+  been drawn by whatever the other said. `node_kind_name` is now `pub` in
+  `or_motion` and the bridge calls it, and a lane serialises every kind and requires
+  the hand-written name to match.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -562,6 +572,7 @@ set from the other.
 | R28b | `crates/or_core/src/composition_link.rs::tests::a_second_source_cannot_take_a_media_items_row_without_saying_so` | unit |
 | R23 | `crates/or_motion/src/lib.rs::{a_path_with_drawn_geometry_is_valid, a_path_node_without_geometry_is_refused, a_path_that_starts_without_a_move_is_refused, a_path_coordinate_outside_the_bound_is_refused, a_path_holding_too_many_segments_is_refused, a_size_on_a_path_is_refused_because_it_would_be_ignored, geometry_on_a_non_path_node_is_refused, a_paths_bounds_include_its_control_points, an_empty_path_has_no_bounds, a_version_four_scene_still_parses_and_validates}`, `crates/or_motion/src/edit.rs::{a_paths_editor_box_sits_on_its_own_geometry, a_path_offers_an_outline_but_not_a_resize_handle}`. Limits: `MAX_MOTION_PATH_SEGMENTS` 4096, `MAX_MOTION_PATH_COORDINATE` 100000, `MAX_SVG_BYTES` 4 MiB, `MAX_SVG_CANVAS_EDGE` 8192. Schema 5; versions 1–4 parse unchanged | unit |
 | AC15 | `crates/or_cli/tests/semantic_cli.rs::motion_publish_refreshes_a_render_whose_source_moved` (one lane through the whole verb: refusal before, render, `current` after, stale again after a second edit, the sweep's skip with its reason, and the empty sweep's message). **Proven red four ways**: not re-recording (`left: String("stale") right: String("current")`), rendering a current link (`refreshing a current render must be refused`), sweeping only the stale links (`left: Some(0) right: Some(1)`), and no message on an empty sweep (`and it says so: {"refreshed":[],"skipped":[…]}`) | cli |
+| R-ONE-KIND-NAME | `crates/or_motion/src/lib.rs::tests::every_node_kind_is_reported_the_way_it_is_stored` — every kind serialises to the string `node_kind_name` answers, and the seven names are distinct. **Proven red** by shortening one arm: `left: "rect" / right: "rectangle"` | Rust unit |
 
 Recorded test gaps: no per-version golden-frame comparison is automated beyond
 parse-and-validate; byte-identity across thread counts is asserted by the raster

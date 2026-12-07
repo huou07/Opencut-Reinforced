@@ -1048,7 +1048,14 @@ pub fn duration_milliseconds(duration: RationalTime) -> i64 {
     (numerator / denominator) as i64
 }
 
-fn node_kind_name(kind: MotionNodeKind) -> &'static str {
+/// The name a motion node's kind is written as, everywhere it is written.
+///
+/// A scene file stores it, the CLI prints it and the app draws it (through
+/// `crates/or_app_bridge/src/api/motion_library.rs`), so this string is a
+/// contract rather than a description. It was defined twice — here and in the
+/// bridge — with the same seven arms; a kind added to one copy would have been a
+/// node the bridge named `unknown` while the scene file named it properly.
+pub fn node_kind_name(kind: MotionNodeKind) -> &'static str {
     match kind {
         MotionNodeKind::Group => "group",
         MotionNodeKind::Text => "text",
@@ -1598,6 +1605,44 @@ mod schema_version_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The name a node's kind is written as, tied to the wire format it describes.
+    ///
+    /// `node_kind_name` is hand-written and the scene file's spelling comes from
+    /// `#[serde(rename_all = "snake_case")]`, so the two could disagree — a node
+    /// stored as `rectangle` and reported as `rect` is one scene described two
+    /// ways, and the bridge that draws the tree had its own copy of the seven arms
+    /// until 2026-12-08. This asserts the hand-written name IS the stored name for
+    /// every kind, which is the only thing that makes one spelling safe.
+    #[test]
+    fn every_node_kind_is_reported_the_way_it_is_stored() {
+        const KINDS: [MotionNodeKind; 7] = [
+            MotionNodeKind::Group,
+            MotionNodeKind::Text,
+            MotionNodeKind::Rectangle,
+            MotionNodeKind::Ellipse,
+            MotionNodeKind::Arrow,
+            MotionNodeKind::Image,
+            MotionNodeKind::Path,
+        ];
+        for kind in KINDS {
+            let stored = serde_json::to_string(&kind).expect("a kind serialises");
+            let stored = stored.trim_matches('"');
+            assert_eq!(
+                node_kind_name(kind),
+                stored,
+                "{kind:?} is stored as {stored} and reported as {}",
+                node_kind_name(kind)
+            );
+        }
+        let reported: Vec<&str> = KINDS.iter().map(|kind| node_kind_name(*kind)).collect();
+        let unique: std::collections::HashSet<&str> = reported.iter().copied().collect();
+        assert_eq!(
+            unique.len(),
+            KINDS.len(),
+            "two kinds share a name, so a tree cannot tell them apart: {reported:?}"
+        );
+    }
 
     const SCENE_ID: &str = "6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f";
 

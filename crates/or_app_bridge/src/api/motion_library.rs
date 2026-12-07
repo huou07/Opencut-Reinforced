@@ -1095,7 +1095,7 @@ fn node_views(scene: &MotionScene) -> Vec<MotionSceneNodeView> {
             let strokeable = node.is_strokeable();
             MotionSceneNodeView {
                 node_id: node.node_id,
-                kind: node_kind_name(node.kind),
+                kind: or_motion::node_kind_name(node.kind).to_owned(),
                 text: node.text,
                 x: node.position.x,
                 y: node.position.y,
@@ -1122,19 +1122,6 @@ fn node_views(scene: &MotionScene) -> Vec<MotionSceneNodeView> {
             }
         })
         .collect()
-}
-
-fn node_kind_name(kind: or_motion::MotionNodeKind) -> String {
-    match kind {
-        or_motion::MotionNodeKind::Group => "group",
-        or_motion::MotionNodeKind::Text => "text",
-        or_motion::MotionNodeKind::Rectangle => "rectangle",
-        or_motion::MotionNodeKind::Ellipse => "ellipse",
-        or_motion::MotionNodeKind::Arrow => "arrow",
-        or_motion::MotionNodeKind::Image => "image",
-        or_motion::MotionNodeKind::Path => "path",
-    }
-    .to_owned()
 }
 
 fn render_preview(

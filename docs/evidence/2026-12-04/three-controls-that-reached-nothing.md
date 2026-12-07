@@ -6169,6 +6169,86 @@ six tracks that way rather than filling the whole state class.
 Verification: Dart `+1317 ~6: All tests passed!`, `flutter analyze --no-pub lib`
 clean.
 
+## 114. The tree in the app spelled a motion node's kind for itself, and one digest had two writers
+
+Two copies found by the body-hash scan over `crates/`, both answering a question a
+contract depends on.
+
+**The node kind.** `crates/or_motion/src/lib.rs:1051` and
+`crates/or_app_bridge/src/api/motion_library.rs:1127` each held the same seven-arm
+`match` mapping `MotionNodeKind` to `"group"`, `"text"`, `"rectangle"`, `"ellipse"`,
+`"arrow"`, `"image"`, `"path"`. The scene file's spelling comes from
+`#[serde(rename_all = "snake_case")]`, so those strings are a contract: a kind added
+to the renderer's copy would be drawn in the app's tree as whatever the bridge's
+copy said, or fail to compile there and be noticed only on the day it mattered.
+`node_kind_name` is now `pub` in `or_motion` and the bridge calls it.
+
+**The digest.** `crates/or_audio/src/sfx.rs:157` carried `bytes_sha256` — its own
+`Sha256` + manual lowercase-hex loop — identical to
+`crates/or_core/src/digest.rs:15 sha256_hex`, which exists precisely because "a
+digest that two writers spelled differently is a digest that can never match"
+(its own module comment). The sound renderer now calls
+`or_core::sha256_hex`, and `crates/or_audio/Cargo.toml` lost its `sha2` dependency
+along with the comment explaining why it had one.
+
+**A new lane closes the hole the copy was hiding.** The hand-written names and the
+stored ones could disagree without anything noticing, because no lane compared
+them. `crates/or_motion/src/lib.rs::tests::every_node_kind_is_reported_the_way_it_is_stored`
+serialises every kind with `serde_json` and requires `node_kind_name` to answer the
+same string, and requires the seven names to be distinct. **Proven red** by
+shortening one arm: `assertion left == right failed: Rectangle is stored as
+rectangle and reported as rect / left: "rect" / right: "rectangle"`.
+
+Verification: `cargo test --workspace` 97 `test result: ok`, 0 failures (including
+the doc-tests that caught the private-function mistake on the first attempt:
+`error[E0603]: function node_kind_name is private`); `cargo fmt --all` clean;
+`cargo test -p or_audio --lib` still reproduces all seven catalogue digests, which
+is what proves the shared hasher produces the recorded bytes.
+
+**The Debian gate for this commit was RED, and the reason is worth keeping.**
+`== clippy FAILED` with `error: empty line after doc comment` at
+`crates/or_audio/src/sfx.rs:154` — removing `bytes_sha256` left its doc comment
+above the blank line, and a crate with no `-D warnings` run behind the local
+`cargo test` never noticed. The gate's clippy leg is the only thing that did, which
+is exactly why the byte-for-byte gates exist. Fixed by deleting the orphan comment
+(and never by adding an `#[allow]`); the same commit also needed
+`JobState` dropped from an import list in
+`crates/or_app_bridge/src/api/project.rs:17` once §115 stopped using it — both
+caught by `cargo clippy --workspace --all-targets -- -D warnings`, which is the
+local form of the gate's clippy leg and now part of this session's pre-commit list.
+
+## 115. Four surfaces spelled a job's state, and one of them was the wire format
+
+`JobState` is stored with `#[serde(rename_all = "snake_case")]`, so `"queued"`,
+`"running"`, `"succeeded"`, `"failed"`, `"cancelled"` are the wire format rather
+than a description of it. The same five arms were written out four times:
+
+```
+crates/or_cli/src/commands.rs:1500        the `export status --json` reply
+crates/or_cli/src/commands.rs:5168        job_state_label
+crates/or_app_bridge/src/api/views.rs:220 job_state_name
+crates/or_app_bridge/src/api/project.rs:3084  the transcription reply
+```
+
+A job is the one thing a person watches from two places at once — the CLI's
+`or export status` and the app's job centre — so a state renamed in one of those
+four would be a job that finished in one view and was still running in the other,
+with nothing to compare.
+
+`or_core::JobState::name()` now owns the five arms, and all four sites call it. The
+bridge keeps `job_state_name` as a one-line forwarder rather than deleting it,
+because two modules already import it.
+
+A new lane closes the assumption the copies hid — that the hand-written words are
+the stored ones. `crates/or_core/src/jobs.rs::tests::every_job_state_is_named_the_way_it_is_stored`
+serialises every state and requires `name()` to answer the same string, and
+requires the five names to be distinct. **Proven red** by renaming one arm:
+`assertion left == right failed: Succeeded is stored as succeeded and named
+success / left: "success" / right: "succeeded"`.
+
+Verification: `cargo test --workspace` 97 `test result: ok`, 0 failures; `cargo fmt
+--all` clean.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

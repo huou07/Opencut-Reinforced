@@ -1935,7 +1935,6 @@ dependencies = [
  "cpal",
  "or_core",
  "or_runtime",
- "sha2",
 ]
 
 [[package]]
