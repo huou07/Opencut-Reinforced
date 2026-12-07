@@ -4870,6 +4870,22 @@ language would pass this sweep and fail for a user.
 
 ## What was NOT done, and why
 
+- **The export dialog's action bar overflows by 11 px at 320 wide with 200 % text.**
+  Measured 2026-12-07 through a journey that answers the whole export question at that
+  size: `A RenderFlex overflowed by 11 pixels on the right.`, a
+  `RenderFlex(… mainAxisAlignment: end … size: Size(274.0, 40.0))`, with `Continue`
+  clipped so the last step of an export could not be read or pressed. The bar is the
+  framework's own `OverflowBar` inside `AlertDialog`. **Two attempts failed and were
+  reverted**: giving the dialog ONE action (a `Wrap`, then a `Column`) changed nothing —
+  the same 11 px at the same 274 px width, from the same render object — so the widget
+  being edited is not the row that overflows, and the next attempt must first prove
+  which render object is at fault (a `FlutterError.onError` capture inside a widget lane
+  at 320x440 with 200 % text, not a journey). A probe that mounted a bare `AlertDialog`
+  with the same three shapes in a plain `MaterialApp` overflowed by 24 px on the
+  BOTTOM for all three, i.e. it does not reproduce the product's layout at all. The
+  journey `scripts/ui_scenarios/export-phone-200.json` was deleted rather than committed
+  red, because a failing lane that names the wrong cause is worse than no lane.
+
 - **No new crate, manager, service or abstraction.** The sequence removal is a
   callback on the panel that already knows which sequence is open.
 - **No project-format change.** Every verb used here already existed and already
