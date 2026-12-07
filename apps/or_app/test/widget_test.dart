@@ -8218,6 +8218,54 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('undoing nothing says the same thing from every surface', (
+    tester,
+  ) async {
+    // The shell intercepted `NOTHING_TO_UNDO` and `NOTHING_TO_REDO` with its own
+    // sentences while `project_error_message.dart` owned two more, in a different
+    // voice, so the same refusal read two ways depending on which button produced
+    // it: "Nothing to undo. This project has no earlier change in this session."
+    // from the palette, "There is nothing to undo: this project has no change
+    // behind it yet." from anything that showed the mapped sentence.
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway();
+    final picker = _FakeProjectPicker()..savePath = '/tmp/undo-nothing.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Undo nothing');
+
+    // Nothing has been edited, so the engine refuses both.
+    for (final (label, sentence) in const [
+      (
+        'Undo Project Change',
+        'There is nothing to undo: this project has no change behind it yet.',
+      ),
+      (
+        'Redo Project Change',
+        'There is nothing to redo: nothing has been undone since the last edit.',
+      ),
+    ]) {
+      await tester.tap(find.byKey(const ValueKey('open-command-palette')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('command-palette-query')),
+        label,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(
+          ValueKey('command-${label.toLowerCase().replaceAll(' ', '-')}'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(sentence), findsOneWidget, reason: label);
+      expect(
+        find.textContaining('This project has no earlier change'),
+        findsNothing,
+        reason: 'the shell must not keep a second sentence for $label',
+      );
+    }
+  });
+
   testWidgets('a build without an H.264 encoder exports WebM and says why', (
     tester,
   ) async {

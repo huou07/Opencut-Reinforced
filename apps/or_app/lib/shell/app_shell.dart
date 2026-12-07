@@ -2482,7 +2482,7 @@ class _AppShellState extends State<AppShell> {
       _showUnavailable(error.message);
       return null;
     } catch (_) {
-      _showUnavailable('An output location could not be selected.');
+      _showUnavailable(exportLocationUnavailableSentence);
       return null;
     }
   }
@@ -4201,30 +4201,19 @@ class _AppShellState extends State<AppShell> {
             'The project changed while this action was open. The current state is refreshed; this action was not retried.',
             onFailure,
           );
-        } else if (result.errorCode == 'MEDIA_NOT_FOUND') {
-          _reportProjectActionFailure(
-            'The selected media file could not be found. Check that the source still exists.',
-            onFailure,
-          );
-        } else if (result.errorCode == 'NOTHING_TO_UNDO') {
-          // The domain error is a sentence fragment; surface it as a complete,
-          // sentence-case message rather than the lowercase engine text.
-          _reportProjectActionFailure(
-            'Nothing to undo. This project has no earlier change in this session.',
-            onFailure,
-          );
-        } else if (result.errorCode == 'NOTHING_TO_REDO') {
-          _reportProjectActionFailure(
-            'Nothing to redo. Undo a change first.',
-            onFailure,
-          );
         } else {
-          // Everything the inline branches above do not name goes through the
-          // one mapper, so a code with a sentence of its own — `DESTINATION_BUSY`,
-          // `DESTINATION_EXISTS`, `RECOVERY_REQUIRED`, `LOCAL_IPC_ERROR` — reads
-          // the same whichever surface failed. Before this the save path passed
-          // the gateway's raw text through, so the "locked by another program"
-          // sentence existed and was unreachable from the button that produces it.
+          // Every code except `REVISION_CONFLICT` goes through the one mapper,
+          // so a code with a sentence of its own reads the same whichever
+          // surface failed. Three were intercepted here instead, and each was
+          // wrong in its own way: `MEDIA_NOT_FOUND` printed `SOURCE_NOT_FOUND`'s
+          // sentence — the words for a file that went missing, about an item
+          // that is no longer in the project — while the mapper already had a
+          // sentence for it; and `NOTHING_TO_UNDO`/`NOTHING_TO_REDO` restated
+          // two sentences the mapper owns, in a different voice, so the same
+          // refusal read two ways depending on which button produced it
+          // (`Nothing to undo. This project has no earlier change in this
+          // session.` here, `There is nothing to undo: this project has no
+          // change behind it yet.` there).
           _reportProjectActionFailure(
             projectErrorMessage(
               ProjectGatewayException(result.errorCode, result.message),
@@ -4336,9 +4325,7 @@ class _AppShellState extends State<AppShell> {
       _showUnavailable(error.message);
       return false;
     } catch (_) {
-      _showUnavailable(
-        'The project is saved on this device, but could not be synchronized to the selected document.',
-      );
+      _showUnavailable(projectSyncFailedSentence);
       return false;
     }
   }
@@ -4355,7 +4342,7 @@ class _AppShellState extends State<AppShell> {
     } on ProjectSafStorageException catch (error) {
       return error.message;
     } catch (_) {
-      return 'The project is saved on this device, but could not be synchronized to the selected document.';
+      return projectSyncFailedSentence;
     }
   }
 

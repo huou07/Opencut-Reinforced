@@ -5094,6 +5094,54 @@ in one app is a real finding, but they are three different questions — install
 a download's progress, and a bound on an encode — and merging them would change wording
 people read today.
 
+## 91. The same refusal was written down three times, in two voices
+
+`apps/or_app/lib/shell/app_shell.dart`'s `_runProjectAction` intercepted three error codes
+with hand-written sentences before falling through to `projectErrorMessage`:
+
+```
+'MEDIA_NOT_FOUND'  -> 'The selected media file could not be found. Check that the source still exists.'
+'NOTHING_TO_UNDO'  -> 'Nothing to undo. This project has no earlier change in this session.'
+'NOTHING_TO_REDO'  -> 'Nothing to redo. Undo a change first.'
+```
+
+**`MEDIA_NOT_FOUND` printed `SOURCE_NOT_FOUND`'s sentence.** That sentence is about a
+FILE that went missing (`apps/or_app/lib/project/project_error_message.dart:455`), while
+the mapper already had one for this code: "That item is no longer in this project. Refresh
+the library to see what it holds." A relink aimed at a media id the project no longer
+holds therefore told the person to check a source path, about an item that is not in the
+project at all.
+
+**The other two had already drifted.**
+`apps/or_app/lib/project/project_error_message.dart:375-378` owns
+`There is nothing to undo: this project has no change behind it yet.` and
+`There is nothing to redo: nothing has been undone since the last edit.` — so the shell's
+`Nothing to undo. This project has no earlier change in this session.` was a second
+answer to the same question, and neither surface could show the other's words.
+
+None of the three had a lane: nothing pinned the shell's sentences, and no journey reached
+an undo on an unchanged project. The branch is deleted; every code except
+`REVISION_CONFLICT` now goes through the mapper, which is where a code's words live.
+
+Lane: `apps/or_app/test/widget_test.dart::undoing nothing says the same thing from every
+surface` runs both palette actions on a project with no edits and asserts the mapper's
+sentence appears, and that the shell's second wording does not. **Proven red** against the
+old branch: `Expected: exactly one matching candidate / Actual: _TextWidgetFinder:<Found 0
+widgets with text "There is nothing to undo: this project has no change behind it yet."` —
+i.e. the palette said the other thing.
+
+**Also unified, found by the same scan.** Two more sentences were written twice:
+`projectSyncFailedSentence` (the save that reached the device but not the document — the
+platform channel's `PROJECT_SYNC_FAILED` map plus two catch-alls in the shell) and
+`exportLocationUnavailableSentence` (the cancelled export location — the shell's export
+path and the illustration dialog's own status line). Both now live in
+`apps/or_app/lib/project/project_file_picker.dart` beside the picker that raises them and
+are imported by both surfaces. No wording changed.
+
+The scan itself: 1 537 distinct string literals of 40–140 characters in
+`apps/or_app/lib`, of which 11 appear in more than one file. That is the whole list, so
+the next person does not have to run it again.
+
 ## What was NOT done, and why
 
 - **The export dialog's action bar overflows by 11 px at 320 wide with 200 % text.**

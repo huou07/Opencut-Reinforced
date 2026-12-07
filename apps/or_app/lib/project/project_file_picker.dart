@@ -155,6 +155,20 @@ class ProjectFileSyncResult {
   final bool verified;
 }
 
+/// What a save that reached the device but not the document says.
+///
+/// One sentence, because three places report it: the platform channel's own code
+/// map below, and two catch-alls in `lib/shell/app_shell.dart` for a throw the
+/// picker did not classify. Three copies of a sentence is three chances to
+/// disagree about what happened to somebody's save.
+/// What a cancelled save of an exported file says, in both places that ask.
+const exportLocationUnavailableSentence =
+    'An output location could not be selected.';
+
+const projectSyncFailedSentence =
+    'The project is saved on this device, but could not be synchronized to the '
+    'selected document.';
+
 class ProjectSafStorageException implements Exception {
   const ProjectSafStorageException(this.message);
 
@@ -836,7 +850,7 @@ class AndroidSafProjectPicker implements ProjectFilePicker {
     'PROJECT_PERMISSION_LOST' => 'Project access is no longer available. Use Open Project to choose the document again.',
     'EXTERNAL_PROJECT_CHANGED' =>
       'The external project changed outside OR. Its changes were preserved.',
-    'PROJECT_SYNC_FAILED' => 'The project is saved on this device, but could not be synchronized to the selected document.',
+    'PROJECT_SYNC_FAILED' => projectSyncFailedSentence,
     'MEDIA_FOLDER_TOO_LARGE' => 'This folder contains more than 64 supported media files. Choose a smaller folder.',
     'MEDIA_FOLDER_EMPTY' =>
       'No supported media files were found in the selected folder.',

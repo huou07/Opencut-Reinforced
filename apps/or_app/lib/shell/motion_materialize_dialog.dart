@@ -5,6 +5,7 @@ import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../project/export_profile.dart';
 import '../project/project_error_message.dart';
+import '../project/project_file_picker.dart';
 import '../project/project_gateway.dart';
 
 /// What a user asked to materialise.
@@ -150,7 +151,7 @@ class _MotionMaterializeDialogState extends State<_MotionMaterializeDialog> {
       if (mounted) {
         setState(() {
           _failed = true;
-          _status = 'An output location could not be selected.';
+          _status = exportLocationUnavailableSentence;
         });
       }
     } finally {
