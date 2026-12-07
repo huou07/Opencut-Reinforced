@@ -304,6 +304,53 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
   });
 
+  testWidgets('a phone at 200 % text keeps the record button on the dialog', (
+    tester,
+  ) async {
+    // The dialog's content was a bare `Column` in a `SizedBox`: at 320 wide with
+    // a 200 % text setting the timer, the buttons, the permission line and the
+    // notice came to 930 px more than the dialog had, so the control that starts
+    // the take was drawn below the screen with nothing to scroll.
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final recorder = _FakeRecorder();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: RecordVoiceDialog(
+            recorder: recorder,
+            temporaryDirectory: () async => Directory.systemTemp,
+            supportDirectory: () async => Directory.systemTemp,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.takeException(), isNull);
+    expect(
+      find.byKey(const ValueKey('record-voice-toggle'), skipOffstage: false),
+      findsOneWidget,
+    );
+    // And it can still be pressed: a lane that only checks the widget exists
+    // would pass with the button laid out under the dialog's own frame. It is
+    // scrolled into view first, because the whole point is that the dialog's own
+    // content now scrolls rather than clipping what does not fit.
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('record-voice-toggle'), skipOffstage: false),
+    );
+    await tester.pump();
+    await tester.tap(
+      find.byKey(const ValueKey('record-voice-toggle'), skipOffstage: false),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(recorder.started, isTrue);
+  });
+
   testWidgets('a denial offers the microphone settings pane', (tester) async {
     final recorder = _FakeRecorder(state: 'denied', requestedState: 'denied');
     await tester.pumpWidget(

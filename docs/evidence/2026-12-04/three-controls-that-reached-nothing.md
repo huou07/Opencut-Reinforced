@@ -4923,6 +4923,43 @@ What this does NOT do: the cloud branch's own picker and the narration-settings 
 mounted from here were not probed at this size; only the local branch and its loading
 sentence were measured.
 
+## 86. The record dialog put the button that starts the take below its own frame
+
+`RecordVoiceDialog` is the surface a person uses to make a narration sample: a
+48 kHz take, previewed, then kept as media or as a reference clip. Its content was a
+bare `Column` inside a `SizedBox` — no scroll view and no `scrollable` on the
+`AlertDialog` — so nothing could move when the content was taller than the dialog.
+
+Measured 2026-12-07 in a widget lane at 320 wide with a 200 % text setting:
+`A RenderFlex overflowed by 24 pixels on the bottom.`, and with the view laid out
+without a phone's inset padding the same column ran 930 px past its box. The control
+that starts the take was below the frame with nothing to scroll to it.
+
+Fixes, both inside the dialog: `scrollable: true`, and the two take buttons moved from
+a centred `Row` into a `Wrap` — at 200 % text `Start recording` + `Play` are 250 px
+wider than the row they sat in, and a centred `Row` draws the second one past the edge
+where, again, nothing can scroll sideways.
+
+Red proof: `apps/or_app/test/voice_recorder_test.dart::a phone at 200 % text keeps the
+record button on the dialog` fails on the old dialog with
+`Expected: null / Actual: FlutterError:<A RenderFlex overflowed by 24 pixels on the
+bottom.>`, and it does not merely check that the widget exists — it scrolls the button
+into view and presses it, because a lane that only checks existence passes with the
+button laid out under the dialog's frame.
+
+**The scanner behind this and section 85** (`/tmp/scan_dialogs.py`) reads every
+`AlertDialog` in `apps/or_app/lib`, takes its `content:` argument, and flags the ones
+whose content contains a `Column(` but neither a `SingleChildScrollView` nor a
+`ListView`, and whose `scrollable` is absent or not `true`. It reports **73 sites, 5
+flagged** — `clip_stagger.dart:127`, `editor_timeline_dialogs.dart:83`,
+`media_provenance_dialog.dart:36`, `app_shell.dart:7325`, `app_shell.dart:9526`. Three
+of those five were probed at 320x440, 320x640 and 1024x360 with 200 % text and NONE
+overflowed (the stagger dialog, the clip-speed dialog, and a fourth that refused to
+mount without a bridge), so the scan names suspects, not defects; the unprobed two are
+`media_provenance_dialog.dart:36` and `app_shell.dart:9526`
+(`_ExportFrameRateDialog`, which already carries `scrollable: true` at `:9646` per the
+2026-11-14 measurement quoted in its own comment).
+
 ## What was NOT done, and why
 
 - **The export dialog's action bar overflows by 11 px at 320 wide with 200 % text.**
