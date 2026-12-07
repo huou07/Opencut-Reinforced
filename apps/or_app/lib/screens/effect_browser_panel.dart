@@ -122,6 +122,9 @@ class EffectBrowserPanel extends StatefulWidget {
 class EffectBrowserPanelState extends State<EffectBrowserPanel> {
   final TextEditingController _query = TextEditingController();
   List<rust.EffectCatalogEntryView> _entries = const [];
+
+  /// Which read is allowed to write the list. See [_load].
+  int _loadGeneration = 0;
   String? _category;
   bool _loading = true;
   String? _error;
@@ -255,12 +258,23 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
 
   @override
   void dispose() {
+    // A read in flight must not setState after the panel is gone, and a read
+    // that lands now belongs to no query this panel is showing.
+    _loadGeneration++;
     _debounce?.cancel();
     _query.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
+    // Every keystroke starts a read after a short debounce, and the reads are
+    // not ordered: a slower earlier query that lands after a later one puts the
+    // WRONG library on screen with the query box naming something else.
+    // Reproduced 2026-12-08 by answering `glow` first and `blur` second while the
+    // box read `glow` — the list drew Blur. The same guard the inspector
+    // (`editor_inspector_panel.dart` `_loadGeneration`) and the animation panel
+    // (`clip_animation_panel.dart` `_generation`) already use.
+    final generation = ++_loadGeneration;
     setState(() {
       _loading = true;
       _error = null;
@@ -270,14 +284,14 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
       final entries = load == null
           ? await rust.listEffects(query: _query.text, category: _category)
           : await load(query: _query.text, category: _category);
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _entries = entries;
         _loading = false;
       });
       unawaited(_loadSwatches(entries));
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _error = 'The library could not be read: $error';
         _loading = false;

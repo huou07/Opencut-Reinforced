@@ -5773,6 +5773,42 @@ by a lane rather than by a note.
 Verification: Dart `+1279 ~6: All tests passed!`, `flutter analyze --no-pub lib`
 clean, `bash scripts/check-repo.sh` green (1 884 tracked files).
 
+## 105. The effects library answered an older question than the one on screen
+
+The Effects panel reads its catalogue on every keystroke behind a 180 ms debounce.
+`_load` awaited whichever query was in the box when it STARTED and then wrote the
+list unconditionally, so the reads were unordered: a slower earlier query landing
+after a later one put the WRONG library on screen while the box still named what
+the person had typed. Reproduced 2026-12-08 with a fake `loadEntries` that answered
+`glow` first and `blur` second — the list drew Blur:
+
+```
+blur:  asked ……………………………… completes LAST   → wrote the list
+glow:  asked after blur ……… completes FIRST  → then overwritten
+```
+
+The same file already knew the hazard elsewhere: `apps/or_app/lib/screens/editor_inspector_panel.dart` guards its loads with `int _loadGeneration = 0` (`:445`,
+`++_loadGeneration` at `:1301`, five `if (!mounted || generation != _loadGeneration)
+return;` checks) and `apps/or_app/lib/screens/clip_animation_panel.dart` with
+`int _generation = 0` (`:53`, `:84`, `:89`). The effects panel had neither, and it
+is the one where a stale answer is most visible, because the query box keeps
+naming the newer text.
+
+`apps/or_app/lib/screens/effect_browser_panel.dart` now increments
+`_loadGeneration` at the start of every read, checks it beside `mounted` on BOTH
+the success and the failure path, and increments it once more in `dispose` so a
+read that lands after the panel is gone belongs to nothing.
+
+`apps/or_app/test/effect_browser_search_test.dart` (two lanes): a slow earlier
+search answering last must not win the list (`Glow` on screen, `Blur` absent), and
+an older read FAILING must not put `effect-browser-error` over a newer list.
+**Proven red** by dropping the generation check:
+`Actual: _TextWidgetFinder:<Found 0 widgets with text "Glow": []>` — the later
+answer had been overwritten by the earlier one, which is exactly the defect.
+
+Verification: Dart `+1281 ~6: All tests passed!`, `flutter analyze --no-pub lib`
+clean.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See
