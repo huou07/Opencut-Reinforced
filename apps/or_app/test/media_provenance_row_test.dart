@@ -165,6 +165,80 @@ void main() {
     expect(find.byKey(const ValueKey('media-provenance-dialog')), findsNothing);
   });
 
+  testWidgets('the origin dialog fits a phone at 200 % text', (tester) async {
+    // A companion record is a list of paths, and one path wraps to two or three
+    // lines at a large text setting. Measured 2026-12-07 at a 320 px window with
+    // a 200 % text setting: `A RenderFlex overflowed by 185 pixels on the bottom.`
+    // — the record a person is meant to be able to CHECK was the part drawn past
+    // the dialog, and there was nothing to scroll.
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 440);
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final item = _item(
+      tool: 'Blender',
+      version: '4.3.2',
+      sourceProject:
+          '/work/a-very-long-folder-name/shot-with-a-long-name.blend',
+      manifest:
+          '/work/a-very-long-folder-name/shot-with-a-long-name.manifest.json',
+      command: 'blender -b scene.blend -o //shot -F PNG -f 1 --engine CYCLES --samples 256',
+      output: '/work/a-very-long-folder-name/shot-with-a-long-name.mp4',
+      record: '/work/a-very-long-folder-name/shot-with-a-long-name.mp4.orprovenance.json',
+    );
+    await tester.pumpWidget(_wrap(item));
+    await tester.tap(find.byKey(const ValueKey('media-actions-m1')));
+    await tester.pumpAndSettle();
+    final overflows = <String>[];
+    final previous = FlutterError.onError;
+    FlutterError.onError = (details) {
+      final text = details.toString();
+      final match = RegExp(r'overflowed by ([0-9.]+) pixels[^.]*')
+          .firstMatch(text);
+      if (match == null) return;
+      final creator = text
+          .split('\n')
+          .firstWhere(
+            (line) => line.contains('file:///home/huou07/Projects/OR/apps'),
+            orElse: () => '',
+          )
+          .trim();
+      overflows.add('${match.group(0)} @ $creator');
+    };
+    await tester.tap(find.byKey(const ValueKey('media-provenance-m1')));
+    await tester.pumpAndSettle();
+    FlutterError.onError = previous;
+    tester.takeException();
+    expect(overflows, isEmpty);
+    for (final key in const [
+      'source-project',
+      'manifest',
+      'command',
+      'record',
+    ]) {
+      await tester.scrollUntilVisible(
+        find.byKey(ValueKey('media-provenance-$key')),
+        80,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const ValueKey('media-provenance-dialog')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      expect(
+        find.byKey(ValueKey('media-provenance-$key')),
+        findsOneWidget,
+        reason: 'media-provenance-$key must be reachable on a phone',
+      );
+    }
+    expect(
+      find.byKey(const ValueKey('media-provenance-close')),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('a record without a source project still shows its command', (
     tester,
   ) async {

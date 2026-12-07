@@ -5260,6 +5260,41 @@ at 200 % text` (320x640, 200 %, opens the expanded editor through
 are all still drawn). **Proven red** against HEAD: `Actual: ['overflowed by 16
 pixels on the right @ Row:…/motion_scene_editor.dart:1700']`.
 
+## 94. A companion tool's record was the part of its own dialog that fell off
+
+`showMediaProvenanceDialog` is the answer to "where did this file come from": it
+lists the source project, the scene or manifest, the result file, the command and
+the record. Every one of those is a PATH, and a path wraps to two or three lines
+at a large text setting — but the dialog was an `AlertDialog` whose content was a
+`Column` with no scroll view and no `scrollable` flag.
+
+Found by the 200 %-text sweep of every journey: `companion-provenance` at
+1440x900,
+
+```
+A RenderFlex overflowed by 185 pixels on the bottom.  AlertDialog:lib/screens/media_provenance_dialog.dart:36
+```
+
+and `companion-lottie`, the same dialog reached from a different tool,
+`A RenderFlex overflowed by 30 pixels on the bottom.` The record a person is meant
+to be able to CHECK was the part drawn past the dialog, and there was nothing to
+scroll.
+
+Fix: `scrollable: true` on the `AlertDialog` in
+`apps/or_app/lib/screens/media_provenance_dialog.dart`.
+
+Lane: `apps/or_app/test/media_provenance_row_test.dart::the origin dialog fits a
+phone at 200 % text` — 320x440 at 200 %, opens the dialog through the row's menu,
+asserts no overflow and that every one of `media-provenance-source-project`,
+`-manifest`, `-command` and `-record` can be scrolled to, with the Close action
+still drawn. **Proven red** against HEAD at that size: `Actual: ['overflowed by
+192 pixels on the bottom @ AlertDialog:…/media_provenance_dialog.dart:36']`.
+
+A measurement note worth keeping: the same lane at 320x640 passed against the
+unfixed dialog, because a taller window gives the column the room it wants. The
+overflow needs BOTH a narrow window and a short one, which is why the sweep found
+it at a 1440x900 window with 200 % text rather than in any existing lane.
+
 ## What was NOT done, and why
 
 - **The export dialog's action bar overflows by 11 px at 320 wide with 200 % text.**
