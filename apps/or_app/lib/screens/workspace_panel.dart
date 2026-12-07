@@ -136,11 +136,18 @@ class WorkspacePanel extends StatelessWidget {
               child: CircularProgressIndicator(strokeWidth: 1.5),
             ),
             const SizedBox(width: OrSpacing.x2),
-            Text(
-              'Reading the workspace…',
-              style: TextStyle(
-                color: OrColors.textMuted,
-                fontSize: OrType.tinySize,
+            // A sentence in a `Row` is unbounded: measured 2026-12-07 at 320 wide
+            // with a 200 % text setting the Projects list drew `A RenderFlex
+            // overflowed by 224 pixels on the right.` from
+            // `workspace_panel.dart:131`, so the sentence that says what the list
+            // is doing was drawn past the panel.
+            Flexible(
+              child: Text(
+                'Reading the workspace…',
+                style: TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                ),
               ),
             ),
           ],

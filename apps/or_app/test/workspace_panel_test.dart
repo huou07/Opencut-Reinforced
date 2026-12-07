@@ -139,6 +139,34 @@ void main() {
       expect(opened?.name, 'Master 16:9');
     });
 
+    testWidgets('the reading line fits a phone at 200 % text', (tester) async {
+      // This is the sentence a person watches while the Projects list scans a
+      // folder, and it was a bare `Text` in a `Row` beside the spinner. Measured
+      // 2026-12-07 at 320 wide with a 200 % text setting: `A RenderFlex
+      // overflowed by 224 pixels on the right.` from `workspace_panel.dart:131`.
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 640);
+      addTearDown(tester.view.reset);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: WorkspacePanel(
+                tree: WorkspaceTree(name: 'Series A', root: '/ws'),
+                loading: true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Reading the workspace…'), findsOneWidget);
+      expect(find.byKey(const ValueKey('workspace-loading')), findsOneWidget);
+    });
+
     testWidgets('a workspace that could not be read says why', (tester) async {
       await tester.pumpWidget(
         const MaterialApp(

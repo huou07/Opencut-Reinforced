@@ -4834,6 +4834,40 @@ finds the obvious cases and would miss one whose text is short today and long in
 another language; and it does not translate anything, so every length quoted here is
 an English one.
 
+## 83. The Projects list drew "Reading the workspace…" past its own edge
+
+The scanner from section 82 (a `Text` inside a `Row` with no `Flexible`) walked the
+whole app: 37 rows carry that shape. Probing them at 320 wide with a 200 % text
+setting found exactly one that overflows with its real content — the others are
+short words beside a control, or already inside an `Expanded`.
+
+The one that overflows is the sentence a person watches while the Projects list scans
+a folder:
+
+```
+A RenderFlex overflowed by 224 pixels on the right.
+Row:apps/or_app/lib/screens/workspace_panel.dart:131:16
+```
+
+A spinner, a gap, and `Text('Reading the workspace…')` — no writer, no bound, no
+second place the sentence could be. It is `Flexible` now, which is the whole fix.
+
+Worth stating because it is the fifth instance of one shape this week: the app is
+full of rows that assume a word is as short as the word chosen when the row was
+written. The scanner that finds them is thirty lines of Python over `apps/or_app/lib`,
+and it is NOT a lane — `apps/or_app/test/gateway_contract_test.dart` shows what a
+source-scanning lane costs to keep honest (it caught its own source twice), so the
+question of turning this scan into one is recorded as open rather than answered.
+
+Red proof: `apps/or_app/test/workspace_panel_test.dart::the reading line fits a phone
+at 200 % text` fails on the old row with `Expected: null / Actual:
+FlutterError:<A RenderFlex overflowed by 224 pixels on the right.>`.
+
+What this does NOT do: the other 36 rows the scanner names were checked by hand at
+one size and one text scale and none of them overflowed, which is a weaker statement
+than a lane would make — a row whose text is short in English and long in another
+language would pass this sweep and fail for a user.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
