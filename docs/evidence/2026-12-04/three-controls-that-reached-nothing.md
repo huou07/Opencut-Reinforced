@@ -6249,6 +6249,40 @@ success / left: "success" / right: "succeeded"`.
 Verification: `cargo test --workspace` 97 `test result: ok`, 0 failures; `cargo fmt
 --all` clean.
 
+## 116. Two writers of one link decided for themselves what a source reads
+
+A linked composition records the files its source reads, and two paths record one:
+the CLI's `or composition record` and the app's render path. Each decided for itself
+which files those are:
+
+```
+crates/or_cli/src/commands.rs:1903        composition_dependencies
+crates/or_app_bridge/src/api/project.rs:340  source_dependencies
+```
+
+Both bodies were byte-identical: a scene names its `assets[].path` (and a scene that
+does not parse names nothing rather than failing), a code file names itself. That
+answer is what a refresh compares against, so two copies is a link that reports
+`current` about a picture that has moved — a WRONG answer, not a missing one, which
+is the same reasoning the ledger's own `read_transitively` doc gives for walking
+imports at all.
+
+`or_motion::source_dependency_roots(source, kind, bytes) -> Vec<String>` now owns the
+rule, beside the parser that has to understand the document (`crates/or_motion/src/lib.rs`,
+before `parse_motion_scene`). Both callers are two lines: the roots, then
+`CompositionDependency::read_transitively` — which stays where it is, because it is
+the ledger's rule and the refresh verb uses it too.
+
+A new lane in `crates/or_motion/src/lib.rs` —
+`tests::a_source_names_the_files_both_writers_watch` — pins all three branches: a code
+file names itself whatever its bytes say; a scene names its assets in document order;
+a scene that does not parse names nothing. **Proven red** by emptying the code branch:
+`assertion left == right failed / left: [] / right: ["render.py"]`.
+
+Verification: `cargo test --workspace` 97 `test result: ok`, 0 failures;
+`cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo fmt --all`
+clean.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

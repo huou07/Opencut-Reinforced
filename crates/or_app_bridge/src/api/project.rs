@@ -333,34 +333,15 @@ pub(crate) fn compositions_refresh_told(
 
 /// The files a source reads besides itself, read beside it.
 ///
-/// Only a SCENE names assets: a code artefact is executed as text and reads nothing, and
-/// reporting its empty list as "nothing to watch" would be true by accident rather than
-/// by design. A scene that does not parse names nothing, which is the same answer the
-/// record path gives.
+/// Which files those are is `or_motion::source_dependency_roots`' answer — the same
+/// function the CLI's `composition record` uses, so a link recorded from a button
+/// and a link recorded from a verb watch the same set.
 fn source_dependencies(
     source: &std::path::Path,
     kind: CompositionSourceKind,
     bytes: &[u8],
 ) -> Vec<or_core::CompositionDependency> {
-    let roots: Vec<String> = match kind {
-        CompositionSourceKind::Scene => match or_motion::parse_motion_scene(bytes) {
-            Ok(scene) => scene
-                .assets
-                .iter()
-                .map(|asset| asset.path.clone())
-                .collect(),
-            Err(_) => return Vec::new(),
-        },
-        // The same rule the CLI applies, through the same function: a code file's imports
-        // are dependencies whether the record came from a verb or from a button.
-        CompositionSourceKind::Code => {
-            let own = source
-                .file_name()
-                .map(|name| name.to_string_lossy().to_string())
-                .unwrap_or_default();
-            std::iter::once(own).collect()
-        }
-    };
+    let roots = or_motion::source_dependency_roots(source, kind, bytes);
     or_core::CompositionDependency::read_transitively(source, &roots)
 }
 

@@ -732,6 +732,45 @@ pub struct MotionSceneInspection {
     pub validation: MotionValidation,
 }
 
+/// The files a linked composition's source reads besides itself.
+///
+/// A scene names image assets, and the renderer reads each one from the scene's own
+/// folder, so editing an image changes the picture without changing one byte of the
+/// scene. A code artefact is executed as text and reads nothing, so its own file is
+/// the only thing to watch — reporting its absent list as "nothing to watch" would
+/// be true by accident rather than by design.
+///
+/// A scene that does not parse names nothing rather than failing: the caller's job
+/// is to write the link, and a scene the renderer would refuse is a failure the
+/// render path already reports with the format's own code. Refusing here would make
+/// `record` the place a broken scene is discovered, which is not where the person
+/// was looking.
+///
+/// It lives here, beside the parser, because both writers of a link need it — the
+/// CLI's `composition record` and the app's render path — and the two copies that
+/// grew instead had to be kept in step by hand (evidence §116).
+pub fn source_dependency_roots(
+    source: &std::path::Path,
+    kind: or_core::CompositionSourceKind,
+    bytes: &[u8],
+) -> Vec<String> {
+    match kind {
+        or_core::CompositionSourceKind::Scene => match parse_motion_scene(bytes) {
+            Ok(scene) => scene
+                .assets
+                .iter()
+                .map(|asset| asset.path.clone())
+                .collect(),
+            Err(_) => Vec::new(),
+        },
+        or_core::CompositionSourceKind::Code => source
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .into_iter()
+            .collect(),
+    }
+}
+
 /// Parses a scene, refusing an unreadable size, malformed JSON, an unknown format
 /// and a future schema version before anything looks at the contents.
 pub fn parse_motion_scene(bytes: &[u8]) -> Result<MotionScene, MotionSceneError> {
@@ -1605,6 +1644,61 @@ mod schema_version_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One answer to "which files does this source read", for both writers of a link.
+    ///
+    /// A link recorded by `or composition record` and one recorded by the app's
+    /// render path have to watch the SAME files: a refresh that watched a different
+    /// set would report `current` about a picture that has moved, which is a wrong
+    /// answer rather than a missing one. The two callers each grew their own copy of
+    /// this rule until 2026-12-08 (evidence §116).
+    #[test]
+    fn a_source_names_the_files_both_writers_watch() {
+        use or_core::CompositionSourceKind;
+        // A code file names itself, whatever its bytes say: it is executed as text.
+        let roots = source_dependency_roots(
+            std::path::Path::new("/tmp/or-link/render.py"),
+            CompositionSourceKind::Code,
+            b"import palette\n",
+        );
+        assert_eq!(roots, vec!["render.py".to_owned()]);
+        // A scene names its assets, in document order.
+        let document = br#"{
+            "format": "opencut-reinforced-motion-scene",
+            "schema_version": 2,
+            "scene_id": "6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f",
+            "name": "Linked",
+            "duration": {"numerator": 2, "denominator": 1},
+            "canvas": {"width": 640, "height": 360},
+            "assets": [
+                {"asset_id": "badge", "path": "art/badge.svg"},
+                {"asset_id": "logo", "path": "art/logo.png"}
+            ],
+            "nodes": [],
+            "animations": [],
+            "camera": null
+        }"#;
+        let roots = source_dependency_roots(
+            std::path::Path::new("/tmp/or-link/scene.ormotion.json"),
+            CompositionSourceKind::Scene,
+            document,
+        );
+        assert_eq!(
+            roots,
+            vec!["art/badge.svg".to_owned(), "art/logo.png".to_owned()]
+        );
+        // A scene that does not parse names nothing rather than failing, because the
+        // render path is where a broken scene is reported.
+        let roots = source_dependency_roots(
+            std::path::Path::new("/tmp/or-link/broken.ormotion.json"),
+            CompositionSourceKind::Scene,
+            b"{ not a scene",
+        );
+        assert!(
+            roots.is_empty(),
+            "a broken scene names no dependency: {roots:?}"
+        );
+    }
 
     /// The name a node's kind is written as, tied to the wire format it describes.
     ///

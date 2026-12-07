@@ -1905,32 +1905,10 @@ fn composition_dependencies(
     kind: CompositionSourceKind,
     bytes: &[u8],
 ) -> Vec<CompositionDependency> {
-    let roots: Vec<String> = match kind {
-        // A scene names its assets, and each of THOSE is a picture the renderer reads.
-        // The walk follows them too: an imported SVG can reference nothing ORAD can see,
-        // so the transitive step is harmless here and one rule serves both kinds.
-        CompositionSourceKind::Scene => match or_motion::parse_motion_scene(bytes) {
-            Ok(scene) => scene
-                .assets
-                .iter()
-                .map(|asset| asset.path.clone())
-                .collect(),
-            // A scene that does not parse names nothing, which is the same answer the
-            // record path gives.
-            Err(_) => return Vec::new(),
-        },
-        // A code file imports other files, and an edit three levels down changes the
-        // picture without changing one byte of the file the person named. Watching only
-        // the named file would answer `current` about a render that no longer matches —
-        // a WRONG answer rather than a missing one.
-        CompositionSourceKind::Code => {
-            let own = source
-                .file_name()
-                .map(|name| name.to_string_lossy().to_string())
-                .unwrap_or_default();
-            std::iter::once(own).collect()
-        }
-    };
+    // Which files a source names lives beside the parser that knows (evidence §116):
+    // a scene names its assets, a code file names itself, and a scene that does not
+    // parse names nothing.
+    let roots = or_motion::source_dependency_roots(source, kind, bytes);
     // The rule that decides which of those paths counts lives in the ledger, next to the
     // state it protects, because the refresh verb re-records through the same function:
     // two implementations of "which file is a dependency" is how a refresh starts
