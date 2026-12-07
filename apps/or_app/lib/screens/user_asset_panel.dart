@@ -4,6 +4,7 @@ import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../project/project_gateway.dart';
+import '../support/byte_size.dart';
 import '../widgets/or_widgets.dart';
 
 /// The files a person added to their own library, and what is wrong with any of
@@ -293,7 +294,7 @@ class _UserAssetRow extends StatelessWidget {
         ],
         const SizedBox(height: 2),
         Text(
-          '${_sizeLabel(entry.bytes)} · sha256 '
+          '${byteSizeLabel(entry.bytes)} · sha256 '
           '${entry.sha256.substring(0, 12)}…',
           key: ValueKey<String>('user-asset-file-${entry.id}'),
           style: OrType.metadata.copyWith(color: OrColors.textSecondary),
@@ -350,15 +351,6 @@ String _stateLabel(String state) => switch (state) {
   'unreadable' => 'File unreadable',
   _ => 'Not checked',
 };
-
-/// A file size in the unit a person reads it in.
-String _sizeLabel(int bytes) {
-  if (bytes >= 1024 * 1024) {
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-  }
-  if (bytes >= 1024) return '${(bytes / 1024).toStringAsFixed(0)} kB';
-  return '$bytes bytes';
-}
 
 /// The kinds a person can file a file under, with the label a dialog shows.
 ///

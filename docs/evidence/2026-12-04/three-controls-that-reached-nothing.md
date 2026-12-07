@@ -5065,6 +5065,35 @@ does not repeat them:
 - `VoiceoverDialog` opened through `showDialog` at 320x640, 320x440 and 1024x360 with a
   200 % text setting is clean after section 85.
 
+## 90. Two Library rows computed a file size with two copies of one rule
+
+The Library draws the bundled catalogue (`apps/or_app/lib/screens/asset_catalog_panel.dart`)
+and the files the person added (`apps/or_app/lib/screens/user_asset_panel.dart`) in two
+panels a scroll apart, and each carried its own private `_sizeLabel(int)` — the same
+four lines, transcribed. The size is the fact a person compares against the file on
+disk, and two transcriptions of a rounding rule are one edit away from disagreeing.
+
+Both now call `apps/or_app/lib/support/byte_size.dart::byteSizeLabel`, which keeps the
+spelling the app already showed (`kB`, `MB`, `GB`, one decimal above a kilobyte) so no
+row's words changed. Lane: `apps/or_app/test/byte_size_test.dart` pins the boundaries
+(1023 bytes, 1 kB, 5804 → `6 kB`, 1536 KiB → `1.5 MB`, 3.5 GB), and the two panels'
+existing lanes (`asset_catalog_panel_test.dart`'s `startsWith('66 kB · sha256 ')`,
+`user_asset_panel_test.dart`) still pass unchanged.
+
+**Deliberately NOT unified, and why.** Three other rules stay where they are, and the
+disagreement is written down instead of refactored under a lane that pins their words:
+`apps/or_app/lib/updates/system_check.dart::formatBytes` (RAM and disk: `B`/`KB`/`MB`/
+`GB`/`TB`, whole units at and above ten, pinned by
+`apps/or_app/test/system_check_test.dart` as `1.0 KB`, `1.5 KB`, `16 GB`), the download
+rows (`apps/or_app/lib/updates/resource_center_panel.dart:330-331` and
+`apps/or_app/lib/updates/runtime_setup_panel.dart:265-266` say `MiB`), and the export
+estimate `_AppShellState.formatByteSize` (`apps/or_app/lib/shell/app_shell.dart:5751`,
+`BigInt`, `kB`/`MB`/`GB`, pinned by
+`apps/or_app/test/widget_test.dart::…` through `export-size-estimate`). Three spellings
+in one app is a real finding, but they are three different questions — installed memory,
+a download's progress, and a bound on an encode — and merging them would change wording
+people read today.
+
 ## What was NOT done, and why
 
 - **The export dialog's action bar overflows by 11 px at 320 wide with 200 % text.**

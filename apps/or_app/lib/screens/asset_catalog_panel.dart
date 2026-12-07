@@ -5,6 +5,7 @@ import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../library/asset_kinds.dart';
 import '../project/project_gateway.dart';
+import '../support/byte_size.dart';
 import '../widgets/or_widgets.dart';
 
 /// What ships in the bundled asset catalogue, drawn from the catalogue itself.
@@ -279,7 +280,7 @@ class _AssetRow extends StatelessWidget {
               // file the catalogue vouches for rather than only its name.
               Text(
                 entry.hasFile
-                    ? '${_sizeLabel(entry.bytes)} · sha256 '
+                    ? '${byteSizeLabel(entry.bytes)} · sha256 '
                           '${entry.sha256.substring(0, 12)}…'
                     : 'No file: a recipe the editor applies',
                 key: ValueKey<String>('asset-catalog-file-${entry.id}'),
@@ -294,13 +295,4 @@ class _AssetRow extends StatelessWidget {
       ),
     );
   }
-}
-
-/// A file size in the unit a person reads it in.
-String _sizeLabel(int bytes) {
-  if (bytes >= 1024 * 1024) {
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-  }
-  if (bytes >= 1024) return '${(bytes / 1024).toStringAsFixed(0)} kB';
-  return '$bytes bytes';
 }
