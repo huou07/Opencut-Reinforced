@@ -5385,6 +5385,54 @@ folded into a tooltip at a phone width by design
 (`apps/or_app/lib/shell/app_top_bar.dart`: "Only a phone-width bar folds it into the
 tooltip"), which is why this lane waits for the receipt instead.
 
+## 97. The motion library showed four starters and not one asset at 200 % text
+
+Found by the 200 %-text sweep (`/tmp/mk200.py` copying every scenario at a width of
+900 or more with `text_scale: 2.0`), which reported:
+
+```
+motion-library      :: FAIL  step 9 (wait) timeout: {'text': 'mountain'} - text "mountain" never appeared within 30000ms
+motion-scene-edit   :: FAIL  step 9 (wait) timeout: {'text': 'mountain'} - ...
+```
+
+Neither failure was an overflow, which is why no earlier sweep found them: the panel
+fits its box, it just spends the whole box on four chips. Measured through a
+tree dump at 1440x900 with a 200 % text setting: the starter strip
+(`apps/or_app/lib/motion/motion_library_panel.dart` `_starterList()`) occupied
+`top: 186, height: 147` — 306 px of the list's 323 px viewport — because its `Wrap`
+laid the four chips out ONE PER ROW at that scale. Below it the search field
+(44 px) and the nine category chips (40 px each, three per row) filled the rest, so
+the first asset card sat at `top: 621` inside a viewport that ended at 502. The
+library a person had just opened showed four starters and not one asset.
+
+Two changes:
+
+- The strip is ONE sideways-scrolling row when
+  `MediaQuery.textScalerOf(context).scale(1) >= 1.6` (keyed
+  `motion-starter-strip`), and the `Wrap` it grew out of is kept for the ordinary
+  scale. The chips are one `_starterChip(starter)` helper so both layouts draw the
+  same control. Cost at 200 %: the strip is 147 px tall instead of 306.
+- The asset list is keyed `motion-library-scroll`, so a lane can scroll the
+  library rather than guessing at a drag target.
+
+Lanes: `apps/or_app/test/motion_library_test.dart::a phone at 200 % text keeps the
+assets below the starters` (340x520 at `TextScaler.linear(2)`: no exception, the
+strip key exists, its height is under 160 px, and the first asset is reachable after
+one drag) — **proven red** by restoring the `Wrap` →
+`Actual: 'Multiple exceptions (2) were detected during the running of the current test'`;
+and `scripts/ui_scenarios/motion-library-text-200.json`, the 1440x900 journey at
+`text_scale: 2.0` — **proven red** by forcing `largeText = false` →
+`step 9 (expect) not_found: {'key': 'motion-starter-strip'}`.
+
+The un-scaled `scripts/ui_scenarios/motion-library.json` still PASSES, which is the
+point: the strip only changes where it has to.
+
+A lesson about a lane that scrolls: the first version of this journey reached
+`mountain` by dragging the panel and it PASSED with `largeText = false` — a drag can
+land anywhere, including past the starters. It now asserts the strip's own key
+FIRST and scrolls `motion-library-scroll` afterwards, so the layout is what the lane
+checks rather than the drag's luck.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

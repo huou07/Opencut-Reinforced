@@ -1025,6 +1025,68 @@ void main() {
     expect(find.byKey(const ValueKey('motion-insert-draft')), findsOneWidget);
   });
 
+  testWidgets('a phone at 200 % text keeps the assets below the starters', (
+    tester,
+  ) async {
+    // The starter strip is a `Wrap`. At a large text setting its four chips stack
+    // to one per row and take the whole list viewport, so the library a person
+    // just opened shows four starters and not one asset. Measured 2026-12-07 in
+    // the wide editor at 1440x900 with a 200 % text setting: the strip took
+    // 306 px of the panel's 323 px list viewport, and
+    // `scripts/ui_scenarios/motion-library.json` answered
+    // `text "mountain" never appeared within 30000ms`.
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(340, 520);
+    addTearDown(tester.view.reset);
+    late MotionLibraryController controller;
+    late Directory support;
+    await tester.runAsync(() async {
+      (controller, _, support) = await buildController();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: OrTheme.dark,
+        home: MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+          child: Scaffold(
+            body: MotionLibraryPanel(
+              controller: controller,
+              outputDirectory: support.path,
+              onInsertClip: (_) async => true,
+              onNotice: (_) {},
+              onOpenCodeMotion: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    // The strip is one scrolling row rather than four stacked chips.
+    expect(find.byKey(const ValueKey('motion-starter-strip')), findsOneWidget);
+    // The strip costs less than a quarter of the list's height, which is what
+    // leaves room for the library itself: four stacked chips cost more than the
+    // whole viewport.
+    expect(
+      tester.getSize(find.byKey(const ValueKey('motion-starter-strip'))).height,
+      lessThan(160),
+    );
+    // And the library's own first asset is reachable below it.
+    await tester.drag(
+      find.byKey(const ValueKey('motion-library-panel')).hitTestable().first,
+      const Offset(0, -260),
+      warnIfMissed: false,
+    );
+    await tester.pump();
+    expect(
+      find.byKey(
+        const ValueKey('motion-asset-6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f'),
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('the panel browses, edits, composes and inserts', (tester) async {
     tester.view.physicalSize = const Size(900, 2400);
     tester.view.devicePixelRatio = 1;

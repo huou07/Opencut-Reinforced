@@ -384,6 +384,11 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
               Expanded(
                 flex: 3,
                 child: ListView(
+                  // Keyed so a lane can scroll the library itself: at a large
+                  // text setting the starters, the search field and the category
+                  // chips are taller than the list viewport, and the assets a
+                  // person came for are below them.
+                  key: const ValueKey('motion-library-scroll'),
                   padding: const EdgeInsets.fromLTRB(
                     OrSpacing.x3,
                     OrSpacing.x2,
@@ -1329,6 +1334,17 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
     // library's own rows out of the viewport; as chips they stay visible without
     // competing with the assets a user came for. The summary hangs off the
     // tooltip so the names alone stay scannable.
+    //
+    // A `Wrap` only stays a strip while the text fits the width. Measured
+    // 2026-12-07 with a 200 % text setting on 1440x900: the four chips wrapped to
+    // one per row and the strip took 306 px of the panel's 323 px list viewport,
+    // so the library the person had just opened showed four starters and not one
+    // asset — `scripts/ui_scenarios/motion-library.json` could not reach its
+    // first asset at that scale at all (`text "mountain" never appeared
+    // within 30000ms`). At a large scale the same chips are laid out in ONE row
+    // that scrolls sideways: the starters stay reachable, and the assets below
+    // them stay on screen.
+    final largeText = MediaQuery.textScalerOf(context).scale(1) >= 1.6;
     return Container(
       padding: const EdgeInsets.all(OrSpacing.x2),
       decoration: BoxDecoration(
@@ -1348,48 +1364,65 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
             ),
           ),
           const SizedBox(height: OrSpacing.x1),
-          Wrap(
-            spacing: OrSpacing.x1,
-            runSpacing: OrSpacing.x1,
-            children: [
-              for (final starter in motionStarters)
-                Tooltip(
-                  message: starter.summary,
-                  child: InkWell(
-                    key: ValueKey('motion-starter-${starter.id}'),
-                    borderRadius: BorderRadius.circular(OrRadii.control),
-                    onTap: controller.busy
-                        ? null
-                        : () => unawaited(_loadStarter(starter)),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: OrSpacing.x2,
-                        vertical: OrSpacing.x1,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.movie_creation_outlined,
-                            size: 14,
-                            color: OrColors.textSecondary,
-                          ),
+          largeText
+              ? SingleChildScrollView(
+                  key: const ValueKey('motion-starter-strip'),
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final starter in motionStarters) ...[
+                        _starterChip(starter),
+                        if (starter != motionStarters.last)
                           const SizedBox(width: OrSpacing.x1),
-                          Text(
-                            starter.name,
-                            style: TextStyle(
-                              color: OrColors.text,
-                              fontSize: OrType.bodySize,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                      ],
+                    ],
                   ),
+                )
+              : Wrap(
+                  spacing: OrSpacing.x1,
+                  runSpacing: OrSpacing.x1,
+                  children: [
+                    for (final starter in motionStarters) _starterChip(starter),
+                  ],
                 ),
+        ],
+      ),
+    );
+  }
+
+  /// One starter, as the chip both layouts above draw.
+  Widget _starterChip(MotionStarter starter) {
+    return Tooltip(
+      message: starter.summary,
+      child: InkWell(
+        key: ValueKey('motion-starter-${starter.id}'),
+        borderRadius: BorderRadius.circular(OrRadii.control),
+        onTap: controller.busy ? null : () => unawaited(_loadStarter(starter)),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: OrSpacing.x2,
+            vertical: OrSpacing.x1,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.movie_creation_outlined,
+                size: 14,
+                color: OrColors.textSecondary,
+              ),
+              const SizedBox(width: OrSpacing.x1),
+              Text(
+                starter.name,
+                style: TextStyle(
+                  color: OrColors.text,
+                  fontSize: OrType.bodySize,
+                ),
+              ),
             ],
           ),
-        ],
+        ),
       ),
     );
   }

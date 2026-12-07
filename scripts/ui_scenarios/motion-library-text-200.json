@@ -1,0 +1,129 @@
+{
+  "name": "motion-library-text-200",
+  "harness": "or_ui",
+  "description": "The motion library at a 200 % text setting. Evidence section 97: its starter strip was a `Wrap`, so four chips stacked to one per row and took 306 px of the panel's 323 px list viewport \u2014 the library showed four starters and not one asset, and the 1440x900 journey answered `text \"mountain\" never appeared within 30000ms`. The strip is one scrolling row at a large scale, so this lane finds the same asset the un-scaled one does.",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "fixtures": [
+    "copy:scripts/ui_scenarios/mountain.png"
+  ],
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Motion library journey"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "No timeline tracks",
+      "budget_ms": 30000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "editor-tool-motion"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Motion library",
+      "budget_ms": 10000
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "motion-library-import-image"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "motion-starter-strip"
+      },
+      "description": "at a large scale the four starters are ONE sideways-scrolling row. A Wrap stacks them one per row and takes the whole list viewport, which is what hid every asset in evidence section 97."
+    },
+    {
+      "op": "scroll_until",
+      "selector": {
+        "text": "mountain"
+      },
+      "scroll": "motion-library-scroll",
+      "dy": -300,
+      "budget_ms": 20000
+    },
+    {
+      "op": "wait",
+      "text": "mountain",
+      "budget_ms": 30000
+    },
+    {
+      "op": "wait",
+      "text": "Opacity",
+      "budget_ms": 30000
+    },
+    {
+      "op": "shot",
+      "name": "motion-asset-selected"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "motion-add-to-scene"
+      }
+    },
+    {
+      "op": "tree",
+      "name": "after-add"
+    },
+    {
+      "op": "expect",
+      "key": "motion-insert-draft"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "motion-insert-draft"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Motion clip added to the timeline.",
+      "budget_ms": 180000
+    },
+    {
+      "op": "shot",
+      "name": "motion-scene-inserted"
+    },
+    {
+      "op": "tree",
+      "name": "motion-scene-inserted"
+    }
+  ],
+  "text_scale": 2.0
+}
