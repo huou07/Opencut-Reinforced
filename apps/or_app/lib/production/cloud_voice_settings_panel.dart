@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
+import '../widgets/or_widgets.dart';
 import 'cloud_voice_service.dart';
 import 'narration_settings.dart';
 
@@ -355,46 +356,45 @@ class _CloudVoiceSettingsPanelState extends State<CloudVoiceSettingsPanel> {
             ),
           ],
           const SizedBox(height: OrSpacing.x2),
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  key: ValueKey('cloud-voice-key-${provider.wireName}'),
-                  controller: _keys[provider],
-                  enabled: !busy,
-                  obscureText: true,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: InputDecoration(
-                    labelText: configured
-                        ? 'Replace key'
-                        : 'Paste ${provider.label} key',
-                    isDense: true,
-                    border: const OutlineInputBorder(),
+          OrWordsWithAction(
+            words: TextField(
+              key: ValueKey('cloud-voice-key-${provider.wireName}'),
+              controller: _keys[provider],
+              enabled: !busy,
+              obscureText: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: InputDecoration(
+                labelText: configured
+                    ? 'Replace key'
+                    : 'Paste ${provider.label} key',
+                isDense: true,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+            action: Wrap(
+              spacing: OrSpacing.x1,
+              runSpacing: OrSpacing.x1,
+              children: [
+                FilledButton(
+                  key: ValueKey('cloud-voice-save-${provider.wireName}'),
+                  onPressed: busy ? null : () => _saveKey(provider),
+                  child: const Text('Save'),
+                ),
+                OutlinedButton(
+                  key: ValueKey('cloud-voice-test-${provider.wireName}'),
+                  onPressed: busy ? null : () => _testKey(provider),
+                  child: Text(busy ? 'Testing…' : 'Test'),
+                ),
+                if (configured)
+                  TextButton(
+                    key: ValueKey('cloud-voice-remove-${provider.wireName}'),
+                    onPressed: busy ? null : () => _removeKey(provider),
+                    child: const Text('Remove'),
                   ),
-                ),
-              ),
-              const SizedBox(width: OrSpacing.x2),
-              FilledButton(
-                key: ValueKey('cloud-voice-save-${provider.wireName}'),
-                onPressed: busy ? null : () => _saveKey(provider),
-                child: const Text('Save'),
-              ),
-              const SizedBox(width: OrSpacing.x1),
-              OutlinedButton(
-                key: ValueKey('cloud-voice-test-${provider.wireName}'),
-                onPressed: busy ? null : () => _testKey(provider),
-                child: Text(busy ? 'Testing…' : 'Test'),
-              ),
-              if (configured) ...[
-                const SizedBox(width: OrSpacing.x1),
-                TextButton(
-                  key: ValueKey('cloud-voice-remove-${provider.wireName}'),
-                  onPressed: busy ? null : () => _removeKey(provider),
-                  child: const Text('Remove'),
-                ),
               ],
-            ],
+            ),
+            gap: OrSpacing.x2,
           ),
           if (status != null) ...[
             const SizedBox(height: OrSpacing.x2),
@@ -482,29 +482,23 @@ class _CloudVoiceSettingsPanelState extends State<CloudVoiceSettingsPanel> {
                 ),
               ],
             ),
-            Row(
-              children: [
-                FilledButton(
-                  key: const ValueKey('cloud-voice-clone-create'),
-                  onPressed: _cloning ? null : _cloneVoice,
-                  child: Text(_cloning ? 'Creating…' : 'Create personal voice'),
+            OrWordsWithAction(
+              words: Text(
+                _cloneStatus ?? '',
+                key: const ValueKey('cloud-voice-clone-status'),
+                style: TextStyle(
+                  color: _cloneStatus?.startsWith('Created') ?? false
+                      ? OrColors.success
+                      : OrColors.textSecondary,
+                  fontSize: OrType.tinySize,
                 ),
-                if (_cloneStatus != null) ...[
-                  const SizedBox(width: OrSpacing.x2),
-                  Expanded(
-                    child: Text(
-                      _cloneStatus!,
-                      key: const ValueKey('cloud-voice-clone-status'),
-                      style: TextStyle(
-                        color: _cloneStatus!.startsWith('Created')
-                            ? OrColors.success
-                            : OrColors.textSecondary,
-                        fontSize: OrType.tinySize,
-                      ),
-                    ),
-                  ),
-                ],
-              ],
+              ),
+              action: FilledButton(
+                key: const ValueKey('cloud-voice-clone-create'),
+                onPressed: _cloning ? null : _cloneVoice,
+                child: Text(_cloning ? 'Creating…' : 'Create personal voice'),
+              ),
+              gap: OrSpacing.x2,
             ),
           ],
         ],

@@ -6,6 +6,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:or_app/design/or_theme.dart';
 import 'package:or_app/production/cloud_voice_service.dart';
 import 'package:or_app/production/cloud_voice_settings_panel.dart';
 import 'package:or_app/production/narration_settings.dart';
@@ -210,6 +211,52 @@ void main() {
       );
     },
   );
+
+  testWidgets('a phone at 200 % text keeps the key and voice controls', (
+    tester,
+  ) async {
+    // The provider block put the key field beside Save/Test/Remove and, further
+    // down, "Create personal voice" beside its status sentence. Measured
+    // 2026-12-07 at 320 wide with a 200 % text setting:
+    // `A RenderFlex overflowed by 6.0 pixels on the right.` on the key row
+    // (twice) and `… by 326 pixels on the right.` on the clone row, so the two
+    // controls that manage a cloud key — and the one that creates a voice —
+    // were drawn past the panel.
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: OrTheme.dark,
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: CloudVoiceSettingsPanel(
+              settings: const NarrationSettings(voice: '', locale: ''),
+              onAzureRegionChanged: (_) {},
+              keychain: NarrationKeychain(timeout: Duration(milliseconds: 20)),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    // Everything the panel exists for is still drawn, with its whole label.
+    for (final key in const [
+      'cloud-voice-key-elevenlabs',
+      'cloud-voice-save-elevenlabs',
+      'cloud-voice-test-elevenlabs',
+      'cloud-voice-clone-create',
+    ]) {
+      expect(
+        find.byKey(ValueKey(key), skipOffstage: false),
+        findsOneWidget,
+        reason: '$key must survive a phone at 200 % text',
+      );
+    }
+  });
 
   testWidgets('cloud settings saves a key, tests it, and removes it', (
     tester,

@@ -5004,6 +5004,34 @@ Not done: no journey lane. The message appears only when a real export finishes,
 scenario would need a full export per label; the widget lane covers the geometry, which
 is what the defect was.
 
+## 88. The cloud voice settings drew Save, Test and Create personal voice past the panel
+
+`CloudVoiceSettingsPanel` is the only surface where a person pastes a provider key,
+tests it, removes it, and creates a personal voice. Two of its rows put a text field or
+a status sentence beside the buttons that act on them. Measured 2026-12-07 in a widget
+lane at 320 wide with a 200 % text setting:
+
+```
+A RenderFlex overflowed by 6.0 pixels on the right.    cloud_voice_settings_panel.dart:358  (twice)
+A RenderFlex overflowed by 326 pixels on the right.    cloud_voice_settings_panel.dart:485
+```
+
+`Save`, `Test` and `Remove` sat beside the key field, and `Create personal voice` beside
+its own status sentence, so the second overflow drew that button 326 px past the panel —
+the whole reason the panel exists, unreachable on a phone.
+
+Both rows became `OrWordsWithAction` (the helper sections 81–87 introduced): the words
+in the field/status slot, the buttons in a `Wrap` as the action, `gap: OrSpacing.x2`.
+Nothing was shortened and nothing was dropped, and the status sentence is still keyed
+`cloud-voice-clone-status` — it is simply blank while there is nothing to say instead of
+being left out of the layout.
+
+Red proof: `apps/or_app/test/cloud_voice_service_test.dart::a phone at 200 % text keeps
+the key and voice controls` reports all three old overflows
+(`Actual: 'Multiple exceptions (3) were detected…'`) and asserts the key field,
+`cloud-voice-save-elevenlabs`, `cloud-voice-test-elevenlabs` and
+`cloud-voice-clone-create` are still drawn.
+
 ## What was NOT done, and why
 
 - **The export dialog's action bar overflows by 11 px at 320 wide with 200 % text.**
