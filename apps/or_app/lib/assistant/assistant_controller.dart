@@ -10,6 +10,8 @@ import 'agent_workspace.dart';
 import 'assistant_models.dart';
 import 'assistant_settings.dart';
 
+import 'acp_json.dart';
+
 /// Owns one assistant conversation: the harness process, its ACP session, the
 /// transcript, and the pointer the OpenCut MCP server reads.
 ///
@@ -523,14 +525,14 @@ class AssistantController extends ChangeNotifier {
   }
 
   Future<String?> _onPermissionRequest(Map<String, Object?> params) async {
-    final toolCall = _asMap(params['toolCall']);
+    final toolCall = asObjectMap(params['toolCall']);
     final title = (toolCall['title'] as String?)?.trim();
     final options = <AssistantPermissionOption>[];
     final rawOptions = params['options'];
     if (rawOptions is List) {
       for (final raw in rawOptions) {
         if (raw is! Map) continue;
-        final option = _asMap(raw);
+        final option = asObjectMap(raw);
         final optionId = option['optionId'];
         if (optionId is! String || optionId.isEmpty) continue;
         options.add(
@@ -651,8 +653,8 @@ class AssistantController extends ChangeNotifier {
         _notify();
         break;
       case 'usage_update':
-        _usageUsed = (_integer(update['used'])).clamp(0, 1 << 62);
-        _usageSize = (_integer(update['size'])).clamp(0, 1 << 62);
+        _usageUsed = (asInt(update['used'])).clamp(0, 1 << 62);
+        _usageSize = (asInt(update['size'])).clamp(0, 1 << 62);
         _notify();
         break;
       default:
@@ -776,7 +778,7 @@ class AssistantController extends ChangeNotifier {
   }
 
   String _contentText(Object? content) {
-    final map = _asMap(content);
+    final map = asObjectMap(content);
     if (map['type'] == 'text') {
       return (map['text'] as String?) ?? '';
     }
@@ -788,7 +790,7 @@ class AssistantController extends ChangeNotifier {
     final content = update['content'];
     if (content is! List) return images;
     for (final item in content) {
-      final map = _asMap(item);
+      final map = asObjectMap(item);
       if (map['type'] != 'image') continue;
       final data = map['data'];
       if (data is! String || data.isEmpty) continue;
@@ -811,10 +813,10 @@ class AssistantController extends ChangeNotifier {
     final content = update['content'];
     if (content is List) {
       for (final item in content) {
-        final map = _asMap(item);
+        final map = asObjectMap(item);
         switch (map['type']) {
           case 'content':
-            final inner = _asMap(map['content']);
+            final inner = asObjectMap(map['content']);
             final text = inner['text'];
             if (text is String && text.isNotEmpty) buffer.writeln(text);
             break;
@@ -867,12 +869,12 @@ class AssistantController extends ChangeNotifier {
     if (raw is! List) return choices;
     for (final item in raw) {
       if (item is! Map) continue;
-      final map = _asMap(item);
+      final map = asObjectMap(item);
       if (map['options'] is List) {
         final group =
             (map['name'] as String?) ?? (map['group'] as String?) ?? '';
         for (final nested in map['options'] as List) {
-          final optionMap = _asMap(nested);
+          final optionMap = asObjectMap(nested);
           final value = optionMap['value'];
           if (value is! String) continue;
           choices.add(
@@ -897,20 +899,6 @@ class AssistantController extends ChangeNotifier {
       }
     }
     return choices;
-  }
-
-  int _integer(Object? value) {
-    if (value is int) return value;
-    if (value is num) return value.toInt();
-    return 0;
-  }
-
-  Map<String, Object?> _asMap(Object? value) {
-    if (value is Map<String, Object?>) return value;
-    if (value is Map) {
-      return value.map((key, value) => MapEntry(key.toString(), value));
-    }
-    return const {};
   }
 
   void _notify() {

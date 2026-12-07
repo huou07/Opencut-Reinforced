@@ -5949,6 +5949,46 @@ OrWordsWithAction → plain Row A RenderFlex overflowed by 134 pixels on the rig
 Verification: Dart `+1297 ~6: All tests passed!`, `flutter analyze --no-pub lib`
 clean, `bash scripts/check-repo.sh` green (1 890 tracked files).
 
+## 109. The assistant read the protocol's shape with two copies of one conversion
+
+ACP arrives as JSON-RPC, so every field the assistant reads comes out of
+`jsonDecode` as `Object?` and may be a map, a list, a number, a string or absent.
+Two files walk that shape — the client that speaks the protocol and the controller
+that interprets what came back — and each had its own copy:
+
+```
+apps/or_app/lib/assistant/acp_client.dart:400       Map<String, Object?> _asMap(Object? value)
+apps/or_app/lib/assistant/acp_client.dart:408       List<Map<String, Object?>> _asList(Object? value)
+apps/or_app/lib/assistant/assistant_controller.dart:902  int _integer(Object? value)
+apps/or_app/lib/assistant/assistant_controller.dart:908  Map<String, Object?> _asMap(Object? value)
+```
+
+The two `_asMap` bodies were identical to the character. This is the copy that
+matters more than most: a harness that sends `{"used": 42.0}` where the protocol
+says a count, or a map whose keys arrived as numbers, is the ordinary case rather
+than an error, and every one of these conversions answers a default instead of
+throwing — because a throw here lands inside a stream listener where nothing
+catches it and the whole session stops. A second copy is a second place for that
+decision to be made differently.
+
+Both files now call `apps/or_app/lib/assistant/acp_json.dart`: `asObjectMap`,
+`asObjectMapList`, `asInt`, `asText`. The defaults are the SAME defaults the two
+copies already used (empty map, empty list, zero, empty string) — nothing about
+behaviour changed, which is the point: the rule is now in one place where a change
+to it is a change for both readers.
+
+`apps/or_app/test/acp_json_test.dart` (eight lanes): a JSON object comes back
+identical (the fast path), a map with non-string keys is re-keyed rather than
+refused, anything that is not a map answers an empty one, a list of maps keeps the
+maps and drops the rest, the list conversion is never null and never throws, a
+fractional count is truncated the way a byte count is, anything that is not a
+number counts as zero, and text is a string or nothing. **Proven red** by making
+the two conversions fall back to defaults too early:
+`Expected: {'1': 'one', 'two': 2} / Actual: {}` and `Expected: <42> / Actual: <0>`.
+
+Verification: Dart `+1305 ~6: All tests passed!`, `flutter analyze --no-pub lib`
+clean, `bash scripts/check-repo.sh` green (1 892 tracked files).
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

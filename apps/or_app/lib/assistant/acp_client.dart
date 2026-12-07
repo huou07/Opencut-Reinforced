@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'acp_json.dart';
+
 /// One Agent Client Protocol (ACP) session over a child process' stdio.
 ///
 /// The harness is an external program: OR starts it, speaks newline-delimited
@@ -90,7 +92,7 @@ class AcpClient {
       },
       'clientInfo': {'name': 'opencut-reinforced', 'version': '0.1.2'},
     }, timeout: const Duration(seconds: 30));
-    agentInfo = _asMap(initialized['agentInfo']);
+    agentInfo = asObjectMap(initialized['agentInfo']);
     await newSession(cwd: cwd, mcpServers: mcpServers);
   }
 
@@ -105,7 +107,7 @@ class AcpClient {
       'mcpServers': mcpServers,
     }, timeout: const Duration(seconds: 60));
     sessionId = created['sessionId'] as String?;
-    configOptions = _asList(created['configOptions']);
+    configOptions = asObjectMapList(created['configOptions']);
     if (sessionId == null || sessionId!.isEmpty) {
       throw const AcpException(
         'The harness created no session.',
@@ -139,7 +141,7 @@ class AcpClient {
       'configId': configId,
       'value': value,
     }, timeout: const Duration(seconds: 20));
-    configOptions = _asList(result['configOptions']);
+    configOptions = asObjectMapList(result['configOptions']);
   }
 
   /// Sends one prompt turn and resolves when the agent finishes it.
@@ -302,13 +304,13 @@ class AcpClient {
       // A request from the agent. Permission is the only client-side request
       // this client advertises; anything else is refused rather than hanging.
       if (method == 'session/update') {
-        final params = _asMap(message['params']);
-        onUpdate?.call(_asMap(params['update']));
+        final params = asObjectMap(message['params']);
+        onUpdate?.call(asObjectMap(params['update']));
         return;
       }
       if (id is int || id is String) {
         if (method == 'session/request_permission') {
-          final params = _asMap(message['params']);
+          final params = asObjectMap(message['params']);
           unawaited(_answerPermission(id as Object, params));
         } else {
           _respondError(
@@ -325,7 +327,7 @@ class AcpClient {
     if (completer == null || completer.isCompleted) return;
     final error = message['error'];
     if (error is Map) {
-      final errorMap = _asMap(error);
+      final errorMap = asObjectMap(error);
       completer.completeError(
         AcpException(
           (errorMap['message'] as String?) ??
@@ -395,20 +397,4 @@ class AcpException implements Exception {
 
   @override
   String toString() => message;
-}
-
-Map<String, Object?> _asMap(Object? value) {
-  if (value is Map<String, Object?>) return value;
-  if (value is Map) {
-    return value.map((key, value) => MapEntry(key.toString(), value));
-  }
-  return const {};
-}
-
-List<Map<String, Object?>> _asList(Object? value) {
-  if (value is! List) return const [];
-  return [
-    for (final item in value)
-      if (item is Map) _asMap(item),
-  ];
 }
