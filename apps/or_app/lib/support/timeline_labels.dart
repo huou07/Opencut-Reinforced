@@ -23,3 +23,18 @@ Map<String, String> timelineTrackLabels(List<ProjectTimelineTrack> tracks) {
       },
   };
 }
+
+/// The word a person reads for a track's kind: `Video`, `Audio`, `Text`, `Caption`.
+///
+/// Two surfaces drew this switch separately — the track's own header
+/// (`apps/or_app/lib/screens/editor_timeline_panel.dart`) and the sequence
+/// contents panel's aspect line
+/// (`apps/or_app/lib/screens/sequence_contents_panel.dart`). They agreed, which is
+/// how a copy survives: the panel that says `Text` and the header that says
+/// `Titles` would be the same track described twice.
+String trackKindLabel(ProjectTimelineTrackKind kind) => switch (kind) {
+  ProjectTimelineTrackKind.video => 'Video',
+  ProjectTimelineTrackKind.audio => 'Audio',
+  ProjectTimelineTrackKind.text => 'Text',
+  ProjectTimelineTrackKind.caption => 'Caption',
+};

@@ -6123,6 +6123,52 @@ assertion `left == right` failed: the early answer, the container writer and the
 Verification: `cargo test -p or_media` 9 `test result: ok` blocks, 0 failures;
 `cargo test --workspace` 97 `test result: ok`, 0 failures; `cargo fmt --all` clean.
 
+## 113. Three places numbered the tracks, and two named their kinds
+
+A track is named `V1`, `A2`, `T1`, `C3` by its kind and its order, and the rule
+existed three times:
+
+```
+apps/or_app/lib/screens/editor_shell_preview_screen.dart:4577   A${++audioIndex} / V… / T… / C…
+apps/or_app/lib/support/timeline_labels.dart:13                 timelineTrackLabels (the right place)
+```
+
+and the KIND's word — `Video`, `Audio`, `Text`, `Caption` — twice:
+
+```
+apps/or_app/lib/screens/editor_timeline_panel.dart:3424   the track header
+apps/or_app/lib/screens/sequence_contents_panel.dart:599  the sequence aspect line
+```
+
+Both pairs agreed, which is the whole problem: the meter panel's row could name a
+track `A2` that the timeline had just called `A1` after one copy learned a track
+kind the other did not, and a sequence's contents could say `Text` where the header
+said `Titles`. These are the words a person uses to tell one row from another, so
+two spellings is two answers to "which track will this change".
+
+`apps/or_app/lib/support/timeline_labels.dart` now owns both: `timelineTrackLabels`
+(the numbering, moved out of `screens/` in §101 so a `production/` dialog can call
+it) and NEW `trackKindLabel(ProjectTimelineTrackKind)`. The meter panel's loop is
+gone — one call, `timelineTrackLabels(timelineTracks?.items ?? const [])` — and both
+kind switches call the shared function.
+
+`apps/or_app/test/timeline_labels_test.dart` (five lanes): each kind is numbered
+among its own kind in timeline order; the label follows the track placed beside it
+rather than its row (an audio track before `V1` does not consume a video number);
+an empty timeline names nothing; every kind has one word and it is not the id; and
+a source scan fails if any file except `apps/or_app/lib/support/timeline_labels.dart`
+draws three or more `ProjectTimelineTrackKind.<kind> => '…'` arms, which is the
+shape a fourth copy takes. **Proven red** by restoring the meter panel's own loop:
+`Actual: ['lib/screens/editor_shell_preview_screen.dart']` with the reason "a
+screen drawing three or four kind words has its own copy of trackKindLabel".
+
+`ProjectTimelineTrack` is `const ProjectTimelineTrack(trackId:, kind:, clipCount:)`
+with `state` defaulting to `ProjectTimelineTrackState.defaults` — the lane builds
+six tracks that way rather than filling the whole state class.
+
+Verification: Dart `+1317 ~6: All tests passed!`, `flutter analyze --no-pub lib`
+clean.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

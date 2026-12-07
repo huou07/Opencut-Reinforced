@@ -3420,12 +3420,7 @@ class _TimelineTrackHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final visual = track.kind != ProjectTimelineTrackKind.audio;
-    final kind = switch (track.kind) {
-      ProjectTimelineTrackKind.video => 'Video',
-      ProjectTimelineTrackKind.audio => 'Audio',
-      ProjectTimelineTrackKind.text => 'Text',
-      ProjectTimelineTrackKind.caption => 'Caption',
-    };
+    final kind = trackKindLabel(track.kind);
     final icon = switch (track.kind) {
       ProjectTimelineTrackKind.video => Icons.movie_outlined,
       ProjectTimelineTrackKind.audio => Icons.graphic_eq_outlined,

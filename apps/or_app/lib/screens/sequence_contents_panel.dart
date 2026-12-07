@@ -6,6 +6,7 @@ import 'package:or_app/design/or_typography.dart';
 import 'package:or_app/project/project_gateway.dart';
 import 'package:or_app/screens/editor_panel_header.dart';
 import 'package:or_app/screens/sequence_output_dialog.dart';
+import 'package:or_app/support/timeline_labels.dart';
 
 /// What a sequence a compound clip draws actually contains.
 ///
@@ -244,7 +245,7 @@ class SequenceContentsPanel extends StatelessWidget {
                       key: ValueKey('sequence-add-${kind.name}-track'),
                       onPressed: busy ? null : () => onAddTrack!(kind),
                       child: Text(
-                        'Add a ${_kindLabel(kind).toLowerCase()} track',
+                        'Add a ${trackKindLabel(kind).toLowerCase()} track',
                       ),
                     ),
                 ],
@@ -356,7 +357,7 @@ class SequenceContentsPanel extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  '${_kindLabel(track.kind)} track',
+                  '${trackKindLabel(track.kind)} track',
                   style: TextStyle(
                     color: OrColors.textSecondary,
                     fontSize: OrType.metadataCompactSize,
@@ -594,13 +595,6 @@ class SequenceContentsPanel extends StatelessWidget {
     final line = text.split('\n').first;
     return line.length <= 40 ? line : '${line.substring(0, 40)}…';
   }
-
-  static String _kindLabel(ProjectTimelineTrackKind kind) => switch (kind) {
-    ProjectTimelineTrackKind.video => 'Video',
-    ProjectTimelineTrackKind.audio => 'Audio',
-    ProjectTimelineTrackKind.text => 'Text',
-    ProjectTimelineTrackKind.caption => 'Caption',
-  };
 
   /// A duration as seconds, because a sequence is read in seconds.
   static String _durationLabel(ProjectRationalTime duration) {

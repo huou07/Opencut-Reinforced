@@ -41,6 +41,8 @@ import '../project/timeline_drop.dart';
 import 'viewer_transform_overlay.dart';
 import '../widgets/or_widgets.dart';
 
+import '../support/timeline_labels.dart';
+
 /// What to do with a materialised motion clip: put it on the timeline.
 ///
 /// `at` is the timeline time the drop landed on, null when the gesture ended
@@ -4566,21 +4568,12 @@ class _EditorToolPanel extends StatelessWidget {
       // UUID. Every track is named, not just the audio ones: a video track's
       // own soundtrack is mixed too, and a row reading a UUID is a row nobody
       // can match to the timeline.
-      final tracks = <String, String>{};
-      var audioIndex = 0;
-      var videoIndex = 0;
-      var textIndex = 0;
-      var captionIndex = 0;
-      for (final track
-          in timelineTracks?.items ?? const <ProjectTimelineTrack>[]) {
-        final label = switch (track.kind) {
-          ProjectTimelineTrackKind.audio => 'A${++audioIndex}',
-          ProjectTimelineTrackKind.video => 'V${++videoIndex}',
-          ProjectTimelineTrackKind.text => 'T${++textIndex}',
-          ProjectTimelineTrackKind.caption => 'C${++captionIndex}',
-        };
-        tracks[track.trackId] = label;
-      }
+      // One rule, shared with the timeline header and the insert dialog: a third
+      // copy of this numbering lived here, so a meter row could name a track
+      // `A2` that the timeline had just called `A1`.
+      final tracks = timelineTrackLabels(
+        timelineTracks?.items ?? const <ProjectTimelineTrack>[],
+      );
       return ColoredBox(
         color: OrColors.backgroundRaised,
         child: Column(
