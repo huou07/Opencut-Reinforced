@@ -171,18 +171,22 @@ class _UserAssetPanelState extends State<UserAssetPanel> {
     return OrPanel(
       key: const ValueKey('user-asset-library'),
       title: 'My assets',
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
+      // A `Wrap` and not a `Row`: the badge and "Add a file" together are 34 px
+      // wider than a 290 px panel at a 200 % text setting (measured 2026-12-07),
+      // and the panel header already moves a trailing group under the title, so
+      // this one only has to be allowed to wrap within itself.
+      trailing: Wrap(
+        spacing: OrSpacing.x2,
+        runSpacing: OrSpacing.x1,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           if (entries != null) OrBadge('${entries.length}'),
-          if (widget.pickFile != null && widget.addFile != null) ...[
-            const SizedBox(width: OrSpacing.x2),
+          if (widget.pickFile != null && widget.addFile != null)
             TextButton(
               key: const ValueKey('user-asset-add'),
               onPressed: _busy == null ? _add : null,
               child: Text(_busy == 'add' ? 'Adding…' : 'Add a file'),
             ),
-          ],
         ],
       ),
       child: Column(
@@ -276,65 +280,64 @@ class _UserAssetRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final words = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(entry.label, style: OrType.body),
+        if (entry.summary.isNotEmpty) ...[
+          const SizedBox(height: 2),
+          Text(
+            entry.summary,
+            style: OrType.metadata.copyWith(color: OrColors.textSecondary),
+          ),
+        ],
+        const SizedBox(height: 2),
+        Text(
+          '${_sizeLabel(entry.bytes)} · sha256 '
+          '${entry.sha256.substring(0, 12)}…',
+          key: ValueKey<String>('user-asset-file-${entry.id}'),
+          style: OrType.metadata.copyWith(color: OrColors.textSecondary),
+        ),
+        if (!entry.isIntact) ...[
+          const SizedBox(height: 2),
+          Text(
+            entry.stateMessage,
+            key: ValueKey<String>('user-asset-state-${entry.id}'),
+            style: OrType.metadata.copyWith(color: OrColors.warning),
+          ),
+        ],
+      ],
+    );
+    final facts = Wrap(
+      spacing: OrSpacing.x2,
+      runSpacing: OrSpacing.x1,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        OrBadge(entry.isIntact ? 'In the library' : _stateLabel(entry.state)),
+        OrBadge(entry.commercialUse ? 'Paid videos OK' : 'Not for paid videos'),
+        if (entry.needsCredit) const OrBadge('Credit owed'),
+        if (onRemove != null)
+          TextButton(
+            key: ValueKey<String>('user-asset-remove-${entry.id}'),
+            onPressed: removing ? null : onRemove,
+            child: Text(removing ? 'Removing…' : 'Remove'),
+          ),
+      ],
+    );
+    // Three badges and a Remove button beside a name, a summary and a digest do
+    // not fit a panel narrower than about 520 px: measured 2026-12-07 at 320 wide
+    // with a 200 % text setting this row drew `A RenderFlex overflowed by 863
+    // pixels on the right.` in a 286 px box. The facts are a `Wrap` and they move
+    // UNDER the words rather than off the edge; every badge keeps its words,
+    // because "Not for paid videos" shortened is a licence claim lost.
     return Padding(
       key: ValueKey<String>('user-asset-row-${entry.id}'),
       padding: const EdgeInsets.symmetric(vertical: OrSpacing.x2),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(entry.label, style: OrType.body),
-                if (entry.summary.isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    entry.summary,
-                    style: OrType.metadata.copyWith(
-                      color: OrColors.textSecondary,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 2),
-                Text(
-                  '${_sizeLabel(entry.bytes)} · sha256 '
-                  '${entry.sha256.substring(0, 12)}…',
-                  key: ValueKey<String>('user-asset-file-${entry.id}'),
-                  style: OrType.metadata.copyWith(
-                    color: OrColors.textSecondary,
-                  ),
-                ),
-                if (!entry.isIntact) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    entry.stateMessage,
-                    key: ValueKey<String>('user-asset-state-${entry.id}'),
-                    style: OrType.metadata.copyWith(color: OrColors.warning),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(width: OrSpacing.x2),
-          OrBadge(entry.isIntact ? 'In the library' : _stateLabel(entry.state)),
-          const SizedBox(width: OrSpacing.x2),
-          OrBadge(
-            entry.commercialUse ? 'Paid videos OK' : 'Not for paid videos',
-          ),
-          if (entry.needsCredit) ...[
-            const SizedBox(width: OrSpacing.x2),
-            const OrBadge('Credit owed'),
-          ],
-          if (onRemove != null) ...[
-            const SizedBox(width: OrSpacing.x2),
-            TextButton(
-              key: ValueKey<String>('user-asset-remove-${entry.id}'),
-              onPressed: removing ? null : onRemove,
-              child: Text(removing ? 'Removing…' : 'Remove'),
-            ),
-          ],
-        ],
+      child: OrWordsWithAction(
+        words: words,
+        action: facts,
+        gap: OrSpacing.x2,
+        stackBelow: 520,
       ),
     );
   }
@@ -431,6 +434,7 @@ class _UserAssetFactsDialogState extends State<_UserAssetFactsDialog> {
               const SizedBox(height: OrSpacing.x2),
               DropdownButtonFormField<String>(
                 key: const ValueKey('user-asset-facts-kind'),
+                isExpanded: true,
                 initialValue: _kind,
                 decoration: const InputDecoration(
                   isDense: true,

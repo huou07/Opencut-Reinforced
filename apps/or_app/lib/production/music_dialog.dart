@@ -451,6 +451,7 @@ class _MusicDialogState extends State<MusicDialog> {
               const SizedBox(height: 4),
               DropdownButtonFormField<String>(
                 key: const ValueKey('music-mood'),
+                isExpanded: true,
                 initialValue: _moodId,
                 decoration: const InputDecoration(
                   border: OutlineInputBorder(),
@@ -493,6 +494,7 @@ class _MusicDialogState extends State<MusicDialog> {
               else ...[
                 DropdownButtonFormField<String?>(
                   key: ValueKey('music-voice-track-${_voiceTrackId ?? 'none'}'),
+                  isExpanded: true,
                   initialValue: _voiceTrackId,
                   decoration: const InputDecoration(
                     border: OutlineInputBorder(),

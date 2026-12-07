@@ -80,6 +80,41 @@ void main() {
     },
   );
 
+  testWidgets('a phone at 200 % text keeps the add button on the panel', (
+    tester,
+  ) async {
+    // The header's trailing group was a `Row` of a count badge and "Add a file".
+    // Measured 2026-12-07 at 320 wide with a 200 % text setting: `A RenderFlex
+    // overflowed by 34 pixels on the right.` from `user_asset_panel.dart:174` in
+    // a 290 px box — the only way to put a file of your own into the library was
+    // drawn past the panel's edge.
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: OrTheme.dark,
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: UserAssetPanel(
+              list: () async => [_entry()],
+              pickFile: () async => null,
+              addFile: (_, _) async => '',
+              onRemove: (_) async => '',
+              onToggleCredit: () async => const [],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const ValueKey('user-asset-add')), findsOneWidget);
+    expect(find.text('Add a file'), findsOneWidget);
+  });
+
   testWidgets('a file that changed says so on its own row', (tester) async {
     await _pump(
       tester,

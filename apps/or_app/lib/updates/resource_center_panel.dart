@@ -294,7 +294,7 @@ class _ResourceCenterPanelState extends State<ResourceCenterPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _WordsWithAction(words: words, action: action),
+        OrWordsWithAction(words: words, action: action),
         if (_updateError != null) ...[
           const SizedBox(height: OrSpacing.x3),
           Text(
@@ -523,7 +523,7 @@ class _ResourceRow extends StatelessWidget {
           Icon(icon, size: 18, color: OrColors.textSecondary),
           const SizedBox(width: OrSpacing.x3),
           Expanded(
-            child: _WordsWithAction(
+            child: OrWordsWithAction(
               words: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -550,57 +550,6 @@ class _ResourceRow extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-/// A paragraph and the button that goes with it, side by side or stacked.
-///
-/// A row is the shape this always had, and a row is wrong the moment the button's
-/// own label is wider than the space beside the words. Measured 2026-12-07 at a
-/// 320-wide window with a 200 % text setting: the update row drew `A RenderFlex
-/// overflowed by 242 pixels on the right.` and the speech-model row `… by 116
-/// pixels`, because `OutlinedButton.icon` around two words is 300+ px at that
-/// scale. Below 460 px of row the action goes UNDER the words; nothing is
-/// dropped, and the button keeps its full label.
-class _WordsWithAction extends StatelessWidget {
-  const _WordsWithAction({
-    required this.words,
-    this.action,
-    this.gap = OrSpacing.x3,
-  });
-
-  final Widget words;
-  final Widget? action;
-  final double gap;
-
-  @override
-  Widget build(BuildContext context) {
-    final button = action;
-    if (button == null) return words;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (constraints.maxWidth < 460) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              words,
-              SizedBox(height: gap),
-              // Start-aligned rather than stretched: a button that fills the
-              // width reads as the panel's primary action, which it is not.
-              Align(alignment: Alignment.centerLeft, child: button),
-            ],
-          );
-        }
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(child: words),
-            SizedBox(width: gap),
-            button,
-          ],
-        );
-      },
     );
   }
 }

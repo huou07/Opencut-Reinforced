@@ -426,6 +426,66 @@ class OrUnavailableButton extends StatelessWidget {
   }
 }
 
+/// A paragraph and the control that acts on it, side by side or stacked.
+///
+/// A `Row` is the shape every panel in the product reached for, and a `Row` is
+/// wrong the moment the control's own label is wider than the space beside the
+/// words: neither a `Text` nor an `OutlinedButton.icon` shrinks to fit, so the
+/// overflow stripe appears and the button is drawn past the panel's edge.
+/// Measured 2026-12-07 at 320 wide with a 200 % text setting on FOUR rows of the
+/// Settings destination — `A RenderFlex overflowed by 116 to 891 pixels on the
+/// right.` — where two words inside `OutlinedButton.icon` are 300+ px at that
+/// scale.
+///
+/// Below [stackBelow] the action goes UNDER the words, start-aligned so it does
+/// not read as the panel's primary action. Nothing is dropped and no label is
+/// shortened: the words are the reason the row exists and the control is the
+/// reason it is a row.
+class OrWordsWithAction extends StatelessWidget {
+  const OrWordsWithAction({
+    super.key,
+    required this.words,
+    this.action,
+    this.gap = OrSpacing.x3,
+    this.stackBelow = 460,
+  });
+
+  final Widget words;
+  final Widget? action;
+  final double gap;
+
+  /// The row width under which the action moves below the words.
+  final double stackBelow;
+
+  @override
+  Widget build(BuildContext context) {
+    final control = action;
+    if (control == null) return words;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < stackBelow) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              words,
+              SizedBox(height: gap),
+              control,
+            ],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: words),
+            SizedBox(width: gap),
+            control,
+          ],
+        );
+      },
+    );
+  }
+}
+
 /// A visible keyboard-focus ring for controls that carry their own decoration.
 ///
 /// `ThemeData.focusColor` only tints Material's own overlays, so a control

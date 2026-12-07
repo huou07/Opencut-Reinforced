@@ -403,6 +403,10 @@ class _RuntimeSetupPanelState extends State<RuntimeSetupPanel> {
             const SizedBox(height: OrSpacing.x2),
             DropdownButtonFormField<String>(
               key: const ValueKey('tools-tts-engine'),
+              // Without this the field is as wide as its widest item, and
+              // "Custom OpenAI-compatible server" at a 200 % text setting is 891
+              // px wider than the 230 px it was given (measured 2026-12-07).
+              isExpanded: true,
               initialValue: engine.id,
               decoration: const InputDecoration(
                 labelText: 'Engine',
@@ -511,34 +515,41 @@ class _SetupRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: OrSpacing.x2),
+      // The button goes under the words rather than off the panel: at 320 wide
+      // with a 200 % text setting this row drew `A RenderFlex overflowed by 540
+      // pixels on the right.` (measured 2026-12-07), and the label it was
+      // carrying is the whole reason a person is on this screen.
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(icon, size: 18, color: OrColors.textSecondary),
           const SizedBox(width: OrSpacing.x3),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: OrType.metadataSize,
-                    fontWeight: FontWeight.w600,
+            child: OrWordsWithAction(
+              words: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: OrType.metadataSize,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  detail,
-                  style: const TextStyle(
-                    color: OrColors.textSecondary,
-                    fontSize: OrType.metadataCompactSize,
+                  const SizedBox(height: 2),
+                  Text(
+                    detail,
+                    style: const TextStyle(
+                      color: OrColors.textSecondary,
+                      fontSize: OrType.metadataCompactSize,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
+              action: action,
+              gap: OrSpacing.x2,
             ),
           ),
-          if (action != null) ...[const SizedBox(width: OrSpacing.x3), action!],
         ],
       ),
     );

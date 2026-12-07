@@ -4795,6 +4795,45 @@ What this does NOT do: it does not measure Settings below 320 px wide, where a
 not shorten any of the paragraphs — the panel still explains itself in full, which
 is what makes it 731 px wide at 200 % in the first place.
 
+## 82. Two more panels in the same shape, and one control that was as wide as its longest item
+
+Section 81 fixed four rows of Settings. Asking the same question of the rest of the
+app found the same shape twice more, and a different cause behind a third.
+
+**`_SetupRow` in `runtime_setup_panel.dart`** was a `Row` of an icon, an `Expanded`
+paragraph and a button — the exact shape `_WordsWithAction` exists for. At 320 wide
+with a 200 % text setting the rows drew `A RenderFlex overflowed by 540 pixels on the
+right.` and `768 pixels` (`runtime_setup_panel.dart:514`, `constraints w=286.0`). The
+private helper from section 81 moved to `apps/or_app/lib/widgets/or_widgets.dart` as
+`OrWordsWithAction` and both files use it, so the third and fourth copies of this row
+cannot drift.
+
+**A `DropdownButtonFormField` without `isExpanded` is as wide as its widest item.**
+The engine picker offered "Custom OpenAI-compatible server", and at 200 % that one
+item drew `A RenderFlex overflowed by 891 pixels on the right.` inside a 230 px field
+(`runtime_setup_panel.dart:404`). Four `DropdownButtonFormField`s in the tree lacked
+the flag — the engine picker, both `music_dialog.dart` pickers and the user-asset kind
+picker — and the other twenty-one already had it, which is how an omission like this
+survives: the shape was known and applied by hand.
+
+**`UserAssetPanel` had it in two places.** The header's trailing group (a count badge
+and "Add a file") overflowed by 34 px in a 290 px box (`user_asset_panel.dart:174`),
+so the only way to put a file of your own into the library was drawn past the panel's
+edge; it is a `Wrap` now. And each row put three badges and a `Remove` button beside a
+name, a summary and a digest — `A RenderFlex overflowed by 863 pixels on the right.`
+in a 286 px box (`user_asset_panel.dart:286`). The facts move UNDER the words below
+520 px of row, and every badge keeps its whole sentence: "Not for paid videos"
+shortened would be a licence claim lost.
+
+Red proofs, one per file: `runtime_setup_panel_test.dart` reports `518`, `735` and
+`739 px on the right`; `user_asset_panel_test.dart` reports `34` and `863 px`.
+
+What this does NOT do: it does not sweep every remaining `Row` in the app for the same
+shape — the scanner used here looks for a `Text` in a `Row` with no `Flexible`, which
+finds the obvious cases and would miss one whose text is short today and long in
+another language; and it does not translate anything, so every length quoted here is
+an English one.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
