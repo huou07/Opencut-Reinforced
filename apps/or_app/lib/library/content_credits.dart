@@ -51,7 +51,8 @@ const List<ContentCredit> fontCredits = [
     name: 'Inter',
     kind: 'Font · 4 weights',
     licence: 'SIL Open Font License 1.1',
-    source: 'bundled at assets/fonts/inter, from rsms.me/inter',
+    source:
+        'bundled at crates/or_render/assets/fonts/inter, from rsms.me/inter',
     allows:
         'Use, modify and redistribute inside this app, including commercial '
         'video. The font files themselves may not be sold on their own.',
@@ -61,7 +62,9 @@ const List<ContentCredit> fontCredits = [
     name: 'Be Vietnam Pro',
     kind: 'Font · 4 weights',
     licence: 'SIL Open Font License 1.1',
-    source: 'bundled at assets/fonts/bevietnampro, from bevietnampro.be',
+    source:
+        'bundled at crates/or_render/assets/fonts/bevietnampro, from '
+        'bevietnampro.be',
     allows:
         'Use, modify and redistribute inside this app, including commercial '
         'video. The font files themselves may not be sold on their own.',

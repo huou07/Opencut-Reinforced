@@ -6283,6 +6283,43 @@ Verification: `cargo test --workspace` 97 `test result: ok`, 0 failures;
 `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo fmt --all`
 clean.
 
+## 117. The page that says where the fonts came from pointed at a folder that does not exist
+
+`apps/or_app/lib/library/content_credits.dart` told a person, twice:
+
+```
+bundled at assets/fonts/inter, from rsms.me/inter
+bundled at assets/fonts/bevietnampro, from bevietnampro.be
+```
+
+Neither directory exists. `apps/or_app/assets/` holds the agent bundle and the four
+motion starters and nothing else; the two faces are embedded into the renderer from
+`crates/or_render/assets/fonts/{inter,bevietnampro}/` by `include_bytes!`
+(`crates/or_render/src/text.rs:16-21`), and the shipped bundle's
+`apps/or_app/build/linux/x64/debug/bundle/data/flutter_assets/FontManifest.json`
+lists only `MaterialIcons`. So the one page whose job is to say where a bundled font
+came from named a path that holds no face, in the app and out of it, and nothing
+compared the sentence with the tree — §72 recorded the two font rows as the deliberate
+exception that stays hand-written, and stopped there.
+
+The rows now name `crates/or_render/assets/fonts/inter` and
+`…/bevietnampro`, which is where the four weights each actually sit.
+
+`apps/or_app/test/font_credits_test.dart` (two lanes) closes the gap §72 left: every
+font row's sentence must name a directory that exists, hold at least one `.ttf`, and
+carry as many weights as the row's badge claims (`Font · 4 weights` against the four
+files); and that directory must carry a licence file whose text says
+`SIL Open Font License`, which is the licence both rows state. **Proven red** against
+the committed rows:
+`inter says "assets/fonts/inter", which is not a directory in this repository`.
+
+What this still does NOT do: the rows are hand-written strings, so the *licence name*
+is still a sentence a person wrote. What the lane adds is that the sentence's two
+checkable claims — the folder and the file count — are now checked, and that a font
+added to the renderer without a row (or a row without files) fails the build.
+
+Verification: `flutter test --no-pub` `+1319 ~6: All tests passed!`.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See
