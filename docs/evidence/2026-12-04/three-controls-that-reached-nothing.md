@@ -4634,6 +4634,58 @@ window is SHORTER than 360 px, where the scrubber itself may need a tier; and it
 does not judge whether the remaining buttons are in the best ORDER once two of the
 five rows are gone.
 
+## 79. The sheet that teaches the chords clipped its own last rows
+
+The keyboard shortcut sheet is a fixed `SizedBox(width: 520, height: 460)` inside
+an `AlertDialog`. Both figures are wider and taller than a phone, and neither was
+ever compared against the window.
+
+Measured in a widget lane on 2026-12-07 at 320x440 with a 200 % text setting:
+
+```
+Expected: null
+  Actual: FlutterError:<A RenderFlex overflowed by 8.0 pixels on the bottom.>
+  constraints: BoxConstraints(w=240.0, 0.0<=h<=392.0)
+```
+
+The overflow is the DIALOG's own column, which means the actions row — `Close` —
+was drawn at the bottom of a 392 px box whose content wanted 400, so it sat on top
+of the last rows of the list. The sheet is the only place a person can learn the
+chords; a sheet that hides its last rows and covers them with its own button is a
+reference that stops halfway.
+
+The fix is the framework's `scrollable: true`, which caps the dialog at the screen
+and wraps the content in a scroll view. Two things had to change with it:
+
+* the body had to become a `Column` rather than a lazily built `ListView`. The
+  scroll-view path asks its child for an intrinsic width, which a viewport
+  answers by throwing — the first attempt with a `ListView` beside
+  `scrollable: true` produced sixteen exceptions per open and never drew a frame.
+* the rows had to be keyed by action PLUS an ordinal. `⇧ ←/→` and `,/.` are both
+  "Step one frame", so keying by action alone gave two rows the same key and
+  Flutter answered `Duplicate keys found.` on every open — a defect the fixed box
+  had been hiding, because the sheet threw before it got that far.
+
+The second one is worth stating plainly: **fixing the first defect exposed a
+second**, and the duplicate key had been in the file since both bindings were
+added. Nothing had ever built that list at a phone size to notice.
+
+Lanes: `apps/or_app/test/shortcut_sheet_test.dart::the sheet fits a phone at a
+large text setting` (320x440 at 200 %: no exception, every group title drawn, and
+Close still closes — proven red with `… by 8.0 pixels on the bottom.`) and
+`::two bindings for one action both keep their own row` (both `Step one frame`
+rows carry distinct keys).
+`scripts/ui_scenarios/shortcut-sheet-phone.json` walks the same shape in the
+running app through the command palette; it passes on BOTH the old sheet and the
+new one, because the built app pads the dialog slightly differently from a bare
+`MaterialApp` in a widget lane. That journey is coverage, not proof, and the page
+says so rather than counting it as verification.
+
+What this does NOT do: it does not measure the sheet at a window SHORTER than
+440 px, where even a scrolling dialog may have no room for a title, a body and an
+action; and it does not shorten the list — 60 rows in eight groups is still the
+whole reference, printed twice where two bindings share one action.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a

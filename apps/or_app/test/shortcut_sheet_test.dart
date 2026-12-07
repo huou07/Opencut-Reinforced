@@ -247,6 +247,81 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('shortcut-sheet')), findsNothing);
   });
+  testWidgets('the sheet fits a phone at a large text setting', (tester) async {
+    // The sheet was a fixed 520x460 box. Measured 2026-12-07 at 320x440 with a
+    // 200 % text setting: `A RenderFlex overflowed by 8.0 pixels on the bottom.`
+    // — the dialog's own column, `constraints: BoxConstraints(w=240.0,
+    // 0.0<=h<=392.0)` — so the last rows were cut off AND the Close button was
+    // drawn over them. The sheet is the only place a person can learn the
+    // chords, so losing its last rows is losing the reference.
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 440);
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => showOrShortcutSheet(context),
+              child: const Text('shortcuts'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('shortcuts'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const ValueKey('shortcut-sheet')), findsOneWidget);
+    // Both groups are drawn, and the way out is reachable without scrolling the
+    // dialog away from them.
+    final handle = tester.ensureSemantics();
+    for (final group in orShortcutGroups) {
+      expect(
+        find.text(group.title, skipOffstage: false),
+        findsOneWidget,
+        reason: 'the ${group.title} group must be in the sheet',
+      );
+    }
+    handle.dispose();
+    await tester.tap(find.byKey(const ValueKey('shortcut-sheet-close')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('shortcut-sheet')), findsNothing);
+  });
+
+  testWidgets('two bindings for one action both keep their own row', (
+    tester,
+  ) async {
+    // `⇧ ←/→` and `,/.` both step one frame, and the sheet prints both. Keying a
+    // row by its action alone therefore gave two rows the same key, which
+    // Flutter reports as `Duplicate keys found.` the moment both are built.
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => showOrShortcutSheet(context),
+              child: const Text('shortcuts'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('shortcuts'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(
+      find.byKey(const ValueKey('shortcut-sheet-row-Step one frame')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('shortcut-sheet-row-Step one frame #2')),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('every chord the sheet prints actually dispatches', (
     tester,
   ) async {

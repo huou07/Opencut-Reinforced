@@ -1,0 +1,97 @@
+{
+  "name": "shortcut-sheet-phone",
+  "harness": "or_ui",
+  "description": "The keyboard shortcut sheet on a phone at a 200 % text setting. It is the only place a person can learn the chords, so a sheet whose rows are clipped, or whose Close button is drawn over them, is a reference that stops halfway. Coverage rather than proof: the widget lane is the one that reproduces the overflow, because the harness app and a bare MaterialApp pad the dialog slightly differently.",
+  "viewport": {
+    "width": 320,
+    "height": 440
+  },
+  "text_scale": 2.0,
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "home-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Shortcuts at 200"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "No timeline tracks",
+      "budget_ms": 25000
+    },
+    {
+      "op": "pump",
+      "ms": 1200
+    },
+    {
+      "op": "key",
+      "chord": "cmd+k"
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "command-palette-query"
+      },
+      "value": "Keyboard Shortcuts"
+    },
+    {
+      "op": "pump",
+      "ms": 800
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "label_regex": "Keyboard Shortcuts"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1200
+    },
+    {
+      "op": "expect",
+      "key": "shortcut-sheet"
+    },
+    {
+      "op": "tree",
+      "name": "sheet"
+    },
+    {
+      "op": "shot",
+      "name": "sheet"
+    },
+    {
+      "op": "expect",
+      "key_regex": "^shortcut-sheet-row-.*$"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "shortcut-sheet-close"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 800
+    },
+    {
+      "op": "expect_absent",
+      "selector": {
+        "key": "shortcut-sheet"
+      }
+    }
+  ]
+}
