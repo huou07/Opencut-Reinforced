@@ -5342,23 +5342,56 @@ Verified: `flutter test test/dialog_fit_test.dart` (3 lanes) green,
 `scripts/ui_scenarios/speech-model-manager.json` both PASS, Dart suite
 `+1248 ~6: All tests passed!`.
 
+## 96. The export question asked on a phone: not reproduced, and now walked every gate
+
+Section 92's "What was not done" left one item open: an 11 px overflow reported from
+the export dialog's action bar at 320 wide with a 200 % text setting, where
+`Continue` was "clipped so the last step of an export could not be read or
+pressed". Two attempts to change the dialog's `actions:` changed nothing, so the
+entry named the wrong suspect and the failing journey was deleted rather than
+committed red.
+
+Measured again 2026-12-07 at `c0048a02`, with a lane that walks the whole job
+instead of only opening the dialog — `scripts/ui_scenarios/export-phone-200.json`:
+
+1. a project with a clip on `V1`, saved;
+2. `resize` to 320x440 at `text_scale: 2.0`;
+3. `export-project`, wait for `Export video`;
+4. **`Continue` tapped — and the encode runs to completion**, because the lane then
+   waits for the receipt sentence `Exported export.mp4` and for the snackbar's own
+   action (`or-snackbar-action`, §87);
+5. `RESULT: OR_UI=PASS`, and `grep -c overflowed apps/or_app/build/ui-harness/run.log`
+   answers `0`.
+
+So the 11 px is **not reproduced at this revision**, and the honest record is:
+not fixed on the strength of a cause nobody identified, but now measured on every
+gate. Two things changed under it since the report: the export dialog's profile
+list is the `scrollable` shape every stacked dialog now uses (§95), and the
+snackbar action moved inside its content (§87). Either could have been the row the
+old journey saw, and neither was proven to be.
+
+What the lane pins that the deleted one did not: that the LAST step of an export is
+reachable on a phone at 200 % text **and that pressing it produces a file**. A lane
+that only asserts `Continue` is drawn would pass with the button under the dialog,
+which is the failure the original report described.
+
+A harness fact this cost: `expect` with a bare `label_regex` is read as a TEXT
+selector (`_selector` in `apps/or_app/integration_test/or_ui_scenario_test.dart`
+collects inline keys from the step, and only `key`/`key_regex`/`label`/`label_regex`/
+`text`/`role` reach it — a step that carries BOTH `label_regex` and `key` silently
+uses one of them), so a semantics sentence must be waited for with `wait_label`,
+and a `wait` needs literal visible text. The transient `Export complete` line is
+folded into a tooltip at a phone width by design
+(`apps/or_app/lib/shell/app_top_bar.dart`: "Only a phone-width bar folds it into the
+tooltip"), which is why this lane waits for the receipt instead.
+
 ## What was NOT done, and why
 
-- **The export dialog's action bar overflows by 11 px at 320 wide with 200 % text.**
-  Measured 2026-12-07 through a journey that answers the whole export question at that
-  size: `A RenderFlex overflowed by 11 pixels on the right.`, a
-  `RenderFlex(… mainAxisAlignment: end … size: Size(274.0, 40.0))`, with `Continue`
-  clipped so the last step of an export could not be read or pressed. The bar is the
-  framework's own `OverflowBar` inside `AlertDialog`. **Two attempts failed and were
-  reverted**: giving the dialog ONE action (a `Wrap`, then a `Column`) changed nothing —
-  the same 11 px at the same 274 px width, from the same render object — so the widget
-  being edited is not the row that overflows, and the next attempt must first prove
-  which render object is at fault (a `FlutterError.onError` capture inside a widget lane
-  at 320x440 with 200 % text, not a journey). A probe that mounted a bare `AlertDialog`
-  with the same three shapes in a plain `MaterialApp` overflowed by 24 px on the
-  BOTTOM for all three, i.e. it does not reproduce the product's layout at all. The
-  journey `scripts/ui_scenarios/export-phone-200.json` was deleted rather than committed
-  red, because a failing lane that names the wrong cause is worse than no lane.
+- **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See
+  section 96: the whole export question now runs at 320 wide with a 200 % text setting,
+  `Continue` is reachable, the encode finishes, and the run log carries no overflow.
+  The original report's cause was never identified — two attempts on the dialog's
+  `actions:` changed nothing — so nothing in the product was changed on that account.
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
   callback on the panel that already knows which sequence is open.
