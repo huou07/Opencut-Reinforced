@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../project/project_gateway.dart';
+import 'viewer_overlay_geometry.dart';
 import 'viewer_transform_overlay.dart' show transformBox;
 
 /// Direct manipulation of the selected clip's mask inside the viewer.
@@ -136,7 +137,7 @@ class _ViewerMaskOverlayState extends State<ViewerMaskOverlay> {
                   'viewer-mask-handle-bl',
                   'viewer-mask-handle-br',
                 ][index],
-                centre: _clampTo(display, corner),
+                centre: clampToDisplay(display, corner, _handleRadius),
                 cursor: index == 0 || index == 3
                     ? SystemMouseCursors.resizeUpLeft
                     : SystemMouseCursors.resizeUpRight,
@@ -145,7 +146,11 @@ class _ViewerMaskOverlayState extends State<ViewerMaskOverlay> {
               ),
             _handle(
               handleKey: 'viewer-mask-handle-rotate',
-              centre: _clampTo(display, _rotateHandleCentre(map, mask)),
+              centre: clampToDisplay(
+                display,
+                _rotateHandleCentre(map, mask),
+                _handleRadius,
+              ),
               cursor: SystemMouseCursors.grab,
               rotate: true,
               hit: hit,
@@ -251,7 +256,10 @@ class _ViewerMaskOverlayState extends State<ViewerMaskOverlay> {
     final base = widget.settings;
     final mask = base.mask;
     if (mask == null) return;
-    final uv = maskMap(_displaySize(), base).unmap(_localPosition(global));
+    final uv = maskMap(
+      overlayDisplaySize(context),
+      base,
+    ).unmap(overlayLocalPosition(context, global));
     if (uv == null) return;
     setState(() {
       _drag = kind;
@@ -266,24 +274,6 @@ class _ViewerMaskOverlayState extends State<ViewerMaskOverlay> {
     });
   }
 
-  Size _displaySize() {
-    final renderBox = context.findRenderObject() as RenderBox?;
-    return renderBox?.size ?? Size.zero;
-  }
-
-  /// A pointer position in the overlay's own coordinates.
-  ///
-  /// A gesture reports global positions, and the mask map is in the frame's
-  /// local space. The transform overlay never notices because it only ever uses
-  /// the *difference* between two pointer samples, where the offset cancels; a
-  /// mask has to place an absolute point, so the conversion is mandatory here —
-  /// without it every drag is displaced by wherever the viewer sits on screen.
-  Offset _localPosition(Offset global) {
-    final renderBox = context.findRenderObject() as RenderBox?;
-    if (renderBox == null) return global;
-    return renderBox.globalToLocal(global);
-  }
-
   void _update(DragUpdateDetails details) {
     final base = _dragStartSettings;
     final startUv = _dragStartUv;
@@ -294,9 +284,9 @@ class _ViewerMaskOverlayState extends State<ViewerMaskOverlay> {
     // sample: a mask that resized itself while remapping would feed its own
     // output back into the pointer and drift.
     final uv = maskMap(
-      _displaySize(),
+      overlayDisplaySize(context),
       base,
-    ).unmap(_localPosition(details.globalPosition));
+    ).unmap(overlayLocalPosition(context, details.globalPosition));
     if (uv == null) return;
     final centreX = mask.centreXBasisPoints / 10000;
     final centreY = mask.centreYBasisPoints / 10000;
@@ -386,14 +376,6 @@ class _ViewerMaskOverlayState extends State<ViewerMaskOverlay> {
     final length = outward.distance;
     if (length < 1) return top - const Offset(0, _rotateOffset);
     return top + outward / length * _rotateOffset;
-  }
-
-  Offset _clampTo(Size display, Offset point) {
-    final inset = _handleRadius + 2;
-    return Offset(
-      point.dx.clamp(inset, math.max(inset, display.width - inset)),
-      point.dy.clamp(inset, math.max(inset, display.height - inset)),
-    );
   }
 }
 
@@ -611,17 +593,6 @@ const double _maxCentreBasisPoints = 10000;
 /// `Mask::MAX_SIZE_BASIS_POINTS` in Rust: a shape may exceed the layer so a mask
 /// can cover the whole picture with room to slide.
 const double _maxSizeBasisPoints = 20000;
-
-Offset rotatePoint(Offset point, Offset centre, double rotation) {
-  final dx = point.dx - centre.dx;
-  final dy = point.dy - centre.dy;
-  final cos = math.cos(rotation);
-  final sin = math.sin(rotation);
-  return Offset(
-    centre.dx + dx * cos - dy * sin,
-    centre.dy + dx * sin + dy * cos,
-  );
-}
 
 Offset rotateVector(Offset vector, double rotation) {
   final cos = math.cos(rotation);

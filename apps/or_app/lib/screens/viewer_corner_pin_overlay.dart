@@ -7,6 +7,7 @@ import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../project/project_gateway.dart';
 import 'viewer_mask_overlay.dart' show MaskMap, maskMap;
+import 'viewer_overlay_geometry.dart';
 
 /// Direct manipulation of the selected clip's four corners inside the viewer.
 ///
@@ -128,7 +129,7 @@ class _ViewerCornerPinOverlayState extends State<ViewerCornerPinOverlay> {
                   'viewer-corner-pin-handle-br',
                   'viewer-corner-pin-handle-bl',
                 ][index],
-                centre: _clampTo(display, corner),
+                centre: clampToDisplay(display, corner, _handleRadius),
                 hit: hit,
                 onStart: (global) => _begin(_PinDrag.corner, global, index),
               ),
@@ -230,7 +231,10 @@ class _ViewerCornerPinOverlayState extends State<ViewerCornerPinOverlay> {
     if (!widget.enabled) return;
     final base = widget.settings;
     if (base.cornerPin == null) return;
-    final uv = maskMap(_displaySize(), base).unmap(_localPosition(global));
+    final uv = maskMap(
+      overlayDisplaySize(context),
+      base,
+    ).unmap(overlayLocalPosition(context, global));
     if (uv == null) return;
     setState(() {
       _drag = kind;
@@ -240,22 +244,6 @@ class _ViewerCornerPinOverlayState extends State<ViewerCornerPinOverlay> {
       _dragStartUv = uv;
       _edited = false;
     });
-  }
-
-  Size _displaySize() {
-    final renderBox = context.findRenderObject() as RenderBox?;
-    return renderBox?.size ?? Size.zero;
-  }
-
-  /// A pointer position in the overlay's own coordinates.
-  ///
-  /// A gesture reports global positions and the pin is in the frame's local
-  /// space, so the conversion is mandatory: without it every drag is displaced
-  /// by wherever the viewer sits on the screen.
-  Offset _localPosition(Offset global) {
-    final renderBox = context.findRenderObject() as RenderBox?;
-    if (renderBox == null) return global;
-    return renderBox.globalToLocal(global);
   }
 
   void _update(DragUpdateDetails details) {
@@ -268,9 +256,9 @@ class _ViewerCornerPinOverlayState extends State<ViewerCornerPinOverlay> {
     // sample: a pin that warped its own mapping would feed its output back into
     // the pointer and drift.
     final uv = maskMap(
-      _displaySize(),
+      overlayDisplaySize(context),
       base,
-    ).unmap(_localPosition(details.globalPosition));
+    ).unmap(overlayLocalPosition(context, details.globalPosition));
     if (uv == null) return;
     switch (drag) {
       case _PinDrag.move:
@@ -345,14 +333,6 @@ class _ViewerCornerPinOverlayState extends State<ViewerCornerPinOverlay> {
       _edited = false;
     });
     if (committed != null && widget.enabled) widget.onCommit(committed);
-  }
-
-  Offset _clampTo(Size display, Offset point) {
-    final inset = _handleRadius + 2;
-    return Offset(
-      point.dx.clamp(inset, math.max(inset, display.width - inset)),
-      point.dy.clamp(inset, math.max(inset, display.height - inset)),
-    );
   }
 }
 

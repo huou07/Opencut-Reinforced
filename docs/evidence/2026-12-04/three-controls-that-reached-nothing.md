@@ -5674,6 +5674,51 @@ loop.
 Verification: Dart `+1269 ~6: All tests passed!`, `flutter analyze --no-pub lib`
 clean, `bash scripts/check-repo.sh` green.
 
+## 103. Three overlays converted a pointer three times
+
+The transform box, the mask and the corner pin sit on the same drawn frame and
+each needs the same four facts: how big the box is, where a global pointer lands
+in it, how to keep a handle inside it, and how to turn a point around a centre.
+Each had its own copy, identical to the character:
+
+```
+viewer_transform_overlay.dart  _displaySize, _clampTo, _rotatePoint
+viewer_mask_overlay.dart       _displaySize, _localPosition, _clampTo, rotatePoint
+viewer_corner_pin_overlay.dart _displaySize, _localPosition, _clampTo
+```
+
+A body-hash comparison over all of `apps/or_app/lib` reported twelve functions
+whose bodies were byte-identical in two or more files; this was the largest
+cluster and the only one where the copies decide where a POINTER lands. Three
+overlays that convert a pointer three times can disagree by a pixel about where
+the frame starts, and the symptom would be a drag that moves the handle next to
+the one the person aimed at — with each file looking correct on its own.
+
+They now share `apps/or_app/lib/screens/viewer_overlay_geometry.dart`:
+`overlayDisplaySize(context)`, `overlayLocalPosition(context, global)`,
+`clampToDisplay(display, point, handleRadius)` and `rotatePoint(point, centre,
+rotation)`. The handle radius became a PARAMETER of `clampToDisplay` rather than
+a constant inside it: the three overlays each have their own `_handleRadius`, and
+folding them into one constant would have been a silent behaviour change in a
+refactor whose whole claim is that it changes nothing. The two doc comments the
+mask carried — why a mask needs the global-to-local conversion when the transform
+box does not, and why a corner is clamped inside the stage — moved with the code,
+so the reasons are where the rule is.
+
+`apps/or_app/test/viewer_overlay_geometry_test.dart` (five lanes) pins the
+behaviour that made the copies identical: a point turned a quarter around its
+centre, four quarter turns returning the point, no rotation changing nothing, a
+point outside the frame landing exactly one handle-width plus two inside it, a
+point already inside left untouched, and a frame SMALLER than the handle still
+answering a point instead of throwing (`clamp(low, high)` throws when `high <
+low`, so the inset is bounded by the frame rather than the other way round — a
+preview squeezed into a strip must not crash the overlay).
+`apps/or_app/test/viewer_handle_targets_test.dart` still passes unchanged, which
+is the point: the 24/44 px targets §100 added are measured through the same path.
+
+Verification: Dart `+1274 ~6: All tests passed!`, `flutter analyze --no-pub lib`
+clean, `bash scripts/check-repo.sh` green.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

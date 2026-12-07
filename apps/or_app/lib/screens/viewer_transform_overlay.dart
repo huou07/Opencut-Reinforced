@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../project/project_gateway.dart';
+import 'viewer_overlay_geometry.dart';
 
 /// Direct manipulation of the selected clip inside the viewer.
 ///
@@ -267,25 +268,20 @@ class _ViewerTransformOverlayState extends State<ViewerTransformOverlay> {
       _edited = false;
       _snappedX = false;
       _snappedY = false;
-      final box = transformBox(_displaySize(), widget.settings);
+      final box = transformBox(overlayDisplaySize(context), widget.settings);
       _startAngle = math.atan2(
-        global.dy - _displaySize().height / 2,
-        global.dx - _displaySize().width / 2,
+        global.dy - overlayDisplaySize(context).height / 2,
+        global.dx - overlayDisplaySize(context).width / 2,
       );
       if (kind == _DragKind.rotate && box.isEmpty) _startAngle = 0;
     });
-  }
-
-  Size _displaySize() {
-    final renderBox = context.findRenderObject() as RenderBox?;
-    return renderBox?.size ?? Size.zero;
   }
 
   void _update(DragUpdateDetails details) {
     final start = _dragStart;
     final base = _dragStartSettings;
     if (start == null || base == null) return;
-    final display = _displaySize();
+    final display = overlayDisplaySize(context);
     final offset = details.globalPosition - start;
     final shift = HardwareKeyboard.instance.isShiftPressed;
     switch (_drag) {
@@ -394,26 +390,22 @@ class _ViewerTransformOverlayState extends State<ViewerTransformOverlay> {
   List<Offset> _corners(Rect box, double rotation, Size display) {
     final centre = box.center;
     return [box.topLeft, box.topRight, box.bottomLeft, box.bottomRight]
-        .map((corner) => _rotatePoint(corner, centre, rotation))
+        .map((corner) => rotatePoint(corner, centre, rotation))
         .map((corner) => _inset(corner, centre, _handleRadius + 4))
         // A clip larger than the frame puts its corners outside the stage,
         // where the clip region makes them unreachable. Clamping keeps every
         // corner grabbable even when the box overflows.
-        .map((corner) => _clampTo(display, corner))
+        .map((corner) => clampToDisplay(display, corner, _handleRadius))
         .toList();
   }
 
   Offset _rotateHandleCentre(Rect box, double rotation, Size display) {
     final centre = box.center;
     final top = Offset(box.center.dx, box.top + _handleRadius + 8);
-    return _clampTo(display, _rotatePoint(top, centre, rotation));
-  }
-
-  Offset _clampTo(Size display, Offset point) {
-    final inset = _handleRadius + 2;
-    return Offset(
-      point.dx.clamp(inset, math.max(inset, display.width - inset)),
-      point.dy.clamp(inset, math.max(inset, display.height - inset)),
+    return clampToDisplay(
+      display,
+      rotatePoint(top, centre, rotation),
+      _handleRadius,
     );
   }
 
@@ -422,17 +414,6 @@ class _ViewerTransformOverlayState extends State<ViewerTransformOverlay> {
     final length = delta.distance;
     if (length <= distance) return point;
     return point + delta / length * distance;
-  }
-
-  Offset _rotatePoint(Offset point, Offset centre, double rotation) {
-    final dx = point.dx - centre.dx;
-    final dy = point.dy - centre.dy;
-    final cos = math.cos(rotation);
-    final sin = math.sin(rotation);
-    return Offset(
-      centre.dx + dx * cos - dy * sin,
-      centre.dy + dx * sin + dy * cos,
-    );
   }
 }
 
