@@ -49,6 +49,16 @@ enum _MaskDrag { move, resize, rotate }
 class _ViewerMaskOverlayState extends State<ViewerMaskOverlay> {
   static const double _handleRadius = 6;
 
+  /// How large the pointer target around a handle is, at this window's width.
+  ///
+  /// Same rule as the transform box: the mark keeps its 12 px (16 px for the
+  /// rotate handle) and the target grows to the 24 px pointer floor or the 44 px
+  /// touch one, measured 2026-12-07 at 1280x800 and 390x300.
+  static double _hitSize(BuildContext context) =>
+      OrBreakpoints.isCompact(MediaQuery.sizeOf(context).width)
+      ? OrTouchTargets.comfortable
+      : OrTouchTargets.minimum;
+
   /// How far the rotate handle sits outside the shape, in display pixels.
   static const double _rotateOffset = 18;
 
@@ -79,6 +89,21 @@ class _ViewerMaskOverlayState extends State<ViewerMaskOverlay> {
         final map = maskMap(display, settings);
         if (!map.isUsable) return const SizedBox.shrink();
         final corners = maskShapeCorners(map, mask);
+        // A target that covers the whole shape would swallow the interior drag
+        // that moves it, so each corner is capped at a third of the shape's
+        // shorter side — the same rule the timeline's trim handles follow — and
+        // never shrinks below the mark it draws.
+        final bounds = Rect.fromPoints(
+          corners.reduce(
+            (a, b) => Offset(math.min(a.dx, b.dx), math.min(a.dy, b.dy)),
+          ),
+          corners.reduce(
+            (a, b) => Offset(math.max(a.dx, b.dx), math.max(a.dy, b.dy)),
+          ),
+        );
+        final hit = math
+            .min(_hitSize(context), math.min(bounds.width, bounds.height) / 3)
+            .clamp(2 * _handleRadius, _hitSize(context));
         final centre = map.point(
           mask.centreXBasisPoints / 10000,
           mask.centreYBasisPoints / 10000,
@@ -115,6 +140,7 @@ class _ViewerMaskOverlayState extends State<ViewerMaskOverlay> {
                 cursor: index == 0 || index == 3
                     ? SystemMouseCursors.resizeUpLeft
                     : SystemMouseCursors.resizeUpRight,
+                hit: hit,
                 onStart: (global) => _begin(_MaskDrag.resize, global),
               ),
             _handle(
@@ -122,6 +148,7 @@ class _ViewerMaskOverlayState extends State<ViewerMaskOverlay> {
               centre: _clampTo(display, _rotateHandleCentre(map, mask)),
               cursor: SystemMouseCursors.grab,
               rotate: true,
+              hit: hit,
               onStart: (global) => _begin(_MaskDrag.rotate, global),
             ),
           ],
@@ -134,16 +161,17 @@ class _ViewerMaskOverlayState extends State<ViewerMaskOverlay> {
     required Offset centre,
     required MouseCursor cursor,
     required ValueChanged<Offset> onStart,
+    required double hit,
     bool rotate = false,
     String? handleKey,
   }) {
-    final radius = rotate ? _handleRadius + 2 : _handleRadius;
+    final mark = (rotate ? _handleRadius + 2 : _handleRadius) * 2;
     return Positioned(
       key: handleKey == null ? null : ValueKey(handleKey),
-      left: centre.dx - radius,
-      top: centre.dy - radius,
-      width: radius * 2,
-      height: radius * 2,
+      left: centre.dx - hit / 2,
+      top: centre.dy - hit / 2,
+      width: hit,
+      height: hit,
       child: MouseRegion(
         cursor: cursor,
         child: GestureDetector(
@@ -153,22 +181,30 @@ class _ViewerMaskOverlayState extends State<ViewerMaskOverlay> {
           onPanUpdate: _update,
           onPanEnd: (_) => _finish(),
           onPanCancel: _finish,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: rotate ? OrColors.surface : OrColors.background,
-              shape: rotate ? BoxShape.circle : BoxShape.rectangle,
-              border: Border.all(color: OrColors.selection, width: 1.5),
-              borderRadius: rotate
-                  ? null
-                  : BorderRadius.circular(OrRadii.small / 2),
+          // The painted handle keeps its size inside a larger target, so only
+          // what the pointer can reach changed.
+          child: Center(
+            child: SizedBox(
+              width: mark,
+              height: mark,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: rotate ? OrColors.surface : OrColors.background,
+                  shape: rotate ? BoxShape.circle : BoxShape.rectangle,
+                  border: Border.all(color: OrColors.selection, width: 1.5),
+                  borderRadius: rotate
+                      ? null
+                      : BorderRadius.circular(OrRadii.small / 2),
+                ),
+                child: rotate
+                    ? const Icon(
+                        Icons.rotate_right,
+                        size: 11,
+                        color: OrColors.selection,
+                      )
+                    : null,
+              ),
             ),
-            child: rotate
-                ? const Icon(
-                    Icons.rotate_right,
-                    size: 11,
-                    color: OrColors.selection,
-                  )
-                : null,
           ),
         ),
       ),

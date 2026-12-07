@@ -5511,6 +5511,48 @@ between a heading and a button and stayed clean at 304 and 240 px at both text s
 peak sentence above the strip wraps because a `Text` alone in a `Column` is handed the
 column's width.
 
+## 100. Four overlays offered a dozen pixels for a hand to find
+
+The viewer's geometry controls were drawn at the size they were clicked at. The
+transform box, the mask, the corner pin and the caption each wrapped a
+`GestureDetector` around a `SizedBox`/`DecoratedBox` of exactly the mark's size, and
+that box WAS the hit area:
+
+```
+viewer_transform_overlay.dart   corner 12x12, rotate 16x16
+viewer_mask_overlay.dart        corner 12x12, rotate 16x16
+viewer_corner_pin_overlay.dart  corner 12x12
+viewer_caption_overlay.dart     resize 12x12
+```
+
+Measured 2026-12-07 through `apps/or_app/test/viewer_handle_targets_test.dart`, which
+reports `tester.getSize` of every handle at a 1280x800 and a 390x300 viewer: `12.0`
+and `16.0` at both. `docs/design/design-language.md` asks for at least 24 px from a
+pointer and 44 px from touch, `docs/design/ux-invariants.md` repeats it, and
+`docs/reference/quality.md` lists it as the accessibility row; the timeline's trim
+handles have honoured it since they were written (`OrTouchTargets`, capped at a third
+of the clip), so the rule was already in the code and only these four files missed
+it. On a touch screen a 12 px target is a drag that starts on the wrong control or
+not at all, and the corner pin is the ONLY way to state where a corner goes.
+
+The mark keeps its size and the target grows around it (`Center` + `SizedBox`, so
+nothing about the drawing changed), to `OrTouchTargets.minimum` at a wide window and
+`OrTouchTargets.comfortable` below `OrBreakpoints.compact`. A target may not grow
+past a third of the shape's shorter side — half for the caption's single corner —
+because a target that covers the shape swallows the interior drag that moves it,
+which is the rule the trim handles already follow. Measured after the fix: 24x24 at
+1280x800 for every handle, 44x44 at 390x300 for the transform, the pin and the
+caption, and 40x40 for the mask's corners on a 40 % mask over a 300 px stage — the
+cap doing its job — with a press in the middle still moving the mask.
+
+`apps/or_app/test/viewer_handle_targets_test.dart` has five lanes: transform,
+mask, pin and caption targets at the desktop floor; the transform target at the
+touch floor on a phone-sized window; and the cap, which also asserts that a press in
+the middle of the shape still MOVES it rather than resizing it. **Proven red** by
+restoring the three overlays from HEAD:
+`Expected: a value greater than or equal to <24.0> / Actual: <12.0>` three times,
+and the caption lane separately at `17.07`.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

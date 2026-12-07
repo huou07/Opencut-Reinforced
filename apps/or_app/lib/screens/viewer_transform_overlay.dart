@@ -47,6 +47,20 @@ enum _DragKind { move, scale, rotate }
 class _ViewerTransformOverlayState extends State<ViewerTransformOverlay> {
   static const double _handleRadius = 6;
 
+  /// How large the pointer target around a corner is, at this window's width.
+  ///
+  /// `docs/design/design-language.md` puts the floor at 24 px for a pointer and
+  /// 44 px for touch, and the timeline's trim handles already honour it by
+  /// growing the hit area while the painted bar stays thin. The transform box
+  /// did not: every corner was a 12x12 box and the rotate handle 16x16, measured
+  /// 2026-12-07 at both 1280x800 and 390x300. A corner a hand cannot reliably
+  /// hit is a corner that does not exist, so the mark stays as it was and the
+  /// target grows around it — never the other way round.
+  static double _hitSize(BuildContext context) =>
+      OrBreakpoints.isCompact(MediaQuery.sizeOf(context).width)
+      ? OrTouchTargets.comfortable
+      : OrTouchTargets.minimum;
+
   /// How close, in display pixels, the box edge must be to the canvas centre
   /// before it snaps. Eight pixels is about one text line of travel.
   static const double _snapDistance = 8;
@@ -77,6 +91,13 @@ class _ViewerTransformOverlayState extends State<ViewerTransformOverlay> {
         final box = transformBox(display, _current);
         final centre = Offset(display.width / 2, display.height / 2);
         final rotated = _current.rotationMilliDegrees / 1000 * math.pi / 180;
+        // A target that covers the whole box would swallow the interior drag
+        // that moves it, so each corner is capped at a third of the box's
+        // shorter side — the same rule the timeline's trim handles follow — and
+        // never shrinks below the mark it draws.
+        final hit = math
+            .min(_hitSize(context), math.min(box.width, box.height) / 3)
+            .clamp(2 * _handleRadius, _hitSize(context));
         return Stack(
           clipBehavior: Clip.none,
           children: [
@@ -131,6 +152,7 @@ class _ViewerTransformOverlayState extends State<ViewerTransformOverlay> {
                           ? SystemMouseCursors.resizeUpRight
                           : SystemMouseCursors.resizeDownRight),
                 kind: _DragKind.scale,
+                hit: hit,
               ),
             _handle(
               handleKey: 'viewer-transform-handle-rotate',
@@ -138,6 +160,7 @@ class _ViewerTransformOverlayState extends State<ViewerTransformOverlay> {
               cursor: SystemMouseCursors.grab,
               kind: _DragKind.rotate,
               rotate: true,
+              hit: hit,
             ),
           ],
         );
@@ -164,43 +187,55 @@ class _ViewerTransformOverlayState extends State<ViewerTransformOverlay> {
     required Offset centre,
     required MouseCursor cursor,
     required _DragKind kind,
+    required double hit,
     bool rotate = false,
     String? handleKey,
-  }) => Positioned(
-    key: handleKey == null ? null : ValueKey(handleKey),
-    left: centre.dx - (rotate ? _handleRadius + 2 : _handleRadius),
-    top: centre.dy - (rotate ? _handleRadius + 2 : _handleRadius),
-    width: rotate ? (_handleRadius + 2) * 2 : _handleRadius * 2,
-    height: rotate ? (_handleRadius + 2) * 2 : _handleRadius * 2,
-    child: MouseRegion(
-      cursor: cursor,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        dragStartBehavior: DragStartBehavior.down,
-        onPanStart: (details) => _begin(kind, details.globalPosition),
-        onPanUpdate: _update,
-        onPanEnd: (_) => _finish(),
-        onPanCancel: _finish,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: rotate ? OrColors.surface : OrColors.background,
-            shape: rotate ? BoxShape.circle : BoxShape.rectangle,
-            border: Border.all(color: OrColors.selection, width: 1.5),
-            borderRadius: rotate
-                ? null
-                : BorderRadius.circular(OrRadii.small / 2),
+  }) {
+    final mark = (rotate ? _handleRadius + 2 : _handleRadius) * 2;
+    return Positioned(
+      key: handleKey == null ? null : ValueKey(handleKey),
+      left: centre.dx - hit / 2,
+      top: centre.dy - hit / 2,
+      width: hit,
+      height: hit,
+      child: MouseRegion(
+        cursor: cursor,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          dragStartBehavior: DragStartBehavior.down,
+          onPanStart: (details) => _begin(kind, details.globalPosition),
+          onPanUpdate: _update,
+          onPanEnd: (_) => _finish(),
+          onPanCancel: _finish,
+          // The mark keeps its size inside a larger target, so the box looks the
+          // same and only what the pointer can reach changed.
+          child: Center(
+            child: SizedBox(
+              width: mark,
+              height: mark,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: rotate ? OrColors.surface : OrColors.background,
+                  shape: rotate ? BoxShape.circle : BoxShape.rectangle,
+                  border: Border.all(color: OrColors.selection, width: 1.5),
+                  borderRadius: rotate
+                      ? null
+                      : BorderRadius.circular(OrRadii.small / 2),
+                ),
+                child: rotate
+                    ? const Icon(
+                        Icons.rotate_right,
+                        size: 11,
+                        color: OrColors.selection,
+                      )
+                    : null,
+              ),
+            ),
           ),
-          child: rotate
-              ? const Icon(
-                  Icons.rotate_right,
-                  size: 11,
-                  color: OrColors.selection,
-                )
-              : null,
         ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget _interior(Size display, Rect box, Offset centre, double rotation) =>
       Positioned.fromRect(

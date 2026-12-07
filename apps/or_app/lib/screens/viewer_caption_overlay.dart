@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../design/or_colors.dart';
+import '../design/or_spacing.dart';
 import '../project/project_gateway.dart';
 
 /// Direct manipulation of the selected caption or title inside the viewer.
@@ -33,6 +34,17 @@ class ViewerCaptionOverlay extends StatefulWidget {
 
 class _ViewerCaptionOverlayState extends State<ViewerCaptionOverlay> {
   static const double _handle = 12;
+
+  /// How large the pointer target around the resize corner is, at this width.
+  ///
+  /// The mark stays 12 px; the area a hand can find follows the same floor the
+  /// three geometry overlays now honour — 24 px from a pointer, 44 px from touch
+  /// (`docs/design/design-language.md`) — and is capped at a third of the box so
+  /// a small caption is still draggable by its middle.
+  static double _hitSize(BuildContext context) =>
+      OrBreakpoints.isCompact(MediaQuery.sizeOf(context).width)
+      ? OrTouchTargets.comfortable
+      : OrTouchTargets.minimum;
   static const double _minSizeMilli = 4000;
   static const double _maxSizeMilli = 256000;
 
@@ -50,6 +62,13 @@ class _ViewerCaptionOverlayState extends State<ViewerCaptionOverlay> {
       builder: (context, constraints) {
         final display = Size(constraints.maxWidth, constraints.maxHeight);
         final box = _box(display, _formatting);
+        // Half the shorter side rather than a third: this overlay has ONE
+        // handle, at one corner, so half of a small caption is still free for
+        // the drag that moves it — where the four-corner overlays need a third
+        // to keep a centre a hand can find.
+        final hit = math
+            .min(_hitSize(context), math.min(box.width, box.height) / 2)
+            .clamp(_handle, _hitSize(context));
         return Stack(
           clipBehavior: Clip.none,
           children: [
@@ -83,10 +102,10 @@ class _ViewerCaptionOverlayState extends State<ViewerCaptionOverlay> {
             ),
             Positioned(
               key: const ValueKey('viewer-caption-resize'),
-              left: box.right - _handle / 2,
-              top: box.bottom - _handle / 2,
-              width: _handle,
-              height: _handle,
+              left: box.right - hit / 2,
+              top: box.bottom - hit / 2,
+              width: hit,
+              height: hit,
               child: MouseRegion(
                 cursor: SystemMouseCursors.resizeDownRight,
                 child: GestureDetector(
@@ -98,11 +117,23 @@ class _ViewerCaptionOverlayState extends State<ViewerCaptionOverlay> {
                       _update(details.globalPosition, display),
                   onPanEnd: (_) => _finish(),
                   onPanCancel: _finish,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: OrColors.background,
-                      border: Border.all(color: OrColors.selection, width: 1.5),
-                      borderRadius: BorderRadius.circular(2),
+                  // The square keeps its size inside a larger target, so the
+                  // caption looks the same and only what a finger can reach
+                  // changed.
+                  child: Center(
+                    child: SizedBox(
+                      width: _handle,
+                      height: _handle,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: OrColors.background,
+                          border: Border.all(
+                            color: OrColors.selection,
+                            width: 1.5,
+                          ),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
                     ),
                   ),
                 ),
