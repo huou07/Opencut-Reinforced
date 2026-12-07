@@ -59,6 +59,9 @@ class _AssetCatalogPanelState extends State<AssetCatalogPanel> {
   /// press cannot start a second write of the same file.
   String? _adding;
 
+  /// Which read is allowed to write the list. See [_load].
+  int _loadGeneration = 0;
+
   @override
   void initState() {
     super.initState();
@@ -67,21 +70,29 @@ class _AssetCatalogPanelState extends State<AssetCatalogPanel> {
 
   @override
   void dispose() {
+    // A read that lands after the panel is gone belongs to no query on screen.
+    _loadGeneration++;
     _query.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
+    // The search box reads on every keystroke with no debounce, and the reads are
+    // not ordered: a slower earlier query landing after a later one would draw
+    // the wrong entries under the text the box is showing. The same guard the
+    // Effects panel learned the hard way (`effect_browser_panel.dart`,
+    // `_loadGeneration`): only the newest read may write.
+    final generation = ++_loadGeneration;
     setState(() {
       _entries = null;
       _failure = null;
     });
     try {
       final entries = await widget.search(_query.text, _kind);
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() => _entries = entries);
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       // A failed read says so rather than drawing an empty catalogue, which would
       // claim the app ships nothing.
       setState(() => _failure = 'The catalogue could not be read: $error');

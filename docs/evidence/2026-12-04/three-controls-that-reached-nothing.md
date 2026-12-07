@@ -5809,6 +5809,52 @@ answer had been overwritten by the earlier one, which is exactly the defect.
 Verification: Dart `+1281 ~6: All tests passed!`, `flutter analyze --no-pub lib`
 clean.
 
+## 106. The assets catalogue answered an older question too
+
+Section 105 fixed the Effects panel's out-of-order reads; the Assets catalogue one
+screen away had the same shape and no guard. `apps/or_app/lib/screens/asset_catalog_panel.dart`
+reads on EVERY keystroke with no debounce at all (`onChanged: (_) => _load()` at
+`:153`), so two reads are in flight the moment a person types a second letter:
+
+```
+  Future<void> _load() async {
+    setState(() { _entries = null; _failure = null; });
+    final entries = await widget.search(_query.text, _kind);   // whichever text was there
+    if (!mounted) return;
+    setState(() => _entries = entries);                        // writes unconditionally
+  }
+```
+
+The slower earlier query winning means the panel names one search and lists
+another, and a stale FAILURE is worse than a stale list: it tells the person the
+catalogue is broken when the read that failed was for a query they had already
+moved past. Both reads now carry `_loadGeneration`, checked beside `mounted` on the
+success and the failure path, with one more increment in `dispose` — the shape
+`apps/or_app/lib/screens/effect_browser_panel.dart` took in §105 and
+`apps/or_app/lib/screens/editor_inspector_panel.dart:445` had all along.
+
+`apps/or_app/test/asset_catalog_search_test.dart` (two lanes) releases the answers
+out of order through an injected `search`: the newer result must stay and the older
+one must be absent, and an older read that FAILS must not draw
+`asset-catalog-failure` over a newer answer. **Proven red** by dropping the check:
+`Actual: _KeyWidgetFinder:<Found 0 widgets with key [<'asset-catalog-row-or-sfx-click'>]: []>`
+in both lanes — the newer row had been replaced by the older answer.
+
+Two measurement notes worth keeping, because both cost a failed run:
+
+- The panel MUST be mounted inside a scroll view. `OrPanel`'s body is a plain
+  `Column`, so a fixed-height `SizedBox` around the whole panel reports
+  `A RenderFlex overflowed by 51 pixels on the bottom.` from
+  `apps/or_app/lib/widgets/or_widgets.dart:235` — a probe artefact about the probe,
+  not about the panel. The existing `apps/or_app/test/asset_catalog_panel_test.dart`
+  mount (`SingleChildScrollView` around the panel) is the shape to copy.
+- Assert rows by their KEY (`asset-catalog-row-<id>`), not by the label's text: the
+  licence line repeats the label's word in a second `Text`, so `find.text('Click')`
+  answers two widgets and the lane fails for the wrong reason.
+
+Verification: Dart `+1283 ~6: All tests passed!`, `flutter analyze --no-pub lib`
+clean.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See
