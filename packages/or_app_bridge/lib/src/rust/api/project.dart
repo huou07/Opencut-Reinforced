@@ -1256,7 +1256,7 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
 
   Future<ProjectTranscriptionModelView> transcriptionModel();
 
-  Future<List<ProjectTranscriptionModelOptionView>> transcriptionModels();
+  Future<List<ProjectTranscriptionModelView>> transcriptionModels();
 
   Future<ProjectTranscriptProposalView?> transcriptionProposal({
     required String jobId,

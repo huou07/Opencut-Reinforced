@@ -1341,7 +1341,7 @@ class RustProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
   ) async => [
     for (final option in await _host(session).transcriptionModels())
-      _transcriptionModelOption(option),
+      _transcriptionModel(option),
   ];
 
   @override
@@ -3042,21 +3042,6 @@ class RustProjectGateway implements ProjectGateway {
 
   static ProjectTranscriptionModel _transcriptionModel(
     rust.ProjectTranscriptionModelView value,
-  ) => ProjectTranscriptionModel(
-    modelId: value.modelId,
-    label: value.label,
-    version: value.version,
-    license: value.license,
-    language: value.language,
-    sizeBytes: value.sizeBytes,
-    source: value.source,
-    installed: value.installed,
-    providerAvailable: value.providerAvailable,
-    active: value.active,
-  );
-
-  static ProjectTranscriptionModel _transcriptionModelOption(
-    rust.ProjectTranscriptionModelOptionView value,
   ) => ProjectTranscriptionModel(
     modelId: value.modelId,
     label: value.label,

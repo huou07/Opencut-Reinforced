@@ -1169,7 +1169,7 @@ abstract class RustLibApi extends BaseApi {
     required ProjectHostHandle that,
   });
 
-  Future<List<ProjectTranscriptionModelOptionView>>
+  Future<List<ProjectTranscriptionModelView>>
   crateApiProjectProjectHostHandleTranscriptionModels({
     required ProjectHostHandle that,
   });
@@ -8656,7 +8656,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<List<ProjectTranscriptionModelOptionView>>
+  Future<List<ProjectTranscriptionModelView>>
   crateApiProjectProjectHostHandleTranscriptionModels({
     required ProjectHostHandle that,
   }) {
@@ -8676,8 +8676,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
         },
         codec: SseCodec(
-          decodeSuccessData:
-              sse_decode_list_project_transcription_model_option_view,
+          decodeSuccessData: sse_decode_list_project_transcription_model_view,
           decodeErrorData: null,
         ),
         constMeta:
@@ -13513,11 +13512,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  List<ProjectTranscriptionModelOptionView>
-  dco_decode_list_project_transcription_model_option_view(dynamic raw) {
+  List<ProjectTranscriptionModelView>
+  dco_decode_list_project_transcription_model_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>)
-        .map(dco_decode_project_transcription_model_option_view)
+        .map(dco_decode_project_transcription_model_view)
         .toList();
   }
 
@@ -15198,27 +15197,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       progressCompleted: dco_decode_opt_box_autoadd_u_64(arr[2]),
       progressTotal: dco_decode_opt_box_autoadd_u_64(arr[3]),
       failureMessage: dco_decode_opt_String(arr[4]),
-    );
-  }
-
-  @protected
-  ProjectTranscriptionModelOptionView
-  dco_decode_project_transcription_model_option_view(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
-    return ProjectTranscriptionModelOptionView(
-      modelId: dco_decode_String(arr[0]),
-      label: dco_decode_String(arr[1]),
-      version: dco_decode_String(arr[2]),
-      license: dco_decode_String(arr[3]),
-      language: dco_decode_String(arr[4]),
-      sizeBytes: dco_decode_u_64(arr[5]),
-      source: dco_decode_String(arr[6]),
-      installed: dco_decode_bool(arr[7]),
-      providerAvailable: dco_decode_bool(arr[8]),
-      active: dco_decode_bool(arr[9]),
     );
   }
 
@@ -16999,18 +16977,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  List<ProjectTranscriptionModelOptionView>
-  sse_decode_list_project_transcription_model_option_view(
+  List<ProjectTranscriptionModelView>
+  sse_decode_list_project_transcription_model_view(
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     var len_ = sse_decode_i_32(deserializer);
-    var ans_ = <ProjectTranscriptionModelOptionView>[];
+    var ans_ = <ProjectTranscriptionModelView>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
-      ans_.add(
-        sse_decode_project_transcription_model_option_view(deserializer),
-      );
+      ans_.add(sse_decode_project_transcription_model_view(deserializer));
     }
     return ans_;
   }
@@ -19518,36 +19494,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  ProjectTranscriptionModelOptionView
-  sse_decode_project_transcription_model_option_view(
-    SseDeserializer deserializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    var var_modelId = sse_decode_String(deserializer);
-    var var_label = sse_decode_String(deserializer);
-    var var_version = sse_decode_String(deserializer);
-    var var_license = sse_decode_String(deserializer);
-    var var_language = sse_decode_String(deserializer);
-    var var_sizeBytes = sse_decode_u_64(deserializer);
-    var var_source = sse_decode_String(deserializer);
-    var var_installed = sse_decode_bool(deserializer);
-    var var_providerAvailable = sse_decode_bool(deserializer);
-    var var_active = sse_decode_bool(deserializer);
-    return ProjectTranscriptionModelOptionView(
-      modelId: var_modelId,
-      label: var_label,
-      version: var_version,
-      license: var_license,
-      language: var_language,
-      sizeBytes: var_sizeBytes,
-      source: var_source,
-      installed: var_installed,
-      providerAvailable: var_providerAvailable,
-      active: var_active,
-    );
-  }
-
-  @protected
   ProjectTranscriptionModelView sse_decode_project_transcription_model_view(
     SseDeserializer deserializer,
   ) {
@@ -21273,14 +21219,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_list_project_transcription_model_option_view(
-    List<ProjectTranscriptionModelOptionView> self,
+  void sse_encode_list_project_transcription_model_view(
+    List<ProjectTranscriptionModelView> self,
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
-      sse_encode_project_transcription_model_option_view(item, serializer);
+      sse_encode_project_transcription_model_view(item, serializer);
     }
   }
 
@@ -23035,24 +22981,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_u_64(self.progressCompleted, serializer);
     sse_encode_opt_box_autoadd_u_64(self.progressTotal, serializer);
     sse_encode_opt_String(self.failureMessage, serializer);
-  }
-
-  @protected
-  void sse_encode_project_transcription_model_option_view(
-    ProjectTranscriptionModelOptionView self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_String(self.modelId, serializer);
-    sse_encode_String(self.label, serializer);
-    sse_encode_String(self.version, serializer);
-    sse_encode_String(self.license, serializer);
-    sse_encode_String(self.language, serializer);
-    sse_encode_u_64(self.sizeBytes, serializer);
-    sse_encode_String(self.source, serializer);
-    sse_encode_bool(self.installed, serializer);
-    sse_encode_bool(self.providerAvailable, serializer);
-    sse_encode_bool(self.active, serializer);
   }
 
   @protected
@@ -25472,10 +25400,10 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
       .api
       .crateApiProjectProjectHostHandleTranscriptionModel(that: this);
 
-  Future<List<ProjectTranscriptionModelOptionView>> transcriptionModels() =>
-      RustLib.instance.api.crateApiProjectProjectHostHandleTranscriptionModels(
-        that: this,
-      );
+  Future<List<ProjectTranscriptionModelView>> transcriptionModels() => RustLib
+      .instance
+      .api
+      .crateApiProjectProjectHostHandleTranscriptionModels(that: this);
 
   Future<ProjectTranscriptProposalView?> transcriptionProposal({
     required String jobId,

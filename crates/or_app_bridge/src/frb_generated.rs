@@ -12649,15 +12649,13 @@ impl SseDecode for Vec<crate::api::views::ProjectTranscriptSegmentView> {
     }
 }
 
-impl SseDecode for Vec<crate::api::views::ProjectTranscriptionModelOptionView> {
+impl SseDecode for Vec<crate::api::views::ProjectTranscriptionModelView> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut len_ = <i32>::sse_decode(deserializer);
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
-            ans_.push(
-                <crate::api::views::ProjectTranscriptionModelOptionView>::sse_decode(deserializer),
-            );
+            ans_.push(<crate::api::views::ProjectTranscriptionModelView>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -15119,34 +15117,6 @@ impl SseDecode for crate::api::views::ProjectTranscriptionJobView {
             progress_completed: var_progressCompleted,
             progress_total: var_progressTotal,
             failure_message: var_failureMessage,
-        };
-    }
-}
-
-impl SseDecode for crate::api::views::ProjectTranscriptionModelOptionView {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_modelId = <String>::sse_decode(deserializer);
-        let mut var_label = <String>::sse_decode(deserializer);
-        let mut var_version = <String>::sse_decode(deserializer);
-        let mut var_license = <String>::sse_decode(deserializer);
-        let mut var_language = <String>::sse_decode(deserializer);
-        let mut var_sizeBytes = <u64>::sse_decode(deserializer);
-        let mut var_source = <String>::sse_decode(deserializer);
-        let mut var_installed = <bool>::sse_decode(deserializer);
-        let mut var_providerAvailable = <bool>::sse_decode(deserializer);
-        let mut var_active = <bool>::sse_decode(deserializer);
-        return crate::api::views::ProjectTranscriptionModelOptionView {
-            model_id: var_modelId,
-            label: var_label,
-            version: var_version,
-            license: var_license,
-            language: var_language,
-            size_bytes: var_sizeBytes,
-            source: var_source,
-            installed: var_installed,
-            provider_available: var_providerAvailable,
-            active: var_active,
         };
     }
 }
@@ -19702,35 +19672,6 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::views::ProjectTranscriptionJo
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTranscriptionModelOptionView {
-    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        [
-            self.model_id.into_into_dart().into_dart(),
-            self.label.into_into_dart().into_dart(),
-            self.version.into_into_dart().into_dart(),
-            self.license.into_into_dart().into_dart(),
-            self.language.into_into_dart().into_dart(),
-            self.size_bytes.into_into_dart().into_dart(),
-            self.source.into_into_dart().into_dart(),
-            self.installed.into_into_dart().into_dart(),
-            self.provider_available.into_into_dart().into_dart(),
-            self.active.into_into_dart().into_dart(),
-        ]
-        .into_dart()
-    }
-}
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
-    for crate::api::views::ProjectTranscriptionModelOptionView
-{
-}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::views::ProjectTranscriptionModelOptionView>
-    for crate::api::views::ProjectTranscriptionModelOptionView
-{
-    fn into_into_dart(self) -> crate::api::views::ProjectTranscriptionModelOptionView {
-        self
-    }
-}
-// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::views::ProjectTranscriptionModelView {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -21235,12 +21176,12 @@ impl SseEncode for Vec<crate::api::views::ProjectTranscriptSegmentView> {
     }
 }
 
-impl SseEncode for Vec<crate::api::views::ProjectTranscriptionModelOptionView> {
+impl SseEncode for Vec<crate::api::views::ProjectTranscriptionModelView> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
-            <crate::api::views::ProjectTranscriptionModelOptionView>::sse_encode(item, serializer);
+            <crate::api::views::ProjectTranscriptionModelView>::sse_encode(item, serializer);
         }
     }
 }
@@ -22864,22 +22805,6 @@ impl SseEncode for crate::api::views::ProjectTranscriptionJobView {
         <Option<u64>>::sse_encode(self.progress_completed, serializer);
         <Option<u64>>::sse_encode(self.progress_total, serializer);
         <Option<String>>::sse_encode(self.failure_message, serializer);
-    }
-}
-
-impl SseEncode for crate::api::views::ProjectTranscriptionModelOptionView {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <String>::sse_encode(self.model_id, serializer);
-        <String>::sse_encode(self.label, serializer);
-        <String>::sse_encode(self.version, serializer);
-        <String>::sse_encode(self.license, serializer);
-        <String>::sse_encode(self.language, serializer);
-        <u64>::sse_encode(self.size_bytes, serializer);
-        <String>::sse_encode(self.source, serializer);
-        <bool>::sse_encode(self.installed, serializer);
-        <bool>::sse_encode(self.provider_available, serializer);
-        <bool>::sse_encode(self.active, serializer);
     }
 }
 

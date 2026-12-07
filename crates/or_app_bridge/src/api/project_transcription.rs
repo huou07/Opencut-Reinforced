@@ -12,9 +12,8 @@ use super::project::{
 };
 use super::views::{
     ProjectModelDownloadView, ProjectTranscriptProposalView, ProjectTranscriptionJobView,
-    ProjectTranscriptionModelOptionView, ProjectTranscriptionModelView, model_download_view,
-    transcription_error, transcription_job_view, transcription_model_option_view,
-    transcription_model_view, transcription_proposal_view,
+    ProjectTranscriptionModelView, model_download_view, transcription_error,
+    transcription_job_view, transcription_model_view, transcription_proposal_view,
 };
 
 impl ProjectHostHandle {
@@ -27,13 +26,13 @@ impl ProjectHostHandle {
         transcription_model_view(info)
     }
 
-    pub fn transcription_models(&self) -> Vec<ProjectTranscriptionModelOptionView> {
+    pub fn transcription_models(&self) -> Vec<ProjectTranscriptionModelView> {
         self.transcription_service
             .as_deref()
             .map(TranscriptionService::models)
             .unwrap_or_default()
             .into_iter()
-            .map(transcription_model_option_view)
+            .map(transcription_model_view)
             .collect()
     }
 

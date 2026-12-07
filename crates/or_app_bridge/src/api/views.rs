@@ -91,23 +91,15 @@ pub struct ProjectExportJobView {
     pub failure_message: Option<String>,
 }
 
+/// One speech model, as the app's picker and the chosen model both read it.
+///
+/// There used to be a second type beside this one — `ProjectTranscriptionModelOptionView` —
+/// with the same ten fields and its own conversion function, because the picker
+/// reads a LIST and the selection reads ONE. The Dart side folded both into the
+/// same `ProjectTranscriptionModel`, so the second type only ever existed in the
+/// bindings; one type answers both questions (evidence §119).
 #[derive(Clone, Debug)]
 pub struct ProjectTranscriptionModelView {
-    pub model_id: String,
-    pub label: String,
-    pub version: String,
-    pub license: String,
-    pub language: String,
-    pub size_bytes: u64,
-    pub source: String,
-    pub installed: bool,
-    pub provider_available: bool,
-    pub active: bool,
-}
-
-/// One selectable speech model in the app's picker.
-#[derive(Clone, Debug)]
-pub struct ProjectTranscriptionModelOptionView {
     pub model_id: String,
     pub label: String,
     pub version: String,
@@ -166,23 +158,6 @@ pub(crate) fn transcription_model_view(
     info: TranscriptionModelInfo,
 ) -> ProjectTranscriptionModelView {
     ProjectTranscriptionModelView {
-        model_id: info.model_id,
-        label: info.label,
-        version: info.version,
-        license: info.license,
-        language: info.language,
-        size_bytes: info.size_bytes,
-        source: info.source,
-        installed: info.installed,
-        provider_available: info.provider_available,
-        active: info.active,
-    }
-}
-
-pub(crate) fn transcription_model_option_view(
-    info: TranscriptionModelInfo,
-) -> ProjectTranscriptionModelOptionView {
-    ProjectTranscriptionModelOptionView {
         model_id: info.model_id,
         label: info.label,
         version: info.version,

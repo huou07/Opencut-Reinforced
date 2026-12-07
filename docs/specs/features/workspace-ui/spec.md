@@ -942,6 +942,15 @@ grow in Dart.
   on `''` (one threw `StateError`) and on a Windows path read on Linux.
   `apps/or_app/lib/support/file_name.dart::fileNameOf` is that rule.
 
+- **AC57** One bridge type per shape. A list and a selection of the same model MUST
+  cross the bridge as one type; a second declaration with the same fields and its own
+  conversion function is not a different claim about the data. Measured 2026-12-08:
+  `crates/or_app_bridge/src/api/views.rs:95` and `:110` declared
+  `ProjectTranscriptionModelView` and `ProjectTranscriptionModelOptionView` with the
+  same ten fields, and `apps/or_app/lib/project/project_gateway.dart:1306` folded both
+  into one Dart class through two identical converters. Regenerating after the
+  deletion removed 284 generated lines.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -1033,6 +1042,7 @@ grow in Dart.
 | AC54 | `apps/or_app/test/timeline_labels_test.dart` — five lanes: numbering per kind in timeline order, the label follows the track beside it rather than its row, an empty timeline names nothing, every kind has one word, and a source scan fails when any file but `apps/or_app/lib/support/timeline_labels.dart` draws three or more kind arms. **Proven red** by restoring the meter panel's own loop: `Actual: ['lib/screens/editor_shell_preview_screen.dart']` | widget + source scan |
 | AC55 | `apps/or_app/test/font_credits_test.dart` — every font row names a directory that exists, holds a `.ttf`, and carries as many weights as the row's badge claims, and that directory's licence file says `SIL Open Font License`. **Proven red** against the committed rows: `inter says "assets/fonts/inter", which is not a directory in this repository` | widget + tree scan |
 | AC56 | `apps/or_app/test/file_name_test.dart` — five lanes: one name from a POSIX and a Windows path on any host, a trailing or doubled separator, `/` and `''` answering instead of throwing, the workspace wrapper agreeing, and a source scan for the three copied rules. **Proven red** by restoring `user_asset_panel.dart`'s copy: `Actual: ['lib/screens/user_asset_panel.dart']` | widget + source scan |
+| AC57 | `cargo test -p or_app_bridge --lib` 363 passed plus the generator's own bookkeeping: regenerating after the deletion removed 83 lines from `crates/or_app_bridge/src/frb_generated.rs`, 67 from `packages/or_app_bridge/lib/src/rust/api/views.dart`, 106 from `frb_generated.dart` and 28 from `frb_generated.io.dart`, and no reference to the removed type survives except the comment recording why it went | bindings + `scripts/regenerate_bindings.sh` |
 
 Recorded test gaps: no automated assertion that every palette entry opens a
 surface (the check is a manual sweep plus the no-dead-control invariant); first-run

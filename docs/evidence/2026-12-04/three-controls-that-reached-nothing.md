@@ -6373,6 +6373,49 @@ where the fix was copied from.
 Verification: `flutter test --no-pub` `+1325 ~6: All tests passed!`;
 `flutter analyze --no-pub lib` clean.
 
+## 119. Two bridge types with the same ten fields, and only one of them ever crossed the water
+
+The speech-model picker reads a LIST and the chosen model reads ONE, so the bridge
+declared two types:
+
+```
+crates/or_app_bridge/src/api/views.rs:95   ProjectTranscriptionModelView      (model_id … active)
+crates/or_app_bridge/src/api/views.rs:110  ProjectTranscriptionModelOptionView (model_id … active)
+```
+
+Ten fields each, the same ten, in the same order, each with its own
+`pub(crate) fn transcription_model_view` / `transcription_model_option_view`
+converting the same `TranscriptionModelInfo`. On the Dart side the two were folded
+into one class (`apps/or_app/lib/project/project_gateway.dart:1306
+ProjectTranscriptionModel`) by two private converters
+(`apps/or_app/lib/project/rust_project_gateway.dart:3043` and `:3059`) that wrote the
+same ten assignments — so the second Rust type existed only to reach a Dart type
+that already treated both spellings as one, and the app could not tell them apart
+even if it wanted to.
+
+One type answers both questions: `transcription_models()` now returns
+`Vec<ProjectTranscriptionModelView>` and maps through `transcription_model_view`.
+The generator's own bookkeeping confirms the change is complete rather than
+cosmetic: regenerating the bindings removed 83 lines from
+`crates/or_app_bridge/src/frb_generated.rs`, 67 from
+`packages/or_app_bridge/lib/src/rust/api/views.dart`, 106 from
+`packages/or_app_bridge/lib/src/rust/frb_generated.dart` and 28 from
+`frb_generated.io.dart`, and the only remaining mention of the old name anywhere is
+the doc comment recording why it went.
+
+The bindings were regenerated with `bash scripts/regenerate_bindings.sh`, never by
+hand and never with the raw generator: the script re-inserts
+`#![allow(clippy::undocumented_unsafe_blocks)]` after the
+`mismatched_lifetime_syntaxes\n)]` anchor and formats the result, and the lane
+`crates/or_app_bridge/tests/generated_bindings_header.rs` pins that header. A
+regeneration whose ONLY change is member order in `api/project.dart` or
+`frb_generated.dart` is not a change: that happened twice in this session and both
+times it was reverted with `git show HEAD:<path> > /tmp/x.keep && cp /tmp/x.keep <path>`.
+
+Verification: `cargo test -p or_app_bridge --lib` 363 passed / 16 ignored;
+`flutter test --no-pub` `+1325 ~6: All tests passed!`; `flutter analyze --no-pub
+lib` clean.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See
