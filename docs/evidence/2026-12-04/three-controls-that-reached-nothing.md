@@ -4868,6 +4868,33 @@ one size and one text scale and none of them overflowed, which is a weaker state
 than a lane would make — a row whose text is short in English and long in another
 language would pass this sweep and fail for a user.
 
+## 84. The asset catalogue drew its licence and its add button off the panel
+
+`_AssetRow` in `asset_catalog_panel.dart` was the same shape section 82 made a shared
+widget for — words, then a licence badge and `Add to project` beside them — but it had
+been written before that helper existed, so it kept its own hand-spelled `Row`.
+
+Measured 2026-12-07 in a widget lane at 320 wide with a 200 % text setting:
+
+```
+A RenderFlex overflowed by 496 pixels on the right.
+Row:apps/or_app/lib/screens/asset_catalog_panel.dart:251:16
+```
+
+The two controls that let a person ACT on an entry — the licence in shipping words and
+the button that puts the file in the project — were drawn five hundred pixels off
+their own panel. Both moved under the words; nothing shrank and nothing was dropped.
+
+The lane asserts both are still drawn AND that the words survive (`Paid videos OK`,
+`Add to project`), because a fix that had shortened either label would pass an
+exception-only check. Proven red by restoring the row: `… by 469 pixels on the right.`
+
+Worth recording as a pattern rather than a defect: **the same omission appeared six
+times in two days** (sections 81 to 84 and the two it shares with 79 and 82), always in
+a row written before the shared helper, and always in a panel nobody had opened at a
+phone width with large text. `OrWordsWithAction` is now the answer inside the app; what
+is still missing is anything that would CATCH a new row written the old way.
+
 ## What was NOT done, and why
 
 - **The export dialog's action bar overflows by 11 px at 320 wide with 200 % text.**

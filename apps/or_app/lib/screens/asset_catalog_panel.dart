@@ -243,57 +243,53 @@ class _AssetRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final facts = Wrap(
+      spacing: OrSpacing.x2,
+      runSpacing: OrSpacing.x1,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        // The licence question in the words a shipping decision uses, not the
+        // label: "CC BY-NC 4.0" cannot be acted on.
+        OrBadge(entry.commercialUse ? 'Paid videos OK' : 'Not for paid videos'),
+        if (onAdd != null)
+          TextButton(
+            key: ValueKey<String>('asset-catalog-add-${entry.id}'),
+            onPressed: adding ? null : onAdd,
+            child: Text(adding ? 'Adding…' : 'Add to project'),
+          ),
+      ],
+    );
     return InkWell(
       key: ValueKey<String>('asset-catalog-row-${entry.id}'),
       onTap: () => onTap(entry),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: OrSpacing.x2),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(entry.label, style: OrType.body),
-                  const SizedBox(height: 2),
-                  Text(
-                    entry.summary,
-                    style: OrType.metadata.copyWith(
-                      color: OrColors.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  // The size and the first of the digest, so the row shows the
-                  // file the catalogue vouches for rather than only its name.
-                  Text(
-                    entry.hasFile
-                        ? '${_sizeLabel(entry.bytes)} · sha256 '
-                              '${entry.sha256.substring(0, 12)}…'
-                        : 'No file: a recipe the editor applies',
-                    key: ValueKey<String>('asset-catalog-file-${entry.id}'),
-                    style: OrType.metadata.copyWith(
-                      color: OrColors.textSecondary,
-                    ),
-                  ),
-                ],
+        child: OrWordsWithAction(
+          words: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(entry.label, style: OrType.body),
+              const SizedBox(height: 2),
+              Text(
+                entry.summary,
+                style: OrType.metadata.copyWith(color: OrColors.textSecondary),
               ),
-            ),
-            const SizedBox(width: OrSpacing.x2),
-            // The licence question in the words a shipping decision uses, not
-            // the label: "CC BY-NC 4.0" cannot be acted on.
-            OrBadge(
-              entry.commercialUse ? 'Paid videos OK' : 'Not for paid videos',
-            ),
-            if (onAdd != null) ...[
-              const SizedBox(width: OrSpacing.x2),
-              TextButton(
-                key: ValueKey<String>('asset-catalog-add-${entry.id}'),
-                onPressed: adding ? null : onAdd,
-                child: Text(adding ? 'Adding…' : 'Add to project'),
+              const SizedBox(height: 2),
+              // The size and the first of the digest, so the row shows the
+              // file the catalogue vouches for rather than only its name.
+              Text(
+                entry.hasFile
+                    ? '${_sizeLabel(entry.bytes)} · sha256 '
+                          '${entry.sha256.substring(0, 12)}…'
+                    : 'No file: a recipe the editor applies',
+                key: ValueKey<String>('asset-catalog-file-${entry.id}'),
+                style: OrType.metadata.copyWith(color: OrColors.textSecondary),
               ),
             ],
-          ],
+          ),
+          action: facts,
+          gap: OrSpacing.x2,
+          stackBelow: 520,
         ),
       ),
     );
