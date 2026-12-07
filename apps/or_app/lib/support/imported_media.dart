@@ -1,4 +1,5 @@
 import '../project/project_gateway.dart';
+import 'file_name.dart';
 
 /// The library item a workflow just imported, and how long of it to place.
 ///
@@ -31,7 +32,7 @@ Future<ProjectMediaItem?> findImportedMedia(
     );
   }
   final expected = Uri.file(path).toString();
-  final name = path.split(RegExp(r'[\\/]')).last;
+  final name = fileNameOf(path);
   for (final item in page.items.reversed) {
     if (item.sourceUri == expected ||
         item.sourceUri.endsWith(name) ||

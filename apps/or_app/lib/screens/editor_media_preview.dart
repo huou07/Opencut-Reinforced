@@ -4,6 +4,7 @@ import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../project/project_gateway.dart';
 import '../production/media_preview_kinds.dart';
+import '../support/file_name.dart';
 import 'media_decode.dart';
 
 /// The small square that shows what an item is: a thumbnail for visual media, a
@@ -130,6 +131,5 @@ String mediaDisplayName(String sourceUri) {
   if (uri != null && uri.pathSegments.isNotEmpty) {
     return uri.pathSegments.last;
   }
-  final normalized = sourceUri.replaceAll('\\', '/');
-  return normalized.split('/').last;
+  return fileNameOf(sourceUri);
 }

@@ -7,6 +7,7 @@ import '../project/export_profile.dart';
 import '../project/project_error_message.dart';
 import '../project/project_file_picker.dart';
 import '../project/project_gateway.dart';
+import '../support/file_name.dart';
 
 /// What a user asked to materialise.
 class MotionMaterializeRequest {
@@ -395,7 +396,7 @@ class _MotionMaterializeDialogState extends State<_MotionMaterializeDialog> {
                 Tooltip(
                   message: path ?? 'No location selected',
                   child: Text(
-                    path == null ? emptyLabel : _fileName(path),
+                    path == null ? emptyLabel : fileNameOf(path),
                     key: ValueKey(key),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -429,6 +430,4 @@ class _MotionMaterializeDialogState extends State<_MotionMaterializeDialog> {
       ),
     );
   }
-
-  String _fileName(String path) => path.replaceAll('\\', '/').split('/').last;
 }

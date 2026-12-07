@@ -1,3 +1,5 @@
+import '../support/file_name.dart';
+
 /// One file's import result, as the shell's revision-checked command reports it.
 typedef ImportAttempt = ({bool imported, String? failure, bool aborted});
 
@@ -106,10 +108,7 @@ class MediaImportFlow {
 /// One line for the top bar's transient slot while files are probed and added
 /// one at a time.
 String importStatusLabel(int position, int total, String source) {
-  final segments = source.replaceAll('\\', '/').split('/');
-  final name = segments.isEmpty || segments.last.isEmpty
-      ? source
-      : segments.last;
+  final name = fileNameOf(source);
   // The trailing ellipsis below belongs to the in-progress line; adding one
   // here as well used to print two dots on long file names.
   final shown = name.length > 32 ? name.substring(0, 29) : name;

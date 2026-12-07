@@ -13,6 +13,7 @@ import 'assistant_controller.dart';
 import 'assistant_models.dart';
 import 'assistant_settings.dart';
 import 'assistant_settings_dialog.dart';
+import '../support/file_name.dart';
 
 /// The right-hand assistant surface: connection state, workspace and model
 /// choices, the transcript, permission prompts, and the composer.
@@ -117,7 +118,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
   String _workspaceLabel() => switch (controller.workspaceMode) {
     AssistantWorkspaceMode.agent => 'Agent workspace',
     AssistantWorkspaceMode.project => 'Project folder',
-    AssistantWorkspaceMode.custom => _basename(controller.workspace),
+    AssistantWorkspaceMode.custom => fileNameOf(controller.workspace),
   };
 
   Future<void> _openSettings() async {
@@ -535,14 +536,6 @@ class _AssistantPanelState extends State<AssistantPanel> {
         ],
       ),
     );
-  }
-
-  String _basename(String path) {
-    final parts = path
-        .split(RegExp(r'[\\/]'))
-        .where((part) => part.isNotEmpty)
-        .toList();
-    return parts.isEmpty ? path : parts.last;
   }
 }
 

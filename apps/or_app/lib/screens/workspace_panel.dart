@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
+import '../support/file_name.dart';
 
 /// One project as the workspace panel shows it.
 ///
@@ -33,10 +34,10 @@ class WorkspaceProjectItem {
   bool get isBranch => parentId != null;
 
   /// The file's own name, which is the last resort before an id.
-  static String fileName(String path) {
-    final parts = path.split(RegExp(r'[/\\]'));
-    return parts.isEmpty ? path : parts.last;
-  }
+  ///
+  /// One rule for every surface that names a file: `fileNameOf` in
+  /// `apps/or_app/lib/support/file_name.dart` (evidence §118).
+  static String fileName(String path) => fileNameOf(path);
 }
 
 /// One group: a name, its tags and the projects it holds.

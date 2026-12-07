@@ -6,6 +6,7 @@ import '../design/or_typography.dart';
 import '../project/project_gateway.dart';
 import '../support/byte_size.dart';
 import '../widgets/or_widgets.dart';
+import '../support/file_name.dart';
 
 /// The files a person added to their own library, and what is wrong with any of
 /// them.
@@ -569,7 +570,7 @@ class _UserAssetFactsDialogState extends State<_UserAssetFactsDialog> {
 /// person on Windows adding `/tmp/knock.wav` gets a library entry called `/tmp/knock`
 /// — and the name is what the store keys on.
 String _stemOf(String path) {
-  final name = path.split(RegExp(r'[\\/]')).last;
+  final name = fileNameOf(path);
   final dot = name.lastIndexOf('.');
   return dot > 0 ? name.substring(0, dot) : name;
 }

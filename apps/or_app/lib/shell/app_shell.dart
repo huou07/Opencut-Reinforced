@@ -30,6 +30,7 @@ import '../updates/system_check.dart';
 import '../project/export_capability.dart';
 import '../project/export_profile.dart';
 import '../support/byte_size.dart';
+import '../support/file_name.dart';
 import '../support/host_platform.dart';
 import '../project/project_file_picker.dart';
 import '../project/recent_projects.dart';
@@ -3286,8 +3287,7 @@ class _AppShellState extends State<AppShell> {
   /// A short name for a media item, for the review list only.
   String _mediaLabel(String sourceUri) {
     final path = Uri.tryParse(sourceUri)?.path ?? sourceUri;
-    final segments = path.split(RegExp(r'[\\/]'));
-    final name = segments.isEmpty ? path : segments.last;
+    final name = fileNameOf(path);
     return name.isEmpty ? sourceUri : name;
   }
 
@@ -8060,8 +8060,7 @@ class _AppShellState extends State<AppShell> {
       return;
     }
     if (!mounted || !identical(session, _activeSession)) return;
-    final segments = sourcePath.replaceAll('\\', '/').split('/');
-    final name = segments.isEmpty ? 'audio' : segments.last;
+    final name = fileNameOf(sourcePath);
     final destination =
         '${directory.path}${Platform.pathSeparator}'
         '${DateTime.now().millisecondsSinceEpoch}-$name.cleaned.wav';

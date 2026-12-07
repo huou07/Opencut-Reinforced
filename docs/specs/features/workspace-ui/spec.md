@@ -932,6 +932,16 @@ grow in Dart.
   `include_bytes!` (`crates/or_render/src/text.rs:16-21`) and the bundle's
   `FontManifest.json` carries only `MaterialIcons`.
 
+- **AC56** A path MUST be named by one rule, on every platform and in every
+  surface. Measured 2026-12-08: five call sites answered "what is this file
+  called" three different ways — `apps/or_app/lib/screens/workspace_panel.dart:36`,
+  `apps/or_app/lib/assistant/assistant_panel.dart:540`,
+  `apps/or_app/lib/assistant/assistant_settings.dart:547`,
+  `apps/or_app/lib/updates/update_installer.dart:236`,
+  `apps/or_app/lib/shell/motion_materialize_dialog.dart:433` — disagreeing on `/`,
+  on `''` (one threw `StateError`) and on a Windows path read on Linux.
+  `apps/or_app/lib/support/file_name.dart::fileNameOf` is that rule.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -1022,6 +1032,7 @@ grow in Dart.
 | R18 | `crates/or_core/src/workspace_session.rs::{tab_group_tests, group_restore_tests}` (ten lanes), `crates/or_app_bridge/src/api/workspace_session.rs::group_bridge_tests` (four), `crates/or_cli/tests/commands.rs::{a_tab_group_can_be_made_joined_and_deleted_without_closing_anything, a_tab_group_refuses_a_duplicate_id_and_a_project_that_is_not_open}`, `apps/or_app/test/project_tab_groups_test.dart` (ten), `apps/or_app/test/project_tab_strip_test.dart` (+nine), `apps/or_app/test/session_restore_test.dart` (+four). **Proven red seven ways**: deleting a group closing its tabs (`left: 0 right: 2`), the dangling-group check deleted, a new group id minted on save, a collapsed group's heading not drawn, the assign control offered with no group, a control that can only add, and `--leave` still demanding `--id` | unit + cli + widget | The SHELL half: `apps/or_app/test/widget_test.dart::a tab group made in the strip survives a relaunch` makes a group from the strip and asserts the remembered row gained it (**proven red**: routing the five strip gestures through `_rememberTabRow` without the write reports `Expected: a value greater than <2> / Actual: <2> — grouping the open projects must write the row`). The PLAYHEAD half: `apps/or_app/test/widget_test.dart::a remembered tab carries the playhead the person left it at` opens a project, lets the preview report `7/3`, and asserts the remembered row records it (**proven red**: making the save write `null` reports `Expected: <Instance of 'ProjectRationalTime'> / Actual: <null> — the row must record where the playhead was, not where it started`). The VIEW half has three: `a remembered tab carries the zoom and scroll of its timeline` zooms twice and asserts the row records a zoom above a fit (**proven red**: a `_reportTimelineView` that returns early reports `Expected: a value greater than <1000> / Actual: <0>`); `a remembered frame lands at the zoom and scroll it recorded` restores a row with `zoomPerMille: 2000` and asserts the panel is at 2× (**proven red** before the restore existed: `Expected: a numeric value within <0.001> of <2.0> / Actual: <1.0>`); and `a timeline takes a scroll it is told to restore` asserts the offset reaches the scroller through the retry (**proven red**: `if (offset > 0 && false)` reports `Expected: a value greater than <0> / Actual: <0.0>`). The restore direction has its own lane, `a remembered playhead reaches the editor when the tab comes back`, which passed all along because its fixture wrote the row by hand — the write was the untested half.
 | AC54 | `apps/or_app/test/timeline_labels_test.dart` — five lanes: numbering per kind in timeline order, the label follows the track beside it rather than its row, an empty timeline names nothing, every kind has one word, and a source scan fails when any file but `apps/or_app/lib/support/timeline_labels.dart` draws three or more kind arms. **Proven red** by restoring the meter panel's own loop: `Actual: ['lib/screens/editor_shell_preview_screen.dart']` | widget + source scan |
 | AC55 | `apps/or_app/test/font_credits_test.dart` — every font row names a directory that exists, holds a `.ttf`, and carries as many weights as the row's badge claims, and that directory's licence file says `SIL Open Font License`. **Proven red** against the committed rows: `inter says "assets/fonts/inter", which is not a directory in this repository` | widget + tree scan |
+| AC56 | `apps/or_app/test/file_name_test.dart` — five lanes: one name from a POSIX and a Windows path on any host, a trailing or doubled separator, `/` and `''` answering instead of throwing, the workspace wrapper agreeing, and a source scan for the three copied rules. **Proven red** by restoring `user_asset_panel.dart`'s copy: `Actual: ['lib/screens/user_asset_panel.dart']` | widget + source scan |
 
 Recorded test gaps: no automated assertion that every palette entry opens a
 surface (the check is a manual sweep plus the no-dead-control invariant); first-run

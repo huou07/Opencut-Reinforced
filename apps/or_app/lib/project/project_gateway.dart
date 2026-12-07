@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'project_error_message.dart';
+import '../support/file_name.dart';
 
 abstract interface class ProjectSessionHandle {}
 
@@ -1159,7 +1160,7 @@ class ProjectComposition {
   /// string. Empty when the stored source is already a bare name, because repeating
   /// `scene.json` twice in one row is noise rather than information.
   String? get sourceName {
-    final name = source.split(RegExp(r'[\\/]')).last;
+    final name = fileNameOf(source);
     return name == source ? null : name;
   }
 

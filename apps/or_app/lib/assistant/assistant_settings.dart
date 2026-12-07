@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../support/atomic_file.dart';
 import '../support/host_platform.dart';
+import '../support/file_name.dart';
 
 /// Which ACP harness the assistant starts. `auto` prefers DSH and falls back
 /// to any other installed ACP-capable command; the others are explicit.
@@ -517,8 +518,8 @@ Future<HarnessOverlay?> findHarnessOverlay({
       .cast<Directory>()
       .toList();
   candidates.sort((a, b) {
-    final aDesktop = _basename(a.path) == 'desktop' ? 0 : 1;
-    final bDesktop = _basename(b.path) == 'desktop' ? 0 : 1;
+    final aDesktop = fileNameOf(a.path) == 'desktop' ? 0 : 1;
+    final bDesktop = fileNameOf(b.path) == 'desktop' ? 0 : 1;
     if (aDesktop != bDesktop) return aDesktop - bDesktop;
     return a.path.compareTo(b.path);
   });
@@ -538,14 +539,11 @@ Future<HarnessOverlay?> findHarnessOverlay({
       patchBlock: block.trimRight(),
       provider: provider,
       model: model,
-      profile: _basename(directory.path),
+      profile: fileNameOf(directory.path),
     );
   }
   return null;
 }
-
-String _basename(String path) =>
-    path.split(RegExp(r'[\\/]')).where((part) => part.isNotEmpty).last;
 
 /// Returns the top-level patch entry with this id, verbatim.
 String? _yamlEntry(String text, String id) {

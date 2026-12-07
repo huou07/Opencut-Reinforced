@@ -6320,6 +6320,59 @@ added to the renderer without a row (or a row without files) fails the build.
 
 Verification: `flutter test --no-pub` `+1319 ~6: All tests passed!`.
 
+## 118. Five surfaces asked for a file's name and answered it three ways
+
+"Which file is this" is the name a person reads on a clip tooltip, an import
+status line, a workspace row and the scene picker. The app answered it with three
+different rules:
+
+```
+apps/or_app/lib/screens/workspace_panel.dart:36        split on [/\], take last
+apps/or_app/lib/assistant/assistant_panel.dart:540     split on [\/], drop empty, take last
+apps/or_app/lib/assistant/assistant_settings.dart:547  split on [\/], drop empty, .last
+apps/or_app/lib/updates/update_installer.dart:236      lastIndexOf(Platform.pathSeparator) vs '/'
+apps/or_app/lib/shell/motion_materialize_dialog.dart:433  replaceAll('\\','/').split('/').last
+```
+
+Measured against seven shapes (a POSIX path, a Windows path, a trailing
+separator, a bare name, `/`, `''`, a doubled separator), the three rules disagreed
+four times: `WorkspaceProjectItem.fileName('/')` answered `''`, the assistant's
+`_basename` **threw** `StateError` on `/` and on `''`, and the update installer
+returned `C:\a\b\c.mp4` whole for a Windows path because it looks for the
+running platform's separator. The first two are drawn in a panel, so the failure is
+a blank name or a thrown exception where a person is looking.
+
+`apps/or_app/lib/support/file_name.dart::fileNameOf(String path)` is the one rule:
+split on either separator, skip empty pieces (a trailing separator names the piece
+before it), and answer the path itself when it holds no piece, so `/` and `''`
+answer rather than throw. All five surfaces call it; the wrappers that had their own
+contract (`WorkspaceProjectItem.fileName`) stay as one-line delegates so their
+callers and lanes are unchanged.
+
+`apps/or_app/test/file_name_test.dart` (five lanes): the same name from a POSIX and
+a Windows path on any host; a trailing or doubled separator naming the piece before
+it; `/`, `''` and `..` answering themselves instead of throwing; the workspace
+wrapper agreeing with the rule; and a source scan that fails when
+`split(RegExp(r'[\\/]')).last`, `replaceAll('\\','/').split('/').last` or
+`lastIndexOf(Platform.pathSeparator)` appears anywhere but
+`apps/or_app/lib/support/file_name.dart`. **Proven red** by restoring
+`user_asset_panel.dart`'s own copy: `Actual: ['lib/screens/user_asset_panel.dart']`.
+
+**A Windows gate caught the lane that caught the copies.** The Windows run at
+`e81d7901` failed `apps/or_app/test/timeline_labels_test.dart` (§113's source scan)
+with `Expected: empty / Actual: ['lib\\support\\timeline_labels.dart']` — the
+scanner accused the very file it excludes, because `Directory.listSync` answers the
+host's separator and the comparison only knew the POSIX spelling. Both scans (§113's
+and this one) now normalise with `replaceAll(r'\', '/')`, and
+`apps/or_app/test/file_name_test.dart` carries a lane for that in isolation
+(`_isRuleFile(r'C:\repo\apps\or_app\lib\support\file_name.dart')` must be true)
+so the next scan is written from a working example. This is the same class of defect
+as `apps/or_app/test/gateway_contract_test.dart`'s `_isContractFile` (§75), which is
+where the fix was copied from.
+
+Verification: `flutter test --no-pub` `+1325 ~6: All tests passed!`;
+`flutter analyze --no-pub lib` clean.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

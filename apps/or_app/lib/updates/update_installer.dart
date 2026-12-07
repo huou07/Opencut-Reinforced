@@ -2,6 +2,7 @@ import 'dart:io';
 
 import '../support/host_platform.dart';
 import 'github_release.dart';
+import '../support/file_name.dart';
 
 /// What happened when a downloaded artifact was handed to the system.
 class UpdateInstallResult {
@@ -125,7 +126,7 @@ class UpdateInstaller {
         );
       }
       final destination = Directory(
-        '${_applicationsRoot()}/${_basename(bundle.path)}',
+        '${_applicationsRoot()}/${fileNameOf(bundle.path)}',
       );
       await _removeIfPresent(destination);
       final copy = await _run('ditto', [bundle.path, destination.path]);
@@ -231,12 +232,5 @@ class UpdateInstaller {
 
   Future<void> _removeIfPresent(Directory directory) async {
     if (await directory.exists()) await directory.delete(recursive: true);
-  }
-
-  String _basename(String path) {
-    final separator = path.lastIndexOf(Platform.pathSeparator);
-    final posix = path.lastIndexOf('/');
-    final index = separator > posix ? separator : posix;
-    return index < 0 ? path : path.substring(index + 1);
   }
 }

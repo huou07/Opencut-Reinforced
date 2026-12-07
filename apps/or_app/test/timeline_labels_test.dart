@@ -85,9 +85,12 @@ void main() {
           .allMatches(source)
           .map((match) => match.group(1))
           .toSet();
-      if (kinds.length >= 3 &&
-          !entity.path.endsWith('support/timeline_labels.dart')) {
-        offenders.add(entity.path);
+      // `Directory.listSync` answers the host's separator, so a Windows run sees
+      // `lib\\support\\timeline_labels.dart` and the exclusion has to normalise
+      // first (the Windows gate for `e81d7901` failed exactly here).
+      final path = entity.path.replaceAll(r'\', '/');
+      if (kinds.length >= 3 && !path.endsWith('support/timeline_labels.dart')) {
+        offenders.add(path);
       }
     }
     expect(scanned, greaterThan(80), reason: 'the scan read the sources');
