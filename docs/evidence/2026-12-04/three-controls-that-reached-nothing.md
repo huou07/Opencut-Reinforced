@@ -5437,6 +5437,40 @@ land anywhere, including past the starters. It now asserts the strip's own key
 FIRST and scrolls `motion-library-scroll` afterwards, so the layout is what the lane
 checks rather than the drag's luck.
 
+## 98. A message about a failed import covered the only button under it
+
+Measured, not fixed. The 200 %-text sweep named two journeys that stop on a control
+a transient message is sitting on top of:
+
+```
+editor-journey  :: FAIL  step 16 (tap) not_hittable: {'key': 'timeline-empty-import-media'}
+                        - the centre of {key: timeline-empty-import-media} is covered by
+                          RenderParagraph -> RenderFlex -> RenderPadding -> RenderFlex
+                          -> RenderWrap -> RenderPadding
+clip-speed      :: FAIL  step 38 (tap) not_hittable: {'key_regex': '^recent-project-'}
+```
+
+A tree dump of the editor at 1280x800 with `text_scale: 2.0` after a rejected import:
+
+```
+"Imported 0 of 1 selected files. 1 could not be imported. …"   left 0, top 675, width 1280, height 125
+"Import Media"                                                  left 508, top 683, width 263, height 33
+```
+
+The message band is the full window width and 125 px tall at that scale, and it
+covers the empty timeline's only filled button for its whole display time. The band
+is anchored to the bottom of the window, and in the editor the bottom of the window
+IS the timeline, so no `bottomInset` moves it clear: raising it moves it onto the
+hint block instead. `hitTestBehavior: HitTestBehavior.deferToChild` on the `SnackBar`
+(`apps/or_app/lib/widgets/or_widgets.dart`) changed nothing, because the band's own
+coloured surface claims the hit before the row is reached; that attempt was reverted.
+
+It is not a dead end — the `+` menu also reaches import, and the message itself
+explains the failure — so it is recorded rather than patched. A fix means presenting
+editor-scope messages somewhere that is not the bottom band (the timeline toolbar
+already has a `guidance` slot built for exactly that), which is a design decision
+about where messages live, not a one-line change.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See
@@ -5449,6 +5483,9 @@ checks rather than the drag's luck.
   callback on the panel that already knows which sequence is open.
 - **No project-format change.** Every verb used here already existed and already
   had its undo entry, validation and capacity checks.
+- **The bottom message band still covers the control under it** (section 98). Two
+  journeys stop on it at a 200 % text setting; the cause is known and the fix is a
+  presentation decision, so no code changed.
 - **Nothing about plugins or Rive.** Plugin System stays deferred; Rive stays an
   optional component behind its official C++ runtime.
 
