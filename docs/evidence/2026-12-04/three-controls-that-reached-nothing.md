@@ -5899,6 +5899,56 @@ finds `data`.
 Verification: Dart `+1292 ~6: All tests passed!`, `flutter analyze --no-pub lib`
 clean.
 
+## 108. Six Settings panels drew three rows ten times
+
+A body-hash scan over `apps/or_app/lib` (strip comments, normalise whitespace,
+md5 each balanced brace block of 150 characters or more) reported three bodies
+duplicated inside `apps/or_app/lib/updates/` — the one directory every Settings
+panel lives in:
+
+```
+loading line   4 copies   export_capability_panel.dart, performance_panel.dart,
+                          system_check_panel.dart, resource_center_panel.dart
+fact row       2 copies   performance_panel.dart (132 px label, metadata type)
+                          system_check_panel.dart (96 px label, body type)
+icon row       4 copies   resource_center_panel.dart (_ResourceRow)
+                          runtime_setup_panel.dart (_SetupRow)
+```
+
+Each copy had already drifted in the way copies do: `_ResourceRow` had the comment
+explaining why the action belongs under the words and `_SetupRow` did not, and the
+two fact rows disagreed about the label column (96 against 132) and the value's
+type size. A spinner is the smallest thing in the app to get wrong four times over
+— a stroke width that differs, a height that changes the panel's own layout, or a
+missing key so no lane can wait for the state.
+
+They are now `apps/or_app/lib/updates/or_panel_rows.dart`:
+`OrLoadingLine`, `OrFactRow(labelWidth:, valueStyle:, valueKey:, verticalPadding:)`
+and `OrIconRow(icon:, title:, detail:, action:)`. The two fact rows keep their
+different widths and type sizes by naming them at the call site — the widths are a
+real choice, and a single constant would have changed one panel's layout silently.
+`OrIconRow` keeps the shape `_SetupRow` had learned: the action goes UNDER the
+words through `OrWordsWithAction`, because at 320 wide with a 200 % text setting a
+plain row drew `A RenderFlex overflowed by 540 pixels on the right.` (measured
+2026-12-07, recorded in section 92's neighbourhood).
+
+`apps/or_app/test/panel_rows_test.dart` (five lanes): the loading line is one
+spinner, 16 px with a 2 px stroke, 20 px tall — the numbers all four copies used;
+it takes a key so a lane can wait for the state; a fact row keeps the label width
+its caller names (96 and 132 in one column, both filling the same width); a value
+gets the key it is given; and an icon row at 320 wide with 200 % text keeps its
+action inside the panel. **Proven red** twice, once per property that mattered:
+
+```
+dimension: 16 → 14            Expected: <16>   Actual: <14.0>
+OrWordsWithAction → plain Row A RenderFlex overflowed by 134 pixels on the right.
+                              Expected: a value less than or equal to <320>
+                              Actual: <454.0>
+```
+
+Verification: Dart `+1297 ~6: All tests passed!`, `flutter analyze --no-pub lib`
+clean, `bash scripts/check-repo.sh` green (1 890 tracked files).
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

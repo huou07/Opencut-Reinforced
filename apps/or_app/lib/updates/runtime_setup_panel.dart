@@ -8,6 +8,7 @@ import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../production/local_tts_server_manager.dart';
 import '../widgets/or_widgets.dart';
+import 'or_panel_rows.dart';
 import 'github_release.dart';
 import 'resource_center.dart';
 
@@ -245,7 +246,7 @@ class _RuntimeSetupPanelState extends State<RuntimeSetupPanel> {
         : runtime != null && !runtime.whisperEngine && runtime.whisperProvider
         ? 'The adapter is installed; the Whisper engine itself is missing.'
         : 'Not installed. Captions and speech-to-text need both files.';
-    return _SetupRow(
+    return OrIconRow(
       icon: Icons.record_voice_over_outlined,
       title: 'Speech runtime',
       detail: detail,
@@ -319,7 +320,7 @@ class _RuntimeSetupPanelState extends State<RuntimeSetupPanel> {
       future: _runtime,
       builder: (context, snapshot) {
         final path = snapshot.data?.assistantPath;
-        return _SetupRow(
+        return OrIconRow(
           icon: Icons.auto_awesome_outlined,
           title: 'Assistant harness',
           detail: path == null
@@ -494,64 +495,6 @@ class _RuntimeSetupPanelState extends State<RuntimeSetupPanel> {
           ],
         );
       },
-    );
-  }
-}
-
-class _SetupRow extends StatelessWidget {
-  const _SetupRow({
-    required this.icon,
-    required this.title,
-    required this.detail,
-    this.action,
-  });
-
-  final IconData icon;
-  final String title;
-  final String detail;
-  final Widget? action;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: OrSpacing.x2),
-      // The button goes under the words rather than off the panel: at 320 wide
-      // with a 200 % text setting this row drew `A RenderFlex overflowed by 540
-      // pixels on the right.` (measured 2026-12-07), and the label it was
-      // carrying is the whole reason a person is on this screen.
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 18, color: OrColors.textSecondary),
-          const SizedBox(width: OrSpacing.x3),
-          Expanded(
-            child: OrWordsWithAction(
-              words: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: OrType.metadataSize,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    detail,
-                    style: const TextStyle(
-                      color: OrColors.textSecondary,
-                      fontSize: OrType.metadataCompactSize,
-                    ),
-                  ),
-                ],
-              ),
-              action: action,
-              gap: OrSpacing.x2,
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

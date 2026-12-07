@@ -11,6 +11,7 @@ import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../production/editor_settings.dart';
 import '../widgets/or_widgets.dart';
+import 'or_panel_rows.dart';
 
 /// What this machine will do for each part of a job, and why.
 ///
@@ -155,16 +156,7 @@ class _PerformancePanelState extends State<PerformancePanel> {
           }
           final report = snapshot.data;
           if (report == null) {
-            return const SizedBox(
-              height: 20,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: SizedBox.square(
-                  dimension: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              ),
-            );
+            return const OrLoadingLine();
           }
           _recordFingerprint(report);
           return _body(report);
@@ -429,7 +421,13 @@ class _PerformancePanelState extends State<PerformancePanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Row(
+        OrFactRow(
+          labelWidth: 132,
+          verticalPadding: 2,
+          valueStyle: const TextStyle(
+            color: OrColors.text,
+            fontSize: OrType.metadataSize,
+          ),
           label: 'Graphics API',
           value: current == 'auto' ? 'Automatic' : _backendLabel(current),
         ),
@@ -492,25 +490,58 @@ class _PerformancePanelState extends State<PerformancePanel> {
           ),
         ),
         const SizedBox(height: OrSpacing.x2),
-        _Row(
+        OrFactRow(
+          labelWidth: 132,
+          verticalPadding: 2,
+          valueStyle: const TextStyle(
+            color: OrColors.text,
+            fontSize: OrType.metadataSize,
+          ),
           label: 'Processor',
           value: '${report.cpuArch} · ${report.logicalCores} threads',
         ),
-        _Row(label: 'Graphics', value: gpu),
+        OrFactRow(
+          labelWidth: 132,
+          verticalPadding: 2,
+          valueStyle: const TextStyle(
+            color: OrColors.text,
+            fontSize: OrType.metadataSize,
+          ),
+          label: 'Graphics',
+          value: gpu,
+        ),
         if (report.gpuDriver.isNotEmpty)
-          _Row(
+          OrFactRow(
+            labelWidth: 132,
+            verticalPadding: 2,
+            valueStyle: const TextStyle(
+              color: OrColors.text,
+              fontSize: OrType.metadataSize,
+            ),
             label: 'Driver',
             value: report.gpuDriverInfo.isEmpty
                 ? report.gpuDriver
                 : '${report.gpuDriver} · ${report.gpuDriverInfo}',
           ),
-        _Row(
+        OrFactRow(
+          labelWidth: 132,
+          verticalPadding: 2,
+          valueStyle: const TextStyle(
+            color: OrColors.text,
+            fontSize: OrType.metadataSize,
+          ),
           label: 'Graphics APIs',
           value: report.gpuCompiledBackends.isEmpty
               ? 'none compiled'
               : report.gpuCompiledBackends.join(', '),
         ),
-        _Row(
+        OrFactRow(
+          labelWidth: 132,
+          verticalPadding: 2,
+          valueStyle: const TextStyle(
+            color: OrColors.text,
+            fontSize: OrType.metadataSize,
+          ),
           label: 'Decoders',
           value: report.decoders.isEmpty
               ? 'none probed'
@@ -547,7 +578,13 @@ class _PerformancePanelState extends State<PerformancePanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Row(
+        OrFactRow(
+          labelWidth: 132,
+          verticalPadding: 2,
+          valueStyle: const TextStyle(
+            color: OrColors.text,
+            fontSize: OrType.metadataSize,
+          ),
           label: 'Encoder',
           value: settings.preferredH264Encoder == null
               ? 'Automatic'
@@ -687,44 +724,6 @@ class _WorkloadRow extends StatelessWidget {
                   ),
                 ),
               ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Row extends StatelessWidget {
-  const _Row({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 132,
-            child: Text(
-              label,
-              style: const TextStyle(
-                color: OrColors.textMuted,
-                fontSize: OrType.metadataSize,
-              ),
-            ),
-          ),
-          Expanded(
-            child: Text(
-              value,
-              style: const TextStyle(
-                color: OrColors.text,
-                fontSize: OrType.metadataSize,
-              ),
             ),
           ),
         ],

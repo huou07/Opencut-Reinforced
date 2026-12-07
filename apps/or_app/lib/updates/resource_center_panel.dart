@@ -6,6 +6,7 @@ import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../widgets/or_widgets.dart';
+import 'or_panel_rows.dart';
 import 'github_release.dart';
 import 'resource_center.dart';
 import 'update_installer.dart';
@@ -210,7 +211,7 @@ class _ResourceCenterPanelState extends State<ResourceCenterPanel> {
             },
           ),
           const Divider(height: OrSpacing.x6),
-          _ResourceRow(
+          OrIconRow(
             icon: Icons.record_voice_over_outlined,
             title: 'Speech models',
             detail: widget.onManageSpeechModels == null
@@ -227,7 +228,7 @@ class _ResourceCenterPanelState extends State<ResourceCenterPanel> {
                     label: const Text('Manage models…'),
                   ),
           ),
-          _ResourceRow(
+          OrIconRow(
             icon: Icons.auto_awesome_outlined,
             title: 'Assistant harness',
             detail:
@@ -492,60 +493,6 @@ class _StatusLine extends StatelessWidget {
                 color: OrColors.textSecondary,
                 fontSize: OrType.metadataCompactSize,
               ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ResourceRow extends StatelessWidget {
-  const _ResourceRow({
-    required this.icon,
-    required this.title,
-    required this.detail,
-    this.action,
-  });
-
-  final IconData icon;
-  final String title;
-  final String detail;
-  final Widget? action;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: OrSpacing.x2),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 18, color: OrColors.textSecondary),
-          const SizedBox(width: OrSpacing.x3),
-          Expanded(
-            child: OrWordsWithAction(
-              words: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: OrType.metadataSize,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    detail,
-                    style: const TextStyle(
-                      color: OrColors.textSecondary,
-                      fontSize: OrType.metadataCompactSize,
-                    ),
-                  ),
-                ],
-              ),
-              action: action,
-              gap: OrSpacing.x2,
             ),
           ),
         ],
