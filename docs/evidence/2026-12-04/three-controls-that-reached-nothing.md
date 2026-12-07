@@ -5420,9 +5420,13 @@ assets below the starters` (340x520 at `TextScaler.linear(2)`: no exception, the
 strip key exists, its height is under 160 px, and the first asset is reachable after
 one drag) — **proven red** by restoring the `Wrap` →
 `Actual: 'Multiple exceptions (2) were detected during the running of the current test'`;
-and `scripts/ui_scenarios/motion-library-text-200.json`, the 1440x900 journey at
-`text_scale: 2.0` — **proven red** by forcing `largeText = false` →
-`step 9 (expect) not_found: {'key': 'motion-starter-strip'}`.
+and two 1440x900 journeys at `text_scale: 2.0` —
+`scripts/ui_scenarios/motion-library-text-200.json` (the library alone) and
+`scripts/ui_scenarios/motion-scene-edit-text-200.json` (the library plus the scene
+editor: import an image, check the strip, add to the scene, materialise, insert).
+Both are **proven red** by forcing `largeText = false` →
+`step 9 (expect) not_found: {'key': 'motion-starter-strip'}`. The second one also
+covers section 93's editor fix at this scale, which no lane reached before.
 
 The un-scaled `scripts/ui_scenarios/motion-library.json` still PASSES, which is the
 point: the strip only changes where it has to.
