@@ -5855,6 +5855,50 @@ Two measurement notes worth keeping, because both cost a failed run:
 Verification: Dart `+1283 ~6: All tests passed!`, `flutter analyze --no-pub lib`
 clean.
 
+## 107. Two workflows read the same WAV with two copies of one parser
+
+The local narrator and the cloud voice providers both have to know how long the
+line they just produced is, and both answered by walking the RIFF chunks
+themselves. A body-hash scan over `apps/or_app/lib` found the walk twice, identical
+to the character apart from which exception it threw:
+
+```
+apps/or_app/lib/production/voiceover_service.dart:471   int wavDurationMsFromBytes(List<int> bytes)
+apps/or_app/lib/production/cloud_voice_service.dart:601 int wavDurationMs(List<int> bytes)
+```
+
+That is the shape where a fix to one workflow leaves the other reading a wrong
+duration from the same file, and neither lane would notice because each copy is
+only exercised through its own workflow's test. The duration is then used to place
+a clip (`apps/or_app/lib/production/voiceover_service.dart:570`,
+`apps/or_app/lib/production/music_dialog.dart:237`), so a wrong one is a clip that
+does not match the sound.
+
+Both now call `apps/or_app/lib/support/wav_duration.dart`:
+`wavDurationMsOfPcm(bytes)`, which reports WHY it refused through
+`WavFormatException(WavFormatProblem.notRiffWave | noPcmFormat | not16BitPcm)`
+rather than throwing a workflow's own type. Each workflow keeps its own two-line
+wrapper that turns that into the sentence its own reader needs — the narrator says
+`say did not write a RIFF/WAVE file.`, the provider says
+`The provider did not return a WAV file.` — so no user-facing sentence changed and
+the existing lanes (`apps/or_app/test/voiceover_service_test.dart:66-72`,
+`apps/or_app/test/cloud_voice_service_test.dart:70-84`) pass untouched.
+
+`apps/or_app/test/wav_duration_test.dart` (nine lanes): one second of 44.1 kHz mono
+s16 is a second; stereo halves the frames so the same bytes are half as long; a
+`data` chunk that declares MORE than it holds uses what is there (a truncated
+download: reading the declaration would place a clip longer than its file); a
+chunk between `fmt ` and `data` is skipped with its pad byte; a non-RIFF file, a
+WAVE with no `fmt ` chunk and a float WAV are refused as the three distinct
+problems; each workflow's wrapper names its own reader's sentence with the right
+exception type and code; and both workflows agree on one file. **Proven red** by
+dropping the pad-byte skip (`offset = body + size;`): the odd-sized-chunk lane
+answers `WavFormatException(noPcmFormat)` — the walk loses its place and never
+finds `data`.
+
+Verification: Dart `+1292 ~6: All tests passed!`, `flutter analyze --no-pub lib`
+clean.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

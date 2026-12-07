@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
+import '../support/wav_duration.dart';
 import '../support/imported_media.dart';
 import '../support/host_platform.dart';
 
@@ -466,53 +467,21 @@ class VoiceoverService {
   }
 }
 
-/// Parses a canonical 16-bit PCM WAV's data length. Kept pure so a widget test
-/// can check the timing without invoking the system voice.
+/// The duration of the WAV the system voice wrote, in milliseconds.
+///
+/// The parser is shared with the cloud provider path
+/// (`apps/or_app/lib/support/wav_duration.dart`); this only names the failure the
+/// way a person reading THIS workflow's error needs it named.
 int wavDurationMsFromBytes(List<int> bytes) {
-  if (bytes.length < 44 ||
-      String.fromCharCodes(bytes.sublist(0, 4)) != 'RIFF' ||
-      String.fromCharCodes(bytes.sublist(8, 12)) != 'WAVE') {
-    throw const VoiceoverException('say did not write a RIFF/WAVE file.');
+  try {
+    return wavDurationMsOfPcm(bytes);
+  } on WavFormatException catch (problem) {
+    throw VoiceoverException(switch (problem.problem) {
+      WavFormatProblem.notRiffWave => 'say did not write a RIFF/WAVE file.',
+      WavFormatProblem.noPcmFormat => 'The generated WAV has no PCM format.',
+      WavFormatProblem.not16BitPcm => 'The generated WAV is not 16-bit PCM.',
+    });
   }
-  var offset = 12;
-  int? channels;
-  int? sampleRate;
-  int? bits;
-  int? dataBytes;
-  while (offset + 8 <= bytes.length) {
-    final id = String.fromCharCodes(bytes.sublist(offset, offset + 4));
-    final size =
-        bytes[offset + 4] |
-        (bytes[offset + 5] << 8) |
-        (bytes[offset + 6] << 16) |
-        (bytes[offset + 7] << 24);
-    final body = offset + 8;
-    if (id == 'fmt ' && size >= 16) {
-      channels = bytes[body + 2] | (bytes[body + 3] << 8);
-      sampleRate =
-          bytes[body + 4] |
-          (bytes[body + 5] << 8) |
-          (bytes[body + 6] << 16) |
-          (bytes[body + 7] << 24);
-      bits = bytes[body + 14] | (bytes[body + 15] << 8);
-    } else if (id == 'data') {
-      dataBytes = size < bytes.length - body ? size : bytes.length - body;
-      break;
-    }
-    offset = body + size + (size & 1);
-  }
-  if (channels == null ||
-      sampleRate == null ||
-      bits == null ||
-      dataBytes == null) {
-    throw const VoiceoverException('The generated WAV has no PCM format.');
-  }
-  if (bits != 16 || channels < 1 || sampleRate < 1) {
-    throw const VoiceoverException('The generated WAV is not 16-bit PCM.');
-  }
-  final frameBytes = channels * 2;
-  final frames = dataBytes ~/ frameBytes;
-  return (frames * 1000) ~/ sampleRate;
 }
 
 /// Applies synthesised narration to the open project.

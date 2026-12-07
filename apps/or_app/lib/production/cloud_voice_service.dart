@@ -5,6 +5,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 
+import '../support/wav_duration.dart';
+
 /// Cloud narration providers OR can use once the user adds a key.
 ///
 /// A provider is a catalog entry, not a default: nothing is selected until the
@@ -598,57 +600,19 @@ Uint8List wrapPcmAsWav(
   return bytes;
 }
 
+/// The duration of the WAV a provider returned, in milliseconds.
+///
+/// The parser is shared with the local narrator
+/// (`apps/or_app/lib/support/wav_duration.dart`); this only names the failure the
+/// way a person reading a PROVIDER error needs it named.
 int wavDurationMs(List<int> bytes) {
-  if (bytes.length < 44 ||
-      String.fromCharCodes(bytes.sublist(0, 4)) != 'RIFF' ||
-      String.fromCharCodes(bytes.sublist(8, 12)) != 'WAVE') {
-    throw const CloudVoiceException(
-      'INVALID_AUDIO',
-      'The provider did not return a WAV file.',
-    );
+  try {
+    return wavDurationMsOfPcm(bytes);
+  } on WavFormatException catch (problem) {
+    throw CloudVoiceException('INVALID_AUDIO', switch (problem.problem) {
+      WavFormatProblem.notRiffWave => 'The provider did not return a WAV file.',
+      WavFormatProblem.noPcmFormat => 'The provider WAV has no PCM format.',
+      WavFormatProblem.not16BitPcm => 'The provider WAV is not 16-bit PCM.',
+    });
   }
-  var offset = 12;
-  int? channels;
-  int? sampleRate;
-  int? bits;
-  int? dataBytes;
-  while (offset + 8 <= bytes.length) {
-    final id = String.fromCharCodes(bytes.sublist(offset, offset + 4));
-    final size =
-        bytes[offset + 4] |
-        (bytes[offset + 5] << 8) |
-        (bytes[offset + 6] << 16) |
-        (bytes[offset + 7] << 24);
-    final body = offset + 8;
-    if (id == 'fmt ' && size >= 16) {
-      channels = bytes[body + 2] | (bytes[body + 3] << 8);
-      sampleRate =
-          bytes[body + 4] |
-          (bytes[body + 5] << 8) |
-          (bytes[body + 6] << 16) |
-          (bytes[body + 7] << 24);
-      bits = bytes[body + 14] | (bytes[body + 15] << 8);
-    } else if (id == 'data') {
-      dataBytes = size < bytes.length - body ? size : bytes.length - body;
-      break;
-    }
-    offset = body + size + (size & 1);
-  }
-  if (channels == null ||
-      sampleRate == null ||
-      bits == null ||
-      dataBytes == null) {
-    throw const CloudVoiceException(
-      'INVALID_AUDIO',
-      'The provider WAV has no PCM format.',
-    );
-  }
-  if (bits != 16 || channels < 1 || sampleRate < 1) {
-    throw const CloudVoiceException(
-      'INVALID_AUDIO',
-      'The provider WAV is not 16-bit PCM.',
-    );
-  }
-  final frames = dataBytes ~/ (channels * 2);
-  return (frames * 1000) ~/ sampleRate;
 }
