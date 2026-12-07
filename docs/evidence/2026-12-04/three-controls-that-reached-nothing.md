@@ -5471,6 +5471,46 @@ editor-scope messages somewhere that is not the bottom band (the timeline toolba
 already has a `guidance` slot built for exactly that), which is a design decision
 about where messages live, not a one-line change.
 
+## 99. The spectrum named two frequencies and drew one of them off the panel
+
+The meter's spectrum strip labels its two ends with the lowest and highest band
+centre it measured. Both labels sat in a `Row` with
+`mainAxisAlignment: MainAxisAlignment.spaceBetween`, which gives a `Text` its natural
+width and never takes one back:
+
+```
+apps/or_app/lib/screens/spectrum_panel.dart:115  Row(spaceBetween)  spectrum-low / spectrum-high
+```
+
+Measured on the shipped panel at a 200 % text setting with 31 bands, one width at a
+time:
+
+```
+304 px   A RenderFlex overflowed by 7.5 pixels on the right.
+296 px   A RenderFlex overflowed by 16 pixels on the right.
+254 px   A RenderFlex overflowed by 58 pixels on the right.
+240 px   A RenderFlex overflowed by 49 pixels on the right.
+```
+
+At 100 % text the same panel is clean at 240 px, which is why five sweeps and every
+existing lane had passed over it: the master strip only reaches a phone width in the
+scopes/levels sheet at a large text setting, and no lane went there. The row is a
+`Wrap` with `alignment: WrapAlignment.spaceBetween` now, so when the two ends cannot
+share a line the number on the right takes the next one — both are facts, and eliding
+either would state a range the measurement does not have.
+
+`apps/or_app/test/spectrum_panel_test.dart::both ends of the range are still readable on a narrow panel`
+mounts the panel at 240x700 with `TextScaler.linear(2)` and 31 bands, and asserts no
+render exception plus both keys present. **Proven red** by restoring the `Row`:
+`Expected: null / Actual: FlutterError:<A RenderFlex overflowed by 72 pixels on the right.>`
+
+Two neighbouring shapes were probed and are NOT defects, recorded so the next reader
+does not re-measure them: `ScopesPanel`'s `SCOPES` header carries a `const Spacer()`
+between a heading and a button and stayed clean at 304 and 240 px at both text scales
+(a heading is short; only a sentence overflows that shape), and the spectrum's own
+peak sentence above the strip wraps because a `Text` alone in a `Column` is handed the
+column's width.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

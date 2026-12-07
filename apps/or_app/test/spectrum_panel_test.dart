@@ -109,5 +109,35 @@ void main() {
       expect(find.text('63 Hz'), findsOneWidget);
       expect(find.text('1.0 kHz'), findsOneWidget);
     });
+
+    testWidgets('both ends of the range are still readable on a narrow panel', (
+      tester,
+    ) async {
+      // Measured against the shipped panel: at 240 px with 200 % text the two
+      // labels sat in a Row that drew 49 pixels past its own edge, which is the
+      // panel the master strip gives the spectrum at a phone width. Both ends
+      // are facts, so they wrap rather than being elided.
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(240, 700);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+            child: Scaffold(
+              body: SingleChildScrollView(
+                child: SpectrumPanel(
+                  bandsDb: List<double>.generate(31, (i) => -60.0 + i * 2),
+                  edgesHz: List<double>.generate(62, (i) => 100.0 + i * 640),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const ValueKey('spectrum-low')), findsOneWidget);
+      expect(find.byKey(const ValueKey('spectrum-high')), findsOneWidget);
+    });
   });
 }
