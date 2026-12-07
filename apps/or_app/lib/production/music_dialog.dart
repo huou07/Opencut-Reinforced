@@ -5,6 +5,7 @@ import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
+import '../support/timeline_labels.dart';
 import 'ducking_service.dart';
 import 'music_prompt.dart';
 import 'music_service.dart';
@@ -55,6 +56,10 @@ class _MusicDialogState extends State<MusicDialog> {
   String? _voiceTrackId;
   bool _duck = true;
   List<ProjectTimelineTrack> _audioTracks = const [];
+
+  /// `A1`, `V2` — every track the timeline has, so a label here matches the one
+  /// drawn there even when the duckable list is a subset of it.
+  Map<String, String> _labels = const {};
   bool _busy = false;
   String _stage = '';
   double? _progress;
@@ -142,6 +147,7 @@ class _MusicDialogState extends State<MusicDialog> {
   Future<void> _loadTracks() async {
     try {
       final tracks = await widget.gateway.listTimelineTracks(widget.session);
+      final labels = timelineTrackLabels(tracks.items);
       // A video track's clips carry their own soundtrack, so a talking-head
       // take is a voice the music can duck under just like a placed audio clip.
       final audio = tracks.items
@@ -155,6 +161,7 @@ class _MusicDialogState extends State<MusicDialog> {
           .toList(growable: false);
       if (!mounted) return;
       setState(() {
+        _labels = labels;
         _audioTracks = audio;
         _voiceTrackId = audio.length == 1 ? audio.single.trackId : null;
       });
@@ -509,8 +516,12 @@ class _MusicDialogState extends State<MusicDialog> {
                       DropdownMenuItem<String?>(
                         value: track.trackId,
                         child: Text(
+                          // The same label the timeline draws. This used to be
+                          // `track ${track.trackId.substring(0, 8)}`, which is an
+                          // internal identifier: the person picking a track to
+                          // duck under had to guess which of `3f9a1c02` was A1.
                           '${track.kind == ProjectTimelineTrackKind.video ? 'Video' : 'Audio'} '
-                          'track ${track.trackId.substring(0, 8)} '
+                          'track ${_labels[track.trackId] ?? track.kind.name} '
                           '(${track.clipCount} clips)',
                         ),
                       ),

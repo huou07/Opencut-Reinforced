@@ -3150,9 +3150,8 @@ class _AppShellState extends State<AppShell> {
         mediaId = matches.single;
       } else if (!facts.labels.containsKey(mediaId)) {
         _showUnavailable(
-          'Shot ${index + 1} uses mediaId "$mediaId", which this project does '
-          'not have. Ask the assistant to plan again with the ids in the '
-          'brief.',
+          'Shot ${index + 1} uses a media id this project does not have. Ask '
+          'the assistant to plan again with the ids in the brief.',
         );
         return;
       }
@@ -3175,7 +3174,7 @@ class _AppShellState extends State<AppShell> {
       if (limit > 0 && end > limit) {
         _showUnavailable(
           'Shot ${index + 1} runs past the end of '
-          '${facts.labels[mediaId] ?? mediaId} '
+          '${facts.labels[mediaId] ?? shot.name ?? 'its source'} '
           '(${(end / facts.fps).toStringAsFixed(1)} s of '
           '${(limit / facts.fps).toStringAsFixed(1)} s). '
           'Ask the assistant for a shorter shot.',
@@ -4601,7 +4600,11 @@ class _AppShellState extends State<AppShell> {
                     Padding(
                       padding: const EdgeInsets.only(bottom: OrSpacing.x1),
                       child: Text(
-                        '${difference.clipId} — ${difference.sentence}',
+                        // A person scanning the receipt knows which shot they
+                        // edited, not its id. The id stays in the widget key,
+                        // where only a lane reads it.
+                        'Shot ${difference.clip + 1} on track '
+                        '${difference.track + 1} — ${difference.sentence}',
                         key: ValueKey(
                           'delivery-receipt-clip-${difference.clipId}',
                         ),

@@ -10,6 +10,7 @@ import '../design/or_typography.dart';
 import '../project/project_gateway.dart';
 import '../widgets/or_color_field.dart';
 import 'effect_browser_panel.dart';
+import '../support/timeline_labels.dart';
 import 'editor_timeline_shared.dart';
 
 class TimelineTextClipEdit {

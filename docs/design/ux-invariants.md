@@ -35,6 +35,10 @@ journey. See [operations/verification.md](../operations/verification.md).
   every provider (installed, cloud or local server) before the clip is used.
 - User-facing copy never states an internal identifier (clip id, media id,
   job id, artifact key, checkpoint path); it names the consequence instead.
+  Guarded by `apps/or_app/test/identifier_copy_test.dart`, which reads every
+  shipped source: a widget `ValueKey` is not copy and is skipped, and copy
+  addressed to an assistant (`apps/or_app/lib/library/agent_edit_plan.dart`,
+  `apps/or_app/lib/assistant/assistant_models.dart`) is the contract.
 - Copy names the device or the installation, never one operating system: no
   "this Mac" in a Windows or Linux build, no hardcoded "Starting DeepSeek
   Harness", and shortcut hints come from `shortcutLabel`/`deleteShortcutLabel`.

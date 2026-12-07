@@ -15420,7 +15420,12 @@ void main() {
       findsOneWidget,
       reason: 'the count is the receipt\'s answer, not a guess from a digest',
     );
-    expect(find.textContaining('clip-moved'), findsOneWidget);
+    // The row names the shot and the track a person can find, not the clip's id:
+    // a receipt that answered `clip-moved` told the reader nothing they could
+    // act on (docs/design/ux-invariants.md, and the Advanced clip actions dialog
+    // dropped the same thing on 2026-10-29).
+    expect(find.textContaining('Shot 3 on track 1'), findsOneWidget);
+    expect(find.textContaining('clip-moved'), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('delivery-receipt-close')));
     await tester.pumpAndSettle();

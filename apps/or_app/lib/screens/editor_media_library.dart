@@ -781,8 +781,12 @@ class EditorMediaLibraryItem extends StatelessWidget {
         ),
       ),
     );
+    // The tooltip answers "which file is this" when two rows share a name, so it
+    // carries the whole source URI — and the file's own name at the top. It used
+    // to lead with `Media ID: <uuid>`, which is an internal identifier
+    // (docs/design/ux-invariants.md) nobody can act on.
     final card = Tooltip(
-      message: 'Media ID: ${item.mediaId}\n${item.sourceUri}',
+      message: '$name\n${item.sourceUri}',
       child: Container(
         key: ValueKey('media-item-${item.mediaId}'),
         padding: const EdgeInsets.only(left: OrSpacing.x2),

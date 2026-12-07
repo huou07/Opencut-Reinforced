@@ -5553,6 +5553,84 @@ restoring the three overlays from HEAD:
 `Expected: a value greater than or equal to <24.0> / Actual: <12.0>` three times,
 and the caption lane separately at `17.07`.
 
+## 101. Seven sentences named an identifier the reader cannot act on
+
+`docs/design/ux-invariants.md` has said since it was written: "User-facing copy
+never states an internal identifier (clip id, media id, job id, artifact key,
+checkpoint path); it names the consequence instead." The rule was applied one
+surface at a time — the Advanced clip actions dialog in `aed6e858` (2026-10-29),
+the sequence contents panel (`apps/or_app/test/sequence_contents_panel_test.dart`),
+the media library's clip name (`apps/or_app/test/widget_test.dart:4057`) — and
+every time, something else still said it. Measured 2026-12-07 by reading the
+shipped sources rather than by clicking: **seven** readable sentences
+interpolated a `.clipId`, `.mediaId` or `.trackId`.
+
+```
+apps/or_app/lib/screens/editor_media_library.dart:785    Media ID: ${item.mediaId}
+apps/or_app/lib/screens/editor_timeline_panel.dart:4429  Clip ID: ${clip.clipId}
+apps/or_app/lib/shell/app_shell.dart:4604                ${difference.clipId} — it changed…
+apps/or_app/lib/shell/app_shell.dart:3153                uses mediaId "<uuid>"
+apps/or_app/lib/shell/app_shell.dart:3178                ${labels[mediaId] ?? mediaId}
+apps/or_app/lib/screens/agent_plan_dialog.dart:212       ${labels[…] ?? shot.name ?? shot.mediaId}
+apps/or_app/lib/screens/edit_style_plan_dialog.dart:86   ${labels[shot.mediaId] ?? shot.mediaId}
+apps/or_app/lib/production/music_dialog.dart:513         track ${track.trackId.substring(0, 8)}
+```
+
+Which of them a person actually meets: the media row's tooltip is the one place
+two files of the same name can be told apart, and it led with `Media ID:
+88344e0e-…` instead of the file's name; the clip tooltip led with `Clip ID:`; the
+delivery receipt — the dialog whose whole job is "what moved since I shipped
+this" — answered `clip-moved — it changed since the delivery`; and the music
+dialog asked which track to duck under by offering `track 3f9a1c02`. A prefix of
+a uuid is worse than the uuid: it cannot be pasted anywhere and cannot be matched
+to anything.
+
+Each now names the thing the reader can find. The media tooltip is
+`<file name>` then the whole source URI (that is what tells two same-named files
+apart); the clip tooltip drops the id and keeps what the clip says and where it
+sits, which is the shape the Advanced dialog took in October; the receipt row reads
+`Shot 3 on track 1 — it changed since the delivery`, counting from one, with the
+id still in the row's `ValueKey` where only a lane reads it; the plan refusals say
+"uses a media id this project does not have" and, for an overrun, name the file
+(`facts.labels[mediaId] ?? shot.name ?? 'its source'`); the two review dialogs fall
+back to the shot's own name or its place in the cut instead of its id.
+
+The music dialog needed one structural change to stop naming a uuid: the
+`A1`/`V2` labels were computed by `timelineTrackLabels`, which lived in
+`apps/or_app/lib/screens/editor_timeline_shared.dart`, and `production/` does not
+import `screens/`. Rather than copy the rule, the function moved to
+`apps/or_app/lib/support/timeline_labels.dart` and the music dialog now labels the
+duck target with exactly what the timeline draws.
+
+**A lane, not another sweep.** `apps/or_app/test/identifier_copy_test.dart` reads
+every `lib/**/*.dart`, takes the literal argument of `Text(`, a `message:`, `label:`,
+`hint:`, `helperText:`, `errorText:`, `title:` or one of the three refusal funnels,
+and fails on `$x.clipId`/`mediaId`/`trackId`/`jobId`/`assetId`/`sceneId`/
+`artifactId`/`checkpoint` or on the words `Clip ID`/`Media ID`/…. It skips
+`ValueKey(` — a key exists so a lane can name a control instead of a person — skips
+the two assistant-facing files where an id IS the contract
+(`apps/or_app/lib/library/agent_edit_plan.dart`,
+`apps/or_app/lib/assistant/assistant_models.dart`), and carries a two-entry
+allowance list (the `mediaId` field name a person edits in the plan box; the style
+planner's `Shot ` fallback) which is asserted in BOTH directions so an allowance
+that stops describing a sentence has to be deleted. Two floors keep it honest:
+`scanned > 800` readable literals (1 275 when written) so a broken window cannot
+pass by seeing nothing, and `sources > 80`.
+
+**Proven red** by restoring the clip tooltip from HEAD:
+```
+Expected: empty
+  Actual: ['lib/screens/editor_timeline_panel.dart:4433 Clip ID: ${clip.clipId}\n$contentDetails…']
+```
+The first version of this lane passed with the bug live for a different reason
+worth recording: it matched only `'…'` literals written on one line inside a
+`RegExp(r'…')`, so it saw the pattern and not the copy; the scanner now walks the
+literal with `_literalAt`, which also means a `Text(variable)` is skipped on
+purpose (the variable is checked where it is built).
+
+Verification: Dart `+1260 ~6: All tests passed!`, `flutter analyze --no-pub lib`
+clean, `bash scripts/check-repo.sh` green.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

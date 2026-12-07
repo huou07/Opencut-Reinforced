@@ -83,7 +83,11 @@ class EditStylePlanDialog extends StatelessWidget {
                     ),
                     Expanded(
                       child: Text(
-                        '${labels[shot.mediaId] ?? shot.mediaId} · '
+                        // The file's name from the lookup. The id is what the
+                        // lookup KEYS on, never what is drawn, and `EditPlanShot`
+                        // carries no name of its own, so an unmapped shot is named
+                        // by its place in the cut.
+                        '${labels[shot.mediaId] ?? 'Shot ${index + 1}'} · '
                         '${shot.durationLabel(plan.frameRate)}',
                         style: const TextStyle(
                           color: OrColors.text,

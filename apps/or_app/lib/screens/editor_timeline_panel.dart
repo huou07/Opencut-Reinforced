@@ -25,6 +25,7 @@ import 'timeline_edit_target.dart';
 import 'timeline_menu_rule.dart';
 import 'timeline_project_identity.dart';
 import 'editor_timeline_painters.dart';
+import '../support/timeline_labels.dart';
 import 'editor_timeline_shared.dart';
 
 /// Number of `EditorTimelinePanel` builds, for rebuild-cost tests.
@@ -4425,8 +4426,11 @@ class _TimelineTrackLane extends StatelessWidget {
           hint: 'Drag to move. Right-click or use Clip actions for more.',
           child: Tooltip(
             key: ValueKey('timeline-clip-tooltip-${clip.clipId}'),
+            // What the clip says and where it sits, without its id: the same
+            // rule the Advanced clip actions dialog follows since 2026-10-29, and
+            // `docs/design/ux-invariants.md` before it.
             message:
-                'Clip ID: ${clip.clipId}\n$contentDetails\nTimeline start: ${clip.timelineStart.canonical}\nTimeline duration: ${clip.timelineDuration.canonical}',
+                '$contentDetails\nTimeline start: ${clip.timelineStart.canonical}\nTimeline duration: ${clip.timelineDuration.canonical}',
             child: Material(
               color: background,
               borderRadius: BorderRadius.circular(OrRadii.small),
