@@ -5,6 +5,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
 import '../design/or_colors.dart';
+import '../widgets/or_widgets.dart';
 import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 import 'cloud_voice_service.dart';
@@ -1087,10 +1088,11 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
                 ] else if (_provider == 'local') ...[
                   _localServerPanel(),
                   const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
+                  OrWordsWithAction(
+                    words: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        TextField(
                           key: const ValueKey('voiceover-local-url'),
                           controller: _localUrl,
                           enabled: !_busy,
@@ -1121,16 +1123,16 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
                             isDense: true,
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      TextButton(
-                        key: const ValueKey('voiceover-local-connect'),
-                        onPressed: _busy || _localLoading
-                            ? null
-                            : _loadLocalVoices,
-                        child: Text(_localLoading ? 'Checking…' : 'Connect'),
-                      ),
-                    ],
+                      ],
+                    ),
+                    action: TextButton(
+                      key: const ValueKey('voiceover-local-connect'),
+                      onPressed: _busy || _localLoading
+                          ? null
+                          : _loadLocalVoices,
+                      child: Text(_localLoading ? 'Checking…' : 'Connect'),
+                    ),
+                    gap: 8,
                   ),
                   if (_connectError != null) ...[
                     const SizedBox(height: 6),
@@ -1217,42 +1219,44 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
                     ),
                   ),
                   const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Tooltip(
-                          message: _localReferencePath.isEmpty
-                              ? 'No reference clip yet.'
-                              : _localReferencePath,
-                          child: Text(
-                            _localReferencePath.isEmpty
-                                ? 'No reference clip yet.'
-                                : _localReferencePath,
-                            key: const ValueKey('voiceover-local-reference'),
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: OrColors.textSecondary,
-                              fontSize: 12,
-                            ),
-                          ),
+                  OrWordsWithAction(
+                    words: Tooltip(
+                      message: _localReferencePath.isEmpty
+                          ? 'No reference clip yet.'
+                          : _localReferencePath,
+                      child: Text(
+                        _localReferencePath.isEmpty
+                            ? 'No reference clip yet.'
+                            : _localReferencePath,
+                        key: const ValueKey('voiceover-local-reference'),
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: OrColors.textSecondary,
+                          fontSize: 12,
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      OutlinedButton(
-                        key: const ValueKey('voiceover-local-choose-clip'),
-                        onPressed: _busy || _localEnrolling
-                            ? null
-                            : _chooseReference,
-                        child: const Text('Choose clip…'),
-                      ),
-                      TextButton(
-                        key: const ValueKey('voiceover-local-record-clip'),
-                        onPressed: _busy || _localEnrolling
-                            ? null
-                            : _recordReference,
-                        child: const Text('Record…'),
-                      ),
-                    ],
+                    ),
+                    action: Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        OutlinedButton(
+                          key: const ValueKey('voiceover-local-choose-clip'),
+                          onPressed: _busy || _localEnrolling
+                              ? null
+                              : _chooseReference,
+                          child: const Text('Choose clip…'),
+                        ),
+                        TextButton(
+                          key: const ValueKey('voiceover-local-record-clip'),
+                          onPressed: _busy || _localEnrolling
+                              ? null
+                              : _recordReference,
+                          child: const Text('Record…'),
+                        ),
+                      ],
+                    ),
+                    gap: 8,
                   ),
                   const SizedBox(height: 6),
                   CheckboxListTile(
@@ -1274,37 +1278,31 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
                       ),
                     ),
                   ),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          key: const ValueKey('voiceover-local-clone-name'),
-                          controller: _localVoiceName,
-                          enabled: !_busy && !_localEnrolling,
-                          onChanged: (_) {
-                            if (_cloneNameError != null) {
-                              setState(() => _cloneNameError = null);
-                            }
-                          },
-                          decoration: InputDecoration(
-                            border: const OutlineInputBorder(),
-                            labelText: 'Clone name',
-                            isDense: true,
-                            errorText: _cloneNameError,
-                          ),
-                        ),
+                  OrWordsWithAction(
+                    words: TextField(
+                      key: const ValueKey('voiceover-local-clone-name'),
+                      controller: _localVoiceName,
+                      enabled: !_busy && !_localEnrolling,
+                      onChanged: (_) {
+                        if (_cloneNameError != null) {
+                          setState(() => _cloneNameError = null);
+                        }
+                      },
+                      decoration: InputDecoration(
+                        border: const OutlineInputBorder(),
+                        labelText: 'Clone name',
+                        isDense: true,
+                        errorText: _cloneNameError,
                       ),
-                      const SizedBox(width: 8),
-                      FilledButton.tonal(
-                        key: const ValueKey('voiceover-local-enroll'),
-                        onPressed: _busy || _localEnrolling
-                            ? null
-                            : _enrollLocal,
-                        child: Text(
-                          _localEnrolling ? 'Enrolling…' : 'Enrol voice',
-                        ),
+                    ),
+                    action: FilledButton.tonal(
+                      key: const ValueKey('voiceover-local-enroll'),
+                      onPressed: _busy || _localEnrolling ? null : _enrollLocal,
+                      child: Text(
+                        _localEnrolling ? 'Enrolling…' : 'Enrol voice',
                       ),
-                    ],
+                    ),
+                    gap: 8,
                   ),
                   if (_cloneError != null) ...[
                     const SizedBox(height: 6),
@@ -1328,9 +1326,11 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         ),
                         const SizedBox(width: 8),
-                        Text(
-                          'Loading ${_provider == 'elevenlabs' ? 'ElevenLabs' : 'Azure'} voices…',
-                          style: TextStyle(color: OrColors.textSecondary),
+                        Flexible(
+                          child: Text(
+                            'Loading ${_provider == 'elevenlabs' ? 'ElevenLabs' : 'Azure'} voices…',
+                            style: TextStyle(color: OrColors.textSecondary),
+                          ),
                         ),
                       ],
                     ),

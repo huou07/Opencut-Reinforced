@@ -4895,6 +4895,34 @@ a row written before the shared helper, and always in a panel nobody had opened 
 phone width with large text. `OrWordsWithAction` is now the answer inside the app; what
 is still missing is anything that would CATCH a new row written the old way.
 
+## 85. The voiceover dialog drew its local-server controls past its own edge
+
+`VoiceoverDialog`'s local-server branch is where a person points the app at a local
+speech server, picks a clip to clone and enrols the voice. Five controls sat in `Row`s
+beside their own labels. Measured 2026-12-07 in a widget lane at 320 wide with a 200 %
+text setting:
+
+```
+A RenderFlex overflowed by 9.6 pixels on the right.    voiceover_dialog.dart:1090
+A RenderFlex overflowed by 378 pixels on the right.    voiceover_dialog.dart:1220
+A RenderFlex overflowed by 124 pixels on the right.    voiceover_dialog.dart:1277
+```
+
+`Connect`, `Choose clip…`/`Record…` and `Enrol voice` were drawn past the dialog's
+edge, and the cloud branch's "Loading … voices…" sentence had the same shape (a bare
+`Text` beside a spinner) and is `Flexible` now. The three rows use
+`OrWordsWithAction` — the same helper sections 81–84 introduced — so the buttons move
+under the fields below 460 px of row and no label is shortened.
+
+Red proof: `apps/or_app/test/voiceover_dialog_source_test.dart::a phone at 200 % text
+keeps the local server controls` reports `… by 358 pixels on the right.` and
+`… by 117 pixels on the right.` against the old rows, and asserts every one of the six
+local-branch keys is still drawn.
+
+What this does NOT do: the cloud branch's own picker and the narration-settings dialog
+mounted from here were not probed at this size; only the local branch and its loading
+sentence were measured.
+
 ## What was NOT done, and why
 
 - **The export dialog's action bar overflows by 11 px at 320 wide with 200 % text.**
