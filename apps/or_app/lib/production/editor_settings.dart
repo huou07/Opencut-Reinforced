@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../support/atomic_file.dart';
+
 /// A change to the editor preferences, applied to the value the file holds.
 ///
 /// Surfaces pass a change rather than a whole value: Settings, the Performance
@@ -220,10 +222,7 @@ class EditorSettingsStore {
     }
     final write = _pending.then((_) async {
       final file = await settingsFile();
-      await file.parent.create(recursive: true);
-      final temporary = File('${file.path}.tmp');
-      await temporary.writeAsString(jsonEncode(settings.toJson()));
-      await temporary.rename(file.path);
+      await writeJsonAtomically(file, settings.toJson());
     });
     _pending = write.catchError((_) {});
     return write;

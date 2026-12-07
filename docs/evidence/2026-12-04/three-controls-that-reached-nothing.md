@@ -5719,6 +5719,60 @@ is the point: the 24/44 px targets §100 added are measured through the same pat
 Verification: Dart `+1274 ~6: All tests passed!`, `flutter analyze --no-pub lib`
 clean, `bash scripts/check-repo.sh` green.
 
+## 104. Four stores wrote one file through one temporary name
+
+Every preference store in the app keeps one small JSON file in the support
+directory and each replaced it the same way: create the parent, write
+`'${file.path}.tmp'`, rename. That is correct for one writer and wrong the moment
+there are two — and `editor-settings.json` alone is written by FOUR
+`EditorSettingsStore` instances, each built where it is used rather than shared:
+
+```
+apps/or_app/lib/main.dart:41                                 EditorSettingsStore()  (reads the launch value)
+apps/or_app/lib/shell/app_shell.dart:372                      EditorSettingsStore()  (the live one)
+apps/or_app/lib/screens/settings_screen.dart:97               EditorSettingsStore()
+apps/or_app/lib/screens/editor_shell_preview_screen.dart:764  EditorSettingsStore()
+```
+
+Two saves in the same instant share the one temporary name: the first rename takes
+it and the second answers
+
+```
+PathNotFoundException: Cannot rename file to '/tmp/or-tmp-probeFSLAAM/editor-settings.json',
+  path = '/tmp/or-tmp-probeFSLAAM/editor-settings.json.tmp' (OS Error: No such file or directory, errno = 2)
+```
+
+measured 2026-12-08 by a probe that saved from two stores at once. Every one of
+those stores ends its write with `_pending = write.catchError((_) {})` — the
+failure is swallowed so the NEXT write still works — which is what makes it
+silent: the preference a person just changed is simply gone, and nothing on screen
+mentions it. The same shape was in `narration-settings.json` (three writers:
+`apps/or_app/lib/screens/settings_screen.dart:95`,
+`apps/or_app/lib/production/voiceover_dialog.dart:61`,
+`apps/or_app/lib/production/narration_settings_dialog.dart:63`),
+`welcome.json`, `deliveries.json`, and — with no temporary at all — the assistant
+settings file, whose `writeAsString` truncates in place, so a reader that arrives
+mid-write sees a half file and falls back to defaults.
+
+All five now call `apps/or_app/lib/support/atomic_file.dart`
+(`writeJsonAtomically`, `writeStringAtomically`), whose temporary name carries the
+process id, a counter and a timestamp and which deletes the temporary when the
+rename fails. That is the shape `apps/or_app/lib/project/recent_projects.dart:205`
+and `apps/or_app/lib/assistant/agent_workspace.dart:214` already used — the two
+writers in the app that had already been given a unique name because they knew
+about their own concurrency. Nothing about the file format changed.
+
+`apps/or_app/test/atomic_file_test.dart` (five lanes): two stores saving at the
+same instant, TWENTY stores saving at once with no `.tmp` left behind and the file
+still parsing, a rename that cannot land leaving no debris, the other three
+preference stores sharing the rule, and a reader always handed the whole file.
+**Proven red** by putting the fixed name back: both concurrency lanes fail with the
+`PathNotFoundException` above — the same message the probe recorded, now asserted
+by a lane rather than by a note.
+
+Verification: Dart `+1279 ~6: All tests passed!`, `flutter analyze --no-pub lib`
+clean, `bash scripts/check-repo.sh` green (1 884 tracked files).
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

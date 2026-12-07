@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../support/atomic_file.dart';
+
 /// What a project last delivered, in the two forms the editor asks about.
 ///
 /// TWO maps rather than one, because the two questions are different and only one of
@@ -134,10 +136,7 @@ class DeliveryMemoryStore {
     _lastKnown = memory;
     final write = _pending.then((_) async {
       final file = await stateFile();
-      await file.parent.create(recursive: true);
-      final temporary = File('${file.path}.tmp');
-      await temporary.writeAsString(jsonEncode(memory.toJson()));
-      await temporary.rename(file.path);
+      await writeJsonAtomically(file, memory.toJson());
     });
     _pending = write.catchError((_) {});
     return write;

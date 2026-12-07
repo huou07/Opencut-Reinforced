@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../support/atomic_file.dart';
 import '../support/host_platform.dart';
 
 /// Which ACP harness the assistant starts. `auto` prefers DSH and falls back
@@ -199,8 +200,7 @@ class AssistantSettingsStore {
     _lastLoaded = settings;
     final next = _writeChain.then((_) async {
       final file = await _file();
-      await file.parent.create(recursive: true);
-      await file.writeAsString(jsonEncode(settings.toJson()));
+      await writeJsonAtomically(file, settings.toJson());
     });
     _writeChain = next.catchError((Object _) {});
     return next;
