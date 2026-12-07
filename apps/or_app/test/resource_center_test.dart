@@ -174,6 +174,43 @@ void main() {
     );
   });
 
+  testWidgets('a phone at 200 % text keeps every action beside its words', (
+    tester,
+  ) async {
+    // The panel is a column of rows, and each row put a button beside a
+    // paragraph. Measured 2026-12-07 at a 320-wide window with a 200 % text
+    // setting: `A RenderFlex overflowed by 446 pixels on the right.` on the
+    // runtime line, 242 px on the update row and 116 px on the speech-model row
+    // — an `OutlinedButton.icon` around two words is 300+ px at that scale, so
+    // the words beside it were squeezed to nothing and the button ran off the
+    // edge. The action now goes UNDER the words rather than dropping either.
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final service = _FakeResourceService(release: _release);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: ResourceCenterPanel(
+              currentVersion: '0.1.1',
+              service: service,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    // Every action is still drawn with its full label.
+    expect(find.byKey(const ValueKey('resource-update-check')), findsOneWidget);
+    expect(find.text('Check for updates'), findsOneWidget);
+    // And the row that carried the longest sentence still says it.
+    expect(find.textContaining('public GitHub releases'), findsOneWidget);
+  });
+
   testWidgets('the panel says an installation is current', (tester) async {
     final service = _FakeResourceService(release: _release);
     await tester.pumpWidget(

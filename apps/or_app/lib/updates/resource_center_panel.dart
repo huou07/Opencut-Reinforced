@@ -192,7 +192,10 @@ class _ResourceCenterPanelState extends State<ResourceCenterPanel> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     ),
                     SizedBox(width: OrSpacing.x3),
-                    Text('Checking bundled runtime…'),
+                    // A sentence in a Row is unbounded: measured 2026-12-07 at a
+                    // 320-wide window with a 200 % text setting this row drew
+                    // `A RenderFlex overflowed by 446 pixels on the right.`
+                    Flexible(child: Text('Checking bundled runtime…')),
                   ],
                 );
               }
@@ -256,48 +259,42 @@ class _ResourceCenterPanelState extends State<ResourceCenterPanel> {
   }
 
   Widget _updateBlock() {
+    const words = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Application update',
+          style: TextStyle(
+            fontSize: OrType.metadataSize,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        SizedBox(height: 2),
+        Text(
+          'Checked from the public GitHub releases of '
+          'huou07/Opencut-Reinforced.',
+          style: TextStyle(
+            color: OrColors.textSecondary,
+            fontSize: OrType.metadataCompactSize,
+          ),
+        ),
+      ],
+    );
+    final action = _checking
+        ? const SizedBox.square(
+            dimension: 18,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : OutlinedButton.icon(
+            key: const ValueKey('resource-update-check'),
+            onPressed: _checkForUpdates,
+            icon: const Icon(Icons.refresh_outlined, size: 16),
+            label: const Text('Check for updates'),
+          );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            const Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Application update',
-                    style: TextStyle(
-                      fontSize: OrType.metadataSize,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  SizedBox(height: 2),
-                  Text(
-                    'Checked from the public GitHub releases of '
-                    'huou07/Opencut-Reinforced.',
-                    style: TextStyle(
-                      color: OrColors.textSecondary,
-                      fontSize: OrType.metadataCompactSize,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (_checking)
-              const SizedBox.square(
-                dimension: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            else
-              OutlinedButton.icon(
-                key: const ValueKey('resource-update-check'),
-                onPressed: _checkForUpdates,
-                icon: const Icon(Icons.refresh_outlined, size: 16),
-                label: const Text('Check for updates'),
-              ),
-          ],
-        ),
+        _WordsWithAction(words: words, action: action),
         if (_updateError != null) ...[
           const SizedBox(height: OrSpacing.x3),
           Text(
@@ -526,30 +523,84 @@ class _ResourceRow extends StatelessWidget {
           Icon(icon, size: 18, color: OrColors.textSecondary),
           const SizedBox(width: OrSpacing.x3),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: OrType.metadataSize,
-                    fontWeight: FontWeight.w600,
+            child: _WordsWithAction(
+              words: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: OrType.metadataSize,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  detail,
-                  style: const TextStyle(
-                    color: OrColors.textSecondary,
-                    fontSize: OrType.metadataCompactSize,
+                  const SizedBox(height: 2),
+                  Text(
+                    detail,
+                    style: const TextStyle(
+                      color: OrColors.textSecondary,
+                      fontSize: OrType.metadataCompactSize,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
+              action: action,
+              gap: OrSpacing.x2,
             ),
           ),
-          if (action != null) ...[const SizedBox(width: OrSpacing.x3), action!],
         ],
       ),
+    );
+  }
+}
+
+/// A paragraph and the button that goes with it, side by side or stacked.
+///
+/// A row is the shape this always had, and a row is wrong the moment the button's
+/// own label is wider than the space beside the words. Measured 2026-12-07 at a
+/// 320-wide window with a 200 % text setting: the update row drew `A RenderFlex
+/// overflowed by 242 pixels on the right.` and the speech-model row `… by 116
+/// pixels`, because `OutlinedButton.icon` around two words is 300+ px at that
+/// scale. Below 460 px of row the action goes UNDER the words; nothing is
+/// dropped, and the button keeps its full label.
+class _WordsWithAction extends StatelessWidget {
+  const _WordsWithAction({
+    required this.words,
+    this.action,
+    this.gap = OrSpacing.x3,
+  });
+
+  final Widget words;
+  final Widget? action;
+  final double gap;
+
+  @override
+  Widget build(BuildContext context) {
+    final button = action;
+    if (button == null) return words;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 460) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              words,
+              SizedBox(height: gap),
+              // Start-aligned rather than stretched: a button that fills the
+              // width reads as the panel's primary action, which it is not.
+              Align(alignment: Alignment.centerLeft, child: button),
+            ],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: words),
+            SizedBox(width: gap),
+            button,
+          ],
+        );
+      },
     );
   }
 }

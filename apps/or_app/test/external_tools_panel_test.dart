@@ -109,6 +109,41 @@ Widget _host({
 }
 
 void main() {
+  testWidgets('a phone at 200 % text keeps the panel summary on screen', (
+    tester,
+  ) async {
+    // The summary line is a sentence with a button beside it, and a `Text` in a
+    // `Row` is unbounded. Measured 2026-12-07 at a 320-wide window with a 200 %
+    // text setting: `A RenderFlex overflowed by 731 pixels on the right.` from
+    // `external_tools_panel.dart:664` in a 286 px box — the count of what this
+    // machine can run was drawn seven hundred pixels off its own panel, and
+    // "Check all" went with it.
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(
+      _host(
+        tools: [
+          _tool(),
+          _tool(id: 'ffmpeg', state: 'ready', version: '8.1'),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(
+      find.byKey(const ValueKey('companion-tools-summary')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('ready on this machine'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('companion-tools-refresh')),
+      findsOneWidget,
+    );
+  });
+
   /// A COMPILED companion is a row like any other, and its job asks for its own file.
   ///
   /// The panel is data-driven: it lists whatever the catalog returns, so a sixth

@@ -661,24 +661,46 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
                 ),
               ),
               const SizedBox(height: OrSpacing.x3),
-              Row(
-                children: [
-                  Text(
+              // The summary is a sentence and the button beside it has a label
+              // of its own: measured 2026-12-07 at a 320-wide window with a 200 %
+              // text setting this row drew `A RenderFlex overflowed by 731 pixels
+              // on the right.`, and a `Flexible` around the count still left 2.9
+              // px over, because the button cannot shrink. Below 460 px the button
+              // goes UNDER the sentence: the count is what the panel is FOR.
+              LayoutBuilder(
+                builder: (context, rowConstraints) {
+                  final summary = Text(
                     '$ready of ${tools.length} ready on this machine',
                     key: const ValueKey('companion-tools-summary'),
                     style: const TextStyle(
                       color: OrColors.textMuted,
                       fontSize: OrType.metadataCompactSize,
                     ),
-                  ),
-                  const Spacer(),
-                  TextButton.icon(
+                  );
+                  final action = TextButton.icon(
                     key: const ValueKey('companion-tools-refresh'),
                     onPressed: _reload,
                     icon: const Icon(Icons.refresh, size: 16),
                     label: const Text('Check all'),
-                  ),
-                ],
+                  );
+                  if (rowConstraints.maxWidth < 460) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        summary,
+                        const SizedBox(height: OrSpacing.x1),
+                        action,
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(child: summary),
+                      const SizedBox(width: OrSpacing.x2),
+                      action,
+                    ],
+                  );
+                },
               ),
               if (_error != null) ...[
                 const SizedBox(height: OrSpacing.x2),
@@ -752,7 +774,9 @@ class _Loading extends StatelessWidget {
           child: CircularProgressIndicator(strokeWidth: 2),
         ),
         SizedBox(width: OrSpacing.x3),
-        Text('Checking what this machine can run…'),
+        // Unbounded in a Row: at a 320-wide window with a 200 % text setting this
+        // one sentence is wider than the panel, and the row said so with a stripe.
+        Flexible(child: Text('Checking what this machine can run…')),
       ],
     );
   }
@@ -1017,16 +1041,18 @@ class _ToolRow extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
+                        // The name and the state word are two sentences on one
+                        // line, and at a 200 % text setting the state alone is
+                        // 77 px wider than the 176 px the row was given (measured
+                        // 2026-12-07 at a 320-wide window). `Wrap` puts the state
+                        // under the name when it does not fit, and both keep their
+                        // whole word rather than being cut to an ellipsis.
+                        Wrap(
+                          spacing: OrSpacing.x2,
+                          runSpacing: 2,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            Flexible(
-                              child: Text(
-                                tool.name,
-                                style: OrType.control,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            const SizedBox(width: OrSpacing.x2),
+                            Text(tool.name, style: OrType.control),
                             Text(
                               _stateLabel,
                               key: ValueKey('companion-tool-${tool.id}-state'),
@@ -1056,7 +1082,13 @@ class _ToolRow extends StatelessWidget {
                       dimension: 16,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  else
+                  // Per-row "check again" is a convenience: the panel's own
+                  // "Check all" does the same thing for every row. Measured
+                  // 2026-12-07 at a 320-wide window with a 200 % text setting the
+                  // row still drew `A RenderFlex overflowed by 8.6 pixels on the
+                  // right.` with the action button present, and this icon beside
+                  // that button was what did not fit.
+                  else if (MediaQuery.sizeOf(context).width >= 560)
                     IconButton(
                       key: ValueKey('companion-tool-${tool.id}-check'),
                       tooltip: 'Check again',

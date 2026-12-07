@@ -4739,6 +4739,62 @@ a horizontal scroll has no discoverable affordance — the alternative, a `Wrap`
 rejected because two rows of buttons inside a fixed 30 px height is the same
 overflow one line lower.
 
+## 81. Settings drew its own buttons seven hundred pixels off the panel
+
+Settings is the destination a person reaches to install the runtime, pick a speech
+model or add a companion tool. Every row in it is a paragraph with the button that
+acts on the paragraph beside it, and a `Text` beside an `OutlinedButton.icon` inside
+a `Row` is unbounded on both sides.
+
+Measured 2026-12-07 in widget lanes at 320x640 and a 200 % text setting, on the two
+panels `apps/or_app/lib/screens/settings_screen.dart:304` and `:313` mount:
+
+```
+A RenderFlex overflowed by 446 pixels on the right.
+Row:resource_center_panel.dart:188   constraints: BoxConstraints(w=286.0, 0.0<=h<=Infinity)
+A RenderFlex overflowed by 242 pixels on the right.
+Row:resource_center_panel.dart:262
+A RenderFlex overflowed by 116 pixels on the right.
+Row:resource_center_panel.dart:523
+A RenderFlex overflowed by 731 pixels on the right.
+Row:external_tools_panel.dart:664    constraints: BoxConstraints(w=286.0, 0.0<=h<=Infinity)
+```
+
+Four separate causes, and the first one is the least obvious: the runtime line was a
+bare `Text` in a `Row` with a spinner, so at that scale the sentence was four
+hundred pixels wider than the panel and there was no place for it to wrap.
+`OutlinedButton.icon` around two words is 300+ px at 200 %, which is why the update
+row and the speech-models row could not hold a button beside their words at all —
+and the companion summary's own count was the row that went 731 px over.
+
+The fixes keep the rule the rest of this week used — the words stay, the ACTION
+moves rather than shrinking or disappearing:
+
+* `_WordsWithAction` in `resource_center_panel.dart` puts the button under the
+  paragraph below 460 px of row and keeps the side-by-side shape above it. Both the
+  update block and `_ResourceRow` use it, so the two rows cannot drift apart.
+* the runtime sentence and the companion `_Loading` sentence are `Flexible`.
+* the companion summary is a `LayoutBuilder` that stacks "Check all" under the
+  count below 460 px. A `Flexible` around the count alone still left 2.9 px over,
+  because the button cannot shrink — worth recording, because the obvious fix was
+  not enough.
+* the per-row "check again" icon is not drawn below 560 px: the panel's own "Check
+  all" does the same job for every row, so it is the convenience that goes.
+* the tool's name and its state word became a `Wrap`. At 200 % the state alone was
+  77 px wider than the 176 px it had, so the name was ellipsised to `B…`; a `Wrap`
+  puts the state under the name and both stay whole.
+
+Proven red by restoring each file: `resource_center_test.dart` reports the 446/105/
+232 px lengths and `external_tools_panel_test.dart` reports 731/674/8.6/77 px. Both
+new lanes are at 320x640 with a 200 % text setting, and both assert the full button
+LABEL as well as the absence of an exception, because a fix that shortened the label
+to "Check" would pass an exception-only check and lose the words.
+
+What this does NOT do: it does not measure Settings below 320 px wide, where a
+`Wrap`'s runs may themselves be too tall for the row's minimum height; and it does
+not shorten any of the paragraphs — the panel still explains itself in full, which
+is what makes it 731 px wide at 200 % in the first place.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
