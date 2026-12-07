@@ -5201,6 +5201,16 @@ key and voice controls` extended to the sample row and mounted in Settings' real
 254 px column (proven red: `Actual: FlutterError:<A RenderFlex overflowed by 34
 pixels on the right.>`).
 
+**One more, found by probing the automation graph the same way:**
+`apps/or_app/lib/screens/automation_editor.dart`'s header put a label, a count and
+`Clear` on one row inside the control's fixed width (the graph's width, because a
+`Column` would stretch it to the panel), held apart by `const Spacer()`:
+`A RenderFlex overflowed by 55 pixels on the right.` at 304 px wide with 200 %
+text. The row is now a `Wrap`, so `Clear` drops under the count. Lane:
+`apps/or_app/test/automation_editor_test.dart::the header wraps rather than
+drawing past the graph` (**proven red** with `Actual: FlutterError:<A RenderFlex
+overflowed by 46 pixels on the right.>`).
+
 **A measurement lesson that cost three attempts.** The cloud voice lane had been
 green since the earlier §88 fix because it mounted the panel edge to edge on a
 320 px window; the panel in Settings lives in a 254 px column (gutter plus a 46 px
