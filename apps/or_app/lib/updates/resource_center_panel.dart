@@ -6,6 +6,7 @@ import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../widgets/or_widgets.dart';
+import '../support/byte_size.dart';
 import 'or_panel_rows.dart';
 import 'github_release.dart';
 import 'resource_center.dart';
@@ -328,8 +329,7 @@ class _ResourceCenterPanelState extends State<ResourceCenterPanel> {
             ),
             const SizedBox(height: OrSpacing.x2),
             Text(
-              'Downloading ${(_received / (1024 * 1024)).toStringAsFixed(1)} '
-              'of ${(_total / (1024 * 1024)).toStringAsFixed(1)} MiB…',
+              'Downloading ${transferProgressLabel(received: _received, total: _total)}…',
               style: const TextStyle(
                 color: OrColors.textSecondary,
                 fontSize: OrType.metadataCompactSize,

@@ -5989,6 +5989,53 @@ the two conversions fall back to defaults too early:
 Verification: Dart `+1305 ~6: All tests passed!`, `flutter analyze --no-pub lib`
 clean, `bash scripts/check-repo.sh` green (1 892 tracked files).
 
+## 110. Five places divided by a mebibyte, and one of them rounded up
+
+Section 90 gave the Library one byte-size rule and recorded, deliberately, that
+other surfaces still round differently. This is the rest of that sentence: the
+download rows.
+
+```
+apps/or_app/lib/updates/resource_center_panel.dart:331   (_received / (1024 * 1024)).toStringAsFixed(1)
+apps/or_app/lib/updates/runtime_setup_panel.dart:266      (_total / (1024 * 1024)).toStringAsFixed(1)
+apps/or_app/lib/shell/app_shell.dart:5500                 (received / (1024 * 1024)).floor() … .ceil()
+apps/or_app/lib/shell/app_shell.dart:5397                 _speechModelBytes: mib >= 1024 ? GiB : MiB
+apps/or_app/lib/shell/app_shell.dart:5043                 a sentence naming a model's whole MiB
+```
+
+Five spellings of one division, and two of them deliberately different: the
+speech-model dialog rounds the TOTAL UP (a person waiting for a download must not
+be told it finished while the last fraction is still arriving), while the resource
+center and the runtime setup panel round to one decimal. That difference is real
+and is kept — as two named rules rather than five inline expressions.
+
+`apps/or_app/lib/support/byte_size.dart` gained, beside the existing
+`byteSizeLabel`:
+
+```
+String mibLabel(num bytes, {int decimals = 1})           MiB, GiB past 1024, one decimal by default
+int wholeMib(num bytes)                                   whole MiB, for a sentence
+String transferProgressLabel({required num received, required num total})
+String downloadProgressLabel({required int received, required BigInt total})
+```
+
+`transferProgressLabel` answers `Starting…` when the total is zero, which is what
+both panels said before. `downloadProgressLabel` keeps the round-UP on purpose and
+says so in its own doc comment.
+
+`apps/or_app/test/byte_size_units_test.dart` (six lanes): a file on disk keeps the
+catalogue's `kB`/`MB`/`GB` spelling; a transfer is mebibytes to one decimal; a
+model past a gibibyte switches unit rather than counting to 4096, and whole units
+can be asked for; a sentence naming a model's size says whole mebibytes; a
+download that has not started says `Starting…` instead of `0.0 of 0.0`; and the
+model download rounds its total UP — "one byte short of the total is not
+finished". **Proven red** by changing that one `.ceil()` to `.floor()`:
+`Expected: '74 of 75 MiB' / Actual: '74 of 74 MiB'`, which is the sentence that
+would have told a person their download had completed.
+
+Verification: Dart `+1311 ~6: All tests passed!`, `flutter analyze --no-pub lib`
+clean, `bash scripts/check-repo.sh` green (1 894 tracked files).
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

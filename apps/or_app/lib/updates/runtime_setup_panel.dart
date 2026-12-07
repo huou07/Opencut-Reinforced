@@ -8,6 +8,7 @@ import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../production/local_tts_server_manager.dart';
 import '../widgets/or_widgets.dart';
+import '../support/byte_size.dart';
 import 'or_panel_rows.dart';
 import 'github_release.dart';
 import 'resource_center.dart';
@@ -262,10 +263,7 @@ class _RuntimeSetupPanelState extends State<RuntimeSetupPanel> {
             ),
             const SizedBox(height: OrSpacing.x1),
             Text(
-              _total > 0
-                  ? '${(_received / (1024 * 1024)).toStringAsFixed(1)} of '
-                        '${(_total / (1024 * 1024)).toStringAsFixed(1)} MiB'
-                  : 'Starting…',
+              transferProgressLabel(received: _received, total: _total),
               style: const TextStyle(
                 color: OrColors.textSecondary,
                 fontSize: OrType.metadataCompactSize,

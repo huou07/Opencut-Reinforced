@@ -29,6 +29,7 @@ import '../production/editor_settings.dart';
 import '../updates/system_check.dart';
 import '../project/export_capability.dart';
 import '../project/export_profile.dart';
+import '../support/byte_size.dart';
 import '../support/host_platform.dart';
 import '../project/project_file_picker.dart';
 import '../project/recent_projects.dart';
@@ -5394,10 +5395,8 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
-  String _speechModelBytes(BigInt bytes) {
-    final mib = (bytes ~/ BigInt.from(1024 * 1024)).toInt();
-    return mib >= 1024 ? '${(mib / 1024).toStringAsFixed(1)} GiB' : '$mib MiB';
-  }
+  String _speechModelBytes(BigInt bytes) =>
+      mibLabel(bytes.toInt(), decimals: 1);
 
   String _speechModelSize(ProjectTranscriptionModel model) =>
       _speechModelBytes(model.sizeBytes);
@@ -5497,7 +5496,10 @@ class _AppShellState extends State<AppShell> {
                   Text(
                     isVerifying
                         ? 'Verifying and installing the model…'
-                        : '${(received / (1024 * 1024)).floor()} of ${(download.sizeBytes.toInt() / (1024 * 1024)).ceil()} MiB',
+                        : downloadProgressLabel(
+                            received: received,
+                            total: download.sizeBytes,
+                          ),
                   ),
                 ],
               ),
