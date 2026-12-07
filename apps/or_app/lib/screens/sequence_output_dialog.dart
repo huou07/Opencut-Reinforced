@@ -169,6 +169,7 @@ class _SequenceOutputDialogState extends State<SequenceOutputDialog> {
   Widget build(BuildContext context) {
     final problem = _problem;
     return AlertDialog(
+      scrollable: true,
       key: const ValueKey('sequence-output-dialog'),
       title: const Text('Sequence output'),
       content: Column(

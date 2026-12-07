@@ -11,6 +11,7 @@ Future<RecoveryChoice?> showRecoveryCheckpointDialog(
 ) => showDialog<RecoveryChoice>(
   context: context,
   builder: (context) => AlertDialog(
+    scrollable: true,
     title: const Text('Recovery checkpoint found'),
     content: Column(
       mainAxisSize: MainAxisSize.min,

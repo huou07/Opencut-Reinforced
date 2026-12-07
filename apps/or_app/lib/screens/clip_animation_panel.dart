@@ -593,6 +593,7 @@ class _KeyframeDialogState extends State<_KeyframeDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
     title: Text('${widget.channel.label} keyframe'),
     content: Column(
       mainAxisSize: MainAxisSize.min,

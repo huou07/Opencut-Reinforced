@@ -837,6 +837,7 @@ class _JobChoiceDialogState extends State<_JobChoiceDialog> {
     final machines = _ExternalToolsPanelState._names(chosen['state_machines']);
     final animations = _ExternalToolsPanelState._names(chosen['animations']);
     return AlertDialog(
+      scrollable: true,
       key: const ValueKey('job-choice-dialog'),
       title: Text('What should ${widget.tool.name} draw?'),
       content: Column(

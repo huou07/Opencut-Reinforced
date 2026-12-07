@@ -110,6 +110,102 @@ void main() {
     expect(closed.data, contains('closed shutter'));
   });
 
+  testWidgets('an empty sequence fits the room a phone leaves for it', (
+    tester,
+  ) async {
+    // The empty state is a sentence plus three "Add … track" buttons inside an
+    // Expanded. Measured 2026-12-07 at 320x440 with a 200 % text setting, the
+    // panel had 265 px of body and the column inside it overflowed by 2 px —
+    // cutting off the text-track button, which is the one that makes a title
+    // possible.
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 440);
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            height: 297,
+            child: SequenceContentsPanel(
+              sequence: _read(name: 'Shot A', tracks: const []),
+              loading: false,
+              error: null,
+              onAddTrack: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    for (final kind in ['video', 'audio', 'text']) {
+      expect(
+        find.byKey(ValueKey('sequence-add-$kind-track'), skipOffstage: false),
+        findsOneWidget,
+        reason: 'the way to add a $kind track must still be drawn',
+      );
+    }
+    // Drawn AND scrollable to: the scroll view above the empty state is what
+    // makes the third button reachable when the three of them do not fit.
+    expect(
+      find.ancestor(
+        of: find.byKey(const ValueKey('sequence-contents-empty')),
+        matching: find.byType(SingleChildScrollView),
+      ),
+      findsOneWidget,
+      reason: 'the empty state must scroll rather than clip its last button',
+    );
+  });
+
+  testWidgets('a short panel drops its counts line, not its controls', (
+    tester,
+  ) async {
+    // The header and the counts line are fixed rows above the Expanded track
+    // list. At 1024x360 with a 200 % text setting the rail was given 114.6 px
+    // and the column overflowed by 98 px, so the LIST the panel exists for was
+    // pushed off the bottom. The counts line is the row that gives: the header
+    // still names the sequence and still holds every action.
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 360);
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            height: 114.6,
+            child: SequenceContentsPanel(
+              sequence: _read(name: 'Shot A', tracks: const []),
+              loading: false,
+              error: null,
+              onAddTrack: (_) {},
+              onRemove: () {},
+              onRename: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(
+      find.byKey(const ValueKey('sequence-contents-counts')),
+      findsNothing,
+      reason: 'the counts line is the row that gives way',
+    );
+    expect(
+      find.byKey(const ValueKey('sequence-contents-remove')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('sequence-contents-rename')),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('a sequence can be removed from the panel that is reading it', (
     tester,
   ) async {

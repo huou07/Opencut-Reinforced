@@ -4987,6 +4987,7 @@ Future<void> showAddTimelineMarkerDialog({
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: const Text('Add Marker'),
         content: Column(
           mainAxisSize: MainAxisSize.min,

@@ -61,6 +61,11 @@ class _SequenceNameDialogState extends State<SequenceNameDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      // Scrollable because the rename form is the taller of the two: measured
+      // 2026-12-07 at 320x440 with a 200 % text setting, `Rename sequence`
+      // needed 24 px more than the screen had. A name field that cannot be
+      // reached on the phone the sequence was made on is not a form.
+      scrollable: true,
       title: Text(
         widget.initialName == null ? 'New sequence' : 'Rename sequence',
       ),

@@ -5489,6 +5489,7 @@ class _AppShellState extends State<AppShell> {
           builder: (context, progress, _) {
             final (received, isVerifying) = progress;
             return AlertDialog(
+              scrollable: true,
               title: const Text('Downloading local speech model'),
               content: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -5676,6 +5677,7 @@ class _AppShellState extends State<AppShell> {
           var selected = ProjectCaptionFileFormat.srt;
           return StatefulBuilder(
             builder: (context, setDialogState) => AlertDialog(
+              scrollable: true,
               title: const Text('Export captions'),
               content: Column(
                 mainAxisSize: MainAxisSize.min,

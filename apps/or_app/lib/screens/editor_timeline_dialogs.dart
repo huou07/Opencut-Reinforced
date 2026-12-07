@@ -628,6 +628,7 @@ Future<void> showTrimTimelineClipDialog({
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) => AlertDialog(
+          scrollable: true,
           title: const Text('Trim Clip'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -766,6 +767,7 @@ Future<void> showBoundaryMoveDialog({
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) => AlertDialog(
+          scrollable: true,
           title: Text(title),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -840,6 +842,7 @@ Future<void> showSlipTimelineClipDialog({
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) => AlertDialog(
+          scrollable: true,
           title: const Text('Slip Clip'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -920,6 +923,7 @@ Future<void> showSplitTimelineClipDialog({
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: const Text('Split Clip'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1011,6 +1015,7 @@ Future<void> showMoveTimelineClipDialog({
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) {
           return AlertDialog(
+            scrollable: true,
             title: const Text('Move Clip'),
             content: Column(
               mainAxisSize: MainAxisSize.min,

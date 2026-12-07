@@ -4485,6 +4485,58 @@ lane has judged that at a window shorter than 440 px where the picture itself is
 30 px — the honest statement is that the picture is what survives, not that it is
 comfortable.
 
+**Then the surfaces a person cannot scroll out of.** Every shape so far was a
+region of the shell, and a region can grow a scroll bar. A DIALOG cannot: its
+actions are drawn at the bottom, its content is clipped above them, and nothing in
+the frame says a field is missing.
+
+Two were measured on the real app at 320x440 and in a widget lane across six
+window/text pairs:
+
+| dialog | window | text | overflow |
+|---|---|---|---|
+| sequence output | 320x440 | 100 % | `by 48 pixels on the bottom.` |
+| sequence output | 320x440 | 150 % | `by 228 pixels` |
+| sequence output | 320x640 | 200 % | `by 144 pixels` |
+| sequence output | 640x360 | 200 % | `by 248 pixels` |
+| sequence rename | 320x440 | 200 % | `by 24 pixels` |
+
+The sequence output form is four stacked fields, and at a NORMAL text setting on
+the smallest window the product supports its shutter field — the thing the form
+exists for — was below the fold while its Apply button was not. The rename form
+is the create form with a longer title, and that was enough.
+
+The fix is the framework's own: `scrollable: true`. What makes it a section rather
+than a one-liner is that 55 of the app's 73 `AlertDialog` sites had neither that
+nor a width rule, and the two that were measured are the two somebody happened to
+mount at a phone size. So the lane covers the FAMILY: it reads `lib/`, finds every
+`AlertDialog` whose content is a `Column` — the shape that can outgrow a window —
+and fails on any of them that does not pass `scrollable: true`. Twelve were
+changed; none was argued about, because the alternative is a form whose lower half
+is unreachable on the window the feature was designed for.
+
+**The sequence panel above those dialogs had the same disease one level up**, and
+the same journey found it. Its header and counts line are fixed rows above an
+`Expanded` track list, so a panel shorter than both overflows before the list is
+reached: at 1024x360 with a 200 % text setting the rail was given 114.6 px and
+`A RenderFlex overflowed by 98 pixels on the bottom.` from
+`sequence_contents_panel.dart:609` pushed the list off the bottom. The counts line
+now goes below 160 px of height — the header still names the sequence and still
+holds every action — and the empty state scrolls, because a sentence plus three
+"Add … track" buttons needed 2 px more than a phone left it at 200 % text, which
+cut off the text-track button that makes a title possible.
+
+Red proofs: the dialog lane reports the four figures above; the panel lanes report
+`… by 637 pixels on the bottom.` and `… by 127 pixels`; and
+`scripts/ui_scenarios/sequence-panel-short.json` fails on the old panel at
+`step 13 (tap) exception: {'text': 'Show sequence contents'} - A RenderFlex
+overflowed by 98 pixels on the bottom.`
+
+What this does NOT do: it does not measure dialogs that are taller than a window
+for a reason other than a `Column` of fields (a list of a hundred rows already
+scrolls by construction), and it does not judge whether the fields are in a
+sensible ORDER once they scroll.
+
 **What both have in common, and why it took three sections to reach them.** AC38's lane
 compares the ARGUMENTS each mount of a widget receives, and it was the right tool for
 the three defects before this one. These two are not mounts: they are single widgets

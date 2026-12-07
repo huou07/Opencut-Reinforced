@@ -209,7 +209,14 @@ class SequenceContentsPanel extends StatelessWidget {
       // who placed a compound clip of nothing should learn that here, not from a frame
       // that draws transparent. The way PAST the fact is offered beside it, because a
       // panel that states a problem and stops is a panel that wasted the trip.
-      return Padding(
+      // The empty state is a sentence plus three "Add … track" buttons, which
+      // is taller than the room a short window leaves inside an Expanded.
+      // Measured 2026-12-07 at 320x440 with a 200 % text setting: `A RenderFlex
+      // overflowed by 2.0 pixels on the bottom.` from
+      // `sequence_contents_panel.dart:214`, with the third button cut off — the
+      // one that adds the text track a title needs. Scrolled rather than
+      // shrunk, so all three stay at their own size.
+      return SingleChildScrollView(
         padding: const EdgeInsets.all(OrSpacing.x4),
         child: Column(
           key: const ValueKey('sequence-contents-empty'),
@@ -606,73 +613,85 @@ class SequenceContentsPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final read = sequence;
-    return Column(
-      key: const ValueKey('sequence-contents-panel'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        EditorPanelHeader(
-          title: read == null ? 'Sequence' : read.name,
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (onEditOutput != null)
-                IconButton(
-                  key: const ValueKey('sequence-contents-output'),
-                  tooltip: 'This sequence\'s rate, shape and shutter',
-                  onPressed: onEditOutput,
-                  icon: const Icon(Icons.aspect_ratio, size: 16),
-                ),
-              if (onRename != null)
-                IconButton(
-                  key: const ValueKey('sequence-contents-rename'),
-                  tooltip: 'Rename this sequence',
-                  onPressed: onRename,
-                  icon: const Icon(Icons.edit_outlined, size: 16),
-                ),
-              // Beside the rename, because it is the other thing about a
-              // sequence that is not about what it draws. Drawn only when a
-              // handler arrived, like every other control here.
-              if (onRemove != null)
-                IconButton(
-                  key: const ValueKey('sequence-contents-remove'),
-                  tooltip: 'Remove this sequence from the project',
-                  onPressed: busy ? null : onRemove,
-                  icon: const Icon(Icons.delete_outline, size: 16),
-                ),
-              if (onRefresh != null)
-                IconButton(
-                  key: const ValueKey('sequence-contents-refresh'),
-                  tooltip: 'Read the sequence again',
-                  onPressed: onRefresh,
-                  icon: const Icon(Icons.refresh, size: 16),
-                ),
-              if (onClose != null)
-                IconButton(
-                  key: const ValueKey('sequence-contents-close'),
-                  tooltip: 'Back to the timeline',
-                  onPressed: onClose,
-                  icon: const Icon(Icons.close, size: 16),
-                ),
-            ],
-          ),
-        ),
-        if (read != null)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: OrSpacing.x4),
-            child: Text(
-              '${read.tracks.length} track(s) · ${read.clipCount} clip(s) · '
-              '${read.sequenceCanvas == null ? "no canvas" : "${read.sequenceCanvas!.width}x${read.sequenceCanvas!.height}"} · '
-              '${read.sequenceFrameRate == null ? "no rate" : "${read.sequenceFrameRate!.numerator}/${read.sequenceFrameRate!.denominator} fps"} · '
-              '${read.shutterBasisPoints == 0 ? "closed shutter" : "${shutterAngleLabel(read.shutterBasisPoints)} shutter"}',
-              key: const ValueKey('sequence-contents-counts'),
-              style: TextStyle(
-                color: OrColors.textMuted,
-                fontSize: OrType.metadataCompactSize,
+    return LayoutBuilder(
+      builder: (context, panel) {
+        // The header and the counts line are fixed rows above an Expanded body,
+        // so a panel shorter than both overflows before the body is reached.
+        // Measured 2026-12-07 at 1024x360 with a 200 % text setting: the panel
+        // was given 114.6 px and `A RenderFlex overflowed by 98 pixels on the
+        // bottom.` from this Column, with the track list it exists for pushed
+        // off the bottom. The counts line is the row that goes — the header
+        // still names the sequence and still holds every action.
+        final roomy = panel.maxHeight >= 160;
+        return Column(
+          key: const ValueKey('sequence-contents-panel'),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            EditorPanelHeader(
+              title: read == null ? 'Sequence' : read.name,
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (onEditOutput != null)
+                    IconButton(
+                      key: const ValueKey('sequence-contents-output'),
+                      tooltip: 'This sequence\'s rate, shape and shutter',
+                      onPressed: onEditOutput,
+                      icon: const Icon(Icons.aspect_ratio, size: 16),
+                    ),
+                  if (onRename != null)
+                    IconButton(
+                      key: const ValueKey('sequence-contents-rename'),
+                      tooltip: 'Rename this sequence',
+                      onPressed: onRename,
+                      icon: const Icon(Icons.edit_outlined, size: 16),
+                    ),
+                  // Beside the rename, because it is the other thing about a
+                  // sequence that is not about what it draws. Drawn only when a
+                  // handler arrived, like every other control here.
+                  if (onRemove != null)
+                    IconButton(
+                      key: const ValueKey('sequence-contents-remove'),
+                      tooltip: 'Remove this sequence from the project',
+                      onPressed: busy ? null : onRemove,
+                      icon: const Icon(Icons.delete_outline, size: 16),
+                    ),
+                  if (onRefresh != null)
+                    IconButton(
+                      key: const ValueKey('sequence-contents-refresh'),
+                      tooltip: 'Read the sequence again',
+                      onPressed: onRefresh,
+                      icon: const Icon(Icons.refresh, size: 16),
+                    ),
+                  if (onClose != null)
+                    IconButton(
+                      key: const ValueKey('sequence-contents-close'),
+                      tooltip: 'Back to the timeline',
+                      onPressed: onClose,
+                      icon: const Icon(Icons.close, size: 16),
+                    ),
+                ],
               ),
             ),
-          ),
-        Expanded(child: _body(context)),
-      ],
+            if (read != null && roomy)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: OrSpacing.x4),
+                child: Text(
+                  '${read.tracks.length} track(s) · ${read.clipCount} clip(s) · '
+                  '${read.sequenceCanvas == null ? "no canvas" : "${read.sequenceCanvas!.width}x${read.sequenceCanvas!.height}"} · '
+                  '${read.sequenceFrameRate == null ? "no rate" : "${read.sequenceFrameRate!.numerator}/${read.sequenceFrameRate!.denominator} fps"} · '
+                  '${read.shutterBasisPoints == 0 ? "closed shutter" : "${shutterAngleLabel(read.shutterBasisPoints)} shutter"}',
+                  key: const ValueKey('sequence-contents-counts'),
+                  style: TextStyle(
+                    color: OrColors.textMuted,
+                    fontSize: OrType.metadataCompactSize,
+                  ),
+                ),
+              ),
+            Expanded(child: _body(context)),
+          ],
+        );
+      },
     );
   }
 }

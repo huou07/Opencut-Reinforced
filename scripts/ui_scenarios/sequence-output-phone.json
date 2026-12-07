@@ -1,0 +1,187 @@
+{
+  "name": "sequence-output-phone",
+  "harness": "or_ui",
+  "description": "The sequence output form on a phone. The timeline's own clip is under the tool dock at a phone width (a known limit, section 71), so the shot is opened from a window that can reach it and the window is then made the size a phone has \u2014 which is when the form has to fit. At 320x440 with a NORMAL text setting it needed 48 px more than the screen, so the shutter field it exists for was below the fold.",
+  "viewport": {
+    "width": 800,
+    "height": 900
+  },
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "home-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Phone output"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "No timeline tracks",
+      "budget_ms": 25000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-create-menu"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Add sequence clip\u2026"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "sequence-name-field",
+      "budget_ms": 15000
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "sequence-name-field"
+      },
+      "value": "Shot A"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "sequence-name-create"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "Place a sequence clip",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Shot A \u00b7 0 clip(s)"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 800
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^timeline-clip-[0-9a-f-]+$"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-selection-actions"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 400
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "text": "Show sequence contents"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 600
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "mobile-editor-tool-inspector"
+      }
+    },
+    {
+      "op": "wait_key",
+      "key": "sequence-contents-panel",
+      "budget_ms": 15000
+    },
+    {
+      "op": "resize",
+      "width": 320,
+      "height": 360
+    },
+    {
+      "op": "pump",
+      "ms": 800
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "sequence-contents-output"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 800
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "sequence-output-dialog"
+      }
+    },
+    {
+      "op": "tree",
+      "name": "dialog-open"
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "sequence-output-shutter"
+      },
+      "value": "180"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "sequence-output-apply"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1200
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "key": "sequence-contents-panel"
+      }
+    },
+    {
+      "op": "expect",
+      "selector": {
+        "label_regex": "180\\.0\u00b0 shutter"
+      }
+    },
+    {
+      "op": "tree",
+      "name": "sequence-output-phone"
+    },
+    {
+      "op": "shot",
+      "name": "sequence-output-phone"
+    }
+  ]
+}
