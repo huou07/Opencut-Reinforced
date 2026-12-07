@@ -1,0 +1,152 @@
+{
+  "name": "wide-rail-short",
+  "harness": "or_ui",
+  "description": "Every panel of the wide editor's tool rail, in a 1024x360 window at a 200 % text setting. The phone's sheets were swept this week and the rail's own panels were not: they are built from the same column of rows, so the question 'does this fit the height it is given' has an answer per panel and nobody had asked it.",
+  "viewport": {
+    "width": 1024,
+    "height": 360
+  },
+  "text_scale": 2.0,
+  "steps": [
+    {
+      "op": "tap",
+      "selector": {
+        "key": "home-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Rail at short"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait",
+      "text": "No timeline tracks",
+      "budget_ms": 25000
+    },
+    {
+      "op": "pump",
+      "ms": 1200
+    },
+    {
+      "op": "tree",
+      "name": "rail-none"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "editor-tool-media"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1500
+    },
+    {
+      "op": "tree",
+      "name": "rail-media"
+    },
+    {
+      "op": "shot",
+      "name": "rail-media"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "editor-tool-text"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1500
+    },
+    {
+      "op": "tree",
+      "name": "rail-text"
+    },
+    {
+      "op": "shot",
+      "name": "rail-text"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "editor-tool-audio"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1500
+    },
+    {
+      "op": "tree",
+      "name": "rail-audio"
+    },
+    {
+      "op": "shot",
+      "name": "rail-audio"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "editor-tool-motion"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1500
+    },
+    {
+      "op": "tree",
+      "name": "rail-motion"
+    },
+    {
+      "op": "shot",
+      "name": "rail-motion"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "editor-tool-scopes"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1500
+    },
+    {
+      "op": "tree",
+      "name": "rail-scopes"
+    },
+    {
+      "op": "shot",
+      "name": "rail-scopes"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "editor-tool-levels"
+      }
+    },
+    {
+      "op": "pump",
+      "ms": 1500
+    },
+    {
+      "op": "tree",
+      "name": "rail-levels"
+    },
+    {
+      "op": "shot",
+      "name": "rail-levels"
+    }
+  ]
+}

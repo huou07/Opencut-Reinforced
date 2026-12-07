@@ -1090,6 +1090,54 @@ void main() {
     expect(gateway.lastMaterializedOutput, isNotNull);
   });
 
+  testWidgets('a short rail keeps the panel actions under the list', (
+    tester,
+  ) async {
+    // The header is a fixed 38 px row above an Expanded list and a pinned action
+    // row, so a panel shorter than the fixed rows overflows before the list is
+    // reached. Measured 2026-12-07 in the wide editor's rail at 1024x360 with a
+    // 200 % text setting: the panel was given 114.6 px and `A RenderFlex
+    // overflowed by 34 pixels on the bottom.` from `motion_library_panel.dart:359`.
+    // The tab strip above the panel already names it, so the header is the row
+    // that goes and the actions stay.
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 130);
+    addTearDown(tester.view.reset);
+    late MotionLibraryController controller;
+    late Directory support;
+    await tester.runAsync(() async {
+      (controller, _, support) = await buildController();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: OrTheme.dark,
+        home: Scaffold(
+          body: SizedBox(
+            width: 264,
+            height: 114.6,
+            child: MotionLibraryPanel(
+              controller: controller,
+              outputDirectory: support.path,
+              onInsertClip: (_) async => true,
+              onNotice: (_) {},
+              onOpenCodeMotion: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    // The actions are what a person came for; the header is not drawn.
+    expect(find.byKey(const ValueKey('motion-add-text')), findsOneWidget);
+    expect(find.byKey(const ValueKey('motion-add-asset')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('motion-library-import-scene')),
+      findsNothing,
+      reason: 'the header is the row that gives way',
+    );
+  });
+
   testWidgets('a dragged card adds to the composition preview', (tester) async {
     tester.view.physicalSize = const Size(900, 2400);
     tester.view.devicePixelRatio = 1;

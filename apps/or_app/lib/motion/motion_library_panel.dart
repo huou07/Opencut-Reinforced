@@ -356,10 +356,17 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
           // makes those rows taller. Shares cannot overflow; the editor scrolls
           // inside its share and the insert action never scrolls away.
           final editing = math.min(320.0, constraints.maxHeight * 0.55);
+          // The header is a fixed 38 px row above an Expanded list and a pinned
+          // action row, so a panel shorter than the fixed rows overflows before
+          // the list is reached: measured 2026-12-07 at 1024x360 with a 200 %
+          // text setting the rail gave this panel 114.6 px and the column
+          // overflowed by 34 px. The tab strip above already names the panel, so
+          // the header is the row that goes; the actions stay.
+          final roomy = constraints.maxHeight >= 160;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _header(),
+              if (roomy) _header(),
               if (controller.busy || _working)
                 const LinearProgressIndicator(minHeight: 2),
               // Messages live above the list, not inside it: an error that scrolls

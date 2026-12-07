@@ -125,6 +125,71 @@ void main() {
     },
   );
 
+  testWidgets('the master rows scroll rather than draw past a narrow panel', (
+    tester,
+  ) async {
+    // The loudness targets and the ceiling limits are plain `Row`s of
+    // `TextButton`s, so at a narrow width the last one is drawn past the edge.
+    // Measured 2026-12-07 in the wide editor's rail at 1024x360 with a 200 %
+    // text setting: `A RenderFlex overflowed by 32 pixels on the right.` from
+    // `Row:meter_panel.dart:383` in a 248 px box, and a second at `:462` in a
+    // 30 px box — the dB limits a person needs to set a ceiling.
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: OrTheme.dark,
+        home: Scaffold(
+          body: SizedBox(
+            width: 248,
+            child: SingleChildScrollView(
+              child: MeterPanel(
+                compact: true,
+                levels: [_level('track-a', -6.0, -9.0)],
+                master: _level('', 0.3, -1.0),
+                loudness: const ProjectLoudness(
+                  integratedLufs: -18.0,
+                  broadcastDistanceLu: -4.0,
+                  streamingDistanceLu: -5.0,
+                  peakDbfs: -1.0,
+                  measuredBlocks: 4,
+                ),
+                loudnessCorrection: const ProjectLoudnessCorrection(
+                  target: ProjectLoudnessTarget.broadcast,
+                  measuredLufs: -18.0,
+                  distanceLu: -4.0,
+                  gainMillidecibels: -4000,
+                  clamped: false,
+                  limiterEngaged: false,
+                  actionable: true,
+                  summary: 'Broadcast',
+                ),
+                onAskLoudnessCorrection: (_) async {},
+                onApplyLoudnessCorrection: (_) async {},
+                onSetMaster: ({required gain, required ceiling}) async {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    // The controls are still all there and still pressable: scrolled, not dropped.
+    for (final target in ProjectLoudnessTarget.values) {
+      expect(
+        find.byKey(ValueKey('meter-loudness-target-${target.name}')),
+        findsOneWidget,
+        reason: 'every delivery level must stay reachable',
+      );
+    }
+    for (final limit in const [-1000, -3000, -6000]) {
+      expect(
+        find.byKey(ValueKey('meter-master-ceiling-$limit')),
+        findsOneWidget,
+        reason: 'every ceiling limit must stay reachable',
+      );
+    }
+  });
+
   test('the bar is a decibel scale, where a quiet track still has room', () {
     // Linear amplitude would put -30 dBFS at 3 % of the bar, which is where a
     // person needs the most resolution.

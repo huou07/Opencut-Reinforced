@@ -380,39 +380,43 @@ class MeterPanel extends StatelessWidget {
           ),
           SizedBox(
             height: 30,
-            child: Row(
-              children: [
-                for (final target in ProjectLoudnessTarget.values)
-                  TextButton(
-                    key: ValueKey('meter-loudness-target-${target.name}'),
-                    onPressed: correction != null && correction.target == target
-                        ? null
-                        : () => ask(target),
-                    child: Text(
-                      target.label,
-                      style: TextStyle(
-                        fontSize: OrType.tinySize,
-                        color: correction?.target == target
-                            ? OrColors.selection
-                            : OrColors.textSecondary,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final target in ProjectLoudnessTarget.values)
+                    TextButton(
+                      key: ValueKey('meter-loudness-target-${target.name}'),
+                      onPressed:
+                          correction != null && correction.target == target
+                          ? null
+                          : () => ask(target),
+                      child: Text(
+                        target.label,
+                        style: TextStyle(
+                          fontSize: OrType.tinySize,
+                          color: correction?.target == target
+                              ? OrColors.selection
+                              : OrColors.textSecondary,
+                        ),
                       ),
                     ),
-                  ),
-                if (correction != null &&
-                    correction.actionable &&
-                    apply != null)
-                  TextButton(
-                    key: const ValueKey('meter-loudness-apply'),
-                    onPressed: () => apply(correction),
-                    child: Text(
-                      'Apply',
-                      style: TextStyle(
-                        fontSize: OrType.tinySize,
-                        color: OrColors.selection,
+                  if (correction != null &&
+                      correction.actionable &&
+                      apply != null)
+                    TextButton(
+                      key: const ValueKey('meter-loudness-apply'),
+                      onPressed: () => apply(correction),
+                      child: Text(
+                        'Apply',
+                        style: TextStyle(
+                          fontSize: OrType.tinySize,
+                          color: OrColors.selection,
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ],
@@ -459,32 +463,35 @@ class MeterPanel extends StatelessWidget {
           ),
           SizedBox(
             height: 32,
-            child: Row(
-              children: [
-                TextButton(
-                  key: const ValueKey('meter-master-ceiling-off'),
-                  onPressed: ceiling == null
-                      ? null
-                      : () => _write(ceiling: null),
-                  child: const Text('Off'),
-                ),
-                for (final limit in const [-1000, -3000, -6000])
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
                   TextButton(
-                    key: ValueKey('meter-master-ceiling-$limit'),
-                    onPressed: ceiling == limit
+                    key: const ValueKey('meter-master-ceiling-off'),
+                    onPressed: ceiling == null
                         ? null
-                        : () => _write(ceiling: limit),
-                    child: Text(
-                      '${(limit / 1000.0).toStringAsFixed(0)} dB',
-                      style: TextStyle(
-                        fontSize: OrType.tinySize,
-                        color: ceiling == limit
-                            ? OrColors.selection
-                            : OrColors.textSecondary,
+                        : () => _write(ceiling: null),
+                    child: const Text('Off'),
+                  ),
+                  for (final limit in const [-1000, -3000, -6000])
+                    TextButton(
+                      key: ValueKey('meter-master-ceiling-$limit'),
+                      onPressed: ceiling == limit
+                          ? null
+                          : () => _write(ceiling: limit),
+                      child: Text(
+                        '${(limit / 1000.0).toStringAsFixed(0)} dB',
+                        style: TextStyle(
+                          fontSize: OrType.tinySize,
+                          color: ceiling == limit
+                              ? OrColors.selection
+                              : OrColors.textSecondary,
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ],

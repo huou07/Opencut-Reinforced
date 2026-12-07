@@ -4686,6 +4686,59 @@ What this does NOT do: it does not measure the sheet at a window SHORTER than
 action; and it does not shorten the list — 60 rows in eight groups is still the
 whole reference, printed twice where two bindings share one action.
 
+## 80. The wide rail's own panels had never been measured at a short window
+
+Every panel swept this week was reached from a phone. The wide editor's tool rail
+carries its own six panels built from the same column-of-fixed-rows shape, and no
+lane had ever opened them in a window that was short.
+
+One lane does now: `scripts/ui_scenarios/wide-rail-short.json`, 1024x360 at a 200 %
+text setting, tapping Media, Text, Audio, Motion, Scopes and Levels in turn. It
+found two defects on the first run.
+
+**The motion panel overflowed by 34 px.** Its header is a fixed `SizedBox(height:
+38)` above an `Expanded` list and a pinned action row, so a column shorter than the
+fixed rows overflows before the list is reached:
+
+```
+A RenderFlex overflowed by 34 pixels on the bottom.
+Column:motion_library_panel.dart:359   constraints: BoxConstraints(w=264.0, h=114.6)
+```
+
+The rail gave the panel 114.6 px. The header is the row that goes — the tab strip
+directly above it already says "Motion" — and the actions stay, because they are
+what a person opened the panel for. Below 160 px of height the header is not built.
+
+**The meter drew two rows past its own edge.** Delivery levels and ceiling limits
+are plain `Row`s of `TextButton`s:
+
+```
+A RenderFlex overflowed by 32 pixels on the right.
+Row:meter_panel.dart:383   constraints: BoxConstraints(w=248.0, h=30.0)
+A RenderFlex overflowed by 7.4 pixels on the right.
+Row:meter_panel.dart:462   constraints: BoxConstraints(w=248.0, h=32.0)
+```
+
+These are the controls that set a ceiling, so the one that fell off the right edge
+was `-6 dB` — a limit a person cannot choose is a limit the panel does not offer.
+Both rows now scroll horizontally inside their fixed height: the buttons are not
+shrunk and not dropped, and the row keeps the height it had.
+
+Red proofs: `apps/or_app/test/motion_library_test.dart::a short rail keeps the
+panel actions under the list` fails on the old panel with the header present in a
+114.6 px box; `apps/or_app/test/meter_panel_test.dart::the master rows scroll
+rather than draw past a narrow panel` fails with `… by 78 pixels on the right.` and
+`… by 58 pixels on the right.` at 248 px. The journey itself fails on either fix
+being reverted: `step 18 (tap) … by 34 pixels on the bottom.` and `step 26 (tap) …
+Multiple exceptions (2)`.
+
+What this does NOT do: it does not measure the rail's panels at a window SHORTER
+than 360 px, where the panel would have no room even for its actions; and it does
+not decide whether a scrolling row of buttons is the right answer on a mouse, where
+a horizontal scroll has no discoverable affordance — the alternative, a `Wrap`, was
+rejected because two rows of buttons inside a fixed 30 px height is the same
+overflow one line lower.
+
 ## What was NOT done, and why
 
 - **No new crate, manager, service or abstraction.** The sequence removal is a
