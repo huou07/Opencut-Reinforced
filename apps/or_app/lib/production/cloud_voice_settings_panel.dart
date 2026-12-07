@@ -428,27 +428,28 @@ class _CloudVoiceSettingsPanelState extends State<CloudVoiceSettingsPanel> {
               ),
             ),
             const SizedBox(height: OrSpacing.x2),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    key: const ValueKey('cloud-voice-sample-path'),
-                    controller: _samplePath,
-                    enabled: !_cloning,
-                    decoration: const InputDecoration(
-                      labelText: 'WAV sample path',
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
+            // The path field and its browse button in the shared
+            // words-with-action shape: a `Row` of an `Expanded` field beside a
+            // button is unbounded on the button's side, so the pair overflowed by
+            // 34 px in a 202 px column at a 200 % text setting (measured
+            // 2026-12-07) and the sentence `Choose…` was drawn past the panel.
+            OrWordsWithAction(
+              words: TextField(
+                key: const ValueKey('cloud-voice-sample-path'),
+                controller: _samplePath,
+                enabled: !_cloning,
+                decoration: const InputDecoration(
+                  labelText: 'WAV sample path',
+                  isDense: true,
+                  border: OutlineInputBorder(),
                 ),
-                const SizedBox(width: OrSpacing.x2),
-                OutlinedButton(
-                  key: const ValueKey('cloud-voice-sample-browse'),
-                  onPressed: _cloning ? null : _browseSample,
-                  child: const Text('Choose…'),
-                ),
-              ],
+              ),
+              action: OutlinedButton(
+                key: const ValueKey('cloud-voice-sample-browse'),
+                onPressed: _cloning ? null : _browseSample,
+                child: const Text('Choose…'),
+              ),
+              gap: OrSpacing.x2,
             ),
             const SizedBox(height: OrSpacing.x2),
             TextField(

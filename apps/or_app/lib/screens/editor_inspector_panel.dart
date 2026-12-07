@@ -2424,11 +2424,20 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       children: [
         Row(
           children: [
-            Text(
-              label,
-              style: TextStyle(
-                color: OrColors.textMuted,
-                fontSize: OrType.tinySize,
+            // A `Spacer` cannot take space from the TEXT beside it — the label
+            // keeps its natural width and the row overflows instead — so the
+            // label takes the row's remainder. Measured 2026-12-07 at 1440 wide
+            // with a 200 % text setting: this header and the four below it
+            // overflowed the 304 px inspector by 31 px, which is the width of the
+            // word that hung past the panel's edge.
+            Flexible(
+              child: Text(
+                label,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                ),
               ),
             ),
             const Spacer(),
@@ -2517,12 +2526,15 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       children: [
         Row(
           children: [
-            Text(
-              'CORNERS',
-              style: TextStyle(
-                color: OrColors.textMuted,
-                fontSize: OrType.tinySize,
-                fontWeight: FontWeight.w600,
+            Flexible(
+              child: Text(
+                'CORNERS',
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
             const Spacer(),
@@ -2620,12 +2632,15 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
       children: [
         Row(
           children: [
-            Text(
-              'COLOUR WHEELS',
-              style: TextStyle(
-                color: OrColors.textMuted,
-                fontSize: OrType.tinySize,
-                fontWeight: FontWeight.w600,
+            Flexible(
+              child: Text(
+                'COLOUR WHEELS',
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
             const Spacer(),
@@ -5063,12 +5078,15 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                   const SizedBox(height: OrSpacing.x3),
                   Row(
                     children: [
-                      Text(
-                        'MASK',
-                        style: TextStyle(
-                          color: OrColors.textMuted,
-                          fontSize: OrType.tinySize,
-                          fontWeight: FontWeight.w600,
+                      Flexible(
+                        child: Text(
+                          'MASK',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: OrColors.textMuted,
+                            fontSize: OrType.tinySize,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                       const Spacer(),
@@ -5273,12 +5291,15 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
                   const SizedBox(height: OrSpacing.x3),
                   Row(
                     children: [
-                      Text(
-                        'CHROMA KEY',
-                        style: TextStyle(
-                          color: OrColors.textMuted,
-                          fontSize: OrType.tinySize,
-                          fontWeight: FontWeight.w600,
+                      Flexible(
+                        child: Text(
+                          'CHROMA KEY',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: OrColors.textMuted,
+                            fontSize: OrType.tinySize,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                       const Spacer(),

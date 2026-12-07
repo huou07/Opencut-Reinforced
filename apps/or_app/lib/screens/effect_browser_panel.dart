@@ -10,6 +10,7 @@ import '../project/project_gateway.dart';
 
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
+import '../widgets/or_widgets.dart';
 import '../design/or_typography.dart';
 
 /// The effect and transition library: what can be applied, grouped and searchable,
@@ -494,30 +495,32 @@ class EffectBrowserPanelState extends State<EffectBrowserPanel> {
       ],
       if (_presets.isNotEmpty || widget.canSavePreset) ...[
         const SizedBox(height: OrSpacing.x2),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                'SAVED LOOKS',
-                style: TextStyle(
-                  color: OrColors.textMuted,
-                  fontSize: OrType.tinySize,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
+        // The heading and its button in the shared words-with-action shape: an
+        // `Expanded` heading beside a fixed button still overflows, because the
+        // button keeps its natural width and the row has nothing left to give.
+        // Measured 2026-12-07 in the inspector at 304 px wide with a 200 % text
+        // setting: `A RenderFlex overflowed by 47 pixels on the right.`
+        OrWordsWithAction(
+          words: Text(
+            'SAVED LOOKS',
+            style: TextStyle(
+              color: OrColors.textMuted,
+              fontSize: OrType.tinySize,
+              fontWeight: FontWeight.w600,
             ),
-            TextButton.icon(
-              key: const ValueKey('effect-preset-save'),
-              onPressed: widget.canSavePreset && !_savingPreset
-                  ? () => unawaited(_saveCurrentLook())
-                  : null,
-              icon: const Icon(Icons.bookmark_add_outlined, size: 14),
-              label: Text(
-                _savingPreset ? 'Saving…' : 'Save this look',
-                style: TextStyle(fontSize: OrType.tinySize),
-              ),
+          ),
+          gap: OrSpacing.x2,
+          action: TextButton.icon(
+            key: const ValueKey('effect-preset-save'),
+            onPressed: widget.canSavePreset && !_savingPreset
+                ? () => unawaited(_saveCurrentLook())
+                : null,
+            icon: const Icon(Icons.bookmark_add_outlined, size: 14),
+            label: Text(
+              _savingPreset ? 'Saving…' : 'Save this look',
+              style: TextStyle(fontSize: OrType.tinySize),
             ),
-          ],
+          ),
         ),
         if (_presets.isEmpty)
           Padding(

@@ -292,7 +292,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   child: CircularProgressIndicator(strokeWidth: 2),
                 ),
                 SizedBox(width: OrSpacing.x3),
-                Text('Reading this installation…'),
+                // The sentence takes the rest of the row rather than its own
+                // natural width: a `Row` lays a non-flex child out with
+                // `maxWidth: infinity`, so at a 200 % text setting this line was
+                // drawn 2 270 px past a 254 px panel (measured 2026-12-07) —
+                // visible as a warning stripe while the installation was read.
+                Flexible(child: Text('Reading this installation…')),
               ],
             ),
           );
@@ -696,7 +701,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ),
                     SizedBox(width: OrSpacing.x3),
-                    Text('Loading Rust core diagnostics…'),
+                    // Same reason as the resources placeholder above: measured
+                    // 2026-12-07 at 320 wide with a 200 % text setting, this line
+                    // overflowed its panel by 2 654 px because the sentence was
+                    // given its natural width instead of the row's remainder.
+                    Flexible(child: Text('Loading Rust core diagnostics…')),
                   ],
                 );
               }

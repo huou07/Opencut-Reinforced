@@ -5142,6 +5142,75 @@ The scan itself: 1 537 distinct string literals of 40–140 characters in
 `apps/or_app/lib`, of which 11 appear in more than one file. That is the whole list, so
 the next person does not have to run it again.
 
+## 92. The densest panel in the app drew four rows past its own edge at 200 % text
+
+The inspector is where a clip's grade, mask, chroma key, curves and audio all
+live, and it had never been opened at a large text setting. Measured 2026-12-07
+in a widget lane that mounts `EditorInspectorPanel` at 304 px wide with a 200 %
+text setting and scrolls it from top to bottom — the width Settings and the rail
+give it, not a comfortable one:
+
+```
+A RenderFlex overflowed by 31 pixels on the right.   Row:lib/screens/editor_inspector_panel.dart:2621  (COLOUR WHEELS header)
+A RenderFlex overflowed by 49 pixels on the right.   Row:lib/screens/curve_editor.dart:292            (each curve editor's footer, four times)
+A RenderFlex overflowed by 47 pixels on the right.   Row:lib/screens/effect_browser_panel.dart:497    (SAVED LOOKS header)
+```
+
+All three are the same mistake in three files: a heading, a value and a button
+on one row, held apart by `const Spacer()` or `Expanded`, which cannot give space
+back to a `Text` or a `TextButton` that wants its natural width. `Spacer` takes
+the LEFTOVER; when there is no leftover the row overflows.
+
+Fixes:
+
+- `apps/or_app/lib/screens/editor_inspector_panel.dart` — the `COLOUR WHEELS`
+  header, and the four headers written the same way (`_wheel`'s zone label,
+  `CORNERS`, `MASK`, `CHROMA KEY`), now put the label in
+  `Flexible(child: Text(…, overflow: TextOverflow.ellipsis))`, so the label
+  yields before the row does. Each of the five carried the same `const Spacer()`.
+- `apps/or_app/lib/screens/curve_editor.dart` — the footer ("N points" +
+  `Straighten`) became a `Wrap` with centres aligned, so the button drops under
+  the count instead of hanging off the control. The control's width is fixed at
+  240 px by design (a `Column` stretches, and a control that LOOKED 240 px wide
+  had a 304 px hit box), so the footer has to wrap rather than grow.
+- `apps/or_app/lib/screens/effect_browser_panel.dart` — the `SAVED LOOKS` header
+  uses `OrWordsWithAction`, the shared shape for a sentence beside an action, and
+  imports `lib/widgets/or_widgets.dart` for it.
+
+Lane: `apps/or_app/test/inspector_scale_test.dart::no inspector row draws past the
+panel at 200 % text`. **Proven red** by restoring all three files from HEAD:
+`Actual: ['overflowed by 206 pixels on the right @ Row:…/editor_inspector_panel.dart:2621', 'overflowed by 1.3 pixels … :2425', 'overflowed by 46 pixels … :2425', 'overflowed by 49 pixels … curve_editor.dart:292', …]`.
+
+**Two more rows, found by a widget probe over `SettingsScreen`** (every
+`SettingsSection` at 320x640, 320x440 and 1440x900, 200 % text):
+
+```
+A RenderFlex overflowed by 2270 pixels on the right.  Row:lib/screens/settings_screen.dart:288  (`Reading this installation…` beside a 16 px spinner, 254 px panel)
+A RenderFlex overflowed by 2654 pixels on the right.  Row:lib/screens/settings_screen.dart:688  (`Loading Rust core diagnostics…`, same shape)
+A RenderFlex overflowed by 34 pixels on the right.    Row:lib/production/cloud_voice_settings_panel.dart:431 (`WAV sample path` field beside `Choose…`, 202 px column)
+```
+
+The first two now wrap their sentence in `Flexible`; the third uses
+`OrWordsWithAction`. Lanes:
+`apps/or_app/test/settings_screen_test.dart::the resources placeholder fits a
+phone at 200 % text` and `::the diagnostics placeholder fits a phone at 200 %
+text` (both proven red: `Actual: ['overflowed by 509 pixels on the right @ …',
+'overflowed by 622 pixels on the right @ …']`), and
+`apps/or_app/test/cloud_voice_service_test.dart::a phone at 200 % text keeps the
+key and voice controls` extended to the sample row and mounted in Settings' real
+254 px column (proven red: `Actual: FlutterError:<A RenderFlex overflowed by 34
+pixels on the right.>`).
+
+**A measurement lesson that cost three attempts.** The cloud voice lane had been
+green since the earlier §88 fix because it mounted the panel edge to edge on a
+320 px window; the panel in Settings lives in a 254 px column (gutter plus a 46 px
+section padding), and at that width the sample row overflowed. A probe has to
+reproduce the CONTAINER the app gives a widget, or it measures a surface nobody
+sees. The same applied to the settings lanes: `SettingsScreen` needs `Scaffold`
+(its section buttons are `InkWell`s) and a gateway whose `appInfo`, `health` and
+`capabilities` never complete, or the sections leave their placeholder before the
+row can be judged.
+
 ## What was NOT done, and why
 
 - **The export dialog's action bar overflows by 11 px at 320 wide with 200 % text.**

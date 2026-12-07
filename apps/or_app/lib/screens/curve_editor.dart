@@ -289,26 +289,27 @@ class _CurveEditorState extends State<CurveEditor> {
             ),
           ),
           const SizedBox(height: OrSpacing.x1),
-          Row(
-            mainAxisSize: MainAxisSize.min,
+          // The footer lives inside the control's FIXED width, so it wraps
+          // rather than growing: a row with a `Spacer` cannot give space back to
+          // either a `Text` or a `TextButton`, and at a 200 % text setting the
+          // count and `Straighten` needed 289 px in the 240 px box — measured
+          // 2026-12-07 in the inspector at 304 px wide, `A RenderFlex overflowed
+          // by 49 pixels on the right.`, four times, once per curve graph.
+          Wrap(
+            spacing: OrSpacing.x2,
+            runSpacing: OrSpacing.x1,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              // The footer lives inside the control's fixed width, so the text
-              // has to yield before the button does: measured at Ahem metrics the
-              // row wanted 249 px in a 240 px box.
-              Flexible(
-                child: Text(
-                  '${_points.length} points',
-                  key: ValueKey(
-                    'inspector-curve-points${widget.fieldKey == null ? '' : '-${widget.fieldKey}'}',
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: OrColors.textMuted,
-                    fontSize: OrType.tinySize,
-                  ),
+              Text(
+                '${_points.length} points',
+                key: ValueKey(
+                  'inspector-curve-points${widget.fieldKey == null ? '' : '-${widget.fieldKey}'}',
+                ),
+                style: TextStyle(
+                  color: OrColors.textMuted,
+                  fontSize: OrType.tinySize,
                 ),
               ),
-              const Spacer(),
               TextButton(
                 key: ValueKey(
                   'inspector-curve-remove${widget.fieldKey == null ? '' : '-${widget.fieldKey}'}',

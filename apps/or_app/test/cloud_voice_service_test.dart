@@ -232,6 +232,11 @@ void main() {
         theme: OrTheme.dark,
         home: Scaffold(
           body: SingleChildScrollView(
+            // Settings' own column is 254 px wide at 320 with a 200 % text
+            // setting, not the full window: the page keeps a gutter and the
+            // navigation sits above. Mounting the panel edge to edge hid the
+            // sample row's overflow, so the gutter is part of the measurement.
+            padding: const EdgeInsets.symmetric(horizontal: 46),
             child: CloudVoiceSettingsPanel(
               settings: const NarrationSettings(voice: '', locale: ''),
               onAzureRegionChanged: (_) {},
@@ -249,6 +254,12 @@ void main() {
       'cloud-voice-save-elevenlabs',
       'cloud-voice-test-elevenlabs',
       'cloud-voice-clone-create',
+      // The sample row put the path field and `Choose…` in a plain `Row`, whose
+      // non-flex child is laid out with `maxWidth: infinity`: measured
+      // 2026-12-07 in a 202 px column at a 200 % text setting, the pair
+      // overflowed by 34 px and the button was drawn past the panel.
+      'cloud-voice-sample-path',
+      'cloud-voice-sample-browse',
     ]) {
       expect(
         find.byKey(ValueKey(key), skipOffstage: false),
