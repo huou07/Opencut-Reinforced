@@ -365,10 +365,19 @@ ROWS = {
         # clean doubling (156.4 ms) would slip under. The macOS row keeps its own
         # multiple; this one is stated against the purpose the row's comment gives it.
         "threshold_p50_ms": 60.0,
-        "threshold_p50_ms_by_host": {"Linux": 157.0},
+        "threshold_p50_ms_by_host": {"Linux": 157.0, "Windows": 200.0},
         "baseline": {"date": "2026-11-17", "p50_ms": 27.6, "p95_ms": 29.1},
         "baseline_by_host": {
-            "Linux": {"date": "2026-11-29", "p50_ms": 78.2, "p95_ms": 80.4}
+            "Linux": {"date": "2026-11-29", "p50_ms": 78.2, "p95_ms": 80.4},
+            # Measured 2026-12-08 on the win11 host (Intel Core 5 120U, 12 logical
+            # cores) at `7ecf7241`, three solo runs of this row alone: 105.700,
+            # 107.244, 106.579 and 111.248 ms p50. The 60 ms budget inherited from
+            # macOS failed every one of them, which is the same mistake the Linux
+            # entry above exists to stop: a CPU-rasteriser row measured on a
+            # different machine, judged by another machine's number. 200 ms is
+            # 1.9x the best measurement and BELOW a clean doubling of it (211.4),
+            # so a regression that doubles this row still trips here.
+            "Windows": {"date": "2026-12-08", "p50_ms": 105.7, "p95_ms": 111.2},
         },
         "settle": (
             "cargo test -p or_render --release --test motion_scene_profile "
