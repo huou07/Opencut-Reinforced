@@ -2,9 +2,8 @@
 
 **Date:** 2026-12-08
 **Host:** Debian 13, i5-13500T, UHD 770, `/dev/nvme0n1p2`
-**Branch:** `feat/web-surface-debian` in its own worktree
-`/home/huou07/Projects/OR-web` (nine commits from `9d017235`; the shared checkout was
-left on its own branch for the other lane)
+**Branch:** `feat/web-surface-debian`, thirteen commits on top of `9d017235` (eleven
+of them already in `main`; the branch itself is two documentation commits ahead)
 **Scope:** Linux only in this branch; no macOS, no Windows, no push/tag/release
 
 ## What was built
@@ -143,7 +142,10 @@ Screenshots captured at 1600×1000 and 380×900; the wide capture is
 `dpkg-deb: error: control directory has bad permissions 700 (must be >=0755 and <=0775)`).
 
 Built from the tree at `d62e4bbf66e4` (`scripts/package_linux_deb.sh` suffixes the
-version with the source SHA it is given, so the version names that build):
+version with the source SHA it is given, so the version names that build). The two
+commits after it touch only documentation, so this package is the code at the
+branch head; a copy is kept at
+`/home/huou07/or-build/remote-web-release/opencut-reinforced_20261208-remote-web-amd64.deb`.
 
 ```
 dist/opencut-reinforced_20261208-remote-web-amd64.deb   22 413 948 bytes
