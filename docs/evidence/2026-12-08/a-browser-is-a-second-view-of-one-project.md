@@ -30,7 +30,7 @@ application's own `ApplicationRequest` into `or_ipc::SharedProjectHost`, the sam
 | Shared host | `cargo test -p or_ipc` | 13 + 11 + 4 passed |
 | Bridge wiring | `cargo test -p or_app_bridge --test web_surface` | 8 passed |
 | Settings row | `flutter test test/settings_screen_test.dart` | 6 passed |
-| Whole window | `flutter test test/widget_test.dart` | 321 passed |
+| Whole window | `flutter test test/widget_test.dart` | 328 passed |
 | Static analysis | `dart analyze lib test` | No issues found |
 | Repository gate | `bash scripts/check-repo.sh` | passed (1926 tracked files) |
 | Rust formatting / lints | `cargo fmt --all -- --check`, `cargo clippy -p or_web` | clean |
@@ -60,6 +60,13 @@ reading the DOM it actually produced.
    `document.documentElement.scrollWidth` 1629 against `innerWidth` 1600, and the only
    overflowing box was `SPAN.tick`. `overflow: hidden` on `.timeline-ruler` clips it, as
    the desktop ruler does.
+
+A fourth defect surfaced only when a lane drove the real shell instead of the panel in
+isolation: `OrPanel` is a decorated box, so the row's `SwitchListTile` had no `Material`
+above it and the framework asserted `ListTile background color or ink splashes may be
+invisible` — the panel drew, and every journey through it threw. The switch is wrapped
+in `Material(type: MaterialType.transparency)`, as every switch in `settings_screen.dart`
+already was.
 
 Two layout defects came from the same session at narrow widths: the range input's
 intrinsic width kept `flex: 1` from shrinking (measured `INPUT.scrub` ending at 484 and

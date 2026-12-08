@@ -462,6 +462,63 @@ void main() {
     expect(find.byKey(const ValueKey('resource-update-check')), findsOneWidget);
   });
 
+  testWidgets('the settings row starts a web surface for the open project', (
+    tester,
+  ) async {
+    // The row is the only door to the surface, so the thing worth holding is that
+    // it is wired to the session the window has open and asks for the wildcard
+    // interface: a row that started a server over no project, or over loopback,
+    // would answer every grep and serve nobody.
+    _setViewport(tester, const Size(1440, 900));
+    const path = '/tmp/web-surface-project.orproj';
+    final recents = InMemoryRecentProjectStore([
+      RecentProject(
+        path: path,
+        name: 'Remote project',
+        lastOpened: DateTime.utc(2026, 12, 8),
+      ),
+    ]);
+    final gateway = _FakeProjectGateway();
+    await _mount(tester, gateway: gateway, recentProjectStore: recents);
+    await tester.tap(find.byKey(const ValueKey('recent-project-$path')));
+    await tester.pumpAndSettle();
+
+    // Opening a recent project lands in the editor, and the editor draws no
+    // navigation rail at all (`app_shell.dart:1596`, `if (!compact && !editor)`),
+    // so Settings is reached the way a person reaches it from there: the chord.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.comma);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('settings-section-general')),
+      findsOneWidget,
+      reason: 'Ctrl+, has to reach Settings from the editor',
+    );
+    final general = find.byKey(const ValueKey('settings-section-general'));
+    await tester.ensureVisible(general);
+    await tester.tap(general);
+    await tester.pumpAndSettle();
+
+    final toggle = find.byKey(const ValueKey('settings-web-surface-toggle'));
+    expect(toggle, findsOneWidget);
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+
+    expect(gateway.webSurfaceStarts, [('0.0.0.0', 8737)]);
+    expect(
+      find.textContaining('http://127.0.0.1:8737/', skipOffstage: false),
+      findsOneWidget,
+    );
+    // The cloud-voice panel on the same section asks the platform keychain for
+    // each configured key, and an unmocked channel never answers: its 10 s
+    // timer would otherwise still be pending when the lane ends. Drained here
+    // rather than mocked because the surface under test is not that panel.
+    await tester.pump(const Duration(seconds: 11));
+    tester.takeException();
+  });
+
   testWidgets('settings diagnostics remain sourced from CoreGateway', (
     tester,
   ) async {

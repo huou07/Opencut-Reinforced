@@ -97,12 +97,15 @@ tool rail, media panel, viewer, inspector, timeline.
 ## Verification
 
 - `cargo test -p or_web` — 11 unit lanes (ranges, content types, request parsing) and
-  19 integration lanes over a real socket (query parity, a command reaching the live
+  20 integration lanes over a real socket (query parity, a command reaching the live
   project, `409` on a stale revision, 206/416/whole-file media, SSE `project_changed`,
   save, 404/405, port release, frame relay `503`/`400`, media paging).
 - `cargo test -p or_app_bridge --test web_surface` — 8 lanes through the app's own
   handle: start/stop, idempotent start, invalid address, a rename over HTTP reaching
   `handle.summary()`, the page and both assets, save writing the file on disk, the
   frame relay's three answers, and a malformed body.
-- `flutter test test/settings_screen_test.dart` — the Settings row's four lanes,
-  including the 200 % text phone layout.
+- `flutter test test/settings_screen_test.dart` — the Settings row's lanes, including
+  the 200 % text phone layout and the refusal when the port is taken.
+- `flutter test test/widget_test.dart` — the shell's own lane opens a recent project,
+  reaches Settings by `Ctrl+,` (the editor draws no rail), turns the switch on and
+  asserts the gateway was asked for `0.0.0.0:8737`.

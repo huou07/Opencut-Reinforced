@@ -171,17 +171,25 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
             ),
           ),
           const SizedBox(height: OrSpacing.x3),
-          SwitchListTile(
-            key: const ValueKey('settings-web-surface-toggle'),
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Serve to the network'),
-            subtitle: Text(
-              _state.running
-                  ? 'Listening on port ${_state.port}.'
-                  : 'Off. The port below is used when you turn it on.',
+          // `OrPanel` is a decorated box, and a `ListTile` paints its background
+          // and ink on the nearest `Material` above it: without this wrapper its
+          // ripple lands under the panel's fill and the framework asserts
+          // "ListTile background color or ink splashes may be invisible", the
+          // same reason every switch in `settings_screen.dart` is wrapped.
+          Material(
+            type: MaterialType.transparency,
+            child: SwitchListTile(
+              key: const ValueKey('settings-web-surface-toggle'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Serve to the network'),
+              subtitle: Text(
+                _state.running
+                    ? 'Listening on port ${_state.port}.'
+                    : 'Off. The port below is used when you turn it on.',
+              ),
+              value: _state.running,
+              onChanged: _busy ? null : (value) => unawaited(_toggle(value)),
             ),
-            value: _state.running,
-            onChanged: _busy ? null : (value) => unawaited(_toggle(value)),
           ),
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
