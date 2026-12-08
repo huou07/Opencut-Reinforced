@@ -5154,8 +5154,17 @@ class _RightPanelTabButton extends StatelessWidget {
           key: ValueKey(keyName),
           onTap: onTap,
           borderRadius: BorderRadius.circular(OrRadii.small),
+          // A 28 px FLOOR and an ellipsised label, not a fixed 28 px box around
+          // a label of any width. Measured 2026-12-08 on a 1440x900 window at the
+          // largest text setting: `A RenderFlex overflowed by 34 pixels on the
+          // right` inside `BoxConstraints(w=144.0, h=24.0)` — the tab's own label
+          // was wider than the tab, so the name of the panel was the half that got
+          // clipped. The ellipsis is the honest answer for a tab (its tooltip and
+          // its semantics label carry the whole word); growing the tab instead
+          // would let two labels take the rail's width from the content beside it.
           child: Container(
-            height: 28,
+            constraints: const BoxConstraints(minHeight: 28),
+            padding: const EdgeInsets.symmetric(vertical: OrSpacing.x1),
             decoration: BoxDecoration(
               color: selected ? OrColors.surfaceSelected : Colors.transparent,
               border: Border.all(
@@ -5177,12 +5186,16 @@ class _RightPanelTabButton extends StatelessWidget {
                   ),
                   const SizedBox(width: OrSpacing.x1),
                 ],
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: selected ? OrColors.text : OrColors.textSecondary,
-                    fontSize: OrType.tinySize,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: selected ? OrColors.text : OrColors.textSecondary,
+                      fontSize: OrType.tinySize,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    ),
                   ),
                 ),
               ],

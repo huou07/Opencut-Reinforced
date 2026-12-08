@@ -7564,6 +7564,60 @@ assistant panel were probed only at 2.0, and §92–§100's clean results say no
 3.0. The next step is the same probe list at 3.0 over every wide lane, which is one line
 of `text_scale` per copy and a few hours of wall clock, not a rewrite.
 
+## 141. The wide window's three fixed widths, found at 300 % text
+
+§140 fixed two shapes the compact journey walks and wrote down the gap: "the dialogs, the
+wide rail's other panels and the assistant panel were probed only at 2.0". The first probe
+of the wide editor at the largest setting found three more, all in chrome every editor
+window draws:
+
+```
+A RenderFlex overflowed by 34 pixels on the right.
+  Row Row:…/apps/or_app/lib/screens/editor_shell_preview_screen.dart:5166   (a panel tab)
+A RenderFlex overflowed by 8.6 pixels on the right.                          (the other tab)
+A RenderFlex overflowed by 7.4 pixels on the right.
+  Row Row:…/apps/or_app/lib/shell/app_top_bar.dart:106                      (the wordmark)
+A RenderFlex overflowed by 24 pixels on the right.
+  Row Row:…/apps/or_app/lib/shell/app_top_bar.dart:181                      (the save-state word)
+```
+
+Each is the same mistake as §140's two, in a different shape: a box whose width was chosen
+at 200 %.
+
+* `_RightPanelTabButton` was a `Container(height: 28)` around a `Row` holding a label of
+  any width — `BoxConstraints(w=144.0, h=24.0)` for a 144 px tab. It is
+  `Container(constraints: BoxConstraints(minHeight: 28))` with vertical padding and the
+  label in `Flexible(child: Text(…, maxLines: 1, overflow: TextOverflow.ellipsis))`. An
+  ellipsis is the honest answer for a TAB: its semantics label and tooltip still carry the
+  whole word, and growing the tab instead would take the rail's width from the content
+  beside it.
+* the top bar's `Opencut Reinforced` wordmark was a `Text` nothing could shrink. It is a
+  `Flexible` now, so a window that needs the room gives it up in the wordmark — the brand
+  box beside it already says OR — rather than in the project's own name, which sits in the
+  `Expanded` beside it.
+* the save-state word (`Unsaved` / `Saved`) beside the dot had the same problem one step
+  later: with the wordmark fixed, the title shrank to its 161 px share and the fixed word
+  beside it still drew 24 px past the bar. The block already follows "one save-state
+  statement at a time: when the bar already carries a transient status the dot alone
+  stands for the dirty state" — so the word is `Flexible` and ellipsises, and the dot at
+  the same place keeps the state readable.
+
+**The lane is `scripts/ui_scenarios/editor-wide-text-300.json`** — a project created at
+1440x900 with `"text_scale": 3.0`, a pump and a shot, 8 steps. FAILS on the three old
+shapes (`34`, `8.6` and `7.4 px`, each twice — once while the dialog is still up and once
+after) and PASSES with the fixes. **Proven red** by restoring both files from HEAD, then
+re-copying the fixed pair and re-running to green. `apps/or_app/test/wide_chrome_scale_test.dart`
+pins the top bar in a widget lane: at 3.0 no overflow, and the project's own name is still
+drawn (`workspace-project-name`), so a fix that hid the title instead of the wordmark would
+fail.
+
+**What this does not cover, and the probe list that would.** 86 of the 169 lanes are wide
+(≥900 px) and still have no 3.0 variant; a campaign copying each one at `text_scale: 3.0`
+was started (`/tmp/p300w`, `/tmp/run300w.sh`, `/tmp/scale300w.log`) and its first four runs
+all stopped at `step 3 (tap) … confirm-new-project` for the same three chrome shapes fixed
+here — which is why the list starts with the chrome rather than the panels. The campaign
+must be re-run from the top now that its first blocker is gone.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

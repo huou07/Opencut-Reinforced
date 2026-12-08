@@ -148,11 +148,23 @@ class AppTopBar extends StatelessWidget {
                 ),
               if (showFullBrand) ...[
                 const SizedBox(width: OrSpacing.x3),
-                const Text(
-                  'Opencut Reinforced',
-                  style: TextStyle(
-                    fontSize: OrType.metadataSize,
-                    fontWeight: FontWeight.w600,
+                // The wordmark is the one item in this bar whose width is a
+                // FIXED cost that nothing else can make room for, and it is the
+                // least informative: the brand box beside it already says OR. At
+                // the largest text setting it did not fit — measured 2026-12-08
+                // on 1440x900 at 3.0, `A RenderFlex overflowed by 7.4 pixels on
+                // the right` from this Row. It is a Flexible now, so a window
+                // that needs the room gives it up in the wordmark rather than in
+                // the project's own name, which sits in the Expanded beside it.
+                Flexible(
+                  child: Text(
+                    'Opencut Reinforced',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: OrType.metadataSize,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ],
@@ -187,47 +199,60 @@ class AppTopBar extends StatelessWidget {
                     ),
                     if (dirty != null) ...[
                       const SizedBox(width: OrSpacing.x2),
-                      Tooltip(
-                        message: dirty
-                            ? 'Unsaved changes · ${shortcutLabel('S')} saves'
-                            : 'Every change is on disk',
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Semantics(
-                              label: showsSaveStateWord
-                                  ? null
-                                  : (dirty ? 'Unsaved' : 'Saved'),
-                              child: Container(
-                                key: const ValueKey('project-save-dot'),
-                                width: 7,
-                                height: 7,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: dirty
-                                      ? OrColors.warning
-                                      : OrColors.textMuted,
+                      // Flexible, and the word inside it Flexible too: the dot
+                      // alone is the state when there is no room for the word,
+                      // which is the rule this block already follows — "one
+                      // save-state statement at a time". Measured 2026-12-08 on
+                      // 1440x900 at the largest text setting: the title shrank to
+                      // its 161 px share and the fixed `Unsaved` word beside it
+                      // still overflowed by 24 px, so the row drew past the bar.
+                      Flexible(
+                        child: Tooltip(
+                          message: dirty
+                              ? 'Unsaved changes · ${shortcutLabel('S')} saves'
+                              : 'Every change is on disk',
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Semantics(
+                                label: showsSaveStateWord
+                                    ? null
+                                    : (dirty ? 'Unsaved' : 'Saved'),
+                                child: Container(
+                                  key: const ValueKey('project-save-dot'),
+                                  width: 7,
+                                  height: 7,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: dirty
+                                        ? OrColors.warning
+                                        : OrColors.textMuted,
+                                  ),
                                 ),
                               ),
-                            ),
-                            // One save-state statement at a time: when the bar
-                            // already carries a transient status (export or a
-                            // recovery problem) the dot alone stands for the
-                            // dirty state.
-                            if (showsSaveStateWord) ...[
-                              const SizedBox(width: OrSpacing.x1),
-                              Text(
-                                dirty ? 'Unsaved' : 'Saved',
-                                key: const ValueKey('project-save-state'),
-                                style: TextStyle(
-                                  color: dirty
-                                      ? OrColors.warning
-                                      : OrColors.textMuted,
-                                  fontSize: OrType.tinySize,
+                              // One save-state statement at a time: when the bar
+                              // already carries a transient status (export or a
+                              // recovery problem) the dot alone stands for the
+                              // dirty state.
+                              if (showsSaveStateWord) ...[
+                                const SizedBox(width: OrSpacing.x1),
+                                Flexible(
+                                  child: Text(
+                                    dirty ? 'Unsaved' : 'Saved',
+                                    key: const ValueKey('project-save-state'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: dirty
+                                          ? OrColors.warning
+                                          : OrColors.textMuted,
+                                      fontSize: OrType.tinySize,
+                                    ),
+                                  ),
                                 ),
-                              ),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
                       ),
                     ],
