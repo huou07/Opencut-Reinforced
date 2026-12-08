@@ -137,21 +137,23 @@ Screenshots captured at 1600×1000 and 380×900; the wide capture is
 
 `dpkg-deb: error: control directory has bad permissions 700 (must be >=0755 and <=0775)`).
 
-Built from the tree at `90c7ea6b4af3` (`scripts/package_linux_deb.sh` suffixes the
+Built from the tree at `f3e33a78fcd8` (`scripts/package_linux_deb.sh` suffixes the
 version with the source SHA it is given, so the version names that build):
 
 ```
-dist/opencut-reinforced_20261208-remote-web-amd64.deb   22 416 536 bytes
-sha256 110f2d4a408f9909e2a8d41a756308db56356604ed4b97cedaa6c92d876982b3
-Version: 0.1.32+90c7ea6b4af3
+dist/opencut-reinforced_20261208-remote-web-amd64.deb   28 418 280 bytes
+sha256 e2162110987336c72edc3996b38efcd696ce6c63e8f3d362c74eb90db9ddb5ed
+Version: 0.1.32+f3e33a78fcd8
 ```
 
 The package carries 69 entries, including `opt/opencut-reinforced/lib/libor_app_bridge.so`
 with the web assets embedded — `strings` over that library finds
 `This project has no media yet`, `--background-raised` and `WEB_BIND_FAILED`, and
 `strings` over `lib/libapp.so` finds the Settings row's `Remote (web)` and
-`Serve to the network`. `dpkg-deb -x` into `/tmp/debcheck` and
-`ldd` over the extracted binary resolves every shared object (`0` "not found").
+`Serve to the network`, and over the bridge library
+`timeline.clip.split` and `WEB_PREVIEW_NOT_READY` — the page and the server the
+commits after the first package added. `dpkg-deb -x` and `ldd` over the extracted
+binary resolves every shared object (`0` "not found").
 
 ## What is not verified
 
