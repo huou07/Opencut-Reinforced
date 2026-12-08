@@ -8106,6 +8106,51 @@ Neither is done here. The two lanes keep their new travel step (which is a real 
 asset is reachable at 3.0 on a wide window) and remain red at 3.0 in the rail, which is the
 honest state of a panel whose furniture does not fit.
 
+## 153. A close the shell asked for was reported back as a session that ended on its own
+
+`save-reopen`, `reopen-twice` and `clip-speed` all failed at 3.0 on `step N (tap) not_hittable:
+{'key_regex': '^recent-project-'}` with the witness chain ending in
+`RenderAnimatedOpacity -> RenderClipRect`, which §148/§98 recorded as the message band and left
+open as a design decision. It is a product defect with a smaller cause than the band's size.
+
+`_handleProjectEvent` (`apps/or_app/lib/shell/app_shell.dart`) treats `event.kind ==
+'session_closing'` as news:
+
+```dart
+if (event.kind == 'session_closing') {
+  _clearActiveProject(session);
+  _showUnavailable('The attached local project session was closed.');
+  return;
+}
+```
+
+But closing a project emits that same event, so every ordinary Close — and every Close the shell
+itself performs to switch projects — put `The attached local project session was closed.` over a
+session nobody had ended but the person. On the Projects screen that band lands over the Recent
+Projects rows, which is exactly the row these three lanes then had to tap.
+
+The shell now knows which closes it asked for: a `_sessionBeingClosed` field, set by
+`_closeSessionOnPurpose(session, {required bool discardUnsaved, bool discardRecoveryCheckpoint})`,
+which the three deliberate closes (`_leaveCurrentProject`'s clean and discard paths, and the tab
+close) call instead of `widget.projectGateway.close`. The handler reads it once and shows the
+sentence **only when the shell did not ask**, which is the case the sentence describes: a runtime
+that ended the session under the window.
+
+All three lanes pass at 3.0 with **no pump past the band** — the earlier attempt added
+`pump 4500` before the tap and passed, which is the wrong fix because it makes the lane wait out a
+message a person would still have to dismiss.
+
+`projects-screen` also gained `scrollKey: const ValueKey('projects-scroll')` in
+`OrPageLayout` (`apps/or_app/lib/screens/projects_screen.dart`), like `home-scroll`,
+`library-scroll` and `settings-scroll`: at 3.0 the Workspace panel above Recent Projects puts the
+first recent row at `top 1069` in an 800 px window, so a lane had no way to travel to it. The
+three lanes now `scroll_until` that key.
+
+**What this leaves.** §98 stands: an *editor*-scope message still covers the timeline's own
+controls (`editor-journey` still fails at `step 16 (tap) not_hittable: timeline-empty-import-media`),
+and the fix there is the `guidance` slot the timeline toolbar already has. That is unchanged by
+this section, which only stopped the shell from speaking when it had nothing to report.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

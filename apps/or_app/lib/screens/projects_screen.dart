@@ -62,6 +62,14 @@ class ProjectsScreen extends StatelessWidget {
     return OrPageLayout(
       title: 'Projects',
       subtitle: 'Create or open an .orproj project',
+      // Named so a scenario can travel this page instead of guessing at the first
+      // Scrollable. Measured 2026-12-08 at `text_scale: 3.0`: the Workspace panel
+      // above Recent Projects is tall enough that the first recent row is built at
+      // `top 1069` in a 800 px window, and `save-reopen`, `reopen-twice` and
+      // `clip-speed` all answered `not_hittable … covered by RenderAnimatedOpacity`,
+      // which is a tap refused over a row it cannot reach. `home`, `library` and
+      // `settings` already carry this key for the same reason.
+      scrollKey: const ValueKey('projects-scroll'),
       action: canPickProjects
           ? FilledButton.icon(
               key: const ValueKey('projects-new-project'),

@@ -781,6 +781,40 @@ class _AppShellState extends State<AppShell> {
   late final AutosaveController _autosave;
   Future<void> _eventQueue = Future<void>.value();
   BigInt _lastEventSequence = BigInt.zero;
+
+  /// The session this shell is closing on purpose, if any.
+  ///
+  /// Closing a project emits the runtime's own `session_closing` event, so the
+  /// handler below cannot tell "the runtime ended this session" from "a person
+  /// asked to close it" by the event alone — and it read both as the former,
+  /// which put `The attached local project session was closed.` over the screen
+  /// after an ordinary Close/Open/Close. Measured 2026-12-08 through
+  /// `scripts/ui_scenarios/save-reopen.json` at `text_scale: 3.0`: the band sat
+  /// over the Recent Projects row the lane then had to tap, and the tap was
+  /// refused with `not_hittable … covered by RenderAnimatedOpacity`. Set just
+  /// before the close and read once, in the handler, where a message about a
+  /// session nobody ended but the runtime is the only honest one to show.
+  Object? _sessionBeingClosed;
+
+  /// Closes [session] the way the shell means to, so the event it raises is not
+  /// reported back as something that happened TO the project.
+  Future<void> _closeSessionOnPurpose(
+    ProjectSessionHandle session, {
+    required bool discardUnsaved,
+    bool discardRecoveryCheckpoint = false,
+  }) async {
+    _sessionBeingClosed = session;
+    try {
+      await widget.projectGateway.close(
+        session,
+        discardUnsaved: discardUnsaved,
+        discardRecoveryCheckpoint: discardRecoveryCheckpoint,
+      );
+    } finally {
+      if (identical(_sessionBeingClosed, session)) _sessionBeingClosed = null;
+    }
+  }
+
   bool _busy = false;
 
   /// Set while a freshly created project still has to open its template's
@@ -3925,7 +3959,7 @@ class _AppShellState extends State<AppShell> {
       final path = _activeProjectPath;
       if (path != null && !await _syncBeforeClose(path)) return false;
       if (beforeClose != null && !await beforeClose()) return false;
-      await widget.projectGateway.close(session, discardUnsaved: false);
+      await _closeSessionOnPurpose(session, discardUnsaved: false);
       _clearActiveProject(session);
       return true;
     }
@@ -3964,7 +3998,7 @@ class _AppShellState extends State<AppShell> {
       }
     }
     if (beforeClose != null && !await beforeClose()) return false;
-    await widget.projectGateway.close(
+    await _closeSessionOnPurpose(
       session,
       discardUnsaved: choice == _LeaveChoice.discard,
       discardRecoveryCheckpoint: choice == _LeaveChoice.discard,
@@ -4151,8 +4185,16 @@ class _AppShellState extends State<AppShell> {
     _lastEventSequence = event.sequence;
 
     if (event.kind == 'session_closing') {
+      // A close this shell asked for is not news: the window is already moving
+      // away from the project, and a message about it covers whatever the person
+      // opens next. Only a session the runtime ended on its own is a refusal
+      // sentence worth a band.
+      final intended = identical(_sessionBeingClosed, session);
+      if (intended) _sessionBeingClosed = null;
       _clearActiveProject(session);
-      _showUnavailable('The attached local project session was closed.');
+      if (!intended) {
+        _showUnavailable('The attached local project session was closed.');
+      }
       return;
     }
     if (event.kind == 'project_changed' || event.kind == 'project_saved') {
@@ -9368,7 +9410,7 @@ class _AppShellState extends State<AppShell> {
         }
       }
     }
-    await widget.projectGateway.close(
+    await _closeSessionOnPurpose(
       tab.session,
       discardUnsaved: true,
       discardRecoveryCheckpoint: true,
