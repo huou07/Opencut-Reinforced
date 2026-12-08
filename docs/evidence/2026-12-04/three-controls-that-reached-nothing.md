@@ -6926,6 +6926,49 @@ that exists and refuses) still passes, so the sweep still collects what it shoul
 that had failed once passed on re-run; the gate is the only place the race appeared,
 which is why the lane asserts the mechanism rather than the symptom.
 
+## 129. The skill provider published a Windows path its own contract rejects
+
+Section 126 made `scripts/check-repo.sh` run the satellite catalogues' suites. The
+next Windows gate failed `hygiene` on
+`FAIL: tooling/dsh-or-skills: its own test suite failed (cd tooling/dsh-or-skills && node --test)`,
+and the suite's own words were:
+
+```
+AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  assert.ok(candidate.locator.path.endsWith('/SKILL.md'))
+    at TestContext.<anonymous> (file:///C:/Users/hp/or-verify/tooling/dsh-or-skills/test/provider.test.mjs:56:12)
+```
+
+`tooling/dsh-or-skills/lib/provider.js` built the skill path with `node:path`'s
+`join`, which answers `C:\Users\hp\or-verify\tooling\dsh-or-skills\skills\…\SKILL.md`
+on Windows, and published that string as the candidate's `locator.path`,
+`resourceBase.path` and `path`. Those three are the candidate CONTRACT the catalog
+reads, and the contract says the path ends with `/SKILL.md`. So on Windows the
+provider handed every consumer a path its own documentation rejects; Debian and macOS
+passed because `join` produces forward slashes there.
+
+**The fix** is one rule with a name: `publishedPath(path)`, exported from
+`tooling/dsh-or-skills/lib/provider.js`, which answers `path.replaceAll('\\', '/')`
+and is applied where the scan builds the path. Node reads a forward-slash path on
+Windows without complaint, so one spelling serves both hosts, and nothing downstream
+changed.
+
+**Why the existing lane could not have caught it locally.** The lane asserted
+`endsWith('/SKILL.md')` through a REAL scan of this repository, and on Linux `join`
+never emits a backslash — so the assertion was green on the host where the bug was
+written and red only on the host that runs it in anger. That is the same shape as the
+earlier Windows-only failures (section 75's `path.endsWith('test/gateway_contract_test.dart')`,
+section 118's `support/timeline_labels.dart`): a check whose subject is a platform,
+written and proven on one. The rule is therefore a function a lane can call with a
+Windows string on any host:
+`publishedPath('a\\b\\SKILL.md') == 'a/b/SKILL.md'` and
+`publishedPath('C:\\Users\\hp\\skills\\or-rust\\SKILL.md') == 'C:/Users/hp/skills/or-rust/SKILL.md'`,
+plus a scan-wide assertion that no published path carries a backslash.
+
+**Proven red on this host** by making `publishedPath` the identity: the rule lane
+answers `Expected: "a/b/SKILL.md" / Actual: "a\\b\\SKILL.md"` and the suite reports
+7 pass / 1 fail. With the rule restored: 8 tests, 8 pass.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

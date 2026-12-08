@@ -99,6 +99,23 @@ export function parseSkillDocument(text, path) {
  * holds a handful of small files, and always-fresh state removes the whole class
  * of stale-cache bugs while an operator edits skill bodies.
  */
+/**
+ * A path as this provider publishes it: forward slashes, on every host.
+ *
+ * `join` answers a backslash path on Windows, and these strings are PART OF THE
+ * CANDIDATE CONTRACT -- `locator.path`, `resourceBase.path` and `path` are read by the
+ * catalog, which expects `/SKILL.md`. A Windows consumer was therefore handed a path
+ * its own contract rejects: the Windows gate failed with
+ * `assert.ok(candidate.locator.path.endsWith('/SKILL.md'))` while Debian and macOS
+ * passed. Node reads a forward-slash path on Windows without complaint, so one
+ * spelling serves both, and this function is exported so a lane can prove the rule on
+ * a Linux host -- `join` never produces a backslash there, so asserting it only
+ * through a real scan could never be red on the host that writes the code.
+ */
+export function publishedPath(path) {
+  return path.replaceAll('\\', '/')
+}
+
 export function createOrSkillProvider({ skillDir, providerName, rank, logger }) {
   if (typeof skillDir !== 'string' || skillDir === '') throw new TypeError('skillDir is required')
   if (typeof providerName !== 'string' || providerName === '') throw new TypeError('providerName is required')
@@ -140,7 +157,7 @@ export function createOrSkillProvider({ skillDir, providerName, rank, logger }) 
     const documents = []
     const seen = new Set()
     for (const directory of directories) {
-      const path = join(skillDir, directory, 'SKILL.md')
+      const path = publishedPath(join(skillDir, directory, 'SKILL.md'))
       let doc
       try {
         doc = parseSkillDocument(await readFile(path, 'utf8'), path)
