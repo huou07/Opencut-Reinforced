@@ -1,0 +1,108 @@
+# Remote Web Surface
+
+Last reviewed: 2026-12-08
+
+Scope: how one open project is served to a browser on another machine, what the
+page can do, and what it deliberately cannot. The trust question is settled in
+[security-boundaries.md](../architecture/security-boundaries.md); the decision is
+[ADR 0027](../adr/0027-a-remote-browser-is-a-second-view-not-a-second-editor.md).
+Platform support in this branch is Linux only.
+
+## What it is
+
+A browser can open a project that is running on the host machine, see its current
+timeline and viewer, and make the same edits a window makes — because the page is a
+client of the same Rust core, not a copy of the editor. "Remote" here means a second
+screen for one project, never a second project.
+
+Off by default. Settings → General → Remote (web) turns it on, chooses the port, and
+shows the address to open.
+
+## Using it
+
+1. Open the project in OR on the host.
+2. Settings → General → Remote (web) → **Serve to the network**.
+3. Open the address the row shows (`http://<host-ip>:8737/` by default) in a browser
+   on another machine, on the same LAN or VPN.
+
+The address is the host's own outbound-facing address, chosen by asking the kernel
+for the route it would take to the internet, so a wildcard bind never prints
+`0.0.0.0` as something to type. **Copy address** puts it on the clipboard.
+
+The surface stops with the project, with the window, or with the switch. Turning the
+switch off releases the port immediately.
+
+## What the page does
+
+- **Timeline** — media, video and audio tracks, clips drawn from the project's own
+  models, ruler, playhead, selection. Clips are read page-by-page through
+  `timeline.clips`, because the core caps a page at 100.
+- **Viewer** — a frame for the playhead, relayed from the desktop preview runtime,
+  with a scrub bar and a timecode. Dragging the scrub bar seeks; the frame is
+  re-asked once the drag settles rather than on every pixel.
+- **Media library** — the project's media, by name and duration, served by
+  `media.list`.
+- **Inspector** — the selected clip's name, track, start, duration and trim, read
+  from the timeline model the page already has.
+- **Save** — writes the project where the host writes it. The project file never
+  travels.
+- **Live updates** — `GET /api/events` is a server-sent event stream carrying the
+  host's own `ProjectChanged`/`ProjectSaved`/`SessionClosing` events, so an edit made
+  at the window appears in the page without a reload, and a changed revision reloads
+  the timeline.
+
+The page is hand-written HTML, CSS and JavaScript, embedded in the binary. There is
+no framework, no bundler, no CDN and no build step: opening the address is enough. Its
+colour tokens are the desktop app's own, and its layout mirrors the editor — topbar,
+tool rail, media panel, viewer, inspector, timeline.
+
+## What it deliberately does not do
+
+- **No authentication.** A token or login was refused for this branch: the surface is
+  opt-in, it binds the machine's interfaces on purpose so a VPN peer reaches it, and
+  the person who enables it is the person who owns the network. Enabling the surface
+  is the consent.
+- **No second editor.** The page carries no timeline logic. Every mutation is an
+  `ApplicationRequest` dispatched into `or_ipc::SharedProjectHost`, the same handle
+  the window holds, so the rules of an edit live in exactly one place.
+- **No file server.** Media is served as bytes for a `MediaId` the project itself
+  names, honouring one byte range. A path is never sent to the client and no route
+  opens an arbitrary one.
+- **No export on the client.** Export runs on the host and writes where the host
+  writes; `POST /api/export/start` is the host's own job. The original media file
+  stays on the host, unmodified.
+
+## Where it lives
+
+| Piece | Path |
+|---|---|
+| Socket, routes, byte ranges, SSE, embedded assets | `crates/or_web/src/{http,server}.rs`, `crates/or_web/assets/` |
+| The page | `crates/or_web/assets/{index.html,app.css,app.js}` |
+| Shared host handle | `crates/or_ipc/src/live_host.rs` (`SharedProjectHost`) |
+| Toggle, frame relay, address choice | `crates/or_app_bridge/src/api/web_surface.rs` |
+| Settings row | `apps/or_app/lib/screens/web_surface_panel.dart` |
+| Gateway verbs | `apps/or_app/lib/project/{project_gateway,rust_project_gateway}.dart` |
+
+## Failure states
+
+| State | What the person sees |
+|---|---|
+| `WEB_BIND_FAILED` | "Port N is already in use on this machine." The switch stays off. |
+| `WEB_INVALID_ADDRESS` | The row names the bad host and the port it was given. |
+| No project open | "Open a project to serve it to a browser on this network." No switch. |
+| Session closing | Routes answer `503 WEB_SESSION_CLOSING`; the page shows the host's own message. |
+| Preview unavailable | `/api/preview/frame` answers `503 WEB_PREVIEW_UNAVAILABLE`; the viewer shows the placeholder instead of a broken image. |
+| Stale revision | `409` with the current revision; the page reloads the timeline rather than overwriting. |
+
+## Verification
+
+- `cargo test -p or_web` — 11 unit lanes (ranges, content types, request parsing) and
+  19 integration lanes over a real socket (query parity, a command reaching the live
+  project, `409` on a stale revision, 206/416/whole-file media, SSE `project_changed`,
+  save, 404/405, port release, frame relay `503`/`400`, media paging).
+- `cargo test -p or_app_bridge --test web_surface` — 8 lanes through the app's own
+  handle: start/stop, idempotent start, invalid address, a rename over HTTP reaching
+  `handle.summary()`, the page and both assets, save writing the file on disk, the
+  frame relay's three answers, and a malformed body.
+- `flutter test test/settings_screen_test.dart` — the Settings row's four lanes,
+  including the 200 % text phone layout.

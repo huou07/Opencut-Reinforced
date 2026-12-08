@@ -21,6 +21,7 @@ import '../updates/resource_center_panel.dart';
 import '../updates/external_tools_panel.dart';
 import '../updates/runtime_setup_panel.dart';
 import '../widgets/or_widgets.dart';
+import 'web_surface_panel.dart';
 
 enum SettingsSection {
   resources,
@@ -50,10 +51,22 @@ class SettingsScreen extends StatefulWidget {
     this.onManageSpeechModels,
     this.assistant,
     this.pickCompanionInput,
+    this.projectGateway,
+    this.session,
   });
 
   final CoreGateway gateway;
   final ProjectReadModel? project;
+
+  /// The gateway that owns the embedded web surface, or null when this screen is
+  /// built in a test that has no project plumbing.
+  final ProjectGateway? projectGateway;
+
+  /// The session a browser would be served, or null when no project is open.
+  ///
+  /// The Settings row starts and stops a server over this session; it never names
+  /// a project of its own.
+  final ProjectSessionHandle? session;
 
   /// The window's one store for editor preferences.
   ///
@@ -264,6 +277,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _generalSection(),
+        if (widget.projectGateway != null) ...[
+          const SizedBox(height: OrSpacing.x3),
+          WebSurfacePanel(
+            gateway: widget.projectGateway!,
+            session: widget.session,
+          ),
+        ],
         const SizedBox(height: OrSpacing.x3),
         _editorPanel(),
       ],

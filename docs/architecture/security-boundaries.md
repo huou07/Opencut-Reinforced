@@ -32,6 +32,31 @@ Protocol v1 is local-only (Unix socket / Windows named pipe), owner-only, with a
 random per-server token and no TCP/HTTP fallback. It is not a boundary against
 malicious code running as the same OS user.
 
+## Embedded web surface
+
+The web surface (`crates/or_web`, Settings → General → Remote (web)) is a
+**deliberately unauthenticated** door onto one open project, bound to
+`0.0.0.0:8737` by default so a machine on the same VPN can reach it. It is off
+until a person turns it on, and the host and port are theirs to choose.
+
+It is not a weaker path than the CLI beside it, and it grants nothing the CLI does
+not already grant: every route dispatches the application's own
+`ApplicationRequest` into the same `SharedProjectHost`, so commands are validated,
+permission-checked and revision-checked there, and a stale tab is refused with the
+current revision. What it adds is reachability, not authority.
+
+Two consequences are accepted rather than mitigated:
+
+- Anyone who can route to the port can edit the project the window has open. There
+  is no token, no login and no per-client revocation. The boundary is the network
+  the person put the service on — loopback, a home LAN, or a VPN — and enabling the
+  surface is the consent.
+- Media is served as bytes from the project's own `MediaSourceRef` and nothing else.
+  A path is never handed to the client, and no route reads an arbitrary path, so the
+  door cannot be turned into a file server for the host.
+
+Export still runs on the host and still writes where the host writes.
+
 ## Agent surface
 
 Agents are clients of the same structured commands and queries as humans. A

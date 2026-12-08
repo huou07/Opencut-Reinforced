@@ -1770,6 +1770,8 @@ class _AppShellState extends State<AppShell> {
     AppDestination.settings => SettingsScreen(
       gateway: widget.gateway,
       project: _activeProject,
+      projectGateway: widget.projectGateway,
+      session: _activeSession,
       editorSettingsStore: _editorSettingsStore,
       onCopyDescriptor: _copyDescriptorPath,
       onOpenEditorPreview: () => _select(AppDestination.editorPreview),

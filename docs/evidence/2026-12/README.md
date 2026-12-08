@@ -6,6 +6,12 @@ Scope: every dated receipt written in 2026-12, newest day first. The index for t
 whole tree is [../README.md](../README.md); the reporting vocabulary is in
 [../../operations/verification.md](../../operations/verification.md).
 
+## 2026-12-08
+
+| Receipt | Read it when | Filepath |
+|---|---|---|
+| A browser is a second view of one project | you are changing the embedded web surface, its toggle or a route behind it; the page's own three defects are measured here | `docs/evidence/2026-12-08/a-browser-is-a-second-view-of-one-project.md` |
+
 ## 2026-12-06
 
 | Receipt | Read it when | Filepath |

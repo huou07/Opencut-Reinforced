@@ -1,0 +1,336 @@
+//! The embedded web surface as the app sees it: a toggle and three verbs.
+//!
+//! The routes, the socket and the page live in `or_web`. This module is the
+//! wiring, and it exists for two reasons the crate boundary makes concrete:
+//!
+//! - The frame relay needs the preview runtime and the PNG encoder, both of which
+//!   belong to this crate; `or_web` must not link the renderer or the GPU.
+//! - The toggle needs the live project's host, which only this crate's
+//!   `ProjectHostHandle` owns.
+//!
+//! Nothing here decides what an edit means. A request that arrives over HTTP is
+//! dispatched by `or_web` into the host's own validated path, exactly as the
+//! desktop window dispatches it.
+
+use std::sync::Arc;
+
+use flutter_rust_bridge::frb;
+use or_core::RationalTime;
+use or_web::{
+    FrameError, FrameRequest, PreviewFrameHandler, WebServer, WebServerConfig, WebServerError,
+};
+
+use super::project::{ProjectBridgeError, ProjectHostHandle};
+
+/// The listening surface plus the settings the row remembers between toggles.
+///
+/// One lock for the whole thing: a state read that took two would be able to see a
+/// server with a stale address.
+#[derive(Default)]
+#[frb(ignore)]
+pub(crate) struct WebSurfaceSlot {
+    pub(crate) server: Option<WebServer>,
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) address: Option<String>,
+}
+
+impl WebSurfaceSlot {
+    /// The surface as it stands before anything has been started.
+    pub(crate) fn stopped() -> Self {
+        Self {
+            server: None,
+            // The product default: the feature exists to be opened from the machine
+            // next to this one, and loopback would make it look broken on exactly
+            // the network it is for.
+            host: "0.0.0.0".to_owned(),
+            port: 8737,
+            address: None,
+        }
+    }
+}
+
+/// What the Settings row shows and the generated Dart binding carries.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WebSurfaceState {
+    /// Whether the listener is up.
+    pub running: bool,
+    /// The address a person can open, which differs from the bind address when the
+    /// host is every interface and the port was chosen by the operating system.
+    pub address: Option<String>,
+    /// The host the surface binds. Kept even while stopped, so the row remembers
+    /// what it will do next.
+    pub host: String,
+    /// The port the surface is on, or will ask for.
+    pub port: u16,
+    /// Connections served since this surface started.
+    pub connections: u64,
+}
+
+/// The address a browser on another machine would use.
+///
+/// A `0.0.0.0` bind is correct and unusable as a link: the same value pasted into
+/// a browser means "this machine". The address the kernel would leave by is what a
+/// VPN peer can actually reach, and reporting it is the difference between a toggle
+/// that helps and a toggle that makes a person go read `ip addr`.
+fn reachable_address(host: &str, port: u16) -> String {
+    if host != "0.0.0.0" && host != "::" {
+        return format!("{host}:{port}");
+    }
+    // A UDP "connect" to a documentation-range address sends nothing; it only makes
+    // the kernel choose the interface it would route by.
+    let chosen = std::net::UdpSocket::bind("0.0.0.0:0")
+        .and_then(|socket| {
+            socket.connect("192.0.2.1:9")?;
+            socket.local_addr()
+        })
+        .map(|address| address.ip().to_string())
+        .unwrap_or_else(|_| "127.0.0.1".to_owned());
+    format!("{chosen}:{port}")
+}
+
+/// The frame relay: ask the live preview runtime for the picture at a time.
+///
+/// It holds the runtime, the session it previews and the PNG path. It does not hold
+/// a `ProjectHostHandle`: a handle owns the project's shutdown, and a server that
+/// outlived it would be a surface drawing a project nobody is editing any more.
+struct HostFrameRelay {
+    runtime: Arc<crate::preview::PreviewRuntime>,
+    session: or_ipc::SharedProjectHost,
+}
+
+impl PreviewFrameHandler for HostFrameRelay {
+    fn frame_png(&self, request: FrameRequest) -> Result<Vec<u8>, FrameError> {
+        let numerator = request.numerator;
+        let denominator = u32::try_from(request.denominator).map_err(|_| FrameError {
+            code: "WEB_INVALID_TIME".to_owned(),
+            message: "the denominator must be a positive 32-bit value".to_owned(),
+        })?;
+        let time = RationalTime::new(numerator, denominator).map_err(|error| FrameError {
+            code: "WEB_INVALID_TIME".to_owned(),
+            message: error.to_string(),
+        })?;
+        // A borrowed host is the same session, not a second one: the render sees the
+        // project the desktop window is editing, at the revision it is editing.
+        let borrowed = self.session.borrowed_host();
+        self.runtime
+            .seek(&borrowed, time)
+            .map_err(|error| FrameError {
+                code: error.code,
+                message: error.message,
+            })?;
+        let lease = crate::viewer_texture::acquire_latest().ok_or_else(|| FrameError {
+            code: "WEB_PREVIEW_NOT_READY".to_owned(),
+            message: "the runtime has not published a frame at that position".to_owned(),
+        })?;
+        let descriptor = lease.descriptor();
+        let scaled = scale_rgba(
+            lease.pixels(),
+            descriptor.width(),
+            descriptor.height(),
+            request.max_width,
+        );
+        or_render::motion::encode_png(scaled.width, scaled.height, &scaled.pixels).map_err(
+            |error| FrameError {
+                code: error.code().to_owned(),
+                message: "the frame could not be encoded as a PNG".to_owned(),
+            },
+        )
+    }
+}
+
+struct ScaledFrame {
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+}
+
+/// Box-samples a frame down to `max_width`, leaving a smaller one alone.
+///
+/// The adapter stores premultiplied BGRA; a PNG carries straight RGBA. Both
+/// conversions happen here, once, at the boundary — not in the page, and not in an
+/// encoder that only knows about straight colour.
+fn scale_rgba(pixels: &[u8], width: u32, height: u32, max_width: u32) -> ScaledFrame {
+    let target_width = width.min(max_width).max(1);
+    let target_height = if target_width == width {
+        height
+    } else {
+        ((u64::from(height) * u64::from(target_width)) / u64::from(width.max(1))).max(1) as u32
+    };
+    let mut out = Vec::with_capacity(target_width as usize * target_height as usize * 4);
+    for y in 0..target_height {
+        let source_y = (u64::from(y) * u64::from(height)) / u64::from(target_height);
+        for x in 0..target_width {
+            let source_x = (u64::from(x) * u64::from(width)) / u64::from(target_width);
+            let index = ((source_y * u64::from(width) + source_x) * 4) as usize;
+            let (blue, green, red, alpha) = (
+                pixels[index],
+                pixels[index + 1],
+                pixels[index + 2],
+                pixels[index + 3],
+            );
+            let (red, green, blue) = unpremultiply(red, green, blue, alpha);
+            out.extend_from_slice(&[red, green, blue, alpha]);
+        }
+    }
+    ScaledFrame {
+        width: target_width,
+        height: target_height,
+        pixels: out,
+    }
+}
+
+/// Undoes the adapter's premultiplied alpha for one pixel.
+fn unpremultiply(red: u8, green: u8, blue: u8, alpha: u8) -> (u8, u8, u8) {
+    if alpha == 0 {
+        return (0, 0, 0);
+    }
+    if alpha == 255 {
+        return (red, green, blue);
+    }
+    let scale = |channel: u8| {
+        ((u32::from(channel) * 255 + u32::from(alpha) / 2) / u32::from(alpha)).min(255) as u8
+    };
+    (scale(red), scale(green), scale(blue))
+}
+
+impl ProjectHostHandle {
+    /// Starts the embedded surface for this project, or reports the running one.
+    ///
+    /// The server shares THIS handle's session rather than opening the project a
+    /// second time: two sessions over one file are two revisions, and the second
+    /// edit would be validated against a base that stopped being true.
+    pub fn start_web_surface(
+        &self,
+        host: String,
+        port: u16,
+    ) -> Result<WebSurfaceState, ProjectBridgeError> {
+        let mut slot = self
+            .web_surface
+            .lock()
+            .map_err(|_| web_error("WEB_STATE_UNAVAILABLE", "the web surface is not reachable"))?;
+        if slot.server.is_some() {
+            // The slot is already held; reading the state needs the same lock the
+            // caller is holding, so answer from the slot rather than re-entering.
+            return Ok(WebSurfaceState {
+                running: true,
+                address: slot.address.clone(),
+                host: slot.host.clone(),
+                port: slot.port,
+                connections: slot
+                    .server
+                    .as_ref()
+                    .map_or(0, |server| server.status().connections),
+            });
+        }
+        let relay = Arc::new(HostFrameRelay {
+            runtime: Arc::clone(&self.preview_runtime),
+            session: self.host.shared_handle(),
+        });
+        let server = WebServer::start(
+            self.host.shared_handle(),
+            &WebServerConfig {
+                host: host.clone(),
+                port,
+            },
+            Some(relay as Arc<dyn PreviewFrameHandler>),
+        )
+        .map_err(|error| match error {
+            WebServerError::InvalidAddress(address) => {
+                web_error("WEB_INVALID_ADDRESS", &format!("{address} cannot be bound"))
+            }
+            WebServerError::Bind(failure) => web_error("WEB_BIND_FAILED", &failure.to_string()),
+        })?;
+        let bound = server.address().port();
+        let address = reachable_address(&host, bound);
+        slot.server = Some(server);
+        slot.host = host.clone();
+        slot.port = bound;
+        slot.address = Some(address.clone());
+        Ok(WebSurfaceState {
+            running: true,
+            address: Some(address),
+            host,
+            port: bound,
+            connections: 0,
+        })
+    }
+
+    /// Stops the listener and forgets the advertised address.
+    pub fn stop_web_surface(&self) -> Result<WebSurfaceState, ProjectBridgeError> {
+        let mut slot = self
+            .web_surface
+            .lock()
+            .map_err(|_| web_error("WEB_STATE_UNAVAILABLE", "the web surface is not reachable"))?;
+        if let Some(mut server) = slot.server.take() {
+            server.stop();
+        }
+        slot.address = None;
+        Ok(WebSurfaceState {
+            running: false,
+            address: None,
+            host: slot.host.clone(),
+            port: slot.port,
+            connections: 0,
+        })
+    }
+
+    /// What the Settings row should currently say.
+    pub fn web_surface_state(&self) -> Result<WebSurfaceState, ProjectBridgeError> {
+        let slot = self
+            .web_surface
+            .lock()
+            .map_err(|_| web_error("WEB_STATE_UNAVAILABLE", "the web surface is not reachable"))?;
+        Ok(match slot.server.as_ref() {
+            Some(server) => {
+                let status = server.status();
+                WebSurfaceState {
+                    running: status.running,
+                    address: slot.address.clone(),
+                    host: slot.host.clone(),
+                    port: slot.port,
+                    connections: status.connections,
+                }
+            }
+            None => WebSurfaceState {
+                running: false,
+                address: None,
+                host: slot.host.clone(),
+                port: slot.port,
+                connections: 0,
+            },
+        })
+    }
+}
+
+fn web_error(code: &str, message: &str) -> ProjectBridgeError {
+    ProjectBridgeError {
+        code: code.to_owned(),
+        message: message.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{reachable_address, unpremultiply};
+
+    #[test]
+    fn a_specific_host_is_reported_verbatim() {
+        assert_eq!(reachable_address("127.0.0.1", 8737), "127.0.0.1:8737");
+    }
+
+    #[test]
+    fn a_wildcard_bind_reports_an_address_a_peer_can_open() {
+        let address = reachable_address("0.0.0.0", 8737);
+        assert!(address.ends_with(":8737"), "{address}");
+        assert!(!address.starts_with("0.0.0.0"), "{address}");
+    }
+
+    #[test]
+    fn premultiplied_colour_comes_back_to_full_range() {
+        assert_eq!(unpremultiply(128, 64, 32, 255), (128, 64, 32));
+        assert_eq!(unpremultiply(0, 0, 0, 0), (0, 0, 0));
+        // 128 premultiplied by half alpha is 64; doubling it is back to 128.
+        assert_eq!(unpremultiply(64, 32, 16, 128), (128, 64, 32));
+    }
+}

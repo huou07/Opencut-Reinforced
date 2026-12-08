@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OR — remote editor</title>
+    <link rel="stylesheet" href="/app.css" />
+  </head>
+  <body>
+    <!-- The same three-column shape as the desktop editor: tools on the left,
+         viewer in the middle, inspector on the right, timeline underneath. The
+         frame is the same frame; only the pixels changed hands. -->
+    <main class="shell">
+      <header class="topbar">
+        <span class="wordmark">OR</span>
+        <span class="project-name" id="project-name">No project</span>
+        <span class="spacer"></span>
+        <span class="status" id="status">connecting</span>
+        <span class="revision" id="revision"></span>
+        <button class="button" id="save" type="button">Save</button>
+      </header>
+
+      <section class="upper">
+        <nav class="rail" aria-label="Tools">
+          <button class="rail-item is-selected" data-tool="Media" type="button">Media</button>
+          <button class="rail-item" data-tool="Text" type="button">Text</button>
+          <button class="rail-item" data-tool="Audio" type="button">Audio</button>
+          <button class="rail-item" data-tool="Motion" type="button">Motion</button>
+          <button class="rail-item" data-tool="Scopes" type="button">Scopes</button>
+          <button class="rail-item" data-tool="Levels" type="button">Levels</button>
+        </nav>
+
+        <section class="panel left-panel" id="left-panel" aria-live="polite">
+          <h2 class="panel-title">Media library</h2>
+          <div class="panel-body" id="media-list"></div>
+        </section>
+
+        <section class="viewer">
+          <div class="viewer-stage">
+            <img id="frame" alt="" />
+            <p class="viewer-empty" id="viewer-empty">
+              No frame yet — open a clip on the timeline.
+            </p>
+          </div>
+          <div class="transport">
+            <button class="button" id="play" type="button">Play</button>
+            <input
+              class="scrub"
+              id="scrub"
+              type="range"
+              min="0"
+              max="1"
+              step="0.001"
+              value="0"
+              aria-label="Playhead"
+            />
+            <output class="timecode" id="timecode">00:00:00:00</output>
+          </div>
+        </section>
+
+        <section class="panel right-panel" id="inspector">
+          <h2 class="panel-title">Inspector</h2>
+          <div class="panel-body" id="inspector-body"></div>
+        </section>
+      </section>
+
+      <div class="resize" role="separator" aria-hidden="true"></div>
+
+      <section class="timeline" id="timeline">
+        <div class="timeline-ruler" id="ruler"></div>
+        <div class="timeline-tracks" id="tracks"></div>
+      </section>
+    </main>
+    <script src="/app.js"></script>
+  </body>
+</html>

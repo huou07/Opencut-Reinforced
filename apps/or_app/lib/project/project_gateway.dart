@@ -4290,6 +4290,25 @@ abstract interface class ProjectGateway {
     ProjectReadModel current,
     String name,
   );
+  /// Starts the embedded web surface for this project.
+  ///
+  /// `host` and `port` are the person's; a port of zero asks the operating system
+  /// for a free one, and the returned state names the one it got. A second start
+  /// while the surface is up reports the running surface rather than binding a
+  /// second socket.
+  Future<ProjectWebSurfaceState> startWebSurface(
+    ProjectSessionHandle session, {
+    required String host,
+    required int port,
+  });
+
+  /// Stops the surface. Idempotent: stopping one that is not running answers the
+  /// state it was already in.
+  Future<ProjectWebSurfaceState> stopWebSurface(ProjectSessionHandle session);
+
+  /// What the switch and the address row should say right now.
+  Future<ProjectWebSurfaceState> webSurfaceState(ProjectSessionHandle session);
+
   Future<ProjectActionResult> undo(
     ProjectSessionHandle session,
     ProjectReadModel current,
@@ -5253,4 +5272,35 @@ class MotionMaterializationOutcome {
   final int bytesWritten;
   final String errorCode;
   final String message;
+}
+
+/// What the embedded web surface is doing, as the Settings row draws it.
+///
+/// The address is the one a person can open, which is not the bind address when
+/// the surface listens on every interface: `0.0.0.0` pasted into a browser means
+/// "this machine", so the host reports the address it would actually be reached
+/// on instead.
+class ProjectWebSurfaceState {
+  const ProjectWebSurfaceState({
+    required this.running,
+    required this.address,
+    required this.host,
+    required this.port,
+    required this.connections,
+  });
+
+  /// The row's starting state before the surface has ever been asked: the same
+  /// defaults the core would use, so the port field is not empty on first open.
+  const ProjectWebSurfaceState.stopped()
+    : running = false,
+      address = null,
+      host = '0.0.0.0',
+      port = 8737,
+      connections = 0;
+
+  final bool running;
+  final String? address;
+  final String host;
+  final int port;
+  final int connections;
 }

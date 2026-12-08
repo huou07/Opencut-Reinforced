@@ -17449,6 +17449,43 @@ class ProjectCompositionRenderOutcome {
 }
 
 class _FakeProjectGateway implements ProjectGateway {
+  /// The surface a start or stop answered with, so a lane can drive the Settings
+  /// row without a socket: the panel only reads the state it is handed back.
+  ProjectWebSurfaceState webSurface = const ProjectWebSurfaceState.stopped();
+
+  /// Every start this fake was asked for, in order: host first, then port.
+  List<(String, int)> webSurfaceStarts = [];
+
+  @override
+  Future<ProjectWebSurfaceState> startWebSurface(
+    ProjectSessionHandle session, {
+    required String host,
+    required int port,
+  }) async {
+    webSurfaceStarts.add((host, port));
+    webSurface = ProjectWebSurfaceState(
+      running: true,
+      host: host,
+      port: port,
+      address: '127.0.0.1:$port',
+      connections: 0,
+    );
+    return webSurface;
+  }
+
+  @override
+  Future<ProjectWebSurfaceState> stopWebSurface(
+    ProjectSessionHandle session,
+  ) async {
+    webSurface = const ProjectWebSurfaceState.stopped();
+    return webSurface;
+  }
+
+  @override
+  Future<ProjectWebSurfaceState> webSurfaceState(
+    ProjectSessionHandle session,
+  ) async => webSurface;
+
   /// What a sequence's own timeline answers, so a lane can decide how long a shot is.
   ///
   /// Default empty: a sequence that holds nothing has no length of its own, which is the

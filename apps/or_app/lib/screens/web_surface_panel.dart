@@ -1,0 +1,244 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../design/or_colors.dart';
+import '../design/or_typography.dart';
+import '../design/or_spacing.dart';
+import '../project/project_gateway.dart';
+import '../widgets/or_widgets.dart';
+
+/// The Settings row that turns the embedded web surface on and off.
+///
+/// It is one switch, one port, and the address to open. The surface itself is a
+/// server beside the live project, not a second editor: what a browser does there
+/// is dispatched into the same Rust core this window is using, so an edit made from
+/// the sofa is the edit this window shows.
+///
+/// The panel is deliberately quiet when it cannot work. A session that is gone, or
+/// a gateway that does not implement the surface, draws a sentence rather than a
+/// switch that would fail on press.
+class WebSurfacePanel extends StatefulWidget {
+  const WebSurfacePanel({
+    super.key,
+    required this.gateway,
+    required this.session,
+  });
+
+  final ProjectGateway gateway;
+
+  /// The open project, or null when the window has none.
+  ///
+  /// A surface with no project has nothing to serve, so the panel says so instead
+  /// of offering a switch.
+  final ProjectSessionHandle? session;
+
+  @override
+  State<WebSurfacePanel> createState() => _WebSurfacePanelState();
+}
+
+class _WebSurfacePanelState extends State<WebSurfacePanel> {
+  /// The port the row starts from. The core applies the same default, so a person
+  /// who flips the switch without touching the field gets the port they expect.
+  static const _defaultPort = 8737;
+
+  final TextEditingController _port = TextEditingController(
+    text: '$_defaultPort',
+  );
+  ProjectWebSurfaceState _state = const ProjectWebSurfaceState.stopped();
+  bool _busy = false;
+  String? _failure;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_refresh());
+  }
+
+  @override
+  void didUpdateWidget(WebSurfacePanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.session != widget.session) {
+      unawaited(_refresh());
+    }
+  }
+
+  @override
+  void dispose() {
+    _port.dispose();
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    final session = widget.session;
+    if (session == null) {
+      if (mounted) {
+        setState(() => _state = const ProjectWebSurfaceState.stopped());
+      }
+      return;
+    }
+    try {
+      final state = await widget.gateway.webSurfaceState(session);
+      if (!mounted) return;
+      setState(() {
+        _state = state;
+        _port.text = '${state.port}';
+        _failure = null;
+      });
+    } on ProjectGatewayException catch (error) {
+      if (mounted) setState(() => _failure = error.message);
+    }
+  }
+
+  Future<void> _toggle(bool start) async {
+    final session = widget.session;
+    if (session == null) return;
+    setState(() {
+      _busy = true;
+      _failure = null;
+    });
+    try {
+      final state = start
+          ? await widget.gateway.startWebSurface(
+              session,
+              host: '0.0.0.0',
+              port: int.tryParse(_port.text.trim()) ?? _defaultPort,
+            )
+          : await widget.gateway.stopWebSurface(session);
+      if (!mounted) return;
+      setState(() {
+        _state = state;
+        _port.text = '${state.port}';
+      });
+    } on ProjectGatewayException catch (error) {
+      // A refused bind names the code, so "the port is taken" is distinguishable
+      // from "this build has no surface at all".
+      if (mounted) {
+        setState(() {
+          _failure = error.code == 'WEB_BIND_FAILED'
+              ? 'Port ${_port.text.trim()} is already in use on this machine.'
+              : error.message;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _copyAddress() async {
+    final address = _state.address;
+    if (address == null) return;
+    await Clipboard.setData(ClipboardData(text: 'http://$address/'));
+    if (mounted) {
+      OrSnackBar.show(context, 'Copied http://$address/');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = widget.session;
+    if (session == null) {
+      return const OrPanel(
+        key: ValueKey('settings-web-surface'),
+        title: 'Remote (web)',
+        child: Text(
+          'Open a project to serve it to a browser on this network.',
+          key: ValueKey('settings-web-surface-no-project'),
+          style: TextStyle(
+            color: OrColors.textMuted,
+            fontSize: OrType.metadataSize,
+          ),
+        ),
+      );
+    }
+    final address = _state.address;
+    return OrPanel(
+      key: const ValueKey('settings-web-surface'),
+      title: 'Remote (web)',
+      trailing: OrBadge(_state.running ? 'Listening' : 'Off'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Serves this project to a browser on another machine. It is the same '
+            'project, the same Rust core and the same edits: the page is a second '
+            'view, not a second editor. Listen on every interface so a VPN peer '
+            'can reach it; there is no sign-in.',
+            style: TextStyle(
+              color: OrColors.textSecondary,
+              fontSize: OrType.metadataSize,
+            ),
+          ),
+          const SizedBox(height: OrSpacing.x3),
+          SwitchListTile(
+            key: const ValueKey('settings-web-surface-toggle'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Serve to the network'),
+            subtitle: Text(
+              _state.running
+                  ? 'Listening on port ${_state.port}.'
+                  : 'Off. The port below is used when you turn it on.',
+            ),
+            value: _state.running,
+            onChanged: _busy ? null : (value) => unawaited(_toggle(value)),
+          ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              SizedBox(
+                width: 96,
+                child: TextField(
+                  key: const ValueKey('settings-web-surface-port'),
+                  controller: _port,
+                  enabled: !_state.running && !_busy,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: const InputDecoration(
+                    labelText: 'Port',
+                    isDense: true,
+                  ),
+                ),
+              ),
+              const SizedBox(width: OrSpacing.x3),
+              if (address != null)
+                // Flexible rather than a bare row child: an unbounded address at a
+                // 200 % text setting would otherwise overrun the panel instead of
+                // wrapping inside it.
+                Flexible(
+                  child: SelectableText(
+                    'http://$address/',
+                    key: const ValueKey('settings-web-surface-address'),
+                    style: const TextStyle(
+                      color: OrColors.selection,
+                      fontSize: OrType.metadataSize,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          if (address != null) ...[
+            const SizedBox(height: OrSpacing.x2),
+            OutlinedButton.icon(
+              key: const ValueKey('settings-web-surface-copy'),
+              onPressed: () => unawaited(_copyAddress()),
+              icon: const Icon(Icons.copy_all_outlined, size: 16),
+              label: const Text('Copy address'),
+            ),
+          ],
+          if (_failure != null) ...[
+            const SizedBox(height: OrSpacing.x2),
+            Text(
+              _failure!,
+              key: const ValueKey('settings-web-surface-error'),
+              style: const TextStyle(
+                color: OrColors.danger,
+                fontSize: OrType.metadataSize,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}

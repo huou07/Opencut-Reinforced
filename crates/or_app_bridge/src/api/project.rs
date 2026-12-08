@@ -63,6 +63,11 @@ pub struct ProjectHostHandle {
     pub(crate) media_artifact_service: Option<MediaArtifactService>,
     pub(crate) transcription_service: Option<Arc<TranscriptionService>>,
     pub(crate) preview_runtime: Arc<PreviewRuntime>,
+    /// The embedded web surface, when this build has one and the person has used
+    /// it. A handle that never started the surface carries a stopped slot, so the
+    /// Settings row has something to read.
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    pub(crate) web_surface: std::sync::Mutex<super::web_surface::WebSurfaceSlot>,
 }
 
 /// The composition links beside one project, judged by their sources alone.
@@ -430,6 +435,8 @@ fn start_host(
         media_artifact_service: create_media_artifact_service(),
         transcription_service,
         preview_runtime,
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        web_surface: std::sync::Mutex::new(super::web_surface::WebSurfaceSlot::stopped()),
     })
 }
 
@@ -656,6 +663,15 @@ pub(crate) fn transcription_service_failure(
 }
 impl Drop for ProjectHostHandle {
     fn drop(&mut self) {
+        // The surface is a reader of this project, so it stops before the project
+        // does: a listener that outlived its session would answer every request
+        // with "the session is closing" and never say why.
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        if let Ok(mut slot) = self.web_surface.lock()
+            && let Some(mut server) = slot.server.take()
+        {
+            server.stop();
+        }
         if let Some(service) = self.media_artifact_service.take() {
             service.shutdown();
         }
@@ -4798,6 +4814,8 @@ pub(super) mod tests {
             media_artifact_service: None,
             transcription_service: None,
             preview_runtime: Arc::new(PreviewRuntime::new()),
+            #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+            web_surface: std::sync::Mutex::new(crate::api::web_surface::WebSurfaceSlot::stopped()),
         }
     }
 
@@ -6613,6 +6631,8 @@ mod composition_view_tests {
             media_artifact_service: None,
             transcription_service: None,
             preview_runtime: Arc::new(PreviewRuntime::new()),
+            #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+            web_surface: std::sync::Mutex::new(crate::api::web_surface::WebSurfaceSlot::stopped()),
         };
         let rows = handle.list_compositions().expect("the row");
         assert_eq!(

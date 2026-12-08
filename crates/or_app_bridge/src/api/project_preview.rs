@@ -659,6 +659,8 @@ mod clip_transition_preview_tests {
             media_artifact_service: None,
             transcription_service: None,
             preview_runtime: Arc::new(PreviewRuntime::new()),
+            #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+            web_surface: std::sync::Mutex::new(crate::api::web_surface::WebSurfaceSlot::stopped()),
         }
     }
 

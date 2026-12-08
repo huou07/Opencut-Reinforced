@@ -30,6 +30,15 @@ pub(crate) fn advance_generation(generation: u64) -> bool {
     adapter().advance_generation(generation)
 }
 
+/// The newest published frame, or `None` when the runtime has released none yet.
+///
+/// The lease counts against the adapter's in-flight budget until it is dropped, so
+/// a caller takes one, copies what it needs and lets it go. The web surface's frame
+/// relay is such a caller: it must not hold a lease across an encode.
+pub(crate) fn acquire_latest() -> Option<ViewerFrameLease> {
+    adapter().acquire_latest()
+}
+
 pub(crate) fn publish_rgba_frame(
     generation: u64,
     width: u32,

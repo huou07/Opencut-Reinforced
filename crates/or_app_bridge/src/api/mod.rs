@@ -85,6 +85,8 @@ mod project_transcription;
 pub mod timeline;
 pub mod user_asset;
 pub mod views;
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub mod web_surface;
 pub mod workspace;
 pub mod workspace_session;
 pub use asset_library::*;

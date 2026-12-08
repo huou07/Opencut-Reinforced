@@ -8,7 +8,8 @@ mod windows;
 pub use client::{IpcClientError, LocalIpcClient};
 pub use live_host::{
     ExportRequestHandler, LiveProjectHost, LiveProjectHostError, MotionMaterializeHandler,
-    ProjectHostEvent, ProjectHostEventKind, ProjectSessionIdentity, TranscriptionRequestHandler,
+    ProjectHostEvent, ProjectHostEventKind, ProjectSessionIdentity, SharedProjectHost,
+    TranscriptionRequestHandler,
 };
 pub use protocol::{
     ApplicationSuccess, DescribeResponse, EndpointDescriptor, IpcCommandDescriptor, IpcErrorCode,

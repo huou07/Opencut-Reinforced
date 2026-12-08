@@ -25,6 +25,13 @@ environment gaps. Commands are in [operations/local-lab.md](../operations/local-
   engine's binary messenger for this reason; anything else that registers a
   texture or a channel must do the same. See
   [evidence](../evidence/2026-11-14/linux-viewer-texture-lifetime.md).
+- **Remote web surface.** The embedded server (ADR 0027) listens on
+  `0.0.0.0:8737` when enabled, so a machine on the same tailnet or VPN reaches it
+  without a proxy. The address the Settings row prints is the host's outbound
+  address, found by opening a UDP socket toward `192.0.2.1:9` and reading the local
+  endpoint; on a host with no route out it prints `127.0.0.1`. There is no auth and
+  no firewall rule is added: if the port must be reachable from outside the VPN,
+  that is the person's firewall change, not the app's.
 - **Lane lock.** The native UI lane holds `/tmp/aeh-native-ui-<uid>.lock`. A killed
   lane can leave a child holding it; find the holder with `fuser` and let it exit,
   never delete the lock.

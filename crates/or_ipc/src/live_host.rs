@@ -478,3 +478,138 @@ pub(crate) fn shared_host_state(
         subscribers: Vec::new(),
     }))
 }
+
+/// A live project session that more than one surface can hold.
+///
+/// `LiveProjectHost` is owned: it takes a session, serves it to one caller and
+/// shuts the session down on `Drop`. A second surface that needs the same
+/// session — the desktop window and an embedded web server, for one — cannot
+/// clone that type, and must not open a second `ProjectFileSession`: two sessions
+/// over one file are two revisions, and the second edit would be judged against a
+/// base that stopped being true. This type is the shared form of the same state:
+/// one `Arc`, every caller a client of it.
+///
+/// The handle deliberately exposes the two shapes the owners already speak:
+/// the application contract (`ApplicationRequest`/`ApplicationResponse`) for
+/// edits and queries, and the session verbs (`save`, `checkpoint`, `is_dirty`)
+/// that are not application operations.
+pub struct SharedProjectHost {
+    shared: Arc<Mutex<LiveProjectHostState>>,
+}
+
+impl LiveProjectHost {
+    /// Hands the same session to a second surface without starting local IPC.
+    ///
+    /// `self` keeps its own reference, so dropping either side leaves the other
+    /// serving. Shutdown stays with the owner of the `LiveProjectHost`.
+    pub fn shared_handle(&self) -> SharedProjectHost {
+        SharedProjectHost {
+            shared: Arc::clone(&self.shared),
+        }
+    }
+}
+
+impl SharedProjectHost {
+    /// Serves one application request through the same validated path as IPC.
+    pub fn application(
+        &self,
+        request: ApplicationRequest,
+    ) -> Result<ApplicationResponse, LiveProjectHostError> {
+        let mut state = self.lock_open()?;
+        let before = state.session.session().project_revision();
+        let response = state.handle_application_request(request);
+        let after = state.session.session().project_revision();
+        if after != before {
+            state.publish(ProjectHostEventKind::ProjectChanged);
+        }
+        Ok(response)
+    }
+
+    /// A host-shaped borrow of the same session, for an API that takes an owning
+    /// host.
+    ///
+    /// `PreviewRuntime` takes `&LiveProjectHost` because it borrows the session for
+    /// the length of one render. A second surface — the embedded web server's frame
+    /// relay — runs on its own thread and needs that same borrow without opening a
+    /// second session. This is that borrow: same `Arc`, no IPC server, and dropping
+    /// it closes nothing.
+    pub fn borrowed_host(&self) -> LiveProjectHost {
+        LiveProjectHost {
+            shared: Arc::clone(&self.shared),
+            server: None,
+        }
+    }
+
+    /// The project summary every surface opens with.
+    pub fn describe(&self) -> Result<QueryResult, LiveProjectHostError> {
+        let mut state = self.lock_open()?;
+        let session = &mut state.session;
+        let request = ApplicationRequest::Query(QueryEnvelope {
+            query_id: "project.summary".to_owned(),
+            schema_version: 1,
+            project_id: session.session().project_id(),
+            project_instance_id: session.session().project_instance_id(),
+            arguments: serde_json::json!({}),
+        });
+        match session.handle_application_request(request) {
+            ApplicationResponse::Query(result) => Ok(result),
+            ApplicationResponse::Error(error) => Err(LiveProjectHostError::Operation(error)),
+            _ => Err(LiveProjectHostError::UnexpectedResponse),
+        }
+    }
+
+    /// Writes the live document to its project file.
+    pub fn save(&self) -> Result<ProjectRevision, LiveProjectHostError> {
+        let mut state = self.lock_open()?;
+        state.session.save()?;
+        let revision = state.session.session().project_revision();
+        state.publish(ProjectHostEventKind::ProjectSaved);
+        Ok(revision)
+    }
+
+    /// Writes a recovery checkpoint when the document is dirty.
+    pub fn autosave_checkpoint(&self) -> Result<bool, LiveProjectHostError> {
+        self.lock_open()?
+            .session
+            .autosave_checkpoint()
+            .map_err(Into::into)
+    }
+
+    /// Whether the live document differs from the file on disk.
+    pub fn is_dirty(&self) -> Result<bool, LiveProjectHostError> {
+        Ok(self.lock_open()?.session.is_dirty())
+    }
+
+    /// The evidence stream: one ordered event per revision or save.
+    pub fn subscribe_events(
+        &self,
+    ) -> Result<mpsc::Receiver<ProjectHostEvent>, LiveProjectHostError> {
+        let mut state = self.lock_open()?;
+        let (sender, receiver) = mpsc::channel();
+        state.subscribers.push(sender);
+        Ok(receiver)
+    }
+
+    /// A host-shaped borrow of this session, for an API that takes an owning host.
+    ///
+    /// `PreviewRuntime` takes `&LiveProjectHost` because it borrows the session for
+    /// the length of one render. A second surface — the embedded web server's frame
+    /// relay — runs on its own thread and needs that same borrow without owning a
+    /// second session. This is that borrow: same `Arc`, no IPC server, and dropping
+    /// it closes nothing.
+    /// The session identity a frame request is validated against.
+    pub fn identity(&self) -> Result<ProjectSessionIdentity, LiveProjectHostError> {
+        Ok(self.lock_open()?.project_identity())
+    }
+
+    fn lock_open(&self) -> Result<MutexGuard<'_, LiveProjectHostState>, LiveProjectHostError> {
+        let state = self
+            .shared
+            .lock()
+            .map_err(|_| LiveProjectHostError::LockPoisoned)?;
+        if state.closing {
+            return Err(LiveProjectHostError::SessionClosing);
+        }
+        Ok(state)
+    }
+}

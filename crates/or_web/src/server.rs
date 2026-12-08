@@ -1,0 +1,750 @@
+//! The listening socket, the route table and the connection loop.
+
+use std::fmt;
+use std::io::{BufReader, Read, Seek, SeekFrom, Write};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use or_core::{
+    ApplicationRequest, ApplicationResponse, MediaSourceRef, QueryEnvelope, QueryResult,
+};
+use or_ipc::{ProjectHostEventKind, SharedProjectHost};
+use std::str::FromStr;
+
+use crate::http::{
+    ByteRange, READ_TIMEOUT, RangeError, Request, RequestError, Response, WRITE_CHUNK,
+    content_type_for, parse_range, read_request, write_response,
+};
+
+/// How the server is reached.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WebServerConfig {
+    /// The interface to bind. `0.0.0.0` reaches the host's LAN and VPN addresses;
+    /// `127.0.0.1` is host-only.
+    pub host: String,
+    /// The port to bind. `0` asks the operating system for a free one.
+    pub port: u16,
+}
+
+impl Default for WebServerConfig {
+    fn default() -> Self {
+        // The product default: a person turns the surface on and opens it from
+        // the machine next to them. Binding loopback by default would make the
+        // feature look broken on the one network it exists for.
+        Self {
+            host: "0.0.0.0".to_owned(),
+            port: 8737,
+        }
+    }
+}
+
+/// Failures from starting, stopping or addressing the server.
+#[derive(Debug)]
+pub enum WebServerError {
+    /// The address could not be parsed.
+    InvalidAddress(String),
+    /// The port is already in use, or the host refuses the bind.
+    Bind(std::io::Error),
+}
+
+impl WebServerError {
+    /// The stable code a caller switches on.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidAddress(_) => "WEB_INVALID_ADDRESS",
+            Self::Bind(_) => "WEB_BIND_FAILED",
+        }
+    }
+}
+
+impl fmt::Display for WebServerError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidAddress(address) => {
+                write!(formatter, "{address} is not an address this host can bind")
+            }
+            Self::Bind(error) => write!(formatter, "could not bind the web server: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for WebServerError {}
+
+/// What the surface is doing, for the app's own status row.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WebServerStatus {
+    pub running: bool,
+    /// The address actually bound, which differs from the config when the port
+    /// asked for was `0`.
+    pub address: Option<String>,
+    /// Connections served since it started.
+    pub connections: u64,
+}
+
+/// One preview frame, as the browser asks for it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FrameRequest {
+    /// The timeline time as an exact rational.
+    pub numerator: i64,
+    pub denominator: i64,
+    /// The widest the frame may be, so a phone does not receive a 4K PNG.
+    pub max_width: u32,
+}
+
+/// Why a frame could not be produced.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FrameError {
+    pub code: String,
+    pub message: String,
+}
+
+/// Turns a timeline time into a PNG of the picture at that time.
+///
+/// Implemented by the application crate, which owns the preview runtime and the
+/// PNG encoder. This crate stays free of both, and of the GPU.
+pub trait PreviewFrameHandler: Send + Sync {
+    /// Renders one frame. Rendering is runtime activity: it must not change the
+    /// project revision or write a history entry.
+    fn frame_png(&self, request: FrameRequest) -> Result<Vec<u8>, FrameError>;
+}
+
+/// The running server: a listener thread and the state its routes read.
+pub struct WebServer {
+    address: SocketAddr,
+    stopping: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
+    connections: Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl WebServer {
+    /// Binds the address and starts accepting.
+    pub fn start(
+        host: SharedProjectHost,
+        config: &WebServerConfig,
+        frames: Option<Arc<dyn PreviewFrameHandler>>,
+    ) -> Result<Self, WebServerError> {
+        let ip: IpAddr = config
+            .host
+            .parse()
+            .map_err(|_| WebServerError::InvalidAddress(config.host.clone()))?;
+        let listener =
+            TcpListener::bind(SocketAddr::new(ip, config.port)).map_err(WebServerError::Bind)?;
+        let address = listener.local_addr().map_err(WebServerError::Bind)?;
+        let stopping = Arc::new(AtomicBool::new(false));
+        let connections = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let context = Arc::new(Context {
+            host,
+            frames,
+            stopping: Arc::clone(&stopping),
+        });
+        let worker_stopping = Arc::clone(&stopping);
+        let worker_connections = Arc::clone(&connections);
+        let worker = thread::Builder::new()
+            .name("or-web-accept".to_owned())
+            .spawn(move || {
+                for stream in listener.incoming() {
+                    if worker_stopping.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let Ok(stream) = stream else { continue };
+                    worker_connections.fetch_add(1, Ordering::SeqCst);
+                    let context = Arc::clone(&context);
+                    // One thread per connection: a request holds the project
+                    // lock while it runs, so a second connection waits on the
+                    // lock rather than on the accept loop.
+                    let _ = thread::Builder::new()
+                        .name("or-web-connection".to_owned())
+                        .spawn(move || serve_connection(stream, &context));
+                }
+            })
+            .map_err(WebServerError::Bind)?;
+        Ok(Self {
+            address,
+            stopping,
+            worker: Some(worker),
+            connections,
+        })
+    }
+
+    /// The address a browser should open.
+    pub fn address(&self) -> SocketAddr {
+        self.address
+    }
+
+    /// Depends on nothing that has to be polled: the listener closes on stop.
+    pub fn status(&self) -> WebServerStatus {
+        WebServerStatus {
+            running: !self.stopping.load(Ordering::SeqCst),
+            address: Some(self.address.to_string()),
+            connections: self.connections.load(Ordering::SeqCst),
+        }
+    }
+
+    /// Stops accepting and waits for the listener thread.
+    pub fn stop(&mut self) {
+        self.stopping.store(true, Ordering::SeqCst);
+        // A blocking `accept` is released by connecting to ourselves once; the
+        // loop then sees the flag on its next iteration and exits.
+        if let Ok(probe) = std::net::TcpStream::connect(self.address) {
+            drop(probe);
+        }
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+impl Drop for WebServer {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+struct Context {
+    host: SharedProjectHost,
+    frames: Option<Arc<dyn PreviewFrameHandler>>,
+    stopping: Arc<AtomicBool>,
+}
+
+/// What a route answers with.
+enum Route {
+    /// A finite response.
+    Respond(Response),
+    /// The event stream, written by the connection thread for as long as it lives.
+    Events,
+}
+
+fn serve_connection(stream: TcpStream, context: &Arc<Context>) {
+    let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(READ_TIMEOUT));
+    let Ok(write_half) = stream.try_clone() else {
+        return;
+    };
+    let mut reader = BufReader::new(stream);
+    let mut writer = write_half;
+    let request = match read_request(&mut reader) {
+        Ok(request) => request,
+        // A client that opens a socket to say hello and closes it is how `stop`
+        // releases the accept loop, and how a probe asks "is this up".
+        Err(RequestError::Closed) => return,
+        Err(error) => {
+            let response = Response::error(400, "WEB_MALFORMED_REQUEST", &error.to_string());
+            let _ = write_response(&mut writer, response, true);
+            return;
+        }
+    };
+    match route(&request, context) {
+        Route::Respond(response) => {
+            let _ = write_response(&mut writer, response, true);
+        }
+        Route::Events => {
+            let _ = write_events(&request, context, &mut writer);
+        }
+    }
+}
+
+fn route(request: &Request, context: &Context) -> Route {
+    let path = request.path.as_str();
+    if request.method == "GET" {
+        match path {
+            "/" | "/index.html" => return Route::Respond(assets::html()),
+            "/app.css" => return Route::Respond(assets::css()),
+            "/app.js" => return Route::Respond(assets::js()),
+            "/api/health" => {
+                let body = serde_json::json!({ "status": "ok" });
+                return Route::Respond(Response::json(200, body.to_string().into_bytes()));
+            }
+            "/api/session" => return Route::Respond(describe(context)),
+            "/api/events" => return Route::Events,
+            "/api/media" => return Route::Respond(media_page(request, context)),
+            _ => {}
+        }
+        if let Some(media_id) = path
+            .strip_prefix("/api/media/")
+            .and_then(|rest| rest.strip_suffix("/stream"))
+        {
+            return Route::Respond(stream_media(media_id, request, context));
+        }
+        if path == "/api/preview/frame" {
+            return Route::Respond(preview_frame(request, context));
+        }
+        return Route::Respond(Response::error(
+            404,
+            "WEB_NOT_FOUND",
+            "no route answers that path",
+        ));
+    }
+    if request.method == "POST" {
+        return match path {
+            "/api/query" => Route::Respond(application(request, context)),
+            "/api/command" => Route::Respond(application(request, context)),
+            "/api/save" => Route::Respond(save(context)),
+            "/api/checkpoint" => Route::Respond(checkpoint(context)),
+            "/api/export/start"
+            | "/api/export/status"
+            | "/api/export/cancel"
+            | "/api/motion/materialize"
+            | "/api/transcription/start"
+            | "/api/transcription/status"
+            | "/api/transcription/cancel" => Route::Respond(application(request, context)),
+            _ => Route::Respond(Response::error(
+                404,
+                "WEB_NOT_FOUND",
+                "no route answers that path",
+            )),
+        };
+    }
+    Route::Respond(Response::error(
+        405,
+        "WEB_METHOD_NOT_ALLOWED",
+        "that route answers GET and POST only",
+    ))
+}
+
+/// Dispatches an application request through the shared, validated host path.
+fn application(request: &Request, context: &Context) -> Response {
+    let Some(body) = request.json() else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "the body must be a JSON application request",
+        );
+    };
+    let application_request: ApplicationRequest = match serde_json::from_value(body) {
+        Ok(request) => request,
+        Err(error) => {
+            return Response::error(400, "WEB_INVALID_REQUEST", &error.to_string());
+        }
+    };
+    match context.host.application(application_request) {
+        Ok(response) => application_response(response),
+        Err(error) => host_error(error),
+    }
+}
+
+fn application_response(response: ApplicationResponse) -> Response {
+    match response {
+        ApplicationResponse::Error(error) => {
+            let body = serde_json::json!({
+                "code": &error.code,
+                "message": error.to_string(),
+            });
+            Response::json(409, body.to_string().into_bytes())
+        }
+        response => match serde_json::to_vec(&response) {
+            Ok(body) => Response::json(200, body),
+            Err(error) => Response::error(500, "WEB_ENCODE_FAILED", &error.to_string()),
+        },
+    }
+}
+
+fn host_error(error: or_ipc::LiveProjectHostError) -> Response {
+    let code = match error {
+        or_ipc::LiveProjectHostError::SessionClosing => "WEB_SESSION_CLOSING",
+        or_ipc::LiveProjectHostError::UnsavedChanges => "WEB_UNSAVED_CHANGES",
+        or_ipc::LiveProjectHostError::LockPoisoned => "WEB_STATE_UNAVAILABLE",
+        _ => "WEB_HOST_ERROR",
+    };
+    Response::error(503, code, &error.to_string())
+}
+
+/// The session as the page needs it: the project's summary plus whether it has
+/// unsaved edits.
+///
+/// `dirty` is added here rather than asked for separately because the page draws one
+/// row from it — the Save button — and a second round trip for one boolean would be a
+/// second thing that can fail while the first succeeded. `QueryResult` itself carries
+/// no dirty flag: dirtiness is a session fact, not a document fact, which is why the
+/// event stream reports it beside the revision.
+fn describe(context: &Context) -> Response {
+    let result = match context.host.describe() {
+        Ok(result) => result,
+        Err(error) => return host_error(error),
+    };
+    let dirty = match context.host.is_dirty() {
+        Ok(dirty) => dirty,
+        Err(error) => return host_error(error),
+    };
+    let mut body = match serde_json::to_value(&result) {
+        Ok(value) => value,
+        Err(error) => return Response::error(500, "WEB_ENCODE_FAILED", &error.to_string()),
+    };
+    if let Some(object) = body.as_object_mut() {
+        object.insert("dirty".to_owned(), serde_json::Value::Bool(dirty));
+    }
+    match serde_json::to_vec(&body) {
+        Ok(bytes) => Response::json(200, bytes),
+        Err(error) => Response::error(500, "WEB_ENCODE_FAILED", &error.to_string()),
+    }
+}
+
+fn save(context: &Context) -> Response {
+    match context.host.save() {
+        Ok(revision) => {
+            let body = serde_json::json!({
+                "status": "saved",
+                "project_revision": revision.value(),
+            });
+            Response::json(200, body.to_string().into_bytes())
+        }
+        Err(error) => host_error(error),
+    }
+}
+
+fn checkpoint(context: &Context) -> Response {
+    match context.host.autosave_checkpoint() {
+        Ok(written) => {
+            let dirty = context.host.is_dirty().unwrap_or(false);
+            let body = serde_json::json!({ "written": written, "dirty": dirty });
+            Response::json(200, body.to_string().into_bytes())
+        }
+        Err(error) => host_error(error),
+    }
+}
+
+/// Reads the project's library one page at a time.
+fn media_page(request: &Request, context: &Context) -> Response {
+    let offset = request.param("offset").and_then(|value| value.parse().ok());
+    let limit = request.param("limit").and_then(|value| value.parse().ok());
+    let (Some(offset), Some(limit)) = (offset, limit) else {
+        return Response::error(
+            400,
+            "WEB_INVALID_ARGUMENTS",
+            "offset and limit are required non-negative integers",
+        );
+    };
+    let query = request.param("query");
+    let envelope = match describe_envelope(context) {
+        Ok(envelope) => envelope,
+        Err(response) => return response,
+    };
+    let request = ApplicationRequest::Query(QueryEnvelope::media_list(
+        envelope.0, envelope.1, offset, limit, query,
+    ));
+    match context.host.application(request) {
+        Ok(ApplicationResponse::Query(result)) => match serde_json::to_vec(&result) {
+            Ok(body) => Response::json(200, body),
+            Err(error) => Response::error(500, "WEB_ENCODE_FAILED", &error.to_string()),
+        },
+        Ok(ApplicationResponse::Error(error)) => Response::json(
+            409,
+            serde_json::json!({ "code": &error.code, "message": error.to_string() })
+                .to_string()
+                .into_bytes(),
+        ),
+        Ok(_) => Response::error(
+            500,
+            "WEB_UNEXPECTED_RESPONSE",
+            "the host answered another kind",
+        ),
+        Err(error) => host_error(error),
+    }
+}
+
+fn describe_envelope(
+    context: &Context,
+) -> Result<(or_core::ProjectId, or_core::ProjectInstanceId), Response> {
+    match context.host.describe() {
+        Ok(result) => Ok((
+            result.summary.project_id,
+            result.summary.project_instance_id,
+        )),
+        Err(error) => Err(host_error(error)),
+    }
+}
+
+/// Serves the media file itself, honouring a single byte range.
+///
+/// The bytes come from the file the project already points at, so an export made
+/// on the host still reads and writes that same file: this route is a reader, not
+/// a copy, and nothing about it moves media off the machine.
+fn stream_media(media_id: &str, request: &Request, context: &Context) -> Response {
+    let Ok((project_id, instance_id)) = describe_envelope(context) else {
+        return Response::error(503, "WEB_STATE_UNAVAILABLE", "the project is not readable");
+    };
+    let media_id = match or_core::MediaId::from_str(media_id) {
+        Ok(media_id) => media_id,
+        Err(error) => return Response::error(400, "WEB_INVALID_MEDIA_ID", &error.to_string()),
+    };
+    let envelope =
+        ApplicationRequest::Query(QueryEnvelope::media_get(project_id, instance_id, media_id));
+    let item = match context.host.application(envelope) {
+        Ok(ApplicationResponse::Query(QueryResult {
+            media_item: Some(item),
+            ..
+        })) => item,
+        Ok(ApplicationResponse::Error(error)) => {
+            return Response::error(
+                404,
+                "WEB_MEDIA_NOT_FOUND",
+                &format!("this project has no media with that id: {error}"),
+            );
+        }
+        Ok(_) => return Response::error(404, "WEB_MEDIA_NOT_FOUND", "no media with that id"),
+        Err(error) => return host_error(error),
+    };
+    let path: PathBuf = match item.source() {
+        MediaSourceRef::FileUri { uri } => match uri.to_file_path() {
+            Ok(path) => path,
+            Err(error) => {
+                return Response::error(400, "WEB_MEDIA_NOT_LOCAL", &error.to_string());
+            }
+        },
+        other => {
+            return Response::error(
+                400,
+                "WEB_MEDIA_NOT_LOCAL",
+                &format!("{other:?} is not a file this host can serve"),
+            );
+        }
+    };
+    serve_file(&path, request)
+}
+
+fn serve_file(path: &std::path::Path, request: &Request) -> Response {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return Response::error(
+            404,
+            "WEB_MEDIA_MISSING",
+            "that file is no longer where the project says it is",
+        );
+    };
+    let Ok(metadata) = file.metadata() else {
+        return Response::error(
+            500,
+            "WEB_MEDIA_UNREADABLE",
+            "the file could not be measured",
+        );
+    };
+    let length = metadata.len();
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let content_type = content_type_for(&name);
+    let range = request
+        .header("range")
+        .map(|header| parse_range(header, length));
+    match range {
+        None => match read_all(&mut file) {
+            Ok(body) => Response::WithHeaders {
+                status: 200,
+                content_type,
+                headers: vec![("Accept-Ranges", "bytes".to_owned())],
+                body,
+            },
+            Err(response) => response,
+        },
+        Some(Ok(range)) => match read_range(&mut file, range) {
+            Ok(body) => Response::WithHeaders {
+                status: 206,
+                content_type,
+                headers: vec![
+                    ("Accept-Ranges", "bytes".to_owned()),
+                    (
+                        "Content-Range",
+                        format!("bytes {}-{}/{}", range.start, range.end, length),
+                    ),
+                ],
+                body,
+            },
+            Err(response) => response,
+        },
+        Some(Err(RangeError::Unsupported)) => Response::error(
+            416,
+            "WEB_RANGE_UNSUPPORTED",
+            "this surface serves one range at a time; retry without a multi-range header",
+        ),
+        Some(Err(RangeError::Malformed)) => Response::error(
+            400,
+            "WEB_RANGE_MALFORMED",
+            "the Range header is not a byte range",
+        ),
+        Some(Err(RangeError::Unsatisfiable)) => {
+            let body = serde_json::json!({
+                "code": "WEB_RANGE_UNSATISFIABLE",
+                "message": format!("the file is {length} bytes and the range is outside it"),
+            });
+            Response::WithHeaders {
+                status: 416,
+                content_type: "application/json; charset=utf-8",
+                headers: vec![("Content-Range", format!("bytes */{length}"))],
+                body: body.to_string().into_bytes(),
+            }
+        }
+    }
+}
+
+fn read_all(file: &mut std::fs::File) -> Result<Vec<u8>, Response> {
+    let mut body = Vec::new();
+    file.read_to_end(&mut body)
+        .map_err(|error| Response::error(500, "WEB_MEDIA_UNREADABLE", &error.to_string()))?;
+    Ok(body)
+}
+
+fn read_range(file: &mut std::fs::File, range: ByteRange) -> Result<Vec<u8>, Response> {
+    file.seek(SeekFrom::Start(range.start))
+        .map_err(|error| Response::error(500, "WEB_MEDIA_UNREADABLE", &error.to_string()))?;
+    let length = usize::try_from(range.len()).map_err(|_| {
+        Response::error(
+            413,
+            "WEB_RANGE_TOO_LARGE",
+            "the requested range does not fit in memory",
+        )
+    })?;
+    let mut body = vec![0; length];
+    // A chunked read keeps the allocation honest: a range that promised more
+    // bytes than the file now holds would otherwise leave zeros on the wire.
+    let mut filled = 0;
+    let mut chunk = vec![0; WRITE_CHUNK];
+    while filled < length {
+        let wanted = (length - filled).min(WRITE_CHUNK);
+        let read = file
+            .read(&mut chunk[..wanted])
+            .map_err(|error| Response::error(500, "WEB_MEDIA_UNREADABLE", &error.to_string()))?;
+        if read == 0 {
+            break;
+        }
+        body[filled..filled + read].copy_from_slice(&chunk[..read]);
+        filled += read;
+    }
+    body.truncate(filled);
+    Ok(body)
+}
+
+/// Renders one frame through the application's preview runtime.
+fn preview_frame(request: &Request, context: &Context) -> Response {
+    let Some(numerator) = request
+        .param("numerator")
+        .and_then(|v| v.parse::<i64>().ok())
+    else {
+        return Response::error(
+            400,
+            "WEB_INVALID_TIME",
+            "numerator and denominator are required integers",
+        );
+    };
+    let Some(denominator) = request
+        .param("denominator")
+        .and_then(|v| v.parse::<i64>().ok())
+    else {
+        return Response::error(400, "WEB_INVALID_TIME", "the time has no denominator");
+    };
+    if denominator <= 0 {
+        return Response::error(400, "WEB_INVALID_TIME", "the denominator must be positive");
+    }
+    let Some(frames) = context.frames.as_ref() else {
+        return Response::error(
+            503,
+            "WEB_PREVIEW_UNAVAILABLE",
+            "this host has no preview runtime to render a frame",
+        );
+    };
+    let max_width = request
+        .param("max_width")
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(1280)
+        .clamp(64, 3840);
+    match frames.frame_png(FrameRequest {
+        numerator,
+        denominator,
+        max_width,
+    }) {
+        Ok(png) => Response::Body {
+            status: 200,
+            content_type: "image/png",
+            body: png,
+        },
+        Err(error) => Response::error(409, &error.code, &error.message),
+    }
+}
+
+/// Writes the event stream until the client goes away.
+fn write_events(
+    _request: &Request,
+    context: &Context,
+    writer: &mut TcpStream,
+) -> std::io::Result<()> {
+    let receiver = match context.host.subscribe_events() {
+        Ok(receiver) => receiver,
+        Err(error) => {
+            let response = host_error(error);
+            return write_response(writer, response, true);
+        }
+    };
+    writer.write_all(
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+    )?;
+    writer.flush()?;
+    // A comment frame tells the browser the stream is open before the first
+    // edit, so a reconnect is not mistaken for a silent failure.
+    writer.write_all(b": connected\r\n\r\n")?;
+    writer.flush()?;
+    while !context.stopping.load(Ordering::SeqCst) {
+        match receiver.recv_timeout(Duration::from_millis(250)) {
+            Ok(event) => {
+                let kind = match event.kind {
+                    ProjectHostEventKind::ProjectChanged => "project_changed",
+                    ProjectHostEventKind::ProjectSaved => "project_saved",
+                    ProjectHostEventKind::SessionClosing => "session_closing",
+                };
+                let payload = serde_json::json!({
+                    "sequence": event.sequence,
+                    "kind": kind,
+                    "project_revision": event.project_revision,
+                    "dirty": event.dirty,
+                });
+                if write!(writer, "event: {kind}\r\ndata: {payload}\r\n\r\n").is_err() {
+                    return Ok(());
+                }
+                if writer.flush().is_err() {
+                    return Ok(());
+                }
+                if event.kind == ProjectHostEventKind::SessionClosing {
+                    return Ok(());
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+        }
+    }
+    Ok(())
+}
+
+/// The three files the browser is served. They are embedded in the binary: a
+/// page that had to be found on disk would fail after packaging.
+mod assets {
+    use crate::http::Response;
+
+    const INDEX: &str = include_str!("../assets/index.html");
+    const CSS: &str = include_str!("../assets/app.css");
+    const JS: &str = include_str!("../assets/app.js");
+
+    pub fn html() -> Response {
+        Response::Body {
+            status: 200,
+            content_type: "text/html; charset=utf-8",
+            body: INDEX.as_bytes().to_vec(),
+        }
+    }
+
+    pub fn css() -> Response {
+        Response::Body {
+            status: 200,
+            content_type: "text/css; charset=utf-8",
+            body: CSS.as_bytes().to_vec(),
+        }
+    }
+
+    pub fn js() -> Response {
+        Response::Body {
+            status: 200,
+            content_type: "text/javascript; charset=utf-8",
+            body: JS.as_bytes().to_vec(),
+        }
+    }
+}

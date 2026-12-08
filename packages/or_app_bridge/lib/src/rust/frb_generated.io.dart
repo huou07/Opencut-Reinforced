@@ -16,6 +16,7 @@ import 'api/project_tracking.dart';
 import 'api/timeline.dart';
 import 'api/user_asset.dart';
 import 'api/views.dart';
+import 'api/web_surface.dart';
 import 'api/workspace.dart';
 import 'api/workspace_session.dart';
 
@@ -930,6 +931,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BigInt dco_decode_usize(dynamic raw);
+
+  @protected
+  WebSurfaceState dco_decode_web_surface_state(dynamic raw);
 
   @protected
   WorkspaceFindingView dco_decode_workspace_finding_view(dynamic raw);
@@ -2066,6 +2070,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BigInt sse_decode_usize(SseDeserializer deserializer);
+
+  @protected
+  WebSurfaceState sse_decode_web_surface_state(SseDeserializer deserializer);
 
   @protected
   WorkspaceFindingView sse_decode_workspace_finding_view(
@@ -3474,6 +3481,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_usize(BigInt self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_web_surface_state(
+    WebSurfaceState self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_workspace_finding_view(

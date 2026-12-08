@@ -1,0 +1,452 @@
+/* The desktop tokens, carried over by value.
+ *
+ * These are OrColors' constants and OrSpacing's scale: a remote surface that
+ * invented its own greys would be a second design system to keep in step, which
+ * is exactly what "the same layout" is meant to avoid. Change one, change both.
+ */
+:root {
+  --background: #090909;
+  --background-raised: #0f0f10;
+  --background-recessed: #0c0c0d;
+  --surface: #151516;
+  --surface-hover: #1c1c1e;
+  --surface-selected: #202022;
+  --border: #2a2a2d;
+  --border-strong: #3a3a3e;
+  --text: #f5f5f5;
+  --text-secondary: #a6a6ab;
+  --text-muted: #8a8a90;
+  --selection: #3fc7ff;
+  --focus: #3fc7ff;
+  --danger: #e66060;
+  --success: #47b881;
+
+  --x1: 4px;
+  --x2: 8px;
+  --x3: 12px;
+  --x4: 16px;
+  --x6: 24px;
+  --topbar-height: 58px;
+  --rail-width: 96px;
+  --panel-width: 264px;
+  --control-size: 15px;
+  --body-size: 14px;
+  --metadata-size: 13px;
+  --tiny-size: 11px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background: var(--background);
+  color: var(--text);
+  font-family: -apple-system, "Segoe UI", "Noto Sans", Cantarell, sans-serif;
+  font-size: var(--body-size);
+  /* The editor is an application, not a document: a drag must not select the
+   * panel titles it passes over. */
+  user-select: none;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: var(--x3);
+  height: var(--topbar-height);
+  padding: 0 var(--x4);
+  background: var(--background-raised);
+  border-bottom: 1px solid var(--border);
+}
+
+.wordmark {
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.project-name {
+  color: var(--text-secondary);
+  font-size: var(--metadata-size);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 40ch;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.status,
+.revision {
+  color: var(--text-muted);
+  font-size: var(--tiny-size);
+  font-variant-numeric: tabular-nums;
+}
+
+.status.is-live {
+  color: var(--success);
+}
+
+.status.is-down {
+  color: var(--danger);
+}
+
+.button {
+  min-height: 28px;
+  padding: 0 var(--x3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.button:hover {
+  background: var(--surface-hover);
+}
+
+.button:active {
+  background: var(--surface-selected);
+}
+
+.button:focus-visible,
+.rail-item:focus-visible,
+.scrub:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.upper {
+  display: flex;
+  flex: 3 1 0;
+  min-height: 0;
+}
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  width: var(--rail-width);
+  padding: var(--x2) var(--x1);
+  gap: var(--x1);
+  background: var(--background-raised);
+  border-right: 1px solid var(--border);
+}
+
+.rail-item {
+  padding: var(--x2) var(--x1);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--text-secondary);
+  font-size: var(--metadata-size);
+  cursor: pointer;
+}
+
+.rail-item:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.rail-item.is-selected {
+  background: var(--surface-selected);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  width: var(--panel-width);
+  min-height: 0;
+  background: var(--background-raised);
+}
+
+.left-panel {
+  border-right: 1px solid var(--border);
+}
+
+.right-panel {
+  border-left: 1px solid var(--border);
+}
+
+.panel-title {
+  margin: 0;
+  padding: var(--x3) var(--x3) var(--x2);
+  font-size: var(--metadata-size);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 var(--x2) var(--x3);
+}
+
+.row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--x2);
+  padding: var(--x2);
+  border-radius: 4px;
+  font-size: var(--metadata-size);
+}
+
+.row.is-selected {
+  background: var(--surface-selected);
+}
+
+.row:hover {
+  background: var(--surface-hover);
+}
+
+.row-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row-meta {
+  color: var(--text-muted);
+  font-size: var(--tiny-size);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.empty {
+  padding: var(--x3) var(--x2);
+  color: var(--text-muted);
+  font-size: var(--metadata-size);
+  line-height: 1.4;
+}
+
+.viewer {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--background-recessed);
+}
+
+.viewer-stage {
+  position: relative;
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  place-items: center;
+  padding: var(--x4);
+}
+
+.viewer-stage img {
+  max-width: 100%;
+  max-height: 100%;
+  /* A frame is a picture, not an object to be dragged out of the page. */
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.viewer-empty {
+  position: absolute;
+  color: var(--text-muted);
+  font-size: var(--metadata-size);
+}
+
+.viewer-stage img[src=""] + .viewer-empty {
+  display: block;
+}
+
+.transport {
+  display: flex;
+  align-items: center;
+  gap: var(--x3);
+  padding: var(--x2) var(--x4);
+  border-top: 1px solid var(--border);
+  background: var(--background-raised);
+}
+
+.scrub {
+  flex: 1;
+  /* A range input has an intrinsic width, so `flex: 1` alone refuses to shrink
+     below it: measured at 380 wide, the scrubber ran to 484 and the timecode beside
+     it to 578 in a 380 px window. `min-width: 0` is what lets the flex basis win. */
+  min-width: 0;
+  accent-color: var(--selection);
+}
+
+.timecode {
+  min-width: 11ch;
+  color: var(--text-secondary);
+  font-size: var(--metadata-size);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.resize {
+  height: 1px;
+  background: var(--border);
+}
+
+.timeline {
+  display: flex;
+  flex: 2 1 0;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--background-raised);
+}
+
+.timeline-ruler {
+  position: relative;
+  height: 24px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: var(--tiny-size);
+  font-variant-numeric: tabular-nums;
+  /* The tick at 100 % is centred on the end of the ruler, so half of "00:00:01:00"
+     hangs past it and the whole page gains a horizontal scrollbar. Measured at
+     1600 and 1000 wide: the only overflowing box was that SPAN.tick. The desktop
+     ruler clips the same label. */
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.tick {
+  position: absolute;
+  top: 6px;
+  transform: translateX(-50%);
+}
+
+.timeline-tracks {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.track {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--border);
+}
+
+.track-head {
+  display: flex;
+  width: 120px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: var(--x1) var(--x2);
+  border-right: 1px solid var(--border);
+  font-size: var(--tiny-size);
+  color: var(--text-secondary);
+}
+
+.track-lane {
+  position: relative;
+  flex: 1;
+  min-height: 44px;
+  background: var(--background-recessed);
+}
+
+.clip {
+  position: absolute;
+  top: 6px;
+  height: 32px;
+  overflow: hidden;
+  padding: 0 var(--x2);
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: var(--tiny-size);
+  line-height: 30px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.clip.is-selected {
+  border-color: var(--selection);
+  color: var(--text);
+}
+
+.playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--selection);
+  pointer-events: none;
+}
+
+@media (max-width: 900px) {
+  .upper {
+    flex-wrap: wrap;
+  }
+
+  .panel {
+    width: 200px;
+  }
+
+  .rail {
+    width: 72px;
+  }
+
+  /* Below a phone's width the three-column row is a stack, so the viewer keeps the
+     whole line and the panels follow it. */
+  .transport {
+    flex-wrap: wrap;
+    gap: var(--x2);
+  }
+
+  .timecode {
+    flex: none;
+  }
+}
+
+@media (max-width: 560px) {
+  /* The editor's three columns become one column of full-width rows: the rail
+     scrolls sideways as a toolbar, then the media panel, the viewer and the
+     inspector stack. Each row states its own width because a wrapping flex row
+     sizes children from content, and a `flex: 1` viewer in a wrap container
+     measured 0 px wide. */
+  .panel {
+    width: 100%;
+    flex: none;
+    max-height: 220px;
+  }
+
+  .rail {
+    width: 100%;
+    flex: none;
+    flex-direction: row;
+    overflow-x: auto;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .viewer {
+    width: 100%;
+    flex: none;
+    min-height: 300px;
+  }
+}

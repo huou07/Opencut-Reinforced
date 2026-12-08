@@ -48,6 +48,47 @@ class RustProjectGateway implements ProjectGateway {
   }
 
   @override
+  Future<ProjectWebSurfaceState> startWebSurface(
+    ProjectSessionHandle session, {
+    required String host,
+    required int port,
+  }) async {
+    try {
+      return _webState(
+        await _host(session).startWebSurface(host: host, port: port),
+      );
+    } on rust.ProjectBridgeError catch (error) {
+      throw ProjectGatewayException(error.code, error.message);
+    }
+  }
+
+  @override
+  Future<ProjectWebSurfaceState> stopWebSurface(ProjectSessionHandle session) async {
+    try {
+      return _webState(await _host(session).stopWebSurface());
+    } on rust.ProjectBridgeError catch (error) {
+      throw ProjectGatewayException(error.code, error.message);
+    }
+  }
+
+  @override
+  Future<ProjectWebSurfaceState> webSurfaceState(ProjectSessionHandle session) async {
+    try {
+      return _webState(await _host(session).webSurfaceState());
+    } on rust.ProjectBridgeError catch (error) {
+      throw ProjectGatewayException(error.code, error.message);
+    }
+  }
+
+  static ProjectWebSurfaceState _webState(rust.WebSurfaceState state) => ProjectWebSurfaceState(
+    running: state.running,
+    address: state.address,
+    host: state.host,
+    port: state.port,
+    connections: state.connections.toInt(),
+  );
+
+  @override
   Future<ProjectReadModel> summary(ProjectSessionHandle session) async {
     try {
       return _readModel(await _host(session).summary());

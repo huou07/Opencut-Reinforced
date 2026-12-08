@@ -25,6 +25,7 @@ or_audio = { path = "../or_audio" }
 or_media = { path = "../or_media" }
 or_motion = { path = "../or_motion" }
 or_render = { path = "../or_render" }
+or_web = { path = "../or_web" }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "=0.22.4"

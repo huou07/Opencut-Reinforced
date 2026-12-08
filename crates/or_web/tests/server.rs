@@ -1,0 +1,585 @@
+//! The web server over a real session on a real socket.
+//!
+//! Everything here starts the server on port 0 and speaks to it with a plain TCP
+//! client: the point of the crate is that a browser gets the project's own
+//! answers, so the lanes read the wire rather than calling the routes directly.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// A probe the import matrix accepts, so a fixture needs no ffprobe to exist.
+const PROBE: &[u8] = br#"{"format":{"format_name":"matroska,webm","duration":"1.000000"},"streams":[{"index":0,"codec_type":"video","codec_name":"ffv1","width":16,"height":16,"pix_fmt":null,"avg_frame_rate":"24/1","duration":null}]}"#;
+
+use or_core::{
+    ApplicationRequest, ApplicationResponse, CommandEnvelope, MediaId, MediaSourceRef,
+    ProjectFileSession, ProjectId, ProjectInstanceId, ProjectRevision, QueryEnvelope, QueryResult,
+    prepare_media_import_from_probe,
+};
+use or_ipc::LiveProjectHost;
+use or_scratch::Scratch;
+use or_web::{WebServer, WebServerConfig};
+
+struct Fixture {
+    scratch: Scratch,
+    host: LiveProjectHost,
+}
+
+impl Fixture {
+    fn new(name: &str) -> Self {
+        let scratch = Scratch::new(name);
+        let project_path = scratch.join("remote.orproj");
+        let session = ProjectFileSession::create_new(&project_path, "Remote").unwrap();
+        let host = LiveProjectHost::in_process_with_runtimes(session, None, None, None);
+        Self { scratch, host }
+    }
+
+    fn ids(&self) -> (ProjectId, ProjectInstanceId) {
+        let summary = self.host.describe().unwrap().summary;
+        (summary.project_id, summary.project_instance_id)
+    }
+
+    fn add_media(&self, path: &std::path::Path, revision: u64) -> MediaId {
+        let (project_id, instance_id) = self.ids();
+        let uri = format!("file://{}", path.display());
+        let item = prepare_media_import_from_probe(
+            MediaSourceRef::local_file(&uri).unwrap(),
+            PROBE,
+            std::fs::metadata(path).unwrap().len(),
+        )
+        .unwrap();
+        let id = item.id();
+        let envelope = CommandEnvelope::add_media(
+            project_id,
+            instance_id,
+            ProjectRevision::new(revision),
+            item,
+        );
+        let response = self
+            .host
+            .handle_application_request(ApplicationRequest::Command(envelope))
+            .unwrap();
+        assert!(
+            matches!(response, ApplicationResponse::Command(_)),
+            "{response:?}"
+        );
+        id
+    }
+}
+
+struct Reply {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl Reply {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+}
+
+fn request(address: std::net::SocketAddr, head: &str, body: &[u8]) -> Reply {
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut payload = head.as_bytes().to_vec();
+    if !body.is_empty() {
+        payload.extend_from_slice(body);
+    }
+    stream.write_all(&payload).unwrap();
+    read_reply(&mut stream)
+}
+
+fn read_reply(stream: &mut TcpStream) -> Reply {
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let status: u16 = line
+        .split(' ')
+        .nth(1)
+        .expect("a status line")
+        .parse()
+        .expect("a status code");
+    let mut headers = Vec::new();
+    loop {
+        let mut header = String::new();
+        reader.read_line(&mut header).unwrap();
+        let header = header.trim_end();
+        if header.is_empty() {
+            break;
+        }
+        let (name, value) = header.split_once(':').expect("a header");
+        headers.push((name.trim().to_owned(), value.trim().to_owned()));
+    }
+    let mut body = Vec::new();
+    reader.read_to_end(&mut body).unwrap();
+    Reply {
+        status,
+        headers,
+        body,
+    }
+}
+
+fn start(fixture: &Fixture) -> WebServer {
+    WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+        },
+        None,
+    )
+    .unwrap()
+}
+
+fn post(address: std::net::SocketAddr, path: &str, body: &[u8]) -> Reply {
+    let head = format!(
+        "POST {path} HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    request(address, &head, body)
+}
+
+#[test]
+fn the_server_answers_health_and_the_embedded_page() {
+    let fixture = Fixture::new("web-health");
+    let server = start(&fixture);
+    let address = server.address();
+
+    let health = request(address, "GET /api/health HTTP/1.1\r\nHost: x\r\n\r\n", b"");
+    assert_eq!(
+        health.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&health.body)
+    );
+    assert_eq!(String::from_utf8_lossy(&health.body), r#"{"status":"ok"}"#);
+
+    let page = request(address, "GET / HTTP/1.1\r\nHost: x\r\n\r\n", b"");
+    assert_eq!(page.status, 200);
+    assert_eq!(
+        page.header("Content-Type"),
+        Some("text/html; charset=utf-8")
+    );
+    assert!(page.header("Content-Length").is_some());
+}
+
+#[test]
+fn a_query_through_the_web_route_matches_the_host_answer() {
+    let fixture = Fixture::new("web-query");
+    let server = start(&fixture);
+    let (project_id, instance_id) = fixture.ids();
+
+    let envelope = ApplicationRequest::Query(QueryEnvelope::media_list(
+        project_id,
+        instance_id,
+        0,
+        10,
+        None,
+    ));
+    let body = serde_json::to_vec(&envelope).unwrap();
+    let reply = post(server.address(), "/api/query", &body);
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+
+    let decoded: ApplicationResponse = serde_json::from_slice(&reply.body).unwrap();
+    assert!(
+        matches!(decoded, ApplicationResponse::Query(_)),
+        "{decoded:?}"
+    );
+
+    let direct = fixture.host.handle_application_request(envelope).unwrap();
+    assert_eq!(
+        direct, decoded,
+        "the web route must be the host's own answer"
+    );
+}
+
+/// The two shapes the served page is written against.
+///
+/// Both of them cost a debugging session on 2026-12-08, and neither is visible in a
+/// route that only says "it answered 200": the page first read query fields off the
+/// envelope instead of its `result`, so every list drew its empty state over a project
+/// that had rows, and it first asked `media.list` for 500 items, which the core refuses
+/// rather than truncates. The page pages now; the reason it must is asserted here.
+#[test]
+fn the_query_route_answers_the_envelope_the_page_unwraps() {
+    let fixture = Fixture::new("web-page-shape");
+    let server = start(&fixture);
+    let (project_id, instance_id) = fixture.ids();
+
+    let envelope = ApplicationRequest::Query(QueryEnvelope::media_list(
+        project_id,
+        instance_id,
+        0,
+        or_core::MAX_MEDIA_PAGE_SIZE,
+        None,
+    ));
+    let reply = post(
+        server.address(),
+        "/api/query",
+        &serde_json::to_vec(&envelope).unwrap(),
+    );
+    assert_eq!(reply.status, 200);
+    let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(decoded["kind"], "query");
+    assert!(
+        decoded["result"]["media_page"].is_object(),
+        "the page reads `result`, so the result must be the object it reads: {decoded}"
+    );
+
+    let too_large = ApplicationRequest::Query(QueryEnvelope::media_list(
+        project_id,
+        instance_id,
+        0,
+        or_core::MAX_MEDIA_PAGE_SIZE + 1,
+        None,
+    ));
+    let refused = post(
+        server.address(),
+        "/api/query",
+        &serde_json::to_vec(&too_large).unwrap(),
+    );
+    assert_eq!(
+        refused.status,
+        409,
+        "the core refuses an oversized page rather than truncating it, which is why the \
+         page asks for {MAX} at a time",
+        MAX = or_core::MAX_MEDIA_PAGE_SIZE
+    );
+    let refusal: serde_json::Value = serde_json::from_slice(&refused.body).unwrap();
+    assert_eq!(refusal["code"], "INVALID_ARGUMENTS");
+}
+
+#[test]
+fn a_command_through_the_web_route_edits_the_live_project() {
+    let fixture = Fixture::new("web-command");
+    let server = start(&fixture);
+    let (project_id, instance_id) = fixture.ids();
+    let envelope = ApplicationRequest::Command(CommandEnvelope::rename_project(
+        project_id,
+        instance_id,
+        ProjectRevision::INITIAL,
+        "Renamed over the web".to_owned(),
+    ));
+    let body = serde_json::to_vec(&envelope).unwrap();
+    let reply = post(server.address(), "/api/command", &body);
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+
+    let summary = fixture.host.describe().unwrap().summary;
+    assert_eq!(summary.name, "Renamed over the web");
+    assert_eq!(summary.project_revision, ProjectRevision::new(1));
+}
+
+#[test]
+fn a_stale_revision_is_refused_with_the_core_code() {
+    let fixture = Fixture::new("web-stale");
+    let server = start(&fixture);
+    let (project_id, instance_id) = fixture.ids();
+    let envelope = ApplicationRequest::Command(CommandEnvelope::rename_project(
+        project_id,
+        instance_id,
+        ProjectRevision::new(9),
+        "Too sure".to_owned(),
+    ));
+    let body = serde_json::to_vec(&envelope).unwrap();
+    let reply = post(server.address(), "/api/command", &body);
+    assert_eq!(reply.status, 409);
+    let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(decoded["code"], "REVISION_CONFLICT");
+}
+
+#[test]
+fn a_media_byte_range_comes_back_as_partial_content() {
+    let fixture = Fixture::new("web-range");
+    let media_path = fixture.scratch.join("clip.bin");
+    let bytes: Vec<u8> = (0..=255u8).cycle().take(4096).collect();
+    std::fs::write(&media_path, &bytes).unwrap();
+    let media_id = fixture.add_media(&media_path, 0);
+    let server = start(&fixture);
+
+    let head = format!(
+        "GET /api/media/{media_id}/stream HTTP/1.1\r\nHost: x\r\nRange: bytes=100-199\r\n\r\n"
+    );
+    let reply = request(server.address(), &head, b"");
+    assert_eq!(
+        reply.status,
+        206,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    assert_eq!(reply.header("Content-Range"), Some("bytes 100-199/4096"));
+    assert_eq!(reply.header("Accept-Ranges"), Some("bytes"));
+    assert_eq!(reply.body, bytes[100..=199]);
+}
+
+#[test]
+fn a_suffix_range_serves_the_tail_of_the_file() {
+    let fixture = Fixture::new("web-suffix");
+    let media_path = fixture.scratch.join("clip.bin");
+    let bytes: Vec<u8> = (0..=255u8).cycle().take(1024).collect();
+    std::fs::write(&media_path, &bytes).unwrap();
+    let media_id = fixture.add_media(&media_path, 0);
+    let server = start(&fixture);
+
+    let head = format!("GET /api/media/{media_id}/stream HTTP/1.1\r\nRange: bytes=-16\r\n\r\n");
+    let reply = request(server.address(), &head, b"");
+    assert_eq!(reply.status, 206);
+    assert_eq!(reply.header("Content-Range"), Some("bytes 1008-1023/1024"));
+    assert_eq!(reply.body, bytes[1008..]);
+}
+
+#[test]
+fn a_whole_file_without_a_range_is_served_once() {
+    let fixture = Fixture::new("web-whole");
+    let media_path = fixture.scratch.join("clip.mp4");
+    std::fs::write(&media_path, b"abcdefgh").unwrap();
+    let media_id = fixture.add_media(&media_path, 0);
+    let server = start(&fixture);
+
+    let head = format!("GET /api/media/{media_id}/stream HTTP/1.1\r\n\r\n");
+    let reply = request(server.address(), &head, b"");
+    assert_eq!(reply.status, 200);
+    assert_eq!(reply.header("Content-Type"), Some("video/mp4"));
+    assert_eq!(reply.body, b"abcdefgh");
+}
+
+#[test]
+fn a_range_past_the_end_is_refused_and_says_how_long_the_file_is() {
+    let fixture = Fixture::new("web-416");
+    let media_path = fixture.scratch.join("clip.bin");
+    std::fs::write(&media_path, b"0123456789").unwrap();
+    let media_id = fixture.add_media(&media_path, 0);
+    let server = start(&fixture);
+
+    let head = format!("GET /api/media/{media_id}/stream HTTP/1.1\r\nRange: bytes=100-200\r\n\r\n");
+    let reply = request(server.address(), &head, b"");
+    assert_eq!(reply.status, 416);
+    assert_eq!(reply.header("Content-Range"), Some("bytes */10"));
+}
+
+#[test]
+fn an_unknown_media_id_is_not_found() {
+    let fixture = Fixture::new("web-missing-media");
+    let server = start(&fixture);
+    let head = "GET /api/media/00000000-0000-4000-8000-0000000000ff/stream HTTP/1.1\r\n\r\n";
+    let reply = request(server.address(), head, b"");
+    assert_eq!(reply.status, 404);
+}
+
+#[test]
+fn the_event_stream_announces_an_edit() {
+    let fixture = Fixture::new("web-events");
+    let server = start(&fixture);
+    let mut stream = TcpStream::connect(server.address()).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    stream
+        .write_all(b"GET /api/events HTTP/1.1\r\nHost: x\r\n\r\n")
+        .unwrap();
+
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut head = String::new();
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        if line == "\r\n" || line.is_empty() {
+            break;
+        }
+        head.push_str(&line);
+    }
+    assert!(head.contains("text/event-stream"), "{head}");
+
+    // The comment frame lands before the first edit, so a waiting reader can tell
+    // an open stream from a refused one.
+    let mut comment = String::new();
+    reader.read_line(&mut comment).unwrap();
+    assert!(comment.starts_with(':'), "{comment:?}");
+
+    let (project_id, instance_id) = fixture.ids();
+    let envelope = ApplicationRequest::Command(CommandEnvelope::rename_project(
+        project_id,
+        instance_id,
+        ProjectRevision::INITIAL,
+        "Edited while watching".to_owned(),
+    ));
+    let _ = fixture.host.handle_application_request(envelope);
+
+    let mut event = String::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap() == 0 {
+            break;
+        }
+        event.push_str(&line);
+        if line.trim().is_empty() && !event.trim().is_empty() {
+            break;
+        }
+    }
+    assert!(event.contains("project_changed"), "{event:?}");
+}
+
+#[test]
+fn saving_through_the_web_route_clears_the_dirty_flag() {
+    let fixture = Fixture::new("web-save");
+    let server = start(&fixture);
+    let (project_id, instance_id) = fixture.ids();
+    let envelope = ApplicationRequest::Command(CommandEnvelope::rename_project(
+        project_id,
+        instance_id,
+        ProjectRevision::INITIAL,
+        "Saved from a browser".to_owned(),
+    ));
+    let _ = fixture.host.handle_application_request(envelope);
+    assert!(fixture.host.is_dirty().unwrap());
+
+    let reply = request(server.address(), "POST /api/save HTTP/1.1\r\n\r\n", b"");
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    assert!(!fixture.host.is_dirty().unwrap());
+    let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(decoded["status"], "saved");
+    assert_eq!(decoded["project_revision"], 1);
+}
+
+#[test]
+fn an_unknown_route_and_a_wrong_method_say_which() {
+    let fixture = Fixture::new("web-404");
+    let server = start(&fixture);
+    let missing = request(server.address(), "GET /nope HTTP/1.1\r\n\r\n", b"");
+    assert_eq!(missing.status, 404);
+    let wrong = request(server.address(), "PUT /api/save HTTP/1.1\r\n\r\n", b"");
+    assert_eq!(wrong.status, 405);
+}
+
+#[test]
+fn the_session_route_reports_the_project_summary() {
+    let fixture = Fixture::new("web-session");
+    let server = start(&fixture);
+    let reply = request(server.address(), "GET /api/session HTTP/1.1\r\n\r\n", b"");
+    assert_eq!(reply.status, 200);
+    // The route answers the summary the host itself would answer, plus one field the
+    // page needs and the document does not carry: whether there is anything to save.
+    // The extra field is removed before decoding because `QueryResult` is
+    // `deny_unknown_fields` — that strictness is the point of decoding it here, since
+    // it proves every other field really is the host's own answer.
+    let mut raw: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(raw["dirty"], serde_json::Value::Bool(false));
+    raw.as_object_mut().unwrap().remove("dirty");
+    let decoded: QueryResult = serde_json::from_value(raw).unwrap();
+    assert_eq!(decoded.summary.name, "Remote");
+}
+
+#[test]
+fn stopping_the_server_releases_the_port() {
+    let fixture = Fixture::new("web-stop");
+    let mut server = start(&fixture);
+    let address = server.address();
+    assert!(TcpStream::connect(address).is_ok());
+    server.stop();
+    let refused = TcpStream::connect_timeout(&address, Duration::from_millis(500));
+    assert!(refused.is_err(), "the port is still answering after stop");
+}
+
+#[test]
+fn a_second_target_reads_the_same_revision_as_the_first() {
+    let fixture = Fixture::new("web-shared");
+    let server = start(&fixture);
+    let shared = fixture.host.shared_handle();
+    let (project_id, instance_id) = fixture.ids();
+
+    let envelope = ApplicationRequest::Command(CommandEnvelope::rename_project(
+        project_id,
+        instance_id,
+        ProjectRevision::INITIAL,
+        "One revision, two clients".to_owned(),
+    ));
+    let body = serde_json::to_vec(&envelope).unwrap();
+    post(server.address(), "/api/command", &body);
+
+    let summary = shared.describe().unwrap().summary;
+    assert_eq!(summary.name, "One revision, two clients");
+    assert_eq!(summary.project_revision, ProjectRevision::new(1));
+}
+
+#[test]
+fn a_frame_request_without_a_preview_runtime_is_refused_clearly() {
+    let fixture = Fixture::new("web-no-preview");
+    let server = start(&fixture);
+    let reply = request(
+        server.address(),
+        "GET /api/preview/frame?numerator=0&denominator=1 HTTP/1.1\r\n\r\n",
+        b"",
+    );
+    assert_eq!(reply.status, 503);
+    let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(decoded["code"], "WEB_PREVIEW_UNAVAILABLE");
+}
+
+#[test]
+fn a_frame_request_needs_a_time() {
+    let fixture = Fixture::new("web-bad-time");
+    let server = start(&fixture);
+    let reply = request(
+        server.address(),
+        "GET /api/preview/frame HTTP/1.1\r\n\r\n",
+        b"",
+    );
+    assert_eq!(reply.status, 400);
+}
+
+#[test]
+fn the_media_page_lists_the_library() {
+    let fixture = Fixture::new("web-media-page");
+    let media_path = fixture.scratch.join("clip.bin");
+    std::fs::write(&media_path, b"x").unwrap();
+    fixture.add_media(&media_path, 0);
+    let server = start(&fixture);
+
+    let reply = request(
+        server.address(),
+        "GET /api/media?offset=0&limit=10 HTTP/1.1\r\n\r\n",
+        b"",
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let decoded: QueryResult = serde_json::from_slice(&reply.body).unwrap();
+    let page = decoded.media_page.expect("a media page");
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.total_count, 1);
+}
+
+#[test]
+fn the_shared_handle_survives_the_owner_handle() {
+    let fixture = Fixture::new("web-arc");
+    let shared = fixture.host.shared_handle();
+    let clone: Arc<_> = Arc::new(shared);
+    drop(fixture.host);
+    // The owner went away; a handle that outlived it still answers.
+    assert!(clone.describe().is_ok());
+}

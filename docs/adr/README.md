@@ -33,6 +33,8 @@ the machine execution plan; they do not replace `docs/archive/execution/PLAN.jso
 - [0025 — Rive arrives through the official runtime, as an optional companion](0025-rive-through-the-official-runtime-as-a-companion.md) (Accepted 2026-11-29: the owner took the decision ADR 0023 was waiting for; `rive-runtime` is MIT and builds on Debian, and Rive stays a companion so OR starts without it)
 - [0026 — A Rive in a scene is a frame sequence, not a player](0026-a-rive-in-a-scene-is-a-frame-sequence.md) (Accepted 2026-12-01: the companion's frames are sampled by scene time, so a scene needs no runtime and OR still starts without Rive; a new node kind was rejected because a sequence draws a picture, not a different kind of thing)
 
+- [0027 — A remote browser is a second view, not a second editor](0027-a-remote-browser-is-a-second-view-not-a-second-editor.md) (Accepted 2026-12-08: the embedded server dispatches the application's own envelopes into the shared live host, so a browser and the window share one session, one undo history and one revision; the page is hand-written and served from the binary, media is byte-ranged from the host and preview frames are relayed by the bridge, and there is no auth because the surface is opt-in and local-first)
+
 All records are architecture intent. A later implementation checkpoint must
 provide its own dependency, platform, licensing, test, and migration evidence.
 
