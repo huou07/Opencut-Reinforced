@@ -239,6 +239,18 @@ class HostPlatform {
     }
   }
 
+  /// Why a build with no file picker draws its project buttons disabled.
+  ///
+  /// `apps/or_app/lib/screens/home_screen.dart` and
+  /// `apps/or_app/lib/screens/projects_screen.dart` each declared their own
+  /// `const androidMessage` inside `build`, and the Home welcome panel passed the
+  /// same sentence again as a literal — three spellings of one refusal, on the two
+  /// screens a person sees first. A reason is not a rule the compiler checks, so a
+  /// wording change would have reached one screen and left the other saying
+  /// something else about the same build.
+  static const String projectFileAccessUnavailableReason =
+      'Project file access is unavailable in this build.';
+
   /// How this host names the action that reveals a file in its file manager.
   String get revealLabel {
     if (isMacOS) return 'Show in Finder';

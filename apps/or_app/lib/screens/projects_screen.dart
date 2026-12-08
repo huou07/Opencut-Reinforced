@@ -4,6 +4,7 @@ import '../design/or_spacing.dart';
 import '../project/active_project_card.dart';
 import '../project/project_gateway.dart';
 import '../project/recent_projects.dart';
+import '../support/host_platform.dart';
 import '../widgets/or_widgets.dart';
 import 'recent_projects_list.dart';
 import 'workspace_panel.dart';
@@ -56,7 +57,7 @@ class ProjectsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const androidMessage = 'Project file access is unavailable in this build.';
+    const androidMessage = HostPlatform.projectFileAccessUnavailableReason;
 
     return OrPageLayout(
       title: 'Projects',

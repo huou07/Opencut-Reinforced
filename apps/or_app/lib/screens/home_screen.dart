@@ -5,6 +5,7 @@ import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../library/project_templates.dart';
 import '../project/recent_projects.dart';
+import '../support/host_platform.dart';
 import 'recent_projects_list.dart';
 import '../widgets/or_widgets.dart';
 
@@ -60,7 +61,7 @@ class HomeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const androidMessage = 'Project file access is unavailable in this build.';
+    const androidMessage = HostPlatform.projectFileAccessUnavailableReason;
 
     return OrPageLayout(
       title: 'Home',
@@ -293,7 +294,7 @@ class _WelcomePanel extends StatelessWidget {
                 OrUnavailableButton(
                   key: const ValueKey('home-welcome-new'),
                   label: 'New project',
-                  reason: 'Project file access is unavailable in this build.',
+                  reason: HostPlatform.projectFileAccessUnavailableReason,
                   primary: true,
                   onPressed: onNewProject,
                 ),

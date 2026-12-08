@@ -7388,6 +7388,44 @@ HEAD:<path> > <path>` restored it; the new lanes went into their own file. Writi
 lane file without checking the name exists is the same class as the trap this repository
 already records about probes.
 
+## 138. One refusal, spelled in three places on the first two screens
+
+`apps/or_app/lib/screens/home_screen.dart` and
+`apps/or_app/lib/screens/projects_screen.dart` each opened `build` with their own copy:
+
+```dart
+const androidMessage = 'Project file access is unavailable in this build.';
+```
+
+and the Home welcome panel passed the same sentence a third time as a literal
+(`reason: 'Project file access is unavailable in this build.'`, the disabled
+`home-welcome-new` button). Two `const` declarations of one sentence plus one literal,
+on the two screens a person sees before any project exists. Nothing compared them, so a
+wording change would have reached one button and left the other. Same class as §137,
+found the same way — the literal scan that reported 103 strings over 12 characters
+appearing in more than one file.
+
+**The reason now lives where the platform rules live**: `static const String
+HostPlatform.projectFileAccessUnavailableReason` in
+`apps/or_app/lib/support/host_platform.dart`, beside `revealLabel` (the other thing this
+file already answers about what a host can do). Both screens read it, and the welcome
+panel's literal is gone.
+
+**The lane is `apps/or_app/test/project_file_access_reason_test.dart`**, and it took two
+shapes. The first mounted both screens and looked for the sentence — that failed to
+compile because `HomeScreen` takes fourteen required callbacks and `ProjectsScreen`
+eleven, and writing thirteen no-op closures to assert one string is a lane that will
+rot the next time either constructor changes. What it does now: asserts the constant's
+exact wording, then reads the two files and fails when either spells the sentence itself
+or fails to mention the shared name. **Proven red** by restoring the copy in
+`projects_screen.dart`: `Actual: <true>` with the reason naming the file.
+
+**What this does not cover.** A third screen may legitimately repeat a different
+sentence, so the scan names two files rather than walking `lib`; and the lane checks that
+the constant is READ, not that the value reaches a disabled button — the widget layer
+would need the thirteen closures for that, and `home-welcome-new`'s disabled state is
+already covered by `apps/or_app/test/widget_test.dart`.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See
