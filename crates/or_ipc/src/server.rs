@@ -48,6 +48,19 @@ pub(crate) const HANDSHAKE_READ_TIMEOUT: std::time::Duration = std::time::Durati
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const SWEEP_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(200);
 
+/// How long a runtime directory with no socket at all is left alone, because it is
+/// most likely a server that has made its directory and not yet bound its socket.
+///
+/// `create_runtime_directory` runs BEFORE `UnixListener::bind`, so between those two
+/// statements the directory exists and nothing is listening. The sweep treated that
+/// as a dead server: measured 2026-12-08, `attached_captions_cli_...` answered
+/// `binding local IPC socket (50 path bytes; TMPDIR 0; system temp 4): No such file
+/// or directory (os error 2)` while other lanes started servers in parallel — the
+/// sweep had removed the directory out from under the bind. The socket-present case
+/// needs no grace: a socket that exists and does not answer is a dead server, and it
+/// is exactly what the sweep is for.
+const SWEEP_EMPTY_DIRECTORY_GRACE: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// How long a response write may take. A client that stops reading would
 /// otherwise block the worker on a full socket buffer.
 ///
@@ -402,6 +415,18 @@ fn endpoint_still_answers(socket: &std::path::Path) -> bool {
     probe_rx.recv_timeout(SWEEP_CONNECT_TIMEOUT).unwrap_or(true)
 }
 
+/// Whether the directory was touched more recently than `grace`.
+///
+/// An unreadable modification time answers `true`: a directory whose age cannot be
+/// established is kept, because the alternative is deleting a live session's runtime
+/// directory on a failed `stat`.
+fn younger_than(path: &std::path::Path, grace: std::time::Duration) -> bool {
+    path.metadata()
+        .and_then(|meta| meta.modified())
+        .map(|modified| modified.elapsed().map(|age| age < grace).unwrap_or(true))
+        .unwrap_or(true)
+}
+
 fn sweep_dead_runtime_directories() {
     let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
         return;
@@ -418,22 +443,23 @@ fn sweep_dead_runtime_directories() {
             continue;
         }
         let socket = path.join("s");
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        let alive = endpoint_still_answers(&socket);
         // On Windows the endpoint is a named pipe, not a file in this directory, so a
         // directory here is checked by its age rather than by connecting.
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         let alive = {
             let _ = &socket;
-            path.metadata()
-                .and_then(|meta| meta.modified())
-                .map(|modified| {
-                    modified
-                        .elapsed()
-                        .map(|age| age.as_secs() < 60 * 60)
-                        .unwrap_or(true)
-                })
-                .unwrap_or(true)
+            younger_than(&path, std::time::Duration::from_secs(60 * 60))
+        };
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let alive = if socket.exists() {
+            endpoint_still_answers(&socket)
+        } else {
+            // No socket at all: a server that has made its directory and not yet
+            // bound, or one that died in between. Only the second is collectable,
+            // and only once the grace has passed — see
+            // SWEEP_EMPTY_DIRECTORY_GRACE for the measurement that made this
+            // necessary.
+            younger_than(&path, SWEEP_EMPTY_DIRECTORY_GRACE)
         };
         if !alive {
             let _ = fs::remove_dir_all(&path);
@@ -1123,6 +1149,52 @@ mod tests {
             drop(server);
         }
     }
+    /// A directory with no socket yet is a server starting, not a corpse.
+    ///
+    /// The race this lane pins, measured 2026-12-08: `create_runtime_directory` runs,
+    /// the sweep of a SECOND server deletes the empty directory, and the first server's
+    /// `UnixListener::bind` then answers `ENOENT`. In a test run of the workspace that
+    /// surfaced as `attached_captions_cli_transcribes_reviews_and_imports_a_subtitle_file`
+    /// failing with `binding local IPC socket (50 path bytes; TMPDIR 0; system temp 4):
+    /// No such file or directory (os error 2)` — a lane unrelated to IPC, which is what
+    /// makes the defect expensive to diagnose.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn an_empty_runtime_directory_that_may_be_starting_is_left_alone() {
+        let id = Uuid::new_v4();
+        let starting = std::env::temp_dir().join(format!("or-ipc-{id}"));
+        struct RemoveOnDrop(PathBuf);
+        impl Drop for RemoveOnDrop {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _guard = RemoveOnDrop(starting.clone());
+        // Shaped exactly like a server's directory between mkdir and bind: the name the
+        // sweep looks for, and no `s` in it.
+        fs::create_dir_all(&starting).expect("the starting directory is made");
+
+        let project_home = or_scratch::Scratch::new("ipc-starting");
+        let path = project_home.join("project.orproj");
+        save_project_file_atomic(&path, &ProjectDocument::new("A"))
+            .expect("the project is written");
+        let session = ProjectFileSession::open(&path).expect("the session opens");
+        let server = LocalIpcServer::start_with_handlers(session, None, None, None)
+            .expect("the server starts");
+
+        assert!(
+            starting.exists(),
+            "a directory with no socket is a server that may be about to bind, so the sweep keeps it"
+        );
+        drop(server);
+    }
+
+    /// The grace is a real duration, not a zero that would make the case above a fluke.
+    #[test]
+    fn the_empty_directory_grace_is_long_enough_for_a_bind() {
+        assert!(super::SWEEP_EMPTY_DIRECTORY_GRACE >= std::time::Duration::from_secs(1));
+    }
+
     use or_core::{ProjectDocument, save_project_file_atomic};
     use std::{
         fs,

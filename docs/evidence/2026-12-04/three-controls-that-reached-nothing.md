@@ -6873,6 +6873,59 @@ twice, once per half — restoring `assetKindLabel` answers
 re-adding `toggleBladeMode` answers the §124 message. Full suite `+1328 ~6: All tests
 passed!`; `flutter analyze --no-pub lib test` → `No issues found!`.
 
+## 128. The dead-server sweep deleted a directory a live server had not finished using
+
+`crates/or_ipc/src/server.rs` starts a project host in two steps:
+`create_runtime_directory()` makes `<temp>/or-ipc-<uuid>/` with mode 0700, and only
+then does `UnixListener::bind(&runtime_dir.join("s"))` create the socket inside it.
+Between those two statements the directory exists and holds nothing. Every start
+also calls `sweep_dead_runtime_directories()`, which removed any `or-ipc-<uuid>`
+directory whose socket did not answer — and a directory with NO socket was, by that
+rule, as dead as one whose socket refused.
+
+So two servers starting at the same moment could destroy each other: A makes its
+directory, B's sweep reads it as a corpse and deletes it, A's `bind` answers `ENOENT`.
+The Debian gate caught it at `144901c6`, in a lane that has nothing to do with IPC:
+
+```
+---- attached_captions_cli_transcribes_reviews_and_imports_a_subtitle_file stdout ----
+thread 'attached_captions_cli_transcribes_reviews_and_imports_a_subtitle_file' panicked
+at crates/or_cli/tests/semantic_cli.rs:3854:6:
+called `Result::unwrap()` on an `Err` value: Ipc(Io(Custom { kind: NotFound, error:
+"binding local IPC socket (50 path bytes; TMPDIR 0; system temp 4): No such file or
+directory (os error 2)" }))
+```
+
+`49 of 50 bytes` is the path length and `No such file or directory` is the missing
+directory, not a missing socket — that message is what identified the race. The lane
+passes when run alone, which is why nothing had noticed: it needs two cargo test
+threads starting servers concurrently.
+
+**The fix keeps the sweep and narrows what it may collect.** A directory whose socket
+EXISTS but does not answer is unchanged — still collected immediately, because that is
+a server that died without `Drop` and it is what the sweep is for. A directory with NO
+socket is now given `SWEEP_EMPTY_DIRECTORY_GRACE` (60 s) before it may be collected:
+within that window it is far more likely a server between `mkdir` and `bind` than a
+corpse, and a corpse that has waited 60 s is still collected on the next start. The
+Windows age rule is unchanged and now shares one helper, `younger_than(path, grace)`,
+whose unreadable-`stat` answer is `true` — keeping a directory on a failed `stat` is
+cheap, deleting a live session's runtime directory is not.
+
+**Lanes.** `crates/or_ipc/src/server.rs::tests::an_empty_runtime_directory_that_may_be_starting_is_left_alone`
+makes exactly the shape between `mkdir` and `bind` (the sweep's name prefix, no `s`
+in it) and starts a real server, asserting the directory survives;
+`::the_empty_directory_grace_is_long_enough_for_a_bind` refuses a zero grace so the
+first lane cannot pass on a fluke. **Proven red** by setting the grace to
+`Duration::ZERO`, which is the old behaviour:
+`test server::tests::an_empty_runtime_directory_that_may_be_starting_is_left_alone ... FAILED`
+at `crates/or_ipc/src/server.rs:1185`. The pre-existing lane
+`a_runtime_directory_whose_server_is_gone_is_collected_at_the_next_start` (a socket
+that exists and refuses) still passes, so the sweep still collects what it should.
+
+**Verification.** `cargo test -p or_ipc --lib` → 13 passed. The full workspace run
+that had failed once passed on re-run; the gate is the only place the race appeared,
+which is why the lane asserts the mechanism rather than the symptom.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See
