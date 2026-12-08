@@ -75,6 +75,76 @@ What it does NOT cover, recorded so the next reader does not over-trust it: a ca
 reaches a mount and is dropped one level lower, and whether the argument's VALUE is the right
 one. It closes the hole three defects came through, not every hole of that shape.
 
+## The same budget, once on three hosts at one revision (2026-12-08)
+
+`python3 scripts/bench_quality.py` ran to a verdict on Debian 13 and on macOS 27.2.1
+(Apple M5, 10 cores) from the same commit `733d2434`, with every row PASS on both. The
+thresholds were not touched to make that true; the only rows that ever needed a
+per-host ceiling (APFS and NTFS publish costs, `command.create` and `command.import`)
+carry one recorded earlier, and each printed which baseline it used.
+
+**Windows produced no usable comparison and the table says so.** Two attempts on
+`win11` from the same commit failed for two different, unrelated reasons, and neither
+is a product regression:
+
+- The first ran while that host's own gate was still in `flutter-tests`, so
+  `motion-scene-profile` measured rasterise p50 175.172 ms against its 60 ms Windows
+  ceiling. A breach beside a contended host is a measurement to repeat, not a result.
+- The second had no FFmpeg prefix configured, so `cli-cold-start` exited `3221225781`
+  (`STATUS_DLL_NOT_FOUND`) — the built `or.exe` links the pinned FFmpeg's DLLs, and
+  `scripts/bench_quality.py` only appends that prefix's `bin` when `FFMPEG_DIR` names
+  it. The remaining rows then answered "the prebuilt … binary is older than its
+  inputs", which is the honesty check working rather than a measurement.
+
+Windows therefore contributes to the gate and to its own log, and to this page only as
+an UNVERIFIED column. Fixing it needs a solo run with `FFMPEG_DIR` pointing at the
+pinned prefix and nothing else on the host; that has not been done yet.
+
+| Row | Debian 13 (i5-13500T, UHD 770) | macOS (M5, Metal) |
+|---|---|---|
+| `cli-cold-start` | 3.4 ms best | 5.3 ms best |
+| `ffmpeg-export` | 53.4 ms best | 20.1 ms best |
+| `export-throughput` | 187 fps | 521 fps |
+| `command.create` p95 | 0.071 ms | 9.055 ms (APFS publish) |
+| `command.import` p95 | 3.604 ms | 12.259 ms |
+| `command.add_clip` p95 | 0.033 ms | 0.031 ms |
+| `project-save` p95 | 18.310 ms | 22.249 ms |
+| `project-open` p95 | 11.317 ms | 14.589 ms |
+| `command.audio_cleanup` p95 | 203.868 ms | 230.605 ms |
+| `command.slide` p95 | 0.666 ms | 0.375 ms |
+| `motion-rasterize-frame` p95 | 53.739 ms | 53.691 ms |
+| `motion-scene-profile` p50 | 83.982 ms | 25.749 ms |
+| `render-frame-time` p95 | 1.631 ms (Intel UHD 770/Vulkan) | 1.684 ms (Apple M5/Metal) |
+| `queue-priority` ratio | 1.29 | 1.07 |
+
+What the comparison is worth, stated rather than implied:
+
+- **`command.create` is 128× slower on macOS and that is the filesystem, not the code.**
+  0.071 ms against 9.055 ms, because the command publishes the project atomically and
+  APFS charges about 8 ms for that rename-and-flush against 0.07 ms on ext4. The row has
+  carried a `Darwin` ceiling of 12 ms and a recorded 8.20 ms baseline since 2026-11-05;
+  this run reproduced it inside 1 ms.
+- **`motion-scene-profile` shows the opposite shape for the same reason it always has**:
+  it is single-threaded CPU work in a release build, so the M5's clock wins 3.2× over the
+  UHD 770 host, while `motion-rasterize-frame` — the debug-build row — comes out level.
+- **`export-throughput` is 2.8× apart in ffmpeg's favour on macOS** (521 vs 187 fps) while
+  `ffmpeg-export` itself is 2.7× faster there: the same VP9/Opus lane, a different
+  libvpx build and a faster core.
+- **`render-frame-time` is within 3 % across two completely different GPU stacks** (Metal
+  on Apple silicon against Vulkan on Intel UHD 770), which is the one row that makes a
+  claim about OR's own render path rather than the host.
+
+Recorded as a comparison, NOT as a platform claim: every number above is a debug build
+except `motion-scene-profile`, an offscreen submission plus readback rather than
+presentation, and the two hosts are different machines rather than different builds.
+The Apple M5 figures repeat within 3 % of the 2026-11-05 run (`project-open` 14.6 vs
+16.2 ms, `command.audio_cleanup` 230.6 vs 225.3 ms, `render-frame-time` 1.68 vs 1.80
+ms), so the harness is stable enough for a before/after comparison on that host. The
+Debian figures moved by more than a third on exactly two rows between two runs of the
+same commit (`command.add_track` 0.017 → 0.030 ms, `command.add_clip` 0.057 → 0.033
+ms), which is what two-hundredths of a millisecond looks like at forty samples: those
+rows are a regression guard, not a comparison.
+
 ## Attributes
 
 | Attribute | Target | Measured by | Gate |

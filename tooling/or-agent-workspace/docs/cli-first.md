@@ -29,7 +29,10 @@ would reject.
 | Any verb when `tools/or` cannot attach | `mcp__or__run_cli` |
 
 `tools/or commands` and `tools/or queries` print the exact surface; trust them
-over a remembered verb list.
+over a remembered verb list. Every id they print can also be INVOKED as written —
+`tools/or timeline.clip.insert …` runs the same verb as `tools/or timeline
+insert-clip …` — so a planner may pass an id straight through instead of translating
+it, and `tools/or <id> --help` answers that verb's own usage line.
 
 ## Order of work
 

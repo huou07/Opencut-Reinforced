@@ -7096,6 +7096,54 @@ under `cfg` must carry the same `cfg`, and a fix written for one platform's fail
 mode has to be linted on the other. `cargo clippy --workspace --all-targets -D warnings`
 on the host that RUNS the code says nothing about the host that merely compiles it.
 
+## 133. The catalog handed out ids the CLI refused to run
+
+Sections 125 and 130 taught both catalogs to answer `--help`. The next question is the
+one that matters for an agent: can the id be RUN?
+
+```
+$ or timeline.clip.insert --project … --track … --media … --at 0/1 …
+unknown command: timeline.clip.insert
+
+did you mean `or timeline`?
+$ echo $?
+2
+```
+
+while `or timeline insert-clip …` did the edit. All fifty-two published ids behaved the
+same way — forty-one commands and eleven queries — so the program published a vocabulary
+and then refused every word of it, keeping the translation entirely in the caller's
+head. `docs/…` guides told a planner to trust `or commands`; trusting it produced a
+refusal.
+
+**Why the help fix did not cover it.** `catalog_verb` was consulted only inside the
+`--help` branch of `crates/or_cli/src/main.rs`. Dispatch happens earlier, through
+`is_semantic_command`, which is a LIST OF NOUNS — `project`, `timeline`, `media` — and an
+id's first word is a noun with a dot on it, so `timeline.clip.insert` never matched a
+noun and fell through to `run_bootstrap`, which answers unknown commands. The two halves
+of one contract were answered by two different code paths, and only one of them had
+learned about ids.
+
+**The fix is one function and one call site.** `dispatch_catalog_id(args)` rewrites the
+FIRST argument when the whole of it is an id in either pairing table, and returns the
+arguments untouched otherwise; `main` calls it before anything else. It reads the SAME
+`CATALOG_VERBS`/`QUERY_VERBS` tables `--help` reads, so an id cannot be invocable and
+undescribed, or described and inert. Verified behaviour: `or media.add` answers
+`one of --project or --attach is required` (dispatch), `or version.1` still answers
+`unknown command: version.1` (a word containing a dot is not an id), and `or media.get
+--project … --id …` returns the media item.
+
+**The lane** is `every_catalog_id_is_invocable_without_being_translated_by_hand`: it runs
+all fifty-two ids and fails on `unknown command` OR on an empty success, then proves the
+dotted non-id is still refused, then checks five ids dispatch to their real verb.
+**Proven red** by removing the rewrite call — all fifty-two came back:
+`these catalog ids are published but not invocable: ["project.rename", "history.undo", …]`.
+
+**Verification.** `cargo test -p or_cli --test commands` → 79 passed;
+`cargo test --workspace` → 98 `test result: ok` blocks, 0 failures;
+`cargo clippy --workspace --all-targets -- -D warnings` clean; `check-repo.sh` green
+after rebuilding the agent bundle (`node build.mjs`, 79 files).
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

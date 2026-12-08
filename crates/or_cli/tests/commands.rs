@@ -7124,6 +7124,77 @@ fn a_loudness_correction_names_the_move_and_says_when_a_fader_cannot_make_it() {
 /// against its own verb, and both halves of the pairing table are checked against the
 /// catalogs they claim to describe: an id with no pairing and a pairing naming an id
 /// that no longer exists both fail.
+/// Every id either catalog publishes is INVOCABLE, not merely documented.
+///
+/// `or timeline.clip.insert …` answered `unknown command` while
+/// `or timeline insert-clip …` ran: the id the catalog hands a planner was refused
+/// one command later, which is the same defect the help half had (section 125/130),
+/// on the half that edits a project. Measured 2026-12-08 by running all fifty-two.
+///
+/// The check is that the program RECOGNISED the id: a verb that is missing its own
+/// arguments answers with a requirement (`one of --project or --attach is required`),
+/// which is dispatch. `unknown command` is the failure, and so is exit code 0 with no
+/// output, because a verb that ran and said nothing would pass a looser lane.
+#[test]
+fn every_catalog_id_is_invocable_without_being_translated_by_hand() {
+    let mut ids: Vec<String> = json(&["commands", "--json"])
+        .as_array()
+        .expect("the catalog is a list")
+        .iter()
+        .map(|entry| entry["id"].as_str().expect("an id").to_owned())
+        .collect();
+    ids.extend(
+        json(&["queries", "--json"])
+            .as_array()
+            .expect("the query catalog is a list")
+            .iter()
+            .map(|entry| entry["id"].as_str().expect("an id").to_owned()),
+    );
+    assert_eq!(ids.len(), 52, "the catalogs changed size: {ids:?}");
+
+    let mut refused = Vec::new();
+    for id in &ids {
+        let output = spawn(&[id.as_str()]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if stderr.contains("unknown command")
+            || (output.status.success() && stdout.trim().is_empty())
+        {
+            refused.push(id.clone());
+        }
+    }
+    assert!(
+        refused.is_empty(),
+        "these catalog ids are published but not invocable: {refused:?}"
+    );
+
+    // A word that merely CONTAINS a dot is still an unknown command: the rewrite
+    // answers a whole id, not a prefix or a shape.
+    let typo = spawn(&["version.1"]);
+    assert!(
+        String::from_utf8_lossy(&typo.stderr).contains("unknown command: version.1"),
+        "a dotted word that is not an id must still be refused"
+    );
+
+    // The shapes an id cannot reach by spelling, invoked for real rather than only
+    // asked for help: `media.add` collides with every add-verb, `shader.add` shares
+    // no word with `add-shader`, `timeline.clip.update` is `set-text`.
+    for (id, expected) in [
+        ("media.add", "or media add"),
+        ("shader.add", "or timeline add-shader"),
+        ("timeline.clip.update", "or timeline set-text"),
+        ("timeline.sequences.command", "or timeline in-sequence"),
+        ("project.sequences", "or timeline sequences"),
+    ] {
+        let output = spawn(&[id, "--help"]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains(expected),
+            "{id} must dispatch to `{expected}`, got:\n{stdout}"
+        );
+    }
+}
+
 #[test]
 fn every_query_id_answers_help_with_the_line_its_verb_prints() {
     let catalog = json(&["queries", "--json"]);

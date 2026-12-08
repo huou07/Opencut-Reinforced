@@ -8,7 +8,13 @@ use std::ffi::{OsStr, OsString};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    // A catalog id is what the catalog HANDS to a planner, an MCP client and the
+    // agent guides, so it has to be invocable, not merely documented. It was not:
+    // `or timeline.clip.insert …` answered `unknown command` while
+    // `or timeline insert-clip …` ran, so an identifier the program published was
+    // refused one command later — the same defect the help half had, on the half
+    // that actually edits a project. Measured 2026-12-08 by running every id.
+    let args = dispatch_catalog_id(std::env::args_os().skip(1).collect());
     if args.first().is_some_and(|argument| is(argument, "mcp")) {
         return match mcp::run(&args[1..]) {
             Ok(()) => ExitCode::SUCCESS,
@@ -965,6 +971,35 @@ fn line_describes(line: &str, path: &[String]) -> bool {
         }
     }
     true
+}
+
+/// Rewrites a one-token catalog id into the verb path that implements it.
+///
+/// Only the FIRST argument, and only when the whole of it is an id the catalogs
+/// publish: `or media.add --project …` runs `or media add --project …`, while
+/// `or media add …` is left exactly as written and a word that merely contains a
+/// dot (`or version.1`) is still refused as the unknown command it is.
+///
+/// The pairing is the same table `--help` uses, so an id cannot be invocable and
+/// undescribed, or described and inert: one table, both halves.
+fn dispatch_catalog_id(args: Vec<OsString>) -> Vec<OsString> {
+    let Some(first) = args.first().and_then(|value| value.to_str()) else {
+        return args;
+    };
+    let Some(verb) = CATALOG_VERBS
+        .iter()
+        .chain(QUERY_VERBS.iter())
+        .find(|(id, _)| *id == first)
+        .map(|(_, verb)| *verb)
+    else {
+        return args;
+    };
+    let mut rewritten: Vec<OsString> = verb
+        .split_whitespace()
+        .map(OsString::from)
+        .collect::<Vec<_>>();
+    rewritten.extend(args.into_iter().skip(1));
+    rewritten
 }
 
 fn is_semantic_command(value: &OsStr) -> bool {

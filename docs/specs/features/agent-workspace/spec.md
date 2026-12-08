@@ -241,6 +241,17 @@ could corrupt a project file.
   so the pairing table MUST cover both catalogs, and a lane MUST fail when either
   catalog gains an id with no pairing or a pairing names an id the catalog dropped.
 
+  **An id MUST also be INVOCABLE, not merely documentable.** Measured 2026-12-08, one
+  step after the help half was fixed: `or timeline.clip.insert …` answered
+  `unknown command: timeline.clip.insert` while `or timeline insert-clip …` ran, so the
+  identifier a planner was handed was refused the moment it was used. The CLI MUST
+  rewrite a whole first argument that is a published id into the verb path that
+  implements it, through the SAME pairing table `--help` reads (so an id cannot be
+  invocable and undescribed, or described and inert), and MUST leave everything else
+  alone: a verb path already spelled correctly is untouched, and a word that merely
+  contains a dot (`version.1`) is still refused as an unknown command. A lane MUST run
+  every id from both catalogs and fail on `unknown command`.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
@@ -254,6 +265,7 @@ could corrupt a project file.
 | AC10 | `tooling/or-agent-workspace/test/bundle.test.mjs::{no rendered production content ships in the bundle, no hidden container metadata leaks into the bundle}` | node |
 | AC11 | `crates/or_cli/tests/commands.rs::the_timeline_help_and_its_refusal_name_the_same_surface` and `::every_noun_help_and_refusal_name_the_same_surface` — parse each noun's `--help`, assert every documented verb answers its own scoped help, and assert the refusal names every one, over `project`, `media`, `motion`, `workspace`, `export`, `assets`, `effects` and `composition`. **Proven red four ways**: the shipped constant missing four verbs reports `a refusal must name the whole surface; it omits ["loudness-target", "plan", "add-keyframe", "clear-animation"]`; a help line renamed to a verb that does not dispatch reports `["render-plan"]`; narrowing the project refusal reports `or project's refusal must name the whole surface; it omits ["audit", "receipt"]`; narrowing the effects one reports `["transitions"]` | cli |
 | AC11a | `crates/or_cli/tests/commands.rs::a_mistyped_word_is_refused_with_the_words_or_takes` — parses the bootstrap words out of `or --help` (floor 20), runs `or <word> --help` for every one, then four typos, then separates an argument from an option. **Proven red twice, on the two halves independently**: restoring `answer.push_str(&format!("\n\n{}", usage()))` reports `a one-word typo cost 18859 bytes; the usage block is 18 830: unknown command: projet`; forcing `closest_word` to `None` reports the `did you mean` assertion at `crates/or_cli/tests/commands.rs:225` | cli |
+| AC11c (invocable) | `crates/or_cli/tests/commands.rs::every_catalog_id_is_invocable_without_being_translated_by_hand` — runs all fifty-two ids from both catalogs through the shipped binary and fails on `unknown command` or an empty success, then proves a dotted non-id is still refused and that five ids dispatch to their real verb. **Proven red** by removing the rewrite: `these catalog ids are published but not invocable: ["project.rename", "history.undo", …, "project.shaders"]` (all fifty-two) | cli |
 | AC11c (reading half) | `crates/or_cli/tests/commands.rs::every_query_id_answers_help_with_the_line_its_verb_prints` — the same shape over the eleven ids `or queries --json` publishes, plus five named shapes a derivation cannot survive (`project.summary` shares a word with four writing verbs, `media.list` with `tools list`, `timeline.sequence.settings`/`project.sequences`/`project.sequence.timeline` name a noun the block spells `timeline`). **Proven red** by renaming one pairing to `timeline.snapx` in `crates/or_cli/src/main.rs`: `query timeline.snap was refused: no help for `or timeline.snap`` | cli |
 | AC11c (pairing cannot drift) | `crates/or_cli/tests/commands.rs::both_catalog_pairing_tables_describe_the_catalogs_they_serve` — reads `CATALOG_VERBS` and `QUERY_VERBS` out of `crates/or_cli/src/main.rs` and compares each to its catalog through the binary, both directions. **Proven red** by the same rename: `QUERY_VERBS must name exactly the ids its catalog publishes`. It takes every QUOTED string and the even ones, because one entry is laid out over three lines — matching `("` skipped `timeline.sequence.set_frame_rate` and the lane failed on its own parser first | cli |
 | AC11c | `crates/or_cli/tests/commands.rs::every_catalog_id_answers_help_with_the_line_its_verb_prints` — reads the catalog through the binary, asserts forty-one ids, then per id: exit 0, a line starting `  or `, no whole-block sentinel, and every `  or ` line naming the same verb; plus five named shapes a derivation cannot survive (`media.add` collides, `shader.add` shares no word, `timeline.clip.delete` two verbs, `timeline.sequences.command` and `timeline.clip.update` none). **Proven red** by deleting the translation line: `project.rename was refused: no help for `or project.rename`` | cli |
