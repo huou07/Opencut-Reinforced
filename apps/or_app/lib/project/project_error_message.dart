@@ -606,6 +606,19 @@ String projectErrorMessage(
   'CACHE_UNAVAILABLE' =>
     'The preview cache is not available in this window, so the picture was not stored. '
         'Preview still works; reopen the project if this keeps happening.',
+  // The remote (web) row's refusals. They arrive through the same gateway as every
+  // other command, so they belong in the same table rather than in the panel: the
+  // panel's port sentence adds the number a person typed on top of this one.
+  'WEB_BIND_FAILED' =>
+    'That port is already in use on this machine. Choose another one and try again.',
+  'WEB_INVALID_ADDRESS' =>
+    'That address cannot be served from. Use a host this machine has, or leave it as the default.',
+  'WEB_STATE_UNAVAILABLE' =>
+    'The web surface is not running any more. Turn it on again from this row.',
+  'WEB_PREVIEW_NOT_READY' =>
+    'The viewer has not drawn a frame at that position yet. Move the playhead and try again.',
+  'WEB_INVALID_TIME' =>
+    'The playhead is at a time this build cannot ask for. Move it and try again.',
   _ => error.message.isEmpty ? 'The project operation failed.' : error.message,
 };
 

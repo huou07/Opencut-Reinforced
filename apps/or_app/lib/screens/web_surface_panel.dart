@@ -119,10 +119,14 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
       // A refused bind names the code, so "the port is taken" is distinguishable
       // from "this build has no surface at all".
       if (mounted) {
+        // The table says the port is taken; this row can say WHICH port, because it is
+        // the number the person typed beside it. Kept as the table's sentence plus that
+        // one fact rather than as a second copy of the wording.
+        final sentence = projectErrorMessage(error);
         setState(() {
           _failure = error.code == 'WEB_BIND_FAILED'
               ? 'Port ${_port.text.trim()} is already in use on this machine.'
-              : projectErrorMessage(error);
+              : sentence;
         });
       }
     } finally {
