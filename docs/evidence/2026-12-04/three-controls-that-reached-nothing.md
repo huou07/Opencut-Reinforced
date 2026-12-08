@@ -7861,6 +7861,65 @@ pattern behind all three is one sentence: **a height that a text setting can cha
 a minimum, a share, or a bound — never a constant.** Sixty-odd wide lanes have still not
 been run at 3.0.
 
+## 146. The command palette gave its list less than one row
+
+Fourth lane of the 300 % campaign, and the first on a PHONE width (the other three were
+wide windows). `library-compact` at 320x440 with `text_scale: 3.0` stopped before it reached
+the library:
+
+```
+step 4 (tap) not_hittable: {'key': 'command-show-the-introduction'}
+  the centre of {key: command-show-the-introduction} is covered by
+  _ReusableRenderView -> IntegrationTestWidgetsFlutterBinding
+```
+
+`_ReusableRenderView` is the harness's own view, so the row's centre was OUTSIDE the dialog's
+clip. Measured in a widget probe at the same size:
+
+```
+DIALOG Rect.fromLTRB(0.0, 0.0, 320.0, 440.0)
+FIELD  Rect.fromLTRB(56.0, 104.0, 264.0, 152.0)
+LIST   Rect.fromLTRB(56.0, 160.0, 264.0, 400.0)
+PREVIEWROW Rect.fromLTRB(56.0, 344.0, 264.0, 460.0)
+CENTRE Offset(160.0, 402.0)
+```
+
+The list had 240 px — enough for two rows — but the LAST row's box ran to 460 in a viewport
+ending at 400, and its centre at 402 was below the clip. The harness's `tap` sends the pointer
+at the centre and refuses it, correctly: the click would have landed on nothing.
+
+Two defects were tangled here and only one was real:
+
+* **A real one, at every scale:** the row drew the label and the trailing `Developer
+  Preview` caption on ONE line inside a `Row` whose second child was not flexible. At 300 %
+  that overflowed by **37 px** (`Row` in `apps/or_app/lib/shell/command_palette.dart`), with
+  the caption's own word cut off at the dialog's edge. The caption is a fact a person needs
+  BEFORE choosing that destination, so it now sits under the label in a `Column` — which is
+  also what makes the row shorter instead of taller.
+* **The one that stopped the lane:** the dialog's title was an unbounded `Text`, so at 300 %
+  `Search commands` wrapped and took height the list needed, and the two gaps above the list
+  were fixed. The title is now one line with an ellipsis, and the gaps tighten to `OrSpacing.x1`
+  when the scaler is at or above 2.0.
+
+**Proven separately, which is what the two commits record:** with only the caption stacked the
+lane still failed at the same step (`PREVIEWROW` still ran past 400); with only the title and
+gaps changed it PASSED, so the caption fix is a real overflow fix and the spacing fix is what
+makes the palette usable at 3.0. Neither was kept on the strength of the other.
+
+**The lane is `scripts/ui_scenarios/command-palette-phone-300.json`** — 320x440 at 3.0, the
+palette opened with `cmd+k`, a search typed, the row tapped, and `Start here` (the Home panel
+the Introduction lives in) asserted. Red against `HEAD`'s palette, green after. The widget
+lane `apps/or_app/test/command_palette_scale_test.dart` holds the overflow half at the same
+size, and its assertion names `command_palette.dart:283` in the failure so the next person
+does not have to guess which row.
+
+**What the campaign has now covered at 3.0:** four lanes, four defects, and a shape that has
+held every time — `assistant-panel` (§143, a six-line composer in a fixed share), `auto-track`
+(§144, a lane asking the wrong surface), `cross-track-move` (§145, a pinned bar with an
+unbounded sentence), and this one (a dialog that measured its list against a title it never
+bounded). Wide windows and phone widths fail for different reasons, so both halves of the
+86-lane wide set and the 15-lane phone set still need a 3.0 pass.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

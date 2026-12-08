@@ -181,14 +181,30 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text(
+                // The title, the field and the gaps above the list are what the
+                // list has to be measured against, and at the largest text setting
+                // they can leave less than ONE row. Measured 2026-12-08 on a
+                // 320-wide, 440-tall window at `text_scale: 3.0`: the title's own
+                // line took most of the height, the list was given 35 px while one
+                // row needs 116, so no row could be tapped at all — the harness
+                // answered `not_hittable … covered by _ReusableRenderView`, because
+                // the row's centre lay outside the dialog's clip. The title is one
+                // line here, and the gaps tighten with the text so the list keeps
+                // the room a row needs.
+                Text(
                   'Search commands',
-                  style: TextStyle(
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
                     fontSize: OrType.sectionTitleSize,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                const SizedBox(height: OrSpacing.x3),
+                SizedBox(
+                  height: MediaQuery.textScalerOf(context).scale(1) >= 2.0
+                      ? OrSpacing.x1
+                      : OrSpacing.x3,
+                ),
                 TextField(
                   key: const ValueKey('command-palette-query'),
                   controller: _query,
@@ -199,7 +215,11 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
                     hintText: 'Go to a screen',
                   ),
                 ),
-                const SizedBox(height: OrSpacing.x2),
+                SizedBox(
+                  height: MediaQuery.textScalerOf(context).scale(1) >= 2.0
+                      ? OrSpacing.x1
+                      : OrSpacing.x2,
+                ),
                 Flexible(
                   child: matches.isEmpty
                       ? const Padding(
@@ -252,10 +272,30 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
                                             : OrColors.textSecondary,
                                       ),
                                       const SizedBox(width: OrSpacing.x3),
-                                      Expanded(child: Text(item.label)),
-                                      if (item.destination ==
-                                          AppDestination.editorPreview)
-                                        const OrPreviewCaption(),
+                                      Expanded(
+                                        // The label and the trailing `Developer
+                                        // Preview` caption are both facts, so
+                                        // neither is dropped — and they are stacked
+                                        // rather than sharing a line, because at the
+                                        // largest text setting the caption is wider
+                                        // than the rest of the row. Measured
+                                        // 2026-12-08 on a 320-wide window at
+                                        // `text_scale: 3.0`: `A RenderFlex
+                                        // overflowed by 37 pixels on the right.`
+                                        // from this row, with the caption's own
+                                        // label cut off at the dialog's edge.
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(item.label),
+                                            if (item.destination ==
+                                                AppDestination.editorPreview)
+                                              const OrPreviewCaption(),
+                                          ],
+                                        ),
+                                      ),
                                     ],
                                   ),
                                 ),
