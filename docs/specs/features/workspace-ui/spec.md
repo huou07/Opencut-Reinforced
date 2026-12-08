@@ -856,7 +856,14 @@ grow in Dart.
   '…/editor-settings.json', path = '…/editor-settings.json.tmp'`, and every store
   swallows that failure so the preference is lost in silence. One rule now lives in
   `apps/or_app/lib/support/atomic_file.dart` and the assistant settings file —
-  which truncated in place, with no temporary at all — uses it too.
+  which truncated in place, with no temporary at all — uses it too. A unique
+  temporary name is necessary and not sufficient: the Windows gate of 2026-12-08
+  failed the twenty-writer lane with `PathAccessException: Cannot rename file to
+  '…/editor-settings.json' (OS Error: Access is denied, errno = 5)` while Debian and
+  macOS passed, because Windows refuses a second rename onto a destination another
+  write holds. Writes to one path are therefore serialised inside the process,
+  where the four stores live; two processes writing one preference file still
+  race, and there is one app per user.
 
 - **AC48** A panel that reads on a keystroke MUST NOT let an older answer write
   the surface a newer question is on. Measured 2026-12-08: the Effects panel's

@@ -21,26 +21,48 @@ import 'dart:io';
 /// collide, and the temporary is removed if the rename fails — the shape
 /// `apps/or_app/lib/project/recent_projects.dart` and
 /// `apps/or_app/lib/assistant/agent_workspace.dart` already used.
+///
+/// A unique temporary name is not enough on its own: POSIX lets twenty renames
+/// onto one path run at once, but Windows answers
+/// `PathAccessException: Cannot rename file to '…/editor-settings.json'
+/// (OS Error: Access is denied, errno = 5)` when a second replace reaches a
+/// destination another write is still holding — measured on the Windows gate of
+/// 2026-12-08, on the lane that saves from twenty stores at once, while Debian and
+/// macOS passed. So writes to ONE path are serialised inside the process, which is
+/// where the four `EditorSettingsStore` instances live. Two PROCESSES writing the
+/// same preference file still race, and that is a different problem (there is one
+/// app per user).
 
 int _sequence = 0;
 
+/// The write in flight for each path, so a second save waits for the first.
+final Map<String, Future<void>> _inFlight = <String, Future<void>>{};
+
+/// Runs [body] after every earlier write to [file] has finished.
+Future<void> _serialised(File file, Future<void> Function() body) {
+  final key = file.path;
+  final previous = _inFlight[key] ?? Future<void>.value();
+  final next = previous.then((_) => body(), onError: (_) => body());
+  _inFlight[key] = next;
+  return next.whenComplete(() {
+    if (identical(_inFlight[key], next)) _inFlight.remove(key);
+  });
+}
+
 /// Writes [json] to [file] so a reader sees either the previous content or the
 /// new content, never a truncated file.
-Future<void> writeJsonAtomically(File file, Object? json) async {
-  await file.parent.create(recursive: true);
-  final temporary = File(
-    '${file.path}.$pid-${++_sequence}-${DateTime.now().microsecondsSinceEpoch}.tmp',
-  );
-  try {
-    await temporary.writeAsString(jsonEncode(json), flush: true);
-    await temporary.rename(file.path);
-  } finally {
-    if (await temporary.exists()) await temporary.delete();
-  }
+Future<void> writeJsonAtomically(File file, Object? json) {
+  final content = jsonEncode(json);
+  return _serialised(file, () => _replace(file, content));
 }
 
 /// The same one-step replace for content that is already a string.
-Future<void> writeStringAtomically(File file, String content) async {
+Future<void> writeStringAtomically(File file, String content) {
+  return _serialised(file, () => _replace(file, content));
+}
+
+/// Writes [content] beside [file] and renames it over the top.
+Future<void> _replace(File file, String content) async {
   await file.parent.create(recursive: true);
   final temporary = File(
     '${file.path}.$pid-${++_sequence}-${DateTime.now().microsecondsSinceEpoch}.tmp',
