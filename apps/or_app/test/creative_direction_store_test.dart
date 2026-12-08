@@ -75,4 +75,52 @@ void main() {
       'brief-mine-3',
     );
   });
+
+  test('a save is one step, so a reader never sees half a file', () async {
+    // This store wrote in place and `load` answers `const []` for a document it
+    // cannot parse — correct for a hand-edited file, wrong for the app's own
+    // truncated one. Measured 2026-12-08 with a reader looping while twelve saves
+    // ran: seven reads came back as "no directions", so a person saving one
+    // direction while the library was open could find the list gone.
+    final template = bundledCreativeDirections.first;
+    final many = [
+      for (var index = 0; index < 400; index++)
+        template.copyWith(id: 'mine-$index', isMine: true),
+    ];
+    // Seeded first: before the first save the file does not exist, and "no file"
+    // and "half a file" both answer `const []`, so a reader started earlier would
+    // be measuring the empty case rather than the torn one.
+    await store.save(many);
+    final torn = <int>[];
+    var stop = false;
+    final reader = () async {
+      var reads = 0;
+      while (!stop) {
+        final loaded = await store.load();
+        reads++;
+        if (loaded.isEmpty) torn.add(reads);
+      }
+    }();
+    for (var round = 0; round < 12; round++) {
+      await store.save(many);
+    }
+    stop = true;
+    await reader;
+    expect(torn, isEmpty, reason: 'a read landed on a half-written file');
+    expect(
+      await CreativeDirectionStore.inDirectory(directory).load(),
+      hasLength(400),
+    );
+  });
+
+  test('two stores saving at once both survive', () async {
+    final copy = bundledCreativeDirections.first.copyWith(
+      id: 'mine-1',
+      isMine: true,
+    );
+    final other = CreativeDirectionStore.inDirectory(directory);
+    await Future.wait([store.upsert(copy), other.upsert(copy)]);
+    final reloaded = await CreativeDirectionStore.inDirectory(directory).load();
+    expect(reloaded, hasLength(1));
+  });
 }

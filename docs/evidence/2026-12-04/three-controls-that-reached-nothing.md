@@ -7144,6 +7144,56 @@ dotted non-id is still refused, then checks five ids dispatch to their real verb
 `cargo clippy --workspace --all-targets -- -D warnings` clean; `check-repo.sh` green
 after rebuilding the agent bundle (`node build.mjs`, 79 files).
 
+## 134. The one preference file that was still written in place
+
+Section 104 replaced every preference write with `writeJsonAtomically`
+(`apps/or_app/lib/support/atomic_file.dart`) after measuring that
+`editor-settings.json` had four writers sharing one `'${file.path}.tmp'`. Five stores
+were converted: editor settings, narration settings, the welcome store, delivery memory
+and the assistant settings. `apps/or_app/lib/library/creative_direction_store.dart` was
+not, and it kept `await _file.writeAsString(...)` under a `JsonEncoder`.
+
+That is not the same bug as §104 and it is the more dangerous half. This store's
+`load()` catches `FormatException` and answers `const []`, which is right for a
+hand-edited file and wrong for the app's own truncated one: the empty list is
+indistinguishable from "this person has saved no directions". Measured 2026-12-08 with
+a reader looping over `load()` while twelve saves of four hundred directions ran:
+
+```
+Expected: empty
+  Actual: [1, 2, 3, 4, 6, 7, 8, 9]
+a read landed on a half-written file
+```
+
+Seven of the reads answered "no directions at all" — while a person who had just saved
+one direction was looking at the Library. Nothing was lost on disk; the file was
+complete again microseconds later. The window where the app reports somebody's library
+as EMPTY is the whole defect.
+
+**How it was found, and why the earlier audit missed it.** §104's scan looked for the
+`'${file.path}.tmp'` shape — a fixed temporary name — so a store that wrote with no
+temporary at all was invisible to it, and the same was true of
+`apps/or_app/lib/assistant/assistant_settings.dart`, which that section converted by
+hand. The probe that finds it is a READER, not a writer: loop `load()` while saves run
+and count the answers that come back empty. That is now the lane.
+
+**The fix** is the call every other store makes:
+`writeJsonAtomically(_file, {'version': 1, 'directions': [...]})`, which also gives it
+the in-process serialisation on Windows that `atomic_file.dart` already carries.
+
+**The lanes** are `a save is one step, so a reader never sees half a file` and `two
+stores saving at once both survive` in `apps/or_app/test/creative_direction_store_test.dart`.
+The first seeds the file BEFORE starting the reader, because "no file yet" and "half a
+file" both answer the empty list and an unseeded run measures the empty case instead of
+the torn one — that mistake cost one run. **Proven red** by restoring the in-place
+write: `Actual: [1, 2, 3, 4, 6, 7, 8, 9]` with `a read landed on a half-written file`.
+
+**What this does not cover:** two PROCESSES writing one preference file still race;
+`apps/or_app/lib/assistant/assistant_controller.dart` writes its harness patch and
+`session-pointer.json` in place, and those are regenerated from state rather than being
+the only copy of a person's work, so a torn read there is repaired on the next launch.
+`apps/or_app/lib/assistant/agent_workspace.dart` already writes a temporary and renames.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

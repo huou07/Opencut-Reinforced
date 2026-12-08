@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../support/atomic_file.dart';
 import 'creative_directions.dart';
 
 /// The person's own creative directions, kept beside the app's settings.
@@ -36,14 +37,21 @@ class CreativeDirectionStore {
     }
   }
 
-  Future<void> save(List<CreativeDirection> directions) async {
-    await _file.parent.create(recursive: true);
-    await _file.writeAsString(
-      const JsonEncoder.withIndent('  ').convert({
-        'version': 1,
-        'directions': [for (final direction in directions) direction.toJson()],
-      }),
-    );
+  /// Replaces the file in one step.
+  ///
+  /// This wrote in place, and [load] answers `const []` for a file it cannot
+  /// parse — which is right for a hand-edited file and wrong for the app's own
+  /// half-written one. Measured 2026-12-08 with a reader looping over [load]
+  /// while twelve saves ran: seven of the reads saw a truncated document and came
+  /// back as "no directions", so a person who saved a direction while the library
+  /// was open could find the whole list gone. Every other preference store in the
+  /// app already replaces its file atomically (`support/atomic_file.dart`); this
+  /// one was missed.
+  Future<void> save(List<CreativeDirection> directions) {
+    return writeJsonAtomically(_file, {
+      'version': 1,
+      'directions': [for (final direction in directions) direction.toJson()],
+    });
   }
 
   /// Adds or replaces a direction by id.
