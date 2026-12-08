@@ -7991,6 +7991,34 @@ PASS on the same run.
 viewport can reach, not about what exists; the timeline owns "there is a track", the Inspector
 summarises it, and a summary is the first thing a large text setting pushes off screen.
 
+## 149. A file URI pasted together on Windows is not a file URI
+
+Six lanes of `crates/or_web/tests/server.rs` failed on the Windows gate at `1f6bab98`, all at
+the same line:
+
+```
+thread '…' panicked at crates\or_web\tests\server.rs:47:46:
+called `Result::unwrap()` on an `Err` value: Invalid
+```
+
+Line 45 was `let uri = format!("file://{}", path.display());`. On Debian that is
+`file:///tmp/…` — three slashes, an empty host, a path — and `MediaSourceUri::parse` accepts it.
+On Windows the same expression is `file://C:\Users\hp\…`, where the part after `//` becomes
+the URI's HOST, and `parse` refuses a non-empty host that is not `localhost`
+(`crates/or_core/src/media.rs:87`). Every other shape in this project already builds the URI
+from the PATH (`MediaSourceRef::from_file_path`); this fixture was the one place that pasted
+one, so the defect only existed on the one host where pasting produces an invalid URI.
+
+The fixture now calls `MediaSourceRef::from_file_path(path)`, and a lane beside it proves the
+paste form is still refused on a Linux host — so the next person who reads the file cannot
+reintroduce the shortcut without a red test. The conditional second half of that lane exists
+because a POSIX host legitimately refuses to make `C:/…` absolute; what must never happen is a
+URI whose host is a drive letter.
+
+**The rule.** A path is not a string with a URI around it. `file://` plus a native path is
+correct only where the path starts with a separator, which is one of the two hosts this project
+supports.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

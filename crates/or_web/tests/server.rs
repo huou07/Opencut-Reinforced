@@ -9,6 +9,35 @@ use std::net::TcpStream;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// A Windows path pasted after `file://` is not a file URI, and the fixture no
+/// longer builds one that way.
+///
+/// This is the defect the Windows gate found in `add_media`: the pasted form has no
+/// leading slash to separate the scheme from the path, so `C:\Users\…` becomes the
+/// URI's HOST and `MediaSourceUri::parse` refuses it. Proving it here means the
+/// failure is visible on a Linux host too, where `from_file_path` is the only shape
+/// that would ever have been exercised.
+#[test]
+fn a_pasted_windows_path_is_not_a_file_uri() {
+    let pasted = r"file://C:\Users\hp\clip.mkv";
+    assert!(
+        MediaSourceRef::local_file(pasted).is_err(),
+        "the paste form must be refused, or the fixture's old line was never wrong"
+    );
+    // And the built form, when the host can build one at all, carries no drive
+    // letter as a host. On a POSIX host `from_file_path` refuses a path it cannot
+    // make absolute — which is correct, and why the assertion is conditional: what
+    // must never happen is a URI whose HOST is `C`.
+    if let Ok(source) = MediaSourceRef::from_file_path(std::path::Path::new("C:/Users/hp/clip.mkv"))
+    {
+        let uri = source.uri();
+        assert!(
+            !uri.starts_with("file://C"),
+            "a drive letter must never become the URI host: {uri}"
+        );
+    }
+}
+
 /// A probe the import matrix accepts, so a fixture needs no ffprobe to exist.
 const PROBE: &[u8] = br#"{"format":{"format_name":"matroska,webm","duration":"1.000000"},"streams":[{"index":0,"codec_type":"video","codec_name":"ffv1","width":16,"height":16,"pix_fmt":null,"avg_frame_rate":"24/1","duration":null}]}"#;
 
@@ -42,9 +71,14 @@ impl Fixture {
 
     fn add_media(&self, path: &std::path::Path, revision: u64) -> MediaId {
         let (project_id, instance_id) = self.ids();
-        let uri = format!("file://{}", path.display());
+        // Built from the native path, not by pasting one after `file://`. The
+        // pasted form is a valid URI only where a path starts with `/`: on Windows
+        // `C:\Users\…` becomes `file://C:\Users\…`, whose host is `C`, so
+        // `MediaSourceUri::parse` refused it and six lanes of this file panicked at
+        // `add_media` with `called Result::unwrap() on an Err value: Invalid`.
+        // Measured on the Windows gate of 2026-12-08.
         let item = prepare_media_import_from_probe(
-            MediaSourceRef::local_file(&uri).unwrap(),
+            MediaSourceRef::from_file_path(path).unwrap(),
             PROBE,
             std::fs::metadata(path).unwrap().len(),
         )
