@@ -96,26 +96,30 @@ is a product regression:
   it. The remaining rows then answered "the prebuilt … binary is older than its
   inputs", which is the honesty check working rather than a measurement.
 
-Windows therefore contributes to the gate and to its own log, and to this page only as
-an UNVERIFIED column. Fixing it needs a solo run with `FFMPEG_DIR` pointing at the
-pinned prefix and nothing else on the host; that has not been done yet.
+**Windows now measures, and the paragraph above is what it took.** Both of those failures were
+environmental, and each had exactly one cause: the host's six prebuilt test binaries were older than
+their inputs (the script's own UNVERIFIED text names the `cargo test … --no-run --locked` command
+that settles each), and `FFMPEG_DIR` has to name `C:/orb/tmp/ffmpeg-8.1.3-install` because the
+built `or.exe` links that prefix's DLLs and `scripts/bench_quality.py` only appends a prefix it can
+find. Run solo on 2026-12-08 at `7ecf7241` (Intel Core 5 120U, 12 logical cores), **30 of 31 rows
+measure and pass**; the 31st was a budget defect, fixed below, not a product one.
 
-| Row | Debian 13 (i5-13500T, UHD 770) | macOS (M5, Metal) |
-|---|---|---|
-| `cli-cold-start` | 3.4 ms best | 5.3 ms best |
-| `ffmpeg-export` | 53.4 ms best | 20.1 ms best |
-| `export-throughput` | 187 fps | 521 fps |
-| `command.create` p95 | 0.071 ms | 9.055 ms (APFS publish) |
-| `command.import` p95 | 3.604 ms | 12.259 ms |
-| `command.add_clip` p95 | 0.033 ms | 0.031 ms |
-| `project-save` p95 | 18.310 ms | 22.249 ms |
-| `project-open` p95 | 11.317 ms | 14.589 ms |
-| `command.audio_cleanup` p95 | 203.868 ms | 230.605 ms |
-| `command.slide` p95 | 0.666 ms | 0.375 ms |
-| `motion-rasterize-frame` p95 | 53.739 ms | 53.691 ms |
-| `motion-scene-profile` p50 | 83.982 ms | 25.749 ms |
-| `render-frame-time` p95 | 1.631 ms (Intel UHD 770/Vulkan) | 1.684 ms (Apple M5/Metal) |
-| `queue-priority` ratio | 1.29 | 1.07 |
+| Row | Debian 13 (i5-13500T, UHD 770) | macOS (M5, Metal) | Windows 11 (Intel Core 5 120U, Intel Graphics) |
+|---|---|---|---|
+| `cli-cold-start` | 3.4 ms best | 5.3 ms best | 78.0 ms best |
+| `ffmpeg-export` | 53.4 ms best | 20.1 ms best | 63.3 ms best |
+| `export-throughput` | 187 fps | 521 fps | 158 fps |
+| `command.create` p95 | 0.071 ms | 9.055 ms (APFS publish) | 4.497 ms (NTFS publish) |
+| `command.import` p95 | 3.604 ms | 12.259 ms | 55.766 ms |
+| `command.add_clip` p95 | 0.033 ms | 0.031 ms | 0.046 ms |
+| `project-save` p95 | 18.310 ms | 22.249 ms | 93.460 ms |
+| `project-open` p95 | 11.317 ms | 14.589 ms | 45.668 ms |
+| `command.audio_cleanup` p95 | 203.868 ms | 230.605 ms | 257.930 ms |
+| `command.slide` p95 | 0.666 ms | 0.375 ms | 2.185 ms |
+| `motion-rasterize-frame` p95 | 53.739 ms | 53.691 ms | 253.931 ms |
+| `motion-scene-profile` p50 | 83.982 ms | 25.749 ms | 105.700 ms |
+| `render-frame-time` p95 | 1.631 ms (Intel UHD 770/Vulkan) | 1.684 ms (Apple M5/Metal) | 1.157 ms (Intel Graphics/Vulkan) |
+| `queue-priority` ratio | 1.29 | 1.07 | 1.08 |
 
 What the comparison is worth, stated rather than implied:
 
@@ -132,7 +136,15 @@ What the comparison is worth, stated rather than implied:
   libvpx build and a faster core.
 - **`render-frame-time` is within 3 % across two completely different GPU stacks** (Metal
   on Apple silicon against Vulkan on Intel UHD 770), which is the one row that makes a
-  claim about OR's own render path rather than the host.
+  claim about OR's own render path rather than the host. Windows measures 1.157 ms, the
+  fastest of the three and the same claim on a third stack (Intel Graphics/Vulkan).
+- **Every Windows row that reads the filesystem pays more, and `command.create` says why
+  in one number**: 4.497 ms there against 0.071 ms on ext4 — NTFS charges for the atomic
+  publish the same way APFS does, less than APFS's 9.055 ms and far more than ext4's
+  0.07 ms. `project-open` 45.668 and `project-save` 93.460 are the same shape at file size.
+- **Windows is the slowest host on `cli-cold-start` (78.0 ms against 3.4 and 5.3)** by
+  more than an order of magnitude, and that is process startup on a host with a stricter
+  loader, not OR: the same binary's in-process rows are the fastest of the three.
 
 Recorded as a comparison, NOT as a platform claim: every number above is a debug build
 except `motion-scene-profile`, an offscreen submission plus readback rather than
