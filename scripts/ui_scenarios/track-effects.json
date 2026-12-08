@@ -109,6 +109,13 @@
       "name": "effects-dialog"
     },
     {
+      "op": "scroll_until",
+      "selector": { "key": "effect-browser-entry-brightness" },
+      "scroll": "effect-browser",
+      "dy": -400,
+      "budget_ms": 15000
+    },
+    {
       "op": "tap",
       "selector": {
         "key": "effect-browser-entry-brightness"

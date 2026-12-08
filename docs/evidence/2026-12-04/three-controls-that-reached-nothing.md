@@ -8045,6 +8045,30 @@ BOTH halves pointing at the row: the travel, and the assertion that follows it.
 The lane now passes at 1.0 and at 3.0, and no product code changed — this is a lane defect, and
 the rule is the one §139 wrote: travel to a row, never by a distance.
 
+## 151. Two lanes waited for a heading that a large text setting pushes off stage
+
+`viewer-transform` and `track-effects` failed at 3.0 for the same reason and neither named it:
+
+```
+viewer-transform  step 17 (wait) timeout: {'text': 'TRANSFORM'} — never appeared in 20000 ms
+track-effects     step 18 (tap) not_found: {'key': 'effect-browser-entry-brightness'}
+```
+
+`TRANSFORM` is a section HEADING (`apps/or_app/lib/screens/editor_inspector_panel.dart:4977`),
+the first thing above the fields it labels. At 3.0 the Inspector's own scroll view starts below
+the playback-rate and layer-kind editors, so the heading is off stage — and `wait` uses
+`find.text(skipOffstage: true)`, which cannot see it. The lane did not want the heading; it
+wanted the x/y fields, so it now travels to `inspector-visual-x` with `scroll_until`.
+
+`track-effects` tapped `effect-browser-entry-brightness` inside the effects dialog, whose
+catalogue lives in a `ConstrainedBox(maxHeight: 260)` around a `ListView`. At 3.0 each tile is
+roughly twice as tall, so `brightness` is below the 260 px viewport and the list — building
+lazily — has never created it. The lane now travels to the tile through `effect-browser` first.
+
+**Both are the §148 lesson in another costume: ask the surface that owns the fact, and travel
+to it.** A heading above a list is not an anchor, and a `ListView` inside a fixed-height box is
+not a list whose last row exists.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See
