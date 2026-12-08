@@ -1003,10 +1003,21 @@ grow in Dart.
   the repository tree names its encoding, and a lane simulates the Windows default
   so the regression is visible on a UTF-8 host.
 
+- **AC62** A public member the window declares MUST have a caller. A declaration
+  that only compiles — a public alias of a rule the file already uses privately, a
+  plural helper beside the singular one the buttons call — is a door with no handle:
+  a reader cannot tell nobody enters it. Every member MUST be reachable from the
+  window, its widget lanes, its integration lanes or the UI scenarios (`_`-prefixed
+  members and framework overrides excepted), and a lane MUST fail when one is not.
+  Measured 2026-12-08: the same audit that removed sixteen Rust functions (section
+  120) run over `apps/or_app/lib` found six dead members, two of them public aliases
+  of a private rule (`labelFor`, `projectTransitionEasing`).
+
 ## Test mapping
 
 | Criterion | Check | Kind |
 |---|---|---|
+| AC62 | `apps/or_app/test/no_dead_doors_test.dart` — `every public member the window declares is reachable` reads `lib/**/*.dart`, skips framework overrides, `_`-prefixed members and the framework's own method names, then counts whole-word mentions across `lib`, `test`, `integration_test` and `../../scripts/ui_scenarios`; floors `sources > 100` and `declarations > 300`. **Proven red** by re-adding `toggleBladeMode`: `these doors open nothing: toggleBladeMode (lib/screens/editor_shell_preview_screen.dart:2516)` | unit |
 | AC61 | `python3 scripts/test_check_doc_routing.py` — `test_a_month_index_skips_an_index_the_host_cannot_decode` patches `Path.read_text` to answer cp1252 when no encoding is given (the trick the bullet-index lane above it already used) and puts a curly quote in a receipt row; **proven red** by restoring `index.read_text()`: `UnicodeDecodeError: 'charmap' codec can't decode byte 0x9d in position 92` / `FAILED (errors=1)`. The real Windows gate failed the same way before the fix (`UnicodeDecodeError … in position 548`) and passed after it | unit |
 | AC60 | `apps/or_app/test/widget_test.dart` — `the inspector tab waits for the palette, as the invariants say` (both tabs while the assistant starts, Inspector gone once it is ready, the palette entry `command-show-inspector-panel` brings it back; **proven red** `Expected: no matching candidates / Actual: _KeyWidgetFinder:<Found 1 widget with key [<'editor-tab-inspector'>]>`) and `the inspector preference keeps the tab after the assistant is up` (a store saying `show_inspector: true` with an already-ready assistant; **proven red** by dropping the preference from the expression → `Found 0 widgets with key [<'editor-tab-inspector'>]`) | widget |
 | AC59 | `cargo test -p or_core --lib digest` — `hex_is_lowercase_two_characters_a_byte` pins the empty case and `00 0f ff ab` → `000fffab`; `a_digest_is_the_hex_of_the_bytes_it_hashed` compares `sha256_hex(b"or")` with `hex_lower(&Sha256::digest(b"or"))`, so a `sha256_hex` that hashed twice cannot pass on length alone. **Proven red** by making `hex_lower`'s table uppercase: `left: "000FFFAB" right: "000fffab"`. `cargo test --workspace` 98 `test result: ok` blocks, `cargo tree -p or_motion` no longer carries `sha2` | unit |

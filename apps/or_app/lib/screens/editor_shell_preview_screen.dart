@@ -2518,8 +2518,6 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     setState(() => _bladeMode = enabled);
   }
 
-  void toggleBladeMode() => setBladeMode(!_bladeMode);
-
   /// Reverse the selected media clip, wherever the owner invoked it from.
   ///
   /// The clip object lives in the timeline page, not in this state, so the lookup

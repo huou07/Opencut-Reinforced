@@ -360,17 +360,6 @@ class AssistantController extends ChangeNotifier {
     }
   }
 
-  Future<void> disconnect() async {
-    final client = _client;
-    _client = null;
-    _state = AssistantConnectionState.idle;
-    _busy = false;
-    _closing = true;
-    await client?.dispose();
-    _closing = false;
-    _notify();
-  }
-
   Future<void> newConversation() async {
     final client = _client;
     if (client == null || !_isConnected) {

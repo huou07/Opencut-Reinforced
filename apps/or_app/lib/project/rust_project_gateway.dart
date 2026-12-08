@@ -3555,9 +3555,6 @@ class RustProjectGateway implements ProjectGateway {
         _ => ProjectTimelineTransition.none,
       };
 
-  static ProjectTimelineTransitionEasing projectTransitionEasing(int code) =>
-      _projectTransitionEasing(code);
-
   static ProjectTimelineTransitionEasing _projectTransitionEasing(int code) =>
       switch (code) {
         1 => ProjectTimelineTransitionEasing.accelerating,

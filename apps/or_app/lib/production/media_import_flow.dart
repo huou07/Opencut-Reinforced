@@ -25,10 +25,6 @@ class MediaImportOutcome {
   /// True when the user stopped the batch before every source was attempted.
   final bool cancelled;
 
-  /// The line the top bar shows while a file is probed, or null when done.
-  String? labelFor(int position, String source) =>
-      importStatusLabel(position, total, source);
-
   /// The closing statement, or null when one imported file is its own proof.
   String? get summary => importSummary(
     imported: imported,

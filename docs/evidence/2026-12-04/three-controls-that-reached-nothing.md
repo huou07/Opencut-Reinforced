@@ -6651,6 +6651,60 @@ with punctuation, and the acceptance helpers only run on a Linux host. The gate 
 judge the repository tree — `check_doc_links.py`, `check_claims.py`,
 `check_doc_routing.py` — all name their encoding now.
 
+## 124. Five doors in the window nothing opened, and the lane that should have found them
+
+Section 120 did the same audit on the Rust side by scanning `pub fn` declarations against
+their uses, and found sixteen. The window had never had that scan. Run over
+`apps/or_app/lib` — every two-space-indented, non-`_`, non-`@override` member declaration
+matched against whole-word mentions anywhere in the window, its widget lanes, its
+integration lanes and the UI scenarios — exactly six came back with no mention outside
+their own declaration:
+
+| member | declared at | why it was dead |
+|---|---|---|
+| `nudgeSelectedNodes(double, double)` | `apps/or_app/lib/motion/motion_library_controller.dart:1440` | the four on-screen nudge buttons (`apps/or_app/lib/motion/motion_scene_editor.dart:1355-1358`) each move ONE node through `moveNode`; dragging a multi-selection goes through `moveNodes` (`apps/or_app/lib/motion/motion_scene_editor.dart:385`) |
+| `previewDraft({int atMilliseconds})` | `apps/or_app/lib/motion/motion_library_controller.dart:1525` | every edit already answers its own preview (`_applyScene`/`_applyEdits` set `_draftPreview` from the returned view), so nothing needed a second render pass |
+| `toggleBladeMode()` | `apps/or_app/lib/screens/editor_shell_preview_screen.dart:2521` | the intent handler calls `setBladeMode(intent.enabled)` (`apps/or_app/lib/shell/app_shell.dart:1371`) and both panel mounts call `setBladeMode(!_bladeMode)` (`:3061`, `:3234`), because a toggle cannot express "turn it on" |
+| `disconnect()` | `apps/or_app/lib/assistant/assistant_controller.dart:363` | `dispose()` already disposes the child (`:912`); no surface offers "stop the assistant but keep the panel", and the panel's own stop is `cancel()` for a turn |
+| `labelFor(int, String)` | `apps/or_app/lib/production/media_import_flow.dart:29` | both real call sites reach the formatting rule directly (`:30`, `:88` → `importStatusLabel`), so the instance method was a second name for the function |
+| `projectTransitionEasing(int)` | `apps/or_app/lib/project/rust_project_gateway.dart:3558` | a public forwarder to the private `_projectTransitionEasing` (`:3561`), which all four call sites use; the PUBLIC twin existed for a caller that was never written |
+
+All six were deleted. `labelFor` and `projectTransitionEasing` are the interesting pair: both
+were public aliases of a rule the file already used privately, which is how a dead door hides
+— a reader sees a name that looks like an entry point and cannot tell nobody enters it.
+
+**The lane, `apps/or_app/test/no_dead_doors_test.dart`.** It reads `lib/**/*.dart`, records
+every declaration matching
+`^  (?:static\s+)?(?:Future<…>|void|bool|int|double|String|Uint8List|List<…>|Map<…>|Set<…>|<Type>) +([a-z]\w*)\(`,
+skips names the frameworks call (`build`, `createState`, `initState`, `dispose`,
+`didUpdateWidget`, `didChangeDependencies`, `deactivate`, `activate`, `reassemble`, `paint`,
+`shouldRepaint`, `shouldRebuild`, `shouldRelayout`, `performLayout`, `createRenderObject`,
+`updateRenderObject`, `hitTest`, `handleEvent`, `updateShouldNotify`,
+`didChangeAppLifecycleState`, `debugFillProperties`, `debugDescribeKeys`,
+`debugDescribeChildren`, `noSuchMethod`, `toString`, `hashCode`, `main`), skips a
+declaration preceded by `@override`, skips a leading `_` (file-private, so its own file is
+the whole world it can reach), then counts whole-word mentions across the window, the widget
+lanes, the integration lanes AND `../../scripts/ui_scenarios`, and fails when a name's
+mention count does not exceed its declaration count. Floors: `sources.length > 100`
+(174 files) and `declarations.length > 300` (496 members) so a broken reader cannot pass by
+finding nothing. It must exclude its own source — its doc comment names the six it removed,
+which would otherwise count as six callers — the same trap `gateway_contract_test.dart` hit
+twice (section 75), so it normalises the path with `replaceAll(r'\', '/')` before comparing.
+
+**Proven red** by re-adding `void toggleBladeMode() => setBladeMode(!_bladeMode);`:
+`these doors open nothing: toggleBladeMode (lib/screens/editor_shell_preview_screen.dart:2516)`.
+
+Counting the lanes matters and cost one wrong answer: the first version looked only at
+`lib/` and reported eight names, four of which ARE opened by lanes —
+`debugSeedConversation` (`apps/or_app/test/widget_test.dart` seeds a ready assistant with it),
+`refreshPreview`, `nudgeSelectedNode`, `forProject`/`lastFileFor`, `addRuntimeTree`,
+`groupFor`/`renameGroup`. A lane's call is a caller: dropping them would have deleted the
+only way a widget test can put the assistant into a state the panel must draw.
+
+**Verification.** `flutter test --no-pub --concurrency=8` → `+1328 ~6: All tests passed!`;
+`flutter analyze --no-pub lib test` → `No issues found!`; `dart format --set-exit-if-changed lib test` → `Formatted 331 files (0 changed)`;
+`bash scripts/check-repo.sh` → `Repository hygiene checks passed (1900 tracked files; …)`.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

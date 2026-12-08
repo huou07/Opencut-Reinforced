@@ -1436,15 +1436,6 @@ class MotionLibraryController extends ChangeNotifier {
     return created.sceneJson;
   }
 
-  /// Nudges every selected node by a canvas-space delta.
-  Future<void> nudgeSelectedNodes(double dx, double dy) {
-    final targets = <String, ({double x, double y})>{
-      for (final node in selectedNodes)
-        node.nodeId: (x: node.x + dx, y: node.y + dy),
-    };
-    return moveNodes(targets);
-  }
-
   /// Nudges the one selected node by a canvas-space delta.
   Future<void> nudgeSelectedNode(double dx, double dy) {
     final node = selectedNode;
@@ -1520,25 +1511,6 @@ class MotionLibraryController extends ChangeNotifier {
     _selectedNodeIds.removeWhere(
       (id) => !_sceneNodes.any((node) => node.nodeId == id),
     );
-  }
-
-  Future<void> previewDraft({int atMilliseconds = 0}) async {
-    final sceneJson = _draftSceneJson;
-    if (sceneJson == null || _root.isEmpty) return;
-    try {
-      final view = await _gateway.preview(
-        root: _root,
-        sceneJson: sceneJson,
-        atMilliseconds: atMilliseconds,
-      );
-      if (!_disposed && view.ok) {
-        _draftPreview = view.png;
-        _notify();
-      }
-    } catch (error) {
-      _error = 'The scene preview could not be rendered: $error';
-      _notify();
-    }
   }
 
   Future<MotionAssetView?> saveSceneToLibrary({
