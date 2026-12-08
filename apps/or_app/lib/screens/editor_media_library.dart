@@ -270,23 +270,37 @@ class EditorMediaLibraryPanel extends StatelessWidget {
                   OrSpacing.x2,
                   0,
                 ),
-                child: roomy
-                    ? Wrap(
-                        spacing: OrSpacing.x1,
-                        runSpacing: OrSpacing.x1,
-                        children: actions,
-                      )
-                    : SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: [
-                            for (final action in actions) ...[
-                              action,
-                              const SizedBox(width: OrSpacing.x1),
+                // The three import actions are controls, not prose, and a control
+                // that triples in height takes the room the list was going to get:
+                // measured 2026-12-08 at `text_scale: 3.0` in a 320 px tool column
+                // 578 px tall, each button was 98 px, the wrapped column took 294
+                // of them and the media list was left 14 px -- so the row a person
+                // opened the panel for was one sliver, and `relink-credit` could
+                // not reach its own `media-actions-…` button under the timeline.
+                // Clamping here is the same trade the timeline's track header makes
+                // (`_trackHeaderMaxTextScale` in
+                // `apps/or_app/lib/screens/editor_timeline_panel.dart`): the label
+                // grows as far as its row allows instead of pushing the list away.
+                child: MediaQuery.withClampedTextScaling(
+                  maxScaleFactor: 2.0,
+                  child: roomy
+                      ? Wrap(
+                          spacing: OrSpacing.x1,
+                          runSpacing: OrSpacing.x1,
+                          children: actions,
+                        )
+                      : SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              for (final action in actions) ...[
+                                action,
+                                const SizedBox(width: OrSpacing.x1),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
-                      ),
+                ),
               ),
               // The FIELD is drawn whenever there is a page, not only when the page has
               // rows. While a search is in flight the panel narrows to nothing — the

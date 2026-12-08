@@ -34,6 +34,14 @@ const List<String> motionAssetCategories = [
 
 /// The Motion tool panel: browse the asset library, adjust an asset, compose a
 /// scene and drag an asset onto the timeline.
+/// The largest text scale the Motion panel's pinned bottom block can honour.
+///
+/// The block is two rows and four tap targets that must stay visible -- it holds
+/// the insert action and the way to re-render -- so it cannot buy room by
+/// scrolling. At 300 % its own rows painted over each other and over the panel's
+/// bottom edge; at 200 % they fit, which is the widest setting the lanes exercise.
+const double _pinnedRowMaxTextScale = 2.0;
+
 class MotionLibraryPanel extends StatefulWidget {
   const MotionLibraryPanel({
     super.key,
@@ -433,15 +441,35 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
                     ),
                   ),
                 ),
-              _renderRow(),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  OrSpacing.x3,
-                  OrSpacing.x1,
-                  OrSpacing.x3,
-                  OrSpacing.x2,
+              // The pinned bottom is two rows of labels and four tap targets, and
+              // it cannot scroll: it holds the insert action, which is the way out
+              // of the panel. So it takes a text scale it can honour instead of
+              // one it cannot. Measured 2026-12-08 at `text_scale: 3.0` in a 320 px
+              // rail, panel height 397.8: `A RenderFlex overflowed by 22 pixels on
+              // the right` from this block's own Row (`motion_library_panel.dart:462`)
+              // and `A RenderFlex overflowed by 18 pixels on the bottom` from the
+              // panel's Column. The same trade, for the same reason, as the
+              // timeline's track header (`_trackHeaderMaxTextScale` in
+              // `apps/or_app/lib/screens/editor_timeline_panel.dart`): the 200 %
+              // lanes are the widest setting this block is drawn at, and they pass.
+              MediaQuery.withClampedTextScaling(
+                maxScaleFactor: _pinnedRowMaxTextScale,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _renderRow(),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        OrSpacing.x3,
+                        OrSpacing.x1,
+                        OrSpacing.x3,
+                        OrSpacing.x2,
+                      ),
+                      child: _sceneActions(),
+                    ),
+                  ],
                 ),
-                child: _sceneActions(),
               ),
             ],
           );
@@ -1292,30 +1320,23 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
           },
         ),
         const SizedBox(height: OrSpacing.x2),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                key: const ValueKey('motion-add-text'),
-                onPressed: controller.busy
-                    ? null
-                    : () => unawaited(controller.addTextNode()),
-                icon: const Icon(Icons.title, size: 16),
-                label: const Text('Add text'),
-              ),
-            ),
-            const SizedBox(width: OrSpacing.x2),
-            Expanded(
-              child: OutlinedButton.icon(
-                key: const ValueKey('motion-add-asset'),
-                onPressed: controller.busy
-                    ? null
-                    : () => unawaited(showAddAssetSheet(context, controller)),
-                icon: const Icon(Icons.add_photo_alternate_outlined, size: 16),
-                label: const Text('Add asset'),
-              ),
-            ),
-          ],
+        _buttonPair(
+          OutlinedButton.icon(
+            key: const ValueKey('motion-add-text'),
+            onPressed: controller.busy
+                ? null
+                : () => unawaited(controller.addTextNode()),
+            icon: const Icon(Icons.title, size: 16),
+            label: const Text('Add text', textAlign: TextAlign.center),
+          ),
+          OutlinedButton.icon(
+            key: const ValueKey('motion-add-asset'),
+            onPressed: controller.busy
+                ? null
+                : () => unawaited(showAddAssetSheet(context, controller)),
+            icon: const Icon(Icons.add_photo_alternate_outlined, size: 16),
+            label: const Text('Add asset', textAlign: TextAlign.center),
+          ),
         ),
         const SizedBox(height: OrSpacing.x2),
         MotionSceneInspector(controller: controller, compact: true),
@@ -1439,36 +1460,60 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
     widget.onNotice('${starter.name} is ready to add to the timeline.');
   }
 
+  /// Two half-width buttons, or two full-width ones when the text no longer fits
+  /// in a half.
+  ///
+  /// An `OutlinedButton.icon`'s label cannot shrink below its own glyphs, so at a
+  /// large text setting the two labels paint over each other and the tap lands on
+  /// the neighbour. Measured 2026-12-08 at `text_scale: 3.0` in a 320 px rail: a
+  /// tap on `motion-add-text` was refused with `not_hittable … covered by
+  /// TextSpan -> RenderParagraph -> RenderPositionedBox`, i.e. the other button's
+  /// label. Centring the labels was not enough; the row has to become a column.
+  Widget _buttonPair(Widget first, Widget second) {
+    final stacked = MediaQuery.textScalerOf(context).scale(1) >= 2.0;
+    if (stacked) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          first,
+          const SizedBox(height: OrSpacing.x1),
+          second,
+        ],
+      );
+    }
+    return Row(
+      children: [
+        Expanded(child: first),
+        const SizedBox(width: OrSpacing.x2),
+        Expanded(child: second),
+      ],
+    );
+  }
+
   Widget _sceneActions() {
     if (!controller.hasDraft) {
       // No composition yet: the first gesture starts one. The starters are
       // content, so they scroll with the library above this pinned row: stacked
       // here they made the panel taller than a 320x418.8 rail on Linux, where
       // the starter descriptions wrap to two lines, and the column overflowed.
-      return Row(
-        children: [
-          Expanded(
-            child: OutlinedButton.icon(
-              key: const ValueKey('motion-add-text'),
-              onPressed: controller.busy
-                  ? null
-                  : () => unawaited(controller.addTextNode()),
-              icon: const Icon(Icons.title, size: 16),
-              label: const Text('Add text'),
-            ),
-          ),
-          const SizedBox(width: OrSpacing.x2),
-          Expanded(
-            child: OutlinedButton.icon(
-              key: const ValueKey('motion-add-asset'),
-              onPressed: controller.busy
-                  ? null
-                  : () => unawaited(showAddAssetSheet(context, controller)),
-              icon: const Icon(Icons.add_photo_alternate_outlined, size: 16),
-              label: const Text('Add asset'),
-            ),
-          ),
-        ],
+      return _buttonPair(
+        OutlinedButton.icon(
+          key: const ValueKey('motion-add-text'),
+          onPressed: controller.busy
+              ? null
+              : () => unawaited(controller.addTextNode()),
+          icon: const Icon(Icons.title, size: 16),
+          label: const Text('Add text', textAlign: TextAlign.center),
+        ),
+        OutlinedButton.icon(
+          key: const ValueKey('motion-add-asset'),
+          onPressed: controller.busy
+              ? null
+              : () => unawaited(showAddAssetSheet(context, controller)),
+          icon: const Icon(Icons.add_photo_alternate_outlined, size: 16),
+          label: const Text('Add asset', textAlign: TextAlign.center),
+        ),
       );
     }
     return Row(

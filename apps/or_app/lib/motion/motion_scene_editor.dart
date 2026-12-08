@@ -1333,6 +1333,54 @@ class _MotionSceneInspectorState extends State<MotionSceneInspector> {
   }
 
   Widget _positionRow(MotionSceneNodeView node) {
+    final facts = Row(
+      children: [
+        const Text(
+          'Position',
+          style: TextStyle(
+            color: OrColors.textMuted,
+            fontSize: OrType.tinySize,
+          ),
+        ),
+        const SizedBox(width: OrSpacing.x2),
+        Expanded(
+          child: Text(
+            '${node.x.round()}, ${node.y.round()}',
+            style: const TextStyle(
+              color: OrColors.text,
+              fontSize: OrType.tinySize,
+            ),
+          ),
+        ),
+      ],
+    );
+    final nudges = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _nudgeButton(node, 'left', Icons.chevron_left, -8, 0),
+        _nudgeButton(node, 'up', Icons.expand_less, 0, -8),
+        _nudgeButton(node, 'down', Icons.expand_more, 0, 8),
+        _nudgeButton(node, 'right', Icons.chevron_right, 8, 0),
+      ],
+    );
+    // Four nudge buttons are four tap targets whatever the text scale, and a tap
+    // target cannot shrink; the label and the numbers beside them can. Measured
+    // 2026-12-08 at `text_scale: 3.0` through
+    // `scripts/ui_scenarios/motion-scene-import.json`: `A RenderFlex overflowed
+    // by 6.5 pixels on the right` from this row (`motion_scene_editor.dart:1336`).
+    // The values keep the full width on their own line and the nudge cluster
+    // takes the second, which is the same shape `motion_library_panel.dart` uses
+    // for its two scene actions.
+    if (MediaQuery.textScalerOf(context).scale(1) >= 2.0) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          facts,
+          Align(alignment: Alignment.centerRight, child: nudges),
+        ],
+      );
+    }
     return Row(
       children: [
         const Text(
@@ -1352,10 +1400,7 @@ class _MotionSceneInspectorState extends State<MotionSceneInspector> {
             ),
           ),
         ),
-        _nudgeButton(node, 'left', Icons.chevron_left, -8, 0),
-        _nudgeButton(node, 'up', Icons.expand_less, 0, -8),
-        _nudgeButton(node, 'down', Icons.expand_more, 0, 8),
-        _nudgeButton(node, 'right', Icons.chevron_right, 8, 0),
+        nudges,
       ],
     );
   }

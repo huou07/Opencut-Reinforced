@@ -8190,6 +8190,59 @@ passes at 3.0 unchanged otherwise. A grep for `scroll_until` with `steps` is the
 at all — it takes the binding down with it and the report says `failed: null`. A campaign that
 only reads verdicts will file those two the same way.
 
+## 155. Three panels that could not be read at 300 %, and the one trade that fixed all three
+
+The campaign's last five red lanes were all "a control reached by a tap that should not have
+failed" — and all five were a panel spending its height on prose at the expense of the thing a
+person opened it for. Each got a fix measured against the lane that named it, at 1.0 and at 3.0.
+
+**`motion-scene-import` — `A RenderFlex overflowed by 6.5 pixels on the right` from
+`apps/or_app/lib/motion/motion_scene_editor.dart:1336`.** The position row put four nudge
+`IconButton`s beside the label and the numbers, and a tap target cannot shrink while text can. The
+row now becomes a `Column` — facts on one line, the nudge cluster right-aligned on the next — when
+`MediaQuery.textScalerOf(context).scale(1) >= 2.0`, and stays one `Row` below that, so the 1.0
+layout is untouched.
+
+**`motion-scene-edit` — `step 15 (tap) not_hittable: {'key': 'motion-add-text'}` with the witness
+chain ending in `TextSpan -> RenderParagraph -> RenderPositionedBox`.** "Add text" and "Add asset"
+are `OutlinedButton.icon`s in an `Expanded` pair; at 300 % their labels are wider than half of a
+320 px rail, so each button's label painted over the other button and the tap landed on the
+neighbour. Centring the label (`textAlign: TextAlign.center`) did NOT fix it — measured, the lane
+still failed at the same step. A `_buttonPair(first, second)` helper now stacks the pair into two
+full-width rows at ≥ 2.0 and keeps the `Row` below it; both call sites (`_sceneActions()` and
+`_sceneEditor()`) use it.
+
+The same lane then exposed the panel's own bottom block:
+`A RenderFlex overflowed by 22 pixels on the right` (`motion_library_panel.dart:462`, the
+`motion-scene-on-timeline` row) and `A RenderFlex overflowed by 18 pixels on the bottom` (the
+panel's `Column` at `:366`, `constraints: 320.0x397.8`). Those two rows are pinned — one holds the
+insert action — so they cannot buy room by scrolling. They are now wrapped in
+`MediaQuery.withClampedTextScaling(maxScaleFactor: _pinnedRowMaxTextScale)`, with
+`const double _pinnedRowMaxTextScale = 2.0;` carrying the reasoning, which is exactly the trade
+the timeline's track header already makes (`_trackHeaderMaxTextScale` in
+`apps/or_app/lib/screens/editor_timeline_panel.dart:2920`).
+
+**`relink-credit` — `step 9 (tap) not_hittable: {'key': 'media-actions-0c05c256-…'}` covered by
+`RenderParagraph -> RenderFlex -> RenderPadding`.** Not the message band this time: a tree dump of
+the tool column at 1440x900 showed the three import actions at **98 px each** (`Import Media`
+`8,148 304x98`, `Import Folder` `8,250 304x98`, `Relink 1 Missing…` `8,352 304x98`) and the media
+`ListView` left with **14 px** (`0,564 320x14`) — so the row was a sliver and the timeline's own
+track header was drawn over it. The actions are controls, not prose, and they are now wrapped in
+`MediaQuery.withClampedTextScaling(maxScaleFactor: 2.0)` at
+`apps/or_app/lib/screens/editor_media_library.dart` — the same trade, for the same reason.
+
+All four lanes (`motion-library`, `motion-scene-edit`, `motion-scene-import`, `relink-credit`,
+`motion-starter`) pass at 3.0 with no change to what they assert; `glow-and-grain`,
+`spin-zoom-blur`, `effect-bypass`, `save-reopen`, `reopen-twice`, `clip-speed`, `echo-clip` pass at
+3.0 too. `flutter test --no-pub` → `+1357 ~6`; `cargo test -p or_app_bridge` → `366 passed, 0
+failed, 16 ignored` plus six smaller lanes all `ok`.
+
+**What is left red, and why it is honest.** `editor-journey` at 3.0 still fails at `step 16 (tap)
+not_hittable: {'key': 'timeline-empty-import-media'}` — §98's message band over the timeline's only
+button, which is a decision about where editor-scope messages live (the `guidance` slot in
+`EditorTimelinePanel`), not a clamp. `wrong-selector` remains the campaign's deliberate negative
+control.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See
