@@ -161,6 +161,69 @@ the refusal sentences the branch's later commits added. `strings` over
 `lib/libapp.so` finds the Settings row's `Remote (web)` and `Serve to the network`. `dpkg-deb -x` and `ldd` over the extracted
 binary resolves every shared object (`0` "not found").
 
+## The cross-host run: the Mac reached this project over WireGuard (2026-12-09)
+
+The disclosure above (a second heading below) used to say a `0.0.0.0` bind was never
+exercised from a second machine. It has been now, and the shape of the proof is worth
+recording because it is the one the feature exists for.
+
+**Setup.** The package described under *Packaging* was installed on this Debian host
+(`sudo dpkg -i opencut-reinforced_20261208-remote-web-amd64.deb`, sha256
+`a096dd494c8773…`, version `0.1.32+d62e4bbf66e4` — verified against the hash before
+installing). The surface is not a CLI verb and has no config file: it is a switch in
+Settings → General → Remote (web), held in the running app's memory, so the app had to be
+running with a project open. `scripts/or_ui.py` drove the real application on the target
+host through that switch:
+
+```
+scroll_until {key: settings-web-surface-toggle} on settings-scroll
+tap         {key: settings-web-surface-toggle}
+wait        "Listening on port 8737."                                        → PASS
+```
+
+and the row's own tree then read `tappable 'Serve to the network\nListening on port
+8737.'` with the badge `Listening`. The socket was `0.0.0.0:8737`, as designed.
+
+**Firewall.** ufw's `INPUT` policy on this host is `DROP`, and every private service here
+is opened per-interface rather than by port alone (`8765/tcp on wg0 ALLOW`, `3080/tcp on
+wg0 ALLOW`, …). Before adding the matching rule the Mac timed out; after
+`ufw allow in on wg0 to any port 8737 proto tcp comment 'huou07 private app access'` — the
+same shape and the same comment as its neighbours — the Mac answered.
+
+**What the Mac did, over `10.8.0.1:8737` (this host's WireGuard address):**
+
+| Request | Answer |
+|---|---|
+| `GET /` | `200`, 3 363 bytes, `<title>OR — remote editor</title>` |
+| `GET /app.js` / `/app.css` | `200` (23 452 bytes of JS) |
+| `GET /api/health` | `200` |
+| `GET /api/session` | the project's real summary: `name`, `project_id`, `project_instance_id`, `project_revision` |
+| `GET /api/media?offset=0&limit=5` | `media.list`, `total_count: 0` |
+| `GET /api/events` | `: connected` (SSE opens) |
+| `GET /api/preview/frame?numerator=0&denominator=24000&max_width=1280` | `200 image/png`, a **640×360** frame, 5 697 bytes |
+| `POST /api/command` `project.rename` | `changed: true`, `before_revision 1 → after_revision 2`, `change_set: project_name "Renamed from the Mac"` |
+| the same command replayed with the stale `expected_project_revision: 1` | **`409`** — the stale-revision rule holds across the VPN, not only in a lane |
+| a second rename from the Mac at revision 2 | `after_revision 3`, and this host's own `GET /api/session` then read `"Renamed twice, from the Mac"`, `project_revision: 3` |
+
+**Byte identity.** The frame the Mac received and the frame asked for here at the same
+position have the same sha256 —
+`27de4e7fb4b67889bed712005dd0f9838adc44382760715126fd282ad4483110` — so the relay is not
+re-encoding differently per client, and the picture a VPN peer sees is the picture the host
+serves. That is the one claim the earlier note could not make: it compared the relay against
+itself on one host.
+
+**What the two-way run proves.** An edit made on the Mac changed the project the Debian
+window holds, and reading it back from here showed the new name and the new revision. The
+page is a second view of one project, on a second machine, over the network the feature was
+built for.
+
+**One mistake worth recording.** The first command envelope written by hand was rejected
+with `WEB_INVALID_REQUEST: invalid value: string "command", expected "kind" or "request"`.
+The envelope is `{kind, request: {command_id, schema_version, project_id,
+project_instance_id, expected_project_revision, arguments}}` (`crates/or_web/assets/app.js`
+`envelope()`), not `{command: …}`. The refusal named the two fields it wanted, which is
+what makes the surface usable from a console without reading the page's source.
+
 ## What is not verified
 
 - No browser other than Chromium was driven; Firefox and Safari are UNVERIFIED.
@@ -168,10 +231,13 @@ binary resolves every shared object (`0` "not found").
   relayed as a 32×24 PNG of one colour, which is what that 32×24 fixture is. Pixel
   parity with the desktop viewer was not measured — the desktop window could not be
   captured on this host (see below).
-- A `0.0.0.0` bind was not exercised from a second machine on a VPN; only loopback was
-  driven, and `reachable_address`'s wildcard branch is covered by its unit lane.
-- `.deb` installation (`dpkg -i`) was not performed; the package was unpacked and
-  inspected instead.
+- A `0.0.0.0` bind HAS now been exercised from a second machine on a VPN — see *The
+  cross-host run* above. What remains unverified there is the page **rendered** on the
+  remote machine: the Mac asked every route with `curl` and received the page, its assets
+  and a byte-identical frame, but no browser on the Mac was driven, and the drawing of the
+  response into a picture is Chromium's job rather than this surface's.
+- `.deb` installation HAS been performed: `dpkg -i` over the running `0.1.29`, verified by
+  `dpkg -l` showing `0.1.32+d62e4bbf66e4`, and the app launched from `/opt/opencut-reinforced/or_app`.
 - The **packaged release binary was run** under Xvfb (`Xvfb :89 -screen 0
   1440x900x24` + `openbox`, `LIBGL_ALWAYS_SOFTWARE=1`, `GDK_BACKEND=x11`): it starts,
   opens a 1440×900 window and stays up. Its pixels could not be captured — `scrot`,

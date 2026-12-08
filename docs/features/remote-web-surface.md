@@ -94,6 +94,34 @@ tool rail, media panel, viewer, inspector, timeline.
 | Settings row | `apps/or_app/lib/screens/web_surface_panel.dart` |
 | Gateway verbs | `apps/or_app/lib/project/{project_gateway,rust_project_gateway}.dart` |
 
+## Verified from a second machine over WireGuard (2026-12-09)
+
+The package `0.1.32+d62e4bbf66e4` was installed on the Debian host and the surface turned on
+from its own Settings row, which is the only way to turn it on — there is no CLI verb and no
+config file; the switch state lives in the running app.
+
+From the macOS peer on `10.8.0.1:8737`, over WireGuard:
+
+- the page (`200`, `<title>OR — remote editor</title>`) and its assets;
+- `/api/session` with the project's real `project_id`, instance and revision;
+- `/api/preview/frame?numerator=0&denominator=24000&max_width=1280` as a 640×360 PNG whose
+  sha256 is identical to the same frame asked for on the host —
+  `27de4e7fb4b67889bed712005dd0f9838adc44382760715126fd282ad4483110`;
+- `POST /api/command` `project.rename` returning `after_revision 2`, and the host's own
+  `/api/session` then reading the new name from its side;
+- a replay of the same command with the stale revision answering **`409`**.
+
+**The firewall is part of the setup, not a bug.** This host's ufw policy is `DROP` and every
+private service is opened per interface (`3080/tcp on wg0 ALLOW`, `8765/tcp on wg0 ALLOW`, …).
+The surface needs the same line:
+
+```
+sudo ufw allow in on wg0 to any port 8737 proto tcp comment 'huou07 private app access'
+```
+
+Without it a peer on the VPN times out while `curl` from the host itself answers `200` — the
+symptom looks like a bind failure and is not one.
+
 ## Failure states
 
 | State | What the person sees |
