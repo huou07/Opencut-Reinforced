@@ -44,8 +44,10 @@ warning/error colours only when required. No new accent colours without review.
 ## Type, geometry, spacing
 
 - Type scale is carried by `ThemeData`; no UI text style below 11 px.
-- Minimum contrast 4.5:1 for text against background, raised and surface; focus
-  indicators at least 3:1.
+- Minimum contrast 4.5:1 for text against background, raised and surface, and against
+  the hover and selected fills a row takes when a pointer is on it; focus indicators at
+  least 3:1. `Color(0xFF8A8A90)` and `Color(0xFFE66060)` are the two tokens that had to
+  move to reach it on `surfaceSelected` (2026-12-08).
 - 4/8 px spacing rhythm; restrained radii; borders instead of heavy shadows.
 - Desktop trim handles keep a hit area of at least 24 px, 44 px in compact layout,
   while the painted bar stays thin.

@@ -17,9 +17,13 @@ abstract final class OrColors {
   static const borderStrong = Color(0xFF3A3A3E);
   static const text = Color(0xFFF5F5F5);
   static const textSecondary = Color(0xFFA6A6AB);
-  // 4.5:1 or better on background, backgroundRaised and surface, so muted
-  // metadata stays readable rather than merely decorative.
-  static const textMuted = Color(0xFF828288);
+  // 4.5:1 or better on every fill a row can have — background,
+  // backgroundRaised, backgroundRecessed, surface AND the two state fills
+  // `surfaceHover` and `surfaceSelected`. The old value (0xFF828288) cleared the
+  // three resting fills and failed on the state ones: 4.45:1 on hover and 4.26:1
+  // on selected, which is exactly when a pointer is over the row and the person
+  // is reading it. Measured 2026-12-08 by `test/color_contrast_test.dart`.
+  static const textMuted = Color(0xFF8A8A90);
   static const primary = Color(0xFFF5F5F5);
   static const primaryText = Color(0xFF090909);
   static const selection = Color(0xFF3FC7FF);
@@ -29,5 +33,7 @@ abstract final class OrColors {
   static const ai = Color(0xFF9B7CFF);
   static const success = Color(0xFF47B881);
   static const warning = Color(0xFFD8A542);
-  static const danger = Color(0xFFE05A5A);
+  // 4.5:1 on the state fills as well: 0xFFE05A5A read 4.48:1 on
+  // `surfaceSelected`, an error sentence drawn on the row it is about.
+  static const danger = Color(0xFFE66060);
 }

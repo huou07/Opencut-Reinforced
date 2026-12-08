@@ -7188,11 +7188,84 @@ file" both answer the empty list and an unseeded run measures the empty case ins
 the torn one — that mistake cost one run. **Proven red** by restoring the in-place
 write: `Actual: [1, 2, 3, 4, 6, 7, 8, 9]` with `a read landed on a half-written file`.
 
-**What this does not cover:** two PROCESSES writing one preference file still race;
-`apps/or_app/lib/assistant/assistant_controller.dart` writes its harness patch and
-`session-pointer.json` in place, and those are regenerated from state rather than being
-the only copy of a person's work, so a torn read there is repaired on the next launch.
-`apps/or_app/lib/assistant/agent_workspace.dart` already writes a temporary and renames.
+**Every other in-place write was checked, and each either repairs itself or reports.**
+Measured by scanning every `lib/**/*.dart` that has a `load()` tolerant of a parse
+failure, against whether it writes atomically:
+
+| File | How a torn read behaves |
+|---|---|
+| `apps/or_app/lib/updates/resource_center.dart` `_recordInstall` | `removeSpeechRuntime` answers `The install record for the speech engine could not be read. Delete the folder yourself if you want it gone.` — reported, not silent |
+| `apps/or_app/lib/assistant/agent_workspace.dart` (bundle files and manifest) | an unreadable manifest is "treated as an absent installation", so the next launch rewrites every file from the bundle |
+| `apps/or_app/lib/assistant/assistant_controller.dart` (harness patch, `session-pointer.json`) | regenerated from state on the next launch; the pointer is what MCP reads and nothing else stores it |
+| `apps/or_app/lib/production/voiceover_service.dart:274` (`textFile.writeAsString(text)`) | writes a transcript the caller just produced, then reports any `FileSystemException`; nothing reads it back |
+| `apps/or_app/lib/updates/update_installer.dart:219` (`probe.writeAsStringSync('')`) | a writability probe; its whole point is to fail |
+
+**What this does not cover:** two PROCESSES writing one preference file still race
+(there is one app per user, and closing that needs a lock file, not a temporary name).
+
+## 135. The palette claimed a contrast floor nothing measured
+
+`apps/or_app/lib/design/or_colors.dart` said, above `textMuted`:
+
+```dart
+// 4.5:1 or better on background, backgroundRaised and surface, so muted
+// metadata stays readable rather than merely decorative.
+static const textMuted = Color(0xFF828288);
+```
+
+`docs/reference/quality.md` repeats the claim in its attributes table ("4.5:1 contrast,
+≥11 px type, 24/44 px hit areas") and names "headless guards in
+design/ux-invariants.md" as its evidence. No guard existed. Computed for the first time
+on 2026-12-08 with the WCAG formula:
+
+| token | background | raised | recessed | surface | surfaceHover | surfaceSelected |
+|---|---|---|---|---|---|---|
+| `text` | 18.26 | 17.57 | 17.93 | 16.74 | 15.61 | 14.92 |
+| `textSecondary` | 8.22 | 7.90 | 8.07 | 7.53 | 7.02 | 6.71 |
+| `textMuted` 0xFF828288 | 5.21 | 5.02 | 5.12 | 4.78 | **4.45** | **4.26** |
+| `danger` 0xFFE05A5A | 5.48 | 5.27 | 5.38 | 5.02 | 4.68 | **4.48** |
+
+Everything clears on the three fills the comment named. Two tokens fail on the fills a
+row takes exactly while a pointer is over it: the theme sets `hoverColor:
+OrColors.surfaceHover` (`apps/or_app/lib/design/or_theme.dart:32`) and twelve surfaces
+paint `OrColors.surfaceSelected`, including `apps/or_app/lib/screens/editor_shell_preview_screen.dart:5161`
+(the rail's panel tabs), `apps/or_app/lib/motion/motion_library_panel.dart:599`/`:793`
+and `apps/or_app/lib/screens/editor_timeline_panel.dart:515`. So the muted metadata and
+the red error sentences were least readable in the state a person is most likely to be
+reading them in.
+
+**Two things were wrong, and only one is a colour.** The token was 0.24 short on
+`surfaceSelected`; the CONTRACT was written for three fills while the app paints six.
+Both were fixed: `textMuted` is `0xFF8A8A90` (worst 4.74 on `surfaceSelected`) and
+`danger` is `0xFFE66060` (worst 4.81), and the invariant now names the six fills it is
+measured against.
+
+**The lane is `apps/or_app/test/color_contrast_test.dart`** — three tests: every text
+token clears 4.5:1 on every fill; the arithmetic is anchored to two known answers
+(white on black is 21:1, a colour against itself is 1:1) so a wrong implementation
+cannot pass; and `motionSceneSwatches` is asserted to be a PALETTE rather than a copy of
+the text tokens, because those colours paint artwork and "fixing" them would change a
+person's scene instead of a label. **Proven red** against the old tokens:
+`textMuted on surfaceHover is 4.45:1`, `textMuted on surfaceSelected is 4.26:1`,
+`danger on surfaceSelected is 4.48:1`.
+
+**The golden had to be re-recorded, and only on the host that draws it.** The change
+moved two tokens, and `apps/or_app/test/goldens/workspace_panel.png` compares pixels, so
+the macOS gate at `3d469743` failed on
+`apps/or_app/test/goldens/workspace_panel.png: the workspace panel renders as a person
+would read it` while Debian passed (that lane draws only on macOS — the file says why:
+the same PNG differs by `2.29%, 8298px diff` between hosts because text hinting
+differs). Re-recorded with `flutter test --no-pub --update-goldens
+test/workspace_panel_golden_test.dart` ON the Mac and copied back; the image is 720x504
+and the diff against the previous one is the muted-metadata glyphs. This is the cost a
+palette change carries and the reason the token lane is cheap: it fails BEFORE a golden
+run rather than after.
+
+**What this does not cover.** The lane reads the token constants, not what each widget
+draws: a widget that puts a `textMuted` glyph on an ad-hoc `Color(0x…)` still passes.
+Composite cases (a translucent fill over a surface, an ink splash over a row) are not
+modelled, and `apps/or_app/lib/motion/motion_scene_editor.dart` keeps its own
+`0xFFE05A5A` swatch on purpose.
 
 ## What was NOT done, and why
 

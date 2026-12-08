@@ -23,8 +23,12 @@ journey. See [operations/verification.md](../operations/verification.md).
   inspect/apply/discard, and exact-base conflict behaviour.
 - Playback, seek, scrub and frame step never mutate the project or bump the
   revision; frame stepping uses the exact project frame policy.
-- Text tokens hold ≥4.5:1 against background, raised and surface; focus ≥3:1 with
-  translucent indicators composited before measuring.
+- Text tokens hold ≥4.5:1 against background, raised and surface **and the two state
+  fills `surfaceHover` and `surfaceSelected`**, because the theme paints `hoverColor`
+  with one and twelve surfaces paint rows with the other, so the resting fills are not
+  the only place a sentence is read; focus ≥3:1 with translucent indicators composited
+  before measuring. `apps/or_app/test/color_contrast_test.dart` computes the ratios;
+  the palette's own comment is not the evidence.
 - No UI text style below 11 px; the theme carries the design type scale.
 - Trim handle hit area ≥24 px desktop / ≥44 px compact, with a restrained painted
   bar.
