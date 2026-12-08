@@ -6771,6 +6771,59 @@ was wrong, the rule it was standing in for (one verb) was right.
 **Verification.** `cargo test -p or_cli --test commands` → `75 passed`; `cargo fmt --all
 --check` clean; `cargo test --workspace` green.
 
+## 126. The installed assistant's own manual was three releases behind, and no gate ran its suite
+
+`tooling/or-agent-workspace/` is a second catalogue: `build.mjs` compiles its index, guides
+and skills into `apps/or_app/assets/agent_workspace/bundle.json`, which the app installs for
+the assistant. `package.json` defines its suite as
+`node --test test/bundle.test.mjs test/tools.test.mjs`, and the first test there is
+
+```js
+test('the checked-in bundle matches the workspace source', async () => {
+  const built = await buildBundle();
+  const checkedIn = JSON.parse(await readFile(bundlePath, 'utf8'));
+  assert.deepEqual(checkedIn, built);
+});
+```
+
+Run on 2026-12-08 at `b80c785a`, that suite FAILED. The source and the shipped copy had
+drifted by three lines, all one fact: `set-shutter` was documented in the source and absent
+from the bundle.
+
+| file | source has | shipped copy had |
+|---|---|---|
+| `.agents/skills/or-timeline-edit/SKILL.md` | 3 lines: `set-shutter` sets how long each frame is exposed, `--basis-points 0` closes it, 5000 is a 180° shutter, "do not set it on a delivery nobody asked to be smeared" | nothing |
+| `docs/cli-first.md` | the capability row reads `… speed, canvas, shutter, group moves` | `… speed, canvas, group moves` |
+| `docs/timeline-editing.md` | a `timeline set-shutter --basis-points N` row | nothing |
+
+So a person's installed assistant was told the timeline surface had no shutter control while
+`or timeline set-shutter --help` printed the line and the inspector's Sequence Output dialog
+had been setting it since section 70. Nothing noticed, because **no gate ran that suite**:
+`scripts/check-repo.sh` never named `node`, and `scripts/local_gate.sh` checks five legs and
+none of them is the catalogue's tests. The failure was latent from `d5b91c6d` onward — the
+commit that last touched either file.
+
+**What was actually broken was the gate, not the bundle.** Rebuilding the bundle is one
+command (`node build.mjs`) and it is now committed, but a rebuild heals today and forgets
+tomorrow. `scripts/check-repo.sh` gained a block that runs each satellite catalogue's OWN
+suite — `(cd tooling/or-agent-workspace && node --test test)` and the same for
+`tooling/dsh-or-skills` — and fails with
+`FAIL: <catalogue>: its own test suite failed (cd <catalogue> && node --test test)`. It runs
+the directory rather than a hand-picked file list on purpose: `package.json` names two files
+today, and a gate that repeats that list is how a third test file silently stops being run.
+`node` absent is a loud warning, and a hard failure under `OR_REQUIRE_NODE` — the same
+shape the shellcheck block beside it already uses, for the same reason.
+
+**Proven red** by restoring the stale bundle
+(`git show HEAD:apps/or_app/assets/agent_workspace/bundle.json`): `check-repo.sh` exits 1
+with that FAIL line. With the rebuilt bundle it exits 0 and the suite reports
+`pass 7 / fail 0` for the bundle file and `pass 7 / fail 0, skipped 1` (the macOS-only `say`
+lane) for the tools file.
+
+**Verification.** `bash scripts/check-repo.sh` → `Repository hygiene checks passed (1901
+tracked files; …)`; `bash -n scripts/check-repo.sh` clean; `node --test test` in
+`tooling/or-agent-workspace` → 14 tests, 0 failures, 1 skipped.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

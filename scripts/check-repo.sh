@@ -495,6 +495,31 @@ if ! python3 scripts/test_release_gate.py; then
   fail "the aggregate release-gate logic checks failed"
 fi
 
+# The two satellite catalogues ship code and prose, and each has its own test
+# suite. Until 2026-12-08 nothing in this gate ran them, so the checked-in agent
+# bundle sat THREE releases behind its source: `tooling/or-agent-workspace` gained
+# `set-shutter` in `docs/timeline-editing.md`, `docs/cli-first.md` and
+# `or-timeline-edit/SKILL.md`, while `apps/or_app/assets/agent_workspace/bundle.json`
+# — the copy the installed assistant reads — still described the surface without it.
+# `bundle.test.mjs::the checked-in bundle matches the workspace source` failed the
+# whole time and nothing asked. A gate that does not run a suite cannot notice.
+if command -v node >/dev/null 2>&1; then
+  for catalogue in tooling/or-agent-workspace tooling/dsh-or-skills; do
+    suite="test"
+    [[ -d "$catalogue/$suite" ]] || continue
+    # `npm test` is the catalogue's own definition of its suite; running a
+    # hand-picked list here is how a new test file silently stops being run.
+    if ! (cd "$catalogue" && node --test test >/dev/null 2>&1); then
+      fail "$catalogue: its own test suite failed (cd $catalogue && node --test test)"
+    fi
+  done
+else
+  if [[ -n "${OR_REQUIRE_NODE:-}" ]]; then
+    fail "node is required by OR_REQUIRE_NODE but not installed; the satellite catalogues' suites would not run"
+  fi
+  printf 'WARN: node not available; the satellite catalogues suites were NOT run\n' >&2
+fi
+
 # Lint the repository's own shell gates. A gate that fails to parse is worse
 # than no gate: it looks like a passing check.
 if command -v shellcheck >/dev/null 2>&1; then
