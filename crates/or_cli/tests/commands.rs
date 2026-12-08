@@ -2420,11 +2420,39 @@ fn the_json_flag_stops_being_ours_at_the_separator() {
     );
 
     // Before it: `or` answers in JSON and the tool sees only its own arguments.
-    let envelope = spawn(&["tools", "run", "node", "--json", "--", &script, "--json"]);
-    let printed = String::from_utf8_lossy(&envelope.stdout);
+    //
+    // The envelope call needs the same readiness retry as the call above, for the
+    // same reason and with the same words: `or tools run` re-probes the companion
+    // before it starts it, so under the gate's parallel load one call can answer
+    // "ran but did not print a version" while the very next succeeds. Measured on
+    // the macOS gate at `06887dea`: this spawn printed NOTHING and
+    // `or's own --json must still answer in JSON:` was followed by an empty string,
+    // while the identical command run by hand answered the envelope — the lane was
+    // reporting the host's load as a broken contract.
+    let mut envelope_printed = String::new();
+    let mut envelope_stderr = String::new();
+    let mut envelope_attempts = 0;
+    while envelope_attempts < 3 {
+        envelope_attempts += 1;
+        let envelope = spawn(&["tools", "run", "node", "--json", "--", &script, "--json"]);
+        envelope_printed = String::from_utf8_lossy(&envelope.stdout).into_owned();
+        envelope_stderr = String::from_utf8_lossy(&envelope.stderr).into_owned();
+        if envelope_printed.contains("\"success\"") || !is_readiness_refusal(&envelope_stderr) {
+            break;
+        }
+    }
+    if envelope_printed.trim().is_empty() && is_readiness_refusal(&envelope_stderr) {
+        println!(
+            "the_json_flag_stops_being_ours_at_the_separator: the envelope door stopped \
+             answering here: {}",
+            envelope_stderr.trim()
+        );
+        let _ = std::fs::remove_file(&script);
+        return;
+    }
     assert!(
-        printed.contains("\"success\""),
-        "or's own --json must still answer in JSON: {printed}"
+        envelope_printed.contains("\"success\""),
+        "or's own --json must still answer in JSON: {envelope_printed} / {envelope_stderr}"
     );
     let _ = std::fs::remove_file(&script);
 }

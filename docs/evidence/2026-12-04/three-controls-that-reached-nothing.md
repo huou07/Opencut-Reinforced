@@ -7291,6 +7291,52 @@ Composite cases (a translucent fill over a surface, an ink splash over a row) ar
 modelled, and `apps/or_app/lib/motion/motion_scene_editor.dart` keeps its own
 `0xFFE05A5A` swatch on purpose.
 
+## 136. A lane reported the host's load as a broken contract
+
+The macOS gate at `06887dea` failed `crates/or_cli/tests/commands.rs` on one lane:
+
+```
+---- the_json_flag_stops_being_ours_at_the_separator stdout ----
+thread 'the_json_flag_stops_being_ours_at_the_separator' panicked at crates/or_cli/tests/commands.rs:2425:5:
+or's own --json must still answer in JSON:
+```
+
+The message ends in an EMPTY string: the spawn printed nothing at all. Run by hand on
+the same host, the identical command answered the envelope:
+
+```
+$ or tools run node --json -- /tmp/t.js --json
+{ "id": "node", "stderr": "", "stdout": "[\"--json\"]\n", "success": true }
+```
+
+The lane already knew this shape. Its own text, twenty lines above, says `or tools run`
+re-probes the tool before starting it (`node --version`), so a loaded host can answer
+"ran but did not print a version" for ONE call and be fine on the next — "measured on
+macOS under the gate's parallel load, after the probe above had already succeeded. That
+is the environment, not the boundary this lane is about". The retry was written for the
+tool-side spawn and NOT for the envelope spawn that follows it, so the half of the lane
+that was already understood to be environment-sensitive stayed the half that failed.
+The refusal's own words were dropped on the floor, which is why the assertion message
+carried nothing.
+
+**The fix is the same three-attempt loop, on the envelope call, with the same
+`is_readiness_refusal` predicate and the same skip-with-the-door's-own-words exit.** A
+skip is honest here in the way `docs/reference/quality.md` defines it: the lane is about
+the separator between `or`'s flags and a tool's, and a host that cannot start the tool
+has not answered that question. Anything other than a readiness refusal is still a
+failure, and the assertion message now carries the stderr too, so the next reader does
+not have to reproduce the empty string.
+
+**Verification.** `cargo test -p or_cli --test commands` → 79 passed; `cargo clippy -p
+or_cli --all-targets -- -D warnings` clean; `cargo fmt --all --check` clean.
+
+**What this does not cover.** The retry is three attempts with no backoff, matching its
+neighbour: a host whose `node` is genuinely absent for longer than three attempts still
+skips rather than fails, and that is the trade the neighbour already made. The real
+answer for this class is a lane that asserts the separator without starting a process at
+all, which is what `every_tools_action_refuses_a_flag_it_does_not_take` does for the
+other half.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See
