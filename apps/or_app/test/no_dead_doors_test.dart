@@ -61,6 +61,30 @@ void main() {
       final text = file.readAsStringSync();
       everything.writeln(text);
       final lines = text.split('\n');
+      // A TOP-LEVEL function is the same rule as a member: a library function
+      // nothing calls is a door with no handle, and two of them were found this
+      // way (`assetKindLabel`, `motionPresetByWire`). They are declared at column
+      // zero, so they need their own pattern.
+      for (var index = 0; index < lines.length; index++) {
+        final line = lines[index];
+        if (line.startsWith(' ') || line.startsWith('}')) continue;
+        final top = RegExp(
+          r'^(?:Future<[^;]{0,70}>|void|bool|int|double|String|[A-Z][\w<>?, ]{0,40}) +([a-z]\w*)\(',
+        ).firstMatch(line);
+        if (top == null) continue;
+        final name = top.group(1)!;
+        if (framework.contains(name) || name == 'main') continue;
+        // A class's own closing brace ends the class body, and a top-level
+        // function is only ever declared outside one; the column-zero test plus
+        // this guard is what keeps a member from being counted twice.
+        // Counted under its bare name, because that is what a caller writes.
+        // A member and a top-level function may share a name; the union is fine
+        // here, since either one being reachable keeps the name alive and a
+        // name with neither is a door with no handle.
+        declarations
+            .putIfAbsent(name, () => <String>[])
+            .add('${_posix(file.path)}:${index + 1}');
+      }
       for (var index = 0; index < lines.length; index++) {
         final line = lines[index];
         final match = RegExp(
@@ -69,6 +93,31 @@ void main() {
           r'|[\w][\w<>?, ]{0,40}?) +([a-z]\w*)\(',
         ).firstMatch(line);
         if (match == null) continue;
+        // A statement that CALLS a function looks like a declaration to the
+        // pattern above: `  return confirmRecoveryDiscardDialog(context);` reads
+        // as type `return`, name `confirmRecoveryDiscardDialog`. Counting a call
+        // site as a declaration makes that name look unreachable-but-declared-
+        // elsewhere, which is how this lane first reported a live dialog as a
+        // dead door. A declaration's first word is a type, never a statement.
+        final head = line.trimLeft().split(RegExp(r'\s+')).first;
+        if (const <String>{
+              'return',
+              'await',
+              'throw',
+              'yield',
+              'else',
+              'case',
+              'assert',
+              'if',
+              'for',
+              'while',
+              'switch',
+              'super',
+              'this',
+            }.contains(head) ||
+            head.startsWith('}')) {
+          continue;
+        }
         // A preceding `@override` means the framework calls it; a leading `_`
         // means the file owns it and no other file can.
         var above = index - 1;

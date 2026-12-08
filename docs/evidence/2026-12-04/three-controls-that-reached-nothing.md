@@ -6820,9 +6820,58 @@ with that FAIL line. With the rebuilt bundle it exits 0 and the suite reports
 `pass 7 / fail 0` for the bundle file and `pass 7 / fail 0, skipped 1` (the macOS-only `say`
 lane) for the tools file.
 
+One shape did NOT work and it failed the Windows gate while Debian passed. The block
+first ran `node --test test`, naming the directory. Node 24 answers
+`Error: Cannot find module '<catalogue>/test'` / `code: 'MODULE_NOT_FOUND'` — it
+resolves the argument as a module, not as a directory to search — while the older Node
+on Debian tolerated it. The Windows gate said
+`FAIL: tooling/dsh-or-skills: its own test suite failed (cd tooling/dsh-or-skills && node --test test)`
+at `4eaee099`. The block now runs bare `node --test`, which auto-discovers every
+`*.test.mjs` under the catalogue: 6 tests in `tooling/dsh-or-skills`, 15 in
+`tooling/or-agent-workspace` (14 pass, 1 skipped — the macOS-only `say` lane). Discovery
+rather than a named path is also the property that matters: a new test file is picked up
+without editing the gate.
+
 **Verification.** `bash scripts/check-repo.sh` → `Repository hygiene checks passed (1901
-tracked files; …)`; `bash -n scripts/check-repo.sh` clean; `node --test test` in
-`tooling/or-agent-workspace` → 14 tests, 0 failures, 1 skipped.
+tracked files; …)`; `bash -n scripts/check-repo.sh` clean; bare `node --test` in
+`tooling/or-agent-workspace` → 15 tests, 14 pass, 0 fail, 1 skipped, and in
+`tooling/dsh-or-skills` → 6 tests, 6 pass.
+
+## 127. The lane that finds dead doors only looked at half of them
+
+Section 124 removed six unreachable members and added
+`apps/or_app/test/no_dead_doors_test.dart` so the class of defect could not return.
+It judged two-space-indented members — the shape a class body uses — and said
+nothing about a TOP-LEVEL function, of which `apps/or_app/lib` declares 217. Running
+the same rule over those found two more:
+
+| function | declared | why nothing called it |
+|---|---|---|
+| `assetKindLabel(String wire)` | `apps/or_app/lib/library/asset_kinds.dart:28` | written in section 39 for a chip that reads its label out of `assetKindSections` directly; the fallback ("a kind a newer core added stays nameable") describes a case no caller ever had |
+| `motionPresetByWire(String wire)` | `apps/or_app/lib/screens/clip_motion_presets.dart:39` | the stagger and animation panels compare `preset.wire` in place (`apps/or_app/lib/screens/clip_stagger.dart:156`) and read presets from the `motionPresets` list, never by wire name |
+
+Both are deleted. A third name the widened lane reported, `confirmRecoveryDiscardDialog`
+(`apps/or_app/lib/shell/project_recovery_dialogs.dart:101`), was NOT dead: both
+`showConflictingRecoveryDiscardDialog` and `showInvalidRecoveryDiscardDialog` call it
+in their own file, and nothing outside the library file can. It is a file-local
+helper that was declared public, so it is now `_confirmRecoveryDiscardDialog` — the
+door stops claiming to be open rather than the function disappearing.
+
+**Two bugs in the lane itself, both caught by running it rather than by reading it.**
+The first version keyed a top-level declaration under `top:<name>`, so the mention
+count compared `top:assetKindLabel` against the text `assetKindLabel(` and every
+top-level function looked dead — 191 false reports. The second counted a CALL as a
+declaration, because `  return confirmRecoveryDiscardDialog(context);` matches the
+member pattern with type `return` and name `confirmRecoveryDiscardDialog`; that made
+a live function look like a declared-elsewhere door. Both are fixed: the key is the
+bare name (a member and a top-level function may share one, and either being
+reachable keeps it alive), and a line whose first word is a statement is skipped.
+
+**Verification.** `flutter test test/no_dead_doors_test.dart` green; **proven red**
+twice, once per half — restoring `assetKindLabel` answers
+`these doors open nothing: assetKindLabel (lib/library/asset_kinds.dart:28)`, and
+re-adding `toggleBladeMode` answers the §124 message. Full suite `+1328 ~6: All tests
+passed!`; `flutter analyze --no-pub lib test` → `No issues found!`.
 
 ## What was NOT done, and why
 

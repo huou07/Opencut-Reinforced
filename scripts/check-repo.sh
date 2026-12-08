@@ -505,12 +505,14 @@ fi
 # whole time and nothing asked. A gate that does not run a suite cannot notice.
 if command -v node >/dev/null 2>&1; then
   for catalogue in tooling/or-agent-workspace tooling/dsh-or-skills; do
-    suite="test"
-    [[ -d "$catalogue/$suite" ]] || continue
-    # `npm test` is the catalogue's own definition of its suite; running a
-    # hand-picked list here is how a new test file silently stops being run.
-    if ! (cd "$catalogue" && node --test test >/dev/null 2>&1); then
-      fail "$catalogue: its own test suite failed (cd $catalogue && node --test test)"
+    [[ -d "$catalogue/test" ]] || continue
+    # Bare `node --test` discovers every `*.test.mjs` under the catalogue, so a
+    # new test file is picked up without anyone editing this gate. Passing the
+    # directory instead (`node --test test`) does NOT work: Node 24 resolves the
+    # path as a module and fails with MODULE_NOT_FOUND, which is how this block
+    # first broke the Windows gate while Debian's older Node accepted it.
+    if ! (cd "$catalogue" && node --test >/dev/null 2>&1); then
+      fail "$catalogue: its own test suite failed (cd $catalogue && node --test)"
     fi
   done
 else

@@ -19,19 +19,6 @@ const List<(String, String)> assetKindSections = [
   ('model', '3D models'),
 ];
 
-/// The label for one kind's wire name, or the wire name when this build has no
-/// section for it.
-///
-/// Falling back to the wire name rather than to "Other" keeps a kind a newer core
-/// added visible and nameable: a panel that hid it would say the catalogue holds
-/// less than it does.
-String assetKindLabel(String wire) {
-  for (final (name, label) in assetKindSections) {
-    if (name == wire) return label;
-  }
-  return wire;
-}
-
 /// The credit row id one kind's catalogue entries are drawn under.
 ///
 /// The sound effects keep the id they have always had, so a lane that names

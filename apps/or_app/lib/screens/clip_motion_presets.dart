@@ -36,13 +36,6 @@ const List<MotionPreset> motionPresets = [
   MotionPreset(wire: 'pop', label: 'Pop', build: popMotion),
 ];
 
-MotionPreset? motionPresetByWire(String wire) {
-  for (final preset in motionPresets) {
-    if (preset.wire == wire) return preset;
-  }
-  return null;
-}
-
 /// A keyframe at [at] seconds from the clip start, in the millisecond basis the
 /// animation view accepts.
 ProjectKeyframe motionKeyframe(
