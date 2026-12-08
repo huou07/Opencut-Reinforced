@@ -4290,6 +4290,7 @@ abstract interface class ProjectGateway {
     ProjectReadModel current,
     String name,
   );
+
   /// Starts the embedded web surface for this project.
   ///
   /// `host` and `port` are the person's; a port of zero asks the operating system
