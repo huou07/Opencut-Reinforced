@@ -98,12 +98,14 @@ tool rail, media panel, viewer, inspector, timeline.
 
 | State | What the person sees |
 |---|---|
-| `WEB_BIND_FAILED` | "Port N is already in use on this machine." The switch stays off. |
+| `WEB_BIND_FAILED` | "Port N is already in use on this machine." The switch stays off. The sentence is the table's, with the typed port appended. |
 | `WEB_INVALID_ADDRESS` | The row names the bad host and the port it was given. |
 | No project open | "Open a project to serve it to a browser on this network." No switch. |
 | Session closing | Routes answer `503 WEB_SESSION_CLOSING`; the page shows the host's own message. |
 | Preview unavailable | `/api/preview/frame` answers `503 WEB_PREVIEW_UNAVAILABLE`; the viewer shows the placeholder instead of a broken image. |
 | Stale revision | `409` with the current revision; the page reloads the timeline rather than overwriting. |
+| `WEB_PREVIEW_NOT_READY` | "The viewer has not drawn a frame at that position yet. Move the playhead and try again." |
+| `WEB_INVALID_TIME` | "The playhead is at a time this build cannot ask for. Move it and try again." |
 
 ## Verification
 

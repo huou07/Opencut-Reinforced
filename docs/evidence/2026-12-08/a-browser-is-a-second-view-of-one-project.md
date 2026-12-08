@@ -33,6 +33,7 @@ application's own `ApplicationRequest` into `or_ipc::SharedProjectHost`, the sam
 | Whole window | `flutter test test/widget_test.dart` | 328 passed |
 | Static analysis | `dart analyze lib test` | No issues found |
 | Repository gate | `bash scripts/check-repo.sh` | passed (1926 tracked files) |
+| Refusal sentences | `cargo test -p or_app_bridge --test refusal_sentences` | 15 passed |
 | Rust formatting / lints | `cargo fmt --all -- --check`, `cargo clippy -p or_web` | clean |
 
 ## The three defects the browser found in the served page
@@ -89,6 +90,14 @@ The relayed picture was exercised for the first time here too: with a clip on th
 timeline, `/api/preview/frame` answered a real 32×24 PNG whose pixels are the clip's
 own colour (`49, 100, 151`), where an empty project had answered 200 with a blank
 frame and no media had answered 503.
+
+The refusals the surface can answer with had no sentences either, which
+`crates/or_app_bridge/tests/refusal_sentences.rs` caught rather than the browser:
+`WEB_INVALID_TIME` and `WEB_PREVIEW_NOT_READY` were worded for a log and answered by
+no table, so the app's fallback would have printed `the denominator must be a positive
+32-bit value` under the viewer. Five web codes now sit in
+`apps/or_app/lib/project/project_error_message.dart`, and the panel appends only the
+port the person typed to the table's bind sentence.
 
 A fourth defect surfaced only when a lane drove the real shell instead of the panel in
 isolation: `OrPanel` is a decorated box, so the row's `SwitchListTile` had no `Material`
