@@ -8072,7 +8072,22 @@ class _AppShellState extends State<AppShell> {
     ).run(sources, folder: folder);
     if (outcome.aborted || !mounted) return;
     final message = outcome.summary;
-    if (message != null) _showUnavailable(message);
+    if (message == null) return;
+    // An import's closing statement is about the editor, and the editor already
+    // has a row for a statement about itself: `_ProjectNotice`, which sits INSIDE
+    // the layout, above the panes. The bottom band sits ON the timeline, and at a
+    // large text setting it covered the empty timeline's only import button for
+    // its whole display time -- measured 2026-12-08 at `text_scale: 3.0` in
+    // `scripts/ui_scenarios/editor-journey.json`: the band was `0,635 1280x165`
+    // and the button `455,700 368x49`, i.e. under the band's first line, so step
+    // 16 answered `not_hittable: {'key': 'timeline-empty-import-media'} covered by
+    // RenderPointerListener -> …`. On the Projects screen there is no editor row,
+    // so the band is still what a person sees there.
+    if (_editorOpen) {
+      setState(() => _projectNotice = message);
+    } else {
+      _showUnavailable(message);
+    }
   }
 
   void _setImportStatus(String? value) {

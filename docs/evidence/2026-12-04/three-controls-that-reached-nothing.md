@@ -8269,6 +8269,47 @@ button, which is a decision about where editor-scope messages live (the `guidanc
 `EditorTimelinePanel`), not a clamp. `wrong-selector` remains the campaign's deliberate negative
 control.
 
+## 156. The editor already had a row for a statement about the editor
+
+§98 and §155 both left `editor-journey` red at 3.0 on `step 16 (tap) not_hittable: {'key':
+'timeline-empty-import-media'}`, and both said the fix was the timeline toolbar's `guidance` slot.
+That was the wrong slot, and the reason it looked like the only one is that the band looked like the
+only place an import's closing statement could go.
+
+It never was. `_ProjectNotice` (`apps/or_app/lib/screens/editor_shell_preview_screen.dart:3986`) is
+a row INSIDE the editor's own `Column`, above the panes — the key is `project-notice` — and it
+already carries every other statement about the editor: `'Caption file exported.'`,
+`'Illustration added to the timeline.'`, a recovery notice with its own Discard action. It cannot
+cover a control because the panes are laid out BELOW it, which is the property §98 was looking for
+when it concluded a `bottomInset` could not help.
+
+So `_importMedia`'s closing statement now goes where the other editor statements go:
+
+```dart
+if (_editorOpen) {
+  setState(() => _projectNotice = message);
+} else {
+  _showUnavailable(message);
+}
+```
+
+The Projects screen has no editor row, so an import started there still ends in the band, which is
+what a person on that screen expects. The `guidance` slot stays what it is — the guided step — and
+nothing about the timeline's layout changed.
+
+**Measured.** `editor-journey` at `text_scale: 3.0` (1440x900) passes, step 16 included, with the
+band no longer drawn over the button; at 1.0 it passes unchanged;
+`scripts/ui_scenarios/editor-journey.json` at 1.0 and `media-decode-refused` (which waits for the
+BAND's words on a refused decode, from the editor) both still pass, so the one caller that needs
+the band in the editor — a decode refusal — is untouched because it does not come through
+`_importMedia`'s summary. `flutter test --no-pub --concurrency=8` → `+1357 ~6`.
+
+**What this changes about §98's conclusion.** §98 measured that the band was 125 px tall at 200 %
+and would still cover the button at 3.0, and concluded the answer was a design decision about where
+editor-scope messages live. The decision was already made — the editor has an inline row and had
+had it all along; what was missing was that an import's summary, produced in the shell, was never
+routed to it.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See
