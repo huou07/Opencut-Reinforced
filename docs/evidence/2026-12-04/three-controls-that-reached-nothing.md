@@ -6600,6 +6600,57 @@ nothing, because a controller that becomes ready AFTER the editor was built leav
 `_inspectorRevealed`/`!ready` free to keep the tab — the lane passed even with the
 preference ignored.
 
+## 123. The routing gate could not read a receipt row with a curly quote on Windows
+
+`scripts/check_doc_routing.py::audit_evidence_months` decides whether every dated receipt
+folder is reachable from its month index, by reading the month `README.md` and matching
+`` `docs/evidence/...` `` against the day folders. It read that page with
+`index.read_text()` — no encoding — so it decoded with the HOST default.
+
+The two other reads in the same file already carried one, and for a stated reason:
+`doc.read_text(encoding="utf-8", errors="replace")` above it, with a comment saying an
+explicit encoding "is not a style choice: this file is parsed for an em dash, and a host
+whose default encoding is cp1252 (Windows) turns every one into mojibake". The month index
+was simply missed, and nothing noticed because every receipt row was plain ASCII.
+
+Then a row was added whose text contains a UTF-8 curly quote (`“Show inspector panel”`), and
+the Windows gate died with a traceback instead of judging the tree:
+
+```
+Traceback (most recent call last):
+  File "C:\Users\hp\or-verify\scripts\check_doc_routing.py", line 406, in <module>
+    raise SystemExit(main(sys.argv[1:]))
+  File "C:\Users\hp\or-verify\scripts\check_doc_routing.py", line 328, in audit_evidence_months
+    listed = set(re.findall(r"`(docs/evidence/[^`]+)`", index.read_text()))
+  File "...\pathlib.py", line 1028, in read_text
+UnicodeDecodeError: 'charmap' codec can't decode byte 0x9d in position 548: character maps to <undefined>
+```
+
+Byte `0x9D` is the third byte of `U+201C` in UTF-8 (`e2 80 9c`) and cp1252 has no mapping
+for it. Debian and macOS passed the identical revision, which is what makes this a platform
+defect rather than a bad document: the SAME tree is readable on two hosts and unreadable on
+the third.
+
+**What changed.** The read names its encoding (`encoding="utf-8", errors="replace"`, the same
+pair and the same reasoning as its neighbours), and
+`scripts/test_check_doc_routing.py` pins it with
+`test_a_month_index_skips_an_index_the_host_cannot_decode`, which simulates the Windows
+default the way the bullet-index lane above it already did (`Path.read_text` patched to
+answer cp1252 when no encoding is given) and puts a curly quote in a receipt row.
+**Proven red** by restoring `index.read_text()`:
+`UnicodeDecodeError: 'charmap' codec can't decode byte 0x9d in position 92: character maps to
+<undefined>` and `Ran 13 tests … FAILED (errors=1)`.
+
+The fixture writes in that test file were given `encoding="utf-8"` at the same time, so the
+lanes themselves are host-independent rather than accidentally ASCII.
+
+`grep` over `scripts/*.py` for `read_text()` without an encoding still finds the acceptance
+helpers, the Android runners and `verify_pinned_assets.py`. They are left alone deliberately:
+each parses JSON, `/proc/meminfo` or a generated log rather than a document a person writes
+with punctuation, and the acceptance helpers only run on a Linux host. The gate scripts that
+judge the repository tree — `check_doc_links.py`, `check_claims.py`,
+`check_doc_routing.py` — all name their encoding now.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

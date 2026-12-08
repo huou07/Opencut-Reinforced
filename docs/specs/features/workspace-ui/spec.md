@@ -991,10 +991,23 @@ grow in Dart.
   no caller at all. A tab that is currently selected stays drawn, so the rail can never
   hide the surface the person is looking at.
 
+- **AC61** A gate script MUST decode a document with an explicit encoding. A read
+  without one uses the host default, so the same tree passes on a UTF-8 host and
+  raises on a cp1252 one — a defect that only one of the three hosts can see.
+  Measured 2026-12-08: `scripts/check_doc_routing.py::audit_evidence_months` read
+  the month index with `index.read_text()` while the two neighbouring reads in the
+  same file already named UTF-8 with a comment explaining why; a receipt row
+  holding a UTF-8 curly quote then made the Windows gate die with
+  `UnicodeDecodeError: 'charmap' codec can't decode byte 0x9d in position 548`
+  while Debian and macOS passed the identical revision. Every script that judges
+  the repository tree names its encoding, and a lane simulates the Windows default
+  so the regression is visible on a UTF-8 host.
+
 ## Test mapping
 
 | Criterion | Check | Kind |
 |---|---|---|
+| AC61 | `python3 scripts/test_check_doc_routing.py` — `test_a_month_index_skips_an_index_the_host_cannot_decode` patches `Path.read_text` to answer cp1252 when no encoding is given (the trick the bullet-index lane above it already used) and puts a curly quote in a receipt row; **proven red** by restoring `index.read_text()`: `UnicodeDecodeError: 'charmap' codec can't decode byte 0x9d in position 92` / `FAILED (errors=1)`. The real Windows gate failed the same way before the fix (`UnicodeDecodeError … in position 548`) and passed after it | unit |
 | AC60 | `apps/or_app/test/widget_test.dart` — `the inspector tab waits for the palette, as the invariants say` (both tabs while the assistant starts, Inspector gone once it is ready, the palette entry `command-show-inspector-panel` brings it back; **proven red** `Expected: no matching candidates / Actual: _KeyWidgetFinder:<Found 1 widget with key [<'editor-tab-inspector'>]>`) and `the inspector preference keeps the tab after the assistant is up` (a store saying `show_inspector: true` with an already-ready assistant; **proven red** by dropping the preference from the expression → `Found 0 widgets with key [<'editor-tab-inspector'>]`) | widget |
 | AC59 | `cargo test -p or_core --lib digest` — `hex_is_lowercase_two_characters_a_byte` pins the empty case and `00 0f ff ab` → `000fffab`; `a_digest_is_the_hex_of_the_bytes_it_hashed` compares `sha256_hex(b"or")` with `hex_lower(&Sha256::digest(b"or"))`, so a `sha256_hex` that hashed twice cannot pass on length alone. **Proven red** by making `hex_lower`'s table uppercase: `left: "000FFFAB" right: "000fffab"`. `cargo test --workspace` 98 `test result: ok` blocks, `cargo tree -p or_motion` no longer carries `sha2` | unit |
 | AC58 | `cargo test -p or_core --test public_doors` — reads every `.rs` under `crates/`, collects the `pub` `fn` declarations outside `#[cfg(test)]` (tracked by brace depth, not by "everything after the marker"), drops any name declared twice, counts whole-word occurrences with comments and trailing `//` prose stripped, and fails on a name that reaches zero; floors `declarations > 600` (797 when written) so a broken reader cannot pass by scanning nothing. **Proven red** by appending `pub fn a_door_no_one_opens() -> bool { true }` to `crates/or_runtime/src/lib.rs`: `these public functions are declared and used nowhere; either a caller is missing or the door should go: ["a_door_no_one_opens in …/crates/or_runtime/src/lib.rs"]`. Runs in 0.55 s | source scan |
