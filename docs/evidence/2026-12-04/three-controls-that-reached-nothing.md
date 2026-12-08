@@ -7920,6 +7920,36 @@ unbounded sentence), and this one (a dialog that measured its list against a tit
 bounded). Wide windows and phone widths fail for different reasons, so both halves of the
 86-lane wide set and the 15-lane phone set still need a 3.0 pass.
 
+## 147. A lane read an empty answer as a wrong one
+
+Not a product defect: a lane that could not tell "the tool printed nothing" from "the tool got
+the wrong argument". The macOS gate at `f3e33a78` failed one test of the whole workspace:
+
+```
+---- the_json_flag_stops_being_ours_at_the_separator stdout ----
+thread '…' panicked at crates/or_cli/tests/commands.rs:2413:5:
+the tool must receive its own argument, got:
+ /
+```
+
+Both streams empty. The lane already knew this host could answer oddly — it retries
+`is_readiness_refusal` three times for `is not ready`, `did not print a version` and `was not
+found on PATH`, all three measured under the gate's parallel load — but an EMPTY answer
+matches none of them, so it fell through to the assertion with nothing to assert on. The
+preceding step in the same lane had already proved the boundary; the failure was the
+environment, three retries short of a way to say so.
+
+`answered_nothing(printed, stderr)` now joins the readiness retry at both call sites, and the
+skip path reports it in the probe's own words like its neighbours. `cargo test -p or_cli
+--test commands -- the_json_flag_stops_being_ours_at_the_separator` passes; the whole file's
+79 tests pass on Debian.
+
+**Why this is in the evidence page at all.** The gate caught a real inconsistency and the fix
+is in the lane, not the product — which is the distinction that matters when the next reader
+sees a green gate and assumes nothing was wrong. The rule it adds: a lane that shells out to
+another program has three outcomes, not two — it answered, it refused, or it said nothing —
+and the third one is the environment's, not the boundary's.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

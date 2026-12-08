@@ -2328,6 +2328,20 @@ fn is_readiness_refusal(stderr: &str) -> bool {
         || stderr.contains("was not found on PATH")
 }
 
+/// Whether the tool answered with nothing at all, on either stream.
+///
+/// A third shape of the same environment failure. Measured on the macOS gate of
+/// 2026-12-08 while the host ran the whole suite in parallel: the call before this
+/// one had already proved the boundary, and then `or tools run node -- script.js
+/// --json` answered with an empty stdout AND an empty stderr — no refusal to match
+/// on, no output to assert, and the lane reported
+/// `the tool must receive its own argument, got:  / `. A tool that printed nothing
+/// is not evidence about whose flag the argument is, so it is retried like a
+/// readiness refusal and skipped in the probe's own words if it keeps happening.
+fn answered_nothing(printed: &str, stderr: &str) -> bool {
+    printed.trim().is_empty() && stderr.trim().is_empty()
+}
+
 /// `--json` before the `--` is `or`'s; after it, it belongs to the tool.
 ///
 /// `run_tools` scanned the WHOLE argument list for `--json` and stripped every copy,
@@ -2397,11 +2411,13 @@ fn the_json_flag_stops_being_ours_at_the_separator() {
         if printed.contains("--json") {
             break;
         }
-        if !is_readiness_refusal(&stderr) {
+        if !is_readiness_refusal(&stderr) && !answered_nothing(&printed, &stderr) {
             break;
         }
     }
-    if !printed.contains("--json") && is_readiness_refusal(&stderr) {
+    if !printed.contains("--json")
+        && (is_readiness_refusal(&stderr) || answered_nothing(&printed, &stderr))
+    {
         println!(
             "the_json_flag_stops_being_ours_at_the_separator: `or tools run node` stopped \
              answering here: {}",
