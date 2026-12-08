@@ -7064,6 +7064,38 @@ the same shape as `or timeline tracks --help`.
 `cargo test --workspace` → 98 `test result: ok` blocks, 0 failures;
 `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo fmt --all`.
 
+## 132. The fix for one platform's race broke the other platform's lint
+
+Section 128 added `SWEEP_EMPTY_DIRECTORY_GRACE` to `crates/or_ipc/src/server.rs` for a
+race that only the Unix sweep can have. The constant is read in exactly one place, and
+that place is behind `#[cfg(any(target_os = "linux", target_os = "macos"))]`. So on
+Windows it is a constant nothing reads, and this repository runs clippy with
+`-D warnings`, which turns that into an error:
+
+```
+error: constant `SWEEP_EMPTY_DIRECTORY_GRACE` is never used
+  --> crates\or_ipc\src\server.rs:62:7
+   = note: `-D dead-code` implied by `-D warnings`
+```
+
+Debian and macOS passed the same revision, so the gate that caught it was the one that
+compiles for the platform the code does not run on. The file already stated the rule
+one screen above — `SWEEP_CONNECT_TIMEOUT` carries
+`#[cfg(any(target_os = "linux", target_os = "macos"))]` with the comment "an unused
+constant on Windows is a claim about code that is not compiled there, and clippy treats
+it as an error in this repository" — and the new constant did not follow it.
+
+**The fix is the cfg the neighbour already carries**, on the constant and on the lane
+that reads it, with the reason stated where the next reader will look. The Windows
+sweeper keeps its own hour inline, because there a named pipe leaves no file whose
+absence could mean "about to bind", so the two hosts cannot share the number.
+
+**What this cost.** A 1 365-second Windows gate, one full re-run, and the only
+cross-platform signal in the session for two days. **What it teaches:** a constant read
+under `cfg` must carry the same `cfg`, and a fix written for one platform's failure
+mode has to be linted on the other. `cargo clippy --workspace --all-targets -D warnings`
+on the host that RUNS the code says nothing about the host that merely compiles it.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

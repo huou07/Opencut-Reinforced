@@ -59,6 +59,12 @@ const SWEEP_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_mil
 /// sweep had removed the directory out from under the bind. The socket-present case
 /// needs no grace: a socket that exists and does not answer is a dead server, and it
 /// is exactly what the sweep is for.
+///
+/// UNIX ONLY, for the same reason as `SWEEP_CONNECT_TIMEOUT` above: only the Unix sweep
+/// can tell "no socket yet" from "socket that refuses", so on Windows nothing reads this
+/// and clippy reports it as dead code. The Windows sweeper states its own hour directly,
+/// because there a named pipe leaves no file whose absence could mean "about to bind".
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 const SWEEP_EMPTY_DIRECTORY_GRACE: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// How long a response write may take. A client that stops reading would
@@ -1190,6 +1196,7 @@ mod tests {
     }
 
     /// The grace is a real duration, not a zero that would make the case above a fluke.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn the_empty_directory_grace_is_long_enough_for_a_bind() {
         assert!(super::SWEEP_EMPTY_DIRECTORY_GRACE >= std::time::Duration::from_secs(1));
