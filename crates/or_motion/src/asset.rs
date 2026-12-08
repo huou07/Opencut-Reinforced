@@ -1087,7 +1087,7 @@ fn validate_parameters(
                             format!("{path}/target/field"),
                             format!(
                                 "a {} node has no {}",
-                                kind_name(*kind),
+                                crate::node_kind_name(*kind),
                                 parameter.target.field
                             ),
                         ));
@@ -1180,18 +1180,6 @@ fn kind_supports_field(kind: MotionNodeKind, field: MotionParameterField) -> boo
                 | MotionNodeKind::Arrow
         ),
         MotionParameterField::Opacity | MotionParameterField::RotationDegrees => true,
-    }
-}
-
-fn kind_name(kind: MotionNodeKind) -> &'static str {
-    match kind {
-        MotionNodeKind::Group => "group",
-        MotionNodeKind::Text => "text",
-        MotionNodeKind::Rectangle => "rectangle",
-        MotionNodeKind::Ellipse => "ellipse",
-        MotionNodeKind::Arrow => "arrow",
-        MotionNodeKind::Image => "image",
-        MotionNodeKind::Path => "path",
     }
 }
 

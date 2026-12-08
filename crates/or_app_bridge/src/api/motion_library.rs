@@ -11,6 +11,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use or_core::sha256_hex;
 use serde_json::json;
 
 use or_motion::{
@@ -1232,17 +1233,6 @@ fn write_provenance(output_path: &str, value: &serde_json::Value) {
     if let Ok(encoded) = serde_json::to_vec_pretty(value) {
         let _ = std::fs::write(format!("{output_path}.provenance.json"), encoded);
     }
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    use std::fmt::Write as _;
-    let digest = Sha256::digest(bytes);
-    let mut output = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        write!(&mut output, "{byte:02x}").expect("writing to a String cannot fail");
-    }
-    output
 }
 
 fn open_library(root: &str) -> Result<MotionLibrary, MotionLibraryError> {

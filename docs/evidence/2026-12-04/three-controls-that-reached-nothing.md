@@ -6486,6 +6486,59 @@ because the next reader will hit them:
   a use; the evidence page's own sentence about `without_asset_id` is exactly what kept that
   door on the list for three days.
 
+## 121. Four files spelled the same hash, and one of them could not reuse the obvious helper
+
+A digest is sixty-four lowercase characters and the rule that turns bytes into them lived in
+`crates/or_core/src/digest.rs::sha256_hex`, where the doc says why: "a digest that two
+writers spelled differently is a digest that can never match." Four other places had written
+the loop themselves:
+
+| file | shape |
+|---|---|
+| `crates/or_motion/src/library.rs` | `Sha256::digest` + `write!("{byte:02x}")`, its own `sha2` dependency |
+| `crates/or_app_bridge/src/api/motion_library.rs` | the same function, character for character |
+| `crates/or_app_bridge/src/transcription.rs` | `to_hex(&hasher.finalize())` after a STREAMED hash |
+| `crates/or_core/src/render_snapshot.rs` (two sites) and `render_plan.rs` | a `fold(String::new(), …)` with `std::fmt::Write` |
+
+The first two could be deleted outright. The third could not: a streamed SHA-256 hands you
+the finished digest, and passing that to `sha256_hex` would hash it a second time — which is
+exactly the mistake the fourth shape hides, because a wrong digest still looks like a digest.
+So the rule was split in two rather than one:
+
+```
+pub fn sha256_hex(bytes: &[u8]) -> String { … hex_lower(&hasher.finalize()) }
+pub fn hex_lower(bytes: &[u8]) -> String
+```
+
+`hex_lower` takes finished bytes and never hashes anything. Every writer that already holds a
+digest calls it (`crates/or_app_bridge/src/transcription.rs` twice, both `render_snapshot.rs`
+sites and `render_plan.rs`), the two `sha256_hex` copies in `or_motion` and the bridge are
+gone, and `crates/or_motion/Cargo.toml` lost its `sha2` dependency line (the lock file lost
+one `sha2` edge under `or_motion`; `or_app_bridge` keeps its own because it hashes streams).
+
+`or_ai` and `or_whisper_provider` keep their private loops. That is a boundary rather than an
+omission: `or_ai` is the model boundary and deliberately does not link `or_core`, which
+carries `rusqlite` and the whole project document, and the provider is a separate binary that
+links `or_ai`. `hex_lower`'s doc comment says so, so the next reader does not "fix" it.
+
+**Proof the two halves are pinned.** `crates/or_core/src/digest.rs` gained
+`hex_is_lowercase_two_characters_a_byte` (empty, and `00 0f ff ab` → `000fffab`) and
+`a_digest_is_the_hex_of_the_bytes_it_hashed`, which compares `sha256_hex(b"or")` against
+`hex_lower(&Sha256::digest(b"or"))` — a `sha256_hex` that hashed its argument twice would
+still answer lowercase hex of the right length, so length alone proves nothing. **Proven red**
+by making `hex_lower`'s table uppercase: `assertion left == right failed: left: "000FFFAB"
+right: "000fffab"`.
+
+**The other duplicate this scan found and did not touch.** `crates/or_motion/src/asset.rs`
+carried a private `kind_name` with the same seven arms as the now-public
+`crates/or_motion/src/lib.rs::node_kind_name` (§115); it was deleted and its one call site
+(`crates/or_motion/src/asset.rs`, the parameter writer) now calls `crate::node_kind_name`.
+The scan also reported test helpers duplicated across `crates/or_render/tests/` (a thread
+waker, a byte generator, a PSNR loop) and identical view structs between a bridge view and
+an internal record (`TranscriptionModelInfo`, `CompanionRunView`); those were left alone on
+purpose — a benchmark's own waker is not a product rule, and a view that mirrors an internal
+struct is the bridge's boundary rather than a second copy of a decision.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

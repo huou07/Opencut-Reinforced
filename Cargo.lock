@@ -2000,7 +2000,6 @@ dependencies = [
  "or_scratch",
  "serde",
  "serde_json",
- "sha2",
  "tiny-skia-path",
  "usvg",
  "uuid",

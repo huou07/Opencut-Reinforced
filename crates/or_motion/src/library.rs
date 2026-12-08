@@ -18,6 +18,7 @@ use crate::{
     new_motion_asset_id, parse_motion_asset, validate_motion_asset,
 };
 use or_core::RationalTime;
+use or_core::sha256_hex;
 use serde::{Deserialize, Serialize};
 use std::{
     fmt, fs,
@@ -971,17 +972,6 @@ fn imported_asset_name(name: &str, source: &Path) -> String {
             break;
         }
         output.push(character);
-    }
-    output
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    use std::fmt::Write as _;
-    let digest = Sha256::digest(bytes);
-    let mut output = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        write!(&mut output, "{byte:02x}").expect("writing to a String cannot fail");
     }
     output
 }

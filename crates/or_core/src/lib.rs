@@ -80,7 +80,7 @@ pub use composition_link::{
     CompositionRender, CompositionSourceKind, CompositionState, CompositionStatus, load_ledger,
     render_duration, save_ledger, stored_source_path,
 };
-pub use digest::sha256_hex;
+pub use digest::{hex_lower, sha256_hex};
 pub use effect_catalog::{
     EffectCatalogEntry, EffectCategory, EffectTarget, catalog, catalog_in, entry as catalog_entry,
     search as search_effects,

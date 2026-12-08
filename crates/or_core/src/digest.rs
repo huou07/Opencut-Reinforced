@@ -15,10 +15,25 @@ use sha2::{Digest, Sha256};
 pub fn sha256_hex(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
-    let digest: [u8; 32] = hasher.finalize().into();
+    hex_lower(&hasher.finalize())
+}
+
+/// [bytes] as lowercase hex, two characters each.
+///
+/// The digest above needs this, and so does every writer that already holds a
+/// finished hash: a streamed or incremental SHA-256 cannot be handed to
+/// [`sha256_hex`], because that would hash the bytes a second time. Four files
+/// spelled the loop themselves (`{"{byte:02x}"}` with `std::fmt::Write`, or a nibble
+/// table), which is one spelling away from a digest that never matches.
+///
+/// `or_ai` and `or_whisper_provider` keep their own loop on purpose: they are the
+/// model boundary and deliberately do not link this crate, which carries rusqlite
+/// and the project document. Two spellings across a boundary that exists is the
+/// price of the boundary; two spellings inside it is not.
+pub fn hex_lower(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut text = String::with_capacity(64);
-    for byte in digest {
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
         text.push(HEX[(byte >> 4) as usize] as char);
         text.push(HEX[(byte & 0x0f) as usize] as char);
     }
@@ -44,6 +59,21 @@ mod tests {
             text,
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         );
+    }
+
+    #[test]
+    fn hex_is_lowercase_two_characters_a_byte() {
+        assert_eq!(hex_lower(&[]), "");
+        assert_eq!(hex_lower(&[0x00, 0x0f, 0xff, 0xab]), "000fffab");
+    }
+
+    #[test]
+    fn a_digest_is_the_hex_of_the_bytes_it_hashed() {
+        // Written as the sum of the two halves: a `sha256_hex` that hashed its
+        // argument twice would still answer lowercase hex of the right length.
+        let digest = Sha256::digest(b"or");
+        assert_eq!(sha256_hex(b"or"), hex_lower(&digest));
+        assert_eq!(sha256_hex(b"or").len(), 64);
     }
 
     #[test]
