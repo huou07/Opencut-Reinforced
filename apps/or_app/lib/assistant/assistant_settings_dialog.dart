@@ -7,6 +7,7 @@ import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../support/host_platform.dart';
+import '../widgets/or_widgets.dart';
 import 'assistant_controller.dart';
 import 'assistant_settings.dart';
 
@@ -371,27 +372,36 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
                 ),
               ),
               const SizedBox(height: OrSpacing.x2),
-              Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      'Changes to the workspace start a new conversation.',
-                      style: TextStyle(
-                        color: OrColors.textMuted,
-                        fontSize: OrType.tinySize,
-                      ),
+              // The shared words-beside-actions shape, not a Row: at the
+              // largest text setting the two button labels grow and the Row
+              // drew them 162 px past the dialog's own edge (measured 2026-12-08
+              // on a 1440x900 window at 3.0, from this line). The actions drop
+              // below the sentence instead of either being clipped.
+              OrWordsWithAction(
+                words: const Text(
+                  'Changes to the workspace start a new conversation.',
+                  style: TextStyle(
+                    color: OrColors.textMuted,
+                    fontSize: OrType.tinySize,
+                  ),
+                ),
+                action: Wrap(
+                  spacing: OrSpacing.x1,
+                  runSpacing: OrSpacing.x1,
+                  alignment: WrapAlignment.end,
+                  children: [
+                    TextButton(
+                      onPressed: _downloadHarness,
+                      child: const Text('Get a harness'),
                     ),
-                  ),
-                  TextButton(
-                    onPressed: _downloadHarness,
-                    child: const Text('Get a harness'),
-                  ),
-                  TextButton(
-                    key: const ValueKey('assistant-settings-detect'),
-                    onPressed: _detecting ? null : _detect,
-                    child: Text(_detecting ? 'Detecting…' : 'Detect paths'),
-                  ),
-                ],
+                    TextButton(
+                      key: const ValueKey('assistant-settings-detect'),
+                      onPressed: _detecting ? null : _detect,
+                      child: Text(_detecting ? 'Detecting…' : 'Detect paths'),
+                    ),
+                  ],
+                ),
+                gap: OrSpacing.x2,
               ),
             ],
           ),

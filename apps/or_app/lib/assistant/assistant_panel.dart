@@ -180,10 +180,19 @@ class _AssistantPanelState extends State<AssistantPanel> {
       AssistantConnectionState.stopped => 'Assistant stopped',
       AssistantConnectionState.idle => 'Assistant',
     };
-    return SizedBox(
-      height: 38,
+    // A 38 px FLOOR, not a height: the panel is a Column whose middle is the
+    // only flexible child, so a fixed header that outgrows its box is drawn past
+    // the panel's own bottom edge. Measured 2026-12-08 on a 320x440 window at the
+    // largest text setting: `A RenderFlex overflowed by 89 pixels on the bottom`
+    // from this Column, because the label and the three 32 px actions needed more
+    // than 38 px of height at 3.0.
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 38),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: OrSpacing.x2),
+        padding: const EdgeInsets.symmetric(
+          horizontal: OrSpacing.x2,
+          vertical: OrSpacing.x1,
+        ),
         child: Row(
           children: [
             Container(
@@ -430,6 +439,18 @@ class _AssistantPanelState extends State<AssistantPanel> {
     );
   }
 
+  /// How many lines the composer may grow to before it scrolls.
+  ///
+  /// Two at the largest text setting, six at the smallest: the panel's height is
+  /// the window's, so a budget written in LINES has to be divided by the scale or
+  /// the input grows exactly as much as the room for the transcript shrinks.
+  int _composerLinesOf(BuildContext context) {
+    final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 3.0);
+    final ceiling = widget.compact ? 4 : 6;
+    final lines = (ceiling / scale).round();
+    return lines < 1 ? 1 : lines;
+  }
+
   Widget _composer(BuildContext context) {
     return Container(
       decoration: const BoxDecoration(
@@ -484,7 +505,15 @@ class _AssistantPanelState extends State<AssistantPanel> {
                     controller: _input,
                     focusNode: _focus,
                     minLines: 1,
-                    maxLines: widget.compact ? 4 : 6,
+                    // A line budget in LINES, divided by the text scale, so the
+                    // composer cannot take the transcript's height. Measured
+                    // 2026-12-08 on a 320x440 window at the largest text setting:
+                    // six lines of 13 px text at 3.0 measured 291 px inside a
+                    // 440 px panel, and the panel's own Column drew
+                    // `A RenderFlex overflowed by 134 pixels on the bottom`. Two
+                    // lines at 3.0 is the same physical height as six at 1.0, and
+                    // the field still scrolls what is longer than that.
+                    maxLines: _composerLinesOf(context),
                     maxLength: 16000,
                     style: const TextStyle(
                       color: OrColors.text,
@@ -759,9 +788,15 @@ class _WaitingState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // The mark and the sentence are centred when there is room and SCROLL when
+    // there is not: the sentence is the harness's own name, so its length is not
+    // this file's to bound, and at the largest text setting on a short window it
+    // is taller than the space the transcript's slot leaves. Measured 2026-12-08
+    // in a 320x440 rail at 3.0: `A RenderFlex overflowed by 312 pixels on the
+    // bottom` — 312 px of a sentence nobody could read.
     return Center(
       key: const ValueKey('assistant-waiting'),
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(OrSpacing.x6),
         child: Column(
           mainAxisSize: MainAxisSize.min,

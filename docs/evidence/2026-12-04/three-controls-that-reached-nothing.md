@@ -7660,6 +7660,72 @@ the flake. The rule this repository already applies to performance claims — na
 workload, the host and the measured result — applies to a timing assertion too: state what
 property the number is protecting, not how fast the machine happened to be.
 
+## 143. The assistant panel's own furniture, at the largest text setting
+
+§141 wrote down the gap and started the probe campaign that closes it: 86 of the 169 lanes
+are at least 900 px wide and had no 3.0 variant. The second lane it reached was
+`assistant-panel`, and it needed three fixes before it could finish — none of them in the
+transcript the lane is about.
+
+```
+step 13 (tap) {'key': 'assistant-settings'}
+  A RenderFlex overflowed by 162 pixels on the right.
+  Row Row:…/apps/or_app/lib/assistant/assistant_settings_dialog.dart:374
+```
+
+The settings dialog's footer held a sentence in an `Expanded` and `Get a harness` plus
+`Detect paths` as a plain `Row`; at 3.0 the two labels are wider than the dialog, so both
+were drawn past its edge. It is `OrWordsWithAction` now — the shared shape whose whole
+purpose is to stack the action under the words when they do not fit (§84, §85, §88).
+
+```
+step 17 (enter_text) {'key': 'assistant-composer'}
+  A RenderFlex overflowed by 134 pixels on the bottom.
+  Column Column:…/apps/or_app/lib/assistant/assistant_panel.dart:133
+```
+
+Two shapes behind that message. The panel's header was a `SizedBox(height: 38)` around a
+label and three 32 px actions, and the right rail's tab strip had the same fixed 38 px — a
+`Column` whose middle is the only flexible child draws a fixed header past its own bottom.
+Both are `ConstrainedBox(minHeight: 38)` floors now. Then a six-line composer at 3.0
+measured **291 px inside a 440 px panel** (measured directly: `TextField(minLines: 1,
+maxLines: 6, fontSize 13)` at 3.0 answers `Size(290.0, 291.0)`), so the transcript had
+nothing left. The composer's budget is in LINES and is now divided by the scale
+(`_composerLinesOf`: six at 1.0, two at 3.0, never below one), because a budget written in
+lines against a panel whose height is written in pixels has to move in the opposite
+direction to the text.
+
+Last, the waiting state — measured only once the lane could reach it:
+
+```
+A RenderFlex overflowed by 312 pixels on the bottom.
+  Column Column:…/apps/or_app/lib/assistant/assistant_panel.dart:795
+```
+
+`_WaitingState` is a centred mark and a sentence naming the harness, inside a 24 px
+padding, with no scroll: 312 px of a sentence nobody could read. It is a
+`SingleChildScrollView` now, so a short rail scrolls the sentence rather than clipping it.
+The sentence's length is not this file's to bound — it carries the harness's own name.
+
+**The lane is `scripts/ui_scenarios/assistant-panel-text-300.json`** (23 steps, a
+1440x900 window resized to the phone width by the journey itself, `text_scale: 3.0`):
+FAILS at `step 13` on the dialog row and PASSES with the three shapes fixed.
+`apps/or_app/test/assistant_panel_scale_test.dart` pins the panel at 320x440 and 3.0 and
+asserts the property rather than the absence of a message: no overflow AND the composer is
+less than half the panel, so a composer that grew to the whole rail would fail even though
+it fits. **Proven red** by restoring the panel from HEAD: `A RenderFlex overflowed by 89
+pixels on the bottom` at `assistant_panel.dart:133`. The 200 % lane
+(`apps/or_app/scenarios assistant-panel.json`) still passes unchanged.
+
+**The campaign's shape, so the next pass can continue it.** `/tmp/p300w/` holds one
+`<stem>.json` per wide lane with `"text_scale": 3.0` — 86 files — and `/tmp/run300w.sh`
+runs them one at a time into `/tmp/scale300w.log` with `name :: RESULT :: Ns :: step`
+lines, skipping names already recorded PASS so an interrupted run resumes. It is
+deliberately NOT a committed tool yet: the failure rate at 3.0 is unknown, and a sweep verb
+that reports 40 red lanes is a report nobody actions. Once the list is down to the lanes
+that genuinely need a different layout, the same pattern as `or_ui.py sweep` should carry
+it.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

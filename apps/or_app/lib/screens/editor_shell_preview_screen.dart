@@ -5091,8 +5091,10 @@ class _RightPanelTabs extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final inspectorTab = showInspector || selected == _RightPanelTab.inspector;
-    return SizedBox(
-      height: 38,
+    // A floor, for the same reason §141 gave the tab buttons one: the rail is a
+    // Column, and a fixed header that outgrows its box draws past the panel.
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 38),
       child: Padding(
         padding: const EdgeInsets.symmetric(
           horizontal: OrSpacing.x2,
