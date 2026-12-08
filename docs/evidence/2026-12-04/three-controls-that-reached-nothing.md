@@ -7219,7 +7219,24 @@ The seam is the `rename` argument, `@visibleForTesting`, because the failure can
 produced on Linux: a lane that only ran there would have called this impossible. The
 lane `a replace a reader is holding is retried, not dropped` fails both refusals the way
 Windows does and asserts the third lands, then asserts a permanent refusal is REPORTED
-rather than swallowed. **Proven red** by setting `_replaceAttempts` to `1`.
+rather than swallowed. **Proven red** by setting the patience to nothing.
+
+**A RETRY COUNT WAS THE WRONG SHAPE, and the next Windows gate said so.** With eight
+attempts from 4 ms — about half a second of patience — the same two lanes failed again
+on `4093d9d1`:
+```
+PathAccessException: Cannot rename file to '…creative-directions.v1.json',
+  path = '…creative-directions.v1.json.3160-12-1796718796162129.tmp' (OS Error: Access is denied, errno = 5)
+```
+The lane's reader loops back to back, so it never leaves the half-second gap the count
+assumed. A write has to outlast a reader that keeps REOPENING the file, which is a
+duration, not a number of tries: `replaceBudget = Duration(seconds: 4)` (longer than any
+parse a person waits through, still finite so a file another PROGRAM holds is reported
+instead of hanging the save), `replaceBackoff = 8 ms` doubling to
+`replaceBackoffCap = 250 ms` so a spent budget is not one long stall, and the loop stops
+on `clock.elapsed >= replaceBudget`. The lane `a reader that keeps coming back still gets
+a write through` pins the shape rather than the number: the budget is at least 2 s, under
+15 s, and the cap under a second.
 
 **What this does not cover:** two PROCESSES writing one preference file still race
 (there is one app per user, and closing that needs a lock file, not a temporary name).
@@ -7471,6 +7488,81 @@ product name, `Developer Preview`, `Close tool panel`, and library CONTENT such 
 messages. A lane over that list would report a fixture as a defect, so it was not
 committed; what was fixed is the subset where two copies describe the same event. The
 remaining pairs were read and left alone deliberately.
+
+## 140. Two floors sized for 200 % text, found at 300 %
+
+Every text-scale lane in this repository ran at `2.0`. That is the scale the accessibility
+guidance names most often, and it was also the scale the two shapes below were measured
+at — so both passed, and both failed the moment the setting went to `3.0`, which macOS
+and Windows both offer.
+
+Probe: the compact editor journey at 320x440 with `"text_scale": 3.0`, run through
+`python3 scripts/or_ui.py --target linux run`. It stopped on step 0:
+
+```
+step 0 (expect) exception: {'key': 'home-new-project', 'role': 'button'} -
+Multiple exceptions (4) were detected during the running of the current test
+A RenderFlex overflowed by 11 pixels on the bottom.
+  Column Column:file:///…/apps/or_app/lib/shell/app_navigation.dart:307:18
+```
+
+`CompactNavigation` was a fixed-60 px bar (`SizedBox(height: 60)` around a `Row` of four
+`Expanded` destinations) and `_CompactDestination` a fixed-60 px `Column` (a 20 px icon, a
+3 px gap and an 11 px label). At 3.0 the label alone is 33 px, so every one of the four
+destinations drew 11 px past its own row — the bottom bar of every compact screen, on the
+platforms that offer the largest setting.
+
+Fixed, both to a FLOOR rather than a height: the bar is
+`ConstrainedBox(constraints: BoxConstraints(minHeight: 60))` around the `Row`, and the
+destination is the same floor around a `Column(mainAxisSize: MainAxisSize.min)` with
+`EdgeInsets.symmetric(vertical: OrSpacing.x1)`. The bar grows to what its labels need and
+never shrinks below what it was; a lane asserts both halves (`height >= 44` for the touch
+floor, `height >= 60` so growth is not hiding).
+
+With the bar fixed, the same journey reached step 19 and stopped again:
+
+```
+step 19 (tap) exception: {'key': 'mobile-editor-tool-media'} -
+A RenderFlex overflowed by 43 pixels on the bottom.
+  Column Column:file:///…/apps/or_app/lib/screens/editor_media_library.dart:229:18
+constraints: BoxConstraints(w=320.0, h=318.8)
+```
+
+That panel's `roomy` threshold — the one §71's work added, `>= 180` px, which decides
+whether the search field, the count line and the wrapped action row are drawn — was a
+constant chosen at 200 %. At 300 % the panel was given 318.8 px while its header, actions
+and empty state needed 361.8. The threshold now scales with the text
+(`constraints.maxHeight >= 180 * scale`, the scaler clamped to 1.0..2.0 because past 2.0
+the actions are already one sideways-scrolling row and the furniture stops growing).
+
+**The lane is `scripts/ui_scenarios/compact-300.json`** — the compact editor journey at
+320x440 with `"text_scale": 3.0`, 35 steps. It fails on the old bar at
+`step 0 (expect) … 4 exceptions … overflowed by 11 pixels` and, with only the bar fixed,
+at `step 19 (tap) … overflowed by 43 pixels`; both reverted one at a time to prove each.
+`apps/or_app/test/compact_navigation_scale_test.dart` pins the widget side: no overflow at
+3.0, every destination at least 44 px and at least 60 px, and at 1.0 the bar is still
+61 px (60 px of row plus the container's 1 px top border) — a floor that never tightens
+would push the shell up on every ordinary window.
+
+**The inspector followed, at the same scale.** `apps/or_app/test/inspector_scale_test.dart`
+already scrolled the whole panel at 304 px, so it took one line to run it at 3.0 as well
+— and the `COLOUR WHEELS` header (§92's fix turned the label into `Flexible`) failed:
+```
+A RenderFlex overflowed by 15 pixels on the right.
+  Row Row:…/apps/or_app/lib/screens/editor_inspector_panel.dart:2633
+```
+`Flexible` gives the label permission to shrink; it does not give the BUTTON's own label
+permission to wrap, and at 3.0 `COLOUR WHEELS` plus `Neutral` do not fit 304 px. The
+header is a `Wrap(alignment: WrapAlignment.spaceBetween)` now, so the button drops to its
+own line rather than the heading being ellipsised. **Proven red** by restoring the `Row`:
+the 3.0 lane reports exactly that 15 px at that line, while the 2.0 lane passes on both
+shapes — which is the whole reason the scale matters.
+
+**What this does not cover.** Structures the two lanes do not reach: the dialogs, the wide
+rail's other panels (`EffectBrowserPanel`, `MotionLibraryPanel`, `MeterPanel`) and the
+assistant panel were probed only at 2.0, and §92–§100's clean results say nothing about
+3.0. The next step is the same probe list at 3.0 over every wide lane, which is one line
+of `text_scale` per copy and a few hours of wall clock, not a rewrite.
 
 ## What was NOT done, and why
 

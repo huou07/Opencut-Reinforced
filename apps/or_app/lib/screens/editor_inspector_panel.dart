@@ -2630,20 +2630,25 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
+        // A Wrap, not a Row: at the largest text setting the heading and the
+        // button's own label do not both fit one line, and neither may be
+        // ellipsised — the button says what it does and the heading names the
+        // section. Measured 2026-12-08 at a 304 px panel and 3.0: the Row drew
+        // `A RenderFlex overflowed by 15 pixels on the right`.
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: OrSpacing.x2,
+          runSpacing: OrSpacing.x1,
           children: [
-            Flexible(
-              child: Text(
-                'COLOUR WHEELS',
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: OrColors.textMuted,
-                  fontSize: OrType.tinySize,
-                  fontWeight: FontWeight.w600,
-                ),
+            Text(
+              'COLOUR WHEELS',
+              style: TextStyle(
+                color: OrColors.textMuted,
+                fontSize: OrType.tinySize,
+                fontWeight: FontWeight.w600,
               ),
             ),
-            const Spacer(),
             TextButton(
               key: const ValueKey('inspector-wheels-neutral'),
               onPressed:

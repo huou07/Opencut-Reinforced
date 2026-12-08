@@ -225,7 +225,18 @@ class EditorMediaLibraryPanel extends StatelessWidget {
         // tool column was given 114.6 px and the top-level Column overflowed by
         // 45 px over the empty state's own hint.
         builder: (context, constraints) {
-          final roomy = constraints.maxHeight >= 180;
+          // The threshold scales with the text, because what it measures is how
+          // many lines of text the panel's own furniture takes. It was a constant
+          // 180 chosen at 200 %, and at 300 % on a 320x440 window the panel was
+          // given 318.8 px while its header, wrapped actions and empty state needed
+          // 361.8 — `A RenderFlex overflowed by 43 pixels on the bottom` from the
+          // Column at `:229` (measured 2026-12-08). The cap is 2.0 because past it
+          // the extra height a scale claims is larger than the furniture ever grows:
+          // the actions become one sideways-scrolling row at that point.
+          final scale = MediaQuery.textScalerOf(context)
+              .scale(1)
+              .clamp(1.0, 2.0);
+          final roomy = constraints.maxHeight >= 180 * scale;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [

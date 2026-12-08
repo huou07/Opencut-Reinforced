@@ -63,18 +63,32 @@ Future<void> writeStringAtomically(File file, String content) {
   return _serialised(file, () => _replace(file, content));
 }
 
-/// How many times a refused replace is retried before it is reported.
+/// How long a refused replace keeps trying before it is reported.
 ///
 /// Windows refuses `MoveFileEx` onto a destination another handle has open
 /// (`Access is denied, errno = 5`), and this app's own readers hold that handle
-/// for the microseconds a small JSON file takes to parse. Measured on the
-/// Windows gate of 2026-12-08: `a save is one step, so a reader never sees half a
-/// file` failed with exactly that error while Debian and macOS passed, because
-/// POSIX lets the rename through and the reader keeps the old inode.
-const int _replaceAttempts = 8;
+/// for as long as it takes to parse a small JSON file. Measured on the Windows
+/// gate of 2026-12-08: `a save is one step, so a reader never sees half a file`
+/// failed with exactly that error while Debian and macOS passed, because POSIX
+/// lets the rename through and the reader keeps the old inode.
+///
+/// A budget rather than a count, because the count is what got this wrong: eight
+/// attempts from 4 ms waited half a second in total, and a lane whose reader loops
+/// back to back never leaves a half-second gap — it failed again on the next gate.
+/// Four seconds is longer than any parse a person waits through and still finite,
+/// so a file another PROGRAM holds is reported instead of hanging the save.
+@visibleForTesting
+const Duration replaceBudget = Duration(seconds: 4);
 
-/// How long the first retry waits; each further attempt doubles it.
-const Duration _replaceBackoff = Duration(milliseconds: 4);
+/// The longest one retry waits, so a budget spent on a slow reader does not turn
+/// into a single multi-second gap.
+@visibleForTesting
+const Duration replaceBackoffCap = Duration(milliseconds: 250);
+
+/// How long the first retry waits; each further attempt doubles it up to
+/// [replaceBackoffCap].
+@visibleForTesting
+const Duration replaceBackoff = Duration(milliseconds: 8);
 
 /// Renames [temporary] onto [target], retrying a refusal.
 ///
@@ -91,15 +105,19 @@ Future<void> replaceWithRetry(
   Future<void> Function(File temporary, File target)? rename,
 }) async {
   final perform = rename ?? (File from, File to) => from.rename(to.path);
-  var wait = _replaceBackoff;
+  final clock = Stopwatch()..start();
+  var wait = replaceBackoff;
   for (var attempt = 1; ; attempt++) {
     try {
       await perform(temporary, target);
       return;
     } on FileSystemException {
-      if (attempt >= _replaceAttempts) rethrow;
+      if (clock.elapsed >= replaceBudget) rethrow;
       await Future<void>.delayed(wait);
-      wait *= 2;
+      if (wait < replaceBackoffCap) {
+        wait *= 2;
+        if (wait > replaceBackoffCap) wait = replaceBackoffCap;
+      }
     }
   }
 }

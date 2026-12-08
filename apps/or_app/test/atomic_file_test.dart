@@ -169,6 +169,25 @@ void main() {
       throwsA(isA<FileSystemException>()),
     );
     expect(attempts, greaterThan(1), reason: 'a transient refusal is retried');
-    expect(attempts, lessThan(20), reason: 'and the budget is finite');
+    expect(attempts, lessThan(200), reason: 'and the budget is finite');
+  });
+
+  test('a reader that keeps coming back still gets a write through', () async {
+    // The retry was a COUNT first — eight attempts from 4 ms, half a second of
+    // patience — and the Windows gate failed the same two lanes again, because a
+    // lane whose reader loops back to back never leaves a half-second gap. What
+    // the app actually needs is to outlast a reader that reopens the file, so the
+    // budget has to be longer than any parse a person waits through.
+    expect(
+      replaceBudget,
+      greaterThanOrEqualTo(const Duration(seconds: 2)),
+      reason: 'a budget shorter than a busy reader is what failed on Windows',
+    );
+    expect(
+      replaceBudget,
+      lessThan(const Duration(seconds: 15)),
+      reason: 'a save that hangs is worse than a save that reports',
+    );
+    expect(replaceBackoffCap, lessThanOrEqualTo(const Duration(seconds: 1)));
   });
 }

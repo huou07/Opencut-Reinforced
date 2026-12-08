@@ -141,15 +141,22 @@ Future<List<String>> _overflowsWhileScrolling(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('no inspector row draws past the panel at 200 % text', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(304, 760);
-    addTearDown(tester.view.reset);
-    tester.platformDispatcher.textScaleFactorTestValue = 2;
-    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+  // 2.0 is the scale the accessibility guidance names most often, and it is the
+  // one every lane in this file used to run at. 3.0 is the largest the platforms
+  // offer, and a fixed height chosen at 2.0 fails there — that is exactly how the
+  // compact bottom bar and the media panel were found (§140). These two scales
+  // cover the ends a person can actually choose.
+  for (final scale in <double>[2.0, 3.0]) {
+    testWidgets('no inspector row draws past the panel at $scale text', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(304, 760);
+      addTearDown(tester.view.reset);
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
-    expect(await _overflowsWhileScrolling(tester), isEmpty);
-  });
+      expect(await _overflowsWhileScrolling(tester), isEmpty);
+    });
+  }
 }

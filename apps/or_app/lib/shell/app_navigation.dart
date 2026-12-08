@@ -263,8 +263,15 @@ class CompactNavigation extends StatelessWidget {
       ),
       child: SafeArea(
         top: false,
-        child: SizedBox(
-          height: 60,
+        // The bar is 60 px FLOOR, not a fixed height. A label at the system's
+        // largest text size is taller than the row the bar used to insist on, and
+        // a fixed 60 drew `A RenderFlex overflowed by 11 pixels on the bottom` on
+        // all four destinations once the scale passed 2.6 (measured 2026-12-08 on
+        // a 320x440 window at 3.0). Growing the bar keeps every label readable and
+        // keeps each destination at least 60 px tall, which is what the 44 px
+        // touch floor wants anyway.
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 60),
           child: Row(
             children: [
               for (final destination in AppDestinationPresentation.primary)
@@ -302,30 +309,34 @@ class _CompactDestination extends StatelessWidget {
       child: InkWell(
         key: ValueKey('nav-${destination.name}'),
         onTap: onTap,
-        child: SizedBox(
-          height: 60,
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                destination.icon,
-                size: 20,
-                color: selected ? OrColors.text : OrColors.textMuted,
-              ),
-              const SizedBox(height: 3),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 1),
-                child: Text(
-                  destination.shortLabel,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: selected ? OrColors.text : OrColors.textMuted,
-                    fontSize: OrType.tinySize,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 60),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: OrSpacing.x1),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  destination.icon,
+                  size: 20,
+                  color: selected ? OrColors.text : OrColors.textMuted,
+                ),
+                const SizedBox(height: 3),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 1),
+                  child: Text(
+                    destination.shortLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: selected ? OrColors.text : OrColors.textMuted,
+                      fontSize: OrType.tinySize,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
