@@ -1831,6 +1831,15 @@ the command), and the ids remain core command names rather than the CLI's kebab 
 catalog ids still answer no per-verb help, which is the larger discovery gap and a separate
 increment.
 
+**Closed 2026-12-08 (`b80c785a`), and this paragraph is why it took a second increment.** All 52
+ids were re-read through the binary: `crates/or_core/src/application/types.rs`'s `COMMANDS` (41) and
+`QUERIES` (11), each asked as `or <id> --help`, and **all 52 answer the verb's usage line with exit
+0** — the count above was right when it was written and is now zero. The pairing could not be
+derived (a word-subset rule resolved 23 of 41: `media.add` collides with eight add-verbs,
+`shader.add` is `timeline add-shader`, `timeline.sequences.command` is `timeline in-sequence`), so
+it is written down once as `CATALOG_VERBS` plus a `catalog_verb()` that translates an id before the
+usage block is asked. It stays a spelling map, not a second description of any verb.
+
 ## 35. A render's refusals reached the row in the engine's own words
 
 A linked composition's render is a JOB (`ExportRequest::RenderComposition`), so its refusals
