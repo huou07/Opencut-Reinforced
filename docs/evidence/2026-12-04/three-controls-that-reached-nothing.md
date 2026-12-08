@@ -7618,6 +7618,48 @@ all stopped at `step 3 (tap) … confirm-new-project` for the same three chrome 
 here — which is why the list starts with the chrome rather than the panels. The campaign
 must be re-run from the top now that its first blocker is gone.
 
+## 142. A one-second bound that measured the host, not the timeout
+
+The Windows gate at `2508600a` failed one test out of 839 in `or_core`:
+
+```
+---- media_probe::tests::timeout_kills_the_probe_process_and_returns_promptly stdout ----
+thread '…timeout_kills_the_probe_process_and_returns_promptly' (19000) panicked at
+  crates\or_core\src\media_probe.rs:1343:9:
+assertion failed: started.elapsed() < Duration::from_secs(1)
+```
+
+Debian and macOS passed the same revision. The lane was not flaky in the sense of
+"sometimes wrong": measured on that host it passed five times alone, 0.36–0.40 s of test
+time and 760–820 ms of wall time each, and the same lane on Debian finishes in 0.17 s. The
+gate runs 839 tests in parallel, and a machine doing that can take longer than a second to
+spawn a process `rustc` had just written and to reap it.
+
+What the test claims is NOT "this host is fast" — it is that the timeout path does not wait
+for the stub's own two-second sleep. A one-second bound is three times tighter than the
+property needs and twice as tight as the host can promise. The bound is now
+`PROMPT = Duration::from_millis(1500)` — three quarters of the stub's sleep, so a probe
+that waited the process out still cannot pass — declared beside the test with that reason,
+and the assertion now prints how long it actually took
+(`the probe waited {:?}, which is long enough that it may have waited for the stub's own
+two-second sleep instead of its timeout`) so the next reader can tell a busy host from a
+real regression without reproducing the gate.
+
+**Nothing else changed, and that is the point.** The timeout itself is still 100 ms, the
+stub still sleeps two seconds, and `MediaProbeErrorCode::ProbeTimeout` is still asserted
+before the bound — the only thing narrowed was a guess about scheduling. Two other timing
+assertions in the crate were read and left alone because they are already derived from the
+code's own constants or from a protocol wait: `agreed_within` in
+`crates/or_ipc/src/server.rs:1072` answers `elapsed < SWEEP_CONNECT_TIMEOUT * 10`, and
+`crates/or_ipc/tests/live_host.rs:755` waits on a channel with a two-second
+`recv_timeout` and then asserts the same two seconds.
+
+**A bound that fails on a busy host is worse than no bound.** It teaches people to re-run
+the gate, and the re-run passes, so the next real regression in that lane is dismissed as
+the flake. The rule this repository already applies to performance claims — name the
+workload, the host and the measured result — applies to a timing assertion too: state what
+property the number is protecting, not how fast the machine happened to be.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

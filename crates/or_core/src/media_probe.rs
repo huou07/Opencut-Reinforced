@@ -1330,6 +1330,32 @@ mod tests {
         assert_eq!(error.code(), MediaProbeErrorCode::MediaNotRegularFile);
     }
 
+    /// The stub sleeps for two seconds, so a probe that waited for it to finish
+    /// would answer in two seconds and this test would fail — that is the
+    /// property, and it is what the bound has to measure.
+    ///
+    /// The bound is three quarters of the stub's own sleep, not a guess about
+    /// scheduling: the stub sleeps two seconds, so a probe that waited the process
+    /// out cannot answer inside {@link PROMPT}, and one that killed it at its
+    /// hundred-millisecond timeout has three quarters of a second of slack for a
+    /// busy host.
+    ///
+    /// It was one second, and the Windows
+    /// gate at `2508600a` failed here with
+    /// `assertion failed: started.elapsed() < Duration::from_secs(1)` while the
+    /// same lane passed alone (measured 2026-12-08: five isolated runs on that
+    /// host, 0.36–0.40 s of test time and 760–820 ms of wall time each). The gate
+    /// runs 838 tests in parallel, and a machine doing that can take longer than a
+    /// second to spawn and reap a process. The failure now says HOW LONG it took,
+    /// so the next reader can tell a busy host from a timeout path that waited the
+    /// stub's two-second sleep out — which is the only failure this bound exists
+    /// to catch. The constant lives beside the test so the number and its reason
+    /// cannot drift apart.
+    /// Three quarters of the stub's two-second sleep: long enough for a host
+    /// running eight hundred tests at once, short enough that a probe which waited
+    /// the process out cannot pass.
+    const PROMPT: Duration = Duration::from_millis(1500);
+
     #[test]
     fn timeout_kills_the_probe_process_and_returns_promptly() {
         let directory = TestDirectory::new();
@@ -1340,7 +1366,12 @@ mod tests {
         let started = Instant::now();
         let error = backend.probe(&media).unwrap_err();
         assert_eq!(error.code(), MediaProbeErrorCode::ProbeTimeout);
-        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(
+            started.elapsed() < PROMPT,
+            "the probe waited {:?}, which is long enough that it may have waited \
+             for the stub's own two-second sleep instead of its timeout",
+            started.elapsed()
+        );
     }
 
     #[test]
