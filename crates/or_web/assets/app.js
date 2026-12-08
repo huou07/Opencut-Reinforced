@@ -12,6 +12,7 @@ const state = {
   summary: null,
   media: [],
   tracks: [],
+  trackLabels: new Map(),
   clips: new Map(),
   sequences: [],
   selectedClipId: null,
@@ -193,6 +194,60 @@ function measureDuration() {
 const seconds = (rational) =>
   rational ? rational.numerator / rational.denominator : 0;
 
+/**
+ * The file name of one media item.
+ *
+ * `source.uri` is a plain string for a `local_file` item, not an object with a
+ * `path`, so reading only `.path` answered undefined and the timeline labelled
+ * every clip with the literal word "clip" while the library beside it showed
+ * the right name. One reader, used by both, is the fix.
+ */
+function mediaName(item) {
+  const source = item?.source ?? {};
+  const raw = typeof source.uri === "string" ? source.uri : source.uri?.path ?? item?.id ?? "";
+  const text = String(raw);
+  // A `file://` URI is percent-encoded; `decodeURIComponent` refuses a stray
+  // `%`, and a name is not worth an exception.
+  let name = text;
+  try {
+    name = decodeURIComponent(text);
+  } catch {
+    name = text;
+  }
+  return name.split("/").pop() || "clip";
+}
+
+/**
+ * The second line of a media row, in the shape the desktop library uses:
+ * `mp4, mov · 0.512 s · 32×24 h264`.
+ *
+ * The first version printed `streams[0].type`, and a stream says `kind`, never
+ * `type` — so every row read "media" no matter what the file was. The parts
+ * here are the ones the core's own media view exposes; nothing is invented from
+ * the file name.
+ */
+function mediaDetails(item) {
+  const metadata = item.metadata ?? {};
+  const parts = [];
+  if (metadata.format_names?.length) parts.push(metadata.format_names.slice(0, 2).join(", "));
+  const duration = metadata.duration;
+  if (duration?.denominator) {
+    const secs = duration.numerator / duration.denominator;
+    parts.push(`${Number(secs.toFixed(3))} s`);
+  }
+  for (const stream of metadata.streams ?? []) {
+    if (stream.kind === "video") {
+      const video = stream.metadata ?? {};
+      const codec = video.codec_name ? ` ${video.codec_name}` : "";
+      if (video.width && video.height) parts.push(`${video.width}×${video.height}${codec}`);
+    } else if (stream.kind === "audio") {
+      const audio = stream.metadata ?? {};
+      parts.push(audio.codec_name ? `Audio ${audio.codec_name}` : "Audio");
+    }
+  }
+  return parts.join(" · ");
+}
+
 function renderMedia() {
   if (state.media.length === 0) {
     refs.mediaList.innerHTML = `<p class="empty">This project has no media yet. Import from the desktop editor.</p>`;
@@ -202,12 +257,12 @@ function renderMedia() {
   for (const item of state.media) {
     const row = document.createElement("div");
     row.className = "row";
-    const name = item.source?.uri?.path ?? item.source?.uri ?? item.id;
-    const kind = item.metadata?.streams?.[0]?.type ?? "media";
+    const name = mediaName(item);
+    const details = mediaDetails(item);
     row.innerHTML = `<span class="row-name"></span><span class="row-meta"></span>`;
-    row.querySelector(".row-name").textContent = String(name).split("/").pop();
-    row.querySelector(".row-meta").textContent = kind;
-    row.title = String(name);
+    row.querySelector(".row-name").textContent = name;
+    row.querySelector(".row-meta").textContent = details;
+    row.title = details ? `${name}\n${details}` : name;
     row.addEventListener("dblclick", () => {
       const clips = [...state.clips.values()].flat();
       const first = clips.find((clip) => clip.content?.media_id === item.id);
@@ -215,6 +270,30 @@ function renderMedia() {
     });
     refs.mediaList.append(row);
   }
+}
+
+/**
+ * `V1`, `A1`, `T1` — the name the desktop timeline gives a track, counted per
+ * kind in the order the sequence holds them (`apps/or_app/lib/support/
+ * timeline_labels.dart`). The page first printed the kind as a word and the
+ * inspector printed the track's uuid, which is an identifier nobody can act on.
+ */
+function trackLabels() {
+  const counts = { video: 0, audio: 0, text: 0, caption: 0 };
+  const prefix = { video: "V", audio: "A", text: "T", caption: "C" };
+  const labels = new Map();
+  for (const track of state.tracks) {
+    const kind = counts[track.kind] == null ? "video" : track.kind;
+    counts[kind] += 1;
+    labels.set(track.track_id, `${prefix[kind] ?? "V"}${counts[kind]}`);
+  }
+  return labels;
+}
+
+/** The label of one track, or an em dash when no track is selected. */
+function trackLabel(trackId) {
+  if (!trackId) return "—";
+  return state.trackLabels?.get(trackId) ?? "—";
 }
 
 function trackOf(clipId) {
@@ -226,6 +305,7 @@ function trackOf(clipId) {
 
 function renderTimeline() {
   refs.tracks.innerHTML = "";
+  state.trackLabels = trackLabels();
   if (state.tracks.length === 0) {
     refs.tracks.innerHTML = `<p class="empty">This sequence has no tracks.</p>`;
     renderRuler();
@@ -238,10 +318,9 @@ function renderTimeline() {
     const head = document.createElement("div");
     head.className = "track-head";
     head.innerHTML = `<span></span><span class="row-meta"></span>`;
-    head.querySelector("span").textContent =
-      track.kind.charAt(0).toUpperCase() + track.kind.slice(1);
+    head.querySelector("span").textContent = track.kind.charAt(0).toUpperCase() + track.kind.slice(1);
     head.querySelector(".row-meta").textContent =
-      `${track.clip_count} clip${track.clip_count === 1 ? "" : "s"}`;
+      `${trackLabel(track.track_id)} · ${track.clip_count} clip${track.clip_count === 1 ? "" : "s"}`;
     const lane = document.createElement("div");
     lane.className = "track-lane";
     const clips = state.clips.get(track.track_id) ?? [];
@@ -284,10 +363,11 @@ function labelOf(clip) {
   if (clip.content?.text) return clip.content.text.slice(0, 40);
   if (clip.content?.media_id) {
     const item = state.media.find((candidate) => candidate.id === clip.content.media_id);
-    const name = item?.source?.uri?.path ?? "clip";
-    return String(name).split("/").pop();
+    // A clip whose media has not loaded yet keeps the word the editor uses for
+    // an unnamed span rather than a uuid, which is unreadable in a lane 44 px tall.
+    return item ? mediaName(item) : "Media";
   }
-  return clip.content?.type ?? "clip";
+  return clip.content?.type ?? "Clip";
 }
 
 function selectClip(clipId, trackId) {
@@ -316,7 +396,7 @@ function renderInspector() {
     ["Clip", labelOf(clip)],
     ["Start", formatTime(seconds(clip.timeline_start))],
     ["Duration", formatTime(seconds(clip.timeline_duration))],
-    ["Track", state.selectedTrackId ?? "—"],
+    ["Track", trackLabel(state.selectedTrackId)],
   ];
   refs.inspectorBody.innerHTML = "";
   for (const [name, value] of rows) {

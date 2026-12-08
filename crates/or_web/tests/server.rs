@@ -373,6 +373,54 @@ fn a_range_past_the_end_is_refused_and_says_how_long_the_file_is() {
     assert_eq!(reply.header("Content-Range"), Some("bytes */10"));
 }
 
+/// A media item is named the way both halves of the page read it.
+///
+/// The page labels a clip and a library row with `source.uri`, and its first version
+/// read that as an object with a `path` — the item said `"uri": "file:///…"`, so the
+/// label fell through to the literal word `clip`, and the library row's second line
+/// read `streams[0].type`, where a stream says `kind`. Both are shapes of the answer
+/// this route gives, so they are asserted here rather than only in a browser.
+#[test]
+fn a_media_item_answers_the_string_and_the_kind_the_page_reads() {
+    let fixture = Fixture::new("web-media-shape");
+    let media_path = fixture.scratch.join("clip.mp4");
+    std::fs::write(&media_path, b"not really a film").unwrap();
+    fixture.add_media(&media_path, 0);
+    let server = start(&fixture);
+    let (project_id, instance_id) = fixture.ids();
+
+    let envelope = ApplicationRequest::Query(QueryEnvelope::media_list(
+        project_id,
+        instance_id,
+        0,
+        or_core::MAX_MEDIA_PAGE_SIZE,
+        None,
+    ));
+    let reply = post(
+        server.address(),
+        "/api/query",
+        &serde_json::to_vec(&envelope).unwrap(),
+    );
+    assert_eq!(reply.status, 200);
+    let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    let item = &decoded["result"]["media_page"]["items"][0];
+    assert!(
+        item["source"]["uri"].is_string(),
+        "the page reads `source.uri` as a string: {item}"
+    );
+    assert_eq!(item["source"]["kind"], "local_file");
+    assert!(
+        item["metadata"]["streams"][0]["kind"].is_string(),
+        "a stream names its kind, and the page prints that word: {item}"
+    );
+    assert!(
+        item["metadata"]["format_names"]
+            .as_array()
+            .is_some_and(|names| !names.is_empty()),
+        "the library's first fact is the format names: {item}"
+    );
+}
+
 #[test]
 fn an_unknown_media_id_is_not_found() {
     let fixture = Fixture::new("web-missing-media");

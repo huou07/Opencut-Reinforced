@@ -36,12 +36,17 @@ switch off releases the port immediately.
 
 - **Timeline** — media, video and audio tracks, clips drawn from the project's own
   models, ruler, playhead, selection. Clips are read page-by-page through
-  `timeline.clips`, because the core caps a page at 100.
+  `timeline.clips`, because the core caps a page at 100. A track head reads `V1`,
+  `A1`, `T1` or `C1`, counted per kind exactly as the desktop timeline counts them
+  (`apps/or_app/lib/support/timeline_labels.dart`), and a clip carries its media
+  file's name.
 - **Viewer** — a frame for the playhead, relayed from the desktop preview runtime,
   with a scrub bar and a timecode. Dragging the scrub bar seeks; the frame is
   re-asked once the drag settles rather than on every pixel.
-- **Media library** — the project's media, by name and duration, served by
-  `media.list`.
+- **Media library** — the project's media, served by `media.list`, with the same
+  second line the desktop library draws: the format names, the duration, the
+  picture size and codec, and the audio codec, as `mov, mp4 · 0.512 s · 32×24 h264 ·
+  Audio aac`.
 - **Inspector** — the selected clip's name, track, start, duration and trim, read
   from the timeline model the page already has.
 - **Save** — writes the project where the host writes it. The project file never
@@ -97,7 +102,7 @@ tool rail, media panel, viewer, inspector, timeline.
 ## Verification
 
 - `cargo test -p or_web` — 11 unit lanes (ranges, content types, request parsing) and
-  20 integration lanes over a real socket (query parity, a command reaching the live
+  21 integration lanes over a real socket (query parity, a command reaching the live
   project, `409` on a stale revision, 206/416/whole-file media, SSE `project_changed`,
   save, 404/405, port release, frame relay `503`/`400`, media paging).
 - `cargo test -p or_app_bridge --test web_surface` — 8 lanes through the app's own

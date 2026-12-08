@@ -26,7 +26,7 @@ application's own `ApplicationRequest` into `or_ipc::SharedProjectHost`, the sam
 | Lane | Command | Result |
 |---|---|---|
 | HTTP unit | `cargo test -p or_web --lib` | 11 passed |
-| Socket integration | `cargo test -p or_web --test server` | 20 passed |
+| Socket integration | `cargo test -p or_web --test server` | 21 passed |
 | Shared host | `cargo test -p or_ipc` | 13 + 11 + 4 passed |
 | Bridge wiring | `cargo test -p or_app_bridge --test web_surface` | 8 passed |
 | Settings row | `flutter test test/settings_screen_test.dart` | 6 passed |
@@ -60,6 +60,29 @@ reading the DOM it actually produced.
    `document.documentElement.scrollWidth` 1629 against `innerWidth` 1600, and the only
    overflowing box was `SPAN.tick`. `overflow: hidden` on `.timeline-ruler` clips it, as
    the desktop ruler does.
+
+Then a demo project with real media (`tiny_h264_aac.mp4`, imported through the app's
+own `import_media`) found three more in the page's *reading* of the core's models, none
+of which the empty project could show:
+
+4. **`source.uri` is a string, not an object.** The page read `item.source.uri.path`,
+   which is undefined for a `local_file`, so the timeline labelled every clip with the
+   literal `clip` and the library fell through to the same word. Measured: a clip of
+   the fixture drew `clip` while `media.item` named the file. One `mediaName(item)`
+   reader now serves both, and decodes a percent-encoded `file://` URI.
+5. **A stream says `kind`, not `type`.** `renderMedia` printed
+   `metadata.streams[0].type`, so every media row's second line read `media`. It now
+   prints the desktop library's line — `mov, mp4 · 0.512 s · 32×24 h264 · Audio aac` —
+   built from the core's `metadata`, not from the file name.
+6. **The inspector named a uuid where a person needs a track.** It printed
+   `selectedTrackId`; it prints `V1` now, counted per kind as
+   `apps/or_app/lib/support/timeline_labels.dart` counts them, and the track head
+   reads `V1 · 1 clip`.
+
+The relayed picture was exercised for the first time here too: with a clip on the
+timeline, `/api/preview/frame` answered a real 32×24 PNG whose pixels are the clip's
+own colour (`49, 100, 151`), where an empty project had answered 200 with a blank
+frame and no media had answered 503.
 
 A fourth defect surfaced only when a lane drove the real shell instead of the panel in
 isolation: `OrPanel` is a decorated box, so the row's `SwitchListTile` had no `Material`
@@ -118,12 +141,20 @@ with the web assets embedded — `strings` over that library finds
 ## What is not verified
 
 - No browser other than Chromium was driven; Firefox and Safari are UNVERIFIED.
-- The frame relay's picture was not compared against the desktop viewer's pixels: the
-  demo project had no media, so `/api/preview/frame` answered `503
-  WEB_PREVIEW_UNAVAILABLE` throughout. The relay's own lane
-  (`the_frame_relay_answers_for_a_real_project`) covers the three answers against a
-  project with a preview runtime, but not visual parity.
+- The frame relay's picture was compared only against itself: a clip of the fixture
+  relayed as a 32×24 PNG of one colour, which is what that 32×24 fixture is. Pixel
+  parity with the desktop viewer was not measured — the desktop window could not be
+  captured on this host (see below).
 - A `0.0.0.0` bind was not exercised from a second machine on a VPN; only loopback was
   driven, and `reachable_address`'s wildcard branch is covered by its unit lane.
 - `.deb` installation (`dpkg -i`) was not performed; the package was unpacked and
   inspected instead.
+- The **packaged release binary was run** under Xvfb (`Xvfb :89 -screen 0
+  1440x900x24` + `openbox`, `LIBGL_ALWAYS_SOFTWARE=1`, `GDK_BACKEND=x11`): it starts,
+  opens a 1440×900 window and stays up. Its pixels could not be captured — `scrot`,
+  `import`, `xwd | convert` and `ffmpeg -f x11grab` all return a single black frame
+  while a plain `xmessage` in the same Xvfb captures two colours, so the window is
+  drawn through a surface the X grab does not see (the log names
+  `Using the Impeller rendering backend (OpenGLESSDF)`). The Settings row inside the
+  packaged build is therefore asserted by `strings` over `libapp.so`, not by a
+  screenshot; the row itself is held by the widget lanes.
