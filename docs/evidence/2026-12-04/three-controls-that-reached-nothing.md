@@ -8019,6 +8019,32 @@ URI whose host is a drive letter.
 correct only where the path starts with a separator, which is one of the two hosts this project
 supports.
 
+## 150. A fixed drag is a distance the product has to keep
+
+`reduce-noise` failed at 3.0 at `step 12 (expect) not_found: {'key':
+'inspector-audio-gain_db'}` — the audit panel's own row, asked for by name, one tap after the
+clip was selected. At 1.0 the same lane passed. The lane moved through the Inspector by FIXED
+DISTANCES (`scroll dy: -420`), which is the shape §139 already refused for `effect-reset`: a
+distance is a guess about how tall everything above the target is, and at 3.0 the rows above are
+two to three times taller, so a -420 px drag lands somewhere the row is not.
+
+Three fixed drags became three travels: `scroll_until` on `inspector-audio-gain_db`, on
+`inspector-audio-noise_reduction_db` before the first assertion, and on the same field after the
+`No reduction`/`18 dB` preset was tapped (an apply re-reads the settings and rebuilds the rows,
+so the list is back at the top). `scroll_until` jumps the named list by position, stops at the
+list's own end rather than a step count, and then calls `ensureVisible`
+(`apps/or_app/integration_test/or_ui_scenario_test.dart`, `case 'scroll_until'`) — so a row that
+moves because the panel above it grew is still reachable.
+
+**Cost of getting this wrong twice in one file.** The first attempt replaced only the assertion
+on `inspector-audio-gain_db`; the lane then failed at the same step, because the expect came
+BEFORE the drag that was supposed to reveal the row and nothing travelled. The second attempt
+replaced only the drag and left the expect, which passed at 1.0 and failed at 3.0. A lane needs
+BOTH halves pointing at the row: the travel, and the assertion that follows it.
+
+The lane now passes at 1.0 and at 3.0, and no product code changed — this is a lane defect, and
+the rule is the one §139 wrote: travel to a row, never by a distance.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See
