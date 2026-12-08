@@ -8263,11 +8263,13 @@ All four lanes (`motion-library`, `motion-scene-edit`, `motion-scene-import`, `r
 3.0 too. `flutter test --no-pub` → `+1357 ~6`; `cargo test -p or_app_bridge` → `366 passed, 0
 failed, 16 ignored` plus six smaller lanes all `ok`.
 
-**What is left red, and why it is honest.** `editor-journey` at 3.0 still fails at `step 16 (tap)
+**What was left red here, and was closed in §156.** `editor-journey` at 3.0 failed at `step 16 (tap)
 not_hittable: {'key': 'timeline-empty-import-media'}` — §98's message band over the timeline's only
-button, which is a decision about where editor-scope messages live (the `guidance` slot in
-`EditorTimelinePanel`), not a clamp. `wrong-selector` remains the campaign's deliberate negative
-control.
+button. This paragraph first read that as a decision about where editor-scope messages live and
+pointed at the `guidance` slot; the actual answer was the editor's own inline `_ProjectNotice` row,
+which already carried every other statement about the editor, and the import summary now goes there
+when the editor is open. `editor-journey` passes at 3.0 and at 1.0. `wrong-selector` remains the
+campaign's deliberate negative control.
 
 ## 156. The editor already had a row for a statement about the editor
 
