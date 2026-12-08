@@ -37,6 +37,8 @@ const refs = {
   scrub: element("scrub"),
   timecode: element("timecode"),
   play: element("play"),
+  undo: element("undo"),
+  redo: element("redo"),
   ruler: element("ruler"),
   tracks: element("tracks"),
   leftPanelTitle: document.querySelector(".left-panel .panel-title"),
@@ -554,6 +556,96 @@ refs.save.addEventListener("click", async () => {
   }
 });
 
+/**
+ * Runs one editing command and then asks the host again.
+ *
+ * The page does not guess what an edit did to the document: it sends the core's
+ * command with the revision it last saw and reloads. A stale revision answers `409`
+ * with the current one, which is the same refusal a second window gets, and the
+ * reload is what makes the two views agree again.
+ */
+async function edit(id, args) {
+  try {
+    await command(id, args);
+    await Promise.all([loadMedia(), loadTimeline()]);
+    renderInspector();
+    return true;
+  } catch (error) {
+    setStatus(error.code ?? "refused", "is-down");
+    return false;
+  }
+}
+
+/** The clip under the playhead on a track, which is what `S` splits. */
+function clipAtPlayhead() {
+  for (const [trackId, clips] of state.clips) {
+    for (const clip of clips) {
+      const start = seconds(clip.timeline_start);
+      const end = start + seconds(clip.timeline_duration);
+      if (state.playhead > start && state.playhead < end) {
+        return { clip, trackId };
+      }
+    }
+  }
+  return null;
+}
+
+const splitAtPlayhead = async () => {
+  const target = clipAtPlayhead();
+  if (!target) return setStatus("nothing under the playhead", "is-down");
+  // `timeline.clip.split` takes the id the new right-hand clip will have; the
+  // desktop's own split generates it in Rust, so generating one here is the same
+  // contract, not a second rule.
+  await edit("timeline.clip.split", {
+    clip_id: target.clip.clip_id,
+    new_clip_id: crypto.randomUUID(),
+    timeline_time: { numerator: Math.round(state.playhead * 1000), denominator: 1000 },
+  });
+};
+
+const deleteSelected = async () => {
+  if (!state.selectedClipId) return setStatus("select a clip first", "is-down");
+  const removed = await edit("timeline.clip.delete", { clip_id: state.selectedClipId });
+  if (removed) {
+    state.selectedClipId = null;
+    renderInspector();
+  }
+};
+
+const undo = () => edit("history.undo", {});
+const redo = () => edit("history.redo", {});
+
+refs.undo.addEventListener("click", () => void undo());
+refs.redo.addEventListener("click", () => void redo());
+
+// The editing chords the desktop window answers, answered here through the same
+// commands. A letter only reaches these when no field has focus, which is the
+// same rule `app_shell.dart` states for its own editing verbs.
+window.addEventListener("keydown", (event) => {
+  const typing = ["INPUT", "TEXTAREA"].includes(event.target?.tagName);
+  const modify = event.ctrlKey || event.metaKey;
+  if (modify && event.key.toLowerCase() === "z") {
+    event.preventDefault();
+    void (event.shiftKey ? redo() : undo());
+    return;
+  }
+  if (typing) return;
+  if (modify && event.key.toLowerCase() === "b") {
+    event.preventDefault();
+    void splitAtPlayhead();
+    return;
+  }
+  if (!modify && event.key.toLowerCase() === "s") {
+    event.preventDefault();
+    void splitAtPlayhead();
+    return;
+  }
+  if (!modify && (event.key === "Delete" || event.key === "Backspace")) {
+    event.preventDefault();
+    void deleteSelected();
+  }
+});
+
 refs.play.addEventListener("click", () => {
   if (state.playing) stopPlayback();
   else startPlayback();
@@ -594,4 +686,15 @@ async function renameProject(name) {
 void renameProject;
 
 /* Exposed for the host's own smoke check and for a person at a console. */
-window.orRemote = { state, query, command, seekTo, loadSession, renameProject };
+window.orRemote = {
+  state,
+  query,
+  command,
+  seekTo,
+  loadSession,
+  renameProject,
+  splitAtPlayhead,
+  deleteSelected,
+  undo,
+  redo,
+};

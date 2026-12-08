@@ -17,6 +17,11 @@
         <span class="spacer"></span>
         <span class="status" id="status">connecting</span>
         <span class="revision" id="revision"></span>
+        <!-- Undo, redo and save are the application's own commands, dispatched
+             through the host; the page is a client of the same history stack the
+             window writes to, so a chord here and a chord there are one stack. -->
+        <button class="button" id="undo" type="button" title="Undo (Ctrl+Z)">Undo</button>
+        <button class="button" id="redo" type="button" title="Redo (Ctrl+Shift+Z)">Redo</button>
         <button class="button" id="save" type="button">Save</button>
       </header>
 

@@ -26,7 +26,7 @@ application's own `ApplicationRequest` into `or_ipc::SharedProjectHost`, the sam
 | Lane | Command | Result |
 |---|---|---|
 | HTTP unit | `cargo test -p or_web --lib` | 11 passed |
-| Socket integration | `cargo test -p or_web --test server` | 21 passed |
+| Socket integration | `cargo test -p or_web --test server` | 22 passed |
 | Shared host | `cargo test -p or_ipc` | 13 + 11 + 4 passed |
 | Bridge wiring | `cargo test -p or_app_bridge --test web_surface` | 8 passed |
 | Settings row | `flutter test test/settings_screen_test.dart` | 6 passed |
@@ -78,6 +78,12 @@ of which the empty project could show:
    `selectedTrackId`; it prints `V1` now, counted per kind as
    `apps/or_app/lib/support/timeline_labels.dart` counts them, and the track head
    reads `V1 · 1 clip`.
+
+The editing verbs were then driven end to end against the same project: `undo` took
+one clip to zero and `redo` brought it back; `S` at 0.35 s split a `1/4`-second clip
+into `1/10` and `3/20` spanning `1/4` and `7/20`; `Delete` removed the selected clip.
+Each answer moved the project's own revision (5 → 7 → 8) and arrived at the page over
+the event stream, which is the point: the page has no history of its own.
 
 The relayed picture was exercised for the first time here too: with a clip on the
 timeline, `/api/preview/frame` answered a real 32×24 PNG whose pixels are the clip's

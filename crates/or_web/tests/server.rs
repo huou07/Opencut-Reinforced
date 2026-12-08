@@ -421,6 +421,43 @@ fn a_media_item_answers_the_string_and_the_kind_the_page_reads() {
     );
 }
 
+/// Every editing verb the page offers is one the core answers.
+///
+/// The page's buttons are the application's own commands, and a command id it spells
+/// wrong would fail only in a browser — a route that answers `UNKNOWN_COMMAND` still
+/// answers `409` and still looks like a refusal. This walks the ids the page sends as
+/// literals and asserts the core knows each one, so a rename in `mod.rs` fails here.
+#[test]
+fn every_command_id_the_page_sends_is_one_the_core_publishes() {
+    let page = include_str!("../assets/app.js");
+    let mut checked = 0;
+    // `await edit("timeline.clip.split", …)`, `await command("project.rename", …)`,
+    // and the two verbs written as arrows. The call may be the line's first word or
+    // follow `await` or `=>`, so the search is for the call itself, not the indent.
+    for line in page.lines() {
+        for prefix in ["edit(\"", "command(\""] {
+            let Some(at) = line.find(prefix) else {
+                continue;
+            };
+            let rest = &line[at + prefix.len()..];
+            let Some(id) = rest.split('"').next() else {
+                continue;
+            };
+            assert!(
+                or_core::command_catalog()
+                    .iter()
+                    .any(|descriptor| descriptor.id == id),
+                "the page sends `{id}`, which the core does not publish"
+            );
+            checked += 1;
+        }
+    }
+    assert!(
+        checked >= 4,
+        "the page's editing verbs were not found in app.js (found {checked})"
+    );
+}
+
 #[test]
 fn an_unknown_media_id_is_not_found() {
     let fixture = Fixture::new("web-missing-media");

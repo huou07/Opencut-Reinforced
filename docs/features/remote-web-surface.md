@@ -47,8 +47,14 @@ switch off releases the port immediately.
   second line the desktop library draws: the format names, the duration, the
   picture size and codec, and the audio codec, as `mov, mp4 · 0.512 s · 32×24 h264 ·
   Audio aac`.
-- **Inspector** — the selected clip's name, track, start, duration and trim, read
-  from the timeline model the page already has.
+- **Inspector** — the selected clip's name, its track as `V1`/`A1`, start and
+  duration, read from the timeline model the page already has.
+- **Editing verbs** — undo, redo, split at the playhead and delete the selected clip,
+  sent as the application's own `history.undo`, `history.redo`, `timeline.clip.split`
+  and `timeline.clip.delete` commands. The chords are the desktop window's:
+  `Ctrl/⌘ Z` and `Ctrl/⌘ Shift Z`, `S` or `Ctrl/⌘ B` to split, and
+  `Delete`/`Backspace` to delete — answered only while no field has focus, the rule
+  `apps/or_app/lib/shell/app_shell.dart` states for its own editing verbs.
 - **Save** — writes the project where the host writes it. The project file never
   travels.
 - **Live updates** — `GET /api/events` is a server-sent event stream carrying the
@@ -102,7 +108,8 @@ tool rail, media panel, viewer, inspector, timeline.
 ## Verification
 
 - `cargo test -p or_web` — 11 unit lanes (ranges, content types, request parsing) and
-  21 integration lanes over a real socket (query parity, a command reaching the live
+  22 integration lanes over a real socket, including one that walks every command id
+  `app.js` names and asserts the core publishes it (query parity, a command reaching the live
   project, `409` on a stale revision, 206/416/whole-file media, SSE `project_changed`,
   save, 404/405, port release, frame relay `503`/`400`, media paging).
 - `cargo test -p or_app_bridge --test web_surface` — 8 lanes through the app's own
