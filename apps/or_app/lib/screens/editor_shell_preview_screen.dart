@@ -1242,8 +1242,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
         motionRenderFailure(
           view?.code,
           view?.message,
-          fallback:
-              _motionLibrary.error ?? 'The motion clip could not be rendered.',
+          fallback: _motionLibrary.error ?? motionRenderFallback,
         ),
       );
       return;

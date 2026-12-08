@@ -16,10 +16,18 @@ import '../project/project_gateway.dart';
 String motionRenderFailure(
   String? code,
   String? message, {
-  required String fallback,
+  String fallback = motionRenderFallback,
 }) {
   if (code == null || code.isEmpty) {
     return message == null || message.isEmpty ? fallback : message;
   }
   return projectErrorMessage(ProjectGatewayException(code, message ?? ''));
 }
+
+/// What a refused render says when no view came back at all.
+///
+/// Both surfaces that start a render — the tool panel and the editor's own
+/// library — passed this sentence as a literal, so a wording change would have
+/// reached one of them. The parameter stays for a lane that wants its own words,
+/// but no call site has to think about it.
+const String motionRenderFallback = 'The motion clip could not be rendered.';

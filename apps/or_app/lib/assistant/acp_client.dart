@@ -1,3 +1,5 @@
+import 'assistant_stop_sentence.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -374,9 +376,7 @@ class AcpClient {
       if (!completer.isCompleted) {
         completer.completeError(
           AcpException(
-            code == 0
-                ? 'The harness stopped.'
-                : 'The harness stopped with exit code $code.',
+            harnessStoppedSentence(code),
             'ACP_EXITED',
             stderrTail: message,
           ),

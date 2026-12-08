@@ -1,3 +1,5 @@
+import 'assistant_stop_sentence.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -662,9 +664,7 @@ class AssistantController extends ChangeNotifier {
       AssistantEntry(
         id: _nextEntryId(),
         kind: AssistantEntryKind.error,
-        text: exitCode == 0
-            ? 'The harness stopped.'
-            : 'The harness stopped with exit code $exitCode.',
+        text: harnessStoppedSentence(exitCode),
       ),
     );
     _notify();

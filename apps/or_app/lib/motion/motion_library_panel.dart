@@ -211,7 +211,7 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
   String _refusal(MotionMaterializationView? view) => motionRenderFailure(
     view?.code,
     view?.message,
-    fallback: controller.error ?? 'The motion clip could not be rendered.',
+    fallback: controller.error ?? motionRenderFallback,
   );
 
   String? _outputPath(String label) {

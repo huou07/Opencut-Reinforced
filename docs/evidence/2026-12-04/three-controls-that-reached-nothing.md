@@ -7426,6 +7426,52 @@ the constant is READ, not that the value reaches a disabled button — the widge
 would need the thirteen closures for that, and `home-welcome-new`'s disabled state is
 already covered by `apps/or_app/test/widget_test.dart`.
 
+## 139. Two sentences about the same event, written by the two halves of one conversation
+
+The ACP harness exits; the client turns that into an exception and the controller turns
+it into a transcript entry. Each built the sentence:
+
+```dart
+// apps/or_app/lib/assistant/acp_client.dart:378
+code == 0 ? 'The harness stopped.' : 'The harness stopped with exit code $code.',
+// apps/or_app/lib/assistant/assistant_controller.dart:666
+exitCode == 0 ? 'The harness stopped.' : 'The harness stopped with exit code $exitCode.',
+```
+
+and the same shape sat on the motion side, where the tool panel and the editor's own
+library each passed `'The motion clip could not be rendered.'` as a `fallback:`.
+
+Neither pair was wrong today. Both were two spellings of ONE event with nothing
+comparing them, which is the defect class §137 and §138 also belong to: a sentence is not
+a rule the compiler checks, so the day one copy changes, the same exit is described two
+ways in two places a person reads about it. The motion pair were also the only reason
+that sentence appeared in a call site at all — `motionRenderFailure` already took a
+`fallback`, and every caller passed the same one.
+
+**The sentences now have owners.** `String harnessStoppedSentence(int exitCode)` lives in
+NEW `apps/or_app/lib/assistant/assistant_stop_sentence.dart` and both halves call it;
+`const String motionRenderFallback` lives in
+`apps/or_app/lib/motion/motion_render_failure.dart` and is the DEFAULT of the parameter
+the function already had, so the two call sites in
+`apps/or_app/lib/screens/editor_shell_preview_screen.dart:1246` and
+`apps/or_app/lib/motion/motion_library_panel.dart:214` pass `controller.error ??
+motionRenderFallback` and nothing else. No wording changed.
+
+**The lane is `apps/or_app/test/one_sentence_test.dart`** — the four shapes (exit zero,
+a positive and a negative exit code, the fallback with no view, and a view message
+still winning over the fallback). **Proven red** by changing the shared sentence to
+`'The harness stopped unexpectedly.'`: `Expected: 'The harness stopped.' / Actual: 'The
+harness stopped unexpectedly.'` in the callers' own test. That is the property that
+matters: the lane reads the rule, so a change reaches every reader at once.
+
+**What this does not cover.** The scan that found these pairs (38 sentences over 16
+characters appearing in more than one file) mostly reports legitimate repetition — the
+product name, `Developer Preview`, `Close tool panel`, and library CONTENT such as
+`Cinematic documentary` and `Thanks for watching`, which are template text rather than
+messages. A lane over that list would report a fixture as a defect, so it was not
+committed; what was fixed is the subset where two copies describe the same event. The
+remaining pairs were read and left alone deliberately.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See
