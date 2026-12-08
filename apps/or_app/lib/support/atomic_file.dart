@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+
 /// One JSON file, replaced in a single step.
 ///
 /// Every preference store in the app keeps one small JSON file in the support
@@ -61,7 +63,53 @@ Future<void> writeStringAtomically(File file, String content) {
   return _serialised(file, () => _replace(file, content));
 }
 
+/// How many times a refused replace is retried before it is reported.
+///
+/// Windows refuses `MoveFileEx` onto a destination another handle has open
+/// (`Access is denied, errno = 5`), and this app's own readers hold that handle
+/// for the microseconds a small JSON file takes to parse. Measured on the
+/// Windows gate of 2026-12-08: `a save is one step, so a reader never sees half a
+/// file` failed with exactly that error while Debian and macOS passed, because
+/// POSIX lets the rename through and the reader keeps the old inode.
+const int _replaceAttempts = 8;
+
+/// How long the first retry waits; each further attempt doubles it.
+const Duration _replaceBackoff = Duration(milliseconds: 4);
+
+/// Renames [temporary] onto [target], retrying a refusal.
+///
+/// Exposed so the retry can be tested without a second operating system: Linux
+/// lets a rename land over a file a reader has open and Windows refuses it, so a
+/// lane on the Linux host cannot produce the failure the Windows gate found. The
+/// [rename] argument is the seam — the real one is used everywhere in the app —
+/// and the property under test is that a refusal inside the budget is retried
+/// and a refusal past it is reported.
+@visibleForTesting
+Future<void> replaceWithRetry(
+  File temporary,
+  File target, {
+  Future<void> Function(File temporary, File target)? rename,
+}) async {
+  final perform = rename ?? (File from, File to) => from.rename(to.path);
+  var wait = _replaceBackoff;
+  for (var attempt = 1; ; attempt++) {
+    try {
+      await perform(temporary, target);
+      return;
+    } on FileSystemException {
+      if (attempt >= _replaceAttempts) rethrow;
+      await Future<void>.delayed(wait);
+      wait *= 2;
+    }
+  }
+}
+
 /// Writes [content] beside [file] and renames it over the top.
+///
+/// A refused rename is retried, because the only reason it is refused on a
+/// healthy machine is a reader that is about to close. Give up only when the
+/// attempts are spent, and delete the temporary either way: a write that cannot
+/// land must leave the previous document intact and no debris beside it.
 Future<void> _replace(File file, String content) async {
   await file.parent.create(recursive: true);
   final temporary = File(
@@ -69,8 +117,15 @@ Future<void> _replace(File file, String content) async {
   );
   try {
     await temporary.writeAsString(content, flush: true);
-    await temporary.rename(file.path);
+    await replaceWithRetry(temporary, file);
   } finally {
-    if (await temporary.exists()) await temporary.delete();
+    if (await temporary.exists()) {
+      try {
+        await temporary.delete();
+      } on FileSystemException {
+        // A temporary left behind is litter, not data loss, and failing here
+        // would report the failure as the write's own.
+      }
+    }
   }
 }

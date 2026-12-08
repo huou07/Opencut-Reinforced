@@ -24,15 +24,18 @@ would have to fail loudly when it should.
 """
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import json
 import re
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "or_ui.py"
@@ -469,6 +472,145 @@ class ScenarioContractCase(unittest.TestCase):
         labels = [step.get("selector", {}).get("label") for step in payload["steps"]]
         self.assertTrue(any(label and "Export the final cut" in label for label in labels),
                         "the negative control no longer names an impossible control")
+
+
+class SweepCase(unittest.TestCase):
+    """The sweep is the only thing that runs every lane, so its rules are checked.
+
+    Four of them were learned by hand: provenance sidecars in the fixture
+    directory are data rather than scenarios; two lanes started together answer
+    BLOCKED out of the shared native lock, which is the queue and never a
+    verdict; an interrupted three-hour pass has to resume without carrying a
+    BLOCKED forward as coverage; and the negative control's FAIL is the result it
+    exists to produce, so counting it as a defect would make a healthy sweep
+    report one failure and a broken harness report none.
+    """
+
+    def setUp(self) -> None:
+        self.module = load()
+        self.requests: list[list[str]] = []
+
+    def test_a_provenance_sidecar_is_not_a_scenario(self) -> None:
+        names = [path.name for path in self.module.sweep_scenarios()]
+        self.assertTrue(names, "the sweep found no scenarios at all")
+        self.assertEqual(
+            [name for name in names if name.endswith(".orprovenance.json")], [],
+            "a provenance record sits beside the media it describes; a sweep that "
+            "runs it reports `has no steps` as a failure of the app",
+        )
+        self.assertIn("editor-journey.json", names)
+        self.assertEqual(names, sorted(names), "the order must be stable to resume")
+
+    def test_the_negative_control_is_named_by_the_scenario(self) -> None:
+        by_name = {path.name: path for path in self.module.sweep_scenarios()}
+        self.assertTrue(
+            self.module.is_negative_control(by_name["wrong-selector.json"]),
+            "wrong-selector must mark itself, or a sweep counts its failure as a defect",
+        )
+        self.assertFalse(self.module.is_negative_control(by_name["editor-journey.json"]))
+
+    def test_a_tally_line_is_read_back_the_way_it_is_written(self) -> None:
+        self.assertEqual(
+            self.module.sweep_verdict("editor-journey :: PASS :: 85s :: RESULT: OR_UI=PASS"),
+            "PASS",
+        )
+        self.assertEqual(self.module.sweep_verdict("x :: BLOCKED :: 0s :: y"), "BLOCKED")
+        self.assertIsNone(self.module.sweep_verdict("not a tally line"))
+        self.assertIsNone(self.module.sweep_verdict(""))
+
+    def _run(self, lines: list[str], answers: list[str],
+             lane: str = "fake-lane", negative: bool = False) -> tuple[int, str]:
+        """Runs the sweep against a fake harness and returns its exit code and log."""
+        directory = tempfile.mkdtemp(prefix="or-sweep-")
+        self.addCleanup(shutil.rmtree, directory, True)
+        log = Path(directory) / "sweep.log"
+        log.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+        scenario = Path(directory) / f"{lane}.json"
+        payload = {"name": lane, "steps": [{"op": "expect", "key": "home-new-project"}]}
+        if negative:
+            payload["negative_control"] = True
+        scenario.write_text(json.dumps(payload), encoding="utf-8")
+        calls: list[list[str]] = []
+
+        def fake_run(command, **kwargs):
+            calls.append(list(command))
+            answer = answers[len(calls) - 1]
+            return subprocess.CompletedProcess(command, 0, stdout=answer + "\n", stderr="")
+
+        args = argparse.Namespace(
+            target="linux",
+            report_dir=directory,
+            viewport="1280x800",
+            only=[],
+            log=str(log),
+            timeout=5,
+        )
+        with mock.patch.object(self.module, "sweep_scenarios", lambda: [scenario]), \
+                mock.patch.object(self.module.subprocess, "run", fake_run):
+            code = self.module.run_sweep(args)
+        self.requests = calls
+        return code, log.read_text(encoding="utf-8")
+
+    def test_a_lane_already_passed_is_not_run_again(self) -> None:
+        code, log = self._run(["fake-lane :: PASS :: 85s :: RESULT: OR_UI=PASS"], [])
+        self.assertEqual(self.requests, [], "a passed lane must not be re-run")
+        self.assertEqual(code, 0)
+        self.assertIn("1 already answered", log)
+
+    def test_a_recorded_failure_is_run_again(self) -> None:
+        code, _ = self._run(
+            ["fake-lane :: FAIL :: 12s :: boom"], ["RESULT: OR_UI=PASS"]
+        )
+        self.assertEqual(len(self.requests), 1, "a recorded FAIL is re-measured")
+        self.assertEqual(code, 0)
+
+    def test_a_recorded_blocked_lane_is_run_again(self) -> None:
+        # BLOCKED was never a verdict: it names the queue. A sweep that skipped it
+        # on the next pass would carry "somebody else held the lock" forward as if
+        # it were coverage, which is how two of this repository's sweeps reported a
+        # hundred lanes as fine without running them.
+        code, log = self._run(
+            ["fake-lane :: BLOCKED :: 0s :: the lock was held"], ["RESULT: OR_UI=PASS"]
+        )
+        self.assertEqual(len(self.requests), 1, "a recorded BLOCKED is re-measured")
+        self.assertIn("1 PASS", log)
+        self.assertEqual(code, 0)
+
+    def test_a_failed_lane_fails_the_sweep_and_a_blocked_one_does_not(self) -> None:
+        code, log = self._run([], ["RESULT: OR_UI=BLOCKED"])
+        self.assertEqual(code, 0, "BLOCKED is the queue, not the product")
+        self.assertIn("0 PASS, 0 FAIL, 1 BLOCKED", log)
+        code, log = self._run([], ["step 4 failed"])
+        self.assertEqual(code, 1)
+        self.assertIn("1 FAIL", log)
+
+    def test_the_negative_control_failing_is_the_result_it_exists_for(self) -> None:
+        # `wrong-selector` names a control the app does not have and asserts the
+        # harness says so. Counted as a plain FAIL, a healthy sweep always reports
+        # one failure and a broken harness reports none — the tally would be
+        # exactly backwards.
+        code, log = self._run(
+            [], ["step 1 (tap) not_found: {...}"], lane="negative", negative=True
+        )
+        self.assertEqual(code, 0, "the negative control failing is not a defect")
+        self.assertIn("1 expected-fail", log)
+
+    def test_the_negative_control_passing_fails_the_sweep(self) -> None:
+        code, log = self._run(
+            [], ["RESULT: OR_UI=PASS"], lane="negative", negative=True
+        )
+        self.assertEqual(code, 1, "a harness that accepts a missing control is broken")
+        self.assertIn("1 FAIL", log)
+
+    def test_one_lane_at_a_time(self) -> None:
+        # Every invocation is a `run` of one scenario, started and awaited inside
+        # the loop: nothing here can overwrite the shared native lock, and the
+        # lanes that answered BLOCKED in a hand-rolled sweep cannot reappear.
+        _, _ = self._run([], ["RESULT: OR_UI=PASS"])
+        self.assertTrue(self.requests)
+        for command in self.requests:
+            self.assertIn("run", command)
+            self.assertEqual(command.count("--target"), 1)
 
 
 if __name__ == "__main__":

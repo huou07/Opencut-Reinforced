@@ -118,4 +118,57 @@ void main() {
     await writeStringAtomically(target, '{"version": 2}');
     expect(jsonDecode(await target.readAsString()), {'version': 2});
   });
+
+  test('a replace a reader is holding is retried, not dropped', () async {
+    // Windows refuses `MoveFileEx` onto a destination another handle has open
+    // (`Access is denied, errno = 5`) and POSIX allows it, so a lane that only
+    // ran on Debian could not see this. Measured on the Windows gate of
+    // 2026-12-08: `a save is one step, so a reader never sees half a file` failed
+    // with exactly that error, and every store swallows a failed write, so the
+    // save vanished with no message at all.
+    final temporary = File('${directory.path}/held.json.1-1-1.tmp');
+    final target = File('${directory.path}/held.json');
+    await temporary.writeAsString('{"version": 2}');
+    var refusals = 0;
+    await replaceWithRetry(
+      temporary,
+      target,
+      rename: (from, to) async {
+        if (refusals < 2) {
+          refusals++;
+          throw FileSystemException(
+            "Cannot rename file to '${to.path}'",
+            from.path,
+            const OSError('Access is denied', 5),
+          );
+        }
+        await from.rename(to.path);
+      },
+    );
+    expect(refusals, 2, reason: 'both refusals must have been retried');
+    expect(jsonDecode(await target.readAsString()), {'version': 2});
+
+    // Past the budget the refusal is reported rather than swallowed: a store
+    // that cannot save must not look as though it did.
+    final stuck = File('${directory.path}/stuck.json.1-1-1.tmp');
+    await stuck.writeAsString('{"version": 3}');
+    var attempts = 0;
+    await expectLater(
+      replaceWithRetry(
+        stuck,
+        File('${directory.path}/stuck.json'),
+        rename: (from, to) async {
+          attempts++;
+          throw FileSystemException(
+            "Cannot rename file to '${to.path}'",
+            from.path,
+            const OSError('Access is denied', 5),
+          );
+        },
+      ),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(attempts, greaterThan(1), reason: 'a transient refusal is retried');
+    expect(attempts, lessThan(20), reason: 'and the budget is finite');
+  });
 }

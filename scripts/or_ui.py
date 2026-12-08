@@ -46,6 +46,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1146,6 +1147,31 @@ def command_parser() -> argparse.ArgumentParser:
 
     run = sub.add_parser("run", help="run a scenario file")
     run.add_argument("scenario", help="path to a scenario JSON file")
+
+    sweep = sub.add_parser(
+        "sweep",
+        help="run every shipped scenario, one at a time, and print a tally",
+        description=(
+            "Runs every scenario under scripts/ui_scenarios in one process, ONE at a "
+            "time. The native UI lock is exclusive, so two lanes started together "
+            "answer BLOCKED :: 0s — which is a queue artefact, not a product result, "
+            "and a sweep that reports it as coverage is lying. Provenance sidecars sit "
+            "in the same directory as the media they describe and are not scenarios, so "
+            "they are skipped by name. Output is one `name :: RESULT :: Ns` line per "
+            "lane, and a line already present is skipped, so an interrupted three-hour "
+            "sweep resumes instead of starting over."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    sweep.add_argument("--only", action="append", default=[],
+                       help="run only lanes whose name contains this text "
+                            "(repeatable; matches the scenario file's stem)")
+    sweep.add_argument("--log", default=None,
+                       help="append the tally here as well as to stdout "
+                            "(default: <report-dir>/sweep.log)")
+    sweep.add_argument("--timeout", type=int, default=300,
+                       help="seconds one lane may take before it counts as FAIL "
+                            "(default: 300)")
     return parser
 
 
@@ -1196,6 +1222,162 @@ def parse_viewport(value: str) -> tuple[int, int]:
     return width, height
 
 
+SWEEP_DIR = ROOT / "scripts/ui_scenarios"
+
+
+def sweep_scenarios() -> list[Path]:
+    """Every shipped scenario, in a stable order, sidecars excluded.
+
+    A provenance record sits beside the media it describes, so this directory
+    holds JSON that is DATA rather than a scenario. `scripts/test_or_ui.py` has
+    skipped them by name since they were introduced; a sweep that globbed
+    `*.json` reported them as `FAIL :: 0s :: ... has no steps`, which is the
+    sweep being wrong about the repository rather than the app being wrong about
+    itself.
+
+    The negative control is returned like any other lane and marked by its own
+    `negative_control` field, because a sweep has to run it and then read the
+    result the right way round: `wrong-selector` FAILS when the harness is
+    healthy.
+    """
+    return [
+        path
+        for path in sorted(SWEEP_DIR.glob("*.json"))
+        if not path.name.endswith(".orprovenance.json")
+    ]
+
+
+def is_negative_control(path: Path) -> bool:
+    """Whether a lane is supposed to fail.
+
+    `scripts/ui_scenarios/wrong-selector.json` names a control that cannot exist
+    and asserts the harness says so; a green run of it would mean the harness had
+    stopped checking. Reading the flag from the file rather than hard-coding the
+    name keeps the rule where the scenario states it.
+    """
+    try:
+        return bool(json.loads(path.read_text(encoding="utf-8")).get("negative_control"))
+    except (OSError, json.JSONDecodeError):
+        return False
+
+
+def sweep_verdict(line: str) -> str | None:
+    """The RESULT field of a tally line, or None when it is not one."""
+    parts = [field.strip() for field in line.split("::")]
+    if len(parts) < 2:
+        return None
+    return parts[1] or None
+
+
+def run_sweep(args: argparse.Namespace) -> int:
+    """Runs every lane once, one at a time, and reports a tally.
+
+    Sequential on purpose: `scripts/run_linux_ui_preflight.py` holds one
+    exclusive native lock, so two lanes started together answer
+    `BLOCKED :: another OR lane or process holds the shared native UI lock` —
+    and a sweep that counts those as coverage is reporting the queue instead of
+    the product. BLOCKED is therefore kept in its own column and never folded
+    into PASS.
+    """
+    report_dir = Path(args.report_dir)
+    if not report_dir.is_absolute():
+        report_dir = ROOT / report_dir
+    log = Path(args.log) if args.log else report_dir / "sweep.log"
+    if not log.is_absolute():
+        log = ROOT / log
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.touch()
+
+    wanted = [text for text in args.only if text]
+    lanes = [
+        path
+        for path in sweep_scenarios()
+        if not wanted or any(text in path.stem for text in wanted)
+    ]
+    if not lanes:
+        print(f"or_ui: no scenario under {SWEEP_DIR} matched {wanted or 'any name'}",
+              file=sys.stderr)
+        return 2
+
+    already = {}
+    for line in log.read_text(encoding="utf-8").splitlines():
+        verdict = sweep_verdict(line)
+        if verdict:
+            already[line.split("::")[0].strip()] = verdict
+
+    script = Path(__file__).resolve()
+    tally = {"PASS": 0, "FAIL": 0, "BLOCKED": 0, "EXPECTED_FAIL": 0, "SKIPPED": 0}
+    failures: list[str] = []
+    blocked: list[str] = []
+    for path in lanes:
+        name = path.stem
+        if already.get(name) == "PASS":
+            # Only a PASS is skipped. A full pass is hours, so re-running what
+            # already answered is how a sweep never ends — but a recorded FAIL or
+            # BLOCKED is re-measured, because FAIL may be yesterday's defect and
+            # BLOCKED was never a verdict at all: it names the queue (the shared
+            # native lock was held), and treating that as coverage is exactly the
+            # mistake this subcommand exists to stop.
+            tally["SKIPPED"] += 1
+            continue
+        started = time.monotonic()
+        try:
+            completed = subprocess.run(
+                [
+                    sys.executable, str(script),
+                    "--target", args.target,
+                    "--report-dir", str(report_dir),
+                    "--viewport", args.viewport,
+                    "run", str(path),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=args.timeout,
+                check=False,
+            )
+            output = (completed.stdout + completed.stderr).strip().splitlines()
+        except subprocess.TimeoutExpired:
+            output = [f"the lane did not finish inside {args.timeout}s"]
+        elapsed = int(time.monotonic() - started)
+        last = output[-1] if output else "no output"
+        said = " ".join(output)
+        if "OR_UI=BLOCKED" in said:
+            verdict = "BLOCKED"
+            blocked.append(f"{name}: {last}")
+        elif "OR_UI=PASS" in said:
+            # The negative control passing is the harness having stopped
+            # checking, so its PASS is this sweep's FAIL and its FAIL is the
+            # result it exists to produce.
+            verdict = "FAIL" if is_negative_control(path) else "PASS"
+            if verdict == "FAIL":
+                failures.append(f"{name}: the negative control passed, so the "
+                                f"harness accepted a control the app does not have")
+        else:
+            verdict = "EXPECTED_FAIL" if is_negative_control(path) else "FAIL"
+            if verdict == "FAIL":
+                failures.append(f"{name}: {last}")
+        tally[verdict] += 1
+        line = f"{name} :: {verdict} :: {elapsed}s :: {last}"
+        print(line, flush=True)
+        with log.open("a", encoding="utf-8") as sink:
+            sink.write(line + "\n")
+
+    total = sum(tally.values())
+    summary = (
+        f"SWEEP: {tally['PASS']} PASS, {tally['FAIL']} FAIL, "
+        f"{tally['BLOCKED']} BLOCKED, {tally['EXPECTED_FAIL']} expected-fail, "
+        f"{tally['SKIPPED']} already answered of {total} lane(s)"
+    )
+    print(summary, flush=True)
+    with log.open("a", encoding="utf-8") as sink:
+        sink.write(summary + "\n")
+    for failure in failures:
+        print(f"  FAIL {failure}", flush=True)
+    for note in blocked:
+        print(f"  BLOCKED {note}", flush=True)
+    return 1 if failures else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = command_parser()
     args = parser.parse_args(argv)
@@ -1204,6 +1386,8 @@ def main(argv: list[str] | None = None) -> int:
     report_dir = Path(args.report_dir)
     if not report_dir.is_absolute():
         report_dir = ROOT / report_dir
+    if args.command == "sweep":
+        return run_sweep(args)
     try:
         if args.command == "run":
             payload = load_scenario(Path(args.scenario))

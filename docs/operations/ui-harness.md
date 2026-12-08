@@ -52,7 +52,10 @@ defect and is not one (the real cargo error names a missing `bindgen.rs` under
 
 Run one scenario at a time: every run rewrites `apps/or_app/build/ui-harness/`,
 so two concurrent runs (or a run started while another is finishing) corrupt each
-other's transcript and report. When the tooling fails to foreground the app
+other's transcript and report. `scripts/or_ui.py sweep` exists to make that
+mechanical instead of remembered — it starts each lane and waits before starting the
+next — and it is the only supported way to run a whole pass; see "Running every lane"
+below. When the tooling fails to foreground the app
 before the first step (`Failed to foreground app; open returned 1`), the harness
 retries the launch once with a clean artifact directory; a second failure is
 reported, never folded into a pass.
@@ -143,10 +146,46 @@ than FAIL, because a scenario that describes itself as macOS-excluded and then
 fails on macOS is a false defect report. `precondition` is reported, not
 enforced: the harness cannot know whether `~/.or/companions` holds the tool a
 journey expects to install, so it prints the requirement before the run and
-writes it into `report.json`. A sweep that collects every scenario should read
-that field and run the preconditioned ones only on a host that meets it —
+writes it into `report.json`. The sweep reads that field through the same
+`require_*` guards a single run uses, which is what makes the preconditioned ones
+BLOCKED rather than FAIL on a host that does not meet them —
 `companion-install-uninstall` needs the glTF row to be *missing*, so it fails on
 a host where a previous run installed it.
+
+## Running every lane
+
+`python3 scripts/or_ui.py --target linux sweep` runs every scenario under `scripts/ui_scenarios`
+once, one at a time, and prints one `name :: RESULT :: Ns` line per lane plus a
+tally. Use it instead of a hand-written loop: the loop gets four things wrong that
+this verb has lanes for.
+
+- **A sweep is sequential.** `scripts/run_linux_ui_preflight.py` holds one
+  exclusive native lock, so two lanes started together answer `BLOCKED :: another
+  OR lane or process holds the shared native UI lock` — the queue, not the
+  product. `fuser -v /tmp/aeh-native-ui-1000.lock` names a holder if one exists.
+- **A provenance sidecar is not a scenario.** `scripts/ui_scenarios/` holds
+  `<media>.orprovenance.json` beside the media it describes, so a `*.json` glob
+  reports `has no steps` as a product failure. Both the sweep and
+  `scripts/test_or_ui.py` skip them by name.
+- **BLOCKED is never folded into PASS.** It is counted in its own column and the
+  sweep still exits 0; only a FAIL makes it exit 1.
+- **An interrupted pass resumes.** A lane already recorded as PASS is skipped; a
+  recorded FAIL or BLOCKED is re-measured, because FAIL may be yesterday's defect
+  and BLOCKED was never a verdict at all.
+
+`wrong-selector` is the negative control: it names a control the app does not
+have, so it FAILS when the harness is healthy. It declares `"negative_control":
+true`, and the sweep reports that as `expected-fail` — the other way round would
+make a healthy sweep always show one failure and a broken harness none.
+
+`--target`, `--report-dir` and `--viewport` are the parser's GLOBAL options, so they
+go before `sweep` — after it they answer `unrecognized arguments`.
+
+Flags: `--only TEXT` (repeatable, matches the file stem), `--timeout SECONDS`
+(default 300, and a lane that overruns counts as FAIL), `--log PATH` (default
+`apps/or_app/build/ui-harness/sweep.log`, appended and re-read to resume). A full
+pass is about three hours on the Debian host — 168 lanes at 60-130 s each — so run
+it backgrounded and read the log.
 
 ## Artifacts
 

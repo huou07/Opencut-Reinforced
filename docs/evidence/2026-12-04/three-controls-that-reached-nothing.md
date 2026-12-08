@@ -7200,8 +7200,32 @@ failure, against whether it writes atomically:
 | `apps/or_app/lib/production/voiceover_service.dart:274` (`textFile.writeAsString(text)`) | writes a transcript the caller just produced, then reports any `FileSystemException`; nothing reads it back |
 | `apps/or_app/lib/updates/update_installer.dart:219` (`probe.writeAsStringSync('')`) | a writability probe; its whole point is to fail |
 
+**The Windows gate then found the half of §104 that was still missing.** With the store
+fixed, `e11e4c2c`'s Windows gate failed the NEW lanes:
+```
+PathAccessException: Cannot rename file to 'C:\Users\hp\AppData\Local\Temp\or-directions-…/creative-directions.v1.json',
+  path = '…/creative-directions.v1.json.13756-9-1796714581365591.tmp' (OS Error: Access is denied, errno = 5)
+```
+Windows refuses `MoveFileEx` onto a destination another handle has open, and the lane's
+own reader holds exactly that handle for the microseconds a small JSON file takes to
+parse; POSIX lets the same rename through because the reader keeps the old inode. So
+`writeJsonAtomically` — the helper §104 introduced and five stores already call — was
+itself unreliable on the one platform where every store swallows a failed write. The
+lone temporary name was fixed in §104; the REPLACE was not.
+
+`replaceWithRetry` (`apps/or_app/lib/support/atomic_file.dart`) now retries a refused
+rename eight times from 4 ms with a doubling wait, and reports when the budget is spent.
+The seam is the `rename` argument, `@visibleForTesting`, because the failure cannot be
+produced on Linux: a lane that only ran there would have called this impossible. The
+lane `a replace a reader is holding is retried, not dropped` fails both refusals the way
+Windows does and asserts the third lands, then asserts a permanent refusal is REPORTED
+rather than swallowed. **Proven red** by setting `_replaceAttempts` to `1`.
+
 **What this does not cover:** two PROCESSES writing one preference file still race
 (there is one app per user, and closing that needs a lock file, not a temporary name).
+The retry covers a reader that closes within ~1 s; a handle held longer than that is
+still reported, which is the honest behaviour but does mean a save can fail on Windows
+when another program has the file open.
 
 ## 135. The palette claimed a contrast floor nothing measured
 
