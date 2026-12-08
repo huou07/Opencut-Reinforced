@@ -7025,3 +7025,78 @@ fn a_loudness_correction_names_the_move_and_says_when_a_fader_cannot_make_it() {
         "the refusal must name what it wanted: {complaint}"
     );
 }
+
+/// Every command id the catalog publishes answers `--help` with its own usage line.
+///
+/// `or timeline insert-clip --help` worked from the day verb-scoped help landed, and
+/// `or timeline.clip.insert --help` — the id `or commands --json` hands out, the id an
+/// MCP client and the app's planner both use — answered ``no help for `or
+/// timeline.clip.insert` `` for all forty-one. An identifier the program gives away has
+/// to be usable one command later, which is the same rule the alternation and nested
+/// verb lanes above assert.
+///
+/// The pairing lives in `main.rs`'s `CATALOG_VERBS` because it cannot be derived: the
+/// id's last word collides with several verbs (`media.add` against eight add-verbs) or
+/// with none (`shader.add` against `timeline add-shader`). Those two failure modes are
+/// asserted here by name so a future reader knows why the table is not a regex.
+#[test]
+fn every_catalog_id_answers_help_with_the_line_its_verb_prints() {
+    let catalog = json(&["commands", "--json"]);
+    let ids: Vec<String> = catalog
+        .as_array()
+        .expect("the catalog is a list")
+        .iter()
+        .map(|entry| entry["id"].as_str().expect("an id").to_owned())
+        .collect();
+    assert_eq!(ids.len(), 41, "the catalog changed size: {ids:?}");
+
+    for id in &ids {
+        let output = spawn(&[id.as_str(), "--help"]);
+        assert!(
+            output.status.success(),
+            "{id} was refused: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.starts_with("  or "),
+            "{id} must print a usage line, got:\n{stdout}"
+        );
+        // Scoped, not the whole block: the id answers with ONE verb's line.
+        assert!(
+            !stdout.contains("or media clean-audio"),
+            "{id} printed the whole usage block instead of its own verb"
+        );
+        // One VERB, which may have more than one line: `media relink` prints the
+        // single-file form and the `--all-from` form, and both are the verb the
+        // person asked about.
+        let verbs: Vec<&str> = stdout
+            .lines()
+            .filter(|line| line.starts_with("  or "))
+            .map(|line| line.split_whitespace().nth(1).unwrap_or(""))
+            .collect();
+        assert!(
+            !verbs.is_empty() && verbs.iter().all(|verb| *verb == verbs[0]),
+            "{id} must describe one verb, got:\n{stdout}"
+        );
+    }
+
+    // The shapes a derivation cannot survive, so the table stays.
+    for (id, verb) in [
+        // A suffix every add-verb shares.
+        ("media.add", "or media add "),
+        // A suffix no verb shares at all.
+        ("shader.add", "or timeline add-shader "),
+        // Two delete-verbs share one word.
+        ("timeline.clip.delete", "or timeline delete-clip "),
+        // The id names no verb the block spells.
+        ("timeline.sequences.command", "or timeline in-sequence "),
+        ("timeline.clip.update", "or timeline set-text "),
+    ] {
+        let stdout = String::from_utf8_lossy(&spawn(&[id, "--help"]).stdout).into_owned();
+        assert!(
+            stdout.contains(verb),
+            "{id} must answer with `{verb}`, got:\n{stdout}"
+        );
+    }
+}

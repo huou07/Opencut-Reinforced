@@ -6705,6 +6705,72 @@ only way a widget test can put the assistant into a state the panel must draw.
 `flutter analyze --no-pub lib test` → `No issues found!`; `dart format --set-exit-if-changed lib test` → `Formatted 331 files (0 changed)`;
 `bash scripts/check-repo.sh` → `Repository hygiene checks passed (1900 tracked files; …)`.
 
+## 125. Forty-one catalog ids, and not one of them answered `--help`
+
+`or commands --json` publishes forty-one command ids — `project.rename`,
+`timeline.clip.insert`, `shader.add` — and every one of them answered
+
+```
+no help for `or timeline.clip.insert`
+
+Run `or --help` for every verb.
+```
+
+with exit code 2, while `or timeline insert-clip --help` printed its line correctly. The
+ids are what the app's planner, `or mcp`'s clients and the agent guides all quote; an
+identifier the program gives away has to be usable one command later, which is the same
+rule two earlier lanes already assert for a nested verb and for an alternation spelling
+(`crates/or_cli/tests/commands.rs::a_nested_verb_answers_help_with_its_own_line`,
+`::a_verb_advertised_with_an_alternation_answers_to_both_spellings`).
+
+**Why it could not be derived.** The id and the verb disagree in spelling by construction:
+the id is a dotted noun path, the verb a hyphenated action. Deriving the verb from the id's
+own words was tried here twice, by script, and rejected twice:
+
+- **Collisions.** `media.add` shares a word with eight add-verbs (`add`, `add-bus`,
+  `add-sequence`, `add-shader`, `add-track`, `add-marker`, `add-keyframe`, and `media add`
+  itself); `media.remove` and `shader.remove` with seven; `timeline.clip.delete` with
+  `delete-clip` and `ripple-delete-clip`; `project.rename` with `rename`,
+  `rename-sequence` and `rename-marker`; `media.relink` with two `relink` lines.
+- **No shared word at all.** Fourteen ids share no suffix with the verb that answers them:
+  `shader.add|update|remove` → `timeline add-shader|set-shader|remove-shader` (the noun
+  group is not even the same), `timeline.clip.update` → `timeline set-text`,
+  `timeline.captions.import` → `timeline import-captions`,
+  `timeline.sequences.create|rename|remove` → `timeline add-sequence|rename-sequence|remove-sequence`,
+  `timeline.sequences.command` → `timeline in-sequence`, `timeline.clips.link` →
+  `timeline link`, `timeline.track.set_state` → `timeline set-track-state`,
+  `history.undo`/`history.redo` (the usage block writes them as one alternation line),
+  `timeline.buses.set` → `timeline set-bus`, `timeline.master.set` → `timeline set-master`,
+  `timeline.clip.insert_content` → `timeline insert-clip`.
+  A word-subset rule resolved twenty-three of forty-one; the last eighteen include every
+  one of those.
+
+**The fix.** `crates/or_cli/src/main.rs` gained a forty-one-row
+`const CATALOG_VERBS: [(&str, &str); 41]`, `fn catalog_verb(path: &[String]) ->
+Option<Vec<String>>`, and one line in the `--help` branch that translates an id to its verb
+before the usage block is asked. The answer is still the usage line — the table is not a
+second description of any verb, which is why the same argument that rejected a
+CLI-side id→verb table twice before does not apply: what was rejected was a second set of
+VERB SEMANTICS, and this is a spelling map beside the block it points into.
+
+**The lane** `crates/or_cli/tests/commands.rs::every_catalog_id_answers_help_with_the_line_its_verb_prints`
+reads the catalog through the binary, asserts it still has forty-one ids, and for each one
+asserts exit 0, a line starting `  or `, no whole-block sentinel (`or media clean-audio`),
+and that every `  or ` line it printed names the SAME verb — one verb, which may have more
+than one line, because `media relink` legitimately prints its single-file form and its
+`--all-from` form. Then it pins the five shapes a derivation cannot survive by name:
+`media.add` → `or media add `, `shader.add` → `or timeline add-shader `,
+`timeline.clip.delete` → `or timeline delete-clip `, `timeline.sequences.command` →
+`or timeline in-sequence `, `timeline.clip.update` → `or timeline set-text `.
+
+**Proven red** by deleting the single translation line: `project.rename was refused: no help
+for `or project.rename``. Proven that the assertion is not vacuous by the first version of
+the lane, which required exactly ONE `  or ` line and failed on `media.relink` — the count
+was wrong, the rule it was standing in for (one verb) was right.
+
+**Verification.** `cargo test -p or_cli --test commands` → `75 passed`; `cargo fmt --all
+--check` clean; `cargo test --workspace` green.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

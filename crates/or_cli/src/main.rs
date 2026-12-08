@@ -31,6 +31,11 @@ fn main() -> ExitCode {
             .filter(|argument| !is(argument, "--help") && !is(argument, "-h"))
             .map(|argument| argument.to_string_lossy().into_owned())
             .collect();
+        // A catalog id (`timeline.clip.insert`) and the verb that answers for it
+        // (`timeline insert-clip`) are spelled differently, so an id is translated
+        // before the usage block is asked. Without this every one of the forty-one
+        // ids answered `no help for …` even though `or <verb> --help` worked.
+        let path = catalog_verb(&path).unwrap_or(path);
         return match help_lines_for(&path) {
             Some(answer) => {
                 println!("{answer}");
@@ -728,6 +733,67 @@ fn is(value: &OsStr, expected: &str) -> bool {
     value == OsStr::new(expected)
 }
 
+/// The verb that answers for each command id the catalog publishes.
+///
+/// `or <id> --help` used to answer `no help for …` for all forty-one ids, because the
+/// ids (`timeline.clip.insert`) and the verbs (`timeline insert-clip`) are spelled
+/// differently and the help is selected from the usage block by the verb. Deriving the
+/// verb from the id's own words was tried twice and rejected twice: `media.add` shares
+/// a word with eight add-verbs, `timeline.clip.delete` with two delete-verbs, and
+/// fourteen ids — `shader.add`, `timeline.clip.update`, `timeline.sequences.command` —
+/// share no suffix at all with the verb that answers them. So the pairing is written
+/// down once, here, beside the block it points into.
+///
+/// This table is not a second description of a verb: the answer is still the usage
+/// line, and `crates/or_cli/tests/commands.rs` fails if a row's verb has no line or if
+/// the catalog gains an id with no row.
+const CATALOG_VERBS: [(&str, &str); 41] = [
+    ("history.redo", "history redo"),
+    ("history.undo", "history undo"),
+    ("media.add", "media add"),
+    ("media.relink", "media relink"),
+    ("media.remove", "media remove"),
+    ("project.rename", "project rename"),
+    ("shader.add", "timeline add-shader"),
+    ("shader.remove", "timeline remove-shader"),
+    ("shader.update", "timeline set-shader"),
+    ("timeline.buses.set", "timeline set-bus"),
+    ("timeline.captions.import", "timeline import-captions"),
+    ("timeline.clip.delete", "timeline delete-clip"),
+    ("timeline.clip.duck", "timeline duck-clip"),
+    ("timeline.clip.insert", "timeline insert-clip"),
+    ("timeline.clip.insert_content", "timeline insert-clip"),
+    ("timeline.clip.move", "timeline move-clip"),
+    ("timeline.clip.ripple_delete", "timeline ripple-delete-clip"),
+    ("timeline.clip.roll", "timeline roll-clip"),
+    ("timeline.clip.slide", "timeline slide-clip"),
+    ("timeline.clip.slip", "timeline slip-clip"),
+    ("timeline.clip.split", "timeline split-clip"),
+    ("timeline.clip.trim", "timeline trim-clip"),
+    ("timeline.clip.update", "timeline set-text"),
+    ("timeline.clips.link", "timeline link"),
+    ("timeline.clips.move", "timeline move-clips"),
+    ("timeline.marker.add", "timeline add-marker"),
+    ("timeline.marker.delete", "timeline delete-marker"),
+    ("timeline.marker.move", "timeline move-marker"),
+    ("timeline.marker.rename", "timeline rename-marker"),
+    ("timeline.master.set", "timeline set-master"),
+    ("timeline.sequence.set_canvas", "timeline set-canvas"),
+    (
+        "timeline.sequence.set_frame_rate",
+        "timeline set-frame-rate",
+    ),
+    ("timeline.sequence.set_shutter", "timeline set-shutter"),
+    ("timeline.sequences.command", "timeline in-sequence"),
+    ("timeline.sequences.create", "timeline add-sequence"),
+    ("timeline.sequences.remove", "timeline remove-sequence"),
+    ("timeline.sequences.rename", "timeline rename-sequence"),
+    ("timeline.track.add", "timeline add-track"),
+    ("timeline.track.move", "timeline move-track"),
+    ("timeline.track.remove", "timeline remove-track"),
+    ("timeline.track.set_state", "timeline set-track-state"),
+];
+
 fn usage() -> &'static str {
     "Usage:\n  or <version|health|capabilities> [--json]
   or tools list [--json]\n  or tools check <id> [--json]\n  or tools launch <id> [--json]\n  or tools run <id> [-- args...] [--json]\n  or tools start <id> [--input PATH] [--artboard NAME] [--state-machine NAME] [--animation NAME] [-- args...] [--json]\n  or tools status [<id>] [--json]\n  or tools stop <id> [--json]\n  or tools setup <id> [--json]\n  or tools remove <id> [--json]\n  or tools provenance read --file SIDECAR [--json]\n  or tools provenance write --tool ID --output PATH [--version V] [--source-project P] [--manifest M] [--file SIDECAR] -- CMD... [--json]\n  or <commands|queries> [--json]\n  or project create --file PATH --name NAME [--json]\n  or project audit --file PROJECT [--baseline SNAPSHOT.json] [--json]
@@ -787,6 +853,20 @@ back into a layer with its own picture."
 
 /// The usage lines that describe one verb path, for `--help` on a nested verb.
 ///
+/// The verb path a catalog id stands for, or `None` when the words are not an id.
+///
+/// See [`CATALOG_VERBS`] for why the pairing is written down rather than derived.
+fn catalog_verb(path: &[String]) -> Option<Vec<String>> {
+    if path.len() != 1 {
+        return None;
+    }
+    let id = path.first()?;
+    CATALOG_VERBS
+        .iter()
+        .find(|(candidate, _)| candidate == id)
+        .map(|(_, verb)| verb.split_whitespace().map(str::to_owned).collect())
+}
+
 /// The whole CLI's usage is one static block; asking for help on a verb means
 /// selecting the lines that start with that verb's path. Doing it by prefix keeps
 /// the help and the block in one place, so a verb whose line is edited cannot be
