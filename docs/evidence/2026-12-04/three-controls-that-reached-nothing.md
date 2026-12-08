@@ -7337,6 +7337,57 @@ answer for this class is a lane that asserts the separator without starting a pr
 all, which is what `every_tools_action_refuses_a_flag_it_does_not_take` does for the
 other half.
 
+## 137. One address a person was sent to, written down in four places
+
+`harnessDownloadUrl` did not exist. The assistant settings dialog computed the address
+to download from with its own `switch` over `AssistantHarnessKind`, and the two resource
+panels each carried a copy of the DeepSeek address as a DEFAULT:
+
+```dart
+// apps/or_app/lib/updates/resource_center_panel.dart
+this.assistantInstallUrl = 'https://github.com/deepseek-ai/deepseek-harness',
+```
+
+Neither field was ever supplied by a call site — the panels are mounted without it
+(`apps/or_app/lib/screens/settings_screen.dart` builds both with no arguments) — so the
+two literals were the only values that could ever reach a person, and the dialog's
+`switch` was a third copy of one of them. A URL is not a rule the compiler checks, so
+nothing would have noticed the day one of them changed: a person following the panel's
+link would have installed a harness the app then did not start.
+
+The measurement that found it was a scan for constructor parameters no call site ever
+supplies. It reported eight; two of them (`AppShell.soundLibraryDirectory`,
+`AppShell.welcomeStore`) are overrides a WIDGET LANE supplies and `soundLibraryDirectory`
+has a fallback at `apps/or_app/lib/shell/app_shell.dart:3711`, one (`TransitionPreview.
+period`) is a default a lane could set, three were the `onPreview` callbacks already
+recorded as deliberate in the dead-field section, and the remaining two were these URL
+literals. Only the URL pair was a defect rather than a supported override.
+
+**The rule now lives in one place**: `harnessDownloadUrl(AssistantHarnessKind)` and
+`const defaultAssistantInstallUrl` in `apps/or_app/lib/assistant/assistant_settings.dart`,
+which is where the harness kinds are declared. The dialog calls it, and both panels take
+`this.assistantInstallUrl = defaultAssistantInstallUrl` — the parameter stays, because a
+lane may still want to name a different address, but the default can no longer drift
+from the thing it means. Naming the constant `defaultAssistantInstallUrl` rather than
+reusing the field's name was forced by the language: a default value cannot reference
+the initializing parameter, and the first attempt failed with
+`The instance member 'assistantInstallUrl' can't be accessed in an initializer`.
+
+**The lane is `apps/or_app/test/assistant_harness_url_test.dart`** — every kind answers
+an https address with a host; the three explicit harnesses are distinct; and `auto`,
+`custom` and `dsh` all answer `defaultAssistantInstallUrl`, which is what makes a drift
+between the panel's copy and the app's preference fail. **Proven red** by changing the
+constant alone: `Expected: 'https://github.com/deepseek-ai/deepseek-harness-drifted' /
+Actual: '…/deepseek-harness'` — the two agree today, and the lane is what keeps them
+agreeing.
+
+**A process mistake worth recording.** The first version of this lane was written into
+`apps/or_app/test/assistant_settings_test.dart`, which already existed with 381 lines of
+its own, and overwrote it. `git status` caught it immediately and `git show
+HEAD:<path> > <path>` restored it; the new lanes went into their own file. Writing a
+lane file without checking the name exists is the same class as the trap this repository
+already records about probes.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

@@ -22,6 +22,32 @@ extension AssistantHarnessKindLabel on AssistantHarnessKind {
   };
 }
 
+/// Where a person goes to install the harness they chose.
+///
+/// Four surfaces told a person where to download an ACP harness: the assistant
+/// settings dialog's own button, and the two resource panels' "install the
+/// assistant" links, which each carried their own copy of the DeepSeek Harness
+/// address. A URL is not a rule the compiler checks, so the copies could drift
+/// apart without anything noticing — and one of them was the only place a person
+/// installing the harness the app itself prefers would look.
+String harnessDownloadUrl(AssistantHarnessKind kind) => switch (kind) {
+  AssistantHarnessKind.claudeCode => 'https://claude.com/claude-code',
+  AssistantHarnessKind.codex => 'https://github.com/openai/codex',
+  AssistantHarnessKind.opencode => 'https://opencode.ai',
+  AssistantHarnessKind.auto ||
+  AssistantHarnessKind.dsh ||
+  AssistantHarnessKind.custom =>
+    'https://github.com/deepseek-ai/deepseek-harness',
+};
+
+/// The address the resource panels offer for "install the assistant".
+///
+/// Named rather than only reachable through [harnessDownloadUrl] because those
+/// two panels offer the assistant as a whole, not one harness kind, and they
+/// mean the app's preferred one.
+const String defaultAssistantInstallUrl =
+    'https://github.com/deepseek-ai/deepseek-harness';
+
 /// Which directory the harness session starts in.
 enum AssistantWorkspaceMode {
   /// The app-managed agent workspace with its AGENTS.md, guides and tools.

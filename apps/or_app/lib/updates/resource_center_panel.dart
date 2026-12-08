@@ -6,6 +6,7 @@ import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../widgets/or_widgets.dart';
+import '../assistant/assistant_settings.dart';
 import '../support/byte_size.dart';
 import 'or_panel_rows.dart';
 import 'github_release.dart';
@@ -19,8 +20,7 @@ class ResourceCenterPanel extends StatefulWidget {
     required this.currentVersion,
     this.onManageSpeechModels,
     this.service = const ResourceCenterService(),
-    this.assistantInstallUrl =
-        'https://github.com/deepseek-ai/deepseek-harness',
+    this.assistantInstallUrl = defaultAssistantInstallUrl,
   });
 
   final String currentVersion;

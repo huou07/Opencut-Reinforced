@@ -70,15 +70,7 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
   }
 
   Future<void> _downloadHarness() async {
-    final url = switch (_harnessKind) {
-      AssistantHarnessKind.claudeCode => 'https://claude.com/claude-code',
-      AssistantHarnessKind.codex => 'https://github.com/openai/codex',
-      AssistantHarnessKind.opencode => 'https://opencode.ai',
-      AssistantHarnessKind.dsh ||
-      AssistantHarnessKind.auto ||
-      AssistantHarnessKind.custom =>
-        'https://github.com/deepseek-ai/deepseek-harness',
-    };
+    final url = harnessDownloadUrl(_harnessKind);
     try {
       await HostPlatform.current().openExternal(url);
     } catch (_) {
