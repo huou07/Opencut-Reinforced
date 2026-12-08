@@ -7232,9 +7232,14 @@ The lane's reader loops back to back, so it never leaves the half-second gap the
 assumed. A write has to outlast a reader that keeps REOPENING the file, which is a
 duration, not a number of tries: `replaceBudget = Duration(seconds: 4)` (longer than any
 parse a person waits through, still finite so a file another PROGRAM holds is reported
-instead of hanging the save), `replaceBackoff = 8 ms` doubling to
-`replaceBackoffCap = 250 ms` so a spent budget is not one long stall, and the loop stops
-on `clock.elapsed >= replaceBudget`. The lane `a reader that keeps coming back still gets
+instead of hanging the save), the loop stops on `clock.elapsed >= replaceBudget`, and the
+retry STAYS FREQUENT — `replaceBackoff = 4 ms` doubling only to
+`replaceBackoffCap = 25 ms`. A growing backoff is the wrong shape for this failure: the
+handle denying the rename is held for the microseconds a read takes, so a reader that
+reopens the file as fast as it can close it is missed by almost every sparse retry. That
+is what the third Windows attempt at `44900252` showed — with the cap at 250 ms the same
+two lanes failed again — while a tight retry inside the same four-second budget has
+hundreds of chances to land in the gap. The lane `a reader that keeps coming back still gets
 a write through` pins the shape rather than the number: the budget is at least 2 s, under
 15 s, and the cap under a second.
 

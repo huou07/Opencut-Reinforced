@@ -80,15 +80,22 @@ Future<void> writeStringAtomically(File file, String content) {
 @visibleForTesting
 const Duration replaceBudget = Duration(seconds: 4);
 
-/// The longest one retry waits, so a budget spent on a slow reader does not turn
-/// into a single multi-second gap.
+/// The longest one retry waits.
+///
+/// This is the number that decides whether the retry works at all on Windows, and
+/// a growing backoff is the wrong shape here: the handle denying the rename is
+/// held for the microseconds a read takes, so a reader that reopens the file as
+/// fast as it can close it will be missed by almost every sparse retry. Measured
+/// on the Windows gate of 2026-12-08 with a cap of 250 ms — the same two lanes
+/// failed twice in a row — while a tight, frequent retry inside the same budget
+/// has hundreds of chances to land in the gap.
 @visibleForTesting
-const Duration replaceBackoffCap = Duration(milliseconds: 250);
+const Duration replaceBackoffCap = Duration(milliseconds: 25);
 
 /// How long the first retry waits; each further attempt doubles it up to
 /// [replaceBackoffCap].
 @visibleForTesting
-const Duration replaceBackoff = Duration(milliseconds: 8);
+const Duration replaceBackoff = Duration(milliseconds: 4);
 
 /// Renames [temporary] onto [target], retrying a refusal.
 ///
