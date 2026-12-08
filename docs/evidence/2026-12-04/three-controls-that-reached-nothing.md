@@ -7853,6 +7853,20 @@ had no height at all, and the journey happened to catch it at 14.
 **`scripts/ui_scenarios/cross-track-move.json`** now passes at 3.0 unchanged, and its 1.0 run
 is unaffected.
 
+**The message band shows up again at 3.0, and it is still the recorded open defect.** Four of
+the 3.0 lanes that reach a project list trip on the same thing: `clip-speed`, `save-reopen`,
+`reopen-twice` (all `step N (tap) not_hittable: {'key_regex': '^recent-project-'}` with the
+witness chain ending in `RenderAnimatedOpacity -> RenderClipRect`) and `editor-journey`
+(`timeline-empty-import-media` covered by `RenderParagraph -> RenderFlex -> RenderPadding`).
+§98 measured the band at 1280x800 with 200 % text as 125 px tall across the whole window width,
+sitting on a 33 px button; at 3.0 it is taller still, and on a 440-tall phone it covers nearly
+half the screen. Nothing new is wrong here — this is the same defect — but the campaign is the
+first thing to hit it four times, which is the argument for giving editor- and list-scope
+messages a place in the layout rather than an overlay above it (`EditorTimelinePanel.guidance`
+is the slot that already exists for the editor). Until that decision is taken, the three lanes
+pass when the band has expired and fail when it has not, which is a race in the lane and a real
+annoyance in the product.
+
 **What this adds to the campaign.** Three lanes at 3.0 so far — `assistant-panel` (§143),
 `auto-track` (§144, a lane defect), `cross-track-move` (this one) — and each found something
 the 200 % passes could not: a six-line composer that took 291 px of a 440 px panel, a
