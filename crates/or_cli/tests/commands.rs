@@ -7040,6 +7040,138 @@ fn a_loudness_correction_names_the_move_and_says_when_a_fader_cannot_make_it() {
 /// with none (`shader.add` against `timeline add-shader`). Those two failure modes are
 /// asserted here by name so a future reader knows why the table is not a regex.
 #[test]
+/// The reading half of the catalog answers its own help, and the pairing cannot drift.
+///
+/// `or queries --json` publishes eleven ids and every one of them answered
+/// `no help for …` while its verb worked — the same defect the command half had
+/// (measured 2026-12-08, one session after the commands were fixed). A query id is
+/// what a planner or an MCP client is handed, so refusing it one command later is the
+/// same refusal. This lane reads the catalog through the binary and checks each id
+/// against its own verb, and both halves of the pairing table are checked against the
+/// catalogs they claim to describe: an id with no pairing and a pairing naming an id
+/// that no longer exists both fail.
+#[test]
+fn every_query_id_answers_help_with_the_line_its_verb_prints() {
+    let catalog = json(&["queries", "--json"]);
+    let ids: Vec<String> = catalog
+        .as_array()
+        .expect("the query catalog is a list")
+        .iter()
+        .map(|entry| entry["id"].as_str().expect("an id").to_owned())
+        .collect();
+    assert_eq!(ids.len(), 11, "the query catalog changed size: {ids:?}");
+
+    for id in &ids {
+        let output = spawn(&[id.as_str(), "--help"]);
+        assert!(
+            output.status.success(),
+            "query {id} was refused: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.starts_with("  or "),
+            "query {id} must print a usage line, got:\n{stdout}"
+        );
+        assert!(
+            !stdout.contains("or media clean-audio"),
+            "query {id} printed the whole usage block instead of its own verb"
+        );
+        let verbs: Vec<&str> = stdout
+            .lines()
+            .filter(|line| line.starts_with("  or "))
+            .map(|line| line.split_whitespace().nth(1).unwrap_or(""))
+            .collect();
+        assert!(
+            !verbs.is_empty() && verbs.iter().all(|verb| *verb == verbs[0]),
+            "query {id} must describe one verb, got:\n{stdout}"
+        );
+    }
+
+    // The shapes a derivation cannot survive, on the reading half too: `project.summary`
+    // shares its first word with four writing verbs, `media.list` with `tools list`, and
+    // the three sequence queries name a noun the block spells `timeline`.
+    for (id, verb) in [
+        ("project.summary", "or project summary "),
+        ("media.list", "or media list "),
+        ("timeline.sequence.settings", "or timeline settings "),
+        ("project.sequences", "or timeline sequences "),
+        (
+            "project.sequence.timeline",
+            "or timeline sequence-timeline ",
+        ),
+    ] {
+        let stdout = String::from_utf8_lossy(&spawn(&[id, "--help"]).stdout).into_owned();
+        assert!(
+            stdout.contains(verb),
+            "query {id} must answer with `{verb}`, got:\n{stdout}"
+        );
+    }
+}
+
+/// Every id in either catalog has a pairing, and every pairing names a live id.
+///
+/// The pairing lives in `crates/or_cli/src/main.rs` and the catalogs live in
+/// `or_core`, so nothing but a lane holds them together: an id added to the catalog
+/// would answer `no help` again and a pairing left behind after an id was removed
+/// would silently translate to a verb for a command the program no longer publishes.
+#[test]
+fn both_catalog_pairing_tables_describe_the_catalogs_they_serve() {
+    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/main.rs"))
+        .expect("the CLI source is readable");
+
+    let table = |name: &str| -> Vec<String> {
+        let start = source
+            .find(&format!("const {name}: ["))
+            .unwrap_or_else(|| panic!("{name} is in the CLI source"));
+        let end = start + source[start..].find("\n];").expect("the table ends");
+        // Every quoted string in the table body, taking the even ones: the entries
+        // alternate id, verb, and at least one entry is laid out over three lines
+        // (`timeline.sequence.set_frame_rate`), so matching `("` would skip it — which
+        // is how the first version of this lane missed that very id.
+        let quoted: Vec<String> = {
+            let mut found = Vec::new();
+            let mut rest = &source[start..end];
+            while let Some(open) = rest.find('"') {
+                rest = &rest[open + 1..];
+                let close = rest.find('"').expect("a string is closed");
+                found.push(rest[..close].to_owned());
+                rest = &rest[close + 1..];
+            }
+            found
+        };
+        assert_eq!(quoted.len() % 2, 0, "{name} pairs ids with verbs");
+        quoted.into_iter().step_by(2).collect()
+    };
+    let catalog_ids = |args: &[&str]| -> Vec<String> {
+        json(args)
+            .as_array()
+            .expect("a catalog list")
+            .iter()
+            .map(|entry| entry["id"].as_str().expect("an id").to_owned())
+            .collect()
+    };
+
+    for (table_name, catalogs) in [
+        ("CATALOG_VERBS", &["commands", "--json"][..]),
+        ("QUERY_VERBS", &["queries", "--json"][..]),
+    ] {
+        let mut paired = table(table_name);
+        let mut published = catalog_ids(catalogs);
+        paired.sort();
+        published.sort();
+        assert!(
+            !paired.is_empty() && !published.is_empty(),
+            "{table_name} or its catalog read as empty, which proves nothing"
+        );
+        assert_eq!(
+            paired, published,
+            "{table_name} must name exactly the ids its catalog publishes"
+        );
+    }
+}
+
+#[test]
 fn every_catalog_id_answers_help_with_the_line_its_verb_prints() {
     let catalog = json(&["commands", "--json"]);
     let ids: Vec<String> = catalog

@@ -6969,6 +6969,58 @@ plus a scan-wide assertion that no published path carries a backslash.
 answers `Expected: "a/b/SKILL.md" / Actual: "a\\b\\SKILL.md"` and the suite reports
 7 pass / 1 fail. With the rule restored: 8 tests, 8 pass.
 
+## 130. The reading half of the catalog refused its own ids
+
+Section 125 taught `or <catalog id> --help` to answer for the forty-one ids
+`or commands --json` publishes. The catalog has a READING half too:
+`or queries --json` publishes eleven ids that a planner and an MCP client are handed
+exactly the same way, and all eleven answered
+
+```
+$ or project.summary --help
+no help for `or project.summary`
+
+Run `or --help` for every verb.
+$ echo $?
+2
+```
+
+while `or project summary --help` printed its line. Measured 2026-12-08, one session
+after the writing half was fixed — the same defect on the other side of one file, and
+the lane added in section 125 could not see it because it only read `commands --json`.
+
+**The fix** is the same shape: `QUERY_VERBS`, eleven pairs beside `CATALOG_VERBS`, and
+`catalog_verb` searches both. Six of the eleven needed a pairing no derivation can
+reach (`project.sequences` and `project.sequence.timeline` read a `timeline` noun;
+`timeline.sequence.settings` is spelled `timeline settings`), so the table is not a
+formality.
+
+**Two lanes, because there are two ways to drift.**
+`every_query_id_answers_help_with_the_line_its_verb_prints` proves every published id
+answers its own verb's line and names five shapes a derivation cannot survive.
+`both_catalog_pairing_tables_describe_the_catalogs_they_serve` reads both tables out of
+`crates/or_cli/src/main.rs` and compares each to its catalog through the binary IN BOTH
+DIRECTIONS, so an id added to a catalog and an id removed from one both fail. Without
+that second lane the pairing is a list nobody maintains, which is exactly how the
+reading half was missed.
+
+**Proven red** by renaming one pairing to `timeline.snapx`:
+`query timeline.snap was refused: no help for `or timeline.snap`` and
+`QUERY_VERBS must name exactly the ids its catalog publishes`.
+
+**The lane caught its own parser first, which is worth recording.** The
+both-directions lane failed with `CATALOG_VERBS must name exactly the ids its catalog
+publishes` and left `timeline.sequence.set_frame_rate` out of its own reading — one
+entry in `CATALOG_VERBS` is laid out over three lines, so matching the literal `("
+`
+skipped it. A lane that reads source text has to be proven against the text it reads;
+the version that takes every quoted string and the even ones passes, and the mutation
+above still fails it.
+
+**Verification.** `cargo test -p or_cli --test commands` → 78 passed;
+`cargo test --workspace` → 98 `test result: ok` blocks, 0 failures;
+`cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo fmt --all`.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

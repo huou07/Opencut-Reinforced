@@ -856,6 +856,26 @@ back into a layer with its own picture."
 /// The verb path a catalog id stands for, or `None` when the words are not an id.
 ///
 /// See [`CATALOG_VERBS`] for why the pairing is written down rather than derived.
+/// The verbs `or queries --json` publishes, each paired with the verb that reads it.
+///
+/// The reading half of the catalog had the same defect as the writing half and was
+/// measured at the same time: every one of the eleven ids answered `no help for …`
+/// while its verb worked. A query id is what a planner or an MCP client is handed, so
+/// an id that answers nothing one command later is the same refusal.
+const QUERY_VERBS: [(&str, &str); 11] = [
+    ("media.get", "media get"),
+    ("media.list", "media list"),
+    ("project.sequence.timeline", "timeline sequence-timeline"),
+    ("project.sequences", "timeline sequences"),
+    ("project.shaders", "timeline shaders"),
+    ("project.summary", "project summary"),
+    ("timeline.clips", "timeline clips"),
+    ("timeline.markers", "timeline markers"),
+    ("timeline.sequence.settings", "timeline settings"),
+    ("timeline.snap", "timeline snap"),
+    ("timeline.tracks", "timeline tracks"),
+];
+
 fn catalog_verb(path: &[String]) -> Option<Vec<String>> {
     if path.len() != 1 {
         return None;
@@ -863,6 +883,7 @@ fn catalog_verb(path: &[String]) -> Option<Vec<String>> {
     let id = path.first()?;
     CATALOG_VERBS
         .iter()
+        .chain(QUERY_VERBS.iter())
         .find(|(candidate, _)| candidate == id)
         .map(|(_, verb)| verb.split_whitespace().map(str::to_owned).collect())
 }
