@@ -5076,12 +5076,24 @@ class _RightPanelTabs extends StatelessWidget {
   });
 
   final _RightPanelTab selected;
+
+  /// Whether the Inspector tab is offered at all.
+  ///
+  /// `docs/design/ux-invariants.md` says the Inspector is "hidden unless the user
+  /// enables Show inspector panel in Settings or opens it from the palette", and
+  /// this value carries that decision. Measured 2026-12-08: it was computed from
+  /// three conditions and then never read, so the tab was drawn on every editor
+  /// window and the Settings switch changed nothing at all.
+  ///
+  /// A tab that is currently SELECTED is always drawn: hiding the surface the
+  /// person is looking at would leave the rail with no way back to it.
   final bool showInspector;
   final bool assistantBusy;
   final ValueChanged<_RightPanelTab> onSelected;
 
   @override
   Widget build(BuildContext context) {
+    final inspectorTab = showInspector || selected == _RightPanelTab.inspector;
     return SizedBox(
       height: 38,
       child: Padding(
@@ -5091,15 +5103,17 @@ class _RightPanelTabs extends StatelessWidget {
         ),
         child: Row(
           children: [
-            Expanded(
-              child: _RightPanelTabButton(
-                keyName: 'editor-tab-inspector',
-                label: 'Inspector',
-                selected: selected == _RightPanelTab.inspector,
-                onTap: () => onSelected(_RightPanelTab.inspector),
+            if (inspectorTab) ...[
+              Expanded(
+                child: _RightPanelTabButton(
+                  keyName: 'editor-tab-inspector',
+                  label: 'Inspector',
+                  selected: selected == _RightPanelTab.inspector,
+                  onTap: () => onSelected(_RightPanelTab.inspector),
+                ),
               ),
-            ),
-            const SizedBox(width: OrSpacing.x1),
+              const SizedBox(width: OrSpacing.x1),
+            ],
             Expanded(
               child: _RightPanelTabButton(
                 keyName: 'editor-tab-assistant',

@@ -2300,6 +2300,16 @@ class _AppShellState extends State<AppShell> {
               label: 'Show $tool Panel',
               onSelected: () => _editorKey.currentState?.selectTool(tool),
             ),
+          // The palette is the second door onto the advanced surface.
+          // `docs/design/ux-invariants.md` promises it: the Inspector tab is
+          // hidden unless Settings enables it OR the user opens it from here, and
+          // opening it once reveals the tab for the session without changing the
+          // stored preference. Measured 2026-12-08: the method existed and no
+          // surface called it, so the promise and the switch both did nothing.
+          CommandPaletteAction(
+            label: 'Show Inspector Panel',
+            onSelected: () => _editorKey.currentState?.showInspectorPanel(),
+          ),
           CommandPaletteAction(
             label: 'Build a Cut in an Edit Style…',
             onSelected: () => unawaited(_chooseEditStyle()),

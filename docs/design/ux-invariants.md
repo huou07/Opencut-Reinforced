@@ -74,8 +74,12 @@ journey. See [operations/verification.md](../operations/verification.md).
 - The editor's right rail exposes the Assistant by default and the advanced
   Inspector as an optional second tab over one project state. The Inspector is
   hidden unless the user enables **Show inspector panel** in Settings or opens
-  it from the palette. Switching tabs is presentation only, and the assistant
-  never writes project state outside the shared command path.
+  it from the palette (`Show Inspector Panel`). A tab that is currently selected
+  is always drawn, so the rail can never hide the surface being looked at.
+  Switching tabs is presentation only, and the assistant never writes project
+  state outside the shared command path. Both halves of that sentence were dead
+  until 2026-12-08 (evidence section 122): the flag was computed and never read,
+  and the palette entry did not exist.
 - A shell shortcut never consumes a key a focused text field needs: the key map
   is split by focus, and native menu items carry no modifier-less equivalents.
 

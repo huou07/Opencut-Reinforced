@@ -11,6 +11,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:or_app/assistant/assistant_controller.dart';
+import 'package:or_app/assistant/assistant_models.dart';
 import 'package:or_app/core_gateway.dart';
 import 'package:or_app/design/or_colors.dart';
 import 'package:or_app/design/or_spacing.dart';
@@ -16320,6 +16322,88 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the inspector tab waits for the palette, as the invariants say', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1440, 900));
+    // A controller whose conversation the lane ends itself: whether the tab is
+    // offered depends on the assistant being ready, and a real harness never
+    // starts inside a widget test.
+    final assistant = AssistantController();
+    addTearDown(assistant.dispose);
+    await _mount(
+      tester,
+      picker: _FakeProjectPicker()..savePath = '/tmp/inspector-door.orproj',
+      assistantController: assistant,
+    );
+    await _createProject(tester, 'Inspector door');
+
+    // While the harness is starting the inspector is the fallback surface, so
+    // both tabs are drawn.
+    expect(find.byKey(const ValueKey('editor-tab-inspector')), findsOneWidget);
+
+    // Once the assistant is ready the advanced tab hides unless the preference
+    // or the palette asked for it — docs/design/ux-invariants.md.
+    assistant.debugSeedConversation(state: AssistantConnectionState.ready);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('editor-tab-assistant')), findsOneWidget);
+    expect(find.byKey(const ValueKey('editor-tab-inspector')), findsNothing);
+
+    // The palette is the second door, and opening it once reveals the tab for
+    // the session without writing the preference.
+    await tester.tap(find.byKey(const ValueKey('open-command-palette')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('command-palette-query')),
+      'Show Inspector Panel',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('command-show-inspector-panel')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('editor-tab-inspector')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'the inspector preference keeps the tab after the assistant is up',
+    (tester) async {
+      _setViewport(tester, const Size(1440, 900));
+      // Ready BEFORE the editor is built, so `!ready` cannot be what keeps the
+      // tab: with the assistant up at first frame, only the stored preference
+      // can put the Inspector tab on the rail.
+      final assistant = AssistantController()
+        ..debugSeedConversation(state: AssistantConnectionState.ready);
+      addTearDown(assistant.dispose);
+      await _mount(
+        tester,
+        picker: _FakeProjectPicker()..savePath = '/tmp/inspector-pref.orproj',
+        assistantController: assistant,
+        editorSettingsStore: EditorSettingsStore(
+          loader: () async => const EditorSettings(showInspector: true),
+          saver: (settings) async {},
+        ),
+      );
+      await _createProject(tester, 'Inspector preferred');
+
+      // Move the rail onto the assistant first: a build that ignored the
+      // preference would have hidden the Inspector tab by now, so the tab can
+      // only still be there because the file says so.
+      await tester.tap(find.byKey(const ValueKey('editor-tab-assistant')));
+      await tester.pumpAndSettle();
+
+      // The switch in Settings owns this: a build that ignored it would hide the
+      // tab here and leave the preference with nothing to change.
+      expect(
+        find.byKey(const ValueKey('editor-tab-inspector')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('the library is reachable from Home and opens its tabs', (
     tester,
   ) async {
@@ -16915,6 +16999,13 @@ Future<void> _mount(
   /// credit pass a function that names an entry.
   Future<CatalogueMatch?> Function(String path)? catalogueLookup,
 
+  /// The assistant the editor rail sees.
+  ///
+  /// Null builds the shell's own, which never reaches a ready state inside a
+  /// lane. Whether the Inspector tab is offered depends on that state, so the
+  /// lanes about the tab pass a controller whose conversation they ended.
+  AssistantController? assistantController,
+
   /// False when the lane expects a spinner to keep running.
   ///
   /// A window restoring a tab row shows progress while it reopens files, and
@@ -16941,6 +17032,7 @@ Future<void> _mount(
       workspaceRoot: workspaceRoot ?? ((_) => null),
       workspaceReader: workspaceReader,
       catalogueLookup: catalogueLookup ?? ((_) async => null),
+      assistantController: assistantController,
     ),
   );
   if (settle) await tester.pumpAndSettle();

@@ -6539,6 +6539,67 @@ an internal record (`TranscriptionModelInfo`, `CompanionRunView`); those were le
 purpose — a benchmark's own waker is not a product rule, and a view that mirrors an internal
 struct is the bridge's boundary rather than a second copy of a decision.
 
+## 122. The switch that promised the Inspector tab changed nothing
+
+`docs/design/ux-invariants.md` states the rule: "The Inspector is hidden unless the user
+enables **Show inspector panel** in Settings or opens it from the palette." Both halves of
+that sentence were dead.
+
+- `_RightPanelTabs` (`apps/or_app/lib/screens/editor_shell_preview_screen.dart`) took a
+  `showInspector` argument, and the editor computed it from three conditions —
+  `_showInspectorPreference || _inspectorRevealed || !_assistantReady`. The painter read
+  `assistantBusy` and `selected` and never `showInspector`, so the tab was drawn on every
+  editor window at every assistant state. Measured 2026-12-08 on a 1440x900 editor with a
+  ready assistant and `show_inspector: false`: semantics node
+  `Rect.fromLTRB(1128.0, 102.0, 1278.0, 132.0)` labelled `"Inspector panel / Inspector"`,
+  present while the preference said hide it.
+- `showInspectorPanel()` — the method that reveals the tab for the session without writing
+  the preference, with a comment saying "the palette can always reach the advanced surface"
+  — had NO caller anywhere in `apps/or_app` (grep over `lib`, `test` and `integration_test`),
+  and the palette had no entry for it. The scan that found it is the same constructor/field
+  scan used for §100: 137 classes with `on*` parameters, 3 dead (`onPreview` on the three
+  viewer overlays, deliberate), and the method scan that reported 9 declarations with no
+  use outside their own file.
+
+So "Show inspector panel" in Settings (`apps/or_app/lib/screens/settings_screen.dart:594`,
+key `settings-show-inspector`, subtitle "Advanced clip settings… so the tab starts hidden")
+and its saved value `show_inspector` (`apps/or_app/lib/production/editor_settings.dart:22`,
+`:108`, `:125`) changed a boolean that nothing read. A preference nobody can observe is
+worse than no preference: it is a switch that answers a click and does nothing, and the
+invariant it claims to implement was untrue in both directions.
+
+**What changed.** `_RightPanelTabs.build` now computes
+`final inspectorTab = showInspector || selected == _RightPanelTab.inspector;` and draws the
+Inspector button only when it is true. A tab that is currently SELECTED is always drawn —
+hiding the surface the person is looking at would leave the rail with no way back, and the
+rail would have one button and a stretched `Expanded` gap. The palette gained
+`CommandPaletteAction(label: 'Show Inspector Panel')` wired to
+`_editorKey.currentState?.showInspectorPanel()`, so the second door the invariant names
+exists.
+
+**Lanes** (`apps/or_app/test/widget_test.dart`, `_mount` gained an
+`AssistantController? assistantController` so a lane can end the conversation itself — a
+real harness never starts inside a widget test):
+- `the inspector tab waits for the palette, as the invariants say` — 1440x900; both tabs
+  while the assistant is starting (the inspector is the pre-connection fallback), the
+  Inspector tab gone once the assistant is ready, then the palette entry
+  `command-show-inspector-panel` brings it back. **Proven red** against the old build:
+  `Expected: no matching candidates / Actual: _KeyWidgetFinder:<Found 1 widget with key
+  [<'editor-tab-inspector'>]: […]>`.
+- `the inspector preference keeps the tab after the assistant is up` — a controller that is
+  ALREADY ready when the editor is built (so `!ready` cannot be what keeps the tab), a
+  `show_inspector: true` store; the rail is moved onto the assistant and the Inspector tab
+  must still be drawn. **Proven red** by dropping the preference from the expression
+  (`_inspectorRevealed || !_assistantReady`): `Expected: exactly one matching candidate /
+  Actual: _KeyWidgetFinder:<Found 0 widgets with key [<'editor-tab-inspector'>]: []>`.
+
+Two lane-construction facts this cost: `_createProject` needs a picker with a `savePath`
+(`_FakeProjectPicker()..savePath = '/tmp/x.orproj'`), otherwise the create dialog never
+confirms and every editor finder is empty; and the first version of the second lane proved
+nothing, because a controller that becomes ready AFTER the editor was built leaves
+`_inspectorRevealed`/`!ready` free to keep the tab — the lane passed even with the
+preference ignored.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

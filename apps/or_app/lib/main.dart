@@ -16,6 +16,7 @@ import 'production/editor_settings.dart';
 import 'project/export_capability.dart';
 import 'screens/workspace_panel.dart';
 import 'library/catalogue_bytes.dart';
+import 'assistant/assistant_controller.dart';
 import 'shell/app_shell.dart';
 import 'shell/session_restore.dart';
 
@@ -118,7 +119,16 @@ class OrApp extends StatelessWidget {
     this.workspaceRoot,
     this.workspaceReader,
     this.catalogueLookup = catalogueEntryForFile,
+    this.assistantController,
   });
+
+  /// The assistant the editor rail offers, when the caller owns one.
+  ///
+  /// Null means the shell builds its own, which is what the app does. A lane
+  /// passes a controller whose conversation it ended itself, because whether the
+  /// Inspector tab is offered depends on the assistant's state and a lane cannot
+  /// wait for a real harness to start.
+  final AssistantController? assistantController;
 
   /// Asks which catalogue entry a file's bytes are. See [AppShell.catalogueLookup].
   final Future<CatalogueMatch?> Function(String path) catalogueLookup;
@@ -179,6 +189,7 @@ class OrApp extends StatelessWidget {
         workspaceRoot: workspaceRoot ?? workspaceForProjectPath,
         workspaceReader: workspaceReader ?? readWorkspaceFromBridge,
         catalogueLookup: catalogueLookup,
+        assistantController: assistantController,
       ),
     );
   }
