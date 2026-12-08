@@ -199,11 +199,6 @@ impl TimelineScope {
             Self::Sequence(sequence_id) => Some(sequence_id),
         }
     }
-
-    /// Whether this scope is the project's own timeline.
-    pub const fn is_root(self) -> bool {
-        matches!(self, Self::Root)
-    }
 }
 timeline_id!(SequenceId);
 timeline_id!(ShaderId);

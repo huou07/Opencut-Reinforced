@@ -502,16 +502,6 @@ impl MediaItem {
         Ok(self)
     }
 
-    /// The same item with no catalogue asset recorded.
-    ///
-    /// A relink points an item at a different file, which is no longer the bytes the
-    /// catalogue vouched for, so this is how that record is dropped rather than
-    /// invented.
-    pub fn without_asset_id(mut self) -> Self {
-        self.asset_id = None;
-        self
-    }
-
     /// The same item, keeping the catalogue credit of the item it replaces.
     ///
     /// A relink names a new file and says nothing about which catalogue entry the
@@ -526,22 +516,6 @@ impl MediaItem {
             self.asset_id.clone_from(&prior.asset_id);
             self.validate()?;
         }
-        Ok(self)
-    }
-
-    /// The same item with different bytes but the same identity and credit.
-    ///
-    /// Used when a relink replaces the source: the credit stays, because the file is
-    /// still the same catalogue asset re-rendered to a new place, unless the caller
-    /// says otherwise with `without_asset_id`.
-    pub fn with_source(
-        mut self,
-        source: MediaSourceRef,
-        metadata: MediaMetadata,
-    ) -> Result<Self, MediaMetadataValidationError> {
-        self.source = source;
-        self.metadata = metadata;
-        self.validate()?;
         Ok(self)
     }
 

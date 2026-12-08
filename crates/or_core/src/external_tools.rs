@@ -414,10 +414,6 @@ impl ToolDescriptor {
             .copied()
             .find(|command| command.platform == platform)
     }
-
-    pub fn output_labels(&self) -> Vec<&'static str> {
-        self.outputs.iter().map(|output| output.label()).collect()
-    }
 }
 
 const ALL: &[Platform] = &[Platform::MacOs, Platform::Windows, Platform::Linux];

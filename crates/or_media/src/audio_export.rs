@@ -121,11 +121,6 @@ impl WavPcmExportWriter {
         })
     }
 
-    /// The sample rate and channel layout the file will carry.
-    pub const fn format_description(&self) -> &'static str {
-        "48000 Hz stereo 16-bit PCM"
-    }
-
     /// Submits interleaved stereo samples.
     ///
     /// The caller may hand over any block size: this buffers to a whole frame

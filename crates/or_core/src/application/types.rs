@@ -3446,11 +3446,6 @@ impl ExportProfile {
         matches!(self, Self::PngSequence)
     }
 
-    /// Whether this profile carries the timeline's audio.
-    pub const fn carries_audio(self) -> bool {
-        !matches!(self, Self::PngSequence)
-    }
-
     /// Whether this profile's encoder keeps the picture's alpha channel.
     ///
     /// The distinction decides whether a transparent background can reach the

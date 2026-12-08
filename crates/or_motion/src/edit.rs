@@ -18,9 +18,9 @@
 use crate::{
     MAX_MOTION_CORNER_RADIUS, MAX_MOTION_KEYFRAMES, MAX_MOTION_LETTER_SPACING,
     MAX_MOTION_LINE_HEIGHT, MAX_MOTION_NODES, MAX_MOTION_TEXT_BYTES, MIN_MOTION_LETTER_SPACING,
-    MIN_MOTION_LINE_HEIGHT, MotionAnimation, MotionCanvas, MotionColor, MotionEasing,
-    MotionFontFamily, MotionKeyframe, MotionNode, MotionNodeKind, MotionPath, MotionPoint,
-    MotionProperty, MotionScene, MotionSize, MotionTextAlignment, MotionTextWeight, validate_scene,
+    MIN_MOTION_LINE_HEIGHT, MotionAnimation, MotionColor, MotionEasing, MotionFontFamily,
+    MotionKeyframe, MotionNode, MotionNodeKind, MotionPath, MotionPoint, MotionProperty,
+    MotionScene, MotionSize, MotionTextAlignment, MotionTextWeight, validate_scene,
 };
 use or_core::RationalTime;
 use serde::{Deserialize, Serialize};
@@ -274,15 +274,6 @@ pub struct MotionNodeBox {
 }
 
 impl MotionNodeBox {
-    /// Where a pointer drag of `delta` should put this box, in evaluated canvas
-    /// coordinates.
-    pub fn moved_by(&self, delta: MotionPoint) -> MotionPoint {
-        MotionPoint {
-            x: self.position.x + delta.x,
-            y: self.position.y + delta.y,
-        }
-    }
-
     /// Whether this box carries a shape whose size the editor can drag.
     pub fn is_resizeable(&self) -> bool {
         matches!(
@@ -884,11 +875,6 @@ pub fn scene_node_boxes_at(scene: &MotionScene, time: RationalTime) -> Vec<Motio
     }
 }
 
-/// The canvas a scene declares.
-pub fn scene_canvas(scene: &MotionScene) -> MotionCanvas {
-    scene.canvas
-}
-
 fn raw_node_boxes(
     nodes: &[MotionNode],
     depth: usize,
@@ -1158,7 +1144,7 @@ mod tests {
             scene_id: "6f1c2f5e-3a4b-4c5d-8e9f-0a1b2c3d4e5f".to_owned(),
             name: "Composition".to_owned(),
             duration: RationalTime::new(5, 1).unwrap(),
-            canvas: MotionCanvas {
+            canvas: crate::MotionCanvas {
                 width: 1920,
                 height: 1080,
             },

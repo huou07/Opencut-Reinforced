@@ -4130,8 +4130,10 @@ The fixture was shortened; the refusal was correct.
 What this does NOT do: nothing re-reads the digest of a file after it settles, so a file
 REPLACED IN PLACE by different bytes still keeps its credit (the same gap
 `2026-11-22/project-credits-linkage.md` records about open-time verification), and the app
-does not offer to forget a credit — the engine has `without_asset_id` but no verb asks for
-it.
+does not offer to forget a credit. The engine had a `MediaItem::without_asset_id` for that
+gap, and nothing called it: §120 removed it rather than leave a door on the type that no
+surface opens. A verb that drops a credit would restore it together with the caller that
+needs it, and the same evidence page would then name that verb.
 
 ## 74. Every panel header clipped its own badge on a phone
 
@@ -6415,6 +6417,74 @@ times it was reverted with `git show HEAD:<path> > /tmp/x.keep && cp /tmp/x.keep
 Verification: `cargo test -p or_app_bridge --lib` 363 passed / 16 ignored;
 `flutter test --no-pub` `+1325 ~6: All tests passed!`; `flutter analyze --no-pub
 lib` clean.
+
+## 120. Sixteen functions the crates published and nothing called
+
+The audit this mission asks for kept finding the same shape in the window — a control drawn
+only when a handler arrives, a second mount that forgot an argument. So the same question was
+asked of the Rust side: which functions does a crate PUBLISH that nothing in this repository
+calls? A scan over `crates/*/src` (every `pub`/`pub const`/`pub async` `fn` outside a
+`#[cfg(test)]` module and outside `frb_generated.rs`, then a whole-word count of that name
+across every `.rs` in `crates/`) reported 975 declarations and sixteen names that appeared
+exactly once — on their own declaration.
+
+They were removed:
+
+| door | what its doc claimed |
+|---|---|
+| `crates/or_core/src/application/types.rs` `ExportProfile::carries_audio` | that a profile knows whether it is sound |
+| `crates/or_media/src/audio_export.rs` `StemFormat::format_description` | "48000 Hz stereo 16-bit PCM" — the same sentence survives as `STEM_FORMAT_DESCRIPTION`, which `crates/or_app_bridge/src/preview.rs` really reads |
+| `crates/or_core/src/jobs/manager.rs` `Job::is_committed` | the reader half of `mark_committed`, which three places call |
+| `crates/or_core/src/timeline.rs` `TimelineScope::is_root` | the sibling `sequence_id()` is used; this was not |
+| `crates/or_core/src/external_tools.rs` `ToolEntry::output_labels` | the bridge inlines the same map |
+| `crates/or_core/src/media.rs` `MediaItem::with_source` | a relink path `apply_media_relink` does not take |
+| `crates/or_core/src/media.rs` `MediaItem::without_asset_id` | "how a credit is dropped" — citing a door is what this page did in section 73 |
+| `crates/or_motion/src/edit.rs` `MotionBox::moved_by` | the editor divides by scale instead |
+| `crates/or_motion/src/edit.rs` `scene_canvas` | a scene already carries its canvas |
+| `crates/or_tools/src/lib.rs` `ToolRun::in_directory` | a builder step nobody took |
+| `crates/or_track/src/lib.rs` `TrackEstimate::is_confident` | a threshold the callers apply themselves |
+| `crates/or_track/src/lib.rs` `uses_grid` | "so the claim in the docs and the estimator cannot drift" |
+| `crates/or_audio/src/lib.rs` `Mixer::reset_position` | a reset the engine performs by rebuilding |
+| `crates/or_media/src/snapshot_queue.rs` `pop_current` | three call sites use `try_pop_current` |
+| `crates/or_runtime/src/lib.rs` `Wakeup::is_backpressure`, `::into_item` | two readers of a three-arm enum every caller matches on |
+| `crates/or_runtime/src/lib.rs` `FrameDescriptor::hardware_surface` | one constructor of a family whose callers all use `Self::new` |
+
+Two of those matter more than the line count suggests. `uses_grid` existed *because* a
+document made a claim about the estimator, and `without_asset_id` existed *because* a page of
+this evidence said a credit could be dropped — a documented door that opens onto nothing is
+worse than no door, because the reader plans around the capability. The section 73 paragraph
+that named `without_asset_id` was rewritten to say the door is gone and that a verb which
+drops a credit would restore it together with the caller that needs it.
+
+Removing `scene_canvas` also removed the only in-file use of `MotionCanvas`, so the import
+went and the test module needed `crate::MotionCanvas` spelled in full — caught by
+`cargo test`, which is the point of deleting rather than commenting out.
+
+### The lane
+
+`crates/or_core/tests/public_doors.rs` reads every `.rs` under `crates/`, collects the
+declarations outside `#[cfg(test)]`, drops any name declared twice (so a same-named method on
+another type cannot mask a dead one), counts whole-word occurrences with comments and trailing
+`//` prose stripped, and fails with the names that reach zero. Floors: more than 600
+declarations must be found (797 when written), so a broken reader cannot pass by scanning
+nothing.
+
+Three things about that lane were learned the hard way, and each is recorded in its own words
+because the next reader will hit them:
+
+- **The first version passed with a dead door in it.** It tracked the test region with a flag
+  ("everything after `#[cfg(test)]` is a test"), and `crates/or_runtime/src/lib.rs` ends inside
+  its test module, so an appended `pub fn` was never looked at. Tracking the region by BRACE
+  DEPTH fixed it, and the red proof is now an appended
+  `pub fn a_door_no_one_opens() -> bool { true }` → `these public functions are declared and
+  used nowhere; either a caller is missing or the door should go: ["a_door_no_one_opens in
+  …/crates/or_runtime/src/lib.rs"]`.
+- **Reading the tree once per name took 92.09 seconds** over 600 names. Splitting each line
+  into identifier-shaped words into one `HashMap<String, usize>` costs a single pass and brings
+  the lane to **0.55 s**.
+- **Comments are stripped before counting, deliberately.** Prose that names a function is not
+  a use; the evidence page's own sentence about `without_asset_id` is exactly what kept that
+  door on the list for three days.
 
 ## What was NOT done, and why
 

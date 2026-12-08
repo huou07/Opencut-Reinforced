@@ -51,12 +51,6 @@ impl SystemCommandRunner {
             directory: None,
         }
     }
-
-    /// Runs in a stated folder, for a tool that is found relative to it.
-    pub fn in_directory(mut self, directory: Option<&std::path::Path>) -> Self {
-        self.directory = directory.map(std::path::Path::to_path_buf);
-        self
-    }
 }
 
 impl Default for SystemCommandRunner {

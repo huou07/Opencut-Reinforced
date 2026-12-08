@@ -283,17 +283,7 @@ pub enum QueueSendError<T> {
     Cancelled(T),
 }
 
-impl<T> QueueSendError<T> {
-    pub fn is_backpressure(&self) -> bool {
-        matches!(self, Self::Backpressure(_))
-    }
-
-    pub fn into_item(self) -> T {
-        match self {
-            Self::Backpressure(item) | Self::Closed(item) | Self::Cancelled(item) => item,
-        }
-    }
-}
+impl<T> QueueSendError<T> {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum QueueReceiveError {
@@ -372,23 +362,6 @@ impl FrameDescriptor {
     ) -> Result<Self, FrameDescriptorError> {
         Self::new(
             FrameMemoryDomain::Software,
-            width,
-            height,
-            pixel_format,
-            FrameColorInfo::default(),
-            FrameTiming::at(timestamp),
-            FrameAccess::ReadOnly,
-        )
-    }
-
-    pub fn hardware_surface(
-        width: u32,
-        height: u32,
-        pixel_format: FramePixelFormat,
-        timestamp: RationalTime,
-    ) -> Result<Self, FrameDescriptorError> {
-        Self::new(
-            FrameMemoryDomain::HardwareSurface,
             width,
             height,
             pixel_format,

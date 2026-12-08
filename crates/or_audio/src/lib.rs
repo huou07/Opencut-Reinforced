@@ -237,12 +237,6 @@ impl LinearResampler {
         self.input.drain(..consumed * 2);
         self.position -= consumed as f64;
     }
-
-    /// Resets the playback position while keeping queued audio.
-    pub fn reset_position(&mut self) {
-        self.position = 0.0;
-        self.input.clear();
-    }
 }
 
 fn sample_or_silence(samples: &[f32], available: usize, frame: usize, channel: usize) -> f32 {
