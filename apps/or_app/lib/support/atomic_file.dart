@@ -97,6 +97,22 @@ const Duration replaceBackoffCap = Duration(milliseconds: 25);
 @visibleForTesting
 const Duration replaceBackoff = Duration(milliseconds: 4);
 
+/// How long an ABSENT file is treated as "the name is momentarily gone".
+///
+/// Two different failures hide behind one `FileSystemException`. A sharing
+/// refusal means the file is there and another handle has it — retried for the
+/// whole [replaceBudget]. Absence means the name is not there, which is a first
+/// run on a healthy machine and a replace on Windows: `File.rename` there is
+/// remove-then-rename, so between the two the destination does not exist.
+/// Measured on the Windows gate of 2026-12-08: `Actual: [22, 91, 155, 170, 215,
+/// 218]` — six of 230 reads answered "no directions" with nothing refused,
+/// because `exists()` was asked in that gap.
+///
+/// Short on purpose: a first run pays it once, and a replace that takes longer
+/// than this is not a replace, it is a missing file.
+@visibleForTesting
+const Duration absentGrace = Duration(milliseconds: 25);
+
 /// Renames [temporary] onto [target], retrying a refusal.
 ///
 /// Exposed so the retry can be tested without a second operating system: Linux
@@ -153,4 +169,50 @@ Future<void> _replace(File file, String content) async {
       }
     }
   }
+}
+
+/// Reads [file] as text, retrying a read the operating system refused.
+///
+/// The other half of the replace: Windows refuses a READ while another handle is
+/// replacing the file, and every store in the app answers defaults for a read it
+/// cannot complete — so a person who saved while a surface was reading could find
+/// the list gone, with no error anywhere. Measured on the Windows gate of
+/// 2026-12-08: `a save is one step, so a reader never sees half a file` failed with
+/// `Actual: [160, 163, 166, 174]` — four of the reader's answers came back EMPTY,
+/// not torn, because the read was refused rather than truncated.
+///
+/// Answers null when the file is absent for longer than [absentGrace] — a first
+/// run has no file — and rethrows a SHARING refusal that outlasts
+/// [replaceBudget], so a genuinely unreadable file is still reported. The [read] argument is the seam the lane uses — the real one
+/// is used everywhere in the app — because a Linux host cannot produce the Windows
+/// refusal, exactly as [replaceWithRetry] explains for the rename.
+Future<String?> readStringRetrying(
+  File file, {
+  Future<String?> Function(File file)? read,
+}) async {
+  final perform = read ?? _readOrNull;
+  final clock = Stopwatch()..start();
+  var wait = replaceBackoff;
+  while (true) {
+    try {
+      final answer = await perform(file);
+      if (answer != null) return answer;
+      // Absent: either a first run or the gap inside a Windows replace.
+      if (clock.elapsed >= absentGrace) return null;
+    } on FileSystemException {
+      // A sharing refusal: the file is there, another handle has it.
+      if (clock.elapsed >= replaceBudget) rethrow;
+    }
+    await Future<void>.delayed(wait);
+    if (wait < replaceBackoffCap) {
+      wait *= 2;
+      if (wait > replaceBackoffCap) wait = replaceBackoffCap;
+    }
+  }
+}
+
+/// A file that is not there is not a failure: a first run has no file.
+Future<String?> _readOrNull(File file) async {
+  if (!await file.exists()) return null;
+  return file.readAsString();
 }

@@ -7239,7 +7239,46 @@ handle denying the rename is held for the microseconds a read takes, so a reader
 reopens the file as fast as it can close it is missed by almost every sparse retry. That
 is what the third Windows attempt at `44900252` showed — with the cap at 250 ms the same
 two lanes failed again — while a tight retry inside the same four-second budget has
-hundreds of chances to land in the gap. The lane `a reader that keeps coming back still gets
+hundreds of chances to land in the gap.
+
+### The fourth round was the other half of the same door
+
+With the retry frequent, the Windows gate at `57c28f28` failed ONE of the two lanes and the
+message had changed shape:
+
+```
+Expected: empty
+  Actual: [160, 163, 166, 174]
+```
+
+That is the store's own reader lane (§ this section's first paragraph): it counts reads that
+answer "no directions" while twelve saves run. Four reads came back EMPTY. Not torn —
+empty. Windows refuses a READ while another handle is replacing the file, and
+`load()` caught `FileSystemException` and answered `const []`, which is right for a file a
+person broke by hand and wrong for the app's own replace window. So the same defect had two
+doors: a write that could not land (rounds 1–3) and a read that could not land (round 4),
+and each store's "answer the defaults" habit made the second door silent.
+
+`apps/or_app/lib/support/atomic_file.dart` gained `readStringRetrying(File file, {Future<String?> Function(File)? read})`
+— same budget and the same frequent backoff as the rename, answering `null` for a file that
+is not there (a first run is not a failure) and rethrowing a refusal that outlasts the
+budget so a genuinely unreadable file is still reported. `CreativeDirectionStore.load` reads
+through it: `final content = await readStringRetrying(_file); if (content == null) return const [];`.
+
+The lane `apps/or_app/test/atomic_file_test.dart::a read the system refuses is retried, not
+answered empty` uses the `read:` seam (a Linux host cannot produce the Windows refusal) and
+asserts both refusals are retried, the content arrives, an absent file answers null, and a
+refusal past the budget throws. The store's own lane still passes on Debian either way —
+that is expected, and it is why the seam carries the proof rather than the lane that found
+it.
+
+**The rule, for the next store.** An atomic replace has two halves, and the read half is
+the one that fails silently: a write that cannot land leaves a stale document, but a READ
+that cannot land answers "you have nothing", and every store in this app is written to
+answer defaults rather than throw. Four stores share `writeJsonAtomically`; only the one
+whose reader answered empty has `readStringRetrying` so far, and the other three answer
+defaults for the same reason and would lose the same way. That is a narrower claim than
+"they all race" — it needs the same read lane before it counts. The lane `a reader that keeps coming back still gets
 a write through` pins the shape rather than the number: the budget is at least 2 s, under
 15 s, and the cap under a second.
 

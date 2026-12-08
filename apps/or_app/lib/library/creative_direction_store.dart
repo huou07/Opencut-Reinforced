@@ -19,9 +19,14 @@ class CreativeDirectionStore {
   final File _file;
 
   Future<List<CreativeDirection>> load() async {
-    if (!await _file.exists()) return const [];
     try {
-      final decoded = jsonDecode(await _file.readAsString());
+      // A read the operating system refuses while another writer replaces the
+      // file must not answer "no directions": measured on the Windows gate of
+      // 2026-12-08, four of a looping reader's answers came back empty that way.
+      // `null` means there is no file yet, which IS an empty list.
+      final content = await readStringRetrying(_file);
+      if (content == null) return const [];
+      final decoded = jsonDecode(content);
       if (decoded is! Map<String, Object?>) return const [];
       final items = decoded['directions'];
       if (items is! List) return const [];

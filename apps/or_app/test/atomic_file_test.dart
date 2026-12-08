@@ -172,6 +172,83 @@ void main() {
     expect(attempts, lessThan(200), reason: 'and the budget is finite');
   });
 
+  test('a read the system refuses is retried, not answered empty', () async {
+    // The other half of the same failure, and the one that cost the most: every
+    // store answers defaults for a read it cannot complete, so a refused read is
+    // indistinguishable from "this person saved nothing". Measured on the Windows
+    // gate of 2026-12-08 — `Actual: [160, 163, 166, 174]`, four of the reader's
+    // answers came back empty while twelve saves ran.
+    final file = File('${directory.path}/read.json');
+    await file.writeAsString('{"version": 4}');
+    var refusals = 0;
+    final read = await readStringRetrying(
+      file,
+      read: (target) async {
+        if (refusals < 2) {
+          refusals++;
+          throw FileSystemException(
+            'The process cannot access the file',
+            target.path,
+            const OSError('The process cannot access the file', 32),
+          );
+        }
+        return target.readAsString();
+      },
+    );
+    expect(refusals, 2, reason: 'both refusals must have been retried');
+    expect(read, '{"version": 4}');
+
+    // A file that is not there answers null — a first run is not a failure —
+    // and a refusal past the budget is reported so a broken file is not silent.
+    expect(
+      await readStringRetrying(File('${directory.path}/absent.json')),
+      isNull,
+    );
+    await expectLater(
+      readStringRetrying(
+        file,
+        read: (target) async => throw FileSystemException(
+          'The process cannot access the file',
+          target.path,
+          const OSError('The process cannot access the file', 32),
+        ),
+      ),
+      throwsA(isA<FileSystemException>()),
+    );
+  });
+
+  test('a name that is briefly gone is not answered empty', () async {
+    // Windows answers a replace by removing the name and creating it again, so a
+    // reader that asks `exists()` in that gap is told there is no file at all --
+    // and every store answers defaults for a read it cannot complete. Measured on
+    // the Windows gate of 2026-12-08: `Actual: [22, 91, 155, 170, 215, 218]`, six
+    // answers came back empty with nothing refused.
+    final file = File('${directory.path}/gap.json');
+    await file.writeAsString('{"version": 5}');
+    var absences = 0;
+    final read = await readStringRetrying(
+      file,
+      read: (target) async {
+        if (absences < 3) {
+          absences++;
+          return null; // the gap between remove and rename
+        }
+        return target.readAsString();
+      },
+    );
+    expect(absences, 3, reason: 'the gap must be waited out, not reported');
+    expect(read, '{"version": 5}');
+
+    // A file that really is not there stops waiting after the grace rather than
+    // holding the caller for the whole replace budget.
+    final clock = Stopwatch()..start();
+    expect(
+      await readStringRetrying(File('${directory.path}/absent.json')),
+      isNull,
+    );
+    expect(clock.elapsed, lessThan(replaceBudget));
+  });
+
   test('a reader that keeps coming back still gets a write through', () async {
     // The retry was a COUNT first — eight attempts from 4 ms, half a second of
     // patience — and the Windows gate failed the same two lanes again, because a
