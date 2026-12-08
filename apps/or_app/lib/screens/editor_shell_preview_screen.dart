@@ -4731,6 +4731,16 @@ class _ToolActionsPanel extends StatelessWidget {
           ],
           Expanded(
             child: ListView(
+              // Keyed so the list can be travelled to, not guessed at: at the
+              // largest text setting the subtitle is several lines tall and the
+              // last actions of a long group are below the viewport, so they are
+              // never built and `ensureVisible` cannot bring them into view.
+              // Measured 2026-12-08 through `scripts/ui_scenarios/
+              // record-voice-permission.json` at `text_scale: 3.0`: the tap for
+              // `tool-record-voice` answered `no widget matched`, at 1.0 the same
+              // lane passes. The library panel and the Inspector already carry a
+              // key for the same reason.
+              key: const ValueKey('editor-tool-actions-scroll'),
               padding: const EdgeInsets.all(OrSpacing.x3),
               children: [
                 Text(

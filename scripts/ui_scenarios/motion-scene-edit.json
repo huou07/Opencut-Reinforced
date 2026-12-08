@@ -62,6 +62,13 @@
       }
     },
     {
+      "op": "scroll_until",
+      "selector": { "text": "mountain" },
+      "scroll": "motion-library-scroll",
+      "dy": -300,
+      "budget_ms": 20000
+    },
+    {
       "op": "wait",
       "text": "mountain",
       "budget_ms": 30000

@@ -8069,6 +8069,43 @@ lazily — has never created it. The lane now travels to the tile through `effec
 to it.** A heading above a list is not an anchor, and a `ListView` inside a fixed-height box is
 not a list whose last row exists.
 
+## 152. The Motion library's header cannot fit a 300 % text setting in a rail
+
+Measured, not fixed, and recorded here because the number is what stops the next attempt being
+a guess. `motion-library.json` and `motion-scene-edit.json` at 1440x900 / 3.0 failed at
+`step 9 (wait) timeout: {'text': 'mountain'}`, and once the lane travelled to the asset
+(`scroll_until` on `text: mountain`, the same step its 200 % twin
+`motion-library-text-200.json` already had) the next wall appeared:
+
+```
+step 13 (tap) not_hittable: {'key': 'motion-add-to-scene'}
+  the centre of {key: motion-add-to-scene} is covered by TextSpan …
+```
+
+Raising the panel's header from `SizedBox(height: 38)` to a floor (§145's shape) does expose the
+real cause, and the exposure is worth the measurement: at 3.0 the header's row of five icon
+buttons each take a full 48 px tap target, so the panel's pinned rows (header + render row +
+actions) need more height than a 320x408 rail gives the whole panel —
+
+```
+320x408 rail, three scales, one controller:
+  1.0  no exception      motion-library-scroll (0,76)-(320,348)   [272 px of list]
+  2.0  no exception      motion-library-scroll (0,266)-(320,312)  [ 46 px of list]
+  3.0  overflow 555 px   motion-library-scroll (0,741)-(320,741)  [  0 px of list]
+```
+
+The list collapses to zero before the panel even has a picture to show, and the pinned rows
+draw past the bottom by 555 px. Two conclusions that are decisions rather than work:
+
+* the five import actions must become one menu at large text (a tap target per icon cannot
+  shrink), which is a design change rather than a spacing fix;
+* a rail 320 px wide cannot hold a 300 % text setting for this panel at all, so the panel needs
+  a minimum height it can refuse to shrink into — the shape `roomy` already uses for the header.
+
+Neither is done here. The two lanes keep their new travel step (which is a real improvement: the
+asset is reachable at 3.0 on a wide window) and remain red at 3.0 in the rail, which is the
+honest state of a panel whose furniture does not fit.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See
