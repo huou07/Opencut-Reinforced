@@ -123,3 +123,10 @@ tool rail, media panel, viewer, inspector, timeline.
 - `flutter test test/widget_test.dart` — the shell's own lane opens a recent project,
   reaches Settings by `Ctrl+,` (the editor draws no rail), turns the switch on and
   asserts the gateway was asked for `0.0.0.0:8737`.
+- `cargo test -p or_app_bridge --test refusal_sentences` — every code this surface can
+  answer with has a sentence in `projectErrorMessage` (15 lanes).
+- `bash scripts/acceptance.sh` — `PROJECT_ACCEPTANCE=PASS` with eight UNVERIFIED lanes,
+  all hosted-CI or host-precondition lanes; the Linux UI preflight passed in that run.
+
+The local package is built from this branch only; nothing is pushed, tagged or
+released.

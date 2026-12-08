@@ -2,7 +2,8 @@
 
 **Date:** 2026-12-08
 **Host:** Debian 13, i5-13500T, UHD 770, `/dev/nvme0n1p2`
-**Branch:** `feat/remote-web-ui` (from `9a33f16e`, on `main` `9d017235`)
+**Branch:** `feat/web-surface-debian`, thirteen commits on top of `9d017235` (eleven
+of them already in `main`; the branch itself is two documentation commits ahead)
 **Scope:** Linux only in this branch; no macOS, no Windows, no push/tag/release
 
 ## What was built
@@ -35,6 +36,9 @@ application's own `ApplicationRequest` into `or_ipc::SharedProjectHost`, the sam
 | Repository gate | `bash scripts/check-repo.sh` | passed (1926 tracked files) |
 | Refusal sentences | `cargo test -p or_app_bridge --test refusal_sentences` | 15 passed |
 | Rust formatting / lints | `cargo fmt --all -- --check`, `cargo clippy -p or_web` | clean |
+| Dart formatting | `cd apps/or_app && dart format --output=none --set-exit-if-changed .` | 0 changed (352 files) |
+| Acceptance gate | `bash scripts/acceptance.sh` | `PROJECT_ACCEPTANCE=PASS`, 8 UNVERIFIED lanes named |
+| Linux UI preflight | `python3 scripts/run_linux_ui_preflight.py` | passed in the first acceptance run (71 s, exit 0); the second run reported `[Errno 11] Resource temporarily unavailable` because another lane held `/tmp/aeh-native-ui-1000.lock`, which this lane reports as UNVERIFIED rather than a pass |
 
 ## The three defects the browser found in the served page
 
@@ -137,22 +141,24 @@ Screenshots captured at 1600×1000 and 380×900; the wide capture is
 
 `dpkg-deb: error: control directory has bad permissions 700 (must be >=0755 and <=0775)`).
 
-Built from the tree at `f3e33a78fcd8` (`scripts/package_linux_deb.sh` suffixes the
-version with the source SHA it is given, so the version names that build):
+Built from the tree at `d62e4bbf66e4` (`scripts/package_linux_deb.sh` suffixes the
+version with the source SHA it is given, so the version names that build). The two
+commits after it touch only documentation, so this package is the code at the
+branch head; a copy is kept at
+`/home/huou07/or-build/remote-web-release/opencut-reinforced_20261208-remote-web-amd64.deb`.
 
 ```
-dist/opencut-reinforced_20261208-remote-web-amd64.deb   28 418 280 bytes
-sha256 e2162110987336c72edc3996b38efcd696ce6c63e8f3d362c74eb90db9ddb5ed
-Version: 0.1.32+f3e33a78fcd8
+dist/opencut-reinforced_20261208-remote-web-amd64.deb   22 413 948 bytes
+sha256 a096dd494c8773113f4b376c91c1985c23b549448b06c26c205d73bbd68d6cd2
+Version: 0.1.32+d62e4bbf66e4
 ```
 
 The package carries 69 entries, including `opt/opencut-reinforced/lib/libor_app_bridge.so`
 with the web assets embedded — `strings` over that library finds
-`This project has no media yet`, `--background-raised` and `WEB_BIND_FAILED`, and
-`strings` over `lib/libapp.so` finds the Settings row's `Remote (web)` and
-`Serve to the network`, and over the bridge library
-`timeline.clip.split` and `WEB_PREVIEW_NOT_READY` — the page and the server the
-commits after the first package added. `dpkg-deb -x` and `ldd` over the extracted
+`This project has no media yet`, `--background-raised`, `WEB_BIND_FAILED`,
+`timeline.clip.split` and `WEB_PREVIEW_NOT_READY` — the page, the editing verbs and
+the refusal sentences the branch's later commits added. `strings` over
+`lib/libapp.so` finds the Settings row's `Remote (web)` and `Serve to the network`. `dpkg-deb -x` and `ldd` over the extracted
 binary resolves every shared object (`0` "not found").
 
 ## What is not verified
