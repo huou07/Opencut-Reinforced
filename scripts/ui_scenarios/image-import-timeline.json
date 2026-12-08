@@ -18,7 +18,7 @@
     { "op": "tap", "selector": { "key_regex": "^media-add-timeline-.*$" } },
     { "op": "wait_label", "label": "Insert Clip" },
     { "op": "tap", "selector": { "key": "timeline-confirm-insert" } },
-    { "op": "wait_label", "label": "1 track" },
+    { "op": "wait_label", "label": "Video track V1, 1 clips", "budget_ms": 20000 },
     { "op": "tree", "name": "image-inserted" },
     { "op": "shot", "name": "image-inserted" }
   ]

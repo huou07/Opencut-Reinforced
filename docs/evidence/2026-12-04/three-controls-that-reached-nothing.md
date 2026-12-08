@@ -7964,6 +7964,33 @@ sees a green gate and assumes nothing was wrong. The rule it adds: a lane that s
 another program has three outcomes, not two — it answered, it refused, or it said nothing —
 and the third one is the environment's, not the boundary's.
 
+## 148. Three more lanes asked the Inspector for a fact about the timeline
+
+The same mistake as §144, found three more times by the 3.0 campaign, which is why it is worth
+its own section: `existing-project-import`, `image-import-timeline` and `illustration-video`
+each waited for the INSPECTOR's summary row — `"1 track"`, `"1 track"`, `"1 track · 1 clip"` —
+after inserting a clip, and at 3.0 that row scrolls out of the inspector's viewport while the
+timeline's own track row is right there. Measured at 1440x900 / 3.0 after an insert:
+
+```
+structure 'Timeline
+1 track · 1 clip'   left 1132  top 594  width 296  height 104   (offstage)
+button    'Video track V1, 1 clips, …'   left 0     top 711  width 368  height 58    (reachable)
+```
+
+`find.bySemanticsLabel` — what `wait_label` uses — skips offstage nodes, so the first row is
+invisible to the lane even though the tree dump keeps it; the tree dump is what proves the
+product drew both.
+
+The three lanes now wait for `Video track V1, 1 clips` (and `Video track V1, 1 clip` for the
+single-clip regex) with a 20 s budget. All three pass at 1.0 and at 3.0, and the two that had
+a 3.0 probe in the campaign (`existing-project-import`, `illustration-video`) went from FAIL to
+PASS on the same run.
+
+**Ask the surface that owns the fact.** A wait_label is a question about what the current
+viewport can reach, not about what exists; the timeline owns "there is a track", the Inspector
+summarises it, and a summary is the first thing a large text setting pushes off screen.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See
