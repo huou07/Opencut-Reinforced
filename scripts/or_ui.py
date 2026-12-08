@@ -680,10 +680,18 @@ def failure_reason(steps: list[dict], completed, target: str) -> str:
     if failing:
         index, step = failing[0]
         detail = step.get("detail") or step.get("error") or step.get("reason") or ""
+        # The selector is named only when the step had one: a `pump`, a `shot` or
+        # a `key` names no widget, and printing `None` in its place is a word the
+        # reader has to translate. The shape stays `<op> <status>: <selector> -
+        # <detail>` because a lane asserts `step 9 (expect_text) not_found`
+        # (`scripts/test_or_ui.py`, `test_every_runner_names_the_step_that_failed`),
+        # which is the format the macOS runner has always answered.
+        selector = step.get("selector")
+        where = f"{selector} - " if selector else ""
         return (
             f"step {index} ({step.get('op')}) {step.get('status')}: "
-            f"{step.get('selector')} - {detail}".strip()
-        )
+            f"{where}{detail}"
+        ).strip()
     tail = [line for line in (completed.stdout + completed.stderr).splitlines() if line.strip()][-8:]
     return f"the {target} runner exited {completed.returncode}: " + " | ".join(tail)
 

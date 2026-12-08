@@ -8312,6 +8312,53 @@ editor-scope messages live. The decision was already made — the editor has an 
 had it all along; what was missing was that an import's summary, produced in the shell, was never
 routed to it.
 
+## 157. A step that ran out of time was the one failure the harness could not name
+
+§154 found `echo-clip` at 3.0 reporting
+
+```
+OR UI scenario "echo-clip-scale300" failed: null
+```
+
+and blamed the lane's dead `steps` counts. The counts were real and were fixed. The `null` was a
+separate defect in the harness, and it is worse than a wrong verdict because it names nothing to
+look at: `_Runner.run` cleared `ok` and `break`ed on a `TimeoutException` without recording any
+reason, so `fail('…failed: ${runner.firstFailure}')` printed the string `null`.
+
+Three things had to change for the verdict to be readable, and each was found by re-breaking it.
+
+1. **The step says so.** On a timeout the runner now writes
+   `step N (<op>) timed out after <guard> ms (<selector> in <scroll>)`, where `N` is the same index
+   every other verdict uses — `_executeStep` numbers from `results.length` — so a report and the
+   runner's own line agree. The first attempt added one and printed `step 3 (pump)` in the log
+   beside `step 2 (pump)` in the report, for the same step.
+2. **The transcript says so.** `_executeStep` never returns for a step it ran out of time on, so
+   that step's `_StepResult` stayed `status: ok` and landed in the JSON as a PASS-looking row —
+   and `scripts/or_ui.py`'s `failure_reason()` builds the report's sentence from that transcript.
+   The timeout branch now writes `status: timeout` and the detail into `results.last` before it
+   breaks.
+3. **The report stops printing `None`.** With the transcript honest, the sentence read
+   `step 2 (pump) timeout: None - timed out after 48000 ms`: `failure_reason()` interpolated
+   `step.get('selector')` unconditionally, and a `pump`, a `shot` or a `key` has no selector. The
+   selector is now printed only when the step had one.
+
+**The witness** is `pump 120000` against the 8 000 ms default: the guard is `budget + 40 000`, so the
+step times out with no product failure involved at all. Before: `RESULT: OR_UI=FAIL
+(timeout-witness)` and a report whose `reason` was `the linux runner exited 1: … '_pendingFrame ==
+null': is not true`, which is the teardown talking. After: `step 2 (pump) timeout: timed out after
+48000 ms`, identical in the report and in the runner's line.
+
+`scripts/test_or_ui.py::test_a_step_that_ran_out_of_time_names_itself` holds all three: a
+`status: timeout` row with no selector answers a sentence with no `None` and no `runner exited`, and
+the same row with a selector still names the widget. The older lane beside it,
+`test_every_runner_names_the_step_that_failed`, caught the first attempt at the format — inserting
+the selector before the status broke `step 9 (expect_text) not_found`, the shape macOS has always
+answered — so the sentence keeps that shape and only omits a selector it does not have.
+
+It also explains §154's second symptom: the `binding.dart 3082:12 '_pendingFrame == null'` line is
+what a torn-down binding says, and reading it as the failure is what sent the first investigation
+after the frame pump rather than after the step.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

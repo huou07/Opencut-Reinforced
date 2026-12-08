@@ -43,6 +43,17 @@ import 'package:or_app/production/editor_settings.dart';
 import 'package:or_app/shell/session_restore.dart';
 import 'package:or_app_bridge/or_app_bridge.dart' show RustLib;
 
+/// What a timed-out step was looking for, for the report's one sentence.
+String _targetHint(Map<String, Object?> step) {
+  final selector = step['selector'];
+  final scroll = step['scroll'];
+  final parts = <String>[
+    if (selector != null) 'selector $selector',
+    if (scroll != null) 'in $scroll',
+  ];
+  return parts.isEmpty ? '' : ' (${parts.join(' ')})';
+}
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(RustLib.init);
@@ -392,6 +403,36 @@ class _Runner {
           'progress.log',
           '${DateTime.now().toIso8601String()} step ${index + 1} timed out\n',
         );
+        // Say WHICH step ran out of time, and how long it was given. A timeout
+        // used to clear `ok` and break without recording a reason, so the report
+        // read `OR UI scenario "<name>" failed: null` — the least useful verdict
+        // the harness can print, and worse than a wrong one because it names
+        // nothing to look at. Measured 2026-12-09 on `echo-clip` at
+        // `text_scale: 3.0`, where four `scroll_until` steps still carried a dead
+        // `steps` count and the real budget stayed at the 8 000 ms default: the
+        // run spent 48 s inside step 15 and then reported `failed: null` while the
+        // runner's teardown added `'_pendingFrame == null': is not true`.
+        // Indexed like every other verdict this runner writes: `_executeStep`
+        // says `step ${result.index}`, and `result.index` is `results.length`
+        // before the step is pushed, so `step 16` is the sixteenth step and the
+        // transcript's own `index` field. Adding one here printed `step 3 (pump)`
+        // in the runner's line and `step 2 (pump)` in the report, for the same
+        // step of the same run.
+        final sentence =
+            'timed out after ${guard.inMilliseconds} ms'
+            '${_targetHint(step)}';
+        firstFailure ??= 'step $index (${step['op']}) $sentence';
+        // The transcript is what `scripts/or_ui.py` reads to name the failing
+        // step, and `_executeStep` never returns for a step it ran out of time
+        // on, so its own `_StepResult` is still `ok` and lands in the file as a
+        // PASS-looking row. Write the verdict into it here: a transcript whose
+        // only wrong row says `ok` is worse than no transcript, because the
+        // report's sentence is built from it and answered `failed: null`.
+        if (results.isNotEmpty && results.last.index == index) {
+          results.last
+            ..status = 'timeout'
+            ..detail = sentence;
+        }
         ok = false;
         break;
       }

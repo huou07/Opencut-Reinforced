@@ -412,6 +412,42 @@ class ScenarioContractCase(unittest.TestCase):
                 self.assertIn("no visible text", reason)
                 self.assertNotIn("See exception logs above", reason)
 
+    def test_a_step_that_ran_out_of_time_names_itself(self) -> None:
+        # A timeout used to be the one failure the report could not name. The
+        # transcript row was still `ok` -- `_executeStep` never returns when its
+        # own deadline passes -- so `failure_reason` found no failing step, fell
+        # through to the log tail, and the verdict became
+        #   `OR UI scenario "echo-clip-scale300" failed: null`
+        # while the teardown's `'_pendingFrame == null': is not true` stood in for
+        # the reason. Three fixes hold this: the runner writes its timeout row,
+        # `failure_reason` reads it, and a step with no selector prints no `None`.
+        module = load()
+
+        class Completed:
+            returncode = 1
+            stdout = "  00:53 +0 -1: Some tests failed.\n"
+            stderr = ""
+
+        steps = [
+            {"index": 0, "op": "tap", "status": "ok"},
+            {"index": 1, "op": "pump", "status": "timeout",
+             "detail": "timed out after 48000 ms"},
+        ]
+        reason = module.failure_reason(steps, Completed(), "linux")
+        self.assertIn("step 1 (pump) timeout: timed out after 48000 ms", reason)
+        self.assertNotIn("None", reason)
+        self.assertNotIn("runner exited", reason)
+
+        # And a timed-out step that DID have a selector still names it.
+        steps[1] = {
+            "index": 1, "op": "scroll_until", "status": "timeout",
+            "selector": {"key": "inspector-echo-toggle"},
+            "detail": "timed out after 48000 ms (selector {key: inspector-echo-toggle})",
+        }
+        reason = module.failure_reason(steps, Completed(), "linux")
+        self.assertIn("step 1 (scroll_until) timeout:", reason)
+        self.assertIn("inspector-echo-toggle", reason)
+
     def test_a_run_with_no_transcript_still_reports_the_log_tail(self) -> None:
         # The other half: an app that died before the first step writes no step at
         # all, and the answer must still be the log rather than an empty sentence.
