@@ -5467,6 +5467,23 @@ hint block instead. `hitTestBehavior: HitTestBehavior.deferToChild` on the `Snac
 (`apps/or_app/lib/widgets/or_widgets.dart`) changed nothing, because the band's own
 coloured surface claims the hit before the row is reached; that attempt was reverted.
 
+**Measured again at 300 %, 2026-12-08** (`scripts/ui_scenarios/editor-journey.json` at
+`text_scale: 3.0`, 1440x900, tree dump taken with the message up):
+
+```
+scrollable 'Imported 0 of 1 selected files. 1 could not be imported. …'  0,635  1280x165
+button     'Import Media'                                              455,700   368x49
+```
+
+The band is 165 px tall and bottom-anchored, and the button sits inside it — 65 px from the band's
+top edge, i.e. under its first line. Two facts make this a position problem rather than a size one:
+a clamp to the 2.0 text scale the other panels now use would still leave the band covering
+`700…800`, and the band cannot be raised because the hint block above is at `top 811` in a 900 px
+window. The fix is the `guidance` slot the timeline toolbar already has
+(`EditorTimelinePanel.guidance`, `apps/or_app/lib/screens/editor_timeline_panel.dart:1670`), which
+today carries the guided step — so choosing it means deciding how two editor-scope messages share
+one inline slot, which is a design decision and not a clamp.
+
 It is not a dead end — the `+` menu also reaches import, and the message itself
 explains the failure — so it is recorded rather than patched. A fix means presenting
 editor-scope messages somewhere that is not the bottom band (the timeline toolbar
