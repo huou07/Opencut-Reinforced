@@ -8151,6 +8151,39 @@ controls (`editor-journey` still fails at `step 16 (tap) not_hittable: timeline-
 and the fix there is the `guidance` slot the timeline toolbar already has. That is unchanged by
 this section, which only stopped the shell from speaking when it had nothing to report.
 
+## 154. A travel step with a step count is a budget nobody renewed
+
+`echo-clip` failed at 3.0 with the least informative verdict the harness can print:
+
+```
+OR UI scenario "echo-clip-scale300" failed: null
+```
+
+`null` because the failure was not a step's: `scroll_until` ran out of TIME, the runner tore down
+the binding mid-frame, and the report's reason became
+`the linux runner exited 1 … binding.dart 3082:12 … '_pendingFrame == null': is not true`. The
+progress log named the truth:
+
+```
+2026-12-09T03:02:49.873348 step 15/30 scroll_until
+2026-12-09T03:03:37.884200 step 15 timed out          <- 48 s, the default 8 s budget plus settle
+```
+
+Four travels in this lane still carried `"steps": 24` / `12` / `16` — a count from before
+`scroll_until` stopped treating a count as a budget (§ the note in
+`apps/or_app/integration_test/or_ui_scenario_test.dart`: *"`steps` is no longer a budget"*). At
+3.0 the inspector's rows are two to three times taller, so the target needs more travelling than
+it did, and the step's real budget stayed at the default 8 000 ms. The step count was dead weight
+the scenario believed was a limit.
+
+The four travels now carry `budget_ms: 20000` and a stroke of `-800` px, with the dead `steps`
+removed. Passes at 1.0 and at 3.0.
+
+**The lesson for the harness, not just the lane:** a `scroll_until` that fails reports
+`no widget matched` or `never appeared`, and a `scroll_until` that runs out of time reports nothing
+at all — it takes the binding down with it and the report says `failed: null`. A campaign that
+only reads verdicts will file those two the same way.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See
