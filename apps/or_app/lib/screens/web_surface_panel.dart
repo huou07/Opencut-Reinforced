@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../design/or_colors.dart';
 import '../design/or_typography.dart';
 import '../design/or_spacing.dart';
+import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 import '../widgets/or_widgets.dart';
 
@@ -87,7 +88,10 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
         _failure = null;
       });
     } on ProjectGatewayException catch (error) {
-      if (mounted) setState(() => _failure = error.message);
+      // The code names the cause; the sentence table says it in words a person
+      // can act on. Printing `error.message` puts the engine's own fragment on
+      // screen, which the refusal-surface lane refuses.
+      if (mounted) setState(() => _failure = projectErrorMessage(error));
     }
   }
 
@@ -118,7 +122,7 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
         setState(() {
           _failure = error.code == 'WEB_BIND_FAILED'
               ? 'Port ${_port.text.trim()} is already in use on this machine.'
-              : error.message;
+              : projectErrorMessage(error);
         });
       }
     } finally {
