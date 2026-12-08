@@ -8179,6 +8179,12 @@ the scenario believed was a limit.
 The four travels now carry `budget_ms: 20000` and a stroke of `-800` px, with the dead `steps`
 removed. Passes at 1.0 and at 3.0.
 
+**It was not one lane.** The same dead count was in **eleven** travels across three more lanes —
+`effect-bypass` (5), `glow-and-grain` (3), `spin-zoom-blur` (3) — all with the 8 000 ms default.
+All eleven now name a `budget_ms: 20000` and double their stroke, and every one of the three lanes
+passes at 3.0 unchanged otherwise. A grep for `scroll_until` with `steps` is the check;
+`grep -c '"steps"' scripts/ui_scenarios/*.json` under a `scroll_until` line should be zero.
+
 **The lesson for the harness, not just the lane:** a `scroll_until` that fails reports
 `no widget matched` or `never appeared`, and a `scroll_until` that runs out of time reports nothing
 at all — it takes the binding down with it and the report says `failed: null`. A campaign that
