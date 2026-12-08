@@ -2520,6 +2520,81 @@ fn help_for_a_verb_the_cli_does_not_have_is_refused() {
 
 /// A group's help lists every verb under it, because that is what a person
 /// asking about `or export --help` wants.
+/// Every verb the usage block documents answers its own `--help` with exit 0 on stdout.
+///
+/// `or mcp --help` was the one verb that did not: `crates/or_cli/src/mcp.rs` answered
+/// `Err(usage())`, which is the shape of a REFUSAL — stderr, exit 2 — so a caller that
+/// checks an exit code read "asked for help" as "does not have help". Measured
+/// 2026-12-08 by asking each of the 137 documented verbs in turn: 136 answered exit 0,
+/// and this lane is what found the one that did not.
+///
+/// The verb list comes from the SHIPPED block, not from a constant, so a verb added to
+/// the block is covered the moment it ships.
+#[test]
+fn every_documented_verb_answers_its_own_help_on_stdout() {
+    let block = String::from_utf8_lossy(&run(&["--help"]).stdout).into_owned();
+    let mut verbs: Vec<String> = Vec::new();
+    for line in block.lines() {
+        let Some(rest) = line.trim_start().strip_prefix("or ") else {
+            continue;
+        };
+        // The first word is the noun or a bare verb; a `|` line names two spellings
+        // of one verb and both are asked, because both are advertised.
+        let mut words = rest.split_whitespace();
+        let Some(noun) = words.next() else { continue };
+        if noun.starts_with('<') || noun == "--help" {
+            continue;
+        }
+        let Some(second) = words.next() else {
+            // A one-word noun such as `version` has no sub-verb to ask about.
+            continue;
+        };
+        if second.starts_with('-') {
+            verbs.push(noun.to_owned());
+            continue;
+        }
+        // `<undo|redo>` names two spellings of one slot and both are advertised;
+        // the angle brackets are the block's way of saying "one of these".
+        let cleaned = second.trim_start_matches('<').trim_end_matches('>');
+        for spelling in cleaned.split('|') {
+            let spelling = spelling.trim_end_matches('>').trim_end_matches(';');
+            if !spelling.is_empty() {
+                verbs.push(format!("{noun} {spelling}"));
+            }
+        }
+    }
+    verbs.sort();
+    verbs.dedup();
+    assert!(
+        verbs.len() > 100,
+        "the block must document the whole surface, parsed {}",
+        verbs.len()
+    );
+
+    let mut refused = Vec::new();
+    for verb in &verbs {
+        let parts: Vec<&str> = verb.split_whitespace().collect();
+        let mut args = parts.clone();
+        args.push("--help");
+        let output = spawn(&args);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        // Exit 0 on stdout, with nothing on stderr. The SHAPE of the line is the
+        // verb's own business: `or mcp --help` prints its block with a `Usage:`
+        // heading and a sentence about what it serves, which is help, not a refusal.
+        let quiet = output.stderr.is_empty();
+        if !output.status.success() || stdout.trim().is_empty() || !quiet {
+            refused.push(format!(
+                "{verb} (exit {:?})",
+                output.status.code().unwrap_or(-1)
+            ));
+        }
+    }
+    assert!(
+        refused.is_empty(),
+        "these documented verbs do not answer their own help on stdout: {refused:?}"
+    );
+}
+
 #[test]
 fn help_for_a_group_lists_its_verbs() {
     let output = spawn(&["export", "--help"]);
@@ -7039,7 +7114,6 @@ fn a_loudness_correction_names_the_move_and_says_when_a_fader_cannot_make_it() {
 /// id's last word collides with several verbs (`media.add` against eight add-verbs) or
 /// with none (`shader.add` against `timeline add-shader`). Those two failure modes are
 /// asserted here by name so a future reader knows why the table is not a regex.
-#[test]
 /// The reading half of the catalog answers its own help, and the pairing cannot drift.
 ///
 /// `or queries --json` publishes eleven ids and every one of them answered

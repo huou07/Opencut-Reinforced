@@ -7021,6 +7021,49 @@ above still fails it.
 `cargo test --workspace` → 98 `test result: ok` blocks, 0 failures;
 `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo fmt --all`.
 
+## 131. One documented verb answered "help" with a refusal
+
+With both catalogs paired (sections 125 and 130), the next question was whether the
+BLOCK itself is honest: is every verb `or --help` prints able to answer `--help`? A
+lane now asks each of the 137 documented verbs in turn and checks exit 0, something on
+stdout and nothing on stderr. One failed:
+
+```
+$ or mcp --help; echo $?
+Usage:
+  or mcp --descriptor PATH
+  or mcp --pointer PATH
+
+Serves Model Context Protocol tools over stdio for …
+2
+```
+
+Exit 2 with the text on STDERR. That is the shape of a refusal — it is exactly what
+`no help for `or timeline frobnicate`` looks like — so `or mcp --help` read as "this
+verb does not have help" to any caller that checks an exit code, while the verb
+obviously does: it had just printed it. The cause is one line in
+`crates/or_cli/src/mcp.rs`: `"-h" | "--help" => return Err(usage())`. `mcp::run` is
+dispatched before the general `--help` block in `crates/or_cli/src/main.rs:12`, so it
+never reaches `help_lines_for` and answers in its own error channel.
+
+**The fix** keeps the text and changes the channel: a new `print_help()` in
+`crates/or_cli/src/mcp.rs` writes the block to stdout and the arm returns `Ok(())`.
+
+**The lane** is `crates/or_cli/tests/commands.rs::every_documented_verb_answers_its_own_help_on_stdout`.
+It parses the verbs out of the SHIPPED `or --help` block rather than a constant, so a
+verb added to the block is covered the moment it ships; it expands `<undo|redo>`
+spellings so both are asked; and it asserts only the CHANNEL — exit status, non-empty
+stdout, empty stderr — not the shape of the line, because `or mcp --help` answers with
+a `Usage:` heading and a paragraph explaining what it serves, which is help and not
+the same shape as `or timeline tracks --help`.
+
+**Proven red** by restoring `Err(usage())`:
+`these documented verbs do not answer their own help on stdout: ["mcp (exit 2)"]`.
+
+**Verification.** `cargo test -p or_cli --test commands` → 79 passed;
+`cargo test --workspace` → 98 `test result: ok` blocks, 0 failures;
+`cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo fmt --all`.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

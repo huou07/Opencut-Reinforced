@@ -45,7 +45,14 @@ pub(super) fn run(args: &[OsString]) -> Result<(), String> {
                 pointer = Some(PathBuf::from(value));
             }
             "-h" | "--help" => {
-                return Err(usage());
+                // Asked for help, so answer with help: exit 0 and stdout, which is
+                // what every other verb does. `Err(usage())` answered on stderr with
+                // exit 2 -- the shape of a REFUSAL -- so `or mcp --help` read as a
+                // failure to every caller that checks an exit code, and it was the
+                // one documented verb in the block that did. Measured 2026-12-08 by
+                // asking each of the 137 documented verbs for its own help.
+                self::print_help()?;
+                return Ok(());
             }
             other => return Err(format!("unknown option: {other}\n\n{}", usage())),
         }
@@ -86,6 +93,13 @@ pub(super) fn run(args: &[OsString]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Prints the MCP block on stdout, the way every other verb answers `--help`.
+fn print_help() -> Result<(), String> {
+    use std::io::Write;
+    let mut stdout = std::io::stdout();
+    writeln!(stdout, "{}", usage()).map_err(|error| format!("could not write help: {error}"))
 }
 
 fn usage() -> String {
