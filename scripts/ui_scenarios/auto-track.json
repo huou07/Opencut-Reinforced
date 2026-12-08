@@ -10,22 +10,89 @@
     "copy:crates/or_media/tests/fixtures/tiny_h264_aac.mp4"
   ],
   "steps": [
-    { "op": "shot", "name": "home" },
-    { "op": "tap", "selector": { "key": "nav-projects" } },
-    { "op": "tap", "selector": { "key": "projects-new-project" } },
-    { "op": "enter_text", "selector": { "key": "new-project-name" }, "value": "Auto track review" },
-    { "op": "tap", "selector": { "key": "confirm-new-project" } },
-    { "op": "wait_label", "label": "No timeline tracks" },
-    { "op": "tap", "selector": { "key": "media-import" } },
-    { "op": "picker", "next": "media" },
-    { "op": "wait_label", "label": "tiny_h264_aac.mp4" },
-    { "op": "tap", "selector": { "key_regex": "^media-add-timeline-.*$" } },
-    { "op": "wait_label", "label": "Insert Clip" },
-    { "op": "tree", "name": "auto-track-dialog" },
-    { "op": "shot", "name": "auto-track-dialog" },
-    { "op": "tap", "selector": { "key": "timeline-confirm-insert" } },
-    { "op": "wait_label", "label": "1 track" },
-    { "op": "tree", "name": "auto-track-inserted" },
-    { "op": "shot", "name": "auto-track-inserted" }
+    {
+      "op": "shot",
+      "name": "home"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "nav-projects"
+      }
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "projects-new-project"
+      }
+    },
+    {
+      "op": "enter_text",
+      "selector": {
+        "key": "new-project-name"
+      },
+      "value": "Auto track review"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "confirm-new-project"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label": "No timeline tracks"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "media-import"
+      }
+    },
+    {
+      "op": "picker",
+      "next": "media"
+    },
+    {
+      "op": "wait_label",
+      "label": "tiny_h264_aac.mp4"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key_regex": "^media-add-timeline-.*$"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label": "Insert Clip"
+    },
+    {
+      "op": "tree",
+      "name": "auto-track-dialog"
+    },
+    {
+      "op": "shot",
+      "name": "auto-track-dialog"
+    },
+    {
+      "op": "tap",
+      "selector": {
+        "key": "timeline-confirm-insert"
+      }
+    },
+    {
+      "op": "wait_label",
+      "label": "Video track V1, 1 clips",
+      "budget_ms": 20000
+    },
+    {
+      "op": "tree",
+      "name": "auto-track-inserted"
+    },
+    {
+      "op": "shot",
+      "name": "auto-track-inserted"
+    }
   ]
 }

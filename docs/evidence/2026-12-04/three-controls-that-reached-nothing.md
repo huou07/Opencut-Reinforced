@@ -7731,6 +7731,43 @@ that reports 40 red lanes is a report nobody actions. Once the list is down to t
 that genuinely need a different layout, the same pattern as `or_ui.py sweep` should carry
 it.
 
+## 144. A lane that asserted a sentence about the timeline from the Inspector
+
+`scripts/ui_scenarios/auto-track.json` waited for `1 track` after confirming an insert.
+At the largest text setting the lane stopped at `step 14 (wait_label) … no control labelled
+/1 track/ appeared within 8000ms` — and raising the budget to 30 s did not help, while the
+same lane passed at 1.0 and at 2.0.
+
+It is not a product defect, and the tree dump is what says so. At 1280x800 with
+`text_scale: 3.0` after the insert, the node IS present:
+
+```
+structure 'Timeline\n1 track · 1 clip'   left 972 top 594 width 296 height 104
+button    'Video track V1, 1 clips, active, unlocked, not solo, position 1 of 1'
+                                          left 0   top 631 width 368 height 58
+```
+
+The first of those is the INSPECTOR's summary row, and at 3.0 the inspector's own scroll
+view puts it at y=594 while the viewport it scrolls inside ends at 518 — so the node is
+offstage, and `find.bySemanticsLabel` (which the harness's `wait_label` uses) skips
+offstage nodes while the tree dump keeps them. The timeline's real track row is at y=631
+inside the timeline and is reachable.
+
+**So the lane asked the wrong surface a question about the timeline.** It now waits for
+`Video track V1, 1 clips` — the timeline's own row — with a 20 s budget, and passes at 1.0,
+2.0 and 3.0. `scripts/ui_scenarios/auto-track.json` unchanged in every other step.
+
+**The class this belongs to, and the rule it adds.** A `wait_label` is a question about what
+the CURRENT viewport can reach, not about what exists; at a larger text setting a summary
+that used to be on screen moves out of it, and the lane reports a missing control where the
+product drew it one scroll away. Two things follow, and both are cheap:
+
+* a lane that waits for a summary row should wait for the thing the row summarises, which
+  is inside its own scroll view and does not move when another panel's furniture grows;
+* when a 3.0 probe fails on a `wait_label`/`expect` that passes at 2.0, the tree dump — not
+  a longer budget — is what separates "offstage" from "absent". `pump` plus `tree` costs one
+  run; a budget of 30 s costs thirty seconds and answers nothing.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See
