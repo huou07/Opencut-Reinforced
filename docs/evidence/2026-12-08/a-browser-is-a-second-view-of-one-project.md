@@ -92,10 +92,13 @@ Screenshots captured at 1600×1000 and 380×900; the wide capture is
 
 `dpkg-deb: error: control directory has bad permissions 700 (must be >=0755 and <=0775)`).
 
+Built from the tree at `90c7ea6b4af3` (`scripts/package_linux_deb.sh` suffixes the
+version with the source SHA it is given, so the version names that build):
+
 ```
-dist/opencut-reinforced_20261208-remote-web-amd64.deb   22 415 020 bytes
-sha256 c46623ecd5885d20fc8f8380b6318cd2cbfb20ff1abd89f26c721d64ecd41724
-Version: 0.1.32+bb66e23ad904
+dist/opencut-reinforced_20261208-remote-web-amd64.deb   22 416 536 bytes
+sha256 110f2d4a408f9909e2a8d41a756308db56356604ed4b97cedaa6c92d876982b3
+Version: 0.1.32+90c7ea6b4af3
 ```
 
 The package carries 69 entries, including `opt/opencut-reinforced/lib/libor_app_bridge.so`
