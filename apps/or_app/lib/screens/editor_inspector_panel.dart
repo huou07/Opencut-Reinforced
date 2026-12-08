@@ -4841,6 +4841,18 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
               child: Text(
                 _error!,
                 key: const ValueKey('inspector-error'),
+                // Three lines, then the ellipsis. The commit bar is pinned under
+                // a scrollable list, so a sentence that grows without a bound
+                // makes the bar taller than the panel and the whole Column draws
+                // past its own bottom edge. Measured 2026-12-08 on a 320-wide
+                // window at the largest text setting, mid-drag: `A RenderFlex
+                // overflowed by 14 pixels on the bottom` from the Column in this
+                // file — the bar measured 143 px without a message and the
+                // sentence at 3.0 adds more than the list's leftovers. The same
+                // call as the shared snackbar: a message nobody can read because
+                // it is clipped is worse than one that ellipsises.
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   color: Theme.of(context).colorScheme.error,
                   fontSize: OrType.tinySize,

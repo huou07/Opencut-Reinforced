@@ -7768,6 +7768,60 @@ product drew it one scroll away. Two things follow, and both are cheap:
   a longer budget — is what separates "offstage" from "absent". `pump` plus `tree` costs one
   run; a budget of 30 s costs thirty seconds and answers nothing.
 
+## 145. The commit bar's message had no height, and the panel paid for it
+
+The third lane of the 300 % campaign, `cross-track-move`, stopped mid-drag:
+
+```
+step 17 (drag) {'key_regex': '^timeline-clip-[0-9a-f-]+$'}
+  A RenderFlex overflowed by 14 pixels on the bottom.
+  Column Column:…/apps/or_app/lib/screens/editor_inspector_panel.dart:4916
+```
+
+Fourteen pixels, twice in a measurement run and only after the drag began, which is what
+made it hard to place: the drag puts a REFUSAL in the panel's commit bar, and that bar is
+pinned under a scrollable list so every pixel it takes is the list's loss.
+
+Measured directly with a widget probe at 320x350 and `text_scale: 3.0` plus the refusal
+showing: header 52 px, divider 1 px, footer **143 px**, and the list it leaves 154 px — the
+panel is 350. The sentence (`Enter values within the supported ranges. Percentages may use
+decimals.`) had no `maxLines` and no `overflow`, so at 3.0 it wraps to as many lines as the
+width needs and the `Column` draws past its own bottom.
+
+The fix is the same call the shared snackbar already made (§87): `maxLines: 3` and
+`overflow: TextOverflow.ellipsis` on the refusal. A message nobody can read because it is
+clipped is worse than one that ellipsises, and the reason is in the code.
+
+**The lane is `apps/or_app/test/inspector_footer_scale_test.dart`**, and it took four
+attempts to make honest, which is worth recording because each attempt failed for a
+different reason:
+
+* tapping Apply with an empty string did nothing, because the panel's formatter rejects a
+  value outside the field's range before Apply ever reads it — the reachable refusal is an
+  EMPTY field, which the formatter allows as a partial entry and `_readSettings` cannot
+  parse;
+* `enterText` on a field that is off screen throws `Bad state: No element` from
+  `WidgetTester.showKeyboard`, so the field has to be scrolled into view inside
+  `inspector-scroll` first;
+* the overflow only happens with the message present, so an assertion that merely pumps the
+  panel passes against the unfixed code — that is why the lane types, applies, and only then
+  asserts.
+**Proven red** by removing the two lines from the refusal: `A RenderFlex overflowed by 334
+pixels on the bottom` at `editor_inspector_panel.dart:4926` — 334, not 14, because the lane
+holds a longer message than the journey's drag did, and the difference is the point: the bar
+had no height at all, and the journey happened to catch it at 14.
+
+**`scripts/ui_scenarios/cross-track-move.json`** now passes at 3.0 unchanged, and its 1.0 run
+is unaffected.
+
+**What this adds to the campaign.** Three lanes at 3.0 so far — `assistant-panel` (§143),
+`auto-track` (§144, a lane defect), `cross-track-move` (this one) — and each found something
+the 200 % passes could not: a six-line composer that took 291 px of a 440 px panel, a
+sentence asserted from the wrong surface, and a pinned bar whose message had no bound. The
+pattern behind all three is one sentence: **a height that a text setting can change must be
+a minimum, a share, or a bound — never a constant.** Sixty-odd wide lanes have still not
+been run at 3.0.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See
