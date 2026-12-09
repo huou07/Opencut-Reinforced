@@ -660,9 +660,51 @@ class RemoteProjectGateway implements ProjectGateway {
   /// advances. A page therefore follows the window's playhead rather than owning a
   /// second one — two clocks on one project is how a browser and a window come to
   /// disagree about where the edit is.
+  ///
+  /// Two floors keep that from becoming a poll: one read in flight at a time, and at
+  /// most one read per [_previewStateInterval]. Measured on Debian 13 before them —
+  /// 16 ms ticks, uncompressed — **122 reads in 2 s** of pumped frames, each an HTTP
+  /// request the host answers on one thread, for a playhead the window's runtime only
+  /// advances when it renders.
   @override
-  Future<ProjectPreviewState> previewTick(ProjectSessionHandle session) =>
-      previewState(session);
+  Future<ProjectPreviewState> previewTick(ProjectSessionHandle session) async {
+    final inFlight = _previewInFlight;
+    if (inFlight != null) return inFlight;
+    final cached = _lastPreviewState;
+    final readAt = _lastPreviewAt;
+    if (cached != null &&
+        readAt != null &&
+        now().difference(readAt) < _previewStateInterval) {
+      return cached;
+    }
+    final read = previewState(session).then((state) {
+      _lastPreviewState = state;
+      _lastPreviewAt = now();
+      return state;
+    });
+    _previewInFlight = read;
+    try {
+      return await read;
+    } finally {
+      _previewInFlight = null;
+    }
+  }
+
+  /// The shortest gap between two reads of the host's transport.
+  ///
+  /// 32 ms is exactly two ticks of the window's 16 ms clock: a floor of 33 ms measured
+  /// here turned into 48 ms in practice, because a tick that lands one microsecond early
+  /// is served from the cache and the next one is the third tick — 20 reads a second
+  /// rather than 30 (measured in `test/remote_preview_tick_test.dart`).
+  static const Duration _previewStateInterval = Duration(milliseconds: 32);
+
+  Future<ProjectPreviewState>? _previewInFlight;
+  ProjectPreviewState? _lastPreviewState;
+  DateTime? _lastPreviewAt;
+
+  /// The clock the interval is measured with, injectable so a lane can move it.
+  @visibleForTesting
+  DateTime Function() now = DateTime.now;
 
   /// The timeline's markers, one page at a time.
   ///

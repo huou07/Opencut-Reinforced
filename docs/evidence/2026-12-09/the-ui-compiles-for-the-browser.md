@@ -485,6 +485,25 @@ not understand being skipped, and artifacts being a named gap rather than a thro
 **VM** lane, so it runs on all three hosts — the browser boot lane could not have made these
 assertions without a driver.
 
+## The transport's clock, measured before it was believed
+
+`editor_viewer_panel.dart:441` ticks `previewTick` on a **16 ms** timer. Over the surface
+each tick is an HTTP request the host answers on one thread, so the shell lane counted
+them: **122 reads in 2 s** of pumped frames, for a playhead the window's runtime only
+advances when it renders.
+
+Two floors in `previewTick` now, and a lane that counts both:
+
+- one read in flight at a time — six ticks issued before a slow read answers make **one**
+  request and six callers get its answer;
+- at most one read per **32 ms**. 33 ms was tried first and measured as **20 reads a
+  second**, not 30: a tick landing a microsecond early is served from the cache, so the
+  next read is the *third* tick. 32 ms is exactly two ticks, and the lane asserts 30 reads
+  for 60 ticks rather than "fewer than 60".
+
+The clock is injectable (`@visibleForTesting DateTime Function() now`) because the rate is
+a fact about a clock, not about wall time in a test runner.
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the
