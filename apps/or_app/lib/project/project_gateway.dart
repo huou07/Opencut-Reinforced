@@ -1672,6 +1672,7 @@ class ProjectTrackEffect {
     this.radiusMilli,
     this.levels,
     this.bypassed = false,
+    this.parameters,
   });
 
   final String id;
@@ -1680,14 +1681,32 @@ class ProjectTrackEffect {
   final int? levels;
   final bool bypassed;
 
+  /// The parameters exactly as the project stores them, when this effect was READ.
+  ///
+  /// An effect is stored tagged — `{"kind": "brightness", "parameters":
+  /// {"amount_milli": -200}}` — and the flat fields above are the app's view of the
+  /// same values. A surface that writes the stack back has to produce the tagged
+  /// form, and the parameter NAMES belong to the engine: brightness takes an i16
+  /// `amount_milli` where contrast takes a u16 of the same name, and a blur takes a
+  /// radius. Carrying the map it read means the page restates a grade without a
+  /// second copy of that table here; an effect built by the app leaves this null and
+  /// a write says so rather than guessing.
+  final Map<String, Object?>? parameters;
+
   ProjectTrackEffect copyWith({bool? bypassed}) => ProjectTrackEffect(
     id: id,
     amountMilli: amountMilli,
     radiusMilli: radiusMilli,
     levels: levels,
     bypassed: bypassed ?? this.bypassed,
+    parameters: parameters,
   );
 
+  /// Equal when the VALUES match, whichever parameter names carried them.
+  ///
+  /// [parameters] is the engine's spelling of the same numbers, so two effects that
+  /// differ only there are the same effect and a Map's identity comparison would say
+  /// otherwise.
   @override
   bool operator ==(Object other) =>
       other is ProjectTrackEffect &&

@@ -279,7 +279,38 @@ class RemoteProjectGateway implements ProjectGateway {
       bus: value['bus'] is String ? value['bus']! as String : null,
       sendBasisPoints: _integer(value, 'send_basis_points', fallback: 0),
       sendIsPreFader: _flag(value, 'send_is_pre_fader'),
+      effects: _trackEffects(value['effects']),
     );
+  }
+
+  /// The track's grade, in the tagged form the project stores.
+  ///
+  /// The map is kept verbatim beside the flat fields: a write has to hand the engine
+  /// back what it read, and the parameter names are the engine's to choose.
+  List<ProjectTrackEffect> _trackEffects(Object? value) {
+    if (value is! List<Object?>) return const [];
+    return [
+      for (final entry in value)
+        if (entry is Map<String, Object?>)
+          ProjectTrackEffect(
+            id: _string(entry, 'kind'),
+            amountMilli: _parameters(entry)['amount_milli'] is int
+                ? _parameters(entry)['amount_milli']! as int
+                : null,
+            radiusMilli: _parameters(entry)['radius_milli'] is int
+                ? _parameters(entry)['radius_milli']! as int
+                : null,
+            levels: _parameters(entry)['levels'] is int
+                ? _parameters(entry)['levels']! as int
+                : null,
+            parameters: _parameters(entry),
+          ),
+    ];
+  }
+
+  Map<String, Object?> _parameters(Map<String, Object?> entry) {
+    final value = entry['parameters'];
+    return value is Map<String, Object?> ? value : const {};
   }
 
   String _string(Map<String, Object?> answer, String key, {String? fallback}) {
@@ -782,6 +813,95 @@ class RemoteProjectGateway implements ProjectGateway {
     'clip_ids': clipIds,
     'delta': _timeArguments(delta),
   }, session);
+
+  /// Writes one track's state, starting from the state the project holds.
+  ///
+  /// `TrackState` is `deny_unknown_fields` and replaces the WHOLE state, so a command
+  /// that writes one field must first read the rest — the same rule the CLI and the
+  /// window's own path follow, and the reason a fader move must not erase a grade. The
+  /// read is a query against the host rather than the page's last model: the model is
+  /// what the page drew, and the merge has to start from what the project stores.
+  ///
+  /// The flags are honoured as the host honours them: an untouched stack, bus, share or
+  /// tap keeps the value the project has, and the share is DERIVED from the routing the
+  /// write produced — a track that left a bus cannot keep a share it can no longer
+  /// express, and a track that joined one without naming a share is all the way in.
+  @override
+  Future<ProjectActionResult> setTimelineTrackState(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required ProjectTimelineTrackState state,
+  }) async {
+    final tracks = await listTimelineTracks(session);
+    ProjectTimelineTrackState? now;
+    for (final track in tracks.items) {
+      if (track.trackId == trackId) now = track.state;
+    }
+    if (now == null) {
+      throw ProjectGatewayException(
+        'TIMELINE_TRACK_NOT_FOUND',
+        'the host does not have a track $trackId to write',
+      );
+    }
+    return _actionFromCommand('timeline.track.set_state', {
+      'track_id': trackId,
+      'state': _wholeTrackState(state, now),
+    }, session);
+  }
+
+  /// One track's state as the engine's `TrackState` reads it.
+  ///
+  /// Every field is sent because the struct refuses unknown keys and replaces itself
+  /// whole; the flags decide WHICH value each field carries, not whether it is sent.
+  Map<String, Object?> _wholeTrackState(
+    ProjectTimelineTrackState state,
+    ProjectTimelineTrackState now,
+  ) {
+    final stack = state.updateEffects ? state.effects : now.effects;
+    final effects = <Map<String, Object?>>[];
+    var bypassed = 0;
+    for (final (index, effect) in stack.indexed) {
+      final parameters = effect.parameters;
+      if (parameters == null) {
+        // Refusing is the honest answer: the page can restate a grade it read, and
+        // the parameter names belong to the engine, so inventing one here would be a
+        // second copy of that table — wrong the first time an effect gains a field.
+        throw ProjectGatewayException(
+          'WEB_EFFECT_NOT_RESTATED',
+          'the page can restate a grade it read from the host, but not invent one: '
+              '"${effect.id}" arrived without the parameters the engine stores',
+        );
+      }
+      effects.add({'kind': effect.id, 'parameters': parameters});
+      if (effect.bypassed) bypassed |= 1 << index;
+    }
+    final bus = state.updateBus ? state.bus : now.bus;
+    final send = switch ((bus, state.updateSend)) {
+      (null, _) => 0,
+      (_, true) => state.sendBasisPoints,
+      (_, false) when now.bus == bus => now.sendBasisPoints,
+      _ => 10000,
+    };
+    final preFader =
+        bus != null &&
+        (state.updateSendPreFader
+            ? state.sendIsPreFader
+            : now.bus == bus && now.sendIsPreFader);
+    return {
+      'locked': state.locked,
+      'visible': state.visible,
+      'muted': state.muted,
+      'solo': state.solo,
+      'gain_millidecibels': state.gainMillidecibels,
+      'pan_basis_points': state.panBasisPoints,
+      'effects': effects,
+      'bypassed': bypassed,
+      'bus': bus,
+      'send_basis_points': send,
+      'send_is_pre_fader': preFader,
+    };
+  }
 
   /// Adds an empty track of one kind to the end of the timeline.
   ///

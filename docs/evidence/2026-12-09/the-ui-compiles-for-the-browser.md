@@ -780,6 +780,65 @@ exactly two keys) and `::a removal names the track, and a move names where it la
 **Proven red** by removing the overrides:
 `Unsupported operation: Symbol("addTimelineTrack") is not routed to the host yet`.
 
+## The mixer, where a write has to read first
+
+`timeline.track.set_state` is the command behind every mixer control — mute, solo, lock,
+visibility, the fader, the pan, the bus, the share, the tap — and its argument is a WHOLE
+`TrackState`:
+
+```rust
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrackState { locked: bool, visible: bool, muted: bool, solo: bool, … }
+```
+
+`deny_unknown_fields` plus a whole-state replacement means a page that sent only the field
+whose control moved would erase the grade, the bus and the share beside it. The window's
+own path already reads the track first for this reason (`merged_track_state` in
+`crates/or_app_bridge/src/api/timeline.rs`), and the CLI does the same; the browser has no
+file to read, so it asks the host for `timeline.tracks` and merges against that answer
+rather than against the page's last drawn model. One extra query per track write is the
+price of not losing the fields nobody touched.
+
+The flags decide WHICH value each field carries, not whether it is sent:
+`updateEffects`/`updateBus`/`updateSend`/`updateSendPreFader` mean "the caller restated
+this", and the host's own rules were mirrored verbatim — a track that leaves a bus has its
+share zeroed and its tap cleared (the state validation refuses a share with no bus, and a
+tap that taps nothing), and a track that joins a bus without naming a share is all the way
+in (`10_000`), because `0` would mean the group hears nothing.
+
+The one thing the page cannot do is invent a grade. An effect is stored tagged:
+`{"kind": "brightness", "parameters": {"amount_milli": -200}}`, and the parameter names
+belong to the engine — brightness takes an i16 `amount_milli` where contrast takes a u16 of
+the same name and a blur takes a radius. `EffectReference::from_wire_values` is how the
+window's path rebuilds one from flat values, and it lives in the core. Rather than a second
+copy of that table in Dart, `ProjectTrackEffect` now carries the `parameters` map it READ,
+and a write hands that map back verbatim. An effect the app built itself has no map, and
+`setTimelineTrackState` refuses by name instead of guessing:
+
+```
+WEB_EFFECT_NOT_RESTATED — the page can restate a grade it read from the host, but not
+invent one: "glow" arrived without the parameters the engine stores
+```
+
+That is a real limit and it is written down rather than hidden: a browser page can change
+mix levels and switches on a track that has a grade, and cannot yet add a grade of its own.
+
+Lanes: `apps/or_app/test/remote_track_state_test.dart` (5) — a mute toggle restates the
+grade, the bus and the pre-fader tap it read; a restated grade is tagged and its bypass
+becomes one bit (`bypassed: 1`); an invented effect is refused by name with nothing sent;
+leaving a bus zeroes the share and clears the tap; joining one without naming a share is
+`10_000`. `apps/or_app/test/remote_timeline_tracks_test.dart::a grade the host stored is
+read back with its parameters` covers the decoder, which had been dropping `effects`
+entirely. **Proven red** twice: merging against defaults instead of the host's answer gives
+`Expected: [{'kind': 'brightness', 'parameters': {'amount_milli': -200}}] / Actual: []`
+("a fader move must not erase the grade beside it"), and dropping the decoder's `effects`
+read gives `Bad state: No element`.
+
+`test/fixtures/timeline-tracks-graded.json` is a real body: a project whose one video track
+carries a brightness grade, a −600 millidecibel fader, a named bus, a 40 % send and a
+pre-fader tap, printed by `or timeline tracks --project … --json` on 2026-12-10.
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the

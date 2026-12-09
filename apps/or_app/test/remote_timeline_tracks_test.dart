@@ -78,6 +78,29 @@ void main() {
     expect(tracks.projectId, fixture['project_id']);
   });
 
+  test('a grade the host stored is read back with its parameters', () async {
+    final file = File('test/fixtures/timeline-tracks-graded.json');
+    final fixture = jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+    final gateway = RemoteProjectGateway(transport: _Host(fixture));
+
+    final track = (await gateway.listTimelineTracks(
+      await gateway.openProject(''),
+    )).items.single;
+
+    expect(track.state.gainMillidecibels, -600);
+    expect(track.state.bus, 'fd46dcaa-c74c-45b5-82fa-47d9dc2acc35');
+    expect(track.state.sendBasisPoints, 4000);
+    expect(track.state.sendIsPreFader, isTrue);
+    final effect = track.state.effects.single;
+    expect(effect.id, 'brightness');
+    expect(effect.amountMilli, -200);
+    expect(
+      effect.parameters,
+      {'amount_milli': -200},
+      reason: 'the engine owns the parameter names, so a write has to hand back what it read',
+    );
+  });
+
   test('the query asks for the version the decoder reads', () async {
     final transport = _Host(_fixture());
     final gateway = RemoteProjectGateway(transport: transport);
