@@ -456,6 +456,35 @@ Two suspects worth bisecting next, both reachable from the boot path:
 and `apps/or_app/lib/main.dart:185` (`workspaceReader: workspaceReader ?? readWorkspaceFromBridge`,
 whose default names a bridge function a browser does not have).
 
+## The first press, and the four methods it named in order
+
+Pressing the browser's one row did nothing: `_openProjectLocation` began with
+`_checkFileLifecycleAvailable()`, whose picker `isSupported` is false in a browser, so the
+press was refused with a sentence about project storage. The row is not a file — it is the
+session the window already has open — so the shell now attaches for a row with no path:
+`openProject('')`, then `_startProject(session, '', notice: null)`, and the file lifecycle
+below it (picker, recovery inspection, recency) is skipped for that case.
+
+Driving the real `OrApp` against a replay host, then letting the shell say what it wanted,
+named the rest in order rather than by guess:
+
+| What broke | What it wanted |
+|---|---|
+| `Symbol("watch")` | `/api/events` — `watch()` now maps the host's announcements into `ProjectHostEvent` |
+| `Symbol("watchMediaArtifacts")` | nothing: the surface does not announce artifacts, so the stream is empty and the gap is named |
+| `Symbol("previewTick")` | `/api/preview/state` — the page follows the *window's* playhead instead of owning a second clock |
+| timeline error | `timeline.markers` — a page with no marker route drew a timeline with no markers |
+
+`listTimelineMarkers` is the fifth read model (fixture `apps/or_app/test/fixtures/timeline-markers.json`,
+one "Chapter one" marker at 2/1), with a Rust contract lane and four Dart lanes (the marker's
+label and exact time, an announcement becoming the window's event, a frame this build does
+not understand being skipped, and artifacts being a named gap rather than a throw).
+
+`apps/or_app/test/the_shell_reaches_the_host_test.dart` holds the whole path: press the row,
+`/api/session` is asked, the editor draws the host's project, and the timeline loads. It is a
+**VM** lane, so it runs on all three hosts — the browser boot lane could not have made these
+assertions without a driver.
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the

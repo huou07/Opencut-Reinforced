@@ -344,13 +344,24 @@ void main() {
     () async {
       final gateway = _gateway(_RecordingTransport(const {}));
       expect(
-        () => gateway.listTimelineMarkers(_Session(), offset: 0, limit: 10),
+        () => gateway.importMedia(
+          _Session(),
+          ProjectReadModel(
+            projectId: 'a7f1',
+            projectInstanceId: 'b8e2',
+            revision: BigInt.one,
+            name: 'One',
+            dirty: false,
+            descriptorPath: '',
+          ),
+          '/home/somebody/clip.mp4',
+        ),
         throwsA(
           isA<UnsupportedError>().having(
             (e) => e.message,
             'message',
             allOf(
-              contains('listTimelineMarkers'),
+              contains('importMedia'),
               contains('remote-web-shares-the-window'),
             ),
           ),

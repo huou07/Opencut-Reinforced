@@ -509,6 +509,45 @@ fn the_media_query_answers_the_page_shape_the_page_reads() {
     }
 }
 
+/// The marker page, in the shape the page decodes.
+///
+/// The Dart lane `apps/or_app/test/remote_timeline_markers_test.dart` decodes
+/// `apps/or_app/test/fixtures/timeline-markers.json`, captured from
+/// `or timeline markers --json` on 2026-12-09.
+#[test]
+fn the_marker_query_answers_the_page_shape_the_page_reads() {
+    let fixture = Fixture::new("web-marker-shape");
+    let server = start(&fixture);
+    let (project_id, instance_id) = fixture.ids();
+
+    let envelope = serde_json::json!({
+        "kind": "query",
+        "request": {
+            "query_id": "timeline.markers",
+            "schema_version": 1,
+            "project_id": project_id,
+            "project_instance_id": instance_id,
+            "arguments": { "offset": 0, "limit": 100 },
+        },
+    });
+    let reply = post(
+        server.address(),
+        "/api/query",
+        &serde_json::to_vec(&envelope).unwrap(),
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    let page = &decoded["result"]["timeline_marker_page"];
+    for key in ["items", "total_count", "offset", "limit"] {
+        assert!(!page[key].is_null(), "{key} is missing from {page}");
+    }
+}
+
 #[test]
 fn the_query_route_answers_the_envelope_the_page_unwraps() {
     let fixture = Fixture::new("web-page-shape");

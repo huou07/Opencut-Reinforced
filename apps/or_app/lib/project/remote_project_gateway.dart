@@ -628,6 +628,105 @@ class RemoteProjectGateway implements ProjectGateway {
     return ProjectActionResult(succeeded: true, view: await summary(session));
   }
 
+  /// The host's announcements, as the window's own event type.
+  ///
+  /// `/api/events` names the kind the host already uses, so the mapping is a
+  /// rename rather than a translation — and each announcement carries the revision it
+  /// left behind, which is what keeps `command`'s `expected_project_revision` from
+  /// going stale on a page that is being edited from two places.
+  @override
+  Stream<ProjectHostEvent> watch(ProjectSessionHandle session) async* {
+    await ensureAttached();
+    await for (final frame in transport.events()) {
+      final event = RemoteHostEvent.tryParse(frame);
+      if (event == null) continue;
+      revision = event.projectRevision;
+      dirty = event.dirty;
+      yield ProjectHostEvent(
+        sequence: BigInt.from(event.sequence),
+        kind: event.kind,
+        projectId: projectId,
+        projectInstanceId: projectInstanceId,
+        revision: BigInt.from(event.projectRevision),
+        dirty: event.dirty,
+      );
+    }
+  }
+
+  /// One frame of the transport's clock.
+  ///
+  /// The window's viewer ticks this every 16 ms; over the surface it is a read of
+  /// `/api/preview/state`, which is what the host publishes when its own runtime
+  /// advances. A page therefore follows the window's playhead rather than owning a
+  /// second one — two clocks on one project is how a browser and a window come to
+  /// disagree about where the edit is.
+  @override
+  Future<ProjectPreviewState> previewTick(ProjectSessionHandle session) =>
+      previewState(session);
+
+  /// The timeline's markers, one page at a time.
+  ///
+  /// A marker is a label and an exact time, and the page has nowhere else to get them:
+  /// the track list does not carry markers, and a marker strip drawn without them would
+  /// silently show none.
+  @override
+  Future<ProjectTimelineMarkerPage> listTimelineMarkers(
+    ProjectSessionHandle session, {
+    required int offset,
+    required int limit,
+  }) async {
+    await ensureAttached();
+    final result = await query('timeline.markers', {
+      'offset': offset,
+      'limit': limit,
+    });
+    final page = result['timeline_marker_page'];
+    if (page is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_MARKERS_UNREADABLE',
+        'the host did not page the timeline\'s markers',
+      );
+    }
+    _takeRevision(result);
+    final items = page['items'];
+    return ProjectTimelineMarkerPage(
+      projectId: _string(result, 'project_id', fallback: projectId),
+      projectInstanceId: _string(
+        result,
+        'project_instance_id',
+        fallback: projectInstanceId,
+      ),
+      projectRevision: BigInt.from(revision),
+      items: [
+        if (items is List<Object?>)
+          for (final value in items)
+            if (value is Map<String, Object?>)
+              ProjectTimelineMarker(
+                markerId: _string(value, 'marker_id'),
+                timelineTime: _rational(value['timeline_time']),
+                label: _string(value, 'label'),
+              ),
+      ],
+      totalCount: _integer(page, 'total_count', fallback: 0),
+      offset: _integer(page, 'offset', fallback: offset),
+      limit: _integer(page, 'limit', fallback: limit),
+      nextOffset: page['next_offset'] is int
+          ? page['next_offset']! as int
+          : null,
+    );
+  }
+
+  /// Media artifacts are announced on the window's own channel, and the surface does
+  /// not carry them yet: `/api/events` writes the three project kinds
+  /// (`crates/or_web/src/server.rs:778`) and nothing about a finished preview or
+  /// transcript. An empty stream is the honest answer — the page's media rows fall back
+  /// to the frame route — and it is a named gap rather than a method that throws in the
+  /// middle of opening a project.
+  @override
+  Stream<ProjectMediaArtifactEvent> watchMediaArtifacts(
+    ProjectSessionHandle session,
+  ) => const Stream<ProjectMediaArtifactEvent>.empty();
+
   /// The summary the window shows, from the answer the handshake already read.
   ///
   /// [ProjectReadModel.descriptorPath] is empty: it is the host's path for the

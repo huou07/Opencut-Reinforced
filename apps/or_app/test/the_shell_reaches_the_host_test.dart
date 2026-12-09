@@ -1,0 +1,149 @@
+// The shell's first press, against a host that answers the five read models.
+//
+// A browser offers one row (`HostWindowProjectStore.rowName`), and pressing it used to
+// do nothing at all: `_openProjectLocation` began with `_checkFileLifecycleAvailable()`,
+// whose picker `isSupported` is false in a browser, so the press was refused with a
+// sentence about project storage. The row is not a file — it is the session the window
+// already has open — so the shell now attaches instead, and one request is what proves
+// it: `/api/session`.
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/widgets.dart' show Size;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:or_app/core_gateway_web.dart';
+import 'package:or_app/main.dart' show OrApp;
+import 'package:or_app/project/recent_projects_factory_web.dart';
+import 'package:or_app/project/remote_project_gateway.dart';
+
+class _Host implements RemoteProjectTransport {
+  _Host(this.tracks);
+
+  final Map<String, Object?> tracks;
+  final List<String> asked = [];
+  final List<String> refusals = [];
+
+  @override
+  Future<Map<String, Object?>> get(String path) async {
+    asked.add(path);
+    if (path == '/api/preview/state') {
+      return jsonDecode(
+        File('test/fixtures/preview-state.json').readAsStringSync(),
+      ) as Map<String, Object?>;
+    }
+    return {
+      'project_id': tracks['project_id'],
+      'project_instance_id': tracks['project_instance_id'],
+      'project_revision': tracks['project_revision'],
+      'name': tracks['name'],
+      'dirty': false,
+    };
+  }
+
+  @override
+  Future<Map<String, Object?>> post(
+    String path,
+    Map<String, Object?> body,
+  ) async {
+    final request = body['request'];
+    final queryId = request is Map<String, Object?>
+        ? request['query_id']
+        : null;
+    asked.add('$path ${queryId ?? ''}'.trim());
+    // Everything the browser can do today; anything else is a refusal whose name the
+    // lane records, which is how the next method to route is chosen rather than guessed.
+    final fixtures = <String, String>{
+      'timeline.tracks': 'timeline-tracks-v2.json',
+      'timeline.clips': 'timeline-clips-v2.json',
+      'timeline.markers': 'timeline-markers.json',
+      'timeline.sequence.settings': 'timeline-sequence-settings.json',
+      'media.list': 'media-page.json',
+    };
+    final fixture = fixtures[queryId];
+    if (fixture != null) {
+      return {
+        'kind': 'query',
+        'result': jsonDecode(
+          File('test/fixtures/$fixture').readAsStringSync(),
+        ) as Map<String, Object?>,
+      };
+    }
+    refusals.add('${queryId ?? '(no query id)'}');
+    return const {};
+  }
+
+  @override
+  Stream<Map<String, Object?>> events() => const Stream.empty();
+}
+
+void main() {
+  testWidgets(
+    'pressing the window\'s project attaches instead of opening a file',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 1200);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final tracks = jsonDecode(
+        File('test/fixtures/timeline-tracks-v2.json').readAsStringSync(),
+      ) as Map<String, Object?>;
+      final host = _Host(tracks);
+
+      await tester.pumpWidget(
+        OrApp(
+          gateway: WebCoreGateway(host),
+          projectGateway: RemoteProjectGateway(transport: host),
+          recentProjectStore: HostWindowProjectStore(),
+        ),
+      );
+      for (var frame = 0; frame < 10; frame += 1) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(find.text(HostWindowProjectStore.rowName), findsOneWidget);
+      expect(
+        host.asked,
+        isEmpty,
+        reason: 'nothing is asked until a person presses',
+      );
+
+      await tester.tap(find.text(HostWindowProjectStore.rowName));
+      for (var frame = 0; frame < 40; frame += 1) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(
+        host.asked,
+        contains('/api/session'),
+        reason: 'attaching is one read: the project the window has open',
+      );
+      expect(
+        host.asked.where((path) => path.contains('picker')),
+        isEmpty,
+        reason: 'a browser never asks for a path',
+      );
+      expect(
+        find.text('The timeline could not load.'),
+        findsNothing,
+        reason: 'the timeline drew from the host\'s own tracks and markers',
+      );
+      expect(
+        find.text('Fixture'),
+        findsWidgets,
+        reason: 'the project the host described is the one on screen',
+      );
+      expect(
+        host.refusals,
+        isEmpty,
+        reason:
+            'the editor asked for something this page cannot answer: '
+            '${host.refusals.join(', ')}',
+      );
+      expect(
+        tester.takeException(),
+        isNull,
+        reason: 'the shell does not throw on the way into the host\'s project',
+      );
+    },
+  );
+}

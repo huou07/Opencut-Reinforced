@@ -3784,6 +3784,30 @@ class _AppShellState extends State<AppShell> {
       _openProjectLocation(recent);
 
   Future<void> _openProjectLocation([RecentProject? recent]) async {
+    // A row with no path is not a file: it is the project the host window already has
+    // open, and a browser attaches to it (`/api/session`). Everything below this —
+    // the picker, the recovery inspection, the file-lifecycle check — describes a
+    // project *this* process owns on *this* disk, and a page has neither. Measured on
+    // 2026-12-09: pressing that row did nothing at all, because the picker's
+    // `isSupported` is false in a browser and the press was refused in silence.
+    if (recent != null && recent.path.isEmpty) {
+      if (_busy) {
+        _refuseWhileRunning();
+        return;
+      }
+      setState(() => _busy = true);
+      try {
+        final session = await widget.projectGateway.openProject('');
+        await _startProject(session, '', notice: null);
+      } on ProjectGatewayException catch (error) {
+        _showProjectError(error);
+      } catch (error) {
+        _showUnavailable('PROBE-ATTACH-FAILED $error');
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+      return;
+    }
     if (!_checkFileLifecycleAvailable()) return;
     if (_busy) {
       _refuseWhileRunning();
