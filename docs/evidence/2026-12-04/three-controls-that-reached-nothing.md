@@ -8458,6 +8458,45 @@ gains a second tenant.
 and now reads them in the row), `save-reopen` and `compact-300` all PASS at 1.0, and
 `editor-journey` and `compact-300` at 3.0.
 
+## 160. One motion-insert exchange was written out three times, with three copies of its words
+
+A scan for long English sentences that appear in more than one file under `apps/or_app/lib` and
+`crates/` found nine. Three of them are the same exchange —
+
+```
+'Open a project before adding a motion clip.'
+'Motion clip added to the timeline.'
+'The rendered clip could not be inserted.'
+```
+
+— and behind each sentence sat the same five-step flow: resolve an output path, materialise, refuse
+or insert, record the insert, say what happened. It is written three times: the library panel's
+**Add to timeline** (`_insert`), the same panel's **Render again** (`_renderAgain`), and a drag of a
+library asset onto the timeline in `apps/or_app/lib/screens/editor_shell_preview_screen.dart`
+(`_insertMotionAsset`). Two of the three also built the file name themselves — sanitise the label,
+append epoch milliseconds, `.mkv` — so a path derived from a library entry's own name was assembled
+in two places.
+
+This is the shape `busySentence` (evidence §56) and `EXPORT_DESTINATION_IS_A_FOLDER` (§112) were each
+extracted to stop, and the risk is the usual one: the copy nobody reads is the copy that rots.
+
+`apps/or_app/lib/motion/motion_insert.dart` now holds the three sentences (`motionNeedsProject`,
+`motionClipAdded`, `motionClipNotInserted`), `motionInsertSentence({required bool added})`, and
+`motionOutputPath(String? directory, String label)`. The panel's private `_outputPath` delegates to
+it, both of its notice sites call `motionInsertSentence`, and the screen's drag path calls both —
+which removed that file's last use of `dart:io`.
+
+**What was NOT folded, and why.** The control flow stays where it was: the panel's `_working` flag
+and `setState`, the screen's `MotionAssetDragData` and `_dropTime`, and each site's `MotionInsertSource`
+for the insert log are genuinely different facts about the same steps. And **Render again keeps its
+own sentence pair** — `'Motion clip rendered again.'` / `'The re-rendered clip could not be
+inserted.'` — because a second render is a different event from a first, and collapsing the two pairs
+would delete the word that says so. The sharing stopped at the point where the sentences stop being
+the same claim.
+
+**Verified**: `flutter analyze --no-pub lib` → `No issues found!`; `flutter test --no-pub
+--concurrency=8` → `+1357 ~6`.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See
