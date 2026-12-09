@@ -677,6 +677,48 @@ class RemoteProjectGateway implements ProjectGateway {
     );
   }
 
+  /// Renames a sequence the project holds.
+  ///
+  /// One id and one name: the engine owns everything else about the sequence, and a page
+  /// that restated it would have to invent the frame rate, the canvas and the tracks it
+  /// never read.
+  @override
+  Future<ProjectActionResult> renameTimelineSequence(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String name,
+  }) => _actionFromCommand('timeline.sequences.rename', {
+    'sequence_id': sequenceId,
+    'name': name,
+  }, session);
+
+  /// Removes a sequence the project holds.
+  ///
+  /// The engine refuses this while a compound clip still draws the sequence, because a
+  /// project that lost a sequence a clip names could not be saved. The page sends the id
+  /// and shows the engine's refusal rather than predicting it: the set of clips that draw
+  /// a sequence is not something the page holds.
+  @override
+  Future<ProjectActionResult> removeTimelineSequence(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+  }) => _actionFromCommand('timeline.sequences.remove', {
+    'sequence_id': sequenceId,
+  }, session);
+
+  /// Removes one item from the project's media library.
+  ///
+  /// The engine decides what a removal means — the clips that used it, the credits the
+  /// project no longer owes — so this is an id and nothing else.
+  @override
+  Future<ProjectActionResult> removeMedia(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String mediaId,
+  ) => _actionFromCommand('media.remove', {'media_id': mediaId}, session);
+
   /// Slides a clip's source window inside it, changing no position on the timeline.
   ///
   /// The three trim-family verbs differ in what they move and agree in what they send:

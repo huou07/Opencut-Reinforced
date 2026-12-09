@@ -938,6 +938,27 @@ numerator arrives as an `int`. **Proven red** by removing the conversion: the la
 JsonUnsupportedObjectError`. Four existing lanes changed their expectations from
 `BigInt.from(5)` to `5` for the same reason — the number on the wire is a number.
 
+## Three ids and one question: does a refusal reach the caller?
+
+`renameTimelineSequence`, `removeTimelineSequence` and `removeMedia` are commands whose
+subject is an id the engine resolves. The page never restates a sequence — it would have to
+invent tracks it never read — and never predicts a refusal: the set of clips that draw a
+sequence is not something the page holds.
+
+Measured while writing the lane: a refused command answers HTTP 409 with `{code, message}`
+and no `result` (`crates/or_web/src/server.rs:530`), and `WebSurfaceTransport._send` turns a
+non-2xx into `ProjectGatewayException(decoded code, decoded message)`. So the question these
+overrides have to answer is only whether they swallow it. They must not, and the lane asserts
+the engine's own `SEQUENCE_IN_USE` and sentence arrive at the caller — a lane that had
+asserted a `ProjectActionResult` with `succeeded: false` was wrong about the shape and was
+corrected rather than the code, because `_actionFromCommand` reports success for any answer
+that carries a `result` and a refusal carries none.
+
+Lanes: `apps/or_app/test/remote_sequence_verbs_test.dart` (a rename sends an id and a name;
+both removals send the id alone; a refusal reaches the caller). **Proven red** by deleting
+the overrides: `Unsupported operation: Symbol("removeTimelineSequence") is not routed to the
+host yet`.
+
 ## The three trim verbs: one id and one signed time
 
 `slip`, `roll` and `slide` differ in what they move — the source window inside a clip, the
