@@ -8359,6 +8359,64 @@ It also explains §154's second symptom: the `binding.dart 3082:12 '_pendingFram
 what a torn-down binding says, and reading it as the failure is what sent the first investigation
 after the frame pump rather than after the step.
 
+## 158. The row §156 moved a message into had no height limit, and no lifetime
+
+§156 routed an import's closing statement to the editor's inline `_ProjectNotice` row and measured
+`editor-journey` at 3.0 passing. Two things that row had never needed were now load-bearing, and both
+were wrong.
+
+**Height.** The row sits above the panes in `EditorShellPreviewScreenState.build`'s `Column`, so
+its height comes out of the workspace — and an import summary is a long sentence. At
+`text_scale: 3.0` in a 320x440 window it was taller than the editor:
+
+```
+A RenderFlex overflowed by 586 pixels on the bottom.
+Column:file:///home/huou07/Projects/OR/apps/or_app/lib/screens/editor_shell_preview_screen.dart:2636:18
+constraints: BoxConstraints(w=320.0, h=262.0)
+```
+
+`compact-editor-200` said 88 px at the same size. The row now honours a text scale two lines can
+carry (`MediaQuery.withClampedTextScaling(maxScaleFactor: 2.0)`) and never takes more than a third of
+the workspace (`ConstrainedBox(maxHeight: (constraints.maxHeight * 0.33).clamp(0.0, 220.0))`), scrolling
+inside that instead of clipping. A message is not worth the workspace it is about.
+
+**Lifetime.** A `SnackBar` expires; a row does not. So the sentence stayed until something replaced it,
+and `compact-editor-journey` step 10 — `wait_label_absent 'Imported .*selected files'`, the lane that
+proves a refused picker leaves no news behind — waited 20 s and then said
+`a control labelled /Imported .*selected files/ was still present after 20000ms`. The row now keeps
+the band's own lifetime: `_showEditorNotice()` in
+`apps/or_app/lib/shell/app_shell.dart` arms `_projectNoticeTimer` for `OrSnackBar.displayDuration`
+(4 s, `apps/or_app/lib/widgets/or_widgets.dart:18`), cancels any previous one, clears only if the
+message is still the one it armed for, and is cancelled in `dispose()`.
+
+**The open limit this leaves, and the two trades that were REVERSED to keep it open.** At 320x440 the
+compact split gives the timeline two sixths, the fixed 272 px track header leaves the lane viewport
+48 px, and a five-second compound clip measures `272,261 48x48` — so a `secondary_tap` on it opens no
+menu and the drill-in is reachable only through the Inspector sheet (the handoff's item 3, which its
+own note called "lands under the dock"; the dock was never the cause). Two fixes were measured and
+dropped:
+
+- **Give the timeline two thirds whenever two sixths would be under 140 px.** It made
+  `sequence-drill-in-remove` at 320x440 pass and broke
+  `short compact viewer does not overflow once frames exist`
+  (`apps/or_app/test/widget_test.dart:12704`), which mounts 320x440 with a 4 s preview range and
+  asserts `preview-next-frame` exists: a viewer that loses its transport cannot step a frame at all.
+  `Found 0 widgets with key [<'preview-next-frame'>]`. The viewer's transport is a control used every
+  few seconds; a 48 px lane at least scrolls.
+- **Narrow the track header so the lane gets the room.** Every step overflowed the header's own `Row`
+  (`editor_timeline_panel.dart:3481`) at 200 % text: 160 px → `A RenderFlex overflowed by 54 pixels on
+  the right`, 216 px → 14, 244 px → 18, across three widget lanes. The five 40 px targets do not
+  shrink and the label that ellipsizes cannot buy back 60 px.
+
+So the 4:2 split and the 272 px header both stay, with the measurements recorded where the next
+reader will meet them (`_compactLayout`'s comment, and the note beside
+`_timelineTrackHeaderWidthFor`), and the phone-width lane is written down as a limit rather than paid
+for with a control.
+
+**Verified**: `flutter test --no-pub --concurrency=8` → `+1357 ~6`, and `compact-300`,
+`compact-editor-200`, `compact-editor-journey`, `compact-timeline-tools`, `sequence-drill-in-remove`
+(1440x900) all PASS.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

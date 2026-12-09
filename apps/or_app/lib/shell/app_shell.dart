@@ -833,6 +833,18 @@ class _AppShellState extends State<AppShell> {
   String? _saveStatus;
   Timer? _saveNotice;
 
+  /// Clears the editor's notice row after the time a transient message lasts.
+  ///
+  /// The row is where an import's closing statement goes when the editor is open
+  /// (evidence §156), because a bottom band there covers the timeline. A row that
+  /// never cleared would make that statement permanent: the next import would
+  /// find the previous one still on screen, and a lane that waits for
+  /// `Imported .*selected files` to DISAPPEAR -- `compact-editor-journey` step 10
+  /// does, and it is the lane that proves a refused picker leaves no news --
+  /// would wait for ever. So the row keeps the band's own lifetime,
+  /// `OrSnackBar.displayDuration`.
+  Timer? _projectNoticeTimer;
+
   /// How long a save may take before the bar mentions it.
   ///
   /// Short enough that a person who noticed the pause gets an explanation,
@@ -1157,6 +1169,10 @@ class _AppShellState extends State<AppShell> {
     // callback that outlives this State.
     _saveNotice?.cancel();
     _saveNotice = null;
+    // The editor's notice row is armed per statement; one still pending when the
+    // window closes would fire into a State that is gone.
+    _projectNoticeTimer?.cancel();
+    _projectNoticeTimer = null;
     // A search the person was still typing when the window went away must not
     // outlive it: the same timer-leak the save notice had.
     _mediaSearchDebounce?.cancel();
@@ -8084,7 +8100,7 @@ class _AppShellState extends State<AppShell> {
     // RenderPointerListener -> …`. On the Projects screen there is no editor row,
     // so the band is still what a person sees there.
     if (_editorOpen) {
-      setState(() => _projectNotice = message);
+      _showEditorNotice(message);
     } else {
       _showUnavailable(message);
     }
@@ -9558,6 +9574,20 @@ class _AppShellState extends State<AppShell> {
 
   void _showProjectError(ProjectGatewayException error) {
     _showUnavailable(projectErrorMessage(error));
+  }
+
+  /// Shows a statement in the editor's own row, for as long as a band would.
+  ///
+  /// The lifetime is the band's, not "until something else happens": a message
+  /// that stays is a message about the past sitting where the present is.
+  void _showEditorNotice(String message) {
+    if (!mounted) return;
+    _projectNoticeTimer?.cancel();
+    setState(() => _projectNotice = message);
+    _projectNoticeTimer = Timer(OrSnackBar.displayDuration, () {
+      if (!mounted || _projectNotice != message) return;
+      setState(() => _projectNotice = null);
+    });
   }
 
   void _showUnavailable(String message) {

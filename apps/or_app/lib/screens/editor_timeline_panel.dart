@@ -2901,6 +2901,18 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
 /// density and is guarded at 320x440 and 320x480.
 double _timelineTrackHeaderWidthFor(double availableWidth) =>
     OrBreakpoints.isCompact(availableWidth) ? 272 : 368;
+
+// A track header is a FIXED 272 px on a compact width and 368 otherwise, and it
+// is NOT narrowed to give the lane room. Narrowing it was tried on 2026-12-09 to
+// give a 320 px window a lane wider than 48 px, and every step of it overflowed
+// the header's own Row (`:3481`) at a 200 % text setting: 160 px raised
+// `A RenderFlex overflowed by 54 pixels on the right` (`compact-editor-journey`),
+// 216 px raised 14 and 244 px raised 18 (`a phone with large text spends its
+// height on the timeline`, `short compact viewer does not overflow once frames
+// exist`). The five 40 px targets do not shrink and the label that ellipsizes
+// cannot buy back 60 px. The lane is what gives way instead, by SCROLLING, which
+// it already could; a phone-width lane is 48 px and that is recorded as an open
+// limit rather than paid for with a control.
 const double _timelineRulerHeight = 38;
 const double _timelineLaneHeight = 58;
 

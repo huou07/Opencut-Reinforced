@@ -2633,9 +2633,33 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
               // (docs/archive/legacy/EDITOR_WORKSPACE_DESIGN.md §3).
               if (!widget.isProjectWorkspace) const _EditorPreviewHeader(),
               if (widget.notice != null)
-                _ProjectNotice(
-                  message: widget.notice!,
-                  onDiscardRecovery: widget.onDiscardRecovery,
+                // The row sits above the panes, so its height is taken from them.
+                // An import's summary is a long sentence, and at a 300 % text
+                // setting it was taller than the editor itself: measured
+                // 2026-12-09 on `compact-300` (320x440, `text_scale: 3.0`),
+                // `A RenderFlex overflowed by 586 pixels on the bottom` from this
+                // Column (`:2636`, `constraints: 320.0x262.0`), and
+                // `compact-editor-200` said 88 px at the same size. Two bounds,
+                // both honest: the row honours a text scale two lines can carry,
+                // and never takes more than a third of the workspace, scrolling
+                // inside that instead of clipping. A message is not worth the
+                // workspace it is about.
+                MediaQuery.withClampedTextScaling(
+                  maxScaleFactor: 2.0,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: (constraints.maxHeight * 0.33).clamp(
+                        0.0,
+                        220.0,
+                      ),
+                    ),
+                    child: SingleChildScrollView(
+                      child: _ProjectNotice(
+                        message: widget.notice!,
+                        onDiscardRecovery: widget.onDiscardRecovery,
+                      ),
+                    ),
+                  ),
                 ),
               Expanded(
                 child: compact
