@@ -134,6 +134,60 @@ class RemoteProjectGateway implements ProjectGateway {
     return RemoteProjectSession(this);
   }
 
+  /// Saves the project on the host, and reports the revision the save produced.
+  ///
+  /// The window's save and the page's save are the same save: `/api/save` runs
+  /// `host.save()` on the one open project, so a page cannot write a second copy
+  /// beside the file the window is editing.
+  @override
+  Future<ProjectActionResult> save(ProjectSessionHandle session) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/save', const {});
+    final revision = answer['project_revision'];
+    if (revision is int) this.revision = revision;
+    if (answer['status'] == 'saved') {
+      // A save is what clears the dirty flag; leaving the handshake's copy in place
+      // would have the page report unsaved work it just saved.
+      dirty = false;
+    }
+    if (answer['status'] != 'saved') {
+      return ProjectActionResult(
+        succeeded: false,
+        errorCode: answer['code'] is String
+            ? answer['code']! as String
+            : 'WEB_SAVE_REFUSED',
+        message: answer['message'] is String
+            ? answer['message']! as String
+            : 'the host did not report a save',
+      );
+    }
+    return ProjectActionResult(succeeded: true, view: await summary(session));
+  }
+
+  /// Writes the host's autosave checkpoint, which is what the window's timer does.
+  @override
+  Future<ProjectActionResult> autosaveCheckpoint(
+    ProjectSessionHandle session,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/checkpoint', const {});
+    final written = answer['written'];
+    if (written is! bool) {
+      return ProjectActionResult(
+        succeeded: false,
+        errorCode: answer['code'] is String
+            ? answer['code']! as String
+            : 'WEB_CHECKPOINT_REFUSED',
+        message: answer['message'] is String
+            ? answer['message']! as String
+            : 'the host did not report a checkpoint',
+      );
+    }
+    final dirty = answer['dirty'];
+    if (dirty is bool) this.dirty = dirty;
+    return ProjectActionResult(succeeded: true, view: await summary(session));
+  }
+
   /// The summary the window shows, from the answer the handshake already read.
   ///
   /// [ProjectReadModel.descriptorPath] is empty: it is the host's path for the

@@ -259,6 +259,83 @@ void main() {
   });
 
   test(
+    'a save reports the revision it produced and the model behind it',
+    () async {
+      final transport = _RecordingTransport({
+        '/api/session': {
+          'project_id': 'fa7f6d7a-0000-4000-8000-000000000001',
+          'project_instance_id': '2c8b9d68-0000-4000-8000-000000000002',
+          'project_revision': 6,
+          'name': 'Demo',
+          'dirty': true,
+        },
+        '/api/save': {'status': 'saved', 'project_revision': 7},
+      });
+      final gateway = RemoteProjectGateway(transport: transport);
+      final session = await gateway.openProject('/home/somebody/demo.orproj');
+
+      final saved = await gateway.save(session);
+      expect(saved.succeeded, isTrue);
+      expect(
+        gateway.revision,
+        7,
+        reason: 'the save moved the revision the next command uses',
+      );
+      expect(saved.view?.revision, BigInt.from(7));
+      expect(
+        transport.sent.map((entry) => entry.$1),
+        ['/api/session', '/api/save'],
+        reason:
+            'the summary comes from the handshake, so a save is one round trip',
+      );
+      expect(
+        saved.view?.dirty,
+        isFalse,
+        reason: 'a save is what clears the flag',
+      );
+    },
+  );
+
+  test('a refused save keeps the host\'s code and sentence', () async {
+    final transport = _RecordingTransport({
+      '/api/session': {
+        'project_id': 'fa7f6d7a-0000-4000-8000-000000000001',
+        'project_instance_id': '2c8b9d68-0000-4000-8000-000000000002',
+        'project_revision': 6,
+      },
+      '/api/save': {
+        'code': 'PROJECT_READ_ONLY',
+        'message': 'the file is read-only',
+      },
+    });
+    final gateway = RemoteProjectGateway(transport: transport);
+    final session = await gateway.openProject('');
+
+    final saved = await gateway.save(session);
+    expect(saved.succeeded, isFalse);
+    expect(saved.errorCode, 'PROJECT_READ_ONLY');
+    expect(saved.message, 'the file is read-only');
+  });
+
+  test('a checkpoint reports whether anything was written', () async {
+    final transport = _RecordingTransport({
+      '/api/session': {
+        'project_id': 'fa7f6d7a-0000-4000-8000-000000000001',
+        'project_instance_id': '2c8b9d68-0000-4000-8000-000000000002',
+        'project_revision': 6,
+        'dirty': true,
+      },
+      '/api/checkpoint': {'written': true, 'dirty': false},
+    });
+    final gateway = RemoteProjectGateway(transport: transport);
+    final session = await gateway.openProject('');
+
+    final checkpoint = await gateway.autosaveCheckpoint(session);
+    expect(checkpoint.succeeded, isTrue);
+    expect(gateway.dirty, isFalse);
+  });
+
+  test(
     'a method that is not routed to the host says which document says why',
     () async {
       final gateway = _gateway(_RecordingTransport(const {}));

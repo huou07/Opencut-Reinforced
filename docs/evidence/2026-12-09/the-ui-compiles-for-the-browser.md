@@ -194,6 +194,19 @@ keeps nothing.
 With that, the three stores the window boots with — editor settings, recent projects,
 session — each have a named browser answer.
 
+## Saving from the page, without a second copy of the project
+
+`save()` and `autosaveCheckpoint()` are routed to `/api/save` and `/api/checkpoint`,
+which run `host.save()` and `host.autosave_checkpoint()` on the one open project — so a
+page cannot write a second copy beside the file the window is editing. Both report the
+revision (and the dirty flag) the host produced, and the summary the caller gets back
+comes from the handshake rather than a second round trip: one save is one request.
+
+Three lanes hold it: a save moves the revision the next command will use and returns a
+model whose `dirty` is false (a save is what clears the flag — the handshake's copy
+would otherwise report unsaved work that was just saved), a refused save keeps the
+host's `code` and `message`, and a checkpoint reports what it wrote.
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the
