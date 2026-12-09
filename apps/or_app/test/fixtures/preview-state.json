@@ -1,0 +1,12 @@
+{
+  "carries_sound": true,
+  "frame_sequence": 42,
+  "generation": 7,
+  "height": 360,
+  "playing": true,
+  "position": {
+    "denominator": 2,
+    "numerator": 3
+  },
+  "width": 640
+}

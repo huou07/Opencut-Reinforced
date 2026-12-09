@@ -48,7 +48,9 @@ use or_core::{
 };
 use or_ipc::LiveProjectHost;
 use or_scratch::Scratch;
-use or_web::{WebServer, WebServerConfig};
+use or_web::{
+    FrameError, FrameRequest, PreviewFrameHandler, PreviewStateSnapshot, WebServer, WebServerConfig,
+};
 
 struct Fixture {
     scratch: Scratch,
@@ -915,6 +917,86 @@ fn a_frame_request_without_a_preview_runtime_is_refused_clearly() {
     assert_eq!(reply.status, 503);
     let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
     assert_eq!(decoded["code"], "WEB_PREVIEW_UNAVAILABLE");
+}
+
+/// The transport's numbers, in the shape the page decodes.
+///
+/// Two lanes, because the page has two states to tell apart: a host with no preview
+/// runtime at all, and one whose runtime has published nothing yet. A browser that
+/// showed a playhead at zero for either would be inventing a position.
+#[test]
+fn the_preview_state_route_names_why_it_has_nothing_to_describe() {
+    let fixture = Fixture::new("web-no-preview-state");
+    let server = start(&fixture);
+    let reply = request(
+        server.address(),
+        "GET /api/preview/state HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(reply.status, 503);
+    let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(decoded["code"], "WEB_PREVIEW_ABSENT");
+}
+
+#[test]
+fn the_preview_state_route_answers_the_shape_the_page_reads() {
+    struct Fixed;
+    impl PreviewFrameHandler for Fixed {
+        fn frame_png(&self, _request: FrameRequest) -> Result<Vec<u8>, FrameError> {
+            Err(FrameError {
+                code: "WEB_PREVIEW_NOT_READY".to_owned(),
+                message: "this lane only answers state".to_owned(),
+            })
+        }
+
+        fn state(&self) -> Option<PreviewStateSnapshot> {
+            Some(PreviewStateSnapshot {
+                position_numerator: 3,
+                position_denominator: 2,
+                playing: true,
+                width: 640,
+                height: 360,
+                generation: 7,
+                frame_sequence: 42,
+                carries_sound: true,
+            })
+        }
+    }
+
+    let fixture = Fixture::new("web-preview-state");
+    let server = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+        },
+        Some(std::sync::Arc::new(Fixed)),
+    )
+    .unwrap();
+
+    let reply = request(
+        server.address(),
+        "GET /api/preview/state HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    // The fixture the Dart lane decodes is this body; the keys below are what it reads.
+    let fixture_path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../apps/or_app/test/fixtures/preview-state.json"
+    );
+    let expected: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(fixture_path).unwrap()).unwrap();
+    assert_eq!(
+        decoded, expected,
+        "the page's fixture and the route disagree"
+    );
 }
 
 #[test]

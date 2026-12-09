@@ -340,13 +340,13 @@ void main() {
     () async {
       final gateway = _gateway(_RecordingTransport(const {}));
       expect(
-        () => gateway.previewState(_Session()),
+        () => gateway.listTimelineMarkers(_Session(), offset: 0, limit: 10),
         throwsA(
           isA<UnsupportedError>().having(
             (e) => e.message,
             'message',
             allOf(
-              contains('previewState'),
+              contains('listTimelineMarkers'),
               contains('remote-web-shares-the-window'),
             ),
           ),

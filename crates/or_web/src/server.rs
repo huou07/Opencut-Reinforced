@@ -110,6 +110,33 @@ pub trait PreviewFrameHandler: Send + Sync {
     /// Renders one frame. Rendering is runtime activity: it must not change the
     /// project revision or write a history entry.
     fn frame_png(&self, request: FrameRequest) -> Result<Vec<u8>, FrameError>;
+
+    /// What the runtime is showing right now, or `None` when it has published nothing.
+    ///
+    /// Defaulted rather than required: a test harness that only answers frames does not
+    /// have a transport, and \`/api/preview/state\` says "not ready" for it instead of
+    /// demanding a second implementation from every caller.
+    fn state(&self) -> Option<PreviewStateSnapshot> {
+        None
+    }
+}
+
+/// What the transport draws: where the playhead is, whether it is running, and the
+/// size of the last picture the runtime published.
+///
+/// Deliberately smaller than the window's \`ProjectPreviewState\`: the meters, the
+/// scopes and the encode-plan numbers are not here, and the page leaves them absent
+/// rather than inventing zeroes for them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PreviewStateSnapshot {
+    pub position_numerator: i64,
+    pub position_denominator: u32,
+    pub playing: bool,
+    pub width: u32,
+    pub height: u32,
+    pub generation: u64,
+    pub frame_sequence: u64,
+    pub carries_sound: bool,
 }
 
 /// The running server: a listener thread and the state its routes read.
@@ -298,6 +325,9 @@ fn route(request: &Request, context: &Context) -> Route {
         }
         if path == "/api/preview/frame" {
             return Route::Respond(preview_frame(request, context));
+        }
+        if path == "/api/preview/state" {
+            return Route::Respond(preview_state(context));
         }
         return Route::Respond(Response::error(
             404,
@@ -641,6 +671,37 @@ fn read_range(file: &mut std::fs::File, range: ByteRange) -> Result<Vec<u8>, Res
     }
     body.truncate(filled);
     Ok(body)
+}
+
+/// What the preview runtime is showing, for the page's transport bar.
+fn preview_state(context: &Context) -> Response {
+    let Some(frames) = context.frames.as_ref() else {
+        return Response::error(
+            503,
+            "WEB_PREVIEW_ABSENT",
+            "this host has no preview runtime to describe",
+        );
+    };
+    let Some(state) = frames.state() else {
+        return Response::error(
+            503,
+            "WEB_PREVIEW_NOT_READY",
+            "the runtime has not published a frame yet",
+        );
+    };
+    let body = serde_json::json!({
+        "position": {
+            "numerator": state.position_numerator,
+            "denominator": state.position_denominator,
+        },
+        "playing": state.playing,
+        "width": state.width,
+        "height": state.height,
+        "generation": state.generation,
+        "frame_sequence": state.frame_sequence,
+        "carries_sound": state.carries_sound,
+    });
+    Response::json(200, body.to_string().into_bytes())
 }
 
 /// Renders one frame through the application's preview runtime.

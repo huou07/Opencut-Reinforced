@@ -100,6 +100,26 @@ struct HostFrameRelay {
 }
 
 impl PreviewFrameHandler for HostFrameRelay {
+    /// The transport's numbers, from the runtime that draws this project.
+    ///
+    /// `status` is a read: it takes the same borrowed host the frame path takes, so the
+    /// page and the window describe the same session at the same revision.
+    fn state(&self) -> Option<or_web::PreviewStateSnapshot> {
+        let borrowed = self.session.borrowed_host();
+        let snapshot = self.runtime.status(&borrowed).ok()?;
+        let playback = snapshot.playback;
+        Some(or_web::PreviewStateSnapshot {
+            position_numerator: playback.position.numerator(),
+            position_denominator: playback.position.denominator(),
+            playing: playback.playing,
+            width: snapshot.width,
+            height: snapshot.height,
+            generation: playback.generation,
+            frame_sequence: playback.frame_sequence,
+            carries_sound: snapshot.carries_sound,
+        })
+    }
+
     fn frame_png(&self, request: FrameRequest) -> Result<Vec<u8>, FrameError> {
         let numerator = request.numerator;
         let denominator = u32::try_from(request.denominator).map_err(|_| FrameError {

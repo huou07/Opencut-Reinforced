@@ -486,6 +486,36 @@ class RemoteProjectGateway implements ProjectGateway {
     return null;
   }
 
+  /// Where the host's playhead is, whether it is running, and the size of the picture.
+  ///
+  /// The route carries eight numbers; the window's state carries nineteen. The meters,
+  /// the scopes, the sequence rate and the content end are not in this answer, and they
+  /// stay absent here rather than being filled with zeroes — a transport bar that drew
+  /// a meter at silence because nobody had measured it would be lying slowly.
+  @override
+  Future<ProjectPreviewState> previewState(ProjectSessionHandle session) async {
+    await ensureAttached();
+    final answer = await transport.get('/api/preview/state');
+    final position = answer['position'];
+    if (position is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_PREVIEW_UNREADABLE',
+        'the host did not say where its playhead is',
+      );
+    }
+    return ProjectPreviewState(
+      position: _rational(position),
+      playing: _flag(answer, 'playing'),
+      generation: BigInt.from(_integer(answer, 'generation', fallback: 0)),
+      frameSequence: BigInt.from(
+        _integer(answer, 'frame_sequence', fallback: 0),
+      ),
+      width: _integer(answer, 'width', fallback: 0),
+      height: _integer(answer, 'height', fallback: 0),
+      carriesSound: _flag(answer, 'carries_sound'),
+    );
+  }
+
   /// Saves the project on the host, and reports the revision the save produced.
   ///
   /// The window's save and the page's save are the same save: `/api/save` runs

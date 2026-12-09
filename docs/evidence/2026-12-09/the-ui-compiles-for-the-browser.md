@@ -306,6 +306,39 @@ show less than the window's until a route carries the bridge's view.
 **Measured cost: 92 added lines.** Four models in: **349 lines of decoder**, 4 fixtures
 captured from the host, 11 Dart lanes and 4 Rust contract lanes.
 
+## The fifth model, and the first route that had to be added for it
+
+`/api/preview/state` did not exist: the surface could render a frame and say nothing
+about where the playhead was. The route needed a way for the server to ask the runtime,
+and `or_web` deliberately owns no runtime, so `PreviewFrameHandler` gained a **defaulted**
+method `fn state(&self) -> Option<PreviewStateSnapshot>` and a new
+`PreviewStateSnapshot { position_numerator, position_denominator, playing, width,
+height, generation, frame_sequence, carries_sound }`. Defaulted, not required: a test
+harness that only answers frames should not have to implement a transport, and the route
+says "not ready" for it instead.
+
+`crates/or_app_bridge/src/api/web_surface.rs` implements it on `HostFrameRelay`, which
+already held the runtime and the session, so the page and the window describe one session
+at one revision.
+
+Two answers the page must tell apart, and both are lanes: `WEB_PREVIEW_ABSENT` (no
+runtime at all) and `WEB_PREVIEW_NOT_READY` (a runtime that has published nothing). A
+browser showing a playhead at zero for either would be inventing a position.
+
+**The fixture cannot drift:** `apps/or_app/test/fixtures/preview-state.json` is compared
+*for equality* against the route's own body by
+`crates/or_web/tests/server.rs::the_preview_state_route_answers_the_shape_the_page_reads`,
+and the Dart lane decodes the same file. One file, both languages.
+
+The route carries eight numbers; `ProjectPreviewState` carries nineteen. The meters, the
+scopes, the content end and the sequence rate stay absent in the page, and the lane
+asserts they are absent — a meter drawn at silence because nobody measured it would be
+lying slowly.
+
+**Measured cost: 61 lines of route + 84 lines of lane on the Rust side, 42 lines of
+decoder.** Five models in: **391 lines of decoder**, 5 fixtures, 14 Dart lanes and 6 Rust
+contract lanes.
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the
