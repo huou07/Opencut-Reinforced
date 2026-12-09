@@ -166,9 +166,14 @@ because the first one has nothing to do with browsers:
 2. **Then the browser closed the connection.**
    `Failed to load "test\editor_settings_web_test.dart": Connection closed before
    test suite loaded.` The suite compiles and Chrome starts, but the tool's connection
-   to it dies before the suite loads. Not diagnosed in this session; until it is,
-   `OR_BROWSER_LANES=0` on that host records the lane in `skipped` — a gate that says
-   which lane it did not run is honest, and a permanently red host is not usable.
+   to it dies as the suite loads — in about two seconds, so this is not a timeout.
+   Stating `CHROME_EXECUTABLE` explicitly changed nothing, which rules out browser
+   discovery: the failure is at suite load, not at launch. Not diagnosed further in
+   this session; the next question is what the page reports in its console before the
+   connection closes. Until then `OR_BROWSER_LANES=0` on that host records the lane in
+   `skipped` — a gate that says which lane it did not run is honest, and a permanently
+   red host is not usable. The gate at `1e7b2fbe` therefore reports Windows as
+   `partial` with `"skipped": ["flutter-browser"]` and every other lane green.
 
 ## What this does NOT show
 
