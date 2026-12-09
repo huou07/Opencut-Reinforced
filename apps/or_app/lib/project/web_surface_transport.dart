@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
+import 'dart:typed_data';
 
 import 'package:web/web.dart' as web;
 
@@ -12,11 +13,39 @@ import 'remote_project_gateway.dart';
 /// Same origin, not an address the page carries: the surface is served by the
 /// desktop window, so the page and the API arrive from the same place and no
 /// configuration can point the UI at somebody else's project.
-class WebSurfaceTransport implements RemoteProjectTransport {
+class WebSurfaceTransport
+    implements RemoteProjectTransport, RemoteBinaryTransport {
   WebSurfaceTransport({this.origin = ''});
 
   /// Empty means "whatever origin served this page".
   final String origin;
+
+  /// Reads a path whose body is not JSON — the preview's still is a PNG.
+  ///
+  /// `Response.arrayBuffer` rather than `text`: decoding a PNG as text would replace
+  /// every byte that is not valid UTF-8 and hand the decoder a picture that is not the
+  /// one the host drew.
+  @override
+  Future<Uint8List> getBytes(String path) async {
+    final response = await web.window
+        .fetch('$origin$path'.toJS, web.RequestInit(method: 'GET'))
+        .toDart;
+    final buffer = await response.arrayBuffer().toDart;
+    final bytes = buffer.toDart.asUint8List();
+    if (!response.ok) {
+      throw ProjectGatewayException(
+        'WEB_HTTP_${response.status}',
+        'the host refused $path',
+      );
+    }
+    if (bytes.isEmpty) {
+      throw const ProjectGatewayException(
+        'WEB_FRAME_EMPTY',
+        'the host answered with no picture',
+      );
+    }
+    return bytes;
+  }
 
   @override
   Future<Map<String, Object?>> get(String path) => _send(path, null);

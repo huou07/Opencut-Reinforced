@@ -178,6 +178,15 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
   String? _error;
   Timer? _timer;
   int? _textureId;
+
+  /// The last still this panel drew, and the position it belongs to.
+  ///
+  /// A browser cannot read the window's texture, so the surface's own frame route is
+  /// how it draws at all. Kept with its key so a repaint at the same playhead does not
+  /// ask the host for the same picture twice.
+  Uint8List? _still;
+  String? _stillFor;
+
   int _epoch = 0;
   bool _busy = false;
   bool _tickInFlight = false;
@@ -355,6 +364,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
       final textureId = await textureIdFuture;
       if (!_isCurrent(epoch)) return;
       setState(() => _textureId = textureId);
+      if (textureId == null) unawaited(_refreshStill(epoch));
       final preview = _preview;
       if (textureId != null &&
           preview != null &&
@@ -395,12 +405,47 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
     if (_textureId != null &&
         (previous == null || state.frameSequence > previous.frameSequence)) {
       unawaited(OrViewerTexture.frameAvailable());
+    } else if (_textureId == null) {
+      unawaited(_refreshStill(epoch));
     }
     if (state.playing) {
       _startTimer(epoch);
     } else {
       _timer?.cancel();
       _timer = null;
+    }
+  }
+
+  /// Asks the host for one still, unless a texture is how this host draws.
+  ///
+  /// Every failure is silent on purpose: this is the fallback path of the fallback
+  /// path, and the placeholder below the preview already names the state the viewer is
+  /// in. Reporting a second sentence here would put an error over a project whose
+  /// picture is merely unavailable.
+  Future<void> _refreshStill(int epoch) async {
+    final gateway = widget.gateway;
+    final session = widget.session;
+    final preview = _preview;
+    if (gateway == null || session == null || preview == null) return;
+    if (_textureId != null) return;
+    final key =
+        '${preview.position.numerator}/${preview.position.denominator}'
+        '@${preview.frameSequence}';
+    if (key == _stillFor) return;
+    final maxWidth = preview.width > 0 ? preview.width : 1280;
+    try {
+      final bytes = await gateway.previewFramePng(
+        session,
+        preview.position,
+        maxWidth: maxWidth,
+      );
+      if (!_isCurrent(epoch)) return;
+      setState(() {
+        _still = bytes;
+        _stillFor = key;
+      });
+    } catch (_) {
+      // No frame route on this host, or a desktop that draws through its texture.
     }
   }
 
@@ -1054,6 +1099,21 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
                         key: ValueKey('or-viewer-texture-$textureId'),
                         textureId: textureId,
                         filterQuality: FilterQuality.medium,
+                      )
+                    else if (_still != null)
+                      Image.memory(
+                        _still!,
+                        key: const ValueKey('or-viewer-still'),
+                        fit: BoxFit.contain,
+                        gaplessPlayback: true,
+                        filterQuality: FilterQuality.medium,
+                        errorBuilder: (context, error, stackTrace) =>
+                            _viewerPlaceholder(
+                              icon: Icons.image_not_supported_outlined,
+                              message:
+                                  'The host sent a picture this build cannot '
+                                  'decode',
+                            ),
                       )
                     else
                       _viewerPlaceholder(

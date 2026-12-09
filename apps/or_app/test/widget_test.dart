@@ -17540,6 +17540,21 @@ class ProjectCompositionRenderOutcome {
 }
 
 class _FakeProjectGateway implements ProjectGateway {
+  /// The desktop draws its preview through a texture, so this fake has no still to
+  /// hand out. Recorded rather than silently absent: a lane that expected a still on
+  /// the desktop path would otherwise pass while nothing was drawn.
+  int frameRequests = 0;
+
+  @override
+  Future<Uint8List> previewFramePng(
+    ProjectSessionHandle session,
+    ProjectRationalTime position, {
+    int maxWidth = 1280,
+  }) async {
+    frameRequests += 1;
+    throw UnsupportedError('the desktop draws through a texture');
+  }
+
   /// The surface a start or stop answered with, so a lane can drive the Settings
   /// row without a socket: the panel only reads the state it is handed back.
   ProjectWebSurfaceState webSurface = const ProjectWebSurfaceState.stopped();

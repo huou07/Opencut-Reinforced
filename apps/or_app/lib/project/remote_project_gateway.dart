@@ -1,5 +1,6 @@
-import 'dart:convert';
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
@@ -24,6 +25,15 @@ abstract interface class RemoteProjectTransport {
   /// in between; the window's own editor redraws from these announcements, and the page
   /// has to hear the same ones.
   Stream<Map<String, Object?>> events();
+}
+
+/// A transport that can carry bytes, which only the browser's own can.
+///
+/// Separate from [RemoteProjectTransport] rather than a fourth member on it: every lane
+/// that replays JSON would otherwise have to answer a picture it never draws.
+abstract interface class RemoteBinaryTransport {
+  /// Reads one host path and returns its body unparsed.
+  Future<Uint8List> getBytes(String path);
 }
 
 /// One change the host announced: which project revision it left behind, and whether
@@ -402,6 +412,20 @@ class RemoteProjectGateway implements ProjectGateway {
   ProjectRationalTime? _rationalOrNull(Object? value) =>
       value == null ? null : _rational(value);
 
+  /// A rate as the host writes it, or null when the programme has none yet.
+  ///
+  /// An unpaced sequence has no rate to report, and a zero denominator would be a
+  /// number the page cannot divide by; both are absent rather than invented.
+  ProjectRationalRate? _rateOrNull(Object? value) {
+    if (value is! Map<String, Object?>) return null;
+    final numerator = value['numerator'];
+    final denominator = value['denominator'];
+    if (numerator is int && denominator is int && denominator > 0) {
+      return ProjectRationalRate(numerator, denominator);
+    }
+    return null;
+  }
+
   /// The sequence's own settings: the rate it plays at, the canvas it draws on,
   /// its shutter and its master output.
   @override
@@ -571,6 +595,11 @@ class RemoteProjectGateway implements ProjectGateway {
       width: _integer(answer, 'width', fallback: 0),
       height: _integer(answer, 'height', fallback: 0),
       carriesSound: _flag(answer, 'carries_sound'),
+      // Where the programme stops, and the rate it runs at. Both are null on a host
+      // that has published no programme: the viewer already reads a null `contentEnd`
+      // as "nothing to draw", which is the truth there rather than a zero.
+      contentEnd: _rationalOrNull(answer['content_end']),
+      sequenceFrameRate: _rateOrNull(answer['frame_rate']),
     );
   }
 
@@ -705,6 +734,32 @@ class RemoteProjectGateway implements ProjectGateway {
   /// The clock the interval is measured with, injectable so a lane can move it.
   @visibleForTesting
   DateTime Function() now = DateTime.now;
+
+  /// One still of the picture at `position`, as a PNG.
+  ///
+  /// The window draws its preview through a platform texture, which a browser has no
+  /// way to read; the surface's own frame route is what a page can draw. Rendering is
+  /// a read — it does not move the project revision — so asking for a frame twice at
+  /// one position is wasted work rather than a second edit.
+  @override
+  Future<Uint8List> previewFramePng(
+    ProjectSessionHandle session,
+    ProjectRationalTime position, {
+    int maxWidth = 1280,
+  }) async {
+    await ensureAttached();
+    final binary = transport;
+    if (binary is! RemoteBinaryTransport) {
+      throw const ProjectGatewayException(
+        'WEB_FRAME_UNREADABLE',
+        'this transport cannot carry a picture',
+      );
+    }
+    return (binary as RemoteBinaryTransport).getBytes(
+      '/api/preview/frame?numerator=${position.numerator}'
+      '&denominator=${position.denominator}&max_width=$maxWidth',
+    );
+  }
 
   /// The timeline's markers, one page at a time.
   ///

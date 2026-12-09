@@ -7,16 +7,17 @@
 // already has open — so the shell now attaches instead, and one request is what proves
 // it: `/api/session`.
 import 'dart:convert';
+import 'dart:typed_data';
 import 'dart:io';
 
-import 'package:flutter/widgets.dart' show Size;
+import 'package:flutter/widgets.dart' show Size, ValueKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/core_gateway_web.dart';
 import 'package:or_app/main.dart' show OrApp;
 import 'package:or_app/project/recent_projects_factory_web.dart';
 import 'package:or_app/project/remote_project_gateway.dart';
 
-class _Host implements RemoteProjectTransport {
+class _Host implements RemoteProjectTransport, RemoteBinaryTransport {
   _Host(this.tracks);
 
   final Map<String, Object?> tracks;
@@ -74,6 +75,16 @@ class _Host implements RemoteProjectTransport {
 
   @override
   Stream<Map<String, Object?>> events() => const Stream.empty();
+
+  /// The picture the host drew, as the frame route sends it.
+  final List<String> frameRequests = [];
+
+  @override
+  Future<Uint8List> getBytes(String path) async {
+    frameRequests.add(path);
+    // The picture `crates/or_web/tests/server.rs` proves the route forwards unchanged.
+    return File('test/fixtures/preview-frame.png').readAsBytesSync();
+  }
 }
 
 void main() {
@@ -138,6 +149,23 @@ void main() {
         reason:
             'the editor asked for something this page cannot answer: '
             '${host.refusals.join(', ')}',
+      );
+      expect(
+        host.frameRequests.where((path) => path.contains('/api/preview/frame')),
+        isNotEmpty,
+        reason:
+            'a page cannot read the window\'s texture, so it asks for a still',
+      );
+      expect(
+        find.byKey(const ValueKey('or-viewer-still')),
+        findsOneWidget,
+        reason: 'the host\'s picture is on the stage',
+      );
+      expect(
+        find.text('Drag a clip to the timeline to preview it'),
+        findsNothing,
+        reason:
+            'the project has content, so the empty-viewer sentence is a lie',
       );
       expect(
         tester.takeException(),

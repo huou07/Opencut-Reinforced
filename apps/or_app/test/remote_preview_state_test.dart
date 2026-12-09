@@ -59,14 +59,21 @@ void main() {
     final gateway = RemoteProjectGateway(transport: _Host(_fixture()));
     final state = await gateway.previewState(await gateway.openProject(''));
 
-    // The meters, the scopes and the content end are not on this route. A meter drawn
-    // at silence because nobody measured it would be lying slowly.
+    // The meters and the scopes are not on this route. A meter drawn at silence because
+    // nobody measured it would be lying slowly.
     expect(state.scopes, isNull);
     expect(state.trackLevels, isEmpty);
     expect(state.masterLevels, isNull);
-    expect(state.contentEnd, isNull);
     expect(state.presentedTime, isNull);
     expect(state.errorCode, isNull);
+
+    // The content end and the rate ARE carried, because a page needs them to know
+    // whether there is a picture at the playhead at all: without them the viewer drew
+    // its empty-project placeholder over a programme that has clips.
+    expect(state.contentEnd?.numerator, BigInt.from(30));
+    expect(state.contentEnd?.denominator, 1);
+    expect(state.sequenceFrameRate?.numerator, 25);
+    expect(state.sequenceFrameRate?.denominator, 25);
   });
 
   test('an answer without a position is refused, not read as zero', () async {

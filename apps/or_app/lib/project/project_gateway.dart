@@ -4250,6 +4250,17 @@ abstract interface class ProjectGateway {
     ProjectPreviewFrameStep direction,
   );
   Future<ProjectPreviewState> previewTick(ProjectSessionHandle session);
+
+  /// One still of the picture at `position`, as a PNG.
+  ///
+  /// The window's viewer reads a GPU texture, which a browser cannot: a page can only
+  /// draw bytes it receives. Empty is not a valid answer — a caller that drew an empty
+  /// image would show a black frame and call it the edit.
+  Future<Uint8List> previewFramePng(
+    ProjectSessionHandle session,
+    ProjectRationalTime position, {
+    int maxWidth = 1280,
+  });
   Future<ProjectActionResult> setTimelineSequenceFrameRate(
     ProjectSessionHandle session,
     ProjectReadModel current,

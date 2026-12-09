@@ -1,5 +1,13 @@
 {
   "carries_sound": true,
+  "content_end": {
+    "denominator": 1,
+    "numerator": 30
+  },
+  "frame_rate": {
+    "denominator": 25,
+    "numerator": 25
+  },
   "frame_sequence": 42,
   "generation": 7,
   "height": 360,

@@ -504,6 +504,36 @@ Two floors in `previewTick` now, and a lane that counts both:
 The clock is injectable (`@visibleForTesting DateTime Function() now`) because the rate is
 a fact about a clock, not about wall time in a test runner.
 
+## The picture, which needed three things at once
+
+The page followed the playhead and drew nothing. Three separate reasons, each measured:
+
+1. **The state route did not carry `content_end` or `frame_rate`.** The viewer's own rule
+   is `preview?.contentEnd == null` → placeholder, so a browser sat on *"Drag a clip to
+   the timeline to preview it"* over a project that has clips. `PreviewStateSnapshot`
+   gained `content_end_{numerator,denominator}` and `frame_rate_{numerator,denominator}`
+   (`crates/or_web/src/server.rs`), written as `{ "numerator": N, "denominator": D }` or
+   null by `rational_json`, and `HostFrameRelay::state` fills them from
+   `PlaybackSnapshot.content_end` / `.frame_rate`.
+2. **The page had no way to ask for bytes.** `RemoteProjectTransport` only decodes JSON,
+   so a second interface `RemoteBinaryTransport` carries `getBytes(path)`; only
+   `WebSurfaceTransport` implements it, through `Response.arrayBuffer()` — decoding a PNG
+   as text replaces every byte that is not valid UTF-8, which hands the image decoder a
+   picture that is not the one the host drew.
+3. **The viewer only knew a texture.** `previewFramePng` is the ninth routed read;
+   `RustProjectGateway` throws `UnsupportedError` for it on purpose (the desktop binds the
+   runtime's texture, which is cheaper), and `EditorViewerPanel._refreshStill` is skipped
+   whenever `_textureId != null`. Its failures are silent: this is the fallback of the
+   fallback, and the placeholder below the stage already names the state.
+
+Lanes: `apps/or_app/test/remote_preview_frame_test.dart` (the host's bytes arrive
+unchanged — PNG signature asserted — the query carries numerator/denominator/max_width, a
+JSON-only transport says `WEB_FRAME_UNREADABLE` instead of returning nothing, and an
+unpaced programme reports both fields as absent); `crates/or_web/tests/server.rs`
+`a_frame_request_answers_png_bytes` (status 200, `Content-Type: image/png`, body identical
+to `apps/or_app/test/fixtures/preview-frame.png`); and the shell lane now asserts the
+still is on the stage and the empty-viewer sentence is gone.
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the

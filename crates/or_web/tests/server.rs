@@ -998,6 +998,10 @@ fn the_preview_state_route_answers_the_shape_the_page_reads() {
                 generation: 7,
                 frame_sequence: 42,
                 carries_sound: true,
+                content_end_numerator: Some(30),
+                content_end_denominator: Some(1),
+                frame_rate_numerator: Some(25),
+                frame_rate_denominator: Some(25),
             })
         }
     }
@@ -1035,6 +1039,65 @@ fn the_preview_state_route_answers_the_shape_the_page_reads() {
     assert_eq!(
         decoded, expected,
         "the page's fixture and the route disagree"
+    );
+}
+
+/// A frame the runtime draws, in the shape the page's own bytes decoder expects.
+///
+/// The page cannot read the window's texture, so a still is the only picture a browser
+/// gets: the route's content type and body are what
+/// `apps/or_app/test/remote_preview_frame_test.dart` holds against
+/// `apps/or_app/test/fixtures/preview-frame.png`.
+#[test]
+fn a_frame_request_answers_png_bytes() {
+    struct Painter;
+    impl PreviewFrameHandler for Painter {
+        fn frame_png(&self, request: FrameRequest) -> Result<Vec<u8>, FrameError> {
+            assert_eq!(request.numerator, 3);
+            assert_eq!(request.denominator, 2);
+            assert_eq!(request.max_width, 1280);
+            let fixture_path = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../apps/or_app/test/fixtures/preview-frame.png"
+            );
+            Ok(std::fs::read(fixture_path).unwrap())
+        }
+    }
+
+    let fixture = Fixture::new("web-frame-bytes");
+    let server = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+        },
+        Some(std::sync::Arc::new(Painter)),
+    )
+    .unwrap();
+
+    let reply = request(
+        server.address(),
+        "GET /api/preview/frame?numerator=3&denominator=2 HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(reply.status, 200);
+    assert!(
+        reply
+            .headers
+            .iter()
+            .any(|(name, value)| name.eq_ignore_ascii_case("content-type")
+                && value.starts_with("image/png")),
+        "{:?}",
+        reply.headers
+    );
+    assert_eq!(
+        reply.body,
+        std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../apps/or_app/test/fixtures/preview-frame.png"
+        ))
+        .unwrap(),
+        "the route forwards the encoder's bytes, not a re-encoding"
     );
 }
 

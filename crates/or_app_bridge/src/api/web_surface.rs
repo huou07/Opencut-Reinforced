@@ -117,6 +117,13 @@ impl PreviewFrameHandler for HostFrameRelay {
             generation: playback.generation,
             frame_sequence: playback.frame_sequence,
             carries_sound: snapshot.carries_sound,
+            // The page needs the end of the programme and its rate to know whether
+            // there is a picture at the playhead at all; the window reads the same two
+            // numbers from the snapshot.
+            content_end_numerator: playback.content_end.map(or_core::RationalTime::numerator),
+            content_end_denominator: playback.content_end.map(|end| end.denominator()),
+            frame_rate_numerator: playback.frame_rate.map(|rate| i64::from(rate.numerator())),
+            frame_rate_denominator: playback.frame_rate.map(|rate| rate.denominator()),
         })
     }
 

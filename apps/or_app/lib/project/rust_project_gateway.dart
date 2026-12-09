@@ -377,6 +377,21 @@ class RustProjectGateway implements ProjectGateway {
     }
   }
 
+  /// Not drawable without a surface: the window's own viewer reads a texture.
+  ///
+  /// The desktop never asks for bytes — it binds the texture the runtime publishes — so
+  /// a call here is a caller that took the browser's path on a machine that has the
+  /// cheaper one.
+  @override
+  Future<Uint8List> previewFramePng(
+    ProjectSessionHandle session,
+    ProjectRationalTime position, {
+    int maxWidth = 1280,
+  }) async => throw UnsupportedError(
+    'the desktop draws its preview through a texture; a still as bytes is the '
+    'browser\'s path (docs/architecture/remote-web-shares-the-window.md)',
+  );
+
   @override
   Future<ProjectActionResult> rename(
     ProjectSessionHandle session,

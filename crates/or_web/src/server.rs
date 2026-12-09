@@ -137,6 +137,16 @@ pub struct PreviewStateSnapshot {
     pub generation: u64,
     pub frame_sequence: u64,
     pub carries_sound: bool,
+    /// Where the programme's content stops, if it has any.
+    ///
+    /// The page needs this to tell "there is a picture at the playhead" from "there is
+    /// nothing to draw": without it a browser draws its empty-viewer placeholder over a
+    /// project that has clips, which is what it did before this field existed.
+    pub content_end_numerator: Option<i64>,
+    pub content_end_denominator: Option<u32>,
+    /// The sequence's frame rate, when the programme has one.
+    pub frame_rate_numerator: Option<i64>,
+    pub frame_rate_denominator: Option<u32>,
 }
 
 /// The running server: a listener thread and the state its routes read.
@@ -700,8 +710,21 @@ fn preview_state(context: &Context) -> Response {
         "generation": state.generation,
         "frame_sequence": state.frame_sequence,
         "carries_sound": state.carries_sound,
+        "content_end": rational_json(state.content_end_numerator, state.content_end_denominator),
+        "frame_rate": rational_json(state.frame_rate_numerator, state.frame_rate_denominator),
     });
     Response::json(200, body.to_string().into_bytes())
+}
+
+/// An exact time as the page reads it: `{ "numerator": N, "denominator": D }`, or null.
+fn rational_json(numerator: Option<i64>, denominator: Option<u32>) -> serde_json::Value {
+    match (numerator, denominator) {
+        (Some(numerator), Some(denominator)) => serde_json::json!({
+            "numerator": numerator,
+            "denominator": denominator,
+        }),
+        _ => serde_json::Value::Null,
+    }
 }
 
 /// Renders one frame through the application's preview runtime.
