@@ -15,6 +15,7 @@ and what each capability must do is in [specs/](../specs/README.md).
 | Project format — `.orproj` envelope, versions, invariants, safe writing | You are touching the schema, migrations, codec or anything that reads project files | `docs/architecture/project-format.md` |
 | Platforms — targets, storage and permissions per platform, packaging, capability matrix | Work depends on platform behaviour, SAF, packaging or native interop | `docs/architecture/platforms.md` |
 | Security boundaries — untrusted input, secrets, IPC limits, agent surface | A change crosses a trust boundary or touches credentials or permissions | `docs/architecture/security-boundaries.md` |
+| Remote web — why the browser should run the same Flutter UI against the host's core, what blocks it today and the staged plan | You are changing the remote surface, the gateway seam or the web build | `docs/architecture/remote-web-shares-the-window.md` |
 | Architecture decisions — recorded ADRs and their status | You are questioning or changing a subsystem boundary | `docs/adr/README.md` |
 | System invariants — the normative contract every subsystem inherits | You are implementing anything that mutates state, transports data or publishes a frame | `docs/specs/architecture/spec.md` |
 | Design language — tokens, visual rules, motion, copy | Any visual, layout, colour or copywriting decision | `docs/design/design-language.md` |
