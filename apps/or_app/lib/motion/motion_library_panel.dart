@@ -9,6 +9,7 @@ import 'package:or_app_bridge/or_app_bridge.dart';
 import '../design/or_colors.dart';
 import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
+import 'motion_insert.dart';
 import 'motion_render_failure.dart';
 import '../widgets/or_widgets.dart';
 import 'motion_insert_log.dart';
@@ -222,18 +223,14 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
     fallback: controller.error ?? motionRenderFallback,
   );
 
-  String? _outputPath(String label) {
-    final directory = widget.outputDirectory;
-    if (directory == null || directory.isEmpty) return null;
-    final safe = label.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '-');
-    return '$directory${Platform.pathSeparator}motion-$safe-'
-        '${DateTime.now().millisecondsSinceEpoch}.mkv';
-  }
+  /// The path one render goes to (the rule lives in `motionOutputPath`).
+  String? _outputPath(String label) =>
+      motionOutputPath(widget.outputDirectory, label);
 
   Future<void> _insert({required bool draft}) async {
     final output = _outputPath(draft ? 'scene' : 'asset');
     if (output == null) {
-      widget.onNotice('Open a project before adding a motion clip.');
+      widget.onNotice(motionNeedsProject);
       return;
     }
     setState(() => _working = true);
@@ -254,11 +251,7 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
           draft ? MotionInsertSource.draft : MotionInsertSource.asset,
         );
       }
-      widget.onNotice(
-        added
-            ? 'Motion clip added to the timeline.'
-            : 'The rendered clip could not be inserted.',
-      );
+      widget.onNotice(motionInsertSentence(added: added));
     } finally {
       if (mounted) setState(() => _working = false);
     }
@@ -270,7 +263,7 @@ class _MotionLibraryPanelState extends State<MotionLibraryPanel> {
     if (record == null || !record.rerenderable) return;
     final output = _outputPath('again');
     if (output == null) {
-      widget.onNotice('Open a project before adding a motion clip.');
+      widget.onNotice(motionNeedsProject);
       return;
     }
     setState(() => _working = true);

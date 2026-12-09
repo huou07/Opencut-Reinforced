@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -13,6 +12,7 @@ import '../design/or_colors.dart';
 import '../design/or_typography.dart';
 import '../design/or_spacing.dart';
 import '../motion/motion_insert_log.dart';
+import '../motion/motion_insert.dart';
 import '../motion/motion_render_failure.dart';
 import 'editor_media_library.dart';
 import 'editor_viewer_panel.dart';
@@ -1222,15 +1222,11 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
       droppedTimelineStart(seconds);
 
   Future<void> _insertMotionAsset(MotionAssetDragData data) async {
-    final directory = widget.motionOutputDirectory;
-    if (directory == null || directory.isEmpty) {
-      OrSnackBar.show(context, 'Open a project before adding a motion clip.');
+    final output = motionOutputPath(widget.motionOutputDirectory, data.name);
+    if (output == null) {
+      OrSnackBar.show(context, motionNeedsProject);
       return;
     }
-    final safe = data.name.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '-');
-    final output =
-        '$directory${Platform.pathSeparator}motion-$safe-'
-        '${DateTime.now().millisecondsSinceEpoch}.mkv';
     final view = await _motionLibrary.materializeDrag(data, output);
     if (!mounted) return;
     if (view == null || !view.succeeded) {
@@ -1257,12 +1253,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     if (added) {
       _motionLibrary.recordInsert(view, MotionInsertSource.asset);
     }
-    OrSnackBar.show(
-      context,
-      added
-          ? 'Motion clip added to the timeline.'
-          : 'The rendered clip could not be inserted.',
-    );
+    OrSnackBar.show(context, motionInsertSentence(added: added));
   }
 
   /// Forgets every track's held level.
