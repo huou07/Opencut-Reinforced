@@ -8,6 +8,8 @@ import 'project_gateway.dart';
 /// a transport wired into the host surface, which is the next step in
 /// `docs/architecture/remote-web-shares-the-window.md`.
 ProjectGateway createProjectGateway() => throw UnsupportedError(
-  'the browser surface has no transport yet: '
+  'the browser surface attaches asynchronously: '
+  'attachToHostSurface(WebSurfaceTransport()) is written and tested, and the '
+  'window has to hand it a session. See '
   'docs/architecture/remote-web-shares-the-window.md',
 );

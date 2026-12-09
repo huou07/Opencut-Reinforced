@@ -1,0 +1,59 @@
+import 'dart:convert';
+import 'dart:js_interop';
+
+import 'package:web/web.dart' as web;
+
+import 'project_gateway.dart';
+import 'remote_project_gateway.dart';
+
+/// The browser's end of the host surface: `fetch` against the page's own origin.
+///
+/// Same origin, not an address the page carries: the surface is served by the
+/// desktop window, so the page and the API arrive from the same place and no
+/// configuration can point the UI at somebody else's project.
+class WebSurfaceTransport implements RemoteProjectTransport {
+  WebSurfaceTransport({this.origin = ''});
+
+  /// Empty means "whatever origin served this page".
+  final String origin;
+
+  @override
+  Future<Map<String, Object?>> get(String path) => _send(path, null);
+
+  @override
+  Future<Map<String, Object?>> post(String path, Map<String, Object?> body) =>
+      _send(path, jsonEncode(body));
+
+  Future<Map<String, Object?>> _send(String path, String? body) async {
+    final init = body == null
+        ? web.RequestInit(method: 'GET')
+        : web.RequestInit(
+            method: 'POST',
+            headers:
+                {'content-type': 'application/json'}.jsify() as web.HeadersInit,
+            body: body.toJS,
+          );
+    final response = await web.window.fetch('$origin$path'.toJS, init).toDart;
+    final text = (await response.text().toDart).toDart;
+    Map<String, Object?> decoded = const {};
+    if (text.isNotEmpty) {
+      final value = jsonDecode(text);
+      if (value is! Map<String, Object?>) {
+        throw const ProjectGatewayException(
+          'WEB_BAD_ANSWER',
+          'the host answered with something that is not an object',
+        );
+      }
+      decoded = value;
+    }
+    if (!response.ok) {
+      final code = decoded['code'];
+      final message = decoded['message'];
+      throw ProjectGatewayException(
+        code is String ? code : 'WEB_HTTP_${response.status}',
+        message is String ? message : 'the host refused $path',
+      );
+    }
+    return decoded;
+  }
+}

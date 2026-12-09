@@ -28,6 +28,12 @@ class _RecordingTransport implements RemoteProjectTransport {
     if (error != null) throw error;
     return answers[path] ?? const {};
   }
+
+  @override
+  Future<Map<String, Object?>> get(String path) async {
+    sent.add((path, const {}));
+    return answers[path] ?? const {};
+  }
 }
 
 RemoteProjectGateway _gateway(
@@ -134,6 +140,46 @@ void main() {
       );
     },
   );
+
+  test(
+    'the handshake points the gateway at the project the host has open',
+    () async {
+      final transport = _RecordingTransport({
+        '/api/session': {
+          'project_id': 'fa7f6d7a-0000-4000-8000-000000000001',
+          'project_instance_id': '2c8b9d68-0000-4000-8000-000000000002',
+          'project_revision': 11,
+          'name': 'Demo',
+        },
+      });
+      final gateway = await attachToHostSurface(transport);
+
+      expect(gateway.projectId, 'fa7f6d7a-0000-4000-8000-000000000001');
+      expect(gateway.projectInstanceId, '2c8b9d68-0000-4000-8000-000000000002');
+      expect(
+        gateway.revision,
+        11,
+        reason: 'the first command must not be stale',
+      );
+      expect(transport.sent.single.$1, '/api/session');
+    },
+  );
+
+  test('a host that cannot describe its project is not attached to', () async {
+    final transport = _RecordingTransport({
+      '/api/session': {'name': 'Demo'},
+    });
+    await expectLater(
+      attachToHostSurface(transport),
+      throwsA(
+        isA<ProjectGatewayException>().having(
+          (e) => e.code,
+          'code',
+          'WEB_SESSION_UNREADABLE',
+        ),
+      ),
+    );
+  });
 
   test(
     'a method that is not routed to the host says which document says why',

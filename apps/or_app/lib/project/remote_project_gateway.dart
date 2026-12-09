@@ -12,6 +12,37 @@ import 'project_gateway.dart';
 abstract interface class RemoteProjectTransport {
   /// Sends one request to a host path and returns the decoded JSON object.
   Future<Map<String, Object?>> post(String path, Map<String, Object?> body);
+
+  /// Reads one host path. The handshake is the only reader today: it asks
+  /// `/api/session` which project the host has open.
+  Future<Map<String, Object?>> get(String path);
+}
+
+/// Asks the host which project it has open and returns a gateway pointed at it.
+///
+/// The three identifiers come from `/api/session`, which the host answers with the
+/// flattened `project.summary` query result (`ProjectSummary` in
+/// `crates/or_core/src/application/types.rs:2722`): `project_id`,
+/// `project_instance_id`, `project_revision`.
+Future<RemoteProjectGateway> attachToHostSurface(
+  RemoteProjectTransport transport,
+) async {
+  final session = await transport.get('/api/session');
+  final projectId = session['project_id'];
+  final instanceId = session['project_instance_id'];
+  final revision = session['project_revision'];
+  if (projectId is! String || instanceId is! String || revision is! int) {
+    throw const ProjectGatewayException(
+      'WEB_SESSION_UNREADABLE',
+      'the host did not describe the project it has open',
+    );
+  }
+  return RemoteProjectGateway(
+    transport: transport,
+    projectId: projectId,
+    projectInstanceId: instanceId,
+    revision: revision,
+  );
 }
 
 /// The [ProjectGateway] a browser uses.

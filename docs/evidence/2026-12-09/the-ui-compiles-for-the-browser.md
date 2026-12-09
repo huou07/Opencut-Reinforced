@@ -79,6 +79,30 @@ They are run by `scripts/run_browser_lanes.sh`, which collects every file declar
 new `flutter-browser` lane in `scripts/local_gate.sh` — because the gate is where a
 host with no browser must say so instead of passing.
 
+## The transport, and how it is tested without a server
+
+`project/web_surface_transport.dart` is the browser's end of the host surface:
+`fetch` to the page's own origin, `content-type: application/json`, JSON body,
+JSON answer, and a refusal raised with the host's own `code`/`message`.
+`attachToHostSurface(transport)` reads `/api/session` — the flattened
+`project.summary` result (`ProjectSummary`,
+`crates/or_core/src/application/types.rs:2722`, carries `project_id`,
+`project_instance_id`, `project_revision`) — and returns a gateway pointed at the
+project the host has open, so the browser's first command is never written against a
+revision it guessed.
+
+Two kinds of lane cover it:
+
+- `test/remote_project_gateway_test.dart` (6 VM lanes) pins the envelopes, the
+  revision the second command uses, a refusal's code and sentence, and that an
+  unreadable `/api/session` refuses with `WEB_SESSION_UNREADABLE` instead of
+  attaching to nothing.
+- `test/web_surface_transport_web_test.dart` (`@TestOn('browser')`, 2 lanes) drives
+  the real `fetch` through a `data:` URL — a URL a browser can fetch with no server
+  behind it — so request, response, `text()` and `jsonDecode` all run as they will
+  against the window, and only the address differs. A body that is not a JSON object
+  is refused by name (`WEB_BAD_ANSWER`).
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the
