@@ -396,6 +396,54 @@ fn route(request: &Request, context: &Context) -> Route {
                 let body = serde_json::json!({ "capabilities": capabilities });
                 return Route::Respond(Response::json(200, body.to_string().into_bytes()));
             }
+            // The bundled catalogue, which is a fact about this BUILD rather than about
+            // the project: the window reads it through the bridge (`search_asset_library`),
+            // and a page that could not read it would show an empty library beside a window
+            // that shows a full one.
+            "/api/assets" => {
+                let kind = request.param("kind").unwrap_or_default();
+                let search = or_core::AssetSearch {
+                    query: request
+                        .param("query")
+                        .filter(|text| !text.trim().is_empty())
+                        .map(str::to_owned),
+                    // An unknown kind filters NOTHING rather than everything, the same
+                    // answer the bridge gives: a stale spelling in a saved query should
+                    // show the library, not an empty one the person cannot explain.
+                    kind: or_core::AssetKind::ALL
+                        .into_iter()
+                        .find(|candidate| candidate.wire_name() == kind.trim()),
+                    commercial_only: request
+                        .param("commercial_only")
+                        .is_some_and(|flag| flag == "1" || flag.eq_ignore_ascii_case("true")),
+                };
+                let assets: Vec<serde_json::Value> = or_core::search_assets(&search)
+                    .into_iter()
+                    .map(|entry| {
+                        let view = entry.view();
+                        serde_json::json!({
+                            "id": view.id,
+                            "label": view.label,
+                            "kind": view.kind.wire_name(),
+                            "summary": view.summary,
+                            "tags": view.tags,
+                            "licence": view.licence,
+                            "needs_credit": view.needs_credit,
+                            "commercial_use": view.commercial_use,
+                            "derivatives": view.derivatives,
+                            "share_alike": view.share_alike,
+                            "attribution": view.attribution,
+                            "origin": view.origin,
+                            "author": view.author,
+                            "sha256": view.sha256,
+                            "bytes": view.bytes,
+                            "generated": view.generated,
+                        })
+                    })
+                    .collect();
+                let body = serde_json::json!({ "assets": assets });
+                return Route::Respond(Response::json(200, body.to_string().into_bytes()));
+            }
             "/api/session" => return Route::Respond(describe(context)),
             "/api/events" => return Route::Events,
             "/api/media" => return Route::Respond(media_page(request, context)),

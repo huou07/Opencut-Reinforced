@@ -1009,6 +1009,87 @@ fn snapshot_at(playing: bool, numerator: i64, denominator: u32) -> PreviewStateS
     }
 }
 
+/// The catalogue is a fact about the build, so the page reads it from the host that was
+/// built with it rather than from a copy compiled into the page.
+#[test]
+fn the_catalogue_answers_the_page_with_the_entries_the_window_reads() {
+    let fixture = Fixture::new("web-assets");
+    let server = start(&fixture);
+
+    let reply = request(server.address(), "GET /api/assets HTTP/1.1\r\n\r\n", b"");
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    let assets = decoded["assets"].as_array().unwrap();
+    assert!(
+        !assets.is_empty(),
+        "the bundled catalogue is never empty in a build that ships it"
+    );
+    let expected = or_core::search_assets(&or_core::AssetSearch {
+        query: None,
+        kind: None,
+        commercial_only: false,
+    });
+    assert_eq!(
+        assets.len(),
+        expected.len(),
+        "the route answers every entry the engine's own search does"
+    );
+    let first = &assets[0];
+    for key in [
+        "id",
+        "label",
+        "kind",
+        "summary",
+        "tags",
+        "licence",
+        "needs_credit",
+        "commercial_use",
+        "attribution",
+        "sha256",
+        "bytes",
+        "generated",
+    ] {
+        assert!(!first[key].is_null(), "an entry carries {key}");
+    }
+
+    // One kind, and one word, narrow it exactly as the engine's search does.
+    let sounds = request(
+        server.address(),
+        "GET /api/assets?kind=sound_effect HTTP/1.1\r\n\r\n",
+        b"",
+    );
+    let decoded: serde_json::Value = serde_json::from_slice(&sounds.body).unwrap();
+    let only_sounds = decoded["assets"].as_array().unwrap();
+    assert!(
+        only_sounds
+            .iter()
+            .all(|asset| asset["kind"] == "sound_effect"),
+        "a kind filter answers that kind and nothing else"
+    );
+    assert!(
+        only_sounds.len() < assets.len(),
+        "and it is a filter rather than a pass-through"
+    );
+
+    // A stale spelling filters NOTHING, which is the answer a saved query needs.
+    let stale = request(
+        server.address(),
+        "GET /api/assets?kind=noise HTTP/1.1\r\n\r\n",
+        b"",
+    );
+    let decoded: serde_json::Value = serde_json::from_slice(&stale.body).unwrap();
+    assert_eq!(
+        decoded["assets"].as_array().unwrap().len(),
+        assets.len(),
+        "an unknown kind shows the library rather than an empty one"
+    );
+}
+
 /// The distance to a target reaches the relay, and the page is told the target it asked
 /// about — with the engine's sentence rather than a second wording written here.
 #[test]

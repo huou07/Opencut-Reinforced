@@ -17236,6 +17236,13 @@ class _FakeCoreGateway implements CoreGateway {
   ];
 
   @override
+  Future<List<AssetEntry>> searchAssets({
+    String query = '',
+    String kind = '',
+    bool commercialOnly = false,
+  }) async => const [];
+
+  @override
   Future<PerformanceReportView> performanceReport() async =>
       const PerformanceReportView(
         cpuArch: 'arm64',

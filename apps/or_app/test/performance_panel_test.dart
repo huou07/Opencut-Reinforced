@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/core_gateway.dart';
 import 'package:or_app_bridge/or_app_bridge.dart';
 import 'package:or_app/production/editor_settings.dart';
+import 'package:or_app/project/project_gateway.dart' show AssetEntry;
 import 'package:or_app/updates/performance_panel.dart';
 
 void main() {
@@ -298,6 +299,13 @@ class _FakeGateway implements CoreGateway {
 
   @override
   Future<List<Capability>> capabilities() async => const [];
+
+  @override
+  Future<List<AssetEntry>> searchAssets({
+    String query = '',
+    String kind = '',
+    bool commercialOnly = false,
+  }) async => const [];
 
   @override
   Future<PerformanceReportView> performanceReport() async =>

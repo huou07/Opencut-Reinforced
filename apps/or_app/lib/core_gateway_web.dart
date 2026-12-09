@@ -1,5 +1,5 @@
 import 'core_gateway.dart';
-import 'project/project_gateway.dart' show ProjectGatewayException;
+import 'project/project_gateway.dart' show AssetEntry, ProjectGatewayException;
 import 'project/remote_project_gateway.dart' show RemoteProjectTransport;
 
 /// The host's own facts, read over the surface that serves this page.
@@ -47,6 +47,52 @@ class WebCoreGateway implements CoreGateway {
       for (final value in list)
         if (value is Map<String, Object?>)
           Capability(id: _string(value, 'id'), version: _int(value, 'version')),
+    ];
+  }
+
+  @override
+  Future<List<AssetEntry>> searchAssets({
+    String query = '',
+    String kind = '',
+    bool commercialOnly = false,
+  }) async {
+    final parameters = <String>[
+      if (query.trim().isNotEmpty) 'query=${Uri.encodeQueryComponent(query)}',
+      if (kind.trim().isNotEmpty) 'kind=${Uri.encodeQueryComponent(kind)}',
+      if (commercialOnly) 'commercial_only=1',
+    ];
+    final path = parameters.isEmpty
+        ? '/api/assets'
+        : '/api/assets?${parameters.join('&')}';
+    final answer = await transport.get(path);
+    final list = answer['assets'];
+    if (list is! List<Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_ASSETS_UNREADABLE',
+        'the host did not list its catalogue',
+      );
+    }
+    return [
+      for (final value in list)
+        if (value is Map<String, Object?>)
+          AssetEntry(
+            id: _string(value, 'id'),
+            label: _string(value, 'label'),
+            kind: _string(value, 'kind'),
+            summary: _string(value, 'summary'),
+            tags: [
+              if (value['tags'] is List<Object?>)
+                for (final tag in value['tags']! as List<Object?>)
+                  if (tag is String) tag,
+            ],
+            licence: _string(value, 'licence'),
+            commercialUse: value['commercial_use'] == true,
+            needsCredit: value['needs_credit'] == true,
+            attribution: _string(value, 'attribution'),
+            generated: value['generated'] == true,
+            sha256: _string(value, 'sha256'),
+            bytes: _int(value, 'bytes'),
+          ),
     ];
   }
 

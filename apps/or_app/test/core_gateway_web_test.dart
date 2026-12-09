@@ -48,6 +48,72 @@ void main() {
     expect(transport.paths, ['/api/app-info']);
   });
 
+  test('the catalogue a page shows is the host\'s, entry for entry', () async {
+    final transport = _Answers({
+      '/api/assets': {
+        'assets': [
+          {
+            'id': 'or-sfx-click',
+            'label': 'Click',
+            'kind': 'sound_effect',
+            'summary': 'A short tick, for a cut.',
+            'tags': ['ui', 'short'],
+            'licence': 'CC0-1.0',
+            'needs_credit': false,
+            'commercial_use': true,
+            'derivatives': true,
+            'share_alike': false,
+            'attribution': '',
+            'origin': 'generated',
+            'author': 'OR',
+            'sha256': 'abc123',
+            'bytes': 3884,
+            'generated': true,
+          },
+        ],
+      },
+    });
+    final entries = await WebCoreGateway(transport).searchAssets();
+    expect(transport.paths, ['/api/assets']);
+    expect(entries.single.id, 'or-sfx-click');
+    expect(entries.single.kind, 'sound_effect');
+    expect(entries.single.tags, ['ui', 'short']);
+    expect(entries.single.commercialUse, isTrue);
+    expect(entries.single.needsCredit, isFalse);
+    expect(entries.single.bytes, 3884);
+    expect(entries.single.hasFile, isTrue);
+  });
+
+  test('a search asks the host to narrow it, not the page', () async {
+    final transport = _Answers(const {
+      '/api/assets?query=clap+ping&kind=sound_effect&commercial_only=1': {
+        'assets': <Object?>[],
+      },
+    });
+    await WebCoreGateway(transport).searchAssets(
+      query: 'clap ping',
+      kind: 'sound_effect',
+      commercialOnly: true,
+    );
+    expect(transport.paths, [
+      '/api/assets?query=clap+ping&kind=sound_effect&commercial_only=1',
+    ]);
+  });
+
+  test('a host that answers no list is refused by name', () async {
+    final transport = _Answers(const {});
+    await expectLater(
+      () => WebCoreGateway(transport).searchAssets(),
+      throwsA(
+        isA<ProjectGatewayException>().having(
+          (error) => error.code,
+          'code',
+          'WEB_ASSETS_UNREADABLE',
+        ),
+      ),
+    );
+  });
+
   test('capabilities are the host\'s list, in its order', () async {
     final transport = _Answers({
       '/api/capabilities': {

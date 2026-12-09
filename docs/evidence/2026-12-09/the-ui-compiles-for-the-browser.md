@@ -938,6 +938,36 @@ numerator arrives as an `int`. **Proven red** by removing the conversion: the la
 JsonUnsupportedObjectError`. Four existing lanes changed their expectations from
 `BigInt.from(5)` to `5` for the same reason — the number on the wire is a number.
 
+## The catalogue is the build's, so the page reads it from the build
+
+The library panel is the first surface moved off a direct binding call. `app_shell` reached
+the catalogue through `rust.searchAssetLibrary` — one of 86 `rust.` calls outside the bridge
+gateway, measured on 2026-12-10 — which a page cannot make at all, so the library would show
+an empty catalogue in a browser beside a full one in the window with nothing to explain the
+difference.
+
+`GET /api/assets?query=&kind=&commercial_only=` answers the entries `or_core::search_assets`
+answers, with all sixteen fields the bridge's view carries; an empty query matches
+everything and an unknown kind filters NOTHING, which is the bridge's own rule ("a stale
+spelling in a saved query should show the library, not an empty one the person cannot
+explain"). The page decodes the twelve fields its `AssetEntry` model keeps, and
+`CoreGateway.searchAssets` is where both implementations now meet — `RustCoreGateway` maps the
+bridge's view, `WebCoreGateway` reads the route, and the mapping moved out of `app_shell`
+rather than being copied into a second place.
+
+Lanes: `crates/or_web/tests/server.rs::the_catalogue_answers_the_page_with_the_entries_the_window_reads`
+(every entry, the twelve keys the page reads, a kind that filters, a stale kind that does
+not) and `apps/or_app/test/core_gateway_web_test.dart` (`the catalogue a page shows is the
+host's, entry for entry`; `a search asks the host to narrow it, not the page`; `a host that
+answers no list is refused by name`). **Proven red** by deleting the override:
+`Unsupported operation: Symbol("searchAssets") reads this machine, and the surface does not
+publish it yet`.
+
+Measured while writing it: `Uri.encodeQueryComponent` writes a space as `+`, and the host's
+`percent_decode` (`crates/or_web/src/http.rs:161`) decodes `+` back to a space — so the two
+ends agree, but only because that decoder handles `+`. A lane asserts the exact path, so a
+future switch to `%20` on either side is visible.
+
 ## The distance to a target, computed where the samples are
 
 The loudness correction is the first routed verb that is a *measurement*: the page receives

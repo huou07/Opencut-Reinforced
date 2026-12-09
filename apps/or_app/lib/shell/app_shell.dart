@@ -2035,28 +2035,13 @@ class _AppShellState extends State<AppShell> {
   /// A failure is reported as an empty answer HERE only because the panel draws
   /// its own failure line when the call throws; swallowing it would hide the one
   /// case a person needs to see.
-  Future<List<AssetEntry>> _searchAssetLibrary(String text, String kind) async {
-    final entries = await rust.searchAssetLibrary(
-      query: rust.AssetQuery(text: text, kind: kind, commercialOnly: false),
-    );
-    return [
-      for (final entry in entries)
-        AssetEntry(
-          id: entry.id,
-          label: entry.label,
-          kind: entry.kind,
-          summary: entry.summary,
-          tags: entry.tags,
-          licence: entry.licence,
-          commercialUse: entry.commercialUse,
-          needsCredit: entry.needsCredit,
-          attribution: entry.attribution,
-          generated: entry.generated,
-          sha256: entry.sha256,
-          bytes: entry.bytes.toInt(),
-        ),
-    ];
-  }
+  /// The bundled catalogue, through the gateway rather than through `rust.` directly.
+  ///
+  /// The page is served by the window that owns the catalogue, and a direct binding call
+  /// is a call the page cannot make: the library panel would show an empty catalogue in a
+  /// browser beside a full one in the window, with nothing to explain the difference.
+  Future<List<AssetEntry>> _searchAssetLibrary(String text, String kind) =>
+      widget.gateway.searchAssets(query: text, kind: kind);
 
   Future<String> _assetLicenceSummary(String id) =>
       rust.assetLibraryLicenceSummary(id: id);
