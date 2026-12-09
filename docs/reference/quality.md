@@ -829,6 +829,21 @@ Still open, stated as limits rather than as work in progress:
 - **The packaged-app surface is thinner than the debug lane.** Journeys run
   against the debug harness; the packaged bundle is covered by install, launch,
   `or version`, `or tools list` and an export, not by the full journey set.
+- **A phone-width timeline lane is 48 px and that is a measured limit, not a
+  guess.** At 320 px wide the compact layout's 4:2 split and the fixed 272 px
+  track header leave the lanes 48 px, so a five-second compound clip measures
+  `272,261 48x48`: its length is unreadable and a `secondary_tap` on it opens no
+  context menu, which makes the sequence drill-in reachable only through the
+  Inspector sheet. Two fixes were measured on 2026-12-09 and reverted, each for a
+  better-established reason rather than for effort: giving the timeline two
+  thirds whenever two sixths would be under 140 px broke `preview-next-frame` at
+  320x440 (`short compact viewer does not overflow once frames exist`,
+  `apps/or_app/test/widget_test.dart:12704` — a viewer without its transport
+  cannot step a frame), and narrowing the header overflowed its own `Row` at a
+  200 % text setting at 160 px (54 px over), 216 px (14) and 244 px (18) across
+  three widget lanes. The lane scrolls, which is why the limit is tolerable rather
+  than a defect to fix blind
+  (`docs/evidence/2026-12-04/three-controls-that-reached-nothing.md` §158).
 
 
 0. Harness wall clock is not app latency. A temporary in-app stopwatch around
