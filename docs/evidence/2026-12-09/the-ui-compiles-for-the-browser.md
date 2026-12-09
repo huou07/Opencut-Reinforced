@@ -938,6 +938,23 @@ numerator arrives as an `int`. **Proven red** by removing the conversion: the la
 JsonUnsupportedObjectError`. Four existing lanes changed their expectations from
 `BigInt.from(5)` to `5` for the same reason — the number on the wire is a number.
 
+## The three trim verbs: one id and one signed time
+
+`slip`, `roll` and `slide` differ in what they move — the source window inside a clip, the
+boundary after it, or the clip with its neighbours' boundaries — and agree in what they send:
+`{"clip_id", "delta": {"numerator", "denominator"}}`. The engine clamps the result to what the
+clip holds and what its neighbours allow, so the page sends the signed time and no clamping
+of its own: pre-clamping would be second-guessing a boundary the page cannot see.
+
+One implementation (`_trimFamily`) because three empty-bodied overrides that each built the
+same map would be three chances to write `delta` wrongly, and the lane asserts all three ids
+in one pass.
+
+Lane: `apps/or_app/test/remote_clip_verbs_test.dart` `the three trim verbs send one id and one
+signed time` — three ids in order, the same arguments three times, `-3/2` on the wire as
+numbers. **Proven red** by deleting the overrides:
+`Unsupported operation: Symbol("slipTimelineClip") is not routed to the host yet`.
+
 ## A duck and a ripple delete: two verbs that send what the engine needs and no more
 
 Neither is a whole-document restatement: the engine reads the clip from the project, so the

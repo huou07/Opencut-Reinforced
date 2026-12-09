@@ -6,6 +6,7 @@
 // window also does — decibels to millidecibels — because a duck that reached the host as
 // decibels would be a thousand times too deep.
 import 'package:flutter_test/flutter_test.dart';
+import 'package:or_app/project/project_gateway.dart' show ProjectRationalTime;
 import 'package:or_app/project/remote_project_gateway.dart';
 
 class _Host implements RemoteProjectTransport {
@@ -112,4 +113,47 @@ void main() {
       );
     },
   );
+
+  test('the three trim verbs send one id and one signed time', () async {
+    final host = _Host();
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    final current = await gateway.summary(session);
+    final delta = ProjectRationalTime(BigInt.from(-3), 2);
+
+    await gateway.slipTimelineClip(
+      session,
+      current,
+      clipId: 'clip-7',
+      delta: delta,
+    );
+    await gateway.rollTimelineClip(
+      session,
+      current,
+      clipId: 'clip-7',
+      delta: delta,
+    );
+    await gateway.slideTimelineClip(
+      session,
+      current,
+      clipId: 'clip-7',
+      delta: delta,
+    );
+
+    expect(
+      [for (final sent in host.commands) _commandId(sent)],
+      ['timeline.clip.slip', 'timeline.clip.roll', 'timeline.clip.slide'],
+    );
+    for (final sent in host.commands) {
+      expect(
+        _arguments(sent),
+        {
+          'clip_id': 'clip-7',
+          'delta': {'numerator': -3, 'denominator': 2},
+        },
+        reason:
+            'a signed time goes on the wire as numbers, as JSON writes them',
+      );
+    }
+  });
 }

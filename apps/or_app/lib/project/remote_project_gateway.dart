@@ -677,6 +677,48 @@ class RemoteProjectGateway implements ProjectGateway {
     );
   }
 
+  /// Slides a clip's source window inside it, changing no position on the timeline.
+  ///
+  /// The three trim-family verbs differ in what they move and agree in what they send:
+  /// one clip id and one signed time. The ENGINE clamps the result to what the clip holds
+  /// and what its neighbours allow, so a page that pre-clamped would be second-guessing a
+  /// boundary it cannot see.
+  @override
+  Future<ProjectActionResult> slipTimelineClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String clipId,
+    required ProjectRationalTime delta,
+  }) => _trimFamily('timeline.clip.slip', session, clipId, delta);
+
+  /// Moves the boundary between this clip and the one after it.
+  @override
+  Future<ProjectActionResult> rollTimelineClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String clipId,
+    required ProjectRationalTime delta,
+  }) => _trimFamily('timeline.clip.roll', session, clipId, delta);
+
+  /// Moves a clip and its neighbours' boundaries together, keeping the programme length.
+  @override
+  Future<ProjectActionResult> slideTimelineClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String clipId,
+    required ProjectRationalTime delta,
+  }) => _trimFamily('timeline.clip.slide', session, clipId, delta);
+
+  Future<ProjectActionResult> _trimFamily(
+    String commandId,
+    ProjectSessionHandle session,
+    String clipId,
+    ProjectRationalTime delta,
+  ) => _actionFromCommand(commandId, {
+    'clip_id': clipId,
+    'delta': {'numerator': delta.numerator, 'denominator': delta.denominator},
+  }, session);
+
   /// Lowers one clip under a voice track by the amount a person chose.
   ///
   /// The window's own path multiplies decibels by a thousand before the bridge sees
