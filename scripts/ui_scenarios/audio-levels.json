@@ -98,6 +98,14 @@
       "ms": 600
     },
     {
+      "op": "scroll_until",
+      "selector": {
+        "key": "tool-add-audio-track"
+      },
+      "scroll": "editor-tool-actions-scroll",
+      "dy": -320
+    },
+    {
       "op": "tap",
       "selector": {
         "key": "tool-add-audio-track"

@@ -8532,6 +8532,36 @@ Both failure paths still fail, and with their own sentences:
 drawn) and `scroll_until: no widget matched {key: inspector-never-drawn}` (a witness with a real
 inspector scroll view and a row that is never built).
 
+## 162. A lane that assumed its control was on screen
+
+The 3.0 campaign's next stop was `audio-levels`:
+
+```
+audio-levels :: FAIL :: 52s :: step 15 (tap) not_found: {'key': 'tool-add-audio-track'} - no widget matched
+```
+
+Measured rather than assumed: at `text_scale: 3.0` in the same 1440x900 window, the Audio tool panel's
+list is `140..578` and its own **Add audio track** button is drawn at `top 738, height 90` — built,
+below the viewport, so an ordinary finder skips it and `tap` answers `not_found`. A person reaches it
+by scrolling the panel, which is what the panel is for.
+
+The scroll view already carries the key this needs — `editor-tool-actions-scroll`
+(`apps/or_app/lib/screens/editor_shell_preview_screen.dart:4758`) — and its own comment records the
+same class of failure from `record-voice-permission` at 3.0. The lane simply never travelled:
+
+```json
+{"op": "scroll_until", "selector": {"key": "tool-add-audio-track"},
+ "scroll": "editor-tool-actions-scroll", "dy": -320}
+```
+
+**Verified**: `audio-levels` PASSES at 1.0 and at 3.0 with that one step added, and the step is a
+no-op at 1.0 because the button is already visible there.
+
+**What this one is and is not.** It is a lane defect, not a product one: the control is reachable and
+drawn. The lesson is the one `record-voice-permission` already taught and this lane had not learned —
+a scripted journey may not assume a control is on screen at a text setting it was not written at, and
+the fix is to travel rather than to widen a tolerance.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See
