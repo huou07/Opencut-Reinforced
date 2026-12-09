@@ -175,6 +175,25 @@ because the first one has nothing to do with browsers:
    red host is not usable. The gate at `1e7b2fbe` therefore reports Windows as
    `partial` with `"skipped": ["flutter-browser"]` and every other lane green.
 
+## The third store, and the one that has no browser answer
+
+`PersistentSessionStore` keeps the window's tab list in a file, read and written
+through the Rust session model (`or_core::workspace_session`) — the format and the
+validation live there, so this is a path and a mapping, not a second description of
+what a session is. A browser has neither the file nor the bridge, and more
+importantly it should not have the list: the page did not open those projects, and
+offering to restore a tab that belongs to a window on another machine would be the
+second editor this work exists to avoid.
+
+So `shell/session_store_factory.dart` is a conditional export whose browser half
+returns `MemorySessionStore` — an empty session, and a save that keeps nothing. The
+decisions are each visible in one place instead of being implied by an exception, and
+two browser lanes hold them: a browser starts with no remembered tabs, and saving one
+keeps nothing.
+
+With that, the three stores the window boots with — editor settings, recent projects,
+session — each have a named browser answer.
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the

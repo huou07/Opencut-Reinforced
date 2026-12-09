@@ -69,6 +69,7 @@ import 'job_center.dart';
 import 'project_tab_strip.dart';
 import 'project_tabs.dart';
 import 'session_restore.dart';
+import 'session_store_factory.dart';
 import 'platform_menus.dart';
 import 'or_shortcuts.dart';
 import 'app_top_bar.dart';
@@ -421,7 +422,7 @@ class _AppShellState extends State<AppShell> {
   /// cannot read its file simply finds nothing, which is the first launch and not a
   /// failure: a window must open even when its convenience index is unreadable.
   SessionStore get _sessionStore =>
-      widget.sessionStore ?? PersistentSessionStore();
+      widget.sessionStore ?? defaultSessionStore();
 
   /// Set once a restore has STARTED, so it is attempted once.
   bool _sessionRestoreAttempted = false;
