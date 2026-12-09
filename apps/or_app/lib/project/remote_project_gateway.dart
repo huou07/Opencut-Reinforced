@@ -577,7 +577,70 @@ class RemoteProjectGateway implements ProjectGateway {
   @override
   Future<ProjectPreviewState> previewState(ProjectSessionHandle session) async {
     await ensureAttached();
-    final answer = await transport.get('/api/preview/state');
+    return _previewStateFrom(await transport.get('/api/preview/state'));
+  }
+
+  /// Says what the transport should do, and answers where it now stands.
+  ///
+  /// The host drives the same runtime the window drives, and answers with the same
+  /// shape `GET /api/preview/state` does — which is why the parse is one function: a
+  /// page that just played and a page that just asked must not be able to disagree
+  /// about where the playhead is.
+  Future<ProjectPreviewState> _driveTransport(Map<String, Object?> body) async {
+    await ensureAttached();
+    return _previewStateFrom(
+      await transport.post('/api/preview/transport', body),
+    );
+  }
+
+  @override
+  Future<ProjectPreviewState> previewPlay(ProjectSessionHandle session) =>
+      _driveTransport(const {'action': 'play'});
+
+  @override
+  Future<ProjectPreviewState> previewPause(ProjectSessionHandle session) =>
+      _driveTransport(const {'action': 'pause'});
+
+  @override
+  Future<ProjectPreviewState> previewSeek(
+    ProjectSessionHandle session,
+    ProjectRationalTime position,
+  ) => _driveTransport({
+    'action': 'seek',
+    'position': {
+      'numerator': position.numerator,
+      'denominator': position.denominator,
+    },
+  });
+
+  @override
+  Future<ProjectPreviewState> previewStep(
+    ProjectSessionHandle session,
+    ProjectPreviewFrameStep direction,
+  ) => _driveTransport({
+    'action': 'step',
+    'forward': direction == ProjectPreviewFrameStep.next,
+  });
+
+  @override
+  Future<ProjectPreviewState> previewSetSpeed(
+    ProjectSessionHandle session,
+    double speed,
+  ) => _driveTransport({'action': 'speed', 'speed': speed});
+
+  ProjectPreviewState _previewStateFrom(Map<String, Object?> answer) {
+    // A refused verb answers `{"code": …, "message": …}` rather than a state. Raising it
+    // here rather than reading on means a page that asked for a speed the window does not
+    // offer is told which speed, instead of being told the host did not say where its
+    // playhead is.
+    final code = answer['code'];
+    if (code is String) {
+      final message = answer['message'];
+      throw ProjectGatewayException(
+        code,
+        message is String ? message : 'the host refused to drive the transport',
+      );
+    }
     final position = answer['position'];
     if (position is! Map<String, Object?>) {
       throw const ProjectGatewayException(

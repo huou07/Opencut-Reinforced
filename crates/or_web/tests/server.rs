@@ -49,7 +49,8 @@ use or_core::{
 use or_ipc::LiveProjectHost;
 use or_scratch::Scratch;
 use or_web::{
-    FrameError, FrameRequest, PreviewFrameHandler, PreviewStateSnapshot, WebServer, WebServerConfig,
+    FrameError, FrameRequest, PreviewFrameHandler, PreviewStateSnapshot, TransportAction,
+    WebServer, WebServerConfig,
 };
 
 struct Fixture {
@@ -956,6 +957,175 @@ fn a_frame_request_without_a_preview_runtime_is_refused_clearly() {
     assert_eq!(reply.status, 503);
     let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
     assert_eq!(decoded["code"], "WEB_PREVIEW_UNAVAILABLE");
+}
+
+/// One snapshot, so a lane can tell the state the action produced from the one it asked for.
+fn snapshot_at(playing: bool, numerator: i64, denominator: u32) -> PreviewStateSnapshot {
+    PreviewStateSnapshot {
+        position_numerator: numerator,
+        position_denominator: denominator,
+        playing,
+        width: 640,
+        height: 360,
+        generation: 7,
+        frame_sequence: 42,
+        carries_sound: true,
+        content_end_numerator: Some(30),
+        content_end_denominator: Some(1),
+        frame_rate_numerator: Some(25),
+        frame_rate_denominator: Some(25),
+    }
+}
+
+/// Pressing play, seeking and stepping reach the relay, and the answer is the state the
+/// action produced rather than the one the page asked for.
+#[test]
+fn a_transport_action_reaches_the_relay_and_answers_where_it_now_stands() {
+    struct Driven(std::sync::Arc<std::sync::Mutex<Vec<TransportAction>>>);
+    impl PreviewFrameHandler for Driven {
+        fn frame_png(&self, _request: FrameRequest) -> Result<Vec<u8>, FrameError> {
+            Err(FrameError {
+                code: "WEB_PREVIEW_NOT_READY".to_owned(),
+                message: "this lane only drives the transport".to_owned(),
+            })
+        }
+
+        fn transport(&self, action: TransportAction) -> Result<PreviewStateSnapshot, FrameError> {
+            self.0.lock().unwrap().push(action);
+            // The runtime's own answer, which the page did not choose: a seek to 7/2 is
+            // reported as 5/1, exactly as a rendered frame would snap it.
+            Ok(snapshot_at(matches!(action, TransportAction::Play), 5, 1))
+        }
+    }
+
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let fixture = Fixture::new("web-preview-transport");
+    let server = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+        },
+        Some(std::sync::Arc::new(Driven(std::sync::Arc::clone(&seen)))),
+    )
+    .unwrap();
+
+    let play = post(
+        server.address(),
+        "/api/preview/transport",
+        br#"{"action":"play"}"#,
+    );
+    assert_eq!(play.status, 200, "{}", String::from_utf8_lossy(&play.body));
+    let decoded: serde_json::Value = serde_json::from_slice(&play.body).unwrap();
+    assert_eq!(decoded["playing"], true);
+    assert_eq!(decoded["position"]["numerator"], 5);
+    assert_eq!(decoded["position"]["denominator"], 1);
+    assert_eq!(decoded["content_end"]["numerator"], 30);
+    assert_eq!(
+        decoded["frame_rate"]["denominator"], 25,
+        "the transport's answer is the state route's own shape"
+    );
+
+    let seek = post(
+        server.address(),
+        "/api/preview/transport",
+        br#"{"action":"seek","position":{"numerator":7,"denominator":2}}"#,
+    );
+    assert_eq!(seek.status, 200, "{}", String::from_utf8_lossy(&seek.body));
+
+    let step = post(
+        server.address(),
+        "/api/preview/transport",
+        br#"{"action":"step","forward":true}"#,
+    );
+    assert_eq!(step.status, 200, "{}", String::from_utf8_lossy(&step.body));
+
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![
+            TransportAction::Play,
+            TransportAction::Seek {
+                numerator: 7,
+                denominator: 2
+            },
+            TransportAction::Step { forward: true },
+        ]
+    );
+}
+
+/// A request the page could not have meant is refused by name, and a refusing host keeps
+/// its own code.
+#[test]
+fn a_transport_request_that_names_nothing_is_refused_by_name() {
+    struct Refusing;
+    impl PreviewFrameHandler for Refusing {
+        fn frame_png(&self, _request: FrameRequest) -> Result<Vec<u8>, FrameError> {
+            Err(FrameError {
+                code: "WEB_PREVIEW_NOT_READY".to_owned(),
+                message: "unused".to_owned(),
+            })
+        }
+
+        fn transport(&self, action: TransportAction) -> Result<PreviewStateSnapshot, FrameError> {
+            match action {
+                TransportAction::SetSpeed { speed } if speed > 2.0 => Err(FrameError {
+                    code: "INVALID_PREVIEW_SPEED".to_owned(),
+                    message: "preview speed must be 0.25, 0.5, 0.75, 1, 1.5 or 2".to_owned(),
+                }),
+                _ => Ok(snapshot_at(false, 0, 1)),
+            }
+        }
+    }
+
+    let fixture = Fixture::new("web-preview-transport-refused");
+    let server = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+        },
+        Some(std::sync::Arc::new(Refusing)),
+    )
+    .unwrap();
+
+    let verb = post(
+        server.address(),
+        "/api/preview/transport",
+        br#"{"action":"rewind"}"#,
+    );
+    assert_eq!(verb.status, 400);
+    let decoded: serde_json::Value = serde_json::from_slice(&verb.body).unwrap();
+    assert_eq!(decoded["code"], "WEB_INVALID_TRANSPORT");
+
+    let seek = post(
+        server.address(),
+        "/api/preview/transport",
+        br#"{"action":"seek"}"#,
+    );
+    assert_eq!(seek.status, 400);
+    let decoded: serde_json::Value = serde_json::from_slice(&seek.body).unwrap();
+    assert_eq!(decoded["code"], "WEB_INVALID_TIME");
+
+    let speed = post(
+        server.address(),
+        "/api/preview/transport",
+        br#"{"action":"speed"}"#,
+    );
+    assert_eq!(speed.status, 400);
+    let decoded: serde_json::Value = serde_json::from_slice(&speed.body).unwrap();
+    assert_eq!(decoded["code"], "WEB_INVALID_SPEED");
+
+    let refused = post(
+        server.address(),
+        "/api/preview/transport",
+        br#"{"action":"speed","speed":3.0}"#,
+    );
+    assert_eq!(
+        refused.status, 409,
+        "a host that says no keeps its own code and status"
+    );
+    let decoded: serde_json::Value = serde_json::from_slice(&refused.body).unwrap();
+    assert_eq!(decoded["code"], "INVALID_PREVIEW_SPEED");
 }
 
 /// The transport's numbers, in the shape the page decodes.

@@ -15,9 +15,10 @@
 use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
-use or_core::RationalTime;
+use or_core::{RationalRate, RationalTime};
 use or_web::{
-    FrameError, FrameRequest, PreviewFrameHandler, WebServer, WebServerConfig, WebServerError,
+    FrameError, FrameRequest, PreviewFrameHandler, TransportAction, WebServer, WebServerConfig,
+    WebServerError,
 };
 
 use super::project::{ProjectBridgeError, ProjectHostHandle};
@@ -124,6 +125,75 @@ impl PreviewFrameHandler for HostFrameRelay {
             content_end_denominator: playback.content_end.map(|end| end.denominator()),
             frame_rate_numerator: playback.frame_rate.map(|rate| i64::from(rate.numerator())),
             frame_rate_denominator: playback.frame_rate.map(|rate| rate.denominator()),
+        })
+    }
+
+    /// Drives the runtime the window drives, and answers where it now stands.
+    ///
+    /// The six speeds are the window's own set, refused by name when they are not one of
+    /// them: `set_speed` takes a rate, and a page that invented a seventh would be a
+    /// second product with a different idea of what a speed is.
+    fn transport(
+        &self,
+        action: TransportAction,
+    ) -> Result<or_web::PreviewStateSnapshot, FrameError> {
+        let borrowed = self.session.borrowed_host();
+        let driven = match action {
+            TransportAction::Play => self.runtime.play(&borrowed).map(|_| ()),
+            TransportAction::Pause => self.runtime.pause(&borrowed).map(|_| ()),
+            TransportAction::Seek {
+                numerator,
+                denominator,
+            } => {
+                // The route already refused a denominator that is not a 32-bit value, so
+                // the only refusal left is `RationalTime`'s own (a zero denominator).
+                let time =
+                    RationalTime::new(numerator, denominator).map_err(|error| FrameError {
+                        code: "WEB_INVALID_TIME".to_owned(),
+                        message: error.to_string(),
+                    })?;
+                self.runtime.seek(&borrowed, time).map(|_| ())
+            }
+            TransportAction::Step { forward } => {
+                let direction = if forward {
+                    or_runtime::PreviewFrameStep::Next
+                } else {
+                    or_runtime::PreviewFrameStep::Previous
+                };
+                self.runtime.step(&borrowed, direction).map(|_| ())
+            }
+            TransportAction::SetSpeed { speed } => {
+                let rate = match speed {
+                    0.25 => RationalRate::new(1, 4),
+                    0.5 => RationalRate::new(1, 2),
+                    0.75 => RationalRate::new(3, 4),
+                    1.0 => RationalRate::new(1, 1),
+                    1.5 => RationalRate::new(3, 2),
+                    2.0 => RationalRate::new(2, 1),
+                    _ => {
+                        return Err(FrameError {
+                            code: "INVALID_PREVIEW_SPEED".to_owned(),
+                            message: "preview speed must be 0.25, 0.5, 0.75, 1, 1.5 or 2"
+                                .to_owned(),
+                        });
+                    }
+                }
+                .map_err(|error| FrameError {
+                    code: "INVALID_PREVIEW_SPEED".to_owned(),
+                    message: error.to_string(),
+                })?;
+                self.runtime.set_speed(&borrowed, rate).map(|_| ())
+            }
+        };
+        driven.map_err(|error| FrameError {
+            code: error.code,
+            message: error.message,
+        })?;
+        // Answered by the same read `/api/preview/state` uses, so the page learns the
+        // position the action actually produced rather than the one it asked for.
+        self.state().ok_or_else(|| FrameError {
+            code: "WEB_PREVIEW_NOT_READY".to_owned(),
+            message: "the runtime has not published a frame yet".to_owned(),
         })
     }
 

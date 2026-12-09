@@ -119,6 +119,33 @@ pub trait PreviewFrameHandler: Send + Sync {
     fn state(&self) -> Option<PreviewStateSnapshot> {
         None
     }
+
+    /// Drives the transport, and answers where it now stands.
+    ///
+    /// Defaulted like [`Self::state`]: a harness that only answers frames has nothing to
+    /// play, and its answer is a refusal with a name rather than a second implementation
+    /// demanded of every caller.
+    fn transport(&self, action: TransportAction) -> Result<PreviewStateSnapshot, FrameError> {
+        let _ = action;
+        Err(FrameError {
+            code: "WEB_TRANSPORT_UNSUPPORTED".to_owned(),
+            message: "this host has no transport to drive".to_owned(),
+        })
+    }
+}
+
+/// One thing the page asked the transport to do.
+///
+/// The set is the window's own: the six speeds it offers, one step each way, and
+/// play/pause/seek. A verb the window does not have is refused rather than approximated,
+/// because a page that could do more than the window would be a second product.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TransportAction {
+    Play,
+    Pause,
+    Seek { numerator: i64, denominator: u32 },
+    Step { forward: bool },
+    SetSpeed { speed: f64 },
 }
 
 /// What the transport draws: where the playhead is, whether it is running, and the
@@ -349,6 +376,7 @@ fn route(request: &Request, context: &Context) -> Route {
         return match path {
             "/api/query" => Route::Respond(application(request, context)),
             "/api/command" => Route::Respond(application(request, context)),
+            "/api/preview/transport" => Route::Respond(preview_transport(request, context)),
             "/api/save" => Route::Respond(save(context)),
             "/api/checkpoint" => Route::Respond(checkpoint(context)),
             "/api/export/start"
@@ -699,7 +727,16 @@ fn preview_state(context: &Context) -> Response {
             "the runtime has not published a frame yet",
         );
     };
-    let body = serde_json::json!({
+    Response::json(200, state_json(state).to_string().into_bytes())
+}
+
+/// The transport's numbers as the page reads them.
+///
+/// One builder for both routes: `/api/preview/state` and `/api/preview/transport` answer
+/// the same shape, so a page that just played and a page that just asked cannot disagree
+/// about where the playhead is.
+fn state_json(state: PreviewStateSnapshot) -> serde_json::Value {
+    serde_json::json!({
         "position": {
             "numerator": state.position_numerator,
             "denominator": state.position_denominator,
@@ -712,8 +749,81 @@ fn preview_state(context: &Context) -> Response {
         "carries_sound": state.carries_sound,
         "content_end": rational_json(state.content_end_numerator, state.content_end_denominator),
         "frame_rate": rational_json(state.frame_rate_numerator, state.frame_rate_denominator),
-    });
-    Response::json(200, body.to_string().into_bytes())
+    })
+}
+
+/// Drives the transport from the page, and answers the state it produced.
+fn preview_transport(request: &Request, context: &Context) -> Response {
+    let Some(frames) = context.frames.as_ref() else {
+        return Response::error(
+            503,
+            "WEB_PREVIEW_ABSENT",
+            "this host has no preview runtime to drive",
+        );
+    };
+    let Some(body) = request.json() else {
+        return Response::error(
+            400,
+            "WEB_INVALID_TRANSPORT",
+            "the body must be a JSON object naming an action",
+        );
+    };
+    let action = match body.get("action").and_then(serde_json::Value::as_str) {
+        Some("play") => TransportAction::Play,
+        Some("pause") => TransportAction::Pause,
+        Some("seek") => {
+            let Some(position) = body.get("position") else {
+                return Response::error(400, "WEB_INVALID_TIME", "a seek needs a position");
+            };
+            let numerator = position
+                .get("numerator")
+                .and_then(serde_json::Value::as_i64);
+            let denominator = position
+                .get("denominator")
+                .and_then(serde_json::Value::as_u64);
+            let (Some(numerator), Some(denominator)) = (numerator, denominator) else {
+                return Response::error(
+                    400,
+                    "WEB_INVALID_TIME",
+                    "a seek needs an integer numerator and denominator",
+                );
+            };
+            let Ok(denominator) = u32::try_from(denominator) else {
+                return Response::error(
+                    400,
+                    "WEB_INVALID_TIME",
+                    "the denominator must be a positive 32-bit value",
+                );
+            };
+            TransportAction::Seek {
+                numerator,
+                denominator,
+            }
+        }
+        Some("step") => TransportAction::Step {
+            forward: body
+                .get("forward")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+        },
+        Some("speed") => {
+            let Some(speed) = body.get("speed").and_then(serde_json::Value::as_f64) else {
+                return Response::error(400, "WEB_INVALID_SPEED", "a speed change needs a number");
+            };
+            TransportAction::SetSpeed { speed }
+        }
+        _ => {
+            return Response::error(
+                400,
+                "WEB_INVALID_TRANSPORT",
+                "the action must be play, pause, seek, step or speed",
+            );
+        }
+    };
+    match frames.transport(action) {
+        Ok(state) => Response::json(200, state_json(state).to_string().into_bytes()),
+        Err(error) => Response::error(409, &error.code, &error.message),
+    }
 }
 
 /// An exact time as the page reads it: `{ "numerator": N, "denominator": D }`, or null.

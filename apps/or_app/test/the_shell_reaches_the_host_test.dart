@@ -28,6 +28,9 @@ class _Host implements RemoteProjectTransport, RemoteBinaryTransport {
   /// The write verbs the page sent, in order.
   final List<String> commands = [];
 
+  /// The transport verbs the page sent, in order.
+  final List<String> transportActions = [];
+
   @override
   Future<Map<String, Object?>> get(String path) async {
     asked.add(path);
@@ -50,6 +53,22 @@ class _Host implements RemoteProjectTransport, RemoteBinaryTransport {
     String path,
     Map<String, Object?> body,
   ) async {
+    if (path == '/api/preview/transport') {
+      transportActions.add(body['action']! as String);
+      // The state the runtime answers after the action, in the shape both preview
+      // routes use.
+      return {
+        'position': {'numerator': 0, 'denominator': 1},
+        'playing': body['action'] == 'play',
+        'width': 640,
+        'height': 360,
+        'generation': 0,
+        'frame_sequence': 0,
+        'carries_sound': true,
+        'content_end': {'numerator': 30, 'denominator': 1},
+        'frame_rate': {'numerator': 25, 'denominator': 25},
+      };
+    }
     final request = body['request'];
     final queryId = request is Map<String, Object?>
         ? request['query_id']
@@ -201,6 +220,28 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
       }
 
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      for (var frame = 0; frame < 20; frame += 1) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      // Measured: the viewer seeks to the playhead before it starts, so the sequence is
+      // `seek` then a running verb rather than one call. What matters is that the press
+      // reaches the host that draws the picture at all — before this it reached
+      // `noSuchMethod`, and Space did nothing on the page.
+      expect(
+        host.transportActions,
+        isNotEmpty,
+        reason: 'space reached the transport',
+      );
+      expect(
+        host.transportActions.every(
+          (action) =>
+              const ['play', 'pause', 'seek', 'step', 'speed'].contains(action),
+        ),
+        isTrue,
+        reason: 'only the window\'s own verbs: ${host.transportActions}',
+      );
       expect(
         host.commands,
         ['history.undo'],

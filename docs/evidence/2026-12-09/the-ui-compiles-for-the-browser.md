@@ -566,6 +566,43 @@ no `null` in it — the host's `deny_unknown_fields` refuses one); and
 project is attached and asserts the host received exactly `['history.undo']`. Deleting the
 `undo` override answers `Expected: ['history.undo'] / Actual: []`, which is the red proof.
 
+## The transport, and the six speeds the window offers
+
+With the picture drawn and the write verbs routed, the page still could not move: `Space`
+called `previewPlay`, `previewSeek` and `previewPause` on a gateway that answered them from
+`noSuchMethod`, so playback on the page was a thrown exception inside a `_run` that shows a
+sentence. The host had the runtime the whole time — `/api/preview/frame` already seeks it —
+and nothing could say "play".
+
+1. **One route, five verbs.** `POST /api/preview/transport` with
+   `{"action": "play" | "pause" | "seek" | "step" | "speed"}`, parsed in
+   `crates/or_web/src/server.rs::preview_transport`. A verb the window does not have is
+   refused by name (`WEB_INVALID_TRANSPORT`), a seek with no position is `WEB_INVALID_TIME`,
+   a speed with no number is `WEB_INVALID_SPEED`.
+2. **The answer is the state, not an acknowledgement.** `state_json` is one builder used by
+   both `GET /api/preview/state` and the transport route, so a page that just seeked to 7/2
+   is told where the runtime actually drew (5/1 in the lane) rather than parroting the
+   request back.
+3. **The six speeds are the window's set.** `set_speed` takes a rate, and the relay maps
+   0.25/0.5/0.75/1/1.5/2 and refuses anything else with `INVALID_PREVIEW_SPEED` — a page
+   that invented a seventh speed would be a second product with a different idea of what a
+   speed is.
+4. **A refused verb keeps its code on the page too.** `_previewStateFrom` raises a body that
+   carries `code` before it reads a position, so "the host refused that speed" is not
+   rewritten into "the host did not say where its playhead is".
+
+Lanes: `crates/or_web/tests/server.rs::a_transport_action_reaches_the_relay_and_answers_where_it_now_stands`
+(play/seek/step reach the handler in order, the body is the state route's shape, and the
+position is the runtime's 5/1 rather than the requested 7/2) and
+`::a_transport_request_that_names_nothing_is_refused_by_name` (400 for an unknown verb, a
+seek without a position and a speed without a number; 409 with the host's own code when the
+handler refuses); `apps/or_app/test/remote_preview_transport_test.dart` (three: every verb is
+one POST to the one route with the arguments the window would send, the answer is the
+position the host drew, and a refused speed keeps `INVALID_PREVIEW_SPEED`); and the shell
+lane now presses `Space` after the project is attached and asserts the host's transport was
+driven at all with only the window's own verbs — before this the press reached
+`noSuchMethod` and the list was empty (`Expected: non-empty / Actual: []`).
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the
