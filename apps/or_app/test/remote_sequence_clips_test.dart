@@ -8,7 +8,8 @@
 // nine verbs, because a page that sent the inner command directly would edit the ROOT
 // timeline — the same arguments, the wrong sequence.
 import 'package:flutter_test/flutter_test.dart';
-import 'package:or_app/project/project_gateway.dart' show ProjectRationalTime;
+import 'package:or_app/project/project_gateway.dart'
+    show ProjectRationalTime, ProjectTimelineTrackKind;
 import 'package:or_app/project/remote_project_gateway.dart';
 
 class _Host implements RemoteProjectTransport {
@@ -202,5 +203,53 @@ void main() {
       'timeline_time': {'numerator': 1, 'denominator': 1},
       'ripple': true,
     });
+  });
+
+  test('a track added inside a sequence is named by the page', () async {
+    final host = _Host();
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    final current = await gateway.summary(session);
+
+    await gateway.addSequenceTrack(
+      session,
+      current,
+      sequenceId: 'sequence-3',
+      kind: ProjectTimelineTrackKind.audio,
+    );
+    await gateway.moveSequenceTrack(
+      session,
+      current,
+      sequenceId: 'sequence-3',
+      trackId: 'track-2',
+      toIndex: 1,
+    );
+    await gateway.removeSequenceTrack(
+      session,
+      current,
+      sequenceId: 'sequence-3',
+      trackId: 'track-2',
+    );
+
+    expect(
+      [for (final sent in host.commands) _inner(sent)['command_id']],
+      ['timeline.track.add', 'timeline.track.move', 'timeline.track.remove'],
+    );
+    final add = _inner(host.commands[0])['arguments']! as Map<String, Object?>;
+    expect(add['kind'], 'audio');
+    expect(
+      add['track_id'],
+      matches(
+        RegExp(
+          r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+        ),
+      ),
+      reason: 'the page names the track it just asked for',
+    );
+    expect(_inner(host.commands[1])['arguments'], {
+      'track_id': 'track-2',
+      'to_index': 1,
+    });
+    expect(_inner(host.commands[2])['arguments'], {'track_id': 'track-2'});
   });
 }

@@ -938,6 +938,24 @@ numerator arrives as an `int`. **Proven red** by removing the conversion: the la
 JsonUnsupportedObjectError`. Four existing lanes changed their expectations from
 `BigInt.from(5)` to `5` for the same reason — the number on the wire is a number.
 
+## A track added to a sequence is named by the page
+
+`addSequenceTrack`, `removeSequenceTrack` and `moveSequenceTrack` walk through the same
+wrapper. One difference from the bridge is deliberate: `crates/or_app_bridge/src/api/timeline.rs:2150`
+makes the track id with `or_core::TrackId::generate()` because an FRB call cannot answer with
+an id as well as a result, while a page can — and the page needs the id to know which row it
+just asked for. So the page generates a v4 id, exactly as its root `addTimelineTrack` does,
+and the lane asserts the id is a v4 rather than asserting a value.
+
+`moveSequenceTrack` sends `to_index` and nothing else: the engine renumbers the rest, and a
+page that sent its neighbours' positions would be writing a layout the engine owns.
+
+Lane: `apps/or_app/test/remote_sequence_clips_test.dart` `a track added inside a sequence is
+named by the page` (add → move → remove, the three inner ids, `kind: "audio"`, a v4
+`track_id`, `to_index`, and the bare `track_id` for a removal). **Proven red** by deleting the
+three overrides: `Unsupported operation: Symbol("addSequenceTrack") is not routed to the host
+yet`.
+
 ## A sequence edit is a wrapper, not the root verb with an extra key
 
 Eight sequence clip verbs (`moveSequenceClip`, `removeSequenceClip`,

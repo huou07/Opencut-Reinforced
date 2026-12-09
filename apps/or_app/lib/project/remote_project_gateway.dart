@@ -697,6 +697,50 @@ class RemoteProjectGateway implements ProjectGateway {
     'command': {'command_id': commandId, 'arguments': arguments},
   }, session);
 
+  /// Adds a track inside a held sequence.
+  ///
+  /// The id is made here rather than by the host, for the reason the root verb makes its
+  /// own: the page needs to name the track it just asked for, and a host-generated id it
+  /// never learns would leave it unable to say which row is new. The bridge generates one
+  /// because an FRB call cannot answer with two values; a page can.
+  @override
+  Future<ProjectActionResult> addSequenceTrack(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required ProjectTimelineTrackKind kind,
+  }) => _sequenceCommand(session, sequenceId, 'timeline.track.add', {
+    'track_id': uuidV4(),
+    'kind': kind.name,
+  });
+
+  /// Removes a track inside a held sequence, and the clips on it with it.
+  @override
+  Future<ProjectActionResult> removeSequenceTrack(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+  }) => _sequenceCommand(session, sequenceId, 'timeline.track.remove', {
+    'track_id': trackId,
+  });
+
+  /// Moves a track inside a held sequence to a new position.
+  ///
+  /// The position is an index, and the engine renumbers the rest: a page that sent the
+  /// neighbours' new positions would be writing a layout the engine already owns.
+  @override
+  Future<ProjectActionResult> moveSequenceTrack(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required int toIndex,
+  }) => _sequenceCommand(session, sequenceId, 'timeline.track.move', {
+    'track_id': trackId,
+    'to_index': toIndex,
+  });
+
   /// Moves a clip inside a held sequence to a new track and time.
   @override
   Future<ProjectActionResult> moveSequenceClip(
