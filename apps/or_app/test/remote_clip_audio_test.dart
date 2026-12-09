@@ -159,8 +159,8 @@ void main() {
       {
         'gain_millidecibels': -600,
         'pan_basis_points': -2500,
-        'fade_in': {'numerator': BigInt.one, 'denominator': 2},
-        'fade_out': {'numerator': BigInt.one, 'denominator': 4},
+        'fade_in': {'numerator': 1, 'denominator': 2},
+        'fade_out': {'numerator': 1, 'denominator': 4},
         'noise_reduction_decibels': 12,
       },
       reason: 'the four scalars the panel offers, and nothing else in the audio map',

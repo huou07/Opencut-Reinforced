@@ -195,7 +195,7 @@ void main() {
       expect(request['arguments'], {
         'clip_id': 'c-1',
         'track_id': 't-1',
-        'timeline_start': {'numerator': BigInt.from(9), 'denominator': 2},
+        'timeline_start': {'numerator': 9, 'denominator': 2},
       });
       expect(
         (request['arguments']! as Map<String, Object?>).keys.toSet(),
@@ -231,7 +231,7 @@ void main() {
     expect(request['arguments'], {
       'track_id': 't-1',
       'clip_ids': ['c-1', 'c-2', 'c-3'],
-      'delta': {'numerator': BigInt.from(1), 'denominator': 4},
+      'delta': {'numerator': 1, 'denominator': 4},
     });
   });
 
@@ -346,6 +346,41 @@ void main() {
     );
   });
 
+  test('a time goes on the wire as a number JSON can carry', () async {
+    // A `ProjectRationalTime` numerator is a `BigInt`, and `dart:convert` refuses one:
+    // every lane that only inspects the map passed while the page would have thrown
+    // `JsonUnsupportedObjectError` at send time. This is the same body a command builds,
+    // encoded the way the transport encodes it.
+    final host = _Host();
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    final current = await gateway.summary(session);
+
+    await gateway.trimTimelineClip(
+      session,
+      current,
+      clipId: 'c-1',
+      edge: ProjectTimelineTrimEdge.start,
+      timelineTime: ProjectRationalTime(BigInt.from(5), 2),
+    );
+
+    final body = host.sent.single['request']! as Map<String, Object?>;
+    expect(
+      () => jsonEncode(body),
+      returnsNormally,
+      reason:
+          'the transport encodes the whole body, a BigInt would throw there',
+    );
+    final arguments = body['arguments']! as Map<String, Object?>;
+    final time = arguments['timeline_time']! as Map<String, Object?>;
+    expect(time['numerator'], 5);
+    expect(
+      time['numerator'],
+      isA<int>(),
+      reason: 'the number reaches the wire as an int, not as a BigInt',
+    );
+  });
+
   test('a moved marker keeps its id and sends only a new time', () async {
     final host = _Host();
     final gateway = RemoteProjectGateway(transport: host);
@@ -363,7 +398,7 @@ void main() {
     expect(request['command_id'], 'timeline.marker.move');
     expect(request['arguments'], {
       'marker_id': 'm-1',
-      'timeline_time': {'numerator': BigInt.from(7), 'denominator': 1},
+      'timeline_time': {'numerator': 7, 'denominator': 1},
     }, reason: 'a move names where the marker lands, not what it says');
   });
 
@@ -491,14 +526,14 @@ void main() {
     expect(plain['arguments'], {
       'clip_id': 'c-1',
       'edge': 'end',
-      'timeline_time': {'numerator': BigInt.from(5), 'denominator': 2},
+      'timeline_time': {'numerator': 5, 'denominator': 2},
     }, reason: 'an absent ripple is the plain trim');
 
     final rippled = host.sent[1]['request']! as Map<String, Object?>;
     expect(rippled['arguments'], {
       'clip_id': 'c-1',
       'edge': 'start',
-      'timeline_time': {'numerator': BigInt.from(1), 'denominator': 2},
+      'timeline_time': {'numerator': 1, 'denominator': 2},
       'ripple': true,
     });
   });
@@ -534,10 +569,7 @@ void main() {
             'the core validates v4, so a generator that forgot the nibble would make every '
             'split INVALID_CLIP_ID at runtime',
       );
-      expect(arguments['timeline_time'], {
-        'numerator': BigInt.from(3),
-        'denominator': 1,
-      });
+      expect(arguments['timeline_time'], {'numerator': 3, 'denominator': 1});
       expect(arguments.keys.toSet(), {
         'clip_id',
         'new_clip_id',
@@ -587,10 +619,7 @@ void main() {
           'the core validates a marker id the same way it validates a clip id',
     );
     expect(addArguments['label'], 'Chorus');
-    expect(addArguments['timeline_time'], {
-      'numerator': BigInt.from(7),
-      'denominator': 2,
-    });
+    expect(addArguments['timeline_time'], {'numerator': 7, 'denominator': 2});
 
     final renamed = host.sent[1]['request']! as Map<String, Object?>;
     expect(renamed['arguments'], {'marker_id': 'm-1', 'label': 'Bridge'});

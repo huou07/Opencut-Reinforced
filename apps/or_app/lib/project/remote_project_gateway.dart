@@ -1527,6 +1527,25 @@ class RemoteProjectGateway implements ProjectGateway {
     );
   }
 
+  /// Arguments as JSON can carry them.
+  ///
+  /// A time is a `BigInt` numerator in the window's model because a project's revision and
+  /// a frame's numerator can exceed a 32-bit int, and `dart:convert` refuses a `BigInt`
+  /// outright — `JsonUnsupportedObjectError`, at send time, on a page where the map had
+  /// already been built and asserted. The conversion lives here, at the one door every
+  /// command and query goes through, so no caller can forget it and no lane that only
+  /// inspects the map can pass while the wire would fail.
+  Map<String, Object?> _wire(Map<String, Object?> arguments) => {
+    for (final entry in arguments.entries) entry.key: _wireValue(entry.value),
+  };
+
+  Object? _wireValue(Object? value) => switch (value) {
+    final BigInt number => number.toInt(),
+    final Map<String, Object?> map => _wire(map),
+    final List<Object?> list => [for (final item in list) _wireValue(item)],
+    _ => value,
+  };
+
   @visibleForTesting
   Future<Map<String, Object?>> query(
     String queryId, [
@@ -1541,7 +1560,7 @@ class RemoteProjectGateway implements ProjectGateway {
         'schema_version': schemaVersion,
         'project_id': projectId,
         'project_instance_id': projectInstanceId,
-        'arguments': arguments,
+        'arguments': _wire(arguments),
       },
     });
     return _resultOf(answer, queryId) ?? (throw _missingAnswer(queryId));
@@ -1567,7 +1586,7 @@ class RemoteProjectGateway implements ProjectGateway {
         'project_id': projectId,
         'project_instance_id': projectInstanceId,
         'expected_project_revision': revision,
-        'arguments': arguments,
+        'arguments': _wire(arguments),
       },
     });
     final result =

@@ -909,6 +909,35 @@ twice: sending the content verbatim gives `Expected: ['media'] / Actual: ['media
 'source_range', 'type']`, and emptying the stage guard lets the refused write through
 (`Actual: <Instance of 'Future<ProjectActionResult>'>`).
 
+## A time is a BigInt, and JSON will not carry one
+
+Every routed command that names a moment — clip move, trim and split, the three marker
+verbs, the transport's seek, and a clip's fades — sends `ProjectRationalTime`, whose
+`numerator` is a `BigInt` because a project's numerator can exceed a 32-bit int. `dart:convert`
+refuses a `BigInt` outright:
+
+```
+JsonUnsupportedObjectError: Converting object to an encodable object failed:
+Instance of '_BigIntImpl'
+```
+
+Nothing caught it for six commits: each lane inspected the map that was *about to be* posted,
+where the `BigInt` looked exactly like what the lane expected. The page would have thrown at
+`jsonEncode` inside `WebSurfaceTransport.post`, on the first edit, with a sentence about an
+encodable object rather than about a time.
+
+The conversion now lives at the one door every command and query goes through — `_wire` in
+`remote_project_gateway.dart`, applied when the envelope's `arguments` are built — so no
+caller can forget it and no lane can pass while the wire would fail. `_wireValue` walks maps
+and lists, so a time nested inside a clip's content or a track's state is converted too.
+
+Lane: `apps/or_app/test/remote_write_actions_test.dart::a time goes on the wire as a number
+JSON can carry` encodes the recorded body the way the transport does and asserts the
+numerator arrives as an `int`. **Proven red** by removing the conversion: the lane reports
+`Expected: return normally / Actual: <Closure: () => String> / Which: threw
+JsonUnsupportedObjectError`. Four existing lanes changed their expectations from
+`BigInt.from(5)` to `5` for the same reason — the number on the wire is a number.
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the
