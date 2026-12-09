@@ -1361,8 +1361,23 @@ def run_sweep(args: argparse.Namespace) -> int:
                 failures.append(f"{name}: the negative control passed, so the "
                                 f"harness accepted a control the app does not have")
         else:
-            verdict = "EXPECTED_FAIL" if is_negative_control(path) else "FAIL"
-            if verdict == "FAIL":
+            # The negative control exists to fail at a STEP: a scenario that names a
+            # control the app does not have must report `not_found`. A run that never
+            # reached a step — the app failed to start, the runner panicked in
+            # `setUpAll`, the host had no library — is not that result, and counting it
+            # as the expected failure is a green lane on a host where nothing ran.
+            # Measured on Debian 2026-12-10: without the bundled FFmpeg on
+            # `LD_LIBRARY_PATH` the app cannot load its bridge, the runner exits 1 out
+            # of `setUpAll`, and this sweep reported the negative control as its
+            # expected failure while no scenario had executed.
+            reached_a_step = any("step " in line for line in output)
+            if is_negative_control(path) and reached_a_step:
+                verdict = "EXPECTED_FAIL"
+            else:
+                verdict = "FAIL"
+                if not reached_a_step:
+                    last = (f"the lane never reached a step, so its failure is the "
+                            f"host's rather than the control's: {last}")
                 failures.append(f"{name}: {last}")
         tally[verdict] += 1
         line = f"{name} :: {verdict} :: {elapsed}s :: {last}"

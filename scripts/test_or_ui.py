@@ -631,6 +631,29 @@ class SweepCase(unittest.TestCase):
         self.assertEqual(code, 0, "the negative control failing is not a defect")
         self.assertIn("1 expected-fail", log)
 
+    def test_a_run_that_never_reached_a_step_is_not_the_control_s_failure(self) -> None:
+        # The negative control's expected failure is a STEP that reported `not_found`.
+        # A run the host killed before the first step — the app cannot load its bridge,
+        # the runner fails in `setUpAll` — is the host's failure, not the control's, and
+        # counting it as the expected one is a green hygiene lane on a host where no
+        # scenario ran. Measured on Debian 2026-12-10.
+        code, log = self._run(
+            [],
+            [
+                "the linux runner exited 1: package:or_app_bridge/src/rust/"
+                "frb_generated.dart 46:20 RustLib.init | Failing tests: (setUpAll)"
+            ],
+            lane="negative",
+            negative=True,
+        )
+        self.assertEqual(
+            code,
+            1,
+            "a lane that never reached a step must fail the sweep, whatever it is",
+        )
+        self.assertIn("1 FAIL", log)
+        self.assertIn("never reached a step", log)
+
     def test_the_negative_control_passing_fails_the_sweep(self) -> None:
         code, log = self._run(
             [], ["RESULT: OR_UI=PASS"], lane="negative", negative=True
