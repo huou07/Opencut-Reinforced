@@ -44,4 +44,21 @@ if [[ ${#files[@]} -eq 0 ]]; then
 fi
 
 echo "== browser lanes: ${files[*]} (CHROME_EXECUTABLE=${CHROME_EXECUTABLE:-<discovered by flutter>})"
-flutter test --platform chrome --no-pub "${files[@]}"
+
+# One file at a time, each with a bound. A page that waits for a browser connection
+# that never comes must fail in minutes and name its file, not hold the gate open:
+# measured 2026-12-09, the three-file run sat in `flutter-browser` for twelve minutes
+# on the Windows host with nothing in the lane log to say which file it was on.
+# `timeout` is coreutils and is absent on a stock macOS, so the bound is used when it
+# exists and the plain invocation is not made to depend on it.
+bound="${OR_BROWSER_LANE_TIMEOUT:-300}"
+for file in "${files[@]}"; do
+  if command -v timeout >/dev/null 2>&1; then
+    if ! timeout "$bound" flutter test --platform chrome --no-pub "$file"; then
+      echo "browser lane failed or exceeded ${bound}s: $file" >&2
+      exit 1
+    fi
+  else
+    flutter test --platform chrome --no-pub "$file"
+  fi
+done
