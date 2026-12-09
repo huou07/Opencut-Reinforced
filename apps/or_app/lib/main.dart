@@ -1,7 +1,8 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:or_app_bridge/or_app_bridge.dart' show ExternalLibrary, RustLib;
+import 'package:or_app_bridge/or_app_bridge.dart' show RustLib;
 
 import 'core_gateway.dart';
 import 'dev/pacing_recorder.dart';
@@ -9,7 +10,7 @@ import 'design/or_theme.dart';
 import 'project/project_file_picker.dart';
 import 'project/project_gateway.dart';
 import 'project/recent_projects.dart';
-import 'project/rust_project_gateway.dart';
+import 'project/project_gateway_factory.dart';
 import 'rust_core_gateway.dart';
 import 'production/delivery_memory.dart';
 import 'production/editor_settings.dart';
@@ -19,6 +20,7 @@ import 'library/catalogue_bytes.dart';
 import 'assistant/assistant_controller.dart';
 import 'shell/app_shell.dart';
 import 'shell/session_restore.dart';
+import 'support/macos_rust_library.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -26,7 +28,11 @@ Future<void> main() async {
   // alive, nothing was painted, and the only clue was one stderr line. Paint the
   // reason instead, so a packaged build can be diagnosed from its own window.
   try {
-    await RustLib.init(externalLibrary: _bundledMacosRustLibrary());
+    // A browser has no core of its own; it drives the host's (see
+    // docs/architecture/remote-web-shares-the-window.md).
+    if (!kIsWeb) {
+      await RustLib.init(externalLibrary: bundledMacosRustLibrary());
+    }
   } catch (error, stack) {
     stderr.writeln(
       'Opencut Reinforced could not start its Rust bridge: $error',
@@ -89,18 +95,6 @@ class OrStartupFailure extends StatelessWidget {
       ),
     );
   }
-}
-
-ExternalLibrary? _bundledMacosRustLibrary() {
-  if (!Platform.isMacOS) return null;
-  final contents = Directory(Platform.resolvedExecutable).parent.parent;
-  final path =
-      '${contents.path}${Platform.pathSeparator}'
-      'Frameworks${Platform.pathSeparator}'
-      'or_app_bridge.framework${Platform.pathSeparator}'
-      'Versions${Platform.pathSeparator}A${Platform.pathSeparator}'
-      'or_app_bridge';
-  return File(path).existsSync() ? ExternalLibrary.open(path) : null;
 }
 
 class OrApp extends StatelessWidget {
@@ -175,7 +169,7 @@ class OrApp extends StatelessWidget {
       theme: OrTheme.dark,
       home: AppShell(
         gateway: gateway,
-        projectGateway: projectGateway ?? const RustProjectGateway(),
+        projectGateway: projectGateway ?? createProjectGateway(),
         projectFilePicker:
             projectFilePicker ?? createDefaultProjectFilePicker(),
         recentProjectStore:

@@ -1,0 +1,159 @@
+// What the browser sends, pinned to what the host already answers.
+//
+// The shapes here are not invented: they are the envelopes a hand-issued request
+// produced against the running surface on 2026-12-09
+// (`{"kind":"query","request":{"query_id":"project.summary",...}}` →
+// `{"kind":"query","result":{"project_revision":6,...}}` and
+// `{"kind":"command","request":{...,"expected_project_revision":6,...}}` →
+// `{"kind":"command","result":{"before_revision":6,"after_revision":7,...}}`).
+// A change to either side breaks this lane before it breaks a browser.
+import 'package:flutter_test/flutter_test.dart';
+import 'package:or_app/project/project_gateway.dart';
+import 'package:or_app/project/remote_project_gateway.dart';
+
+class _RecordingTransport implements RemoteProjectTransport {
+  _RecordingTransport(this.answers);
+
+  final Map<String, Map<String, Object?>> answers;
+  final List<(String, Map<String, Object?>)> sent = [];
+  Object? failure;
+
+  @override
+  Future<Map<String, Object?>> post(
+    String path,
+    Map<String, Object?> body,
+  ) async {
+    sent.add((path, body));
+    final error = failure;
+    if (error != null) throw error;
+    return answers[path] ?? const {};
+  }
+}
+
+RemoteProjectGateway _gateway(
+  _RecordingTransport transport, {
+  int revision = 6,
+}) => RemoteProjectGateway(
+  transport: transport,
+  projectId: 'fa7f6d7a-0000-4000-8000-000000000001',
+  projectInstanceId: '2c8b9d68-0000-4000-8000-000000000002',
+  revision: revision,
+);
+
+void main() {
+  test('a query carries the envelope the core deserialises', () async {
+    final transport = _RecordingTransport({
+      '/api/query': {
+        'kind': 'query',
+        'result': {'query_id': 'project.summary', 'project_revision': 6},
+      },
+    });
+    final result = await _gateway(transport).query('project.summary');
+
+    expect(result['project_revision'], 6);
+    expect(transport.sent.single.$1, '/api/query');
+    expect(transport.sent.single.$2, {
+      'kind': 'query',
+      'request': {
+        'query_id': 'project.summary',
+        'schema_version': 1,
+        'project_id': 'fa7f6d7a-0000-4000-8000-000000000001',
+        'project_instance_id': '2c8b9d68-0000-4000-8000-000000000002',
+        'arguments': <String, Object?>{},
+      },
+    });
+  });
+
+  test(
+    'a command is written against the revision the last answer reported',
+    () async {
+      final transport = _RecordingTransport({
+        '/api/command': {
+          'kind': 'command',
+          'result': {
+            'before_revision': 6,
+            'after_revision': 7,
+            'changed': true,
+          },
+        },
+        '/api/query': {
+          'kind': 'query',
+          'result': {'project_revision': 7},
+        },
+      });
+      final gateway = _gateway(transport);
+
+      await gateway.command('timeline.track.add', {
+        'track_id': 't1',
+        'kind': 'audio',
+      }, schemaVersion: 2);
+      expect(
+        gateway.revision,
+        7,
+        reason: 'the answer says which revision it produced',
+      );
+
+      await gateway.query('project.summary');
+      expect(
+        transport.sent.first.$2['request'],
+        {
+          'command_id': 'timeline.track.add',
+          'schema_version': 2,
+          'project_id': 'fa7f6d7a-0000-4000-8000-000000000001',
+          'project_instance_id': '2c8b9d68-0000-4000-8000-000000000002',
+          'expected_project_revision': 6,
+          'arguments': {'track_id': 't1', 'kind': 'audio'},
+        },
+        reason: 'the first command uses the revision the browser attached with',
+      );
+    },
+  );
+
+  test(
+    'a refusal from the host arrives as its own code and sentence',
+    () async {
+      final transport = _RecordingTransport({
+        '/api/command': {
+          'kind': 'error',
+          'code': 'STALE_REVISION',
+          'message': 'the project has moved to revision 9',
+        },
+      });
+      await expectLater(
+        _gateway(transport)
+            .command('timeline.track.add', const {}, schemaVersion: 2),
+        throwsA(
+          isA<ProjectGatewayException>()
+              .having((e) => e.code, 'code', 'STALE_REVISION')
+              .having(
+                (e) => e.message,
+                'message',
+                'the project has moved to revision 9',
+              ),
+        ),
+      );
+    },
+  );
+
+  test(
+    'a method that is not routed to the host says which document says why',
+    () async {
+      final gateway = _gateway(_RecordingTransport(const {}));
+      expect(
+        () => gateway.summary(_Session()),
+        throwsA(
+          isA<UnsupportedError>().having(
+            (e) => e.message,
+            'message',
+            allOf(
+              contains('summary'),
+              contains('remote-web-shares-the-window'),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+class _Session implements ProjectSessionHandle {}

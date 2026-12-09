@@ -5,6 +5,11 @@ import 'package:flutter_rust_bridge_hooks/flutter_rust_bridge_hooks.dart';
 
 void main(List<String> args) async {
   await build(args, (input, output) async {
+    // A web build has no native code to link, and asking for `input.config.code`
+    // there throws: "HookConfig.code should only be accessed when building code
+    // assets". Measured 2026-12-09 — the hook, not the Dart code, was the last
+    // thing standing between `flutter build web` and a compiled page.
+    if (!input.config.buildCodeAssets) return;
     final targetTriple = _rustTargetTriple(input.config.code);
     final ffmpegInstallRoot = targetTriple == null
         ? null

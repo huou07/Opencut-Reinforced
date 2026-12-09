@@ -1,0 +1,58 @@
+# The desktop UI compiles for the browser
+
+**Date:** 2026-12-09
+**Host:** Debian 13 (Linux), Flutter 3.47.5, `flutter_rust_bridge` 2.13.0
+**Scope:** the compile step only — nothing in a browser has run yet; no macOS or
+Windows lane in this receipt (the three-host gate covers the tree, not the browser)
+**Plan this serves:** [remote-web-shares-the-window.md](../../architecture/remote-web-shares-the-window.md)
+
+## What was true this morning
+
+`flutter build web` in `apps/or_app` answered `This project is not configured for
+the web`; with a platform created in a scratch worktree it failed with ~900 errors,
+dominated by the native-only generated bridge (450 `generalizedFrbRustBinding`, 225
+`handler`, 225 `BaseApiImpl`, 36 `int`/`BigInt`, 3 `RustLibWire`).
+
+## What changed
+
+| Piece | Path | Why |
+|---|---|---|
+| `web: true` + the web half of the binding | `packages/or_app_bridge/flutter_rust_bridge.yaml`, `packages/or_app_bridge/lib/src/rust/frb_generated.web.dart`, `crates/or_app_bridge/src/frb_generated.rs` | the native half was the only half |
+| Rust's `i64` named once | `apps/or_app/lib/support/rust_i64.dart` (+ `_native`, `_web`) | `int` natively, `BigInt` on the web |
+| The gateway chosen by the compiler | `apps/or_app/lib/project/project_gateway_factory.dart` (+ `_native`, `_web`), `apps/or_app/lib/project/remote_project_gateway.dart` | a browser has no core of its own |
+| The macOS framework loader kept out of the web build | `apps/or_app/lib/support/macos_rust_library.dart` (+ `_native`, `_web`) | `ExternalLibrary.open` does not exist there, and `kIsWeb` is not enough because the body is still type-checked |
+| The native-assets hook no-ops without code assets | `packages/or_app_bridge/hook/build.dart` | `HookConfig.code` throws when `buildCodeAssets` is false |
+| The web platform itself | `apps/or_app/web/`, `apps/or_app/.metadata`, `apps/or_app/analysis_options.yaml` | `flutter build web` needs it |
+
+## Verification
+
+| Lane | Command | Result |
+|---|---|---|
+| Web build | `flutter build web --no-tree-shake-icons --no-wasm-dry-run` (worktree copy of this tree) | `✓ Built build/web`, exit 0 — **0 errors**, from ~900 |
+| Error count by stage | same command, four runs | 900 → 34 → 5 → 2 → 0 |
+| Dart analysis | `flutter analyze` | `No issues found!` |
+| Widget and unit lanes | `flutter test` | 1362 passed, 6 skipped (`+1362 ~6`), including 4 new lanes in `test/remote_project_gateway_test.dart` |
+| Rust build | `cargo check -p or_app_bridge --locked` | finished in 9.10 s (the wasm module is `#[cfg(target_family = "wasm")]` and is not compiled natively) |
+| Repository checks | `bash scripts/check-repo.sh` | `Repository hygiene checks passed (1932 tracked files…)` |
+| Binding generator | `bash scripts/regenerate_bindings.sh --check` | `Generated bindings carry their clippy exemption.` |
+
+## The new lanes, and what they pin
+
+`apps/or_app/test/remote_project_gateway_test.dart` (4 lanes) asserts the exact JSON
+a browser will send, against the shapes a hand-issued request produced against the
+running surface earlier the same day (`{"kind":"query","request":{"query_id":…}}` →
+`{"kind":"query","result":{"project_revision":6}}`; `{"kind":"command","request":{…,
+"expected_project_revision":6}}` → `{…,"before_revision":6,"after_revision":7}`). It
+also pins that a refusal keeps the host's own `code` and `message`, that a command
+uses the revision the last answer reported (not the one it attached with), and that
+a method with no route throws an `UnsupportedError` naming the document that
+explains what is left.
+
+## What this does NOT show
+
+Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the
+web gateway factory throws until a transport exists, so a web build today is a
+page that fails on purpose. The stores that use `dart:io`
+(`PersistentRecentProjectStore`, `session_restore`, `path_provider` directories)
+compile but throw when touched. Stage S2 — running `scripts/ui_scenarios/*.json`
+against the web build — is what will decide whether "the same UI" is true.

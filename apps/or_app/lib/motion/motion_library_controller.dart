@@ -4,6 +4,9 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:or_app_bridge/or_app_bridge.dart';
+
+import '../support/rust_i64.dart';
+
 import 'package:path_provider/path_provider.dart';
 
 import '../project/project_error_message.dart';
@@ -261,7 +264,7 @@ class RustMotionLibraryGateway implements MotionLibraryGateway {
   }) => motionScenePreview(
     root: root,
     sceneJson: sceneJson,
-    atMilliseconds: atMilliseconds,
+    atMilliseconds: rustI64(atMilliseconds),
   );
 
   @override

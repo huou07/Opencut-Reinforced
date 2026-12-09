@@ -1,10 +1,16 @@
 # Evidence — 2026-12
 
-Last reviewed: 2026-12-07
+Last reviewed: 2026-12-09
 
 Scope: every dated receipt written in 2026-12, newest day first. The index for the
 whole tree is [../README.md](../README.md); the reporting vocabulary is in
 [../../operations/verification.md](../../operations/verification.md).
+
+## 2026-12-09
+
+| Receipt | Read it when | Filepath |
+|---|---|---|
+| The desktop UI compiles for the browser | you are changing the web platform, the generated binding's platform split, the gateway factory, or the native-assets hook; it records `✓ Built build/web` from ~900 errors and the four defects that were in the way | `docs/evidence/2026-12-09/the-ui-compiles-for-the-browser.md` |
 
 ## 2026-12-08
 

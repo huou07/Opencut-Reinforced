@@ -5,6 +5,7 @@ import 'package:or_app_bridge/or_app_bridge.dart' as rust;
 import 'package:path_provider/path_provider.dart';
 
 import '../project/project_gateway.dart';
+import '../support/rust_i64.dart';
 import 'project_tabs.dart';
 
 /// One tab as the window remembers it between launches.
@@ -153,8 +154,8 @@ class PersistentSessionStore implements SessionStore {
               playhead: tab.playhead.isEmpty ? null : tab.playhead,
               selectedClipId: tab.selectedClipId,
               selectedTrackId: tab.selectedTrackId,
-              scrollPixels: tab.scrollPixels,
-              zoomPerMille: tab.zoomPerMille,
+              scrollPixels: tab.scrollPixels.toInt(),
+              zoomPerMille: tab.zoomPerMille.toInt(),
               groupId: tab.groupId.isEmpty ? null : tab.groupId,
             ),
         ],
@@ -191,8 +192,8 @@ class PersistentSessionStore implements SessionStore {
               playhead: RememberedTab.encodePlayhead(tab.playheadTime),
               selectedClipId: tab.selectedClipId,
               selectedTrackId: tab.selectedTrackId,
-              scrollPixels: tab.scrollPixels,
-              zoomPerMille: tab.zoomPerMille,
+              scrollPixels: rustI64(tab.scrollPixels),
+              zoomPerMille: rustI64(tab.zoomPerMille),
               groupId: tab.groupId ?? '',
             ),
         ],
