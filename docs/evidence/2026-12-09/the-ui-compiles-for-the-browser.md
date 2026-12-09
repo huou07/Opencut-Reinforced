@@ -603,6 +603,33 @@ lane now presses `Space` after the project is attached and asserts the host's tr
 driven at all with only the window's own verbs — before this the press reached
 `noSuchMethod` and the list was empty (`Expected: non-empty / Actual: []`).
 
+## The first edit: a drag in the timeline
+
+Two verbs, and the reason they are worth naming: a page that can draw a project, play it
+and rename it still cannot change a cut. `timeline.clip.move` takes `{clip_id, track_id,
+timeline_start}`, `timeline.clips.move` takes `{track_id, clip_ids, delta}`, and both go
+through the command channel the window uses — a group drag is ONE command because five
+would cost five undos and could stop half-applied.
+
+`_timeArguments` writes `{numerator, denominator}` and nothing else: the core's
+`RationalTimeArguments` is `deny_unknown_fields`, so one extra key is a refusal rather than
+something quietly ignored.
+
+Lanes: `apps/or_app/test/remote_write_actions_test.dart` gained two — the move names the
+window's own command id and carries exactly `{clip_id, track_id, timeline_start}`, and three
+clips travelling together are one `timeline.clips.move` with a delta. And a cross-language
+guard: `crates/or_web/tests/server.rs::every_command_id_the_browser_gateway_sends_is_one_the_core_publishes`
+scans `apps/or_app/lib/project/remote_project_gateway.dart` for the ids it names and requires
+each one in `or_core::command_catalog()` — a typo there is not a compile error, it is
+`UnknownCommand` at runtime, long after the gesture. **Proven red** by renaming
+`TIMELINE_CLIPS_MOVE_ID` to `timeline.clips.shift`: `the browser gateway sends
+'timeline.clips.move', which the core does not publish`.
+
+What is NOT shown: the drag itself is not driven in `the_shell_reaches_the_host_test.dart`.
+The clip is not drawn under `ValueKey('timeline-clip-<id>')` in that harness, and rather
+than guess at the gesture the lane stops at the verbs; the window's own drag is covered by
+the editor's widget lanes against the Rust gateway.
+
 ## The browser lane on the Windows host, measured instead of declared
 
 The Windows gate had been red for four revisions on `flutter-browser`, and the lane had

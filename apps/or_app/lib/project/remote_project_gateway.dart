@@ -666,6 +666,50 @@ class RemoteProjectGateway implements ProjectGateway {
     );
   }
 
+  /// Moves one clip on the host's timeline.
+  ///
+  /// The first edit a person makes on the page: a drag in the timeline. It goes through
+  /// the same command the window sends (`timeline.clip.move`), with the clip, the track and
+  /// the exact start time the gesture produced.
+  @override
+  Future<ProjectActionResult> moveTimelineClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String clipId,
+    required String trackId,
+    required ProjectRationalTime timelineStart,
+  }) => _actionFromCommand('timeline.clip.move', {
+    'clip_id': clipId,
+    'track_id': trackId,
+    'timeline_start': _timeArguments(timelineStart),
+  }, session);
+
+  /// Moves a whole selection by a delta, as one undo step.
+  ///
+  /// A group drag is one gesture; five separate commands would cost five undos and could
+  /// stop half-applied, which is why the window sends one command too.
+  @override
+  Future<ProjectActionResult> moveTimelineClips(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required List<String> clipIds,
+    required ProjectRationalTime delta,
+  }) => _actionFromCommand('timeline.clips.move', {
+    'track_id': trackId,
+    'clip_ids': clipIds,
+    'delta': _timeArguments(delta),
+  }, session);
+
+  /// An exact time as the core's argument struct reads it.
+  ///
+  /// `RationalTimeArguments` is `{numerator, denominator}` with `deny_unknown_fields`, so one
+  /// extra key is a refusal rather than something ignored.
+  Map<String, Object?> _timeArguments(ProjectRationalTime time) => {
+    'numerator': time.numerator,
+    'denominator': time.denominator,
+  };
+
   /// Saves the project on the host, and reports the revision the save produced.
   ///
   /// The window's save and the page's save are the same save: `/api/save` runs

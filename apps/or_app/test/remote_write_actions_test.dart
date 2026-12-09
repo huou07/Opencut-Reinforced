@@ -8,7 +8,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/project/project_gateway.dart'
-    show ProjectGatewayException;
+    show ProjectGatewayException, ProjectRationalTime;
 import 'package:or_app/project/remote_project_gateway.dart';
 
 class _Host implements RemoteProjectTransport {
@@ -165,5 +165,67 @@ void main() {
       isNot(contains('null')),
       reason: 'a null in the envelope is refused by the host\'s deny_unknown_fields',
     );
+  });
+
+  test(
+    'a clip move is the window\'s own command, with an exact time',
+    () async {
+      final host = _Host();
+      final gateway = RemoteProjectGateway(transport: host);
+      final session = await gateway.openProject('');
+      final current = await gateway.summary(session);
+
+      final result = await gateway.moveTimelineClip(
+        session,
+        current,
+        clipId: 'c-1',
+        trackId: 't-1',
+        timelineStart: ProjectRationalTime(BigInt.from(9), 2),
+      );
+
+      expect(result.succeeded, isTrue);
+      final request = host.sent.single['request']! as Map<String, Object?>;
+      expect(request['command_id'], 'timeline.clip.move');
+      expect(request['arguments'], {
+        'clip_id': 'c-1',
+        'track_id': 't-1',
+        'timeline_start': {'numerator': BigInt.from(9), 'denominator': 2},
+      });
+      expect(
+        (request['arguments']! as Map<String, Object?>).keys.toSet(),
+        {'clip_id', 'track_id', 'timeline_start'},
+        reason:
+            'RationalTimeArguments and the move arguments both deny unknown fields: one '
+            'extra key is a refusal, not something ignored',
+      );
+    },
+  );
+
+  test('a group drag is one command with a delta, not one per clip', () async {
+    final host = _Host();
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    final current = await gateway.summary(session);
+
+    await gateway.moveTimelineClips(
+      session,
+      current,
+      trackId: 't-1',
+      clipIds: const ['c-1', 'c-2', 'c-3'],
+      delta: ProjectRationalTime(BigInt.from(1), 4),
+    );
+
+    expect(
+      host.sent,
+      hasLength(1),
+      reason: 'three clips travelling together is one undo step',
+    );
+    final request = host.sent.single['request']! as Map<String, Object?>;
+    expect(request['command_id'], 'timeline.clips.move');
+    expect(request['arguments'], {
+      'track_id': 't-1',
+      'clip_ids': ['c-1', 'c-2', 'c-3'],
+      'delta': {'numerator': BigInt.from(1), 'denominator': 4},
+    });
   });
 }

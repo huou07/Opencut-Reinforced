@@ -795,6 +795,38 @@ fn every_command_id_the_page_sends_is_one_the_core_publishes() {
     );
 }
 
+/// Every command id the PAGE'S OWN GATEWAY sends is one the core publishes.
+///
+/// `apps/or_app/lib/project/remote_project_gateway.dart` is the browser's client, and a
+/// typo there is not a compile error: the host answers `UnknownCommand` at runtime, which
+/// on a page reads as "the host refused" long after the gesture. The Dart file is scanned
+/// as text for the ids it names, so the two languages cannot drift apart silently.
+#[test]
+fn every_command_id_the_browser_gateway_sends_is_one_the_core_publishes() {
+    let gateway = include_str!("../../../apps/or_app/lib/project/remote_project_gateway.dart");
+    let mut checked = 0;
+    for line in gateway.lines() {
+        let Some(at) = line.find("_actionFromCommand('") else {
+            continue;
+        };
+        let rest = &line[at + "_actionFromCommand('".len()..];
+        let Some(id) = rest.split('\'').next() else {
+            continue;
+        };
+        assert!(
+            or_core::command_catalog()
+                .iter()
+                .any(|descriptor| descriptor.id == id),
+            "the browser gateway sends `{id}`, which the core does not publish"
+        );
+        checked += 1;
+    }
+    assert!(
+        checked >= 5,
+        "the gateway's write verbs were not found in remote_project_gateway.dart (found {checked})"
+    );
+}
+
 #[test]
 fn an_unknown_media_id_is_not_found() {
     let fixture = Fixture::new("web-missing-media");
