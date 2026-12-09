@@ -8,7 +8,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/project/project_gateway.dart'
-    show ProjectGatewayException, ProjectRationalTime;
+    show ProjectGatewayException, ProjectRationalTime, ProjectTimelineTrimEdge;
 import 'package:or_app/project/remote_project_gateway.dart';
 
 class _Host implements RemoteProjectTransport {
@@ -226,6 +226,66 @@ void main() {
       'track_id': 't-1',
       'clip_ids': ['c-1', 'c-2', 'c-3'],
       'delta': {'numerator': BigInt.from(1), 'denominator': 4},
+    });
+  });
+
+  test('a delete names the clip and nothing else', () async {
+    final host = _Host();
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+
+    await gateway.deleteTimelineClip(
+      session,
+      await gateway.summary(session),
+      'c-9',
+    );
+
+    final request = host.sent.single['request']! as Map<String, Object?>;
+    expect(request['command_id'], 'timeline.clip.delete');
+    expect(
+      request['arguments'],
+      {'clip_id': 'c-9'},
+      reason:
+          'TimelineClipDeleteArguments is clip_id alone, deny_unknown_fields',
+    );
+  });
+
+  test('a trim says which edge, when, and only ripples when asked', () async {
+    final host = _Host();
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    final current = await gateway.summary(session);
+
+    await gateway.trimTimelineClip(
+      session,
+      current,
+      clipId: 'c-1',
+      edge: ProjectTimelineTrimEdge.end,
+      timelineTime: ProjectRationalTime(BigInt.from(5), 2),
+    );
+    await gateway.trimTimelineClip(
+      session,
+      current,
+      clipId: 'c-1',
+      edge: ProjectTimelineTrimEdge.start,
+      timelineTime: ProjectRationalTime(BigInt.from(1), 2),
+      ripple: true,
+    );
+
+    final plain = host.sent[0]['request']! as Map<String, Object?>;
+    expect(plain['command_id'], 'timeline.clip.trim');
+    expect(plain['arguments'], {
+      'clip_id': 'c-1',
+      'edge': 'end',
+      'timeline_time': {'numerator': BigInt.from(5), 'denominator': 2},
+    }, reason: 'an absent ripple is the plain trim');
+
+    final rippled = host.sent[1]['request']! as Map<String, Object?>;
+    expect(rippled['arguments'], {
+      'clip_id': 'c-1',
+      'edge': 'start',
+      'timeline_time': {'numerator': BigInt.from(1), 'denominator': 2},
+      'ripple': true,
     });
   });
 }

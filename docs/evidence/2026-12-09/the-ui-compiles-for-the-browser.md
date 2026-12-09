@@ -630,7 +630,28 @@ The clip is not drawn under `ValueKey('timeline-clip-<id>')` in that harness, an
 than guess at the gesture the lane stops at the verbs; the window's own drag is covered by
 the editor's widget lanes against the Rust gateway.
 
-## The browser lane on the Windows host, measured instead of declared
+## Delete and trim, and the two arguments that are easy to get wrong
+
+`timeline.clip.delete` takes `{clip_id}` and `timeline.clip.trim` takes
+`{clip_id, edge, timeline_time, ripple?}`. Two details decided the shapes rather than taste:
+
+- `TimelineTrimEdge` is `#[serde(rename_all = "lowercase")]`, so the page sends `"start"` or
+  `"end"`; `Start`/`End` would be refused by `deny_unknown_fields` with `InvalidArguments`,
+  which on a page reads as "the host refused the edit".
+- `ripple` is sent ONLY when the caller asked for it. The core's field is `#[serde(default)]
+  ripple: bool`, so an absent key is the plain trim — sending `ripple: false` would be the
+  same edit spelled two ways, and a page that always sent it could not be told apart from one
+  that never did.
+
+Lanes: `apps/or_app/test/remote_write_actions_test.dart` — a delete names `{clip_id}` alone,
+and a trim sends `"edge": "end"` with `{numerator, denominator}` and no `ripple` key unless
+the gesture asked for one (`"edge": "start"` with `"ripple": true` in the second half).
+
+Not routed: `timeline.clip.split`, which needs a fresh `ClipId` — the window generates it in
+Rust (`ClipId::generate()` in `crates/or_app_bridge/src/api/timeline.rs`) and a page has no
+generator that agrees with the core's spelling, so the id question is the next decision
+rather than a line of glue.
+
 
 The Windows gate had been red for four revisions on `flutter-browser`, and the lane had
 been switched off on that host by setting `OR_BROWSER_LANES=0` — a declaration, in the

@@ -684,6 +684,34 @@ class RemoteProjectGateway implements ProjectGateway {
     'timeline_start': _timeArguments(timelineStart),
   }, session);
 
+  /// Removes one clip from the host's timeline.
+  @override
+  Future<ProjectActionResult> deleteTimelineClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String clipId,
+  ) => _actionFromCommand('timeline.clip.delete', {'clip_id': clipId}, session);
+
+  /// Trims one edge of a clip to an exact time.
+  ///
+  /// `ripple` is a command input and never project state, exactly as on the window: it is
+  /// what makes an end trim close the gap instead of leaving one, and it is only sent when
+  /// the caller asked for it — an absent key is the plain trim.
+  @override
+  Future<ProjectActionResult> trimTimelineClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String clipId,
+    required ProjectTimelineTrimEdge edge,
+    required ProjectRationalTime timelineTime,
+    bool? ripple,
+  }) => _actionFromCommand('timeline.clip.trim', {
+    'clip_id': clipId,
+    'edge': edge == ProjectTimelineTrimEdge.start ? 'start' : 'end',
+    'timeline_time': _timeArguments(timelineTime),
+    'ripple': ?ripple,
+  }, session);
+
   /// Moves a whole selection by a delta, as one undo step.
   ///
   /// A group drag is one gesture; five separate commands would cost five undos and could
