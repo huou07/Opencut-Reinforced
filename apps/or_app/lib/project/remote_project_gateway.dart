@@ -344,6 +344,56 @@ class RemoteProjectGateway implements ProjectGateway {
   ProjectRationalTime? _rationalOrNull(Object? value) =>
       value == null ? null : _rational(value);
 
+  /// The sequence's own settings: the rate it plays at, the canvas it draws on,
+  /// its shutter and its master output.
+  @override
+  Future<ProjectTimelineSequenceSettings> timelineSequenceSettings(
+    ProjectSessionHandle session,
+  ) async {
+    await ensureAttached();
+    final result = await query('timeline.sequence.settings');
+    final settings = result['timeline_sequence_settings'];
+    if (settings is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_SEQUENCE_SETTINGS_UNREADABLE',
+        'the host did not describe the sequence',
+      );
+    }
+    _takeRevision(result);
+    final rate = settings['sequence_frame_rate'];
+    final canvas = settings['sequence_canvas'];
+    final shutter = settings['shutter'];
+    final master = settings['master'];
+    final masterMap = master is Map<String, Object?>
+        ? master
+        : const <String, Object?>{};
+    return ProjectTimelineSequenceSettings(
+      sequenceFrameRate: rate is Map<String, Object?>
+          ? ProjectRationalRate(
+              _integer(rate, 'numerator'),
+              _integer(rate, 'denominator'),
+            )
+          : null,
+      sequenceCanvas: canvas is Map<String, Object?>
+          ? ProjectSequenceCanvas(
+              _integer(canvas, 'width'),
+              _integer(canvas, 'height'),
+            )
+          : null,
+      shutterBasisPoints: shutter is Map<String, Object?>
+          ? _integer(shutter, 'fraction_basis_points', fallback: 0)
+          : 0,
+      masterGainMillidecibels: _integer(
+        masterMap,
+        'gain_millidecibels',
+        fallback: 0,
+      ),
+      masterCeilingMillidecibels: masterMap['ceiling_millidecibels'] is int
+          ? masterMap['ceiling_millidecibels']! as int
+          : null,
+    );
+  }
+
   /// Saves the project on the host, and reports the revision the save produced.
   ///
   /// The window's save and the page's save are the same save: `/api/save` runs

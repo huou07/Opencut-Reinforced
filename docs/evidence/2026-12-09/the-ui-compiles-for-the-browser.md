@@ -262,6 +262,26 @@ and 2 Rust contract lanes.** The remaining three queries of this screen
 calls are the same shape of work, which puts one working browser timeline at roughly
 six to eight hundred lines — the number to weigh against freezed + build_runner.
 
+## The third model: the sequence's own settings
+
+`timelineSequenceSettings` asks `timeline.sequence.settings` and decodes
+`timeline_sequence_settings` into `ProjectTimelineSequenceSettings`. The fixture,
+`apps/or_app/test/fixtures/timeline-sequence-settings.json`, is what
+`or timeline settings --json` printed for a project with a 24/1 rate, a 1920×1080
+canvas and a master ceiling of −100 millidecibels.
+
+The distinction the second lane holds: **a sequence with no rate and no canvas reads
+as absent, not as zero.** `sequence_frame_rate: null` is a project that has not said
+what rate it plays at; `0/0` would be a rate, and a timeline drawn at it would divide
+by zero somewhere downstream. `master.gain_millidecibels` is absent from the host's
+answer and therefore 0 (unity), while `ceiling_millidecibels` stays null unless stated.
+
+**Measured cost: 50 added lines** — the shape is five fields, and most of the length is
+the three nested objects.
+
+Three models in: **257 lines of decoder**, 3 fixtures captured from the host, 8 Dart
+lanes and 3 Rust contract lanes.
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the

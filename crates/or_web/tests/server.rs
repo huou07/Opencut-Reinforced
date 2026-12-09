@@ -413,6 +413,61 @@ fn the_clip_query_answers_the_page_shape_the_page_reads() {
     assert_eq!(page["items"].as_array().map(Vec::len), Some(0));
 }
 
+/// The sequence settings a browser reads, in the shape the page decodes.
+///
+/// The Dart lane `apps/or_app/test/remote_timeline_settings_test.dart` decodes
+/// `apps/or_app/test/fixtures/timeline-sequence-settings.json`, captured from
+/// `or timeline settings --json` on 2026-12-09.
+#[test]
+fn the_sequence_settings_query_answers_the_shape_the_page_reads() {
+    let fixture = Fixture::new("web-settings-shape");
+    let server = start(&fixture);
+    let (project_id, instance_id) = fixture.ids();
+
+    let envelope = serde_json::json!({
+        "kind": "query",
+        "request": {
+            "query_id": "timeline.sequence.settings",
+            "schema_version": 1,
+            "project_id": project_id,
+            "project_instance_id": instance_id,
+            "arguments": {},
+        },
+    });
+    let reply = post(
+        server.address(),
+        "/api/query",
+        &serde_json::to_vec(&envelope).unwrap(),
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    let settings = &decoded["result"]["timeline_sequence_settings"];
+    assert!(
+        settings.is_object(),
+        "no timeline_sequence_settings in {decoded}"
+    );
+    for key in [
+        "sequence_frame_rate",
+        "sequence_canvas",
+        "shutter",
+        "master",
+    ] {
+        assert!(
+            settings.get(key).is_some(),
+            "{key} is missing from {settings}"
+        );
+    }
+    assert!(
+        !settings["shutter"]["fraction_basis_points"].is_null(),
+        "the shutter's basis points are what the page displays: {settings}"
+    );
+}
+
 #[test]
 fn the_query_route_answers_the_envelope_the_page_unwraps() {
     let fixture = Fixture::new("web-page-shape");
