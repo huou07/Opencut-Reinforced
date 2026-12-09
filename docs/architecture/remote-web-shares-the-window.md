@@ -137,6 +137,58 @@ by nothing comparable, which is the honest reason it drifted.
 `assets/index.html` and the routes that existed only for them, *after* S2 covers the
 journeys, so nothing is dropped silently.
 
+## The read path: what it costs, measured, and the one decision it forces
+
+The browser gateway has to turn the host's JSON into the same models the window
+draws. That is not a small mechanical step, and it is worth stating the size before
+choosing how to do it:
+
+- The UI calls **129 of the 147** `ProjectGateway` methods somewhere, and
+  `apps/or_app/lib/shell/app_shell.dart` alone calls **103** of them.
+- Drawing one timeline needs five queries (`project.summary`,
+  `timeline.tracks.list`, `timeline.clips.list`, `timeline.sequence.settings`,
+  `preview.state`) and their models already carry ~100 fields between them:
+
+  | model | fields |
+  |---|---|
+  | `ProjectTimelineTracks` | 5 |
+  | `ProjectTimelineTrack` | 4 |
+  | `ProjectTimelineTrackState` | 14 |
+  | `ProjectTimelineClipPage` | 9 |
+  | `ProjectTimelineClip` | 17 |
+  | `ProjectTimelineSequenceSettings` | 5 |
+  | `ProjectPreviewState` | 19 |
+  | `ProjectMediaPage` | 8 |
+  | `ProjectMediaItem` | 19 |
+
+  plus their nested types (`ProjectRationalTime`, the clip's visual and audio
+  settings, the media video/audio details). Across the whole bridge there are
+  **76 view classes** the UI names.
+- The classes the code generator produces (`packages/or_app_bridge/lib/src/rust/api/*.dart`)
+  have constructors and `hashCode` but **no `fromJson`**: there is nothing to decode
+  into without writing the decoder.
+
+Three ways to close that gap, with what each costs:
+
+1. **Hand-written decoders.** ~500–800 lines for the editor's own read path and far
+   more for the rest, and each field copies a serde name by hand. Every mismatch is
+   silent until a screen draws the wrong number.
+2. **`#[frb(json_serializable)]` so the generator emits `fromJson`/`toJson` from the
+   same struct that produced the JSON.** Tried on 2026-12-09: the codegen accepts the
+   attribute and emits `factory ProjectCompositionDependencyView.fromJson(Map<String,
+   dynamic> json)`, then stops with `Error: MissingDep: Please add freezed to your
+   dev_dependencies. (version >=1.0.0)`. So this road costs three dev dependencies
+   (`freezed`, `freezed_annotation`, `build_runner`) and a `dart run build_runner`
+   step in `scripts/regenerate_bindings.sh`, on all three hosts, for generated glue
+   that cannot drift from serde.
+3. **A second, hand-shaped protocol** with its own small models per screen. Rejected:
+   it is the "second answer to one question" this document keeps refusing.
+
+Recommendation, for the owner to accept or refuse: take road 2 when the read path
+starts, because the number above is what it is — a hundred fields for one screen — and
+because the alternative makes field names a thing people type by hand. Road 1 stays
+open for the handful of models a single screen needs if a decision is not wanted yet.
+
 ## Decisions S1 cannot make by itself
 
 Three features cannot become browser-native, and each needs an answer that keeps the
