@@ -1009,6 +1009,106 @@ fn snapshot_at(playing: bool, numerator: i64, denominator: u32) -> PreviewStateS
     }
 }
 
+/// Clearing the meters is runtime activity: it reaches the relay and answers the same body
+/// the state route does, so a page needs one decoder for both.
+#[test]
+fn a_meter_reset_reaches_the_relay_and_answers_the_state_route_s_shape() {
+    struct Metered(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+    impl PreviewFrameHandler for Metered {
+        fn frame_png(&self, _request: FrameRequest) -> Result<Vec<u8>, FrameError> {
+            Err(FrameError {
+                code: "WEB_PREVIEW_NOT_READY".to_owned(),
+                message: "this lane only resets the meters".to_owned(),
+            })
+        }
+
+        fn reset_meters(&self) -> Result<PreviewStateSnapshot, FrameError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            // A silent, paused transport at the same playhead: what a reset leaves behind.
+            Ok(snapshot_at(false, 0, 1))
+        }
+    }
+
+    let resets = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let fixture = Fixture::new("web-preview-meters");
+    let server = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+        },
+        Some(std::sync::Arc::new(Metered(std::sync::Arc::clone(&resets)))),
+    )
+    .unwrap();
+
+    let reply = post(server.address(), "/api/preview/meters", b"{}");
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(decoded["playing"], false);
+    assert_eq!(decoded["position"]["numerator"], 0);
+    assert_eq!(
+        decoded["content_end"]["numerator"], 30,
+        "a reset answers the state route's own shape, not a second one"
+    );
+    assert_eq!(
+        resets.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the page's reset must reach the runtime exactly once"
+    );
+}
+
+/// A harness with no meters refuses by name rather than pretending the reset happened.
+#[test]
+fn a_meter_reset_without_meters_is_refused_by_name() {
+    struct OnlyFrames;
+    impl PreviewFrameHandler for OnlyFrames {
+        fn frame_png(&self, _request: FrameRequest) -> Result<Vec<u8>, FrameError> {
+            Err(FrameError {
+                code: "WEB_PREVIEW_NOT_READY".to_owned(),
+                message: "this lane only draws frames".to_owned(),
+            })
+        }
+    }
+
+    let fixture = Fixture::new("web-preview-no-meters");
+    let server = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+        },
+        Some(std::sync::Arc::new(OnlyFrames)),
+    )
+    .unwrap();
+    let reply = post(server.address(), "/api/preview/meters", b"{}");
+    assert_eq!(
+        reply.status,
+        409,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(
+        decoded["code"], "WEB_METERS_UNSUPPORTED",
+        "a runtime without meters refuses by name; it must not claim the reset happened"
+    );
+
+    let bare = Fixture::new("web-preview-absent");
+    let bare_server = start(&bare);
+    let absent = post(bare_server.address(), "/api/preview/meters", b"{}");
+    assert_eq!(absent.status, 503);
+    let absent: serde_json::Value = serde_json::from_slice(&absent.body).unwrap();
+    assert_eq!(
+        absent["code"], "WEB_PREVIEW_ABSENT",
+        "no runtime at all is a different answer from a runtime without meters"
+    );
+}
+
 /// Pressing play, seeking and stepping reach the relay, and the answer is the state the
 /// action produced rather than the one the page asked for.
 #[test]

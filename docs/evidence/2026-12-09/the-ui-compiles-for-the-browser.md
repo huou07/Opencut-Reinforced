@@ -938,6 +938,39 @@ numerator arrives as an `int`. **Proven red** by removing the conversion: the la
 JsonUnsupportedObjectError`. Four existing lanes changed their expectations from
 `BigInt.from(5)` to `5` for the same reason — the number on the wire is a number.
 
+## The meters, and a seek that would have thrown before it left the page
+
+Clearing the meter holds is the first routed verb that is not a command: the page cannot
+measure samples it never receives, so `/api/preview/meters` reaches the host's own
+`preview_reset_meters` and answers the body `GET /api/preview/state` answers — one decoder
+for the playhead and the meters, because they describe the same session. `HostFrameRelay::reset_meters`
+walks the runtime's reset and then asks `Self::state()`, so a reset and a read cannot
+describe different sessions; a runtime without meters refuses by name
+(`WEB_METERS_UNSUPPORTED`), and a host with no runtime at all answers the older
+`WEB_PREVIEW_ABSENT` — the two are not the same fact.
+
+Writing that route put the transport's own bodies under the same lens as the commands, and
+the seek was still carrying a `BigInt`:
+
+```
+Expected: {'numerator': 7, 'denominator': 2}
+  Actual: {'numerator': BigInt:7, 'denominator': 2}
+Expected: return normally
+  Actual: <Closure: () => String>
+   Which: threw JsonUnsupportedObjectError:<Converting object to an encodable object failed: Instance of '_BigIntImpl'>
+```
+
+Three hundred lines above, `1721910d` had put the same conversion at the door every command
+and query walks through; the transport had a second door. `_driveTransport` now sends
+`_wire(body)` and the lane encodes the recorded body with `jsonEncode` rather than reading
+it — a lane that reads a map cannot see this class of defect, which is why the seek passed
+six commits of review while being unable to reach the host.
+
+Lanes: `apps/or_app/test/remote_preview_transport_test.dart::a seek is a body JSON can
+encode` and `::a meter reset is its own route and answers the state shape`; Rust
+`crates/or_web/tests/server.rs::a_meter_reset_reaches_the_relay_and_answers_the_state_route_s_shape`
+and `::a_meter_reset_without_meters_is_refused_by_name`.
+
 ## A rate, and the length the engine checks against it
 
 `updateTimelineClipPlaybackRate` is the second control family through the same route, and it

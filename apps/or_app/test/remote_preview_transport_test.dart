@@ -3,6 +3,8 @@
 // The host answers `/api/preview/transport` with the same body `GET /api/preview/state`
 // answers, so these lanes pin two things: the verb the page put in the body, and that the
 // state comes back parsed from the HOST's position rather than the one the page asked for.
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/project/project_gateway.dart'
     show ProjectGatewayException, ProjectPreviewFrameStep, ProjectRationalTime;
@@ -73,9 +75,9 @@ void main() {
     expect(host.sent[1]['action'], 'pause');
     expect(host.sent[2]['action'], 'seek');
     expect(host.sent[2]['position'], {
-      'numerator': BigInt.from(7),
+      'numerator': 7,
       'denominator': 2,
-    });
+    }, reason: 'a time goes on the wire as a number, not as a BigInt');
     expect(host.sent[3]['action'], 'step');
     expect(host.sent[3]['forward'], isTrue);
     expect(
@@ -112,6 +114,44 @@ void main() {
       expect(played.playing, isTrue, reason: 'the host says it is running');
     },
   );
+
+  test('a seek is a body JSON can encode', () async {
+    final host = _Host();
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+
+    await gateway.previewSeek(session, ProjectRationalTime(BigInt.from(7), 2));
+
+    // Exactly what the transport does before the bytes leave the page. A `BigInt` inside
+    // the position is not something `dart:convert` can write, and no earlier lane would
+    // have said so, because they all read the map rather than encode it.
+    expect(
+      () => jsonEncode(host.sent.single),
+      returnsNormally,
+      reason: 'the page must be able to send the body it built',
+    );
+  });
+
+  test('a meter reset is its own route and answers the state shape', () async {
+    final host = _Host();
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+
+    final reset = await gateway.previewResetMeters(session);
+
+    expect(host.sent.single['path'], '/api/preview/meters');
+    expect(
+      host.sent.single.containsKey('action'),
+      isFalse,
+      reason: 'the route is the verb; a second name inside it would be a second decoder',
+    );
+    expect(
+      reset.position.numerator,
+      BigInt.from(5),
+      reason: 'the host answers where its transport stands after the reset',
+    );
+    expect(reset.sequenceFrameRate?.numerator, 25);
+  });
 
   test('a refused speed keeps the host\'s code', () async {
     final host = _Host(

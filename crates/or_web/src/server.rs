@@ -132,6 +132,19 @@ pub trait PreviewFrameHandler: Send + Sync {
             message: "this host has no transport to drive".to_owned(),
         })
     }
+
+    /// Clears the peak and loudness meters, and answers where the transport stands.
+    ///
+    /// Runtime activity like [`Self::transport`]: a reset must not change the project
+    /// revision or write a history entry, and the window's own reset (`preview_reset_meters`
+    /// on the bridge) is the same call. Defaulted, with a named refusal, for the same reason
+    /// the two above are: a harness that only draws frames has no meters.
+    fn reset_meters(&self) -> Result<PreviewStateSnapshot, FrameError> {
+        Err(FrameError {
+            code: "WEB_METERS_UNSUPPORTED".to_owned(),
+            message: "this host has no meters to reset".to_owned(),
+        })
+    }
 }
 
 /// One thing the page asked the transport to do.
@@ -377,6 +390,7 @@ fn route(request: &Request, context: &Context) -> Route {
             "/api/query" => Route::Respond(application(request, context)),
             "/api/command" => Route::Respond(application(request, context)),
             "/api/preview/transport" => Route::Respond(preview_transport(request, context)),
+            "/api/preview/meters" => Route::Respond(preview_meters(context)),
             "/api/save" => Route::Respond(save(context)),
             "/api/checkpoint" => Route::Respond(checkpoint(context)),
             "/api/export/start"
@@ -735,6 +749,25 @@ fn preview_state(context: &Context) -> Response {
 /// One builder for both routes: `/api/preview/state` and `/api/preview/transport` answer
 /// the same shape, so a page that just played and a page that just asked cannot disagree
 /// about where the playhead is.
+/// Clears the meters and answers the same body the state route does.
+///
+/// One shape for both, because a page that reset the meters and a page that asked where
+/// the transport stands are looking at the same numbers: a second shape would be a second
+/// decoder for the same facts.
+fn preview_meters(context: &Context) -> Response {
+    let Some(frames) = context.frames.as_ref() else {
+        return Response::error(
+            503,
+            "WEB_PREVIEW_ABSENT",
+            "this host has no preview runtime to reset",
+        );
+    };
+    match frames.reset_meters() {
+        Ok(state) => Response::json(200, state_json(state).to_string().into_bytes()),
+        Err(error) => Response::error(409, &error.code, &error.message),
+    }
+}
+
 fn state_json(state: PreviewStateSnapshot) -> serde_json::Value {
     serde_json::json!({
         "position": {

@@ -101,6 +101,28 @@ struct HostFrameRelay {
 }
 
 impl PreviewFrameHandler for HostFrameRelay {
+    /// Clears the meters on the one runtime that draws this project.
+    ///
+    /// The reset returns the runtime's own view; rather than convert it a second way, this
+    /// asks [`Self::state`] afterwards — the same snapshot the state route answers, built by
+    /// the same code, so a reset and a read can never describe different sessions.
+    fn reset_meters(&self) -> Result<or_web::PreviewStateSnapshot, or_web::FrameError> {
+        // The runtime's own code and sentence, through the same mapping the window's caller
+        // uses: a page that could not clear the meters reads what the window would read, and
+        // no new code is invented for a failure the preview family already names.
+        self.runtime.reset_meters().map_err(|error| {
+            let refusal = super::project_preview::preview_bridge_error(error);
+            or_web::FrameError {
+                code: refusal.code,
+                message: refusal.message,
+            }
+        })?;
+        self.state().ok_or_else(|| or_web::FrameError {
+            code: "WEB_PREVIEW_NOT_READY".to_owned(),
+            message: "the preview runtime has not published a frame yet".to_owned(),
+        })
+    }
+
     /// The transport's numbers, from the runtime that draws this project.
     ///
     /// `status` is a read: it takes the same borrowed host the frame path takes, so the

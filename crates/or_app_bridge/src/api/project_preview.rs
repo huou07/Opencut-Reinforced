@@ -410,7 +410,7 @@ fn preview_state_view(snapshot: PreviewSnapshot) -> ProjectPreviewStateView {
     }
 }
 
-fn preview_bridge_error(error: PreviewError) -> ProjectBridgeError {
+pub(super) fn preview_bridge_error(error: PreviewError) -> ProjectBridgeError {
     ProjectBridgeError {
         code: error.code,
         message: error.message,

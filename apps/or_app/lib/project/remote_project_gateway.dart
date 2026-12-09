@@ -620,8 +620,10 @@ class RemoteProjectGateway implements ProjectGateway {
   /// about where the playhead is.
   Future<ProjectPreviewState> _driveTransport(Map<String, Object?> body) async {
     await ensureAttached();
+    // `_wire` for the same reason every command uses it: a `ProjectRationalTime` carries a
+    // `BigInt`, and `dart:convert` refuses one. A seek is the verb that would have thrown.
     return _previewStateFrom(
-      await transport.post('/api/preview/transport', body),
+      await transport.post('/api/preview/transport', _wire(body)),
     );
   }
 
@@ -659,6 +661,21 @@ class RemoteProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
     double speed,
   ) => _driveTransport({'action': 'speed', 'speed': speed});
+
+  /// Clears the peak and loudness meters on the host's runtime.
+  ///
+  /// Runtime activity, like the transport verbs: the answer is the same state the transport
+  /// answers, so the meters and the playhead are read by one decoder. The host does the
+  /// clearing — a page cannot measure samples it never receives.
+  @override
+  Future<ProjectPreviewState> previewResetMeters(
+    ProjectSessionHandle session,
+  ) async {
+    await ensureAttached();
+    return _previewStateFrom(
+      await transport.post('/api/preview/meters', const <String, Object?>{}),
+    );
+  }
 
   ProjectPreviewState _previewStateFrom(Map<String, Object?> answer) {
     // A refused verb answers `{"code": …, "message": …}` rather than a state. Raising it
