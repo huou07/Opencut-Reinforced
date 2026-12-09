@@ -36,6 +36,22 @@ branch, verdict, first failure, the lanes it could not run and the duration, so 
 at one commit can be compared without reading three logs. The per-lane logs are at
 `/tmp/or-local-gate-<label>-<lane>.log`.
 
+### The browser lane
+
+`flutter-browser` runs `scripts/run_browser_lanes.sh`, which collects every test file
+that declares `@TestOn('browser')` and runs each one with
+`flutter test --platform chrome`. It is what proves the web platform *runs* rather
+than merely compiles: the first time it ran (2026-12-09) three of five settings lanes
+died with `Unsupported operation: _Namespace` because the store asked
+`path_provider` for a directory a browser does not have.
+
+Each file runs on its own under `OR_BROWSER_LANE_TIMEOUT` (default 300 s) so a host
+that waits for a browser it cannot reach fails in minutes and names the file. A host
+that cannot drive a browser at all sets `OR_BROWSER_LANES=0`; the lane is then listed
+in `"skipped"` instead of reporting a pass it did not earn. Windows is in that state
+today — the suite compiles and Chrome starts, then
+`Connection closed before test suite loaded`.
+
 Two verdicts, not one. `passed` means every lane ran and passed; **`partial` means some
 lanes did not run on this host at all** and the report names them in `"skipped"`. A host
 without Flutter has not found a defect, so `partial` still exits 0 — but it cannot claim to
