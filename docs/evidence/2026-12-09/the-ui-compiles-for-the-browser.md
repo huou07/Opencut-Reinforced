@@ -534,6 +534,38 @@ unpaced programme reports both fields as absent); `crates/or_web/tests/server.rs
 to `apps/or_app/test/fixtures/preview-frame.png`); and the shell lane now asserts the
 still is on the stage and the empty-viewer sentence is gone.
 
+## The three write verbs, and the one table that owns their sentences
+
+The page could read nine models and could save, and nothing else. `rename`, `undo` and
+`redo` came from `RemoteProjectGateway.noSuchMethod`, so `Ctrl+Z` — the shortcut the
+window teaches on its own header — threw `UnsupportedError` after the editor had already
+drawn. That is the shape of a product that looks finished and does nothing.
+
+1. **The command channel was already there.** `crates/or_web/src/server.rs:351` serves
+   `POST /api/command` by handing the envelope to the same `host.application` the window
+   uses, and `crates/or_web/tests/server.rs` already proved a rename through it edits the
+   live project. What was missing was Dart: three verbs, each a command id and its
+   arguments — `project.rename` with `{"name": …}`, `history.undo` and `history.redo`
+   with `{}`.
+2. **The revision comes from the answer, not from a second read.** `after_revision` is
+   recorded before the action returns, so the second command in a row is written against
+   the revision the first one produced (`[7, 8]` in the lane). A page that guessed would be
+   refused as stale after its own first edit.
+3. **A refusal is thrown, not folded into a failed action.** The first version caught
+   `ProjectGatewayException` and returned `ProjectActionResult(succeeded: false, message:
+   error.message)`, and `apps/or_app/test/gateway_refusal_surface_test.dart` failed on it
+   by name — that lane exists because the same code has read two ways in two places before.
+   The shell's own arm (`apps/or_app/lib/shell/app_shell.dart:4383`) already catches a
+   gateway refusal, clears the busy flag and asks `projectErrorMessage` for the sentence the
+   code owns, so the catch here was a second voice and was removed.
+
+Lanes: `apps/or_app/test/remote_write_actions_test.dart` (four: the rename envelope, the
+two history verbs and their revisions, a refusal that keeps its code, and an envelope with
+no `null` in it — the host's `deny_unknown_fields` refuses one); and
+`apps/or_app/test/the_shell_reaches_the_host_test.dart` now presses `Ctrl+Z` after the
+project is attached and asserts the host received exactly `['history.undo']`. Deleting the
+`undo` override answers `Expected: ['history.undo'] / Actual: []`, which is the red proof.
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the

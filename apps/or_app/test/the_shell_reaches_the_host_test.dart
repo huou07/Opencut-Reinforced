@@ -10,6 +10,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:io';
 
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter/widgets.dart' show Size, ValueKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/core_gateway_web.dart';
@@ -23,6 +24,9 @@ class _Host implements RemoteProjectTransport, RemoteBinaryTransport {
   final Map<String, Object?> tracks;
   final List<String> asked = [];
   final List<String> refusals = [];
+
+  /// The write verbs the page sent, in order.
+  final List<String> commands = [];
 
   @override
   Future<Map<String, Object?>> get(String path) async {
@@ -67,6 +71,26 @@ class _Host implements RemoteProjectTransport, RemoteBinaryTransport {
         'result': jsonDecode(
           File('test/fixtures/$fixture').readAsStringSync(),
         ) as Map<String, Object?>,
+      };
+    }
+    final commandId = request is Map<String, Object?>
+        ? request['command_id']
+        : null;
+    if (commandId is String) {
+      commands.add(commandId);
+      final revision = tracks['project_revision']! as int;
+      return {
+        'kind': 'command',
+        'result': {
+          'command_id': commandId,
+          'schema_version': 1,
+          'project_id': tracks['project_id'],
+          'project_instance_id': tracks['project_instance_id'],
+          'before_revision': revision,
+          'after_revision': revision + 1,
+          'changed': true,
+          'change_set': {'revision': revision + 1},
+        },
       };
     }
     refusals.add('${queryId ?? '(no query id)'}');
@@ -166,6 +190,22 @@ void main() {
         findsNothing,
         reason:
             'the project has content, so the empty-viewer sentence is a lie',
+      );
+      expect(host.commands, isEmpty, reason: 'attaching writes nothing');
+
+      // The keyboard shortcut the window teaches, pressed on the page.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      for (var frame = 0; frame < 20; frame += 1) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(
+        host.commands,
+        ['history.undo'],
+        reason:
+            'one press is one command, at the command channel the host serves',
       );
       expect(
         tester.takeException(),

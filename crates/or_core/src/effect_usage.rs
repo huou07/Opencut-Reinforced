@@ -357,8 +357,17 @@ mod tests {
     #[test]
     fn a_favourite_survives_a_write_and_a_read() {
         let (store, root) = store();
-        store.toggle_favourite("vignette", |id| id == "vignette");
-        store.record_use("vignette");
+        // Written through the fallible path on purpose. The convenience verb
+        // (`toggle_favourite`) drops a write error by design, because a panel that
+        // could not remember a star must not refuse to show one; a test that used it
+        // would turn "the write failed" into "the favourite vanished", which is what
+        // this lane reported on macOS under the full suite (2026-12-09,
+        // `effect_usage::tests::a_favourite_survives_a_write_and_a_read`,
+        // `crates/or_core/src/effect_usage.rs:363`) with no file to point at.
+        let mut usage = EffectUsage::new();
+        assert!(usage.toggle_favourite("vignette"));
+        usage.record_use("vignette");
+        store.save(&usage).expect("the history reaches the disk");
         let loaded = store.load();
         assert!(loaded.is_favourite("vignette"));
         assert_eq!(loaded.recent, ["vignette"]);

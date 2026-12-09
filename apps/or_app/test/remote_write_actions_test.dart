@@ -1,0 +1,169 @@
+// The three write verbs the window's header and its shortcuts use, over HTTP.
+//
+// The command channel is generic (`POST /api/command`), so these lanes pin what the
+// page puts in the envelope: the command id, the plain arguments, and the revision it
+// last heard. A wrong `expected_project_revision` is refused as stale, which on a page
+// would read as "the project moved on" after its own first edit.
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:or_app/project/project_gateway.dart'
+    show ProjectGatewayException;
+import 'package:or_app/project/remote_project_gateway.dart';
+
+class _Host implements RemoteProjectTransport {
+  _Host({this.refusal});
+
+  /// An answer the host gives instead of a result, which is how a stale edit reads.
+  final Map<String, Object?>? refusal;
+
+  final List<Map<String, Object?>> sent = [];
+  int revision = 7;
+
+  @override
+  Future<Map<String, Object?>> post(
+    String path,
+    Map<String, Object?> body,
+  ) async {
+    sent.add(body);
+    final refusal = this.refusal;
+    if (refusal != null) return Map<String, Object?>.of(refusal);
+    final request = body['request']! as Map<String, Object?>;
+    revision += 1;
+    return {
+      'kind': 'command',
+      'result': {
+        'command_id': request['command_id'],
+        'schema_version': 1,
+        'project_id': request['project_id'],
+        'project_instance_id': request['project_instance_id'],
+        'before_revision': revision - 1,
+        'after_revision': revision,
+        'changed': true,
+        'change_set': {'revision': revision},
+      },
+    };
+  }
+
+  @override
+  Future<Map<String, Object?>> get(String path) async => {
+    'project_id': 'a7f1',
+    'project_instance_id': 'b8e2',
+    'project_revision': revision,
+    'name': 'Fixture',
+    'dirty': true,
+  };
+
+  @override
+  Stream<Map<String, Object?>> events() =>
+      const Stream<Map<String, Object?>>.empty();
+}
+
+void main() {
+  test(
+    'a rename is one command at the revision the host last reported',
+    () async {
+      final host = _Host();
+      final gateway = RemoteProjectGateway(transport: host);
+      final session = await gateway.openProject('');
+      final current = await gateway.summary(session);
+
+      final result = await gateway.rename(session, current, 'Renamed');
+
+      expect(result.succeeded, isTrue);
+      expect(host.sent, hasLength(1));
+      expect(host.sent.single['kind'], 'command');
+      final request = host.sent.single['request']! as Map<String, Object?>;
+      expect(request['command_id'], 'project.rename');
+      expect(request['schema_version'], 1);
+      expect(request['expected_project_revision'], 7);
+      expect(request['arguments'], {'name': 'Renamed'});
+      expect(
+        result.view?.revision,
+        BigInt.from(8),
+        reason: 'the answer names the revision the command produced',
+      );
+    },
+  );
+
+  test('undo and redo are commands with no arguments at all', () async {
+    final host = _Host();
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    final current = await gateway.summary(session);
+
+    expect((await gateway.undo(session, current)).succeeded, isTrue);
+    expect((await gateway.redo(session, current)).succeeded, isTrue);
+
+    final ids = [
+      for (final body in host.sent)
+        (body['request']! as Map<String, Object?>)['command_id'],
+    ];
+    expect(ids, ['history.undo', 'history.redo']);
+    final revisions = [
+      for (final body in host.sent)
+        (body['request']! as Map<String, Object?>)['expected_project_revision'],
+    ];
+    expect(
+      revisions,
+      [7, 8],
+      reason: 'the second command is written against the first one\'s revision',
+    );
+    for (final body in host.sent) {
+      expect(
+        (body['request']! as Map<String, Object?>)['arguments'],
+        <String, Object?>{},
+      );
+    }
+  });
+
+  test(
+    'a refusal keeps its code, so the one sentence table owns the words',
+    () async {
+      final host = _Host(
+        refusal: {
+          'kind': 'error',
+          'code': 'PROJECT_CHANGED',
+          'message': 'the project moved on',
+        },
+      );
+      final gateway = RemoteProjectGateway(transport: host);
+      final session = await gateway.openProject('');
+      final current = await gateway.summary(session);
+
+      // Thrown rather than folded into a failed action: the shell's own arm catches
+      // it, clears the busy flag and asks `projectErrorMessage` for the sentence the
+      // code owns. Carrying the engine's words through `ProjectActionResult` would be
+      // a second voice for one code (see `gateway_refusal_surface_test.dart`).
+      await expectLater(
+        () => gateway.undo(session, current),
+        throwsA(
+          isA<ProjectGatewayException>()
+              .having((error) => error.code, 'code', 'PROJECT_CHANGED')
+              .having(
+                (error) => error.message,
+                'message',
+                'the project moved on',
+              ),
+        ),
+      );
+    },
+  );
+
+  test('the request carries the project ids the handshake read', () async {
+    final host = _Host();
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+
+    await gateway.rename(session, await gateway.summary(session), 'Renamed');
+
+    final request = host.sent.single['request']! as Map<String, Object?>;
+    expect(request['project_id'], 'a7f1');
+    expect(request['project_instance_id'], 'b8e2');
+    expect(
+      jsonEncode(request),
+      isNot(contains('null')),
+      reason: 'a null in the envelope is refused by the host\'s deny_unknown_fields',
+    );
+  });
+}

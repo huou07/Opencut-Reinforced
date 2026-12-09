@@ -824,6 +824,52 @@ class RemoteProjectGateway implements ProjectGateway {
     ProjectSessionHandle session,
   ) => const Stream<ProjectMediaArtifactEvent>.empty();
 
+  /// Renames the project through the same command the window sends.
+  ///
+  /// A refusal is an answer a person can act on ("the project moved on"), not an
+  /// exception: the rename field says so and stays editable, which is what the
+  /// window's own path does with the same code.
+  @override
+  Future<ProjectActionResult> rename(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String name,
+  ) => _actionFromCommand('project.rename', {'name': name}, session);
+
+  /// Steps the project back one revision.
+  @override
+  Future<ProjectActionResult> undo(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+  ) => _actionFromCommand('history.undo', const {}, session);
+
+  /// Steps it forward again, along the same history.
+  @override
+  Future<ProjectActionResult> redo(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+  ) => _actionFromCommand('history.redo', const {}, session);
+
+  /// Runs one write command and answers it the way the window's actions answer.
+  ///
+  /// The command channel is generic, so the three write verbs the window's header
+  /// and its keyboard shortcuts use cost a command id each rather than a route each.
+  ///
+  /// A refusal is left to throw. The shell already catches a gateway refusal, clears
+  /// the busy flag and asks the one table for the sentence the code owns; a copy here
+  /// would be a second voice for the same code, which is the defect
+  /// `test/gateway_refusal_surface_test.dart` exists to prevent.
+  Future<ProjectActionResult> _actionFromCommand(
+    String commandId,
+    Map<String, Object?> arguments,
+    ProjectSessionHandle session,
+  ) async {
+    final result = await command(commandId, arguments);
+    final after = result['after_revision'];
+    if (after is int) revision = after;
+    return ProjectActionResult(succeeded: true, view: await summary(session));
+  }
+
   /// The summary the window shows, from the answer the handshake already read.
   ///
   /// [ProjectReadModel.descriptorPath] is empty: it is the host's path for the
