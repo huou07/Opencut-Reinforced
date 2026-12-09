@@ -967,6 +967,21 @@ class RemoteProjectGateway implements ProjectGateway {
           },
   }, session);
 
+  /// Sets the sequence's canvas, or clears it back to the project's own.
+  ///
+  /// Same outer-option shape as the frame rate: the key is always sent, and null means
+  /// "this sequence follows the project", which is not the same command as silence.
+  @override
+  Future<ProjectActionResult> setTimelineSequenceCanvas(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    ProjectSequenceCanvas? canvas,
+  ) => _actionFromCommand('timeline.sequence.set_canvas', {
+    'sequence_canvas': canvas == null
+        ? null
+        : {'width': canvas.width, 'height': canvas.height},
+  }, session);
+
   /// Sets how long each output frame's shutter stays open, in ten-thousandths.
   ///
   /// Zero closes the shutter and 5000 is the 180-degree one a camera person names, so

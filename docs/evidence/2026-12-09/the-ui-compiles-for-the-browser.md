@@ -866,8 +866,8 @@ the shutter and 5000 is the 180-degree one a camera person names.
 
 Lanes: `apps/or_app/test/remote_write_actions_test.dart::a moved marker keeps its id and
 sends only a new time`, `::a cleared frame rate sends null, not a missing key` (the cleared
-control still carries the key, as null) and `::a shutter is a number of ten-thousandths, and
-the master is one stage`. **Proven red** by removing the frame-rate override:
+control still carries the key, as null), `::a cleared canvas sends null under the same key`
+and `::a shutter is a number of ten-thousandths, and the master is one stage`. **Proven red** by removing the frame-rate override:
 `Unsupported operation: Symbol("setTimelineSequenceFrameRate") is not routed to the host
 yet`.
 

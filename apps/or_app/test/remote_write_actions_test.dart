@@ -12,6 +12,7 @@ import 'package:or_app/project/project_gateway.dart'
         ProjectGatewayException,
         ProjectRationalRate,
         ProjectRationalTime,
+        ProjectSequenceCanvas,
         ProjectTimelineTrackKind,
         ProjectTimelineTrimEdge;
 import 'package:or_app/project/remote_project_gateway.dart';
@@ -288,6 +289,31 @@ void main() {
       (cleared['arguments']! as Map<String, Object?>)['sequence_frame_rate'],
       isNull,
     );
+  });
+
+  test('a cleared canvas sends null under the same key', () async {
+    final host = _Host();
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    final current = await gateway.summary(session);
+
+    await gateway.setTimelineSequenceCanvas(
+      session,
+      current,
+      const ProjectSequenceCanvas(1920, 1080),
+    );
+    await gateway.setTimelineSequenceCanvas(session, current, null);
+
+    final set = host.sent[0]['request']! as Map<String, Object?>;
+    expect(set['command_id'], 'timeline.sequence.set_canvas');
+    expect(set['arguments'], {
+      'sequence_canvas': {'width': 1920, 'height': 1080},
+    });
+
+    final cleared = host.sent[1]['request']! as Map<String, Object?>;
+    final arguments = cleared['arguments']! as Map<String, Object?>;
+    expect(arguments.containsKey('sequence_canvas'), isTrue);
+    expect(arguments['sequence_canvas'], isNull);
   });
 
   test('a shutter is a number of ten-thousandths, and the master is one stage', () async {
