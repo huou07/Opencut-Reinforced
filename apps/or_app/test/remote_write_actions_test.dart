@@ -288,4 +288,47 @@ void main() {
       'ripple': true,
     });
   });
+
+  test(
+    'a split carries a fresh version 4 clip id for the second half',
+    () async {
+      final host = _Host();
+      final gateway = RemoteProjectGateway(transport: host);
+      final session = await gateway.openProject('');
+
+      await gateway.splitTimelineClip(
+        session,
+        await gateway.summary(session),
+        clipId: 'c-1',
+        timelineTime: ProjectRationalTime(BigInt.from(3), 1),
+      );
+
+      final request = host.sent.single['request']! as Map<String, Object?>;
+      expect(request['command_id'], 'timeline.clip.split');
+      final arguments = request['arguments']! as Map<String, Object?>;
+      expect(
+        arguments['clip_id'],
+        'c-1',
+        reason: 'the clip that is split keeps its id',
+      );
+      expect(
+        RegExp(
+          r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+        ).hasMatch(arguments['new_clip_id']! as String),
+        isTrue,
+        reason:
+            'the core validates v4, so a generator that forgot the nibble would make every '
+            'split INVALID_CLIP_ID at runtime',
+      );
+      expect(arguments['timeline_time'], {
+        'numerator': BigInt.from(3),
+        'denominator': 1,
+      });
+      expect(arguments.keys.toSet(), {
+        'clip_id',
+        'new_clip_id',
+        'timeline_time',
+      }, reason: 'TimelineClipSplitArguments denies unknown fields');
+    },
+  );
 }

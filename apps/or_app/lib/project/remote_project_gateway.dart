@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
+import '../support/uuid_v4.dart';
 import 'project_gateway.dart';
 
 /// The channel a browser uses to reach the core running on the host.
@@ -682,6 +683,24 @@ class RemoteProjectGateway implements ProjectGateway {
     'clip_id': clipId,
     'track_id': trackId,
     'timeline_start': _timeArguments(timelineStart),
+  }, session);
+
+  /// Splits one clip at an exact time.
+  ///
+  /// The half that keeps playing needs a NEW clip id, and the engine takes it from the
+  /// caller (`ClipId::generate` on the window's path). The page generates it here, in the
+  /// spelling the core validates — a version 4 UUID — so the two surfaces name a split the
+  /// same way.
+  @override
+  Future<ProjectActionResult> splitTimelineClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String clipId,
+    required ProjectRationalTime timelineTime,
+  }) => _actionFromCommand('timeline.clip.split', {
+    'clip_id': clipId,
+    'new_clip_id': uuidV4(),
+    'timeline_time': _timeArguments(timelineTime),
   }, session);
 
   /// Removes one clip from the host's timeline.

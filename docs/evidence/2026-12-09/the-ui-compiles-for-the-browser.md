@@ -647,11 +647,10 @@ Lanes: `apps/or_app/test/remote_write_actions_test.dart` — a delete names `{cl
 and a trim sends `"edge": "end"` with `{numerator, denominator}` and no `ripple` key unless
 the gesture asked for one (`"edge": "start"` with `"ripple": true` in the second half).
 
-Not routed: `timeline.clip.split`, which needs a fresh `ClipId` — the window generates it in
-Rust (`ClipId::generate()` in `crates/or_app_bridge/src/api/timeline.rs`) and a page has no
-generator that agrees with the core's spelling, so the id question is the next decision
-rather than a line of glue.
+`timeline.clip.split` was the third of the family and is routed below, because it needed an id
+the page could not name yet.
 
+## The browser lane on the Windows host, measured instead of declared
 
 The Windows gate had been red for four revisions on `flutter-browser`, and the lane had
 been switched off on that host by setting `OR_BROWSER_LANES=0` — a declaration, in the
@@ -678,6 +677,30 @@ macOS run all five files.
 The canary is also the first file the lane list runs (alphabetically and deliberately), so a
 hand-run `scripts/run_browser_lanes.sh` states the host-level reason before the product
 lanes fail one by one.
+
+## The id a browser has to make itself
+
+`timeline.clip.split` takes `new_clip_id` from the caller: the window generates it in Rust
+(`ClipId::generate()` in `crates/or_app_bridge/src/api/timeline.rs`), and a page has no Rust.
+The ids are UUID version 4 values validated as v4 (`validate_v4` in
+`crates/or_core/src/project.rs`), so a page that generated anything else would answer
+`INVALID_CLIP_ID` at runtime — a refusal that reads like a permissions problem rather than a
+wrong generator.
+
+`apps/or_app/lib/support/uuid_v4.dart::uuidV4([Random? random])` is 16 random bytes with the
+version nibble and the RFC 4122 variant set, formatted 8-4-4-4-12. Not a package: one
+function, one rule, and a lane that pins the bits beats a dependency that would have to be
+kept in step with the core's validation.
+
+Lanes: `apps/or_app/test/uuid_v4_test.dart` (200 generated ids match the v4 pattern; a fixed
+byte source formats as `00010203-0405-4607-8809-0a0b0c0d0e0f`, which is the version and
+variant bits and nothing else; 1000 calls are 1000 distinct ids) and
+`apps/or_app/test/remote_write_actions_test.dart::a split carries a fresh version 4 clip id
+for the second half` (the split half keeps `c1`'s id, the new one matches the pattern, the time
+is exact, and the argument set is exactly three keys).
+
+This is the generator `timeline.marker.add`, `timeline.track.add` and
+`timeline.sequences.create` will need too, so those are glue rather than a decision.
 
 ## What this does NOT show
 
