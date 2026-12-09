@@ -108,6 +108,41 @@ the `scripts/ui_scenarios/*.json` lanes against the web build, which is what wil
 decide whether "the same UI" is true feature by feature. `scripts/run_browser_lanes.sh`
 and the `flutter-browser` gate lane are the start of that harness.
 
+## The second road that bypasses the plan: 86 direct `rust.` calls
+
+Measured 2026-12-10 with `grep -rn "\brust\." apps/or_app/lib --include=*.dart`, excluding
+`apps/or_app/lib/project/rust_project_gateway.dart` itself: **86 call sites** import the
+generated bindings and call them directly, in eleven files. On the desktop they are ordinary
+calls; on the page they are a compile error at best and a hole at worst, because a surface
+that reaches `rust.` never asks the gateway and so never learns there is a host on the far
+side.
+
+| file | calls | what the page loses |
+|---|---|---|
+| `apps/or_app/lib/screens/effect_browser_panel.dart` | 25 | the whole effect browser: entries, swatches, the search |
+| `apps/or_app/lib/shell/app_shell.dart` | 17 | library search (`searchAssetLibrary`), licence summaries, the user-asset library |
+| `apps/or_app/lib/updates/external_tools_panel.dart` | 11 | every tool row's probe |
+| `apps/or_app/lib/screens/editor_inspector_panel.dart` | 8 | the inspector's direct reads |
+| `apps/or_app/lib/rust_core_gateway.dart` | 8 | the core surface, until `WebCoreGateway` covers it |
+| `apps/or_app/lib/screens/editor_timeline_dialogs.dart` | 5 | the timeline's dialogs |
+| `apps/or_app/lib/shell/session_restore.dart` | 4 | restoring a session |
+| `apps/or_app/lib/library/catalogue_bytes.dart` | 3 | catalogue bytes (the relink path) |
+| others (`project_error_message.dart`, `export_capability.dart`, `asset_bytes_write.dart`) | 5 | the sentence and capability tables |
+
+This is why `projectAssetCredits` cannot be routed yet even though it is the smallest method
+left: it needs the catalogue (`or_core::asset_entry`), and the window reaches that through
+`searchAssetLibrary` — a direct `rust.` call, not a gateway method. Routing the credits first
+would mean inventing a second way to read the catalogue.
+
+So the order the measurements now force is:
+
+1. A gateway method for the catalogue (one read, `AssetEntry` list by query), replacing the
+   25 + 17 call sites above in the two panels that need it.
+2. Only then the methods that depend on it: `projectAssetCredits`, `importCatalogueAsset`,
+   `relinkCatalogueAsset`, and the asset half of the media panel.
+3. The rest of the 94 unrouted gateway methods, family by family, each with a lane that
+   fails when the page and the window would read different facts.
+
 ## The wrong road, named so it is not taken
 
 `flutter_rust_bridge_codegen` can generate web/wasm bindings, and doing that would
