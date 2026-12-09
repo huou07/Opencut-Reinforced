@@ -938,6 +938,28 @@ numerator arrives as an `int`. **Proven red** by removing the conversion: the la
 JsonUnsupportedObjectError`. Four existing lanes changed their expectations from
 `BigInt.from(5)` to `5` for the same reason — the number on the wire is a number.
 
+## A duck and a ripple delete: two verbs that send what the engine needs and no more
+
+Neither is a whole-document restatement: the engine reads the clip from the project, so the
+page sends an id — and, for a duck, the amount and the voice track. The one conversion the
+window does in Dart is decibels to millidecibels (`duckDecibels * 1000`, the same arithmetic
+`rust_project_gateway.dart` performs before the bridge sees the call), and a duck that
+reached the host as decibels would be a thousand times too deep. The lane asserts
+`-12 → -12000` for that reason.
+
+`timeline.clip.ripple_delete` carries `{"clip_id"}` alone: the engine moves the clips after
+the deleted one by its length, and a page that sent new positions would be computing a
+layout the engine already owns.
+
+One thing measured while writing the lane rather than assumed: the SECOND write of a page
+expects the revision the first one produced (7 then 8), because the gateway follows the
+host's answer rather than the revision the page drew. A lane that asserted `[7, 7]` failed
+and was corrected, not the code.
+
+Lanes: `apps/or_app/test/remote_clip_verbs_test.dart` (millidecibels for a duck; one id for
+a ripple delete; the revision follows the host). **Proven red** by deleting both overrides:
+`Unsupported operation: Symbol("duckTimelineClip") is not routed to the host yet`.
+
 ## Two switches, one key each
 
 `reversed` and `frozen` live inside a media clip's `content`, beside the source range they

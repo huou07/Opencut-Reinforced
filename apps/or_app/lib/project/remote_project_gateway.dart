@@ -677,6 +677,41 @@ class RemoteProjectGateway implements ProjectGateway {
     );
   }
 
+  /// Lowers one clip under a voice track by the amount a person chose.
+  ///
+  /// The window's own path multiplies decibels by a thousand before the bridge sees
+  /// them, and the command carries millidecibels, so the conversion happens here in the
+  /// same place and with the same arithmetic: a duck that reached the host as decibels
+  /// would be a thousand times too deep.
+  @override
+  Future<ProjectActionResult> duckTimelineClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required String voiceTrackId,
+    required int duckDecibels,
+  }) => _actionFromCommand('timeline.clip.duck', {
+    'track_id': trackId,
+    'clip_id': clipId,
+    'voice_track_id': voiceTrackId,
+    'duck_millidecibels': duckDecibels * 1000,
+  }, session);
+
+  /// Deletes one clip and closes the gap it leaves on its own track.
+  ///
+  /// One id, because the engine reads the rest from the project: a ripple delete moves
+  /// the clips after it by the deleted clip's length, and a page that sent the new
+  /// positions would be computing a layout the engine already owns.
+  @override
+  Future<ProjectActionResult> rippleDeleteTimelineClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String clipId,
+  ) => _actionFromCommand('timeline.clip.ripple_delete', {
+    'clip_id': clipId,
+  }, session);
+
   /// The credit lines this project's media owes, in the order the media appears.
   ///
   /// The rule is the catalogue's and the host's, not the page's: two assets that owe the
