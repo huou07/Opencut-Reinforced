@@ -677,6 +677,38 @@ class RemoteProjectGateway implements ProjectGateway {
     );
   }
 
+  /// The credit lines this project's media owes, in the order the media appears.
+  ///
+  /// The rule is the catalogue's and the host's, not the page's: two assets that owe the
+  /// same line owe it once, an id nobody holds is skipped, and the line itself is the
+  /// catalogue's wording. A page that rebuilt those sentences would be a second statement
+  /// of a legal fact — which is why this is one route rather than a decode over the media
+  /// library the page already holds.
+  @override
+  Future<List<String>> projectAssetCredits(ProjectSessionHandle session) async {
+    await ensureAttached();
+    final answer = await transport.get('/api/credits');
+    final refusal = answer['code'];
+    if (refusal is String) {
+      throw ProjectGatewayException(
+        refusal,
+        answer['message'] as String? ??
+            'The host did not list this project\'s credits.',
+      );
+    }
+    final credits = answer['credits'];
+    if (credits is! List<Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_CREDITS_UNREADABLE',
+        'The host did not list this project\'s credits.',
+      );
+    }
+    return [
+      for (final line in credits)
+        if (line is String) line,
+    ];
+  }
+
   /// How far the host's mix is from a delivery target, and what would land it there.
   ///
   /// A read: the measurement is the runtime's and the master's own range is the project's,

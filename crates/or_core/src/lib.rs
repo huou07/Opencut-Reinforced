@@ -56,8 +56,8 @@ pub use application::{
 };
 pub use asset_catalog::{
     ASSETS, AssetEntry, AssetKind, AssetLicence, AssetSearch, AssetSource, AssetView,
-    MAX_ASSET_ENTRIES, asset_entry, attribution_for, catalogue_entry_for_bytes, licences,
-    search_assets,
+    MAX_ASSET_ENTRIES, asset_entry, attribution_for, catalogue_entry_for_bytes, credit_lines,
+    licences, search_assets,
 };
 pub use audio_cleanup::{
     AudioCleanupError, AudioCleanupErrorCode, AudioCleanupRequest, AudioCleanupResult,

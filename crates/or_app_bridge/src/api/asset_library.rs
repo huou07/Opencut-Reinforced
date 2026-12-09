@@ -89,19 +89,10 @@ pub fn asset_library_entry(id: String) -> Option<AssetEntryView> {
 /// hold is skipped rather than reported — the caller is naming assets it got from
 /// this same catalogue, and a stale id should not empty the whole list.
 pub fn asset_library_credits(ids: Vec<String>) -> Vec<String> {
-    let mut lines: Vec<String> = Vec::new();
-    for id in ids {
-        let Some(entry) = or_core::asset_entry(&id) else {
-            continue;
-        };
-        if entry.attribution.is_empty() {
-            continue;
-        }
-        if !lines.iter().any(|line| line == entry.attribution) {
-            lines.push(entry.attribution.to_owned());
-        }
-    }
-    lines
+    // The rule lives in `or_core` because the web surface answers the same question for
+    // the page, and a licence read differently in a window and in the page it serves is
+    // one legal fact stated twice.
+    or_core::credit_lines(ids.iter().map(String::as_str))
 }
 
 /// The catalogue entry whose bytes a file is, given its digest and its length.

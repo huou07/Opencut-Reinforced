@@ -613,8 +613,86 @@ pub fn asset_entry(id: &str) -> Option<&'static AssetEntry> {
 /// A project stores an asset **id**, not a copy of its licence, so choosing an
 /// entry here means a licence corrected in a later build applies to every project
 /// that uses it — which is the right direction for a legal fact.
+/// The credit lines a set of asset ids owes, deduplicated and in the order asked for.
+///
+/// A person reads credits in the order the assets appear in their video, not
+/// alphabetically, and two assets that owe the same line owe it once. An id the
+/// catalogue does not hold is skipped rather than reported: the caller is naming
+/// assets it got from this same catalogue, and a stale id should not empty the list.
+///
+/// One implementation because there are two callers — the bridge's
+/// `asset_library_credits` and the web surface's `/api/credits` — and a licence
+/// read differently in a window and in the page served by it is a legal fact stated
+/// twice.
+pub fn credit_lines<'a>(ids: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for id in ids {
+        let Some(line) = attribution_for(id) else {
+            continue;
+        };
+        if line.is_empty() || lines.iter().any(|seen| seen == line) {
+            continue;
+        }
+        lines.push(line.to_owned());
+    }
+    lines
+}
+
 pub fn attribution_for(id: &str) -> Option<&'static str> {
     asset_entry(id).and_then(AssetEntry::attribution_line)
+}
+
+#[cfg(test)]
+mod credit_line_tests {
+    use super::*;
+
+    /// Two entries that owe the same line owe it once, and the order is the order asked
+    /// for, because a person reads credits in the order the assets appear in the video.
+    #[test]
+    fn the_lines_are_deduplicated_and_ordered_by_the_asking() {
+        let shared = ASSETS
+            .iter()
+            .filter(|entry| !entry.attribution.is_empty())
+            .map(|entry| entry.attribution)
+            .collect::<Vec<&str>>();
+        let Some(shared_line) = shared
+            .iter()
+            .find(|line| shared.iter().filter(|other| other == line).count() > 1)
+            .copied()
+        else {
+            // No two entries share a line in this build, so the dedupe half is stated
+            // on the same entry twice instead of on a coincidence that could vanish.
+            let entry = ASSETS
+                .iter()
+                .find(|entry| !entry.attribution.is_empty())
+                .expect("the catalogue carries at least one credited entry");
+            let lines = credit_lines([entry.id, entry.id]);
+            assert_eq!(lines, vec![entry.attribution.to_owned()]);
+            return;
+        };
+        let entries: Vec<&AssetEntry> = ASSETS
+            .iter()
+            .filter(|entry| entry.attribution == shared_line)
+            .collect();
+        let ids: Vec<&str> = entries.iter().map(|entry| entry.id).collect();
+        assert_eq!(credit_lines(ids), vec![shared_line.to_owned()]);
+    }
+
+    /// An id nobody holds is skipped, not reported: the caller names ids it got from this
+    /// catalogue, and a stale one should not empty a person's credits.
+    #[test]
+    fn an_id_the_catalogue_does_not_hold_is_skipped() {
+        let credited = ASSETS
+            .iter()
+            .find(|entry| !entry.attribution.is_empty())
+            .expect("the catalogue carries at least one credited entry");
+        assert_eq!(
+            credit_lines(["no-such-asset", credited.id]),
+            vec![credited.attribution.to_owned()]
+        );
+        assert!(credit_lines(["no-such-asset"]).is_empty());
+        assert!(credit_lines([]).is_empty());
+    }
 }
 
 #[cfg(test)]

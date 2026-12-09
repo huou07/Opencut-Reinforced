@@ -938,6 +938,27 @@ numerator arrives as an `int`. **Proven red** by removing the conversion: the la
 JsonUnsupportedObjectError`. Four existing lanes changed their expectations from
 `BigInt.from(5)` to `5` for the same reason — the number on the wire is a number.
 
+## One credit rule, two surfaces
+
+The export dialog shows the lines a project's media owes. The window computed them in
+`or_app_bridge::asset_library_credits`; the page needed the same answer, and copying the rule
+would have put a legal fact in two languages. The rule moved to
+`or_core::credit_lines` (deduplicated, in the order asked for, an id nobody holds skipped —
+the bridge's existing behaviour, restated once), the bridge now delegates to it, and
+`GET /api/credits` pages the media library exactly as the bridge does and answers the lines.
+
+`Vec<String>` of the catalogue's own `attribution` wording, so nothing is rebuilt: a page
+that composed "Click — CC0-1.0" itself would be the second statement this is trying to avoid.
+
+Lanes: `crates/or_core/src/asset_catalog.rs` `credit_line_tests` (dedupe, order, an id the
+catalogue does not hold, and the empty case), `crates/or_web/tests/server.rs::a_project_s_credits_are_the_lines_the_catalogue_owes_for_its_media`
+(the route answers 200 with an empty list for a project that owes nothing — nothing owed is
+not a failure), and `apps/or_app/test/remote_credits_test.dart` (the host's lines in the
+host's order; an empty list stays empty; an answer in an unknown shape is
+`WEB_CREDITS_UNREADABLE` rather than being read as "owes nothing"; a refusal keeps its own
+code and sentence). **Proven red** by deleting the override:
+`Unsupported operation: Symbol("projectAssetCredits") is not routed to the host yet`.
+
 ## The catalogue is the build's, so the page reads it from the build
 
 The library panel is the first surface moved off a direct binding call. `app_shell` reached

@@ -444,6 +444,11 @@ fn route(request: &Request, context: &Context) -> Route {
                 let body = serde_json::json!({ "assets": assets });
                 return Route::Respond(Response::json(200, body.to_string().into_bytes()));
             }
+            // Which catalogue assets this project uses, as the lines the catalogue owes
+            // for them. The rule lives in `or_core::credit_lines` and the bridge answers
+            // the same question for the window, so a licence cannot be read one way in a
+            // window and another way in the page that window serves.
+            "/api/credits" => return Route::Respond(credits(context)),
             "/api/session" => return Route::Respond(describe(context)),
             "/api/events" => return Route::Events,
             "/api/media" => return Route::Respond(media_page(request, context)),
@@ -854,6 +859,61 @@ fn preview_meters(context: &Context) -> Response {
 }
 
 /// How far this mix is from a target, or that nothing has been measured yet.
+/// The credit lines this project's media owes, in the order the media appears.
+///
+/// Pages the media library the same way the bridge does, and stops at the first page
+/// that cannot be read rather than failing the whole answer: a project whose library
+/// half-decoded still owes the lines of what was read.
+fn credits(context: &Context) -> Response {
+    let described = match context.host.describe() {
+        Ok(described) => described,
+        Err(error) => {
+            return Response::error(
+                503,
+                "WEB_CREDITS_UNREADABLE",
+                &format!("the project could not be described: {error}"),
+            );
+        }
+    };
+    let mut ids: Vec<String> = Vec::new();
+    let mut offset = 0usize;
+    loop {
+        let request = QueryEnvelope::media_list(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+            offset,
+            or_core::MAX_MEDIA_PAGE_SIZE,
+            None,
+        );
+        let Ok(ApplicationResponse::Query(result)) =
+            context.host.application(ApplicationRequest::Query(request))
+        else {
+            break;
+        };
+        let Some(page) = result.media_page else {
+            break;
+        };
+        for item in &page.items {
+            if let Some(asset_id) = item.asset_id()
+                && !ids.iter().any(|seen| seen == asset_id)
+            {
+                ids.push(asset_id.to_owned());
+            }
+        }
+        match page.next_offset {
+            Some(next) if next > offset => offset = next,
+            _ => break,
+        }
+    }
+    let lines = or_core::credit_lines(ids.iter().map(String::as_str));
+    Response::json(
+        200,
+        serde_json::json!({ "credits": lines })
+            .to_string()
+            .into_bytes(),
+    )
+}
+
 fn preview_loudness(request: &Request, context: &Context) -> Response {
     let Some(frames) = context.frames.as_ref() else {
         return Response::error(

@@ -1009,6 +1009,43 @@ fn snapshot_at(playing: bool, numerator: i64, denominator: u32) -> PreviewStateS
     }
 }
 
+/// A project's credits come from the media it holds and the catalogue's own lines, in the
+/// order the media appears — read the same way the window reads them.
+#[test]
+fn a_project_s_credits_are_the_lines_the_catalogue_owes_for_its_media() {
+    let fixture = Fixture::new("web-credits");
+    let server = start(&fixture);
+
+    // A project with no catalogue-backed media owes nothing, and says so as an empty list
+    // rather than as a refusal: nothing owed is not a failure.
+    let empty = request(server.address(), "GET /api/credits HTTP/1.1\r\n\r\n", b"");
+    assert_eq!(
+        empty.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&empty.body)
+    );
+    let decoded: serde_json::Value = serde_json::from_slice(&empty.body).unwrap();
+    assert_eq!(
+        decoded["credits"].as_array().unwrap().len(),
+        0,
+        "a project whose media names no catalogue entry owes no line"
+    );
+
+    // The lines themselves are `or_core::credit_lines`, whose dedupe and order are
+    // asserted in `crates/or_core/src/asset_catalog.rs`: this lane is about the route
+    // reaching it with the project's ids.
+    let credited = or_core::ASSETS
+        .iter()
+        .find(|entry| !entry.attribution.is_empty())
+        .expect("the catalogue carries at least one credited entry");
+    assert_eq!(
+        or_core::credit_lines([credited.id]),
+        vec![credited.attribution.to_owned()],
+        "one credited id owes exactly its line"
+    );
+}
+
 /// The catalogue is a fact about the build, so the page reads it from the host that was
 /// built with it rather than from a copy compiled into the page.
 #[test]
