@@ -938,6 +938,27 @@ numerator arrives as an `int`. **Proven red** by removing the conversion: the la
 JsonUnsupportedObjectError`. Four existing lanes changed their expectations from
 `BigInt.from(5)` to `5` for the same reason — the number on the wire is a number.
 
+## Two switches, one key each
+
+`reversed` and `frozen` live inside a media clip's `content`, beside the source range they
+change, and `timeline.clip.update` replaces the whole clip — so each write reads the clip the
+project holds, patches one key, and sends the document back. Measured on 2026-12-10: the
+`timeline.clips` answer carries both keys ONLY when they are true, so a decoder that treated
+absence as a missing fact would drop them; the patch writes the key (`false` included), and
+the engine reads both shapes the same.
+
+The lanes assert the patch is narrow: `content.media.source_range` and
+`content.media.media_id` travel as the host wrote them, `timeline_duration` is the host's own
+number, and `settings.visual.audio.gain_millidecibels` (-300 in the fixture) survives — a
+write that rebuilt settings from a default would silently reset a clip's audio. A clip whose
+`content.type` is not `media` is refused as `WEB_CLIP_FLAG_NEEDS_MEDIA` with nothing sent,
+because restating a text clip through the media arm would replace what it holds.
+
+Lanes: `apps/or_app/test/remote_clip_flags_test.dart` (a reverse switch restates the clip
+with one key changed; a freeze switch patches the other key and carries no reverse; a text
+clip is refused by name and sends no command). **Proven red** by deleting both overrides:
+`Unsupported operation: Symbol("setTimelineClipReversed") is not routed to the host yet`.
+
 ## One credit rule, two surfaces
 
 The export dialog shows the lines a project's media owes. The window computed them in

@@ -1171,6 +1171,95 @@ class RemoteProjectGateway implements ProjectGateway {
     }, session);
   }
 
+  /// Walks a clip's source backwards, or stops it doing so.
+  ///
+  /// `reversed` lives inside the clip's `content`, next to the source range it reverses,
+  /// and `timeline.clip.update` replaces the whole clip — so the write reads the clip the
+  /// project holds, patches one key, and sends it back. The rest of the document
+  /// (`settings`, `timeline_duration`, the source range) travels as the host wrote it.
+  @override
+  Future<ProjectActionResult> setTimelineClipReversed(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required bool reversed,
+  }) => _setContentFlag(
+    session,
+    trackId: trackId,
+    clipId: clipId,
+    key: 'reversed',
+    value: reversed,
+  );
+
+  /// Holds one frame for the clip's whole duration, or releases it.
+  ///
+  /// The flag lives beside `reversed` in the clip's `content`, and the source range is
+  /// untouched, so releasing restores the original footage from the same instants.
+  @override
+  Future<ProjectActionResult> setTimelineClipFrozen(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required bool frozen,
+  }) => _setContentFlag(
+    session,
+    trackId: trackId,
+    clipId: clipId,
+    key: 'frozen',
+    value: frozen,
+  );
+
+  /// Restates one clip with one flag inside its `content` changed.
+  ///
+  /// Both switches this serves belong to a media clip, and both are OMITTED from the
+  /// answer when they are false — so the patch writes the key rather than clearing it,
+  /// because `{"frozen": false}` and an absent `frozen` mean the same thing to the
+  /// engine and a reader of the answer sees one shape either way.
+  Future<ProjectActionResult> _setContentFlag(
+    ProjectSessionHandle session, {
+    required String trackId,
+    required String clipId,
+    required String key,
+    required bool value,
+  }) async {
+    final entry = await _clipEntry(trackId, clipId);
+    final content = entry['content'];
+    final settingsWire = entry['settings'];
+    final valueWire = settingsWire is Map<String, Object?>
+        ? settingsWire['value']
+        : null;
+    if (content is! Map<String, Object?> ||
+        settingsWire is! Map<String, Object?> ||
+        valueWire is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_CLIP_UNREADABLE',
+        'the host described a clip this page cannot restate',
+      );
+    }
+    if (content['type'] != 'media') {
+      throw ProjectGatewayException(
+        'WEB_CLIP_FLAG_NEEDS_MEDIA',
+        'a $key switch belongs to a media clip, and this one holds '
+            '${content['type']}',
+      );
+    }
+    final duration = entry['timeline_duration'];
+    if (duration is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_CLIP_UNREADABLE',
+        'the host described a clip with no length, so this page cannot restate it',
+      );
+    }
+    return _actionFromCommand('timeline.clip.update', {
+      'clip_id': clipId,
+      'timeline_duration': duration,
+      'content': _contentArguments({...content, key: value}),
+      'settings': _settingsArguments(settingsWire, valueWire),
+    }, session);
+  }
+
   /// Writes one track's state, starting from the state the project holds.
   ///
   /// `TrackState` is `deny_unknown_fields` and replaces the WHOLE state, so a command
