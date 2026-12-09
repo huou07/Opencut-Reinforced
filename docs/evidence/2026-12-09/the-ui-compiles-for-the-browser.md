@@ -387,6 +387,24 @@ preview state; save and checkpoint; hear changes. Everything else throws an
 `UnsupportedError` that names the plan, so the first screen that needs one says which —
 which is the list the next increment should be built from rather than guessed.
 
+## The projects screen, in a browser: one row, and an honest reason
+
+The page has no list of files to offer. It cannot open a path on the host's disk, so a
+remembered path would be an offer it cannot keep — which makes the `localStorage` index
+written earlier the wrong shape for this screen. `recent_projects_factory_web.dart` now
+returns `HostWindowProjectStore`: `load()` answers exactly one row,
+`HostWindowProjectStore.rowName` = "The project this window has open", with an **empty
+path** because attaching is not a file open, and `record`/`updateName` return that same
+row — a page cannot add a project it cannot open.
+
+The `PersistentRecentProjectStore` class stays: it is what the native target uses. What
+changed is which store the browser picks, and why. Two browser lanes hold it: the browser
+offers the window's own project and nothing else, and recording a path keeps the one row.
+
+The projects screen needed no change at all: it already renders whatever
+`List<RecentProject>` the store returns and calls `onOpenRecentProject`, so one row is a
+screen with one row.
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the
