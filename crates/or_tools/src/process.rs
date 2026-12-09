@@ -1560,7 +1560,30 @@ mod tests {
         // the statement, so the folder is created and removed before the lane runs.
         let root_guard = scratch_directory("process-run");
         let root = root_guard.path().to_path_buf();
-        let run = start_in(&root, "ffmpeg", &["-version".to_owned()]).expect("started");
+        // `start_in` RE-PROBES the tool before it starts it, so under the gate's parallel
+        // load one probe can answer "ran but did not print a version" while the next is
+        // fine — measured on Debian at 34dbd5fc, after the readiness check three lines above
+        // had just said Ready. That is the environment, not the boundary this lane is about,
+        // so a refusal is retried and then skipped with the probe's own words; the same
+        // lesson `crates/or_cli/tests/commands.rs` learned on macOS.
+        let mut started = Vec::new();
+        let mut run = None;
+        for _ in 0..3 {
+            match start_in(&root, "ffmpeg", &["-version".to_owned()]) {
+                Ok(started_run) => {
+                    run = Some(started_run);
+                    break;
+                }
+                Err(refusal) => started.push(refusal),
+            }
+        }
+        let Some(run) = run else {
+            eprintln!(
+                "skipped: ffmpeg refused to start three times: {}",
+                started.join(" | ")
+            );
+            return;
+        };
         // Not `assert!(run.running)`: on Windows liveness is a `tasklist` spawn,
         // which can take longer than `ffmpeg -version` runs, so a command that
         // finished before the first status read is normal there. What must hold
