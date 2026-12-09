@@ -43,6 +43,14 @@ if [[ ${#files[@]} -eq 0 ]]; then
   exit 1
 fi
 
+# The canary: one lane that asserts `1 == 1`. If this one cannot load, nothing below it
+# can, and the reason is the host rather than the product — so the caller is told apart
+# from a real failure by exit status 78 (a capability gap) instead of 1.
+canary="test/browser_canary_test.dart"
+if [[ "${1:-}" == "--canary" ]]; then
+  files=("$canary")
+fi
+
 echo "== browser lanes: ${files[*]} (CHROME_EXECUTABLE=${CHROME_EXECUTABLE:-<discovered by flutter>})"
 
 # One file at a time, each with a bound. A page that waits for a browser connection
@@ -55,6 +63,10 @@ bound="${OR_BROWSER_LANE_TIMEOUT:-300}"
 for file in "${files[@]}"; do
   if command -v timeout >/dev/null 2>&1; then
     if ! timeout "$bound" flutter test --platform chrome --no-pub "$file"; then
+      if [[ "$file" == "$canary" ]]; then
+        echo "this host cannot load a browser suite at all: $canary" >&2
+        exit 78
+      fi
       echo "browser lane failed or exceeded ${bound}s: $file" >&2
       exit 1
     fi

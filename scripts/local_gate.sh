@@ -330,7 +330,25 @@ RESOLVED
       echo "== flutter-browser skipped: OR_BROWSER_LANES=0 on this host"
       skipped+=(flutter-browser)
     else
-      run_lane flutter-browser bash scripts/run_browser_lanes.sh
+      # The canary decides whether this host can load a browser suite at all. It is one
+      # lane that asserts `1 == 1`; when even that cannot load, the reason is the host and
+      # the lane is recorded as skipped with the reason, which turns the report `partial`
+      # rather than claiming a pass or reporting a product failure that does not exist.
+      # Measured 2026-12-09 on the Windows host, at two revisions: `File modified during
+      # build. Build must be rerun.` and then `Connection closed before test suite
+      # loaded.` — see `apps/or_app/test/browser_canary_test.dart`.
+      canary_status=0
+      bash scripts/run_browser_lanes.sh --canary || canary_status=$?
+      if [[ "$canary_status" == "78" ]]; then
+        echo "== flutter-browser skipped: this host cannot load a browser suite at all"
+        skipped+=(flutter-browser)
+      elif [[ "$canary_status" != "0" ]]; then
+        echo "== flutter-browser canary failed with status $canary_status" >&2
+        status="failed"
+        first_failure="${first_failure:-flutter-browser-canary}"
+      else
+        run_lane flutter-browser bash scripts/run_browser_lanes.sh
+      fi
     fi
   else
       {

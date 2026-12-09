@@ -48,9 +48,17 @@ died with `Unsupported operation: _Namespace` because the store asked
 Each file runs on its own under `OR_BROWSER_LANE_TIMEOUT` (default 300 s) so a host
 that waits for a browser it cannot reach fails in minutes and names the file. A host
 that cannot drive a browser at all sets `OR_BROWSER_LANES=0`; the lane is then listed
-in `"skipped"` instead of reporting a pass it did not earn. Windows is in that state
-today — the suite compiles and Chrome starts, then
-`Connection closed before test suite loaded`.
+in `"skipped"` instead of reporting a pass it did not earn.
+
+**The canary decides that, not a declaration.** `apps/or_app/test/browser_canary_test.dart`
+asserts `1 == 1` and carries `@TestOn('browser')`; the gate runs it first through
+`scripts/run_browser_lanes.sh --canary`, and a host where even that cannot load is recorded
+as `"skipped": ["flutter-browser"]` by measurement rather than by a host-specific setting.
+If the canary passes, every later browser failure is a real one. Windows is in that state
+today: at `3463c075` and at `cd9b9ca0` the canary answered
+`File modified during build. Build must be rerun.` and then
+`Connection closed before test suite loaded.`, so the lane is skipped there while Debian and
+macOS run it in full.
 
 Two verdicts, not one. `passed` means every lane ran and passed; **`partial` means some
 lanes did not run on this host at all** and the report names them in `"skipped"`. A host

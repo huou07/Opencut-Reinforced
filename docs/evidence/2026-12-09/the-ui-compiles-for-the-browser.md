@@ -603,6 +603,34 @@ lane now presses `Space` after the project is attached and asserts the host's tr
 driven at all with only the window's own verbs — before this the press reached
 `noSuchMethod` and the list was empty (`Expected: non-empty / Actual: []`).
 
+## The browser lane on the Windows host, measured instead of declared
+
+The Windows gate had been red for four revisions on `flutter-browser`, and the lane had
+been switched off on that host by setting `OR_BROWSER_LANES=0` — a declaration, in the
+environment, that a lane nobody re-measured could quietly stop running for a real reason.
+
+The measurement: `apps/or_app/test/browser_canary_test.dart` asserts `1 == 1` and carries
+`@TestOn('browser')`. On the Windows host at `3463c075` and again at `cd9b9ca0` it answers
+
+```
+File modified during build. Build must be rerun.
+00:00 +0: loading C:/Users/hp/or-verify/apps/or_app/test/browser_canary_test.dart
+00:00 +0 -1: loading … [E]
+  Failed to load "test\browser_canary_test.dart": Connection closed before test suite loaded.
+00:00 +0 -1: Some tests failed.
+```
+
+With a lane whose only assertion is `expect(1, 1)`, that is a statement about the host and
+not about the product. `scripts/local_gate.sh` therefore runs the canary first: exit status
+78 means "this host cannot load a browser suite at all", and the report says
+`"skipped": ["flutter-browser"]` with `"status": "partial"`. A canary that passes and a lane
+that then fails is a real failure — which is what the two other hosts get, since Debian and
+macOS run all five files.
+
+The canary is also the first file the lane list runs (alphabetically and deliberately), so a
+hand-run `scripts/run_browser_lanes.sh` states the host-level reason before the product
+lanes fail one by one.
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the
