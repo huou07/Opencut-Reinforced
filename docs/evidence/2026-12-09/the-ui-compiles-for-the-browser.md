@@ -207,6 +207,33 @@ model whose `dirty` is false (a save is what clears the flag — the handshake's
 would otherwise report unsaved work that was just saved), a refused save keeps the
 host's `code` and `message`, and a checkpoint reports what it wrote.
 
+## The first model of the read path, and what one model costs
+
+`listTimelineTracks` is routed: `timeline.tracks` with `schema_version: 2` (the host
+answers v1 for schema 1 and the two disagree about what a track carries), decoded into
+`ProjectTimelineTracks`/`ProjectTimelineTrack`/`ProjectTimelineTrackState`.
+
+The fixture is real, not invented: `apps/or_app/test/fixtures/timeline-tracks-v2.json`
+is what `or timeline tracks --project … --json` printed for a project with one video
+track on 2026-12-09, and `test/remote_timeline_tracks_test.dart` decodes that body into
+the window's model (3 lanes: the shape becomes the model, the query asks for the
+version the decoder reads, and a track kind this page does not know is refused with
+`WEB_TRACK_KIND_UNKNOWN` rather than drawn in the wrong lane).
+
+The loop is closed on the Rust side too: `crates/or_web/tests/server.rs` adds a track
+through the page's own command and asserts `timeline.tracks` answers
+`timeline_tracks_v2` with the keys the Dart decoder reads (`track_id`, `kind`,
+`clip_count`, `state.locked/visible/muted/solo`). A rename on either side fails a lane
+instead of drawing an empty timeline.
+
+**Measured cost for one model: 108 added lines** in
+`apps/or_app/lib/project/remote_project_gateway.dart` for the query, the decoder, the
+kind switch and four small readers, plus 26 lines of lane and a 20-line Rust contract
+test. The timeline's remaining four queries carry bigger models
+(`ProjectTimelineClip` 17 fields, `ProjectPreviewState` 19), so road 1 for one screen
+is roughly 400–500 lines of decoder with a fixture lane each — which is the number the
+decision in the architecture document needs.
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the

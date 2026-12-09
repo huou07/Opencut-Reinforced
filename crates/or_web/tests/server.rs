@@ -44,7 +44,7 @@ const PROBE: &[u8] = br#"{"format":{"format_name":"matroska,webm","duration":"1.
 use or_core::{
     ApplicationRequest, ApplicationResponse, CommandEnvelope, MediaId, MediaSourceRef,
     ProjectFileSession, ProjectId, ProjectInstanceId, ProjectRevision, QueryEnvelope, QueryResult,
-    prepare_media_import_from_probe,
+    TrackId, TrackKind, prepare_media_import_from_probe,
 };
 use or_ipc::LiveProjectHost;
 use or_scratch::Scratch;
@@ -286,6 +286,77 @@ fn a_query_through_the_web_route_matches_the_host_answer() {
 /// envelope instead of its `result`, so every list drew its empty state over a project
 /// that had rows, and it first asked `media.list` for 500 items, which the core refuses
 /// rather than truncates. The page pages now; the reason it must is asserted here.
+/// The track list a browser draws, in the shape the page decodes.
+///
+/// The Dart lane `apps/or_app/test/remote_timeline_tracks_test.dart` decodes
+/// `apps/or_app/test/fixtures/timeline-tracks-v2.json`, which is this query's answer
+/// captured from `or timeline tracks --json` on 2026-12-09. This lane asserts the
+/// route still answers with the keys that decoder reads, so a rename on either side
+/// fails here rather than drawing an empty timeline.
+#[test]
+fn the_track_query_answers_the_keys_the_page_reads() {
+    let fixture = Fixture::new("web-tracks-shape");
+    let server = start(&fixture);
+    let (project_id, instance_id) = fixture.ids();
+
+    // The fixture starts with no tracks; the page's own command adds one, which is
+    // also what proves the query and the command agree about a track's identity.
+    let track_id = TrackId::generate();
+    let command = CommandEnvelope::add_timeline_track(
+        project_id,
+        instance_id,
+        ProjectRevision::new(0),
+        track_id,
+        TrackKind::Video,
+    );
+    fixture
+        .host
+        .handle_application_request(ApplicationRequest::Command(command))
+        .unwrap();
+
+    let envelope = serde_json::json!({
+        "kind": "query",
+        "request": {
+            "query_id": "timeline.tracks",
+            "schema_version": 2,
+            "project_id": project_id,
+            "project_instance_id": instance_id,
+            "arguments": {},
+        },
+    });
+    let reply = post(
+        server.address(),
+        "/api/query",
+        &serde_json::to_vec(&envelope).unwrap(),
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    let result = &decoded["result"];
+    assert_eq!(result["query_id"], "timeline.tracks");
+    assert_eq!(result["schema_version"], 2);
+    let tracks = result["timeline_tracks_v2"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no timeline_tracks_v2 in {result}"));
+    assert!(!tracks.is_empty(), "the fixture project has one track");
+    for track in tracks {
+        for key in ["track_id", "kind", "clip_count", "state"] {
+            assert!(!track[key].is_null(), "{key} is missing from {track}");
+        }
+        for key in ["locked", "visible", "muted", "solo"] {
+            assert!(
+                !track["state"][key].is_null(),
+                "{key} is missing from {}",
+                track["state"]
+            );
+        }
+    }
+}
+
 #[test]
 fn the_query_route_answers_the_envelope_the_page_unwraps() {
     let fixture = Fixture::new("web-page-shape");

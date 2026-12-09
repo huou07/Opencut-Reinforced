@@ -134,6 +134,111 @@ class RemoteProjectGateway implements ProjectGateway {
     return RemoteProjectSession(this);
   }
 
+  /// The timeline's tracks, as the window's own track list draws them.
+  ///
+  /// The answer is the version-2 shape (`timeline_tracks_v2`), which is what the same
+  /// query returns over the bridge; the version is asked for explicitly because the
+  /// host answers v1 for schema 1 and the two disagree about what a track carries.
+  @override
+  Future<ProjectTimelineTracks> listTimelineTracks(
+    ProjectSessionHandle session,
+  ) async {
+    await ensureAttached();
+    final result = await query('timeline.tracks', const {}, 2);
+    final tracks = result['timeline_tracks_v2'];
+    if (tracks is! List<Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_TRACKS_UNREADABLE',
+        'the host did not list the timeline\'s tracks',
+      );
+    }
+    _takeRevision(result);
+    return ProjectTimelineTracks(
+      projectId: _string(result, 'project_id', fallback: projectId),
+      projectInstanceId: _string(
+        result,
+        'project_instance_id',
+        fallback: projectInstanceId,
+      ),
+      projectRevision: BigInt.from(revision),
+      items: [
+        for (final value in tracks)
+          if (value is Map<String, Object?>) _track(value),
+      ],
+    );
+  }
+
+  void _takeRevision(Map<String, Object?> result) {
+    final reported = result['project_revision'];
+    if (reported is int) revision = reported;
+  }
+
+  ProjectTimelineTrack _track(Map<String, Object?> value) =>
+      ProjectTimelineTrack(
+        trackId: _string(value, 'track_id'),
+        kind: _trackKind(_string(value, 'kind')),
+        clipCount: _integer(value, 'clip_count'),
+        state: _trackState(value['state']),
+      );
+
+  /// The states the host writes. An unknown value is an error rather than a guess:
+  /// a track drawn in the wrong lane is worse than a sentence saying so.
+  ProjectTimelineTrackKind _trackKind(String value) => switch (value) {
+    'video' => ProjectTimelineTrackKind.video,
+    'audio' => ProjectTimelineTrackKind.audio,
+    'text' => ProjectTimelineTrackKind.text,
+    'caption' => ProjectTimelineTrackKind.caption,
+    _ => throw ProjectGatewayException(
+      'WEB_TRACK_KIND_UNKNOWN',
+      'the host named a track kind this page does not know: $value',
+    ),
+  };
+
+  /// A v2 track state carries four flags and leaves the mix fields to the window's
+  /// defaults, which is why this reads them with defaults rather than requiring them.
+  ProjectTimelineTrackState _trackState(Object? value) {
+    if (value is! Map<String, Object?>) {
+      return ProjectTimelineTrackState.defaults;
+    }
+    return ProjectTimelineTrackState(
+      locked: _flag(value, 'locked'),
+      visible: _flag(value, 'visible', fallback: true),
+      muted: _flag(value, 'muted'),
+      solo: _flag(value, 'solo'),
+      gainMillidecibels: _integer(value, 'gain_millidecibels', fallback: 0),
+      panBasisPoints: _integer(value, 'pan_basis_points', fallback: 0),
+      bus: value['bus'] is String ? value['bus']! as String : null,
+      sendBasisPoints: _integer(value, 'send_basis_points', fallback: 0),
+      sendIsPreFader: _flag(value, 'send_is_pre_fader'),
+    );
+  }
+
+  String _string(Map<String, Object?> answer, String key, {String? fallback}) {
+    final value = answer[key];
+    if (value is String) return value;
+    if (fallback != null) return fallback;
+    throw ProjectGatewayException(
+      'WEB_FIELD_MISSING',
+      'the host did not report $key',
+    );
+  }
+
+  int _integer(Map<String, Object?> answer, String key, {int? fallback}) {
+    final value = answer[key];
+    if (value is int) return value;
+    if (fallback != null) return fallback;
+    throw ProjectGatewayException(
+      'WEB_FIELD_MISSING',
+      'the host did not report $key',
+    );
+  }
+
+  bool _flag(Map<String, Object?> answer, String key, {bool fallback = false}) {
+    final value = answer[key];
+    if (value is bool) return value;
+    return fallback;
+  }
+
   /// Saves the project on the host, and reports the revision the save produced.
   ///
   /// The window's save and the page's save are the same save: `/api/save` runs
@@ -209,13 +314,14 @@ class RemoteProjectGateway implements ProjectGateway {
   Future<Map<String, Object?>> query(
     String queryId, [
     Map<String, Object?> arguments = const {},
+    int schemaVersion = 1,
   ]) async {
     await ensureAttached();
     final answer = await transport.post('/api/query', {
       'kind': 'query',
       'request': {
         'query_id': queryId,
-        'schema_version': 1,
+        'schema_version': schemaVersion,
         'project_id': projectId,
         'project_instance_id': projectInstanceId,
         'arguments': arguments,
