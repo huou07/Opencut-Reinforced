@@ -99,3 +99,32 @@ host as the only writer:
   the destination is chosen on the host.
 - **Capture.** Voice recording and the motion rasteriser run on the host; the browser
   can only ask for them and wait.
+
+## What was proven today, not assumed
+
+The plan depends on one claim — that the browser can speak the *same* protocol the
+desktop speaks — so it was driven by hand against the surface the installed release
+was serving (`0.1.32+48bec4d2`, project `Demo`):
+
+```
+POST /api/query   {"kind":"query","request":{"query_id":"project.summary",
+                   "schema_version":1,"project_id":"fa7f6d7a-…",
+                   "project_instance_id":"2c8b9d68-…","arguments":{}}}
+→ {"kind":"query","result":{"query_id":"project.summary","schema_version":1,…,
+   "project_revision":6,"name":"Demo"}}
+
+POST /api/command {"kind":"command","request":{"command_id":"timeline.track.add",
+                   "schema_version":2,…,"expected_project_revision":6,
+                   "arguments":{"track_id":"…","kind":"audio"}}}
+→ {"kind":"command","result":{"command_id":"timeline.track.add",…,
+   "before_revision":6,"after_revision":7,"changed":true,"change_set":…}}
+
+GET  /api/session → {"project_revision": 7}
+```
+
+So a plain HTTP client — which is what a Flutter web build is — issues the app's own
+envelopes, gets the app's own result envelopes back, and the desktop window's session
+sees the change. `ApplicationRequest` is `#[serde(tag = "kind", content =
+"request")]` (`crates/or_core/src/application/types.rs:3242`), so one adapter in
+`RemoteProjectGateway` covers every command and query: the envelopes differ in their
+`command_id`/`query_id` and `arguments`, not in their transport.
