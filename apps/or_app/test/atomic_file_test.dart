@@ -249,6 +249,27 @@ void main() {
     expect(clock.elapsed, lessThan(replaceBudget));
   });
 
+  test('an absent name is still asked a few times, however slow the host', () async {
+    // The Windows gate of 2026-12-10 failed the lane above with `absences: 2`: 25 ms of
+    // wall clock bought only two attempts on a host running the whole suite at once, so a
+    // gap that is real in the first attempt or two was answered "no file". The floor on
+    // attempts is what makes the wait independent of how loaded the machine is.
+    var asked = 0;
+    final answer = await readStringRetrying(
+      File('${directory.path}/absent-by-design.json'),
+      read: (target) async {
+        asked++;
+        return null;
+      },
+    );
+    expect(answer, isNull, reason: 'a file that is not there is not a failure');
+    expect(
+      asked,
+      absentAttempts,
+      reason: 'the floor is attempts, not a wall-clock grace a loaded host undercuts',
+    );
+  });
+
   test('a reader that keeps coming back still gets a write through', () async {
     // The retry was a COUNT first — eight attempts from 4 ms, half a second of
     // patience — and the Windows gate failed the same two lanes again, because a

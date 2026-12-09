@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/project/project_gateway.dart'
     show
         ProjectGatewayException,
+        ProjectRationalRate,
         ProjectRationalTime,
         ProjectTimelineTrackKind,
         ProjectTimelineTrimEdge;
@@ -252,6 +253,92 @@ void main() {
       reason:
           'TimelineClipDeleteArguments is clip_id alone, deny_unknown_fields',
     );
+  });
+
+  test('a cleared frame rate sends null, not a missing key', () async {
+    final host = _Host();
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    final current = await gateway.summary(session);
+
+    await gateway.setTimelineSequenceFrameRate(
+      session,
+      current,
+      const ProjectRationalRate(24, 1),
+    );
+    await gateway.setTimelineSequenceFrameRate(session, current, null);
+
+    final set = host.sent[0]['request']! as Map<String, Object?>;
+    expect(set['command_id'], 'timeline.sequence.set_frame_rate');
+    expect(set['arguments'], {
+      'sequence_frame_rate': {'numerator': 24, 'denominator': 1},
+    });
+
+    final cleared = host.sent[1]['request']! as Map<String, Object?>;
+    expect(
+      (cleared['arguments']! as Map<String, Object?>).containsKey(
+        'sequence_frame_rate',
+      ),
+      isTrue,
+      reason:
+          'the outer Option in TimelineSequenceSetFrameRateArguments reads key '
+          'presence, so a cleared control must still send the key, as null',
+    );
+    expect(
+      (cleared['arguments']! as Map<String, Object?>)['sequence_frame_rate'],
+      isNull,
+    );
+  });
+
+  test('a shutter is a number of ten-thousandths, and the master is one stage', () async {
+    final host = _Host();
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    final current = await gateway.summary(session);
+
+    await gateway.setTimelineSequenceShutter(session, current, 5000);
+    await gateway.setTimelineMaster(
+      session,
+      current,
+      gainMillidecibels: -300,
+      ceilingMillidecibels: null,
+    );
+
+    final shutter = host.sent[0]['request']! as Map<String, Object?>;
+    expect(shutter['command_id'], 'timeline.sequence.set_shutter');
+    expect(shutter['arguments'], {'fraction_basis_points': 5000});
+
+    final master = host.sent[1]['request']! as Map<String, Object?>;
+    expect(master['command_id'], 'timeline.master.set');
+    expect(
+      master['arguments'],
+      {
+        'master': {'gain_millidecibels': -300, 'ceiling_millidecibels': null},
+      },
+      reason:
+          'null is "no limiter", which is a different mix from a ceiling of 0',
+    );
+  });
+
+  test('a moved marker keeps its id and sends only a new time', () async {
+    final host = _Host();
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    final current = await gateway.summary(session);
+
+    await gateway.moveTimelineMarker(
+      session,
+      current,
+      markerId: 'm-1',
+      timelineTime: ProjectRationalTime(BigInt.from(7), 1),
+    );
+
+    final request = host.sent.single['request']! as Map<String, Object?>;
+    expect(request['command_id'], 'timeline.marker.move');
+    expect(request['arguments'], {
+      'marker_id': 'm-1',
+      'timeline_time': {'numerator': BigInt.from(7), 'denominator': 1},
+    }, reason: 'a move names where the marker lands, not what it says');
   });
 
   test('an added track carries a v4 id and schema 2', () async {

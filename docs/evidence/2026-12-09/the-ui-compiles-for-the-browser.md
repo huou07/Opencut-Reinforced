@@ -839,6 +839,38 @@ read gives `Bad state: No element`.
 carries a brightness grade, a −600 millidecibel fader, a named bus, a 40 % send and a
 pre-fader tap, printed by `or timeline tracks --project … --json` on 2026-12-10.
 
+## Four small writes, and the difference between null and absent
+
+`timeline.marker.move` is `{marker_id, timeline_time}`: a marker's time is its identity on
+the timeline, so moving one keeps the id and the label and changes neither.
+
+The other three are the sequence's own settings, and two of them carry a shape worth
+naming. `TimelineSequenceSetFrameRateArguments` and `TimelineSequenceSetCanvasArguments`
+read an OPTION OF AN OPTION:
+
+```rust
+// The outer option records key presence; the inner option represents clearing.
+#[serde(default, deserialize_with = "deserialize_nullable_field")]
+sequence_frame_rate: Option<Option<RationalRate>>,
+```
+
+So "this sequence follows the project's rate" and "do not touch the rate" are different
+commands that a plain nullable field cannot tell apart. The page therefore always sends the
+key and uses `null` for the cleared control, which is the only way back to inheriting.
+
+`timeline.master.set` takes `{master: {gain_millidecibels, ceiling_millidecibels}}`
+together, because a gain and its limiter are one stage; `ceiling_millidecibels: null` means
+no limiter, which is a different mix from a ceiling of zero and is sent rather than omitted.
+`timeline.sequence.set_shutter` is the simple one: `{fraction_basis_points}`, where 0 closes
+the shutter and 5000 is the 180-degree one a camera person names.
+
+Lanes: `apps/or_app/test/remote_write_actions_test.dart::a moved marker keeps its id and
+sends only a new time`, `::a cleared frame rate sends null, not a missing key` (the cleared
+control still carries the key, as null) and `::a shutter is a number of ten-thousandths, and
+the master is one stage`. **Proven red** by removing the frame-rate override:
+`Unsupported operation: Symbol("setTimelineSequenceFrameRate") is not routed to the host
+yet`.
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the

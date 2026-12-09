@@ -110,8 +110,23 @@ const Duration replaceBackoff = Duration(milliseconds: 4);
 ///
 /// Short on purpose: a first run pays it once, and a replace that takes longer
 /// than this is not a replace, it is a missing file.
+///
+/// A DURATION ALONE was wrong, and the Windows gate of 2026-12-10 said so: the same
+/// lane that exists for this gap failed there with `absences: 2` while Debian and
+/// macOS passed, because 25 ms of wall clock is two attempts on a host running fourteen
+/// hundred tests at once and the third attempt never happened. The gap is real on that
+/// host in the first attempt or two, so the rule is a floor on ATTEMPTS as well as a
+/// ceiling on time: the retry keeps asking for [absentAttempts] tries however slow the
+/// host is, and stops as soon as both the grace and the floor are met.
 @visibleForTesting
 const Duration absentGrace = Duration(milliseconds: 25);
+
+/// How many times an absent name is asked about before it is answered empty.
+///
+/// Four attempts cost about 28 ms at [replaceBackoff]'s doubling, which a first run
+/// pays once — and which outlasts a Windows replace even when the machine is loaded.
+@visibleForTesting
+const int absentAttempts = 4;
 
 /// Renames [temporary] onto [target], retrying a refusal.
 ///
@@ -193,12 +208,16 @@ Future<String?> readStringRetrying(
   final perform = read ?? _readOrNull;
   final clock = Stopwatch()..start();
   var wait = replaceBackoff;
+  var attempts = 0;
   while (true) {
+    attempts++;
     try {
       final answer = await perform(file);
       if (answer != null) return answer;
       // Absent: either a first run or the gap inside a Windows replace.
-      if (clock.elapsed >= absentGrace) return null;
+      if (clock.elapsed >= absentGrace && attempts >= absentAttempts) {
+        return null;
+      }
     } on FileSystemException {
       // A sharing refusal: the file is there, another handle has it.
       if (clock.elapsed >= replaceBudget) rethrow;

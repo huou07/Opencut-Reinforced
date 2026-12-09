@@ -946,6 +946,74 @@ class RemoteProjectGateway implements ProjectGateway {
     'to_index': toIndex,
   }, session);
 
+  /// Sets the sequence's frame rate, or clears it back to the project's own.
+  ///
+  /// The key is always sent: `TimelineSequenceSetFrameRateArguments` reads the OUTER
+  /// option as "was the key here at all" and the inner one as "clear it", so omitting it
+  /// is a different command from sending null. A sequence rate of null is a real answer
+  /// — it means this sequence follows the project — and a page that dropped the key when
+  /// the control was cleared could never get back to that.
+  @override
+  Future<ProjectActionResult> setTimelineSequenceFrameRate(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    ProjectRationalRate? sequenceFrameRate,
+  ) => _actionFromCommand('timeline.sequence.set_frame_rate', {
+    'sequence_frame_rate': sequenceFrameRate == null
+        ? null
+        : {
+            'numerator': sequenceFrameRate.numerator,
+            'denominator': sequenceFrameRate.denominator,
+          },
+  }, session);
+
+  /// Sets how long each output frame's shutter stays open, in ten-thousandths.
+  ///
+  /// Zero closes the shutter and 5000 is the 180-degree one a camera person names, so
+  /// there is no "unset" here to confuse with zero.
+  @override
+  Future<ProjectActionResult> setTimelineSequenceShutter(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    int fractionBasisPoints,
+  ) => _actionFromCommand('timeline.sequence.set_shutter', {
+    'fraction_basis_points': fractionBasisPoints,
+  }, session);
+
+  /// Writes both master controls at once, because they are one stage.
+  ///
+  /// The ceiling is always sent: `None` means "no limiter", which is a different mix
+  /// from a ceiling of zero, and a page that omitted it would be asking for the other
+  /// one.
+  @override
+  Future<ProjectActionResult> setTimelineMaster(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required int gainMillidecibels,
+    required int? ceilingMillidecibels,
+  }) => _actionFromCommand('timeline.master.set', {
+    'master': {
+      'gain_millidecibels': gainMillidecibels,
+      'ceiling_millidecibels': ceilingMillidecibels,
+    },
+  }, session);
+
+  /// Moves a marker to a new time, keeping its id and its label.
+  ///
+  /// A marker's time is its whole identity on the timeline, so this is the one marker
+  /// verb that cannot be a rename in disguise: the label stays put, the clip it names
+  /// does not, and `timeline.marker.move` takes `{marker_id, timeline_time}`.
+  @override
+  Future<ProjectActionResult> moveTimelineMarker(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String markerId,
+    required ProjectRationalTime timelineTime,
+  }) => _actionFromCommand('timeline.marker.move', {
+    'marker_id': markerId,
+    'timeline_time': _timeArguments(timelineTime),
+  }, session);
+
   /// Puts clips in one group, so moving either moves both in one undo step.
   ///
   /// The page never names the group: `TimelineClipsLinkArguments` has `link` as an
