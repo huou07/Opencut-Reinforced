@@ -677,6 +677,139 @@ class RemoteProjectGateway implements ProjectGateway {
     );
   }
 
+  /// Sends one command to a held sequence rather than to the root timeline.
+  ///
+  /// Measured on 2026-12-10: a sequence edit is the WRAPPER command
+  /// `timeline.sequences.command`, whose arguments are
+  /// `{"sequence_id": …, "command": {"command_id": …, "arguments": {…}}}` — the inner
+  /// command keeps its own id and arguments and the sequence is named once, outside them.
+  /// The wrapper carries the INNER command's `schema_version`
+  /// (`crates/or_app_bridge/src/api/timeline.rs:2973`), which is why this takes it rather
+  /// than publishing a version of its own: the wrapper is not a second operation with a
+  /// life of its own, it is the door a scoped operation walks through.
+  Future<ProjectActionResult> _sequenceCommand(
+    ProjectSessionHandle session,
+    String sequenceId,
+    String commandId,
+    Map<String, Object?> arguments,
+  ) => _actionFromCommand('timeline.sequences.command', {
+    'sequence_id': sequenceId,
+    'command': {'command_id': commandId, 'arguments': arguments},
+  }, session);
+
+  /// Moves a clip inside a held sequence to a new track and time.
+  @override
+  Future<ProjectActionResult> moveSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+    required String trackId,
+    required ProjectRationalTime timelineStart,
+  }) => _sequenceCommand(session, sequenceId, 'timeline.clip.move', {
+    'clip_id': clipId,
+    'track_id': trackId,
+    'timeline_start': _timeArguments(timelineStart),
+  });
+
+  /// Deletes a clip inside a held sequence, leaving the gap it occupied.
+  @override
+  Future<ProjectActionResult> removeSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+  }) => _sequenceCommand(session, sequenceId, 'timeline.clip.delete', {
+    'clip_id': clipId,
+  });
+
+  /// Deletes a clip inside a held sequence and closes the gap it leaves.
+  @override
+  Future<ProjectActionResult> rippleDeleteSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+  }) => _sequenceCommand(session, sequenceId, 'timeline.clip.ripple_delete', {
+    'clip_id': clipId,
+  });
+
+  /// Trims one edge of a clip inside a held sequence.
+  ///
+  /// `ripple` travels only when it is set, the same way the root verb sends it: an end
+  /// edge that closes its gap is a decision about this edit, not a mode of the project.
+  @override
+  Future<ProjectActionResult> trimSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+    required String edge,
+    required ProjectRationalTime timelineTime,
+    required bool ripple,
+  }) => _sequenceCommand(session, sequenceId, 'timeline.clip.trim', {
+    'clip_id': clipId,
+    'edge': edge,
+    'timeline_time': _timeArguments(timelineTime),
+    if (ripple) 'ripple': true,
+  });
+
+  /// Splits a clip inside a held sequence, naming the new clip's id.
+  ///
+  /// The page makes the id because the engine needs a name for the second half and has no
+  /// generator of its own — the same reason the root split takes one.
+  @override
+  Future<ProjectActionResult> splitSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+    required ProjectRationalTime timelineTime,
+  }) => _sequenceCommand(session, sequenceId, 'timeline.clip.split', {
+    'clip_id': clipId,
+    'new_clip_id': uuidV4(),
+    'timeline_time': _timeArguments(timelineTime),
+  });
+
+  /// Slides a clip's source window inside a held sequence.
+  @override
+  Future<ProjectActionResult> slipSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+    required ProjectRationalTime delta,
+  }) => _sequenceCommand(session, sequenceId, 'timeline.clip.slip', {
+    'clip_id': clipId,
+    'delta': _timeArguments(delta),
+  });
+
+  /// Moves the boundary after a clip inside a held sequence.
+  @override
+  Future<ProjectActionResult> rollSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+    required ProjectRationalTime delta,
+  }) => _sequenceCommand(session, sequenceId, 'timeline.clip.roll', {
+    'clip_id': clipId,
+    'delta': _timeArguments(delta),
+  });
+
+  /// Moves a clip and its neighbours' boundaries together inside a held sequence.
+  @override
+  Future<ProjectActionResult> slideSequenceClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+    required ProjectRationalTime delta,
+  }) => _sequenceCommand(session, sequenceId, 'timeline.clip.slide', {
+    'clip_id': clipId,
+    'delta': _timeArguments(delta),
+  });
+
   /// Renames a sequence the project holds.
   ///
   /// One id and one name: the engine owns everything else about the sequence, and a page

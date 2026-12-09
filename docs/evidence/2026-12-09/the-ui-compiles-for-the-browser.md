@@ -938,6 +938,38 @@ numerator arrives as an `int`. **Proven red** by removing the conversion: the la
 JsonUnsupportedObjectError`. Four existing lanes changed their expectations from
 `BigInt.from(5)` to `5` for the same reason — the number on the wire is a number.
 
+## A sequence edit is a wrapper, not the root verb with an extra key
+
+Eight sequence clip verbs (`moveSequenceClip`, `removeSequenceClip`,
+`rippleDeleteSequenceClip`, `trimSequenceClip`, `splitSequenceClip`, `slipSequenceClip`,
+`rollSequenceClip`, `slideSequenceClip`) take the same arguments as their root twins and
+differ only in which timeline they act on. Measured from
+`crates/or_app_bridge/src/api/timeline.rs:2973`: the sequence is named OUTSIDE the inner
+command, in the wrapper's own arguments —
+
+```json
+{"sequence_id": "…", "command": {"command_id": "timeline.clip.move", "arguments": {…}}}
+```
+
+— sent as `timeline.sequences.command`, and the wrapper carries the INNER command's
+`schema_version` rather than publishing one of its own (`run_sequence_command` copies it from
+`CommandEnvelope::remove_timeline_sequence(..).schema_version`, which is
+`OPERATION_SCHEMA_VERSION = 1` in `crates/or_core/src/application/mod.rs:62`). The wrapper is
+the door a scoped operation walks through, not a second operation with a life of its own, so
+`_sequenceCommand` takes the inner id and arguments and nothing else.
+
+One implementation for eight verbs, because a page that sent the inner command directly would
+edit the ROOT timeline: same arguments, wrong sequence, and nothing in the answer would say
+so. The lane therefore asserts the wrapper id eight times before it asserts anything else,
+then each inner id in order, then each argument map — including that a ripple which is off
+travels as an ABSENT key rather than as `false`, and that a split's `new_clip_id` is a v4 id
+the page generated.
+
+Lanes: `apps/or_app/test/remote_sequence_clips_test.dart` (every verb is the wrapper with the
+inner id inside it; a ripple that is on travels as true). **Proven red** by deleting the
+helper and the overrides: `Unsupported operation: Symbol("moveSequenceClip") is not routed to
+the host yet`.
+
 ## Three ids and one question: does a refusal reach the caller?
 
 `renameTimelineSequence`, `removeTimelineSequence` and `removeMedia` are commands whose
