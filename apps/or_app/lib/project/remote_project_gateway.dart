@@ -703,6 +703,41 @@ class RemoteProjectGateway implements ProjectGateway {
     'timeline_time': _timeArguments(timelineTime),
   }, session);
 
+  /// Adds a marker, with an id the page generates (the core validates v4).
+  @override
+  Future<ProjectActionResult> addTimelineMarker(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required ProjectRationalTime timelineTime,
+    required String label,
+  }) => _actionFromCommand('timeline.marker.add', {
+    'marker_id': uuidV4(),
+    'timeline_time': _timeArguments(timelineTime),
+    'label': label,
+  }, session);
+
+  /// Renames a marker. Its id and time do not move.
+  @override
+  Future<ProjectActionResult> renameTimelineMarker(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String markerId,
+    required String label,
+  }) => _actionFromCommand('timeline.marker.rename', {
+    'marker_id': markerId,
+    'label': label,
+  }, session);
+
+  /// Removes a marker.
+  @override
+  Future<ProjectActionResult> deleteTimelineMarker(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String markerId,
+  ) => _actionFromCommand('timeline.marker.delete', {
+    'marker_id': markerId,
+  }, session);
+
   /// Removes one clip from the host's timeline.
   @override
   Future<ProjectActionResult> deleteTimelineClip(

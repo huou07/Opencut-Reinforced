@@ -702,6 +702,19 @@ is exact, and the argument set is exactly three keys).
 This is the generator `timeline.marker.add`, `timeline.track.add` and
 `timeline.sequences.create` will need too, so those are glue rather than a decision.
 
+## Markers, once the generator existed
+
+The three marker verbs were the first test of whether the generator was the real blocker:
+`timeline.marker.add` takes `{marker_id, timeline_time, label}`, and with `uuidV4()` in hand
+that is a map, not a decision. Rename takes `{marker_id, label}` and delete `{marker_id}`;
+neither moves a marker's time, which is what makes them safe on a page where two surfaces
+can name the same marker.
+
+Lanes: `apps/or_app/test/remote_write_actions_test.dart::the three marker verbs: one
+generated id, one label, one removal` — the three ids in order, a marker id that matches the
+v4 pattern the core validates, an exact time, and exactly two keys for the rename and one for
+the delete.
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the

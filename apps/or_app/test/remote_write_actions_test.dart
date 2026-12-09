@@ -331,4 +331,56 @@ void main() {
       }, reason: 'TimelineClipSplitArguments denies unknown fields');
     },
   );
+
+  test('the three marker verbs: one generated id, one label, one removal', () async {
+    final host = _Host();
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    final current = await gateway.summary(session);
+
+    await gateway.addTimelineMarker(
+      session,
+      current,
+      timelineTime: ProjectRationalTime(BigInt.from(7), 2),
+      label: 'Chorus',
+    );
+    await gateway.renameTimelineMarker(
+      session,
+      current,
+      markerId: 'm-1',
+      label: 'Bridge',
+    );
+    await gateway.deleteTimelineMarker(session, current, 'm-1');
+
+    final ids = [
+      for (final body in host.sent)
+        (body['request']! as Map<String, Object?>)['command_id'],
+    ];
+    expect(ids, [
+      'timeline.marker.add',
+      'timeline.marker.rename',
+      'timeline.marker.delete',
+    ]);
+
+    final added = host.sent[0]['request']! as Map<String, Object?>;
+    final addArguments = added['arguments']! as Map<String, Object?>;
+    expect(
+      RegExp(
+        r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+      ).hasMatch(addArguments['marker_id']! as String),
+      isTrue,
+      reason:
+          'the core validates a marker id the same way it validates a clip id',
+    );
+    expect(addArguments['label'], 'Chorus');
+    expect(addArguments['timeline_time'], {
+      'numerator': BigInt.from(7),
+      'denominator': 2,
+    });
+
+    final renamed = host.sent[1]['request']! as Map<String, Object?>;
+    expect(renamed['arguments'], {'marker_id': 'm-1', 'label': 'Bridge'});
+    final deleted = host.sent[2]['request']! as Map<String, Object?>;
+    expect(deleted['arguments'], {'marker_id': 'm-1'});
+  });
 }
