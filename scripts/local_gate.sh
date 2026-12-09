@@ -305,7 +305,19 @@ RESOLVED
     # @TestOn('browser'). Without this the web platform compiles and nothing proves it
     # runs — the first browser run of the settings lanes failed three of five with
     # "Unsupported operation: _Namespace".
-    run_lane flutter-browser bash scripts/run_browser_lanes.sh
+    #
+    # `OR_BROWSER_LANES=0` turns the lane off on a host where a browser cannot be
+    # driven yet, and the result then SAYS SO in `skipped` rather than reporting a
+    # pass it did not earn. Windows is in that state on 2026-12-09: the browser is
+    # launched and the connection to the tool is closed before the suite loads
+    # ("Connection closed before test suite loaded"), after the native-assets cold
+    # build was fixed. See docs/evidence/2026-12-09/the-ui-compiles-for-the-browser.md.
+    if [[ "${OR_BROWSER_LANES:-1}" == "0" ]]; then
+      echo "== flutter-browser skipped: OR_BROWSER_LANES=0 on this host"
+      skipped+=(flutter-browser)
+    else
+      run_lane flutter-browser bash scripts/run_browser_lanes.sh
+    fi
   else
       {
       echo "== flutter analyze and test skipped: apps/or_app/.dart_tool/package_config.json is"

@@ -5,7 +5,6 @@
 // `or_core::capabilities()`. The lane exists so the page cannot drift from the
 // route: two answers to "which build is this" is one too many.
 import 'package:flutter_test/flutter_test.dart';
-import 'package:or_app/core_gateway.dart';
 import 'package:or_app/core_gateway_web.dart';
 import 'package:or_app/project/project_gateway.dart';
 import 'package:or_app/project/remote_project_gateway.dart';

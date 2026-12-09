@@ -272,7 +272,13 @@ List<String> _macOsCargoArguments(String? ffmpegRoot) {
 /// told. MSVC wants the `.lib` folder on `LIB` for the LINK step and the headers on
 /// `INCLUDE`, so both are set as well as `FFMPEG_DIR`.
 Map<String, String> _windowsCargoEnvironment(String? ffmpegRoot) {
-  if (!Platform.isWindows || ffmpegRoot == null) return const {};
+  if (!Platform.isWindows) return const {};
+  final clangInclude = _windowsClangResourceInclude();
+  if (ffmpegRoot == null) {
+    return {
+      if (clangInclude != null) 'BINDGEN_EXTRA_CLANG_ARGS': '-I$clangInclude',
+    };
+  }
   final lib = '$ffmpegRoot\\lib';
   final include = '$ffmpegRoot\\include';
   const pathKey = 'PATH';
@@ -281,8 +287,41 @@ Map<String, String> _windowsCargoEnvironment(String? ffmpegRoot) {
     'FFMPEG_DIR': ffmpegRoot,
     'LIB': lib,
     'INCLUDE': include,
+    // bindgen's clang cannot always find its own builtin headers when the library is
+    // opened from a Windows path: a cold build answered
+    // "libavutil/adler32.h:30:10: fatal error: 'stddef.h' file not found" on the
+    // Windows host on 2026-12-09, which is clang's own `stddef.h` and nothing to do
+    // with FFmpeg. Measured: `C:\msys64\clang64\lib\clang\23\include\stddef.h`
+    // exists and sits exactly where clang expects it relative to
+    // `C:\msys64\clang64\bin\libclang.dll`, so the path is stated instead of
+    // inferred. Existing arguments are kept.
+    if (clangInclude != null)
+      'BINDGEN_EXTRA_CLANG_ARGS': [
+        if ((Platform.environment['BINDGEN_EXTRA_CLANG_ARGS'] ?? '').isNotEmpty)
+          Platform.environment['BINDGEN_EXTRA_CLANG_ARGS']!,
+        '-I$clangInclude',
+      ].join(' '),
     if (path != null) pathKey: '$ffmpegRoot\\bin;$path',
   };
+}
+
+/// The `include` directory of the clang that `LIBCLANG_PATH` points at, or `null`.
+///
+/// A clang installed as `.../clang64/bin/libclang.dll` keeps its builtin headers in
+/// `.../clang64/lib/clang/<version>/include`; a cold Windows build could not find
+/// them, and the version directory is discovered rather than assumed.
+String? _windowsClangResourceInclude() {
+  final libclangPath = Platform.environment['LIBCLANG_PATH'];
+  if (libclangPath == null || libclangPath.isEmpty) return null;
+  final root = Directory(libclangPath).parent.parent;
+  final clang = Directory('${root.path}\\lib\\clang');
+  if (!clang.existsSync()) return null;
+  for (final entry in clang.listSync()) {
+    if (entry is! Directory) continue;
+    final include = Directory('${entry.path}\\include');
+    if (include.existsSync()) return include.path;
+  }
+  return null;
 }
 
 List<String> _windowsCargoArguments(String? ffmpegRoot) {

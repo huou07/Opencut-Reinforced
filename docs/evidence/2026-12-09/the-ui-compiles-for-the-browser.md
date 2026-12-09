@@ -145,6 +145,31 @@ Four VM lanes hold it: the version shown is the host's, capabilities keep the ho
 order, a host that answers in another shape is refused (`WEB_FIELD_MISSING`), and the
 machine-level members say what is missing.
 
+## The Windows host, and the two defects the browser lane found there
+
+The lane failed on Windows at 300 s. Both causes were real and are recorded here
+because the first one has nothing to do with browsers:
+
+1. **A cold native-assets build could not find clang's own headers.**
+   `flutter test --platform chrome` still builds the bridge's native assets, and on a
+   cold cache the build stopped at
+   `libavutil/adler32.h:30:10: fatal error: 'stddef.h' file not found` /
+   `Unable to generate bindings: ClangDiagnostic(...)`. `stddef.h` is clang's builtin
+   header, not FFmpeg's: it exists at
+   `C:\msys64\clang64\lib\clang\23\include\stddef.h`, exactly where clang expects
+   it relative to `C:\msys64\clang64\bin\libclang.dll`, and bindgen still could not
+   find it. `packages/or_app_bridge/hook/build.dart` now discovers that directory
+   from `LIBCLANG_PATH` and passes it as `BINDGEN_EXTRA_CLANG_ARGS=-I<dir>`, keeping
+   any value that was already there. Measured after the change, with
+   `.dart_tool/hooks_runner` deleted: the Rust build completed and the test suite
+   began loading, instead of failing in bindgen.
+2. **Then the browser closed the connection.**
+   `Failed to load "test\editor_settings_web_test.dart": Connection closed before
+   test suite loaded.` The suite compiles and Chrome starts, but the tool's connection
+   to it dies before the suite loads. Not diagnosed in this session; until it is,
+   `OR_BROWSER_LANES=0` on that host records the lane in `skipped` — a gate that says
+   which lane it did not run is honest, and a permanently red host is not usable.
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the
