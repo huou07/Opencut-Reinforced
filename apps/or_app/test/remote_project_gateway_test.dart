@@ -32,6 +32,8 @@ class _RecordingTransport implements RemoteProjectTransport {
   @override
   Future<Map<String, Object?>> get(String path) async {
     sent.add((path, const {}));
+    final error = failure;
+    if (error != null) throw error;
     return answers[path] ?? const {};
   }
 }
@@ -181,18 +183,93 @@ void main() {
     );
   });
 
+  test('opening attaches to the project the host already has open', () async {
+    final transport = _RecordingTransport({
+      '/api/session': {
+        'project_id': 'fa7f6d7a-0000-4000-8000-000000000001',
+        'project_instance_id': '2c8b9d68-0000-4000-8000-000000000002',
+        'project_revision': 6,
+        'name': 'Demo',
+        'dirty': true,
+      },
+    });
+    final gateway = RemoteProjectGateway(transport: transport);
+
+    final session = await gateway.openProject('/home/somebody/demo.orproj');
+    expect(session, isA<RemoteProjectSession>());
+    final summary = await gateway.summary(session);
+
+    expect(summary.projectId, 'fa7f6d7a-0000-4000-8000-000000000001');
+    expect(summary.name, 'Demo');
+    expect(summary.dirty, isTrue);
+    expect(summary.revision, BigInt.from(6));
+    expect(
+      summary.descriptorPath,
+      isEmpty,
+      reason: 'the host owns the path; a browser cannot open one of its own',
+    );
+    expect(transport.sent.map((entry) => entry.$1), ['/api/session']);
+  });
+
+  test('ten calls that arrive together attach once', () async {
+    final transport = _RecordingTransport({
+      '/api/session': {
+        'project_id': 'fa7f6d7a-0000-4000-8000-000000000001',
+        'project_instance_id': '2c8b9d68-0000-4000-8000-000000000002',
+        'project_revision': 3,
+      },
+      '/api/query': {
+        'kind': 'query',
+        'result': {'project_revision': 3},
+      },
+    });
+    final gateway = RemoteProjectGateway(transport: transport);
+
+    await Future.wait([
+      for (var index = 0; index < 10; index++) gateway.query('project.summary'),
+    ]);
+    expect(
+      transport.sent.where((entry) => entry.$1 == '/api/session'),
+      hasLength(1),
+      reason: 'a handshake per call would be ten round trips for one answer',
+    );
+  });
+
+  test('a failed attach is tried again rather than remembered', () async {
+    final transport = _RecordingTransport({
+      '/api/session': {
+        'project_id': 'fa7f6d7a-0000-4000-8000-000000000001',
+        'project_instance_id': '2c8b9d68-0000-4000-8000-000000000002',
+        'project_revision': 3,
+      },
+    });
+    final gateway = RemoteProjectGateway(transport: transport);
+    transport.failure = const ProjectGatewayException(
+      'WEB_HTTP_503',
+      'starting',
+    );
+
+    await expectLater(
+      gateway.ensureAttached(),
+      throwsA(isA<ProjectGatewayException>()),
+    );
+    transport.failure = null;
+    await gateway.ensureAttached();
+    expect(gateway.attached, isTrue);
+  });
+
   test(
     'a method that is not routed to the host says which document says why',
     () async {
       final gateway = _gateway(_RecordingTransport(const {}));
       expect(
-        () => gateway.summary(_Session()),
+        () => gateway.previewState(_Session()),
         throwsA(
           isA<UnsupportedError>().having(
             (e) => e.message,
             'message',
             allOf(
-              contains('summary'),
+              contains('previewState'),
               contains('remote-web-shares-the-window'),
             ),
           ),

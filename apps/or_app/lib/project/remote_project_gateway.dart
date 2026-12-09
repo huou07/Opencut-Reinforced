@@ -27,22 +27,19 @@ abstract interface class RemoteProjectTransport {
 Future<RemoteProjectGateway> attachToHostSurface(
   RemoteProjectTransport transport,
 ) async {
-  final session = await transport.get('/api/session');
-  final projectId = session['project_id'];
-  final instanceId = session['project_instance_id'];
-  final revision = session['project_revision'];
-  if (projectId is! String || instanceId is! String || revision is! int) {
-    throw const ProjectGatewayException(
-      'WEB_SESSION_UNREADABLE',
-      'the host did not describe the project it has open',
-    );
-  }
-  return RemoteProjectGateway(
-    transport: transport,
-    projectId: projectId,
-    projectInstanceId: instanceId,
-    revision: revision,
-  );
+  final gateway = RemoteProjectGateway(transport: transport);
+  await gateway.ensureAttached();
+  return gateway;
+}
+
+/// What the browser hands back for a project the host has open.
+///
+/// It carries the gateway rather than a second copy of the identifiers, so there is
+/// one place that knows which revision the next command is written against.
+class RemoteProjectSession implements ProjectSessionHandle {
+  const RemoteProjectSession(this.gateway);
+
+  final RemoteProjectGateway gateway;
 }
 
 /// The [ProjectGateway] a browser uses.
@@ -59,29 +56,107 @@ Future<RemoteProjectGateway> attachToHostSurface(
 class RemoteProjectGateway implements ProjectGateway {
   RemoteProjectGateway({
     required this.transport,
-    required this.projectId,
-    required this.projectInstanceId,
-    required this.revision,
+    this.projectId = '',
+    this.projectInstanceId = '',
+    this.revision = 0,
+    this.name = '',
+    this.dirty = false,
   });
 
   final RemoteProjectTransport transport;
 
-  /// Which project on the host this browser is looking at.
-  final String projectId;
+  /// Which project on the host this browser is looking at. Empty until the
+  /// handshake has run.
+  String projectId;
 
   /// Which run of that project: a reopened file is a different instance, and the
   /// host refuses a revision from a run that has ended.
-  final String projectInstanceId;
+  String projectInstanceId;
 
   /// The revision the next command will be written against, as the host last
   /// reported it.
   int revision;
+
+  /// The name the host reports, which is what the window shows too.
+  String name;
+
+  /// Whether the host has unsaved changes, as `/api/session` reports it (the
+  /// surface adds `dirty` beside the flattened summary).
+  bool dirty;
+
+  /// Whether the handshake has run.
+  bool get attached => projectId.isNotEmpty;
+
+  Future<void>? _attaching;
+
+  /// Reads `/api/session` once, however many calls ask at the same time.
+  ///
+  /// A failed attach is not remembered: the host may be starting, and a page that
+  /// gave up on its first attempt would need a reload to recover.
+  Future<void> ensureAttached() {
+    if (attached) return Future<void>.value();
+    return _attaching ??= _attach();
+  }
+
+  Future<void> _attach() async {
+    try {
+      final session = await transport.get('/api/session');
+      final project = session['project_id'];
+      final instance = session['project_instance_id'];
+      final revision0 = session['project_revision'];
+      if (project is! String || instance is! String || revision0 is! int) {
+        throw const ProjectGatewayException(
+          'WEB_SESSION_UNREADABLE',
+          'the host did not describe the project it has open',
+        );
+      }
+      projectId = project;
+      projectInstanceId = instance;
+      revision = revision0;
+      final reportedName = session['name'];
+      if (reportedName is String) name = reportedName;
+      final reportedDirty = session['dirty'];
+      if (reportedDirty is bool) dirty = reportedDirty;
+    } catch (_) {
+      _attaching = null;
+      rethrow;
+    }
+  }
+
+  /// The host has the project open, so "opening" is attaching to it.
+  ///
+  /// [path] is the location the host used; a browser cannot open a path of its
+  /// own, so the argument is accepted for the interface's sake and not used to
+  /// reach the file system.
+  @override
+  Future<ProjectSessionHandle> openProject(String path) async {
+    await ensureAttached();
+    return RemoteProjectSession(this);
+  }
+
+  /// The summary the window shows, from the answer the handshake already read.
+  ///
+  /// [ProjectReadModel.descriptorPath] is empty: it is the host's path for the
+  /// file, and every surface that displays it already asks whether it is empty.
+  @override
+  Future<ProjectReadModel> summary(ProjectSessionHandle session) async {
+    await ensureAttached();
+    return ProjectReadModel(
+      projectId: projectId,
+      projectInstanceId: projectInstanceId,
+      revision: BigInt.from(revision),
+      name: name,
+      dirty: dirty,
+      descriptorPath: '',
+    );
+  }
 
   @visibleForTesting
   Future<Map<String, Object?>> query(
     String queryId, [
     Map<String, Object?> arguments = const {},
   ]) async {
+    await ensureAttached();
     final answer = await transport.post('/api/query', {
       'kind': 'query',
       'request': {
@@ -106,6 +181,7 @@ class RemoteProjectGateway implements ProjectGateway {
     Map<String, Object?> arguments, {
     int schemaVersion = 1,
   }) async {
+    await ensureAttached();
     final answer = await transport.post('/api/command', {
       'kind': 'command',
       'request': {

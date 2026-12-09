@@ -103,6 +103,23 @@ Two kinds of lane cover it:
   against the window, and only the address differs. A body that is not a JSON object
   is refused by name (`WEB_BAD_ANSWER`).
 
+## Attaching, and the first screen's worth of the gateway
+
+`RemoteProjectGateway` now attaches lazily: `openProject(path)` reads `/api/session`
+and returns a `RemoteProjectSession` that carries the gateway rather than a second
+copy of the identifiers — one place knows which revision the next command is written
+against. `summary()` answers from the same handshake, so the window's project name,
+`dirty` flag and revision (as a `BigInt`, which is the type `ProjectReadModel`
+already uses) reach the page without a second round trip. `descriptorPath` is empty
+on purpose: it is the host's path for the file, every surface that prints it already
+asks whether it is empty (`apps/or_app/lib/screens/settings_screen.dart:664`), and a
+browser cannot open a path of its own.
+
+Three lanes hold that down: opening attaches and the summary carries the host's
+name, dirty flag and revision; ten concurrent calls attach once (a handshake per call
+would be ten round trips for one answer); and a failed attach is retried rather than
+remembered, because the host may simply still be starting.
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the
