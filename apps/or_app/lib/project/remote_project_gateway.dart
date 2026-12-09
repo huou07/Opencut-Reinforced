@@ -783,6 +783,23 @@ class RemoteProjectGateway implements ProjectGateway {
     'delta': _timeArguments(delta),
   }, session);
 
+  /// Puts clips in one group, so moving either moves both in one undo step.
+  ///
+  /// The page never names the group: `TimelineClipsLinkArguments` has `link` as an
+  /// optional field, and the core mints a `LinkId` when the request does not carry one.
+  /// Minting it here would mean the page inventing an id the project then has to
+  /// validate, and a refused id would leave a link half-made.
+  @override
+  Future<ProjectActionResult> linkTimelineClips(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required List<String> clipIds,
+    bool unlink = false,
+  }) => _actionFromCommand('timeline.clips.link', {
+    'clip_ids': clipIds,
+    'unlink': unlink,
+  }, session);
+
   /// An exact time as the core's argument struct reads it.
   ///
   /// `RationalTimeArguments` is `{numerator, denominator}` with `deny_unknown_fields`, so one

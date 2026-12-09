@@ -724,6 +724,31 @@ generated id, one label, one removal` — the three ids in order, a marker id th
 v4 pattern the core validates, an exact time, and exactly two keys for the rename and one for
 the delete.
 
+## A link, and the id the page must not invent
+
+`linkTimelineClips` looked like the smallest of the remaining methods and is the one with a
+trap in it. `TimelineClipsLinkArguments` is `{clip_ids, link?, unlink}`; `link` is an
+`Option<LinkId>` the core fills in itself when the request omits it. A page that minted its
+own `LinkId` would be inventing an identifier the project then has to validate, and a refused
+one would leave the group half-made — so the browser sends `{clip_ids, unlink}` and nothing
+else, exactly like the window, which also lets the core decide.
+
+`unlink: false` is sent rather than omitted because it is one of the two gestures, not a
+default: the same command both joins and leaves, and leaving clears the WHOLE group the named
+clips belong to (a clip left naming a group of one is a state validation refuses). One key
+that says which of the two happened is cheaper than two commands that could disagree.
+
+Lane: `apps/or_app/test/remote_write_actions_test.dart::a link leaves the group id to the
+core, and says which way` — the command id, exactly `{clip_ids, unlink: false}` for a join and
+`{clip_ids: ['c-1'], unlink: true}` for a leave, and no `link` key in either. **Proven red** by
+removing the override: `Unsupported operation: Symbol("linkTimelineClips") is not routed to
+the host yet` from `remote_project_gateway.dart` `noSuchMethod`.
+
+The id guard added for the clip verbs covers this one without an edit:
+`timeline.clips.link` is published (`crates/or_core/src/application/mod.rs:27`), so
+`crates/or_web/tests/server.rs::every_command_id_the_browser_gateway_sends_is_one_the_core_publishes`
+answers for it too, and 34 of that file's tests pass.
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the

@@ -250,6 +250,40 @@ void main() {
     );
   });
 
+  test('a link leaves the group id to the core, and says which way', () async {
+    final host = _Host();
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    final current = await gateway.summary(session);
+
+    await gateway.linkTimelineClips(session, current, clipIds: ['c-1', 'c-2']);
+    await gateway.linkTimelineClips(
+      session,
+      current,
+      clipIds: ['c-1'],
+      unlink: true,
+    );
+
+    final linked = host.sent[0]['request']! as Map<String, Object?>;
+    expect(linked['command_id'], 'timeline.clips.link');
+    expect(
+      linked['arguments'],
+      {
+        'clip_ids': ['c-1', 'c-2'],
+        'unlink': false,
+      },
+      reason:
+          'TimelineClipsLinkArguments mints the group when `link` is absent, so the page '
+          'must not send one',
+    );
+
+    final unlinked = host.sent[1]['request']! as Map<String, Object?>;
+    expect(unlinked['arguments'], {
+      'clip_ids': ['c-1'],
+      'unlink': true,
+    }, reason: 'unlinking clears the whole group the named clips belong to');
+  });
+
   test('a trim says which edge, when, and only ripples when asked', () async {
     final host = _Host();
     final gateway = RemoteProjectGateway(transport: host);
