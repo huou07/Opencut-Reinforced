@@ -1,3 +1,5 @@
+// Kept for the `Directory` type in the injectable seams below, not for stdio: writing
+// to a stdio stream is what a browser cannot do, and nothing here may.
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -36,10 +38,12 @@ Future<void> main() async {
       await RustLib.init(externalLibrary: bundledMacosRustLibrary());
     }
   } catch (error, stack) {
-    stderr.writeln(
-      'Opencut Reinforced could not start its Rust bridge: $error',
-    );
-    stderr.writeln(stack);
+    // `debugPrint`, not `stderr`: a browser has no stdio stream, and writing to one
+    // threw `Unsupported operation: StdIOUtils._getStdioOutputStream` inside this very
+    // catch block — which turned "the bridge did not start" into an uncaught error with
+    // an empty message. Measured with scripts/run_browser_boot.sh on 2026-12-09.
+    debugPrint('Opencut Reinforced could not start its Rust bridge: $error');
+    debugPrint('$stack');
     runApp(OrStartupFailure(message: '$error'));
     return;
   }
@@ -48,9 +52,15 @@ Future<void> main() async {
   // automatic selection still opens a device.
   try {
     final settings = await defaultEditorSettingsStore().load();
-    await createCoreGateway().setGraphicsPreference(settings.graphicsBackend);
+    // A browser has no render device to open and no backend to prefer, so it is not
+    // asked: `setGraphicsPreference` describes this machine, and the page is not
+    // running on it. Asking anyway threw, and the catch below then wrote to a stdio
+    // stream a browser does not have.
+    if (!kIsWeb) {
+      await createCoreGateway().setGraphicsPreference(settings.graphicsBackend);
+    }
   } catch (error) {
-    stderr.writeln('Could not apply the graphics backend preference: $error');
+    debugPrint('Could not apply the graphics backend preference: $error');
   }
   runApp(OrApp(gateway: createCoreGateway()));
   PacingRecorder.install();

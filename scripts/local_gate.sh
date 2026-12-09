@@ -305,6 +305,12 @@ RESOLVED
     # hosts. 18 s on Debian 13, and it is the only lane that compiles the target the
     # product now ships.
     run_lane flutter-web-build bash -c "cd apps/or_app && flutter build web --no-pub --no-tree-shake-icons --no-wasm-dry-run"
+    # Booting that build in a browser: the compile lane cannot see a page that mounts
+    # and then throws. It could not on 2026-12-09 — `stderr.writeln` inside a `catch` in
+    # main() threw `Unsupported operation: StdIOUtils._getStdioOutputStream`, which
+    # nothing but a real boot reported. Runs after the build lane because it reads
+    # build/web.
+    run_lane flutter-browser-boot bash scripts/run_browser_boot.sh
     # `--concurrency=8` because the default is one engine per core and twenty do not fit this
     # host: the tool sits in futex_do_wait while a flutter_tester never starts. Measured on
     # the same 1123 lanes: concurrency 1 = 152 s, 8 = 78 s, default = hangs.
@@ -334,11 +340,11 @@ RESOLVED
       echo "   stage an FFmpeg prefix, and an unresolved tree fails the two lanes with 37 000"
       echo "   undefined names rather than with the fact that it was never resolved."
     } >&2
-    skipped+=(flutter-analyze flutter-web-build flutter-tests flutter-browser)
+    skipped+=(flutter-analyze flutter-web-build flutter-browser-boot flutter-tests flutter-browser)
   fi
 else
   echo "== flutter lanes skipped: flutter is not on PATH"
-  skipped+=(flutter-static flutter-analyze flutter-web-build flutter-tests flutter-browser)
+  skipped+=(flutter-static flutter-analyze flutter-web-build flutter-browser-boot flutter-tests flutter-browser)
 fi
 
 if [[ "${OR_LOCAL_GATE_LIGHT:-0}" != "1" ]]; then

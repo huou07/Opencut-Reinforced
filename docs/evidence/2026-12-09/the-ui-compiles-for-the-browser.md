@@ -420,12 +420,29 @@ Measured on Debian 13 with Chromium:
 BOOT mounted errors=1 :: error: Uncaught  @ http://127.0.0.1:47395/main.dart.js:7127
 ```
 
-So **the engine mounts and the app draws**, and one uncaught error is still thrown with an
-empty message and no stack. `event.error` is absent and the stack is empty, which is why
-the message is `Uncaught ` and nothing more; `main.dart.js:7127` is a `throw` inside a
-dart2js helper, not the origin. The script is therefore **not** a gate lane — it is run by hand
-(`bash scripts/run_browser_boot.sh`) — rather than either hiding the defect behind a
-silent skip or keeping three hosts permanently red for a defect that is being chased.
+That was the first finding: the engine mounted and the app drew, with one uncaught error
+whose message was empty and whose stack was empty. Making the probe install its listener
+*inside a copy of the page* (before `flutter_bootstrap.js` runs) and report through
+`console.log` instead of the DOM named it:
+
+```
+Unsupported operation: StdIOUtils._getStdioOutputStream
+  at Object.bKS (main.dart.js:8186)
+```
+
+Two lines in `apps/or_app/lib/main.dart` were the cause, and both were reasonable-looking:
+
+1. `stderr.writeln(...)` inside a `catch` — a browser has no stdio stream, so the *error
+   handler* threw. That is why the message was `Uncaught ` with nothing in it: the
+   original error was lost inside the report of it.
+2. `createCoreGateway().setGraphicsPreference(...)` was called on every platform. A page
+   has no render device to open and no backend to prefer, so it now runs under
+   `if (!kIsWeb)`. Asking anyway is what made line 1 fire on the normal path.
+
+Reports are `debugPrint` now: the same destination on a desktop, and a channel that
+exists in a browser. The gate runs the lane as **`flutter-browser-boot`** after
+`flutter-web-build`, and on Debian 13 it reports
+`the page mounted its view with no uncaught error`.
 
 An in-process lane was tried first — `@TestOn('browser')`, `pumpWidget(OrApp(...))` — and
 abandoned for a measured reason: the browser runner hides the failure behind "Test failed.
