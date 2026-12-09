@@ -282,6 +282,30 @@ the three nested objects.
 Three models in: **257 lines of decoder**, 3 fixtures captured from the host, 8 Dart
 lanes and 3 Rust contract lanes.
 
+## The fourth model: the media library, and the line between absent and invented
+
+`listMediaPage` asks `media.list` (offset, limit, an optional search that is *absent*
+rather than empty when there is none) and decodes `media_page` into `ProjectMediaPage`.
+The fixture, `apps/or_app/test/fixtures/media-page.json`, is what
+`or media list --json` printed for one 0.5-second clip's source.
+
+This is where the answer and the window's model disagree on purpose, and the lane says
+so out loud: the host answers an id, the source it points at, and the probe's metadata.
+The window's `ProjectMediaItem` also carries preformatted video and audio summaries,
+provenance, and the catalogue credit — **none of which is in this answer**, because the
+bridge builds them from sources this query does not include. Those stay `null`, and
+`test/remote_media_page_test.dart` asserts they are null (3 lanes: the shape becomes the
+model, what the answer does not carry stays absent rather than invented, and a search is
+passed through while no search is absent). What the library actually draws — the name
+from the source, the format list, the duration as `64/125` — is all present.
+
+A browser that formatted "1080p · h264" from the streams itself would be a second
+description of the same file; the honest consequence is that the page's inspector will
+show less than the window's until a route carries the bridge's view.
+
+**Measured cost: 92 added lines.** Four models in: **349 lines of decoder**, 4 fixtures
+captured from the host, 11 Dart lanes and 4 Rust contract lanes.
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the

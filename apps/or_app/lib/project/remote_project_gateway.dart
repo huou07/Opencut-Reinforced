@@ -394,6 +394,98 @@ class RemoteProjectGateway implements ProjectGateway {
     );
   }
 
+  /// One page of the project's media library.
+  ///
+  /// The host answers with the core's `MediaListPage`: an id, the source it points
+  /// at, and the probe's metadata. The window's model carries more than that —
+  /// preformatted video and audio summaries, provenance, catalogue credits — and none
+  /// of it is in this answer, so those stay null here rather than being invented. What
+  /// the library actually draws (the name from the source, the format list, the
+  /// duration) is all present.
+  @override
+  Future<ProjectMediaPage> listMediaPage(
+    ProjectSessionHandle session, {
+    required int offset,
+    required int limit,
+    String? query,
+  }) async {
+    await ensureAttached();
+    // `this.query`, because the interface's `query` argument shadows the method of
+    // the same name here.
+    final result = await this.query('media.list', {
+      'offset': offset,
+      'limit': limit,
+      if (query != null && query.isNotEmpty) 'query': query,
+    });
+    final page = result['media_page'];
+    if (page is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_MEDIA_UNREADABLE',
+        'the host did not page the media library',
+      );
+    }
+    _takeRevision(result);
+    final items = page['items'];
+    return ProjectMediaPage(
+      projectId: _string(result, 'project_id', fallback: projectId),
+      projectInstanceId: _string(
+        result,
+        'project_instance_id',
+        fallback: projectInstanceId,
+      ),
+      projectRevision: BigInt.from(revision),
+      items: [
+        if (items is List<Object?>)
+          for (final value in items)
+            if (value is Map<String, Object?>) _mediaItem(value),
+      ],
+      totalCount: _integer(page, 'total_count', fallback: 0),
+      offset: _integer(page, 'offset', fallback: offset),
+      limit: _integer(page, 'limit', fallback: limit),
+      nextOffset: page['next_offset'] is int
+          ? page['next_offset']! as int
+          : null,
+    );
+  }
+
+  ProjectMediaItem _mediaItem(Map<String, Object?> value) {
+    final source = value['source'];
+    final sourceMap = source is Map<String, Object?>
+        ? source
+        : const <String, Object?>{};
+    final metadata = value['metadata'];
+    final metadataMap = metadata is Map<String, Object?>
+        ? metadata
+        : const <String, Object?>{};
+    final formats = metadataMap['format_names'];
+    return ProjectMediaItem(
+      mediaId: _string(value, 'id'),
+      sourceUri: _string(sourceMap, 'uri'),
+      formatNames: [
+        if (formats is List<Object?>)
+          for (final format in formats)
+            if (format is String) format,
+      ],
+      duration: _rationalText(metadataMap['duration']),
+      // The window formats these from the probe's streams; the page has the streams
+      // but not the sentences, and a browser that made up "1080p · h264" would be a
+      // second description of the same file.
+      videoDetails: null,
+      audioDetails: null,
+    );
+  }
+
+  /// The canonical `numerator/denominator` text the window's model holds, or null.
+  String? _rationalText(Object? value) {
+    if (value is! Map<String, Object?>) return null;
+    final numerator = value['numerator'];
+    final denominator = value['denominator'];
+    if (numerator is int && denominator is int) {
+      return '$numerator/$denominator';
+    }
+    return null;
+  }
+
   /// Saves the project on the host, and reports the revision the save produced.
   ///
   /// The window's save and the page's save are the same save: `/api/save` runs
