@@ -871,6 +871,44 @@ and `::a shutter is a number of ten-thousandths, and the master is one stage`. *
 `Unsupported operation: Symbol("setTimelineSequenceFrameRate") is not routed to the host
 yet`.
 
+## The first clip write, and the two tags the answer and the command disagree about
+
+`timeline.clip.update` is the only way to change a clip's settings and it takes the whole
+clip. The architecture note written before this change
+(`docs/architecture/clip-writes-from-the-browser.md`) chose the cheapest of its three
+routes — round-trip the clip document — and this is the first control family through it: a
+clip's gain, pan, fade in, fade out and noise reduction, which is four numbers and two times
+under one `settings.value.audio` map.
+
+Two shape differences had to be bridged, and both turned out to be one line each rather
+than a table:
+
+- The answer tags the content — `{"media_id": …, "source_range": …, "type": "media"}` —
+  while `ClipContent` is externally tagged, so the command wants `{"media": {…}}`. The
+  translation is `{type: t, …rest}` → `{t: rest}`, which works for a content kind this
+  build has never heard of: nothing is dropped and nothing is guessed.
+- The answer writes the settings as `{kind, value}` where `ClipSettings` wants
+  `{kind: value}`. The same idea, and the reason `ProjectTrackEffect.parameters` was the
+  right precedent one level up.
+
+Everything else round-trips verbatim, and the lane proves it by comparing the sent
+`crop`, `transform`, `opacity`, `effects`, `transition_in` and `transition_out` against the
+fixture's own maps rather than against expectations written by hand.
+
+The stages the panel can also set — EQ, compressor, echo, the two curves, hum removal,
+de-essing, de-reverb, the reverb, the chorus, the pitch shift — are refused by name
+(`WEB_CLIP_AUDIO_STAGE_NOT_RESTATED`) rather than dropped: a write that silently lost a
+stage would be a mix that changes with no message, which is the same sentence this surface
+already uses for a bus it cannot parse.
+
+Lanes: `apps/or_app/test/remote_clip_audio_test.dart` (3) — the audio half reads back from
+the clip the host pages (including a zero fade's `0/1` precision); a gain change sends the
+content under its variant key, the settings under their kind, and every untouched visual
+field byte-identical; an EQ write is refused by name with nothing sent. **Proven red**
+twice: sending the content verbatim gives `Expected: ['media'] / Actual: ['media_id',
+'source_range', 'type']`, and emptying the stage guard lets the refused write through
+(`Actual: <Instance of 'Future<ProjectActionResult>'>`).
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the

@@ -82,7 +82,15 @@ so a restatement has every field the command needs.
    timeline duration, a crop and a transform both scale the picture).
 
 Recommendation: (1), one control at a time, starting with audio gain/pan/fades because
-those four live under one `settings.value.audio` map and share one lane. Record the
+those four live under one `settings.value.audio` map and share one lane.
+
+**Started 2026-12-10**: the four audio scalars are routed this way —
+`getTimelineClipAudioSettings` and `updateTimelineClipAudioSettings` in
+`apps/or_app/lib/project/remote_project_gateway.dart`, with the two translations as one line
+each and `apps/or_app/test/remote_clip_audio_test.dart` proving the untouched visual fields
+survive. The stages with their own parameters (EQ, compressor, echo, the curves, hum
+removal, de-essing, de-reverb, reverb, chorus, pitch) are refused by name instead of
+dropped, so the next control is a deliberate choice rather than a silent loss. Record the
 restatement in the same way the mixer's is recorded — the lane asserts the fields nobody
 touched, not only the field that moved.
 

@@ -814,6 +814,189 @@ class RemoteProjectGateway implements ProjectGateway {
     'delta': _timeArguments(delta),
   }, session);
 
+  /// One clip's own entry, as the host pages it.
+  ///
+  /// A clip write carries the whole clip (`timeline.clip.update` is
+  /// `deny_unknown_fields` and replaces the lot), so the write path starts from this —
+  /// the same rule the mixer follows one level up, and the reason a gain change cannot
+  /// erase the crop beside it. The page walks the pages rather than assuming the first
+  /// one holds the clip, because a long track does not fit in one.
+  Future<Map<String, Object?>> _clipEntry(String trackId, String clipId) async {
+    var offset = 0;
+    while (true) {
+      final result = await query('timeline.clips', {
+        'track_id': trackId,
+        'offset': offset,
+        'limit': 200,
+      }, 2);
+      _takeRevision(result);
+      final page = result['timeline_clip_page_v2'];
+      if (page is! Map<String, Object?>) {
+        throw const ProjectGatewayException(
+          'WEB_CLIPS_UNREADABLE',
+          'the host did not page that track\'s clips',
+        );
+      }
+      final items = page['items'];
+      if (items is List<Object?>) {
+        for (final value in items) {
+          if (value is Map<String, Object?> && value['clip_id'] == clipId) {
+            return value;
+          }
+        }
+      }
+      final next = page['next_offset'];
+      if (next is! int) break;
+      offset = next;
+    }
+    throw ProjectGatewayException(
+      'TIMELINE_CLIP_NOT_FOUND',
+      'the host does not have a clip $clipId on track $trackId',
+    );
+  }
+
+  /// The query tags a clip's content with `type`; the command wants the tag as the key.
+  ///
+  /// `ClipContent` is externally tagged (`{"media": {...}}`) while the answer writes
+  /// `{"type": "media", ...}` — one translation, applied to whatever tag the host sent,
+  /// so a content kind this build has never heard of still round-trips instead of being
+  /// dropped.
+  Map<String, Object?> _contentArguments(Map<String, Object?> content) {
+    final tag = content['type'];
+    if (tag is! String) {
+      throw const ProjectGatewayException(
+        'WEB_CLIP_CONTENT_TAG_MISSING',
+        'the host described a clip without saying what it holds',
+      );
+    }
+    return {
+      tag: {
+        for (final entry in content.entries)
+          if (entry.key != 'type') entry.key: entry.value,
+      },
+    };
+  }
+
+  /// The same translation for the settings, which the answer writes as `{kind, value}`.
+  Map<String, Object?> _settingsArguments(
+    Map<String, Object?> settings,
+    Map<String, Object?> value,
+  ) {
+    final kind = settings['kind'];
+    if (kind is! String) {
+      throw const ProjectGatewayException(
+        'WEB_CLIP_SETTINGS_KIND_MISSING',
+        'the host described a clip\'s settings without saying which half they are',
+      );
+    }
+    return {kind: value};
+  }
+
+  /// The audio half of a clip's settings, or an empty map when it has none.
+  Map<String, Object?> _clipAudio(Map<String, Object?> entry) {
+    final settings = entry['settings'];
+    if (settings is! Map<String, Object?>) return const {};
+    final value = settings['value'];
+    if (value is! Map<String, Object?>) return const {};
+    final audio = value['audio'];
+    return audio is Map<String, Object?> ? audio : const {};
+  }
+
+  /// One clip's audio settings, as the panel draws them.
+  @override
+  Future<ProjectTimelineAudioSettings> getTimelineClipAudioSettings(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+  }) async {
+    final audio = _clipAudio(await _clipEntry(trackId, clipId));
+    return ProjectTimelineAudioSettings(
+      gainMilliDecibels: _integer(audio, 'gain_millidecibels', fallback: 0),
+      panBasisPoints: _integer(audio, 'pan_basis_points', fallback: 0),
+      fadeIn: _rational(audio['fade_in']),
+      fadeOut: _rational(audio['fade_out']),
+      noiseReductionDecibels: _integer(
+        audio,
+        'noise_reduction_decibels',
+        fallback: 0,
+      ),
+    );
+  }
+
+  /// Writes the four audio scalars a clip's panel offers, and nothing else.
+  ///
+  /// `timeline.clip.update` takes the whole clip, so this reads the clip the host pages
+  /// and patches only the audio map: the crop, the transform, the opacity, the effect
+  /// stack and the transitions go back exactly as they came. The stage fields the panel
+  /// can also set — EQ, compressor, echo, the two curves, hum removal, de-essing,
+  /// de-reverb, pitch — are refused by name rather than dropped, because half a write
+  /// that silently loses a stage is a mix that changes with no message.
+  @override
+  Future<ProjectActionResult> updateTimelineClipAudioSettings(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required ProjectTimelineAudioSettings settings,
+  }) async {
+    final stages = <String>[
+      if (settings.updateEq) 'the equaliser',
+      if (settings.updateCompressor) 'the compressor',
+      if (settings.updateEcho) 'the echo',
+      if (settings.updateGainCurve) 'the gain curve',
+      if (settings.updatePanCurve) 'the pan curve',
+      if (settings.voiceEnhance != null) 'hum removal or de-essing',
+      if (settings.reverb != null) 'the reverb',
+      if (settings.chorus != null) 'the chorus',
+      if (settings.pitch != null) 'the pitch shift',
+    ];
+    if (stages.isNotEmpty) {
+      throw ProjectGatewayException(
+        'WEB_CLIP_AUDIO_STAGE_NOT_RESTATED',
+        'this page can write a clip\'s level, pan, fades and noise reduction, but not '
+            '${stages.join(', ')}: those are stages with their own parameters, and the '
+            'clip command replaces the whole clip',
+      );
+    }
+    final entry = await _clipEntry(trackId, clipId);
+    final settingsWire = entry['settings'];
+    final valueWire = settingsWire is Map<String, Object?>
+        ? settingsWire['value']
+        : null;
+    if (settingsWire is! Map<String, Object?> ||
+        valueWire is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_CLIP_SETTINGS_UNREADABLE',
+        'the host described a clip\'s settings this page cannot restate',
+      );
+    }
+    final audio = {
+      ..._clipAudio(entry),
+      'gain_millidecibels': settings.gainMilliDecibels,
+      'pan_basis_points': settings.panBasisPoints,
+      'fade_in': _timeArguments(settings.fadeIn),
+      'fade_out': _timeArguments(settings.fadeOut),
+      'noise_reduction_decibels': settings.noiseReductionDecibels,
+    };
+    final content = entry['content'];
+    if (content is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_CLIP_CONTENT_UNREADABLE',
+        'the host described a clip without its content',
+      );
+    }
+    return _actionFromCommand('timeline.clip.update', {
+      'clip_id': clipId,
+      'timeline_duration': entry['timeline_duration'],
+      'content': _contentArguments(content),
+      'settings': _settingsArguments(settingsWire, {
+        ...valueWire,
+        'audio': audio,
+      }),
+    }, session);
+  }
+
   /// Writes one track's state, starting from the state the project holds.
   ///
   /// `TrackState` is `deny_unknown_fields` and replaces the WHOLE state, so a command
