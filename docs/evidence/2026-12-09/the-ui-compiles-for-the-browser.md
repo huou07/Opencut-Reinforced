@@ -405,6 +405,40 @@ The projects screen needed no change at all: it already renders whatever
 `List<RecentProject>` the store returns and calls `onOpenRecentProject`, so one row is a
 screen with one row.
 
+## Booting the page, and the one error it still throws
+
+`flutter-web-build` compiles the target and `flutter-browser` runs units in it; neither
+mounts the app. `scripts/run_browser_boot.sh` does: it serves `build/web`, opens it in
+Chrome from `/__boot_probe.html` — a wrapper page in the same origin that listens for the
+app's `error` and `unhandledrejection` events and writes a verdict into its own DOM,
+because `--dump-dom` is the only channel a headless CLI run has — and reports two things:
+whether a view mounted, and whether the page threw on the way up.
+
+Measured on Debian 13 with Chromium:
+
+```
+BOOT mounted errors=1 :: error: Uncaught  @ http://127.0.0.1:47395/main.dart.js:7127
+```
+
+So **the engine mounts and the app draws**, and one uncaught error is still thrown with an
+empty message and no stack. `event.error` is absent and the stack is empty, which is why
+the message is `Uncaught ` and nothing more; `main.dart.js:7127` is a `throw` inside a
+dart2js helper, not the origin. The script is therefore **not** a gate lane — it is run by hand
+(`bash scripts/run_browser_boot.sh`) — rather than either hiding the defect behind a
+silent skip or keeping three hosts permanently red for a defect that is being chased.
+
+An in-process lane was tried first — `@TestOn('browser')`, `pumpWidget(OrApp(...))` — and
+abandoned for a measured reason: the browser runner hides the failure behind "Test failed.
+See exception logs above", `tester.takeException()` returns null, and `print` from the lane
+does reach the tool's output (all eight pumped frames printed) while the error does not.
+It also failed at *teardown*, not at mount, which is consistent with the probe: the tree
+mounts, then something asynchronous throws.
+
+Two suspects worth bisecting next, both reachable from the boot path:
+`apps/or_app/lib/shell/app_shell.dart:378` (`widget.exportCapabilityCache ?? ExportCapabilityCache()`)
+and `apps/or_app/lib/main.dart:185` (`workspaceReader: workspaceReader ?? readWorkspaceFromBridge`,
+whose default names a bridge function a browser does not have).
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the
