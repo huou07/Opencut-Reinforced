@@ -938,6 +938,36 @@ numerator arrives as an `int`. **Proven red** by removing the conversion: the la
 JsonUnsupportedObjectError`. Four existing lanes changed their expectations from
 `BigInt.from(5)` to `5` for the same reason — the number on the wire is a number.
 
+## The distance to a target, computed where the samples are
+
+The loudness correction is the first routed verb that is a *measurement*: the page receives
+frames, not samples, so `GET /api/preview/loudness?target=broadcast|streaming` asks the host.
+The answer is `{"correction": null}` when the meter has heard nothing worth measuring — not
+zero, because a programme with no audible content has no distance to a target and "already
+on target" would be a lie about a mix nobody heard — and a named refusal when the host has no
+meter at all (`WEB_LOUDNESS_UNSUPPORTED`), when the target is not one `or_core::LoudnessTarget::parse`
+takes (`WEB_INVALID_TARGET`, 400), or when the project cannot be read (`WEB_MIX_UNREADABLE`,
+whose message is a sentence because a person reads it in the panel).
+
+The arithmetic and the sentence are the engine's — `or_core::correction_for` and
+`or_core::correction_summary` — and `HostFrameRelay::loudness_correction` reads the master's
+own range from the project (`timeline.sequence.settings`) rather than remembering it, which is
+what the window's `preview_loudness_correction` does. So the page and the window cannot
+disagree about one mix, and there is no second wording to drift.
+
+The Dart enum gained `wireName` (`broadcast`, `streaming`): the two spellings
+`or_core::LoudnessTarget::parse` accepts, pinned by
+`apps/or_app/test/remote_loudness_test.dart::both targets are the spellings the engine parses`.
+`toWire()` maps to the FRB view and was not usable from the page — the alternative was a
+string literal at each call site, which is the copy this repository keeps finding.
+
+Lanes: `remote_loudness_test.dart` (a correction is the host's numbers and the engine's
+sentence; both targets; nothing measured is null; a refusal keeps its code),
+`crates/or_web/tests/server.rs::a_loudness_read_reaches_the_relay_and_names_the_target_it_was_asked_about`
+and `::an_unmeasured_mix_and_an_unknown_target_are_two_different_answers`. **Proven red** by
+deleting the override: `Unsupported operation: Symbol("previewLoudnessCorrection") is not
+routed to the host yet`.
+
 ## The meters, and a seek that would have thrown before it left the page
 
 Clearing the meter holds is the first routed verb that is not a command: the page cannot

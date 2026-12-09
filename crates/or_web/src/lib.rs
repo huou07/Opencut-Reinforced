@@ -16,6 +16,7 @@ pub use http::{
     parse_range, percent_decode, read_request, write_response,
 };
 pub use server::{
-    FrameError, FrameRequest, PreviewFrameHandler, PreviewStateSnapshot, TransportAction,
-    WebServer, WebServerConfig, WebServerError, WebServerStatus,
+    FrameError, FrameRequest, LoudnessCorrectionSnapshot, PreviewFrameHandler,
+    PreviewStateSnapshot, TransportAction, WebServer, WebServerConfig, WebServerError,
+    WebServerStatus,
 };

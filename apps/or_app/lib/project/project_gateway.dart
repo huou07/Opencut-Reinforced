@@ -786,15 +786,20 @@ class ProjectPreviewState {
 
 /// The delivery level a loudness correction aims at.
 enum ProjectLoudnessTarget {
-  broadcast('Broadcast', -23.0),
-  streaming('Streaming', -14.0);
+  broadcast('Broadcast', -23.0, 'broadcast'),
+  streaming('Streaming', -14.0, 'streaming');
 
-  const ProjectLoudnessTarget(this.label, this.lufs);
+  const ProjectLoudnessTarget(this.label, this.lufs, this.wireName);
 
   final String label;
 
   /// The published integrated loudness for this target, in LUFS.
   final double lufs;
+
+  /// How this target is spelled in a URL. The engine parses these two names
+  /// (`or_core::LoudnessTarget::parse`), and the window's own wire form maps to the same
+  /// two strings, so a page and a window ask about the same spec.
+  final String wireName;
 }
 
 /// What the master would have to do to land on a delivery target.

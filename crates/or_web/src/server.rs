@@ -106,6 +106,22 @@ pub struct FrameError {
 ///
 /// Implemented by the application crate, which owns the preview runtime and the
 /// PNG encoder. This crate stays free of both, and of the GPU.
+/// One delivery target's distance, in the numbers a page needs and nothing more.
+///
+/// The summary sentence is the ENGINE's (`or_core::correction_summary`), not a second
+/// wording produced here: the window and the page must read one sentence about one mix.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoudnessCorrectionSnapshot {
+    pub target: or_core::LoudnessTarget,
+    pub measured_lufs: f32,
+    pub distance_lu: f32,
+    pub gain_millidecibels: i32,
+    pub clamped: bool,
+    pub limiter_engaged: bool,
+    pub actionable: bool,
+    pub summary: String,
+}
+
 pub trait PreviewFrameHandler: Send + Sync {
     /// Renders one frame. Rendering is runtime activity: it must not change the
     /// project revision or write a history entry.
@@ -143,6 +159,24 @@ pub trait PreviewFrameHandler: Send + Sync {
         Err(FrameError {
             code: "WEB_METERS_UNSUPPORTED".to_owned(),
             message: "this host has no meters to reset".to_owned(),
+        })
+    }
+
+    /// How far the mix is from a delivery target, and what would land it there.
+    ///
+    /// A read, like [`Self::state`]: the measurement comes from the runtime that draws
+    /// this project and the master's own range comes from the project, so the page is
+    /// told the same distance the window would show. `None` when nothing has passed the
+    /// loudness gate — a programme with no audible content has no distance to a target,
+    /// and "already on target" would be a lie about a mix nobody has heard.
+    fn loudness_correction(
+        &self,
+        target: or_core::LoudnessTarget,
+    ) -> Result<Option<LoudnessCorrectionSnapshot>, FrameError> {
+        let _ = target;
+        Err(FrameError {
+            code: "WEB_LOUDNESS_UNSUPPORTED".to_owned(),
+            message: "this host has no loudness meter to read".to_owned(),
         })
     }
 }
@@ -378,6 +412,9 @@ fn route(request: &Request, context: &Context) -> Route {
         }
         if path == "/api/preview/state" {
             return Route::Respond(preview_state(context));
+        }
+        if path == "/api/preview/loudness" {
+            return Route::Respond(preview_loudness(request, context));
         }
         return Route::Respond(Response::error(
             404,
@@ -766,6 +803,54 @@ fn preview_meters(context: &Context) -> Response {
         Ok(state) => Response::json(200, state_json(state).to_string().into_bytes()),
         Err(error) => Response::error(409, &error.code, &error.message),
     }
+}
+
+/// How far this mix is from a target, or that nothing has been measured yet.
+fn preview_loudness(request: &Request, context: &Context) -> Response {
+    let Some(frames) = context.frames.as_ref() else {
+        return Response::error(
+            503,
+            "WEB_PREVIEW_ABSENT",
+            "this host has no preview runtime to measure",
+        );
+    };
+    // The default is the target the window defaults to, so a page that names nothing is
+    // told about the same spec the window would offer.
+    let target = match request.param("target") {
+        Some(name) => match or_core::LoudnessTarget::parse(name) {
+            Some(target) => target,
+            None => {
+                return Response::error(
+                    400,
+                    "WEB_INVALID_TARGET",
+                    "target must be broadcast or streaming",
+                );
+            }
+        },
+        None => or_core::LoudnessTarget::default(),
+    };
+    match frames.loudness_correction(target) {
+        Ok(correction) => Response::json(
+            200,
+            serde_json::json!({ "correction": correction.map(correction_json) })
+                .to_string()
+                .into_bytes(),
+        ),
+        Err(error) => Response::error(409, &error.code, &error.message),
+    }
+}
+
+fn correction_json(correction: LoudnessCorrectionSnapshot) -> serde_json::Value {
+    serde_json::json!({
+        "target": correction.target.wire_name(),
+        "measured_lufs": correction.measured_lufs,
+        "distance_lu": correction.distance_lu,
+        "gain_millidecibels": correction.gain_millidecibels,
+        "clamped": correction.clamped,
+        "limiter_engaged": correction.limiter_engaged,
+        "actionable": correction.actionable,
+        "summary": correction.summary,
+    })
 }
 
 fn state_json(state: PreviewStateSnapshot) -> serde_json::Value {

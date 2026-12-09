@@ -1009,6 +1009,164 @@ fn snapshot_at(playing: bool, numerator: i64, denominator: u32) -> PreviewStateS
     }
 }
 
+/// The distance to a target reaches the relay, and the page is told the target it asked
+/// about — with the engine's sentence rather than a second wording written here.
+#[test]
+fn a_loudness_read_reaches_the_relay_and_names_the_target_it_was_asked_about() {
+    struct Measured(std::sync::Arc<std::sync::Mutex<Vec<or_core::LoudnessTarget>>>);
+    impl PreviewFrameHandler for Measured {
+        fn frame_png(&self, _request: FrameRequest) -> Result<Vec<u8>, FrameError> {
+            Err(FrameError {
+                code: "WEB_PREVIEW_NOT_READY".to_owned(),
+                message: "this lane only measures".to_owned(),
+            })
+        }
+
+        fn loudness_correction(
+            &self,
+            target: or_core::LoudnessTarget,
+        ) -> Result<Option<or_web::LoudnessCorrectionSnapshot>, FrameError> {
+            self.0.lock().unwrap().push(target);
+            Ok(Some(or_web::LoudnessCorrectionSnapshot {
+                target,
+                measured_lufs: -18.0,
+                distance_lu: -5.0,
+                gain_millidecibels: -5000,
+                clamped: false,
+                limiter_engaged: false,
+                actionable: true,
+                summary: or_core::correction_summary(
+                    or_core::correction_for(-18.0, target, 0, None).unwrap(),
+                    target,
+                ),
+            }))
+        }
+    }
+
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let fixture = Fixture::new("web-preview-loudness");
+    let server = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+        },
+        Some(std::sync::Arc::new(Measured(std::sync::Arc::clone(&asked)))),
+    )
+    .unwrap();
+
+    let reply = request(
+        server.address(),
+        "GET /api/preview/loudness?target=streaming HTTP/1.1\r\n\r\n",
+        b"",
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    let correction = &decoded["correction"];
+    assert_eq!(correction["target"], "streaming");
+    assert_eq!(correction["measured_lufs"], -18.0);
+    assert_eq!(correction["gain_millidecibels"], -5000);
+    assert_eq!(correction["actionable"], true);
+    assert!(
+        correction["summary"]
+            .as_str()
+            .unwrap()
+            .contains("Streaming"),
+        "the sentence is the engine's, and it names the target it was asked about: {}",
+        correction["summary"]
+    );
+    assert_eq!(
+        *asked.lock().unwrap(),
+        vec![or_core::LoudnessTarget::Streaming],
+        "the page's target is the one the relay was given"
+    );
+
+    // A page that names no target is told about the one the window offers first.
+    let default = request(
+        server.address(),
+        "GET /api/preview/loudness HTTP/1.1\r\n\r\n",
+        b"",
+    );
+    assert_eq!(default.status, 200);
+    let decoded: serde_json::Value = serde_json::from_slice(&default.body).unwrap();
+    assert_eq!(decoded["correction"]["target"], "broadcast");
+}
+
+/// Nothing measured is not a failure and not a zero: the answer says so, and a target
+/// nobody publishes is refused by name rather than quietly treated as broadcast.
+#[test]
+fn an_unmeasured_mix_and_an_unknown_target_are_two_different_answers() {
+    struct Silent;
+    impl PreviewFrameHandler for Silent {
+        fn frame_png(&self, _request: FrameRequest) -> Result<Vec<u8>, FrameError> {
+            Err(FrameError {
+                code: "WEB_PREVIEW_NOT_READY".to_owned(),
+                message: "this lane measures nothing".to_owned(),
+            })
+        }
+
+        /// A meter that has heard nothing yet — not a host without a meter. The two are
+        /// different answers on purpose: one is `null`, the other is a named refusal.
+        fn loudness_correction(
+            &self,
+            _target: or_core::LoudnessTarget,
+        ) -> Result<Option<or_web::LoudnessCorrectionSnapshot>, FrameError> {
+            Ok(None)
+        }
+    }
+
+    let fixture = Fixture::new("web-preview-unmeasured");
+    let server = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+        },
+        Some(std::sync::Arc::new(Silent)),
+    )
+    .unwrap();
+
+    let reply = request(
+        server.address(),
+        "GET /api/preview/loudness HTTP/1.1\r\n\r\n",
+        b"",
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    assert!(
+        decoded["correction"].is_null(),
+        "a programme nobody has measured has no distance, so the answer is null rather than zero"
+    );
+
+    let refusal = request(
+        server.address(),
+        "GET /api/preview/loudness?target=podcast HTTP/1.1\r\n\r\n",
+        b"",
+    );
+    assert_eq!(refusal.status, 400);
+    let decoded: serde_json::Value = serde_json::from_slice(&refusal.body).unwrap();
+    assert_eq!(decoded["code"], "WEB_INVALID_TARGET");
+
+    let bare = Fixture::new("web-preview-no-meter");
+    let bare_server = start(&bare);
+    let absent = request(
+        bare_server.address(),
+        "GET /api/preview/loudness HTTP/1.1\r\n\r\n",
+        b"",
+    );
+    assert_eq!(absent.status, 503);
+}
+
 /// Clearing the meters is runtime activity: it reaches the relay and answers the same body
 /// the state route does, so a page needs one decoder for both.
 #[test]

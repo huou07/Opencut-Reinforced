@@ -677,6 +677,61 @@ class RemoteProjectGateway implements ProjectGateway {
     );
   }
 
+  /// How far the host's mix is from a delivery target, and what would land it there.
+  ///
+  /// A read: the measurement is the runtime's and the master's own range is the project's,
+  /// so the page cannot compute this from anything it holds. `null` means the host's meter
+  /// has heard nothing worth measuring — not that the mix is on target.
+  @override
+  Future<ProjectLoudnessCorrection?> previewLoudnessCorrection(
+    ProjectSessionHandle session, {
+    ProjectLoudnessTarget target = ProjectLoudnessTarget.broadcast,
+  }) async {
+    await ensureAttached();
+    final answer = await transport.get(
+      '/api/preview/loudness?target=${target.wireName}',
+    );
+    final refusal = answer['code'];
+    if (refusal is String) {
+      throw ProjectGatewayException(
+        refusal,
+        answer['message'] as String? ?? 'The host did not measure this mix.',
+      );
+    }
+    final correction = answer['correction'];
+    if (correction == null) return null;
+    if (correction is! Map) {
+      throw const ProjectGatewayException(
+        'WEB_MIX_UNREADABLE',
+        'The host answered about the mix in no shape this build understands.',
+      );
+    }
+    final fields = Map<String, Object?>.from(correction);
+    final measured = fields['measured_lufs'];
+    final distance = fields['distance_lu'];
+    final gain = fields['gain_millidecibels'];
+    final summary = fields['summary'];
+    if (measured is! num ||
+        distance is! num ||
+        gain is! int ||
+        summary is! String) {
+      throw const ProjectGatewayException(
+        'WEB_MIX_UNREADABLE',
+        'The host answered about the mix with numbers this build cannot read.',
+      );
+    }
+    return ProjectLoudnessCorrection(
+      target: target,
+      measuredLufs: measured.toDouble(),
+      distanceLu: distance.toDouble(),
+      gainMillidecibels: gain,
+      clamped: fields['clamped'] == true,
+      limiterEngaged: fields['limiter_engaged'] == true,
+      actionable: fields['actionable'] == true,
+      summary: summary,
+    );
+  }
+
   ProjectPreviewState _previewStateFrom(Map<String, Object?> answer) {
     // A refused verb answers `{"code": …, "message": …}` rather than a state. Raising it
     // here rather than reading on means a page that asked for a speed the window does not

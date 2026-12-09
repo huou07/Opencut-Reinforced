@@ -100,6 +100,17 @@ struct HostFrameRelay {
     session: or_ipc::SharedProjectHost,
 }
 
+/// The project could not be read well enough to answer about the mix.
+///
+/// The message is a sentence, because a person reads it in the loudness panel: a page that
+/// cannot measure must say which half failed rather than show a fragment of a log.
+fn unreadable(reason: impl std::fmt::Display) -> or_web::FrameError {
+    or_web::FrameError {
+        code: "WEB_MIX_UNREADABLE".to_owned(),
+        message: format!("The host could not read this mix. {reason}"),
+    }
+}
+
 impl PreviewFrameHandler for HostFrameRelay {
     /// Clears the meters on the one runtime that draws this project.
     ///
@@ -127,6 +138,65 @@ impl PreviewFrameHandler for HostFrameRelay {
     ///
     /// `status` is a read: it takes the same borrowed host the frame path takes, so the
     /// page and the window describe the same session at the same revision.
+    /// The distance to a delivery target, from the meter that draws this project.
+    ///
+    /// The measurement is the runtime's and the master's own range is the project's,
+    /// read here rather than remembered: the bridge method (`preview_loudness_correction`)
+    /// does exactly this, and the arithmetic and the sentence are `or_core`'s, so the page
+    /// cannot disagree with the window about one mix.
+    fn loudness_correction(
+        &self,
+        target: or_core::LoudnessTarget,
+    ) -> Result<Option<or_web::LoudnessCorrectionSnapshot>, or_web::FrameError> {
+        let borrowed = self.session.borrowed_host();
+        let snapshot = self.runtime.status(&borrowed).map_err(|error| {
+            let refusal = super::project_preview::preview_bridge_error(error);
+            or_web::FrameError {
+                code: refusal.code,
+                message: refusal.message,
+            }
+        })?;
+        let Some(measured) = snapshot
+            .loudness
+            .and_then(|loudness| loudness.integrated_lufs)
+        else {
+            return Ok(None);
+        };
+        let described = self.session.describe().map_err(unreadable)?;
+        let settings = match self.session.application(or_core::ApplicationRequest::Query(
+            or_core::QueryEnvelope::timeline_sequence_settings(
+                described.summary.project_id,
+                described.summary.project_instance_id,
+            ),
+        )) {
+            Ok(or_core::ApplicationResponse::Query(result)) => result
+                .timeline_sequence_settings
+                .ok_or_else(|| unreadable("the sequence settings query answered nothing"))?,
+            Ok(_) => {
+                return Err(unreadable(
+                    "the sequence settings query answered something else",
+                ));
+            }
+            Err(error) => return Err(unreadable(error.to_string())),
+        };
+        Ok(or_core::correction_for(
+            measured,
+            target,
+            settings.master.gain_millidecibels(),
+            settings.master.ceiling_millidecibels(),
+        )
+        .map(|correction| or_web::LoudnessCorrectionSnapshot {
+            target,
+            measured_lufs: measured,
+            distance_lu: correction.distance_lu,
+            gain_millidecibels: correction.gain_millidecibels,
+            clamped: correction.clamped,
+            limiter_engaged: correction.limiter_engaged,
+            actionable: correction.is_actionable(),
+            summary: or_core::correction_summary(correction, target),
+        }))
+    }
+
     fn state(&self) -> Option<or_web::PreviewStateSnapshot> {
         let borrowed = self.session.borrowed_host();
         let snapshot = self.runtime.status(&borrowed).ok()?;
