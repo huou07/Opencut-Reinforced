@@ -54,11 +54,14 @@ in `"skipped"` instead of reporting a pass it did not earn.
 asserts `1 == 1` and carries `@TestOn('browser')`; the gate runs it first through
 `scripts/run_browser_lanes.sh --canary`, and a host where even that cannot load is recorded
 as `"skipped": ["flutter-browser"]` by measurement rather than by a host-specific setting.
-If the canary passes, every later browser failure is a real one. Windows is in that state
-today: at `3463c075` and at `cd9b9ca0` the canary answered
-`File modified during build. Build must be rerun.` and then
-`Connection closed before test suite loaded.`, so the lane is skipped there while Debian and
-macOS run it in full.
+If the canary passes, every later browser failure is a real one. Any canary failure counts as a
+host-level answer — including the timeout measured on the Windows host, which printed
+`File modified during build. Build must be rerun.` and then hung until `timeout` killed it
+(exit 124) — while exit status 1 from the lane script itself (an empty lane list) is a real
+problem and fails the gate. Windows is in that state today: at `3463c075` and `cd9b9ca0` the
+canary answered `File modified during build. Build must be rerun.` then
+`Connection closed before test suite loaded.`, and at `445e787d` it hung to the 300 s bound, so
+the lane is skipped there while Debian and macOS run it in full.
 
 Two verdicts, not one. `passed` means every lane ran and passed; **`partial` means some
 lanes did not run on this host at all** and the report names them in `"skipped"`. A host

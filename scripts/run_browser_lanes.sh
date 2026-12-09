@@ -64,6 +64,11 @@ for file in "${files[@]}"; do
   if command -v timeout >/dev/null 2>&1; then
     if ! timeout "$bound" flutter test --platform chrome --no-pub "$file"; then
       if [[ "$file" == "$canary" ]]; then
+        # ANY failure of a lane that only asserts `1 == 1` is a statement about the host,
+        # including the one measured on the Windows host 2026-12-09: it printed
+        # `File modified during build. Build must be rerun.` and then hung until the bound
+        # killed it (`timeout` exit 124). Reporting that as a product failure made the gate
+        # red for five revisions over a lane whose only assertion is a constant.
         echo "this host cannot load a browser suite at all: $canary" >&2
         exit 78
       fi

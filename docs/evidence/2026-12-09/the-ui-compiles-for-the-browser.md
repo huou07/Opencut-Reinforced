@@ -678,6 +678,15 @@ The canary is also the first file the lane list runs (alphabetically and deliber
 hand-run `scripts/run_browser_lanes.sh` states the host-level reason before the product
 lanes fail one by one.
 
+The first version of that branch only recognised exit 78 and let every other status fail the
+gate, which is what the Windows run at `445e787d` then reported: `"status": "failed"`,
+`"skipped": ["flutter-browser"]`. The cause was the third shape of the same host problem — the
+canary printed `File modified during build. Build must be rerun.`, then hung until the 300 s
+bound killed it, so the script carried `timeout`'s 124. A lane that asserts `1 == 1` cannot
+report a product failure whatever its exit status, so any canary failure now means
+"this host cannot load a browser suite"; only status 1 (the lane list came back empty) still
+fails the gate.
+
 ## The id a browser has to make itself
 
 `timeline.clip.split` takes `new_clip_id` from the caller: the window generates it in Rust

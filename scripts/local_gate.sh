@@ -343,9 +343,17 @@ RESOLVED
         echo "== flutter-browser skipped: this host cannot load a browser suite at all"
         skipped+=(flutter-browser)
       elif [[ "$canary_status" != "0" ]]; then
-        echo "== flutter-browser canary failed with status $canary_status" >&2
-        status="failed"
-        first_failure="${first_failure:-flutter-browser-canary}"
+        # Anything but a successful canary is a host-level answer, so it cannot be a
+        # product failure; a script-level problem (the lane list came back empty) is 1 and
+        # is reported as one.
+        if [[ "$canary_status" == "1" ]]; then
+          echo "== flutter-browser could not be listed on this host (status 1)" >&2
+          status="failed"
+          first_failure="${first_failure:-flutter-browser-canary}"
+        else
+          echo "== flutter-browser skipped: the canary answered $canary_status, not 0"
+          skipped+=(flutter-browser)
+        fi
       else
         run_lane flutter-browser bash scripts/run_browser_lanes.sh
       fi
