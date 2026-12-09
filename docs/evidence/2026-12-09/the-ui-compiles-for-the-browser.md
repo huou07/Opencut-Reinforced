@@ -362,6 +362,31 @@ The interfaces' five fakes in the test tree each gained one line
 (`events() => const Stream.empty()`), which is the cost of putting the stream on the
 transport instead of inventing a second interface for it.
 
+## Compiling the browser target is a lane, because analyze is not the same reader
+
+`controller.onCancel = source.close;` passed `flutter analyze` and failed the web
+compiler with `Tear-offs of external extension type interop member 'close' are
+disallowed`. The only lane that saw it was `flutter-browser`, after two hosts had
+already gone red. So the gate now has a **`flutter-web-build`** lane:
+`flutter build web --no-pub --no-tree-shake-icons --no-wasm-dry-run`, measured at 18 s
+cold and under 1 s incremental on Debian 13.
+
+Red proof, run before committing the lane: with the tear-off put back, the lane fails
+with `Error: Failed to compile application for the Web.`; restored, it prints
+`✓ Built build/web`.
+
+## The web gateway is a gateway now, not a thrown exception
+
+`project_gateway_factory_web.dart` returned an `UnsupportedError` whose message pointed
+at the plan. It now returns `RemoteProjectGateway(transport: WebSurfaceTransport())`:
+attaching is lazy, so the factory stays synchronous, and a host that is still starting is
+a sentence on the first call rather than a page that could not be constructed at all.
+
+What the page can do today: read tracks, clips, sequence settings, the media page and the
+preview state; save and checkpoint; hear changes. Everything else throws an
+`UnsupportedError` that names the plan, so the first screen that needs one says which —
+which is the list the next increment should be built from rather than guessed.
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the

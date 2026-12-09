@@ -297,6 +297,14 @@ RESOLVED
     # eleven minutes on the Mac. The lock file is real; what it was waiting for was a
     # `pub get` that could never finish.
     run_lane flutter-analyze bash -c "cd apps/or_app && flutter analyze --no-pub"
+    # The browser target, compiled. `flutter analyze` reads Dart; the web compiler reads
+    # Dart AND the interop it produces, and they disagree: on 2026-12-09
+    # `controller.onCancel = source.close;` passed analyze and failed here with
+    # "Tear-offs of external extension type interop member 'close' are disallowed". The
+    # browser lanes below are what caught it, after the gate had already gone red on two
+    # hosts. 18 s on Debian 13, and it is the only lane that compiles the target the
+    # product now ships.
+    run_lane flutter-web-build bash -c "cd apps/or_app && flutter build web --no-pub --no-tree-shake-icons --no-wasm-dry-run"
     # `--concurrency=8` because the default is one engine per core and twenty do not fit this
     # host: the tool sits in futex_do_wait while a flutter_tester never starts. Measured on
     # the same 1123 lanes: concurrency 1 = 152 s, 8 = 78 s, default = hangs.
@@ -326,11 +334,11 @@ RESOLVED
       echo "   stage an FFmpeg prefix, and an unresolved tree fails the two lanes with 37 000"
       echo "   undefined names rather than with the fact that it was never resolved."
     } >&2
-    skipped+=(flutter-analyze flutter-tests flutter-browser)
+    skipped+=(flutter-analyze flutter-web-build flutter-tests flutter-browser)
   fi
 else
   echo "== flutter lanes skipped: flutter is not on PATH"
-  skipped+=(flutter-static flutter-analyze flutter-tests flutter-browser)
+  skipped+=(flutter-static flutter-analyze flutter-web-build flutter-tests flutter-browser)
 fi
 
 if [[ "${OR_LOCAL_GATE_LIGHT:-0}" != "1" ]]; then

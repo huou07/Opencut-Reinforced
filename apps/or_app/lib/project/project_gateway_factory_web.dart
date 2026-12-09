@@ -1,15 +1,19 @@
 import 'project_gateway.dart';
+import 'remote_project_gateway.dart';
+import 'web_surface_transport.dart';
 
-/// The gateway a browser uses.
+/// The gateway a browser uses: the host's own project, over the surface that served
+/// this page.
 ///
-/// There is none yet: the seam exists so the desktop UI compiles for the web and
-/// the missing piece is named in one place instead of being spread over every
-/// call site. `RemoteProjectGateway` is written and tested; what it still lacks is
-/// a transport wired into the host surface, which is the next step in
-/// `docs/architecture/remote-web-shares-the-window.md`.
-ProjectGateway createProjectGateway() => throw UnsupportedError(
-  'the browser surface attaches asynchronously: '
-  'attachToHostSurface(WebSurfaceTransport()) is written and tested, and the '
-  'window has to hand it a session. See '
-  'docs/architecture/remote-web-shares-the-window.md',
-);
+/// The returned gateway attaches lazily — `openProject` reads `/api/session` and takes
+/// the project the window already has open — so this stays synchronous, and a host that
+/// is still starting is a sentence on the first call rather than a page that could not
+/// be constructed.
+///
+/// What it does not cover yet is a list, not a guess: every method it has not routed
+/// throws an `UnsupportedError` that names
+/// `docs/architecture/remote-web-shares-the-window.md`, so the first screen that needs
+/// one says exactly which. The read path is at
+/// `docs/evidence/2026-12-09/the-ui-compiles-for-the-browser.md`.
+ProjectGateway createProjectGateway() =>
+    RemoteProjectGateway(transport: WebSurfaceTransport());
