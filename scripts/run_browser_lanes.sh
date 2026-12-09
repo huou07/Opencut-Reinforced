@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# The lanes that only mean something in a browser.
+#
+# `flutter test --platform chrome <file>` compiles the file to JavaScript and runs it
+# in Chrome, which is the only way to exercise code whose platform is the browser:
+# `localStorage`, `window`, `kIsWeb`, and the `BigInt` spelling of a Rust `i64`. A
+# lane that cannot run where the code runs proves nothing, so those files carry
+# `@TestOn('browser')` and are collected here rather than listed twice.
+#
+# Why this exists at all: on 2026-12-09 `flutter build web` went from "not configured
+# for the web" to compiling, and a compile is not a test. The first browser run of
+# `test/editor_settings_test.dart` failed three of five lanes with
+# "Unsupported operation: _Namespace" — the settings store asking `path_provider` for
+# a directory the browser does not have. This lane is what notices that class of
+# mistake, and what will notice it again.
+#
+# Kept out of `scripts/local_gate.sh`'s light set on purpose: it needs a browser on
+# every host, and a host without one must say so rather than pass.
+set -euo pipefail
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd -- "$script_dir/.." && pwd)
+cd "$root/apps/or_app"
+
+if [[ -z "${CHROME_EXECUTABLE:-}" ]]; then
+  # macOS and Windows are found by the Flutter tool itself; a Linux host usually is
+  # not, because Chromium is installed as `chromium` rather than `google-chrome`.
+  for candidate in google-chrome google-chrome-stable chromium chromium-browser; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+      found="$(command -v "$candidate")"
+      export CHROME_EXECUTABLE="$found"
+      break
+    fi
+  done
+fi
+
+files=()
+while IFS= read -r file; do
+  files+=("$file")
+done < <(grep -rl --include='*_test.dart' "@TestOn('browser')" test | sort)
+
+if [[ ${#files[@]} -eq 0 ]]; then
+  echo "no browser lanes found: nothing under apps/or_app/test declares @TestOn('browser')" >&2
+  exit 1
+fi
+
+echo "== browser lanes: ${files[*]} (CHROME_EXECUTABLE=${CHROME_EXECUTABLE:-<discovered by flutter>})"
+flutter test --platform chrome --no-pub "${files[@]}"

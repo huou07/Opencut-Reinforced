@@ -48,6 +48,37 @@ uses the revision the last answer reported (not the one it attached with), and t
 a method with no route throws an `UnsupportedError` naming the document that
 explains what is left.
 
+## The first thing a browser said, and what it cost to answer
+
+A compile is not a test, so the same day the build started passing, the existing
+lanes were run *in* a browser: `flutter test --platform chrome` with Chromium on
+Debian. `test/editor_settings_test.dart` answered
+`00:00 +2 -3: Some tests failed.` — three of five lanes dead with
+`Unsupported operation: _Namespace`, which is `path_provider` asking for a support
+directory a browser does not have.
+
+The three failures are file-system lanes by construction (`Directory.systemTemp` in
+the test body), so the answer had two halves:
+
+- **The seam.** `apps/or_app/lib/production/editor_settings_factory.dart` is a
+  conditional export: native returns the file-backed store, the browser returns the
+  same store with a loader and a saver over `localStorage`
+  (`editor_settings_factory_web.dart`, key `or.editor-settings.json`). The store
+  itself is untouched — its `loader`/`saver` hooks already existed for tests.
+  `package:web` becomes a direct dependency at the version the lockfile already
+  carried transitively (1.1.1), and the four `EditorSettingsStore()` call sites ask
+  the factory instead.
+- **The lanes.** `apps/or_app/test/editor_settings_web_test.dart` carries
+  `@TestOn('browser')` and covers what the file lanes cannot: the surface is on by
+  default and turning it off survives a second store, a stored value from before the
+  keys existed reads as on, and a value that cannot be parsed is a default rather
+  than a refusal. Three lanes, green in Chromium on Debian.
+
+They are run by `scripts/run_browser_lanes.sh`, which collects every file declaring
+`@TestOn('browser')` so a future browser lane joins without a second list, and by a
+new `flutter-browser` lane in `scripts/local_gate.sh` — because the gate is where a
+host with no browser must say so instead of passing.
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the

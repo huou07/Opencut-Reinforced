@@ -14,6 +14,7 @@ import 'project/project_gateway_factory.dart';
 import 'rust_core_gateway.dart';
 import 'production/delivery_memory.dart';
 import 'production/editor_settings.dart';
+import 'production/editor_settings_factory.dart';
 import 'project/export_capability.dart';
 import 'screens/workspace_panel.dart';
 import 'library/catalogue_bytes.dart';
@@ -45,7 +46,7 @@ Future<void> main() async {
   // preference must reach Rust before the first preview. Failure is not fatal:
   // automatic selection still opens a device.
   try {
-    final settings = await EditorSettingsStore().load();
+    final settings = await defaultEditorSettingsStore().load();
     await RustCoreGateway().setGraphicsPreference(settings.graphicsBackend);
   } catch (error) {
     stderr.writeln('Could not apply the graphics backend preference: $error');

@@ -26,6 +26,7 @@ import '../production/speech_model_choice.dart';
 import '../library/text_presets.dart';
 import '../design/or_spacing.dart';
 import '../production/editor_settings.dart';
+import '../production/editor_settings_factory.dart';
 import '../updates/system_check.dart';
 import '../project/export_capability.dart';
 import '../project/export_profile.dart';
@@ -371,7 +372,7 @@ class _AppShellState extends State<AppShell> {
   HostFacts? _hostFacts;
   ExportCapability? _capability;
   late final EditorSettingsStore _editorSettingsStore =
-      widget.editorSettingsStore ?? EditorSettingsStore();
+      widget.editorSettingsStore ?? defaultEditorSettingsStore();
   late final ExportCapabilityCache _exportCapability =
       widget.exportCapabilityCache ?? ExportCapabilityCache();
   late final TemplatePreviews _templatePreviews =

@@ -101,9 +101,12 @@ things were in the way, and each one was a real defect rather than a missing fea
 What is still missing, in order: the transport wired to the host surface (a
 `RemoteProjectTransport` over `fetch`/SSE), the local stores that use `dart:io`
 (`PersistentRecentProjectStore`, `session_restore`, `path_provider`-backed
-directories) which compile for the web but throw when used, and then stage S2 — the
-`scripts/ui_scenarios/*.json` lanes against the web build, which is what will decide
-whether "the same UI" is true feature by feature.
+directories) which compile for the web but throw when used — the settings store is
+the first one answered (`production/editor_settings_factory.dart`, `localStorage`),
+and `flutter test --platform chrome` is the harness that found it; and then stage S2,
+the `scripts/ui_scenarios/*.json` lanes against the web build, which is what will
+decide whether "the same UI" is true feature by feature. `scripts/run_browser_lanes.sh`
+and the `flutter-browser` gate lane are the start of that harness.
 
 ## The wrong road, named so it is not taken
 

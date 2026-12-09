@@ -33,6 +33,7 @@ import 'editor_tool_actions.dart';
 import '../motion/motion_library_controller.dart';
 import '../motion/motion_starters.dart';
 import '../production/editor_settings.dart';
+import '../production/editor_settings_factory.dart';
 import '../motion/motion_library_models.dart';
 import '../motion/motion_library_panel.dart';
 import '../project/project_gateway.dart';
@@ -763,7 +764,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   );
   _RightPanelTab _rightPanelTab = _RightPanelTab.inspector;
   late final EditorSettingsStore _editorSettings =
-      widget.editorSettingsStore ?? EditorSettingsStore();
+      widget.editorSettingsStore ?? defaultEditorSettingsStore();
 
   /// The whole preference file as last read or written.
   ///

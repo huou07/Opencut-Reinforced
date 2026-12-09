@@ -8,6 +8,7 @@ import '../design/or_typography.dart';
 import '../design/or_spacing.dart';
 import '../production/cloud_voice_settings_panel.dart';
 import '../production/editor_settings.dart';
+import '../production/editor_settings_factory.dart';
 import '../production/narration_settings.dart';
 import '../production/narration_settings_dialog.dart';
 import '../assistant/assistant_controller.dart';
@@ -107,7 +108,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final NarrationSettingsStore _narrationStore =
       widget.narrationSettingsStore ?? NarrationSettingsStore();
   late final EditorSettingsStore _editorStore =
-      widget.editorSettingsStore ?? EditorSettingsStore();
+      widget.editorSettingsStore ?? defaultEditorSettingsStore();
   NarrationSettings? _narration;
   EditorSettings _editorSettings = const EditorSettings();
 

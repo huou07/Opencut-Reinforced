@@ -301,6 +301,11 @@ RESOLVED
     # host: the tool sits in futex_do_wait while a flutter_tester never starts. Measured on
     # the same 1123 lanes: concurrency 1 = 152 s, 8 = 78 s, default = hangs.
     run_lane flutter-tests bash -c "cd apps/or_app && flutter test --concurrency=8 --no-pub"
+    # The browser lanes: `flutter test --platform chrome` on the files that declare
+    # @TestOn('browser'). Without this the web platform compiles and nothing proves it
+    # runs — the first browser run of the settings lanes failed three of five with
+    # "Unsupported operation: _Namespace".
+    run_lane flutter-browser bash scripts/run_browser_lanes.sh
   else
       {
       echo "== flutter analyze and test skipped: apps/or_app/.dart_tool/package_config.json is"
@@ -309,11 +314,11 @@ RESOLVED
       echo "   stage an FFmpeg prefix, and an unresolved tree fails the two lanes with 37 000"
       echo "   undefined names rather than with the fact that it was never resolved."
     } >&2
-    skipped+=(flutter-analyze flutter-tests)
+    skipped+=(flutter-analyze flutter-tests flutter-browser)
   fi
 else
   echo "== flutter lanes skipped: flutter is not on PATH"
-  skipped+=(flutter-static flutter-analyze flutter-tests)
+  skipped+=(flutter-static flutter-analyze flutter-tests flutter-browser)
 fi
 
 if [[ "${OR_LOCAL_GATE_LIGHT:-0}" != "1" ]]; then
