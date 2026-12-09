@@ -7,8 +7,6 @@
 library;
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:or_app/production/editor_settings.dart';
-import 'package:or_app/production/editor_settings_factory.dart';
 import 'package:or_app/production/editor_settings_factory_web.dart';
 import 'package:web/web.dart' as web;
 

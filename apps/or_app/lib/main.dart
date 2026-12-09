@@ -10,6 +10,7 @@ import 'design/or_theme.dart';
 import 'project/project_file_picker.dart';
 import 'project/project_gateway.dart';
 import 'project/recent_projects.dart';
+import 'project/recent_projects_factory.dart';
 import 'project/project_gateway_factory.dart';
 import 'rust_core_gateway.dart';
 import 'production/delivery_memory.dart';
@@ -173,8 +174,7 @@ class OrApp extends StatelessWidget {
         projectGateway: projectGateway ?? createProjectGateway(),
         projectFilePicker:
             projectFilePicker ?? createDefaultProjectFilePicker(),
-        recentProjectStore:
-            recentProjectStore ?? PersistentRecentProjectStore(),
+        recentProjectStore: recentProjectStore ?? defaultRecentProjectStore(),
         audioCleanupDirectory: audioCleanupDirectory,
         editorSettingsStore: editorSettingsStore,
         exportCapabilityCache: exportCapabilityCache,
