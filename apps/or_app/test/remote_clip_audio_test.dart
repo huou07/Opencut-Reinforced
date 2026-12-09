@@ -167,6 +167,66 @@ void main() {
     );
   });
 
+  test('a playback rate writes the length the engine will check', () async {
+    final host = _Host(_fixture());
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    final current = await gateway.summary(session);
+
+    await gateway.updateTimelineClipPlaybackRate(
+      session,
+      current,
+      trackId: _track,
+      clipId: _clip,
+      rate: const ProjectRationalRate(2, 1),
+    );
+
+    final arguments = _sentArguments(host);
+    expect(arguments['clip_id'], _clip);
+    expect(
+      arguments['timeline_duration'],
+      {'numerator': 1, 'denominator': 4},
+      reason:
+          'measured on the CLI: a source span of 1/2 played at 2/1 is 1/4, and the '
+          'engine refuses the write if the two disagree',
+    );
+    final content = arguments['content']! as Map<String, Object?>;
+    expect((content['media']! as Map<String, Object?>)['playback_rate'], {
+      'numerator': 2,
+      'denominator': 1,
+    });
+    expect(
+      (content['media']! as Map<String, Object?>)['source_range'],
+      (_entry()['content']! as Map<String, Object?>)['source_range'],
+      reason: 'the source span is what the clip reads, not what it plays',
+    );
+  });
+
+  test('a rate on a clip that holds no media is refused by name', () async {
+    final host = _Host(_fixture());
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    final current = await gateway.summary(session);
+
+    await expectLater(
+      gateway.updateTimelineClipPlaybackRate(
+        session,
+        current,
+        trackId: _track,
+        clipId: _clip,
+        rate: const ProjectRationalRate(0, 1),
+      ),
+      throwsA(
+        isA<ProjectGatewayException>().having(
+          (error) => error.code,
+          'code',
+          'WEB_CLIP_RATE_INVALID',
+        ),
+      ),
+    );
+    expect(host.commands, isEmpty);
+  });
+
   test('a stage this page cannot restate is refused by name', () async {
     final host = _Host(_fixture());
     final gateway = RemoteProjectGateway(transport: host);

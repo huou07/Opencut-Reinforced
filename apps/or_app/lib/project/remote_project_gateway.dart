@@ -997,6 +997,76 @@ class RemoteProjectGateway implements ProjectGateway {
     }, session);
   }
 
+  /// Sets how fast a media clip consumes its source, and the length that follows from it.
+  ///
+  /// The engine validates the pair: a clip's `timeline_duration` must be exactly
+  /// `source_range.duration × denominator / numerator`, and it refuses the write otherwise
+  /// (`playback_rate.apply(clip.timeline_duration) != Some(source_range.duration())` in
+  /// `crates/or_core/src/application/timeline.rs`). So the length is computed here in exact
+  /// integers and reduced, rather than left for the host to guess: measured on 2026-12-10,
+  /// `or timeline set-clip-playback --rate 2/1` on a clip whose source spans `1/2` writes
+  /// `timeline_duration: 1/4`.
+  @override
+  Future<ProjectActionResult> updateTimelineClipPlaybackRate(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required ProjectRationalRate rate,
+  }) async {
+    if (rate.numerator <= 0 || rate.denominator <= 0) {
+      throw ProjectGatewayException(
+        'WEB_CLIP_RATE_INVALID',
+        'a playback rate is two positive whole numbers, and this one is '
+            '${rate.numerator}/${rate.denominator}',
+      );
+    }
+    final entry = await _clipEntry(trackId, clipId);
+    final content = entry['content'];
+    final settingsWire = entry['settings'];
+    final valueWire = settingsWire is Map<String, Object?>
+        ? settingsWire['value']
+        : null;
+    if (content is! Map<String, Object?> ||
+        settingsWire is! Map<String, Object?> ||
+        valueWire is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_CLIP_UNREADABLE',
+        'the host described a clip this page cannot restate',
+      );
+    }
+    if (content['type'] != 'media') {
+      throw ProjectGatewayException(
+        'WEB_CLIP_RATE_NEEDS_MEDIA',
+        'a playback rate belongs to a media clip, and this one holds '
+            '${content['type']}',
+      );
+    }
+    final source = content['source_range'];
+    final sourceDuration = _rational(
+      source is Map<String, Object?> ? source['duration'] : null,
+    );
+    final numerator = sourceDuration.numerator * BigInt.from(rate.denominator);
+    final denominator =
+        BigInt.from(sourceDuration.denominator) * BigInt.from(rate.numerator);
+    final divisor = numerator.gcd(denominator);
+    return _actionFromCommand('timeline.clip.update', {
+      'clip_id': clipId,
+      'timeline_duration': {
+        'numerator': numerator ~/ divisor,
+        'denominator': (denominator ~/ divisor).toInt(),
+      },
+      'content': _contentArguments({
+        ...content,
+        'playback_rate': {
+          'numerator': rate.numerator,
+          'denominator': rate.denominator,
+        },
+      }),
+      'settings': _settingsArguments(settingsWire, valueWire),
+    }, session);
+  }
+
   /// Writes one track's state, starting from the state the project holds.
   ///
   /// `TrackState` is `deny_unknown_fields` and replaces the WHOLE state, so a command

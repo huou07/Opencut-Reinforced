@@ -938,6 +938,28 @@ numerator arrives as an `int`. **Proven red** by removing the conversion: the la
 JsonUnsupportedObjectError`. Four existing lanes changed their expectations from
 `BigInt.from(5)` to `5` for the same reason — the number on the wire is a number.
 
+## A rate, and the length the engine checks against it
+
+`updateTimelineClipPlaybackRate` is the second control family through the same route, and it
+carries a constraint the audio family did not: the engine validates that a clip's
+`timeline_duration` equals `source_range.duration × denominator / numerator` and refuses the
+write when the two disagree —
+
+```rust
+|| playback_rate.apply(clip.timeline_duration).ok() != Some(source_range.duration())
+```
+
+(`crates/or_core/src/application/timeline.rs`). So the page computes the length in exact
+integers and reduces it rather than sending a guess. Measured against the CLI on 2026-12-10:
+a source span of `1/2` at rate `2/1` writes `1/4`, and at rate `1/2` writes `1/1` — both are
+what `a/2 × den/num` reduced gives.
+
+Lanes: `apps/or_app/test/remote_clip_audio_test.dart::a playback rate writes the length the
+engine will check` (the exact duration, the rate under the content's `media` key, the source
+span untouched) and `::a rate on a clip that holds no media is refused by name`.
+**Proven red** by sending the source span as the length: `Expected: {'numerator': 1,
+'denominator': 4} / Actual: {'numerator': 1, 'denominator': 2}`.
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the
