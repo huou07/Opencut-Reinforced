@@ -925,7 +925,20 @@ class _Runner {
             continue;
           }
           position.jumpTo(next);
-          await _settle();
+          // ONE pump, not `_settle()`. A lazy list builds the rows a jump
+          // reveals on the next layout, which is one pump away, while `_settle`
+          // is twenty pumped frames each followed by a real 8 ms delay --
+          // 0.2-0.5 s. Twenty of those per 320 px step is what made the travel
+          // loop unable to finish: measured 2026-12-09, `audio-eq` at
+          // `text_scale: 3.0` answered `step 14 (scroll_until) timeout: {'key':
+          // 'inspector-eq-toggle'} - timed out after 48000 ms` while the same
+          // step with a 120 s budget PASSED, i.e. the row was reachable and the
+          // harness was crawling. The expensive settle is still what concludes:
+          // once after the loop, so a row that arrives late is not called absent.
+          await tester.pump();
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 8)),
+          );
         }
         if (target.evaluate().isEmpty) {
           // The list can sit at its end while rows are still being laid out: a

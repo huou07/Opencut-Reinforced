@@ -8497,6 +8497,41 @@ the same claim.
 **Verified**: `flutter analyze --no-pub lib` → `No issues found!`; `flutter test --no-pub
 --concurrency=8` → `+1357 ~6`.
 
+## 161. The travel loop settled twenty frames per 320 px, so a deep row timed out instead of being reached
+
+The 3.0 campaign found `audio-eq` failing at `step 14 (scroll_until) timeout: {'key':
+'inspector-eq-toggle'} - timed out after 48000 ms (selector {key: inspector-eq-toggle} in
+inspector-scroll)` — a sentence §157 made possible, which is why it could be diagnosed at all.
+
+The row was there. The same step with `budget_ms: 120000` PASSED, and `audio-eq` at 1.0 passes with
+the default budget, so this was neither a product defect nor an absent control: it was the harness
+crawling. `scroll_until` jumped the list by 320 px and then called `_settle()` once per step, and
+`_settle()` is twenty pumped frames each followed by a real 8 ms delay — 0.2–0.5 s per 320 px. At
+3.0 the inspector's rows are several times taller, so the EQ toggle is several times further down,
+and 256 steps of that cannot finish inside the guard (`budget + 40 000` = 48 s).
+
+A lazy list builds the rows a jump reveals on the next LAYOUT, which is one pump away. The loop now
+does that:
+
+```dart
+position.jumpTo(next);
+await tester.pump();
+await tester.runAsync(
+  () => Future<void>.delayed(const Duration(milliseconds: 8)),
+);
+```
+
+The expensive settle did not go away, it moved to where it belongs: it still runs once after the
+loop, before "the row is absent" is concluded, so a row that arrives late is still found. And the
+"not yet" paths keep their real waits — a scroll view that has not appeared and an extent that is
+still zero both pump and sleep until the budget expires.
+
+**Measured**: `audio-eq` at `text_scale: 3.0`, default 8 000 ms budget → PASS (was a 48 s timeout).
+Both failure paths still fail, and with their own sentences:
+`scroll_until: the scroll view inspector-scroll never appeared` (a witness whose scroll view is never
+drawn) and `scroll_until: no widget matched {key: inspector-never-drawn}` (a witness with a real
+inspector scroll view and a row that is never built).
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See
