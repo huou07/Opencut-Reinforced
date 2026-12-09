@@ -37,6 +37,10 @@ class _Host implements RemoteProjectTransport {
       'name': result['name'],
     };
   }
+
+  @override
+  Stream<Map<String, Object?>> events() =>
+      const Stream<Map<String, Object?>>.empty();
 }
 
 Map<String, Object?> _fixture() {

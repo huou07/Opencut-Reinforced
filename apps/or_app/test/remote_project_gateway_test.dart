@@ -36,6 +36,10 @@ class _RecordingTransport implements RemoteProjectTransport {
     if (error != null) throw error;
     return answers[path] ?? const {};
   }
+
+  @override
+  Stream<Map<String, Object?>> events() =>
+      const Stream<Map<String, Object?>>.empty();
 }
 
 RemoteProjectGateway _gateway(

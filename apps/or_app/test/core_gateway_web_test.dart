@@ -26,6 +26,9 @@ class _Answers implements RemoteProjectTransport {
     String path,
     Map<String, Object?> body,
   ) async => const {};
+  @override
+  Stream<Map<String, Object?>> events() =>
+      const Stream<Map<String, Object?>>.empty();
 }
 
 void main() {

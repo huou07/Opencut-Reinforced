@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
 
@@ -19,6 +20,9 @@ class WebSurfaceTransport implements RemoteProjectTransport {
 
   @override
   Future<Map<String, Object?>> get(String path) => _send(path, null);
+
+  @override
+  Stream<Map<String, Object?>> events() => hostEvents();
 
   @override
   Future<Map<String, Object?>> post(String path, Map<String, Object?> body) =>
@@ -55,5 +59,41 @@ class WebSurfaceTransport implements RemoteProjectTransport {
       );
     }
     return decoded;
+  }
+}
+
+/// The host's announcements over `EventSource`.
+///
+/// The browser reconnects on its own, which is the behaviour a surface wants: the page
+/// is a long-lived view of a window that may restart, and a stream that closed silently
+/// would leave the timeline stale with nothing to say so.
+extension WebSurfaceEvents on WebSurfaceTransport {
+  Stream<Map<String, Object?>> hostEvents() {
+    final controller = StreamController<Map<String, Object?>>();
+    final source = web.EventSource('$origin/api/events');
+    for (final kind in const [
+      'project_changed',
+      'project_saved',
+      'session_closing',
+    ]) {
+      source.addEventListener(
+        kind,
+        (web.Event event) {
+          final message = event as web.MessageEvent;
+          final data = message.data.dartify();
+          final parsed = RemoteHostEvent.tryParse(data);
+          if (parsed == null) return;
+          controller.add({
+            'sequence': parsed.sequence,
+            'kind': parsed.kind,
+            'project_revision': parsed.projectRevision,
+            'dirty': parsed.dirty,
+          });
+          if (!parsed.keepsSession) source.close();
+        }.toJS,
+      );
+    }
+    controller.onCancel = () => source.close();
+    return controller.stream;
   }
 }

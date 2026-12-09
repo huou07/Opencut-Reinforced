@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
@@ -16,6 +17,63 @@ abstract interface class RemoteProjectTransport {
   /// Reads one host path. The handshake is the only reader today: it asks
   /// `/api/session` which project the host has open.
   Future<Map<String, Object?>> get(String path);
+
+  /// The changes the host announces, as `/api/events` writes them.
+  ///
+  /// A page that only polls would draw a timeline that is right when asked and wrong
+  /// in between; the window's own editor redraws from these announcements, and the page
+  /// has to hear the same ones.
+  Stream<Map<String, Object?>> events();
+}
+
+/// One change the host announced: which project revision it left behind, and whether
+/// anything is unsaved.
+///
+/// Parsed from the `data:` line of the host's server-sent events, whose body is
+/// `{ "sequence": N, "kind": "project_changed" | "project_saved" | "session_closing",
+/// "project_revision": M, "dirty": bool }` (`crates/or_web/src/server.rs:783`).
+class RemoteHostEvent {
+  const RemoteHostEvent({
+    required this.sequence,
+    required this.kind,
+    required this.projectRevision,
+    required this.dirty,
+  });
+
+  final int sequence;
+  final String kind;
+  final int projectRevision;
+  final bool dirty;
+
+  /// Whether this announcement still leaves the session open.
+  bool get keepsSession => kind != 'session_closing';
+
+  /// Reads one announced frame, or null when it is not one this page understands.
+  ///
+  /// Null rather than an exception: an event this build does not know is a newer host
+  /// saying something, not a reason to stop listening.
+  static RemoteHostEvent? tryParse(Object? data) {
+    Object? decoded = data;
+    if (data is String) {
+      try {
+        decoded = jsonDecode(data);
+      } on FormatException {
+        return null;
+      }
+    }
+    if (decoded is! Map<String, Object?>) return null;
+    final sequence = decoded['sequence'];
+    final kind = decoded['kind'];
+    final revision = decoded['project_revision'];
+    final dirty = decoded['dirty'];
+    if (sequence is! int || kind is! String || revision is! int) return null;
+    return RemoteHostEvent(
+      sequence: sequence,
+      kind: kind,
+      projectRevision: revision,
+      dirty: dirty is bool ? dirty : false,
+    );
+  }
 }
 
 /// Asks the host which project it has open and returns a gateway pointed at it.

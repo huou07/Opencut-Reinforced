@@ -339,6 +339,29 @@ lying slowly.
 decoder.** Five models in: **391 lines of decoder**, 5 fixtures, 14 Dart lanes and 6 Rust
 contract lanes.
 
+## Hearing the host: the event stream, and what can be tested without a browser
+
+`/api/events` already existed — the surface writes server-sent events
+(`crates/or_web/src/server.rs:755`), one frame per announcement:
+`event: <kind>` and `data: {"sequence":N,"kind":"project_changed"|"project_saved"|
+"session_closing","project_revision":M,"dirty":bool}`, opened by a `: connected`
+comment so a reconnect is not mistaken for a silent failure. The transport gained
+`Stream<Map<String, Object?>> events()`; `WebSurfaceTransport` implements it with
+`EventSource`, listening for the three named kinds and closing the source when the host
+says the session is ending.
+
+The honest split: `EventSource` is a browser object and cannot be driven by
+`flutter test --platform chrome` without a server behind it, so the **reading** is a
+plain function — `RemoteHostEvent.tryParse` — and that is what the lanes hold (4 lanes:
+a change names its revision, a save clears the dirty flag, the closing announcement ends
+the stream, and a frame this build does not understand is skipped rather than fatal).
+An unknown `kind` is carried rather than dropped: a newer host saying something new is
+not a reason to stop listening.
+
+The interfaces' five fakes in the test tree each gained one line
+(`events() => const Stream.empty()`), which is the cost of putting the stream on the
+transport instead of inventing a second interface for it.
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the
