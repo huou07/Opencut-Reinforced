@@ -8417,6 +8417,47 @@ for with a control.
 `compact-editor-200`, `compact-editor-journey`, `compact-timeline-tools`, `sequence-drill-in-remove`
 (1440x900) all PASS.
 
+## 159. One rule at both funnels, instead of a special case at one of them
+
+§156 fixed one caller. `_importMedia`'s closing statement went to the editor's row when the editor
+was open, and every OTHER transient statement in the editor — 116 `_showUnavailable` call sites and
+7 `_showNotice` ones — still drew a band over the bottom of the window, which in the editor is the
+timeline. So the same defect §98 measured was still reachable from a hundred doors; the one that
+happened to have a lane written against it was fixed.
+
+The rule belongs at the funnel, not at the caller:
+
+```dart
+// apps/or_app/lib/shell/app_shell.dart, _showUnavailable
+if (_editorOpen) {
+  _showEditorNotice(message);
+  return;
+}
+// ... and the same branch in _showNotice.
+```
+
+Three things stay as they were, deliberately:
+
+- **The band is still the answer off the editor.** The Projects and Home screens have no such row.
+- **A message with an ACTION is still the band's.** The export's completion carries the host's
+  `revealLabel` and a callback (`OrSnackBar.show(..., actionLabel:, onAction:)`); the row has no
+  button to put it on, and a reveal that silently loses its button is worse than a band.
+- **The 58 px dock inset stays** in the band's path, for every screen that still reaches it.
+
+**One widget lane changed, and its claim did not.** `stale recovery opens canonical project and can be
+discarded` (`apps/or_app/test/widget_test.dart:13020`) asserted `project-notice` was ABSENT after the
+discard, as a proxy for "the recovery notice went away". Discarding raises its own confirmation
+through `_showUnavailable`, which now lands in that row — so the key is present and the row says
+`Stale recovery checkpoint discarded.`. The lane now asserts what it is about: the recovery sentence
+and the `discard-stale-recovery` button are gone, and the confirmation replaced them. A lane that
+asserts a container is empty stops being about the thing it was written for the moment the container
+gains a second tenant.
+
+**Verified**: `flutter test --no-pub --concurrency=8` → `+1357 ~6`; `editor-journey`,
+`compact-editor-journey`, `media-decode-refused` (which waits for a refusal's words from the editor
+and now reads them in the row), `save-reopen` and `compact-300` all PASS at 1.0, and
+`editor-journey` and `compact-300` at 3.0.
+
 ## What was NOT done, and why
 
 - **The export dialog's 11 px report is CLOSED as not reproduced, not as fixed.** See

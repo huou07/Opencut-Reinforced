@@ -13038,7 +13038,17 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('discard-stale-recovery')));
     await tester.pumpAndSettle();
     expect(gateway.discardRecoveryCalls, 1);
-    expect(find.byKey(const ValueKey('project-notice')), findsNothing);
+    // The row is not required to be EMPTY afterwards, and asserting that it was
+    // is what this lane said until 2026-12-09: a statement about the editor now
+    // lives in this row rather than in a band over the timeline (evidence §156,
+    // §158), so discarding a checkpoint leaves the row showing the confirmation
+    // it raised. What must be gone is the recovery notice and its button.
+    expect(find.byKey(const ValueKey('discard-stale-recovery')), findsNothing);
+    expect(
+      find.textContaining('stale recovery checkpoint is present'),
+      findsNothing,
+    );
+    expect(find.text('Stale recovery checkpoint discarded.'), findsOneWidget);
   });
 
   testWidgets('unsupported platform lifecycle shows storage unavailable', (

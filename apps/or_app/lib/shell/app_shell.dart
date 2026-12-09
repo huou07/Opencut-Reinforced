@@ -3490,7 +3490,17 @@ class _AppShellState extends State<AppShell> {
 
   void _showNotice(String message) {
     if (!mounted) return;
-    OrSnackBar.show(context, message);
+    // In the editor a statement about the editor goes in the editor's own row
+    // (`_ProjectNotice`, inside the layout, above the panes) rather than in a
+    // band drawn over the bottom of the window, where the timeline is. The band
+    // still serves the screens that have no such row, and it is still the answer
+    // for a message that carries an ACTION -- the export's reveal -- because the
+    // row has no button to put it on.
+    if (_editorOpen) {
+      _showEditorNotice(message);
+    } else {
+      OrSnackBar.show(context, message);
+    }
   }
 
   /// Applies the template's canvas through the same validated command the
@@ -8099,11 +8109,7 @@ class _AppShellState extends State<AppShell> {
     // 16 answered `not_hittable: {'key': 'timeline-empty-import-media'} covered by
     // RenderPointerListener -> …`. On the Projects screen there is no editor row,
     // so the band is still what a person sees there.
-    if (_editorOpen) {
-      _showEditorNotice(message);
-    } else {
-      _showUnavailable(message);
-    }
+    _showUnavailable(message);
   }
 
   void _setImportStatus(String? value) {
@@ -9592,6 +9598,15 @@ class _AppShellState extends State<AppShell> {
 
   void _showUnavailable(String message) {
     if (!mounted) return;
+    // Same rule as `_showNotice`: in the editor, the editor's row. Every
+    // transient refusal funnels through here, so one branch decides for all of
+    // them -- measured 2026-12-09, the band a refusal raised at `text_scale: 3.0`
+    // was `0,635 1280x165` and the empty timeline's import button
+    // `455,700 368x49`, i.e. on top of it (evidence §98, §156, §158).
+    if (_editorOpen) {
+      _showEditorNotice(message);
+      return;
+    }
     // The compact editor's tool dock occupies the bottom 58 px; a message that
     // covers it steals dock taps. Every transient message funnels through here,
     // so one inset fixes every caller.
