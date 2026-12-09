@@ -8,7 +8,11 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/project/project_gateway.dart'
-    show ProjectGatewayException, ProjectRationalTime, ProjectTimelineTrimEdge;
+    show
+        ProjectGatewayException,
+        ProjectRationalTime,
+        ProjectTimelineTrackKind,
+        ProjectTimelineTrimEdge;
 import 'package:or_app/project/remote_project_gateway.dart';
 
 class _Host implements RemoteProjectTransport {
@@ -248,6 +252,69 @@ void main() {
       reason:
           'TimelineClipDeleteArguments is clip_id alone, deny_unknown_fields',
     );
+  });
+
+  test('an added track carries a v4 id and schema 2', () async {
+    final host = _Host();
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    final current = await gateway.summary(session);
+
+    await gateway.addTimelineTrack(
+      session,
+      current,
+      ProjectTimelineTrackKind.audio,
+    );
+
+    final request = host.sent.single['request']! as Map<String, Object?>;
+    expect(request['command_id'], 'timeline.track.add');
+    expect(
+      request['schema_version'],
+      2,
+      reason: 'schema 1 of this command predates the track state that arrived with it',
+    );
+    final arguments = request['arguments']! as Map<String, Object?>;
+    expect(
+      arguments['kind'],
+      'audio',
+      reason: 'TrackKind is lowercase on the wire',
+    );
+    expect(
+      arguments['track_id'],
+      matches(
+        RegExp(
+          r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+        ),
+      ),
+      reason: 'the engine validates version 4 and refuses anything else',
+    );
+    expect(arguments.keys, unorderedEquals(['track_id', 'kind']));
+  });
+
+  test('a removal names the track, and a move names where it lands', () async {
+    final host = _Host();
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    final current = await gateway.summary(session);
+
+    await gateway.removeTimelineTrack(session, current, 't-1');
+    await gateway.moveTimelineTrack(
+      session,
+      current,
+      trackId: 't-1',
+      toIndex: 2,
+    );
+
+    final removed = host.sent[0]['request']! as Map<String, Object?>;
+    expect(removed['command_id'], 'timeline.track.remove');
+    expect(removed['arguments'], {'track_id': 't-1'});
+
+    final moved = host.sent[1]['request']! as Map<String, Object?>;
+    expect(moved['command_id'], 'timeline.track.move');
+    expect(moved['arguments'], {
+      'track_id': 't-1',
+      'to_index': 2,
+    }, reason: 'a track moves by index; its clips move with it');
   });
 
   test('a link leaves the group id to the core, and says which way', () async {

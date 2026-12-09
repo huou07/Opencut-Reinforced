@@ -749,6 +749,37 @@ The id guard added for the clip verbs covers this one without an edit:
 `crates/or_web/tests/server.rs::every_command_id_the_browser_gateway_sends_is_one_the_core_publishes`
 answers for it too, and 34 of that file's tests pass.
 
+## Three track verbs, and the one that has two schemas
+
+`timeline.track.remove` is `{track_id}` and `timeline.track.move` is `{track_id,
+to_index}`: a track's place is its index, so a reorder moves the track and everything on
+it without renaming anything. `timeline.track.add` is the awkward one twice over — it
+takes `{track_id, kind}` because the engine does not mint a track id for this command, and
+it is the only command in the catalogue that accepts two schema versions:
+
+```rust
+let schema_supported = if descriptor.id == TIMELINE_TRACK_ADD_ID {
+    matches!(envelope.schema_version, 1 | 2)
+} else {
+    envelope.schema_version == descriptor.schema_version
+};
+```
+
+`crates/or_core/src/application/types.rs:422` answers with `schema_version: 2`, so the page
+sends 2 as well: schema 1 predates the track state that arrived with the command, and a
+page that sent 1 would be writing a project that reads back with a different state shape
+than it asked for.
+
+The id is the page's to make, which is what `uuidV4()` was added for earlier. `TrackKind`
+is `#[serde(rename_all = "lowercase")]`, so `kind.name` is the wire spelling and no table
+is needed.
+
+Lanes: `apps/or_app/test/remote_write_actions_test.dart::an added track carries a v4 id and
+schema 2` (the command id, `schema_version: 2`, `kind: 'audio'`, a v4 `track_id`, and
+exactly two keys) and `::a removal names the track, and a move names where it lands`.
+**Proven red** by removing the overrides:
+`Unsupported operation: Symbol("addTimelineTrack") is not routed to the host yet`.
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the
