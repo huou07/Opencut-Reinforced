@@ -120,6 +120,31 @@ name, dirty flag and revision; ten concurrent calls attach once (a handshake per
 would be ten round trips for one answer); and a failed attach is retried rather than
 remembered, because the host may simply still be starting.
 
+## The host's own facts, so the page cannot disagree with the window
+
+The page needs `appInfo`, `health` and `capabilities` before it can draw anything,
+and those describe the *host* — the process that served the page. Serving them from
+the bundle would let a browser say `0.1.30` beside a window running `0.1.32`, so
+`crates/or_web/src/server.rs` gained `GET /api/app-info` and
+`GET /api/capabilities` beside the `/api/health` it already had, each reading
+`or_core::app_info()` / `or_core::capabilities()` — the same calls the bridge's own
+`app_info()`/`capabilities()` make
+(`crates/or_app_bridge/src/api/mod.rs:20`). `crates/or_web/tests/server.rs` asserts
+the route answers the version and name `or_core` reports and every capability id with
+its version, so the two cannot drift.
+
+`apps/or_app/lib/core_gateway_web.dart` reads those three routes into the same
+`AppInfo`/`HealthStatus`/`Capability` types the native gateway returns, and
+`core_gateway_factory.dart` picks it for the browser. The three machine-level members
+(`performanceReport`, `encodingPlan`, `setGraphicsPreference`) still throw an
+`UnsupportedError` that names the plan: they describe *this* machine's CPU, GPU and
+encoders, and the surface does not publish them. A page that guessed would be showing
+numbers about a machine it is not running on.
+
+Four VM lanes hold it: the version shown is the host's, capabilities keep the host's
+order, a host that answers in another shape is refused (`WEB_FIELD_MISSING`), and the
+machine-level members say what is missing.
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the

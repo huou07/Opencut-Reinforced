@@ -258,6 +258,33 @@ fn route(request: &Request, context: &Context) -> Route {
                 let body = serde_json::json!({ "status": "ok" });
                 return Route::Respond(Response::json(200, body.to_string().into_bytes()));
             }
+            // The facts a window reads about itself. A page is served by that window,
+            // so it must read the same ones rather than a copy compiled into the
+            // bundle: a browser showing "0.1.30" beside a host running "0.1.32" would
+            // be a second answer to one question.
+            "/api/app-info" => {
+                let info = or_core::app_info();
+                let body = serde_json::json!({
+                    "name": info.name,
+                    "version": info.version,
+                    "core_api_version": info.core_api_version,
+                    "license": info.license,
+                });
+                return Route::Respond(Response::json(200, body.to_string().into_bytes()));
+            }
+            "/api/capabilities" => {
+                let capabilities: Vec<serde_json::Value> = or_core::capabilities()
+                    .into_iter()
+                    .map(|capability| {
+                        serde_json::json!({
+                            "id": capability.id,
+                            "version": capability.version,
+                        })
+                    })
+                    .collect();
+                let body = serde_json::json!({ "capabilities": capabilities });
+                return Route::Respond(Response::json(200, body.to_string().into_bytes()));
+            }
             "/api/session" => return Route::Respond(describe(context)),
             "/api/events" => return Route::Events,
             "/api/media" => return Route::Respond(media_page(request, context)),

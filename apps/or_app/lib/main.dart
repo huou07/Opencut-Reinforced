@@ -12,7 +12,7 @@ import 'project/project_gateway.dart';
 import 'project/recent_projects.dart';
 import 'project/recent_projects_factory.dart';
 import 'project/project_gateway_factory.dart';
-import 'rust_core_gateway.dart';
+import 'core_gateway_factory.dart';
 import 'production/delivery_memory.dart';
 import 'production/editor_settings.dart';
 import 'production/editor_settings_factory.dart';
@@ -48,11 +48,11 @@ Future<void> main() async {
   // automatic selection still opens a device.
   try {
     final settings = await defaultEditorSettingsStore().load();
-    await RustCoreGateway().setGraphicsPreference(settings.graphicsBackend);
+    await createCoreGateway().setGraphicsPreference(settings.graphicsBackend);
   } catch (error) {
     stderr.writeln('Could not apply the graphics backend preference: $error');
   }
-  runApp(const OrApp(gateway: RustCoreGateway()));
+  runApp(OrApp(gateway: createCoreGateway()));
   PacingRecorder.install();
 }
 

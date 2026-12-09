@@ -195,6 +195,46 @@ fn the_server_answers_health_and_the_embedded_page() {
     );
     assert_eq!(String::from_utf8_lossy(&health.body), r#"{"status":"ok"}"#);
 
+    // A page served by this window reads the window's own version, not one compiled
+    // into the bundle: two answers to "which build is this" is one too many.
+    let app_info = request(
+        address,
+        "GET /api/app-info HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(app_info.status, 200);
+    let app_info_body = String::from_utf8_lossy(&app_info.body).to_string();
+    assert!(
+        app_info_body.contains(&format!(r#""version":"{}""#, or_core::app_info().version)),
+        "{app_info_body}"
+    );
+    assert!(
+        app_info_body.contains(&format!(r#""name":"{}""#, or_core::app_info().name)),
+        "{app_info_body}"
+    );
+
+    let capabilities = request(
+        address,
+        "GET /api/capabilities HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(capabilities.status, 200);
+    let capabilities_body = String::from_utf8_lossy(&capabilities.body).to_string();
+    assert!(
+        capabilities_body.starts_with(r#"{"capabilities":["#),
+        "{capabilities_body}"
+    );
+    for capability in or_core::capabilities() {
+        assert!(
+            capabilities_body.contains(&format!(
+                r#"{{"id":"{}","version":{}}}"#,
+                capability.id, capability.version
+            )),
+            "{} is missing from {capabilities_body}",
+            capability.id
+        );
+    }
+
     let page = request(address, "GET / HTTP/1.1\r\nHost: x\r\n\r\n", b"");
     assert_eq!(page.status, 200);
     assert_eq!(
