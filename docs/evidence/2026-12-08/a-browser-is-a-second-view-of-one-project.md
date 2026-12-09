@@ -247,3 +247,35 @@ what makes the surface usable from a console without reading the page's source.
   `Using the Impeller rendering backend (OpenGLESSDF)`). The Settings row inside the
   packaged build is therefore asserted by `strings` over `libapp.so`, not by a
   screenshot; the row itself is held by the widget lanes.
+
+## On by default (2026-12-09)
+
+The surface shipped off, switched on per window through Settings. Building a local
+release on 2026-12-09 showed what that costs: `dpkg -i` installed the package, the
+app opened the project, and `ss` showed no listener — because the switch is runtime
+state and the row that holds it is one of five sections in Settings. Nobody who
+wants the surface wants to find that row after every launch.
+
+Three changes, none of them new mechanism:
+
+- `EditorSettings` gained `remoteWebAutoStart` (default **true**) and
+  `remoteWebPort` (default 8737), written to `editor-settings.json` under
+  `remote_web_auto_start`/`remote_web_port`; a file that predates them loads with
+  the surface ON, which is the state a person who never opened Settings should be
+  in. `show_inspector` stays off by default for the reason its own comment gives —
+  a preference is only as good as the argument for its default.
+- `WebSurfacePanel` takes `preferredPort` and reports every successful toggle
+  through `onPreferenceChanged`; `settings_screen` writes that through
+  `EditorSettingsStore.update`, so a concurrent write from another surface is not
+  overwritten by a stale copy.
+- `app_shell._serveRemoteWebIfPreferred` starts the surface when a project opens,
+  after checking the core's own `webSurfaceState` so a second window is not started
+  on a port already serving. It is deliberately silent on refusal: a project must
+  open when the port is taken or when the build has no surface, and both states are
+  already answered in words where a person looks for them.
+
+Verified on the installed package: `flutter test --no-pub --concurrency=8` →
+`+1358 ~6`; rebuilt `dist/opencut-reinforced_20261209-local-amd64.deb`, installed as
+`0.1.32+…`, launched with a project and **no clicks** — `ss -tlnp` showed
+`LISTEN 0 128 0.0.0.0:8737`, `GET /api/session` answered `{"name":"Demo",…}`, and the
+page answered `200` on both `127.0.0.1` and the host's LAN address.

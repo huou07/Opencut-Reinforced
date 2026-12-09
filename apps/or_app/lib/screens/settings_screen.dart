@@ -282,6 +282,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
           WebSurfacePanel(
             gateway: widget.projectGateway!,
             session: widget.session,
+            preferredPort: _editorSettings.remoteWebPort,
+            onPreferenceChanged: ({required start, required port}) {
+              // Written through the store's own update so a concurrent write
+              // from another surface is not overwritten by a stale copy.
+              unawaited(
+                _editorStore.update(
+                  (current) => current.copyWith(
+                    remoteWebAutoStart: start,
+                    remoteWebPort: port,
+                  ),
+                ),
+              );
+            },
           ),
         ],
         const SizedBox(height: OrSpacing.x3),

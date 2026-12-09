@@ -28,6 +28,8 @@ class EditorSettings {
     this.graphicsBackend = 'auto',
     this.hardwareFingerprint,
     this.hardwareCheckedAt,
+    this.remoteWebAutoStart = true,
+    this.remoteWebPort = 8737,
   });
 
   /// The inspector is an advanced surface. The toolbar and clip dialogs carry
@@ -70,6 +72,21 @@ class EditorSettings {
   /// When that comparison last ran, in UTC.
   final DateTime? hardwareCheckedAt;
 
+  /// Whether opening a project also serves it to a browser.
+  ///
+  /// On by default since 2026-12-09, because the surface is how a person uses
+  /// this app from another machine and a switch nobody knew to look for made it
+  /// look absent. It is a *preference* and not a one-way decision: turning the
+  /// row off stores `false` here and the next launch leaves the port alone.
+  /// Only the host can serve -- the browser is a second view of the project this
+  /// window already has open -- so a build without the surface refuses at start
+  /// and says so in the row rather than at some later click.
+  final bool remoteWebAutoStart;
+
+  /// The port that preference asks for. Stored so the chosen port survives a
+  /// restart; the core applies the same default when the field is untouched.
+  final int remoteWebPort;
+
   EditorSettings copyWith({
     bool? showInspector,
     bool? simpleMode,
@@ -81,6 +98,8 @@ class EditorSettings {
     String? graphicsBackend,
     String? hardwareFingerprint,
     DateTime? hardwareCheckedAt,
+    bool? remoteWebAutoStart,
+    int? remoteWebPort,
   }) => EditorSettings(
     showInspector: showInspector ?? this.showInspector,
     simpleMode: simpleMode ?? this.simpleMode,
@@ -95,6 +114,8 @@ class EditorSettings {
     graphicsBackend: graphicsBackend ?? this.graphicsBackend,
     hardwareFingerprint: hardwareFingerprint ?? this.hardwareFingerprint,
     hardwareCheckedAt: hardwareCheckedAt ?? this.hardwareCheckedAt,
+    remoteWebAutoStart: remoteWebAutoStart ?? this.remoteWebAutoStart,
+    remoteWebPort: remoteWebPort ?? this.remoteWebPort,
   );
 
   /// Sets or clears the encoder override without touching the other fields.
@@ -104,7 +125,7 @@ class EditorSettings {
   );
 
   Map<String, Object?> toJson() => {
-    'version': 5,
+    'version': 6,
     'show_inspector': showInspector,
     'simple_mode': simpleMode,
     'show_guides': showGuides,
@@ -114,6 +135,8 @@ class EditorSettings {
     'graphics_backend': graphicsBackend,
     'hardware_fingerprint': hardwareFingerprint,
     'hardware_checked_at': hardwareCheckedAt?.toIso8601String(),
+    'remote_web_auto_start': remoteWebAutoStart,
+    'remote_web_port': remoteWebPort,
   };
 
   /// A version-1 file predates guided mode and guides. Guided mode is on by
@@ -145,6 +168,15 @@ class EditorSettings {
       hardwareCheckedAt: DateTime.tryParse(
         (value['hardware_checked_at'] as String?) ?? '',
       )?.toUtc(),
+      // Default ON: a file written before this key existed gets the surface,
+      // which is the state a person who never opened Settings should be in.
+      remoteWebAutoStart: value['remote_web_auto_start'] != false,
+      // A port outside the range a bind accepts is the core's to refuse, so a
+      // stored number is passed through rather than trusted here; only a value
+      // that is not a number at all falls back.
+      remoteWebPort: value['remote_web_port'] is int
+          ? value['remote_web_port'] as int
+          : 8737,
     );
   }
 }

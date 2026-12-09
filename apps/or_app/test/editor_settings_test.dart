@@ -18,6 +18,35 @@ void main() {
     expect((await store.load()).showInspector, isFalse);
   });
 
+  test('the browser surface is on until a person turns it off', () async {
+    final directory = await Directory.systemTemp.createTemp('or-editor-web-');
+    addTearDown(() => directory.delete(recursive: true));
+    final store = EditorSettingsStore(supportDirectory: () async => directory);
+    final file = File(
+      '${directory.path}${Platform.pathSeparator}editor-settings.json',
+    );
+
+    // A file that predates the keys: a person who never opened Settings gets the
+    // surface, because that is the state the release ships in.
+    await file.writeAsString('{"version": 5, "simple_mode": true}');
+    final upgraded = await store.load();
+    expect(upgraded.remoteWebAutoStart, isTrue);
+    expect(upgraded.remoteWebPort, 8737);
+
+    // Turning the row off has to outlive the window, or the switch is a lie.
+    await store.save(
+      (await store.load()).copyWith(
+        remoteWebAutoStart: false,
+        remoteWebPort: 9050,
+      ),
+    );
+    final reopened = await EditorSettingsStore(
+      supportDirectory: () async => directory,
+    ).load();
+    expect(reopened.remoteWebAutoStart, isFalse);
+    expect(reopened.remoteWebPort, 9050);
+  });
+
   test('a corrupt settings file falls back to the default', () async {
     final directory = await Directory.systemTemp.createTemp('or-editor-bad-');
     addTearDown(() => directory.delete(recursive: true));

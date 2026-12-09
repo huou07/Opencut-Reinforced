@@ -4058,6 +4058,35 @@ class _AppShellState extends State<AppShell> {
     ),
   );
 
+  /// Starts the browser surface for [session] when the stored preference asks.
+  ///
+  /// Deliberately silent on refusal. A project must open even when the port is
+  /// taken, when this build has no surface, or when the host platform cannot
+  /// serve — and every one of those states is already answered in words where a
+  /// person looks for it, the Settings row, which reads the core's own state. A
+  /// notice here would be a message about a surface they did not ask for at the
+  /// moment they asked to open a project.
+  Future<void> _serveRemoteWebIfPreferred(ProjectSessionHandle session) async {
+    try {
+      final settings = await _editorSettingsStore.load();
+      if (!settings.remoteWebAutoStart) return;
+      // The core answers with the port it bound, so a taken port is its refusal
+      // to make and not a second guess here.
+      final state = await widget.projectGateway.webSurfaceState(session);
+      if (state.running) return;
+      if (!mounted || !identical(session, _activeSession)) return;
+      await widget.projectGateway.startWebSurface(
+        session,
+        host: '0.0.0.0',
+        port: settings.remoteWebPort,
+      );
+    } on ProjectGatewayException {
+      // The Settings row reports it; opening a project does not depend on it.
+    } catch (_) {
+      // Same rule for a gateway that does not implement the surface at all.
+    }
+  }
+
   Future<void> _startProject(
     ProjectSessionHandle session,
     String path, {
@@ -4104,6 +4133,12 @@ class _AppShellState extends State<AppShell> {
     // A project inside a series brings its series: the workspace is read from the
     // project's own path, so nobody has to point at the folder again.
     unawaited(_loadWorkspaceFor(path));
+    // Serving the project to a browser is a preference that defaults ON: the
+    // switch used to be runtime state, so a person who wanted the surface had to
+    // find a row they did not know about after every launch (measured 2026-12-09
+    // while packaging a local release: the installed app opened with the port
+    // closed and nothing said why).
+    unawaited(_serveRemoteWebIfPreferred(session));
     try {
       final view = await widget.projectGateway.summary(session);
       if (!mounted ||

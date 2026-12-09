@@ -25,6 +25,8 @@ class WebSurfacePanel extends StatefulWidget {
     super.key,
     required this.gateway,
     required this.session,
+    this.preferredPort = 8737,
+    this.onPreferenceChanged,
   });
 
   final ProjectGateway gateway;
@@ -35,6 +37,19 @@ class WebSurfacePanel extends StatefulWidget {
   /// of offering a switch.
   final ProjectSessionHandle? session;
 
+  /// The port the stored preference asks for, used until the core answers with
+  /// the port it actually bound.
+  final int preferredPort;
+
+  /// Told which way the switch ends up, so the choice outlives the window.
+  ///
+  /// The switch used to be runtime state: turn it on, restart, and it was off
+  /// again. A person who wants the surface wants it every time, so the row
+  /// writes the answer back through this callback and `app_shell` reads it when
+  /// a project opens.
+  final void Function({required bool start, required int port})?
+  onPreferenceChanged;
+
   @override
   State<WebSurfacePanel> createState() => _WebSurfacePanelState();
 }
@@ -44,8 +59,8 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
   /// who flips the switch without touching the field gets the port they expect.
   static const _defaultPort = 8737;
 
-  final TextEditingController _port = TextEditingController(
-    text: '$_defaultPort',
+  late final TextEditingController _port = TextEditingController(
+    text: '${widget.preferredPort}',
   );
   ProjectWebSurfaceState _state = const ProjectWebSurfaceState.stopped();
   bool _busy = false;
@@ -103,11 +118,12 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
       _failure = null;
     });
     try {
+      final asked = int.tryParse(_port.text.trim()) ?? _defaultPort;
       final state = start
           ? await widget.gateway.startWebSurface(
               session,
               host: '0.0.0.0',
-              port: int.tryParse(_port.text.trim()) ?? _defaultPort,
+              port: asked,
             )
           : await widget.gateway.stopWebSurface(session);
       if (!mounted) return;
@@ -115,6 +131,7 @@ class _WebSurfacePanelState extends State<WebSurfacePanel> {
         _state = state;
         _port.text = '${state.port}';
       });
+      widget.onPreferenceChanged?.call(start: state.running, port: state.port);
     } on ProjectGatewayException catch (error) {
       // A refused bind names the code, so "the port is taken" is distinguishable
       // from "this build has no surface at all".

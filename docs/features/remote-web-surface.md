@@ -15,8 +15,15 @@ timeline and viewer, and make the same edits a window makes — because the page
 client of the same Rust core, not a copy of the editor. "Remote" here means a second
 screen for one project, never a second project.
 
-Off by default. Settings → General → Remote (web) turns it on, chooses the port, and
-shows the address to open.
+**On by default.** Opening a project serves it, and Settings → General → Remote
+(web) is where the port is chosen, the address is shown and the switch turns it
+off. The choice is stored in `editor-settings.json`
+(`remote_web_auto_start`, `remote_web_port`) rather than held in memory, so
+restarting the app does not silently close the port — which is what it did until
+2026-12-09, when a packaged local release opened with nothing serving and no row
+saying why (`docs/evidence/2026-12-08/a-browser-is-a-second-view-of-one-project.md`,
+"On by default"). A host that cannot serve refuses at start and says so in the
+row, and a project still opens when the port is taken.
 
 ## Using it
 
