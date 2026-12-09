@@ -234,6 +234,34 @@ test. The timeline's remaining four queries carry bigger models
 is roughly 400–500 lines of decoder with a fixture lane each — which is the number the
 decision in the architecture document needs.
 
+## The second model: a clip page, and what "only what draws" means
+
+`listTimelineClips` asks `timeline.clips` with `schema_version: 2` and decodes
+`timeline_clip_page_v2` into `ProjectTimelineClipPage`. Only what a timeline strip
+needs is read — the clip's place, its length, its kind, its media — because the visual
+and audio settings are their own gateway calls and are not carried by this page at all.
+A clip that draws is therefore not a claim that its inspector is routed.
+
+**Measured cost: 99 added lines**, against 108 for the track list. Two models, two
+fixtures:
+
+| fixture | captured from |
+|---|---|
+| `apps/or_app/test/fixtures/timeline-tracks-v2.json` | `or timeline tracks --project … --json` (one video track) |
+| `apps/or_app/test/fixtures/timeline-clips-v2.json` | `or timeline clips --project … --track … --json` (one half-second media clip) |
+
+`test/remote_timeline_clips_test.dart` decodes the second (3 lanes: the page becomes
+the model, the query carries the track and the paging, and a clip kind this page does
+not know is refused with `WEB_CLIP_KIND_UNKNOWN` rather than drawn as media).
+`crates/or_web/tests/server.rs` asserts the route answers `timeline_clip_page_v2` with
+`track_id`, `items`, `total_count`, `offset`, `limit`.
+
+Two models in: **207 lines of decoder, 4 fixtures-worth of shape knowledge, 6 Dart lanes
+and 2 Rust contract lanes.** The remaining three queries of this screen
+(`timeline.sequence.settings`, `preview.state`, `media.list`) and then the mutating
+calls are the same shape of work, which puts one working browser timeline at roughly
+six to eight hundred lines — the number to weigh against freezed + build_runner.
+
 ## What this does NOT show
 
 Nothing in a browser has loaded. `main.dart` skips `RustLib.init()` there, and the

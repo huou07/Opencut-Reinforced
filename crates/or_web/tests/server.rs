@@ -357,6 +357,62 @@ fn the_track_query_answers_the_keys_the_page_reads() {
     }
 }
 
+/// The clip page a browser draws, in the shape the page decodes.
+///
+/// The Dart lane `apps/or_app/test/remote_timeline_clips_test.dart` decodes
+/// `apps/or_app/test/fixtures/timeline-clips-v2.json`, captured from
+/// `or timeline clips --json` on 2026-12-09. This asserts the route still answers that
+/// envelope with the keys the decoder reads.
+#[test]
+fn the_clip_query_answers_the_page_shape_the_page_reads() {
+    let fixture = Fixture::new("web-clips-shape");
+    let server = start(&fixture);
+    let (project_id, instance_id) = fixture.ids();
+
+    let track_id = TrackId::generate();
+    fixture
+        .host
+        .handle_application_request(ApplicationRequest::Command(
+            CommandEnvelope::add_timeline_track(
+                project_id,
+                instance_id,
+                ProjectRevision::new(0),
+                track_id,
+                TrackKind::Video,
+            ),
+        ))
+        .unwrap();
+
+    let envelope = serde_json::json!({
+        "kind": "query",
+        "request": {
+            "query_id": "timeline.clips",
+            "schema_version": 2,
+            "project_id": project_id,
+            "project_instance_id": instance_id,
+            "arguments": { "track_id": track_id, "offset": 0, "limit": 100 },
+        },
+    });
+    let reply = post(
+        server.address(),
+        "/api/query",
+        &serde_json::to_vec(&envelope).unwrap(),
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    let page = &decoded["result"]["timeline_clip_page_v2"];
+    assert_eq!(page["track_id"], serde_json::json!(track_id));
+    for key in ["items", "total_count", "offset", "limit"] {
+        assert!(!page[key].is_null(), "{key} is missing from {page}");
+    }
+    assert_eq!(page["items"].as_array().map(Vec::len), Some(0));
+}
+
 #[test]
 fn the_query_route_answers_the_envelope_the_page_unwraps() {
     let fixture = Fixture::new("web-page-shape");

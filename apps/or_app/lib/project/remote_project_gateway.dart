@@ -239,6 +239,111 @@ class RemoteProjectGateway implements ProjectGateway {
     return fallback;
   }
 
+  /// One page of a track's clips, in the version-2 shape the window draws.
+  ///
+  /// Only what a timeline strip needs is decoded here: the clip's place, its length
+  /// and what it holds. The visual and audio settings are their own gateway calls
+  /// (`getTimelineClipVisualSettings`, `getTimelineClipAudioSettings`) and are not
+  /// carried by this page in the first place, so a clip that draws is not a promise
+  /// that its inspector is routed.
+  @override
+  Future<ProjectTimelineClipPage> listTimelineClips(
+    ProjectSessionHandle session, {
+    required String trackId,
+    required int offset,
+    required int limit,
+  }) async {
+    await ensureAttached();
+    final result = await query('timeline.clips', {
+      'track_id': trackId,
+      'offset': offset,
+      'limit': limit,
+    }, 2);
+    final page = result['timeline_clip_page_v2'];
+    if (page is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_CLIPS_UNREADABLE',
+        'the host did not page that track\'s clips',
+      );
+    }
+    _takeRevision(result);
+    final items = page['items'];
+    return ProjectTimelineClipPage(
+      projectId: _string(result, 'project_id', fallback: projectId),
+      projectInstanceId: _string(
+        result,
+        'project_instance_id',
+        fallback: projectInstanceId,
+      ),
+      projectRevision: BigInt.from(revision),
+      trackId: _string(page, 'track_id', fallback: trackId),
+      items: [
+        if (items is List<Object?>)
+          for (final value in items)
+            if (value is Map<String, Object?>) _clip(value),
+      ],
+      totalCount: _integer(page, 'total_count', fallback: 0),
+      offset: _integer(page, 'offset', fallback: offset),
+      limit: _integer(page, 'limit', fallback: limit),
+      nextOffset: page['next_offset'] is int
+          ? page['next_offset']! as int
+          : null,
+    );
+  }
+
+  ProjectTimelineClip _clip(Map<String, Object?> value) {
+    final content = value['content'];
+    final contentMap = content is Map<String, Object?>
+        ? content
+        : const <String, Object?>{};
+    final kind = contentMap['type'];
+    return ProjectTimelineClip(
+      clipId: _string(value, 'clip_id'),
+      contentKind: _contentKind(kind is String ? kind : 'media'),
+      timelineStart: _rational(value['timeline_start']),
+      timelineDuration: _rational(value['timeline_duration']),
+      sourceStart: _rationalOrNull(
+        contentMap['source_range'] is Map<String, Object?>
+            ? (contentMap['source_range']! as Map<String, Object?>)['start']
+            : null,
+      ),
+      mediaId: contentMap['media_id'] is String
+          ? contentMap['media_id']! as String
+          : null,
+    );
+  }
+
+  /// The content kinds a version-2 clip can hold. Anything else is refused rather
+  /// than drawn as media, because a caption drawn as a picture is a lie about what
+  /// the timeline contains.
+  ProjectTimelineClipContentKind _contentKind(String value) => switch (value) {
+    'media' => ProjectTimelineClipContentKind.media,
+    'text' => ProjectTimelineClipContentKind.text,
+    'caption' => ProjectTimelineClipContentKind.caption,
+    'sequence' || 'compound' => ProjectTimelineClipContentKind.compound,
+    _ => throw ProjectGatewayException(
+      'WEB_CLIP_KIND_UNKNOWN',
+      'the host named a clip kind this page does not know: $value',
+    ),
+  };
+
+  ProjectRationalTime _rational(Object? value) {
+    if (value is Map<String, Object?>) {
+      final numerator = value['numerator'];
+      final denominator = value['denominator'];
+      if (numerator is int && denominator is int) {
+        return ProjectRationalTime(BigInt.from(numerator), denominator);
+      }
+    }
+    throw const ProjectGatewayException(
+      'WEB_TIME_UNREADABLE',
+      'the host reported a time this page cannot read',
+    );
+  }
+
+  ProjectRationalTime? _rationalOrNull(Object? value) =>
+      value == null ? null : _rational(value);
+
   /// Saves the project on the host, and reports the revision the save produced.
   ///
   /// The window's save and the page's save are the same save: `/api/save` runs

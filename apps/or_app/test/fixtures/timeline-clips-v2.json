@@ -1,0 +1,80 @@
+{
+  "name": "Fixture",
+  "project_id": "685f764c-fbf2-412b-bd0e-dec46848b302",
+  "project_instance_id": "bb75a349-e1f0-4679-b8b0-778b86584789",
+  "project_revision": 3,
+  "query_id": "timeline.clips",
+  "schema_version": 2,
+  "timeline_clip_page_v2": {
+    "items": [
+      {
+        "clip_id": "87524118-74d5-4b94-b8a9-ef2d94d01f29",
+        "content": {
+          "media_id": "258f10af-4926-4e69-a85d-80578d531aec",
+          "source_range": {
+            "duration": {
+              "denominator": 2,
+              "numerator": 1
+            },
+            "start": {
+              "denominator": 1,
+              "numerator": 0
+            }
+          },
+          "type": "media"
+        },
+        "settings": {
+          "kind": "visual",
+          "value": {
+            "audio": {
+              "fade_in": {
+                "denominator": 1,
+                "numerator": 0
+              },
+              "fade_out": {
+                "denominator": 1,
+                "numerator": 0
+              },
+              "gain_millidecibels": 0,
+              "noise_reduction_decibels": 0,
+              "pan_basis_points": 0
+            },
+            "crop": {
+              "bottom_basis_points": 0,
+              "left_basis_points": 0,
+              "right_basis_points": 0,
+              "top_basis_points": 0
+            },
+            "effects": [],
+            "opacity": {
+              "basis_points": 10000
+            },
+            "transform": {
+              "anchor_x_basis_points": 5000,
+              "anchor_y_basis_points": 5000,
+              "rotation_milli_degrees": 0,
+              "scale_x_milli": 1000,
+              "scale_y_milli": 1000,
+              "x_milli_canvas": 0,
+              "y_milli_canvas": 0
+            },
+            "transition_in": null,
+            "transition_out": null
+          }
+        },
+        "timeline_duration": {
+          "denominator": 2,
+          "numerator": 1
+        },
+        "timeline_start": {
+          "denominator": 1,
+          "numerator": 0
+        }
+      }
+    ],
+    "limit": 100,
+    "offset": 0,
+    "total_count": 1,
+    "track_id": "3a8f814e-d8c3-4a88-a6b2-4ce27681e1c6"
+  }
+}
