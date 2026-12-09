@@ -462,13 +462,15 @@ void main() {
     expect(find.byKey(const ValueKey('resource-update-check')), findsOneWidget);
   });
 
-  testWidgets('the settings row starts a web surface for the open project', (
+  testWidgets('opening a project serves it, and the row can turn it off', (
     tester,
   ) async {
-    // The row is the only door to the surface, so the thing worth holding is that
-    // it is wired to the session the window has open and asks for the wildcard
-    // interface: a row that started a server over no project, or over loopback,
-    // would answer every grep and serve nobody.
+    // Two things are worth holding here, and until 2026-12-09 only the second was:
+    // opening a project SERVES it (the preference defaults on, so a person who never
+    // opened Settings still gets the surface), and the row is wired to the session
+    // the window has open and asks for the wildcard interface -- a row that started a
+    // server over no project, or over loopback, would answer every grep and serve
+    // nobody.
     _setViewport(tester, const Size(1440, 900));
     const path = '/tmp/web-surface-project.orproj';
     final recents = InMemoryRecentProjectStore([
@@ -479,9 +481,26 @@ void main() {
       ),
     ]);
     final gateway = _FakeProjectGateway();
-    await _mount(tester, gateway: gateway, recentProjectStore: recents);
+    // The preference is read when a project opens, so the lane owns it: a real
+    // store reads a file, and a file read never finishes inside fake async -- the
+    // start would be issued into a future that this lane can never pump.
+    final settings = _editorSettings();
+    await _mount(
+      tester,
+      gateway: gateway,
+      recentProjectStore: recents,
+      editorSettingsStore: settings,
+    );
     await tester.tap(find.byKey(const ValueKey('recent-project-$path')));
     await tester.pumpAndSettle();
+
+    // Nothing was pressed: the project opened and the surface came up. The start
+    // is issued without being awaited (opening a project must not wait on a
+    // preference file), so the lane gives it the frame it needs and then holds
+    // what only the core could have said.
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(gateway.webSurfaceStarts, [('0.0.0.0', 8737)]);
+    expect(gateway.webSurface.running, isTrue);
 
     // Opening a recent project lands in the editor, and the editor draws no
     // navigation rail at all (`app_shell.dart:1596`, `if (!compact && !editor)`),
@@ -500,17 +519,22 @@ void main() {
     await tester.tap(general);
     await tester.pumpAndSettle();
 
+    // The row shows what the core reports, so it is already on, and the address it
+    // shows is the one the core bound.
     final toggle = find.byKey(const ValueKey('settings-web-surface-toggle'));
     expect(toggle, findsOneWidget);
-    await tester.ensureVisible(toggle);
-    await tester.tap(toggle);
-    await tester.pumpAndSettle();
-
-    expect(gateway.webSurfaceStarts, [('0.0.0.0', 8737)]);
     expect(
       find.textContaining('http://127.0.0.1:8737/', skipOffstage: false),
       findsOneWidget,
     );
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+
+    // Turning it off is a decision, not a moment: the port is released rather than
+    // merely hidden behind a false switch, and no second start was invented.
+    expect(gateway.webSurface.running, isFalse);
+    expect(gateway.webSurfaceStarts, [('0.0.0.0', 8737)]);
     // The cloud-voice panel on the same section asks the platform keychain for
     // each configured key, and an unmocked channel never answers: its 10 s
     // timer would otherwise still be pending when the lane ends. Drained here

@@ -4074,7 +4074,7 @@ class _AppShellState extends State<AppShell> {
       // to make and not a second guess here.
       final state = await widget.projectGateway.webSurfaceState(session);
       if (state.running) return;
-      if (!mounted || !identical(session, _activeSession)) return;
+      if (!mounted) return;
       await widget.projectGateway.startWebSurface(
         session,
         host: '0.0.0.0',
@@ -4102,6 +4102,12 @@ class _AppShellState extends State<AppShell> {
     _mediaPreviewQueue.reset();
     _mediaArtifactMailbox.reset();
     _motionInsertLog.clear();
+    // Issued before the editor is drawn but NOT awaited: opening a project must
+    // not wait on a preference file, and a lane whose settings store cannot answer
+    // inside fake async would otherwise never reach the editor at all (measured
+    // 2026-12-09 -- six lanes hung on this in one run). The start reports its own
+    // outcome in the Settings row, which reads the core's state when it is drawn.
+    unawaited(_serveRemoteWebIfPreferred(session));
     setState(() {
       _activeSession = session;
       _tabs = _tabs.open(ProjectTab(id: path, path: path, session: session));
@@ -4133,12 +4139,7 @@ class _AppShellState extends State<AppShell> {
     // A project inside a series brings its series: the workspace is read from the
     // project's own path, so nobody has to point at the folder again.
     unawaited(_loadWorkspaceFor(path));
-    // Serving the project to a browser is a preference that defaults ON: the
-    // switch used to be runtime state, so a person who wanted the surface had to
-    // find a row they did not know about after every launch (measured 2026-12-09
-    // while packaging a local release: the installed app opened with the port
-    // closed and nothing said why).
-    unawaited(_serveRemoteWebIfPreferred(session));
+
     try {
       final view = await widget.projectGateway.summary(session);
       if (!mounted ||
@@ -9415,6 +9416,11 @@ class _AppShellState extends State<AppShell> {
       _destination = AppDestination.editorPreview;
     });
     _subscribeTo(tab.session);
+    // A restored or re-selected tab is a project this window serves too, so the
+    // preference is honoured here as well as in `_startProject`: the launch path
+    // is restore -> openProject -> _activateTab, so a hook only in `_startProject`
+    // left the surface off on exactly the launch it exists for.
+    unawaited(_serveRemoteWebIfPreferred(tab.session));
     await _refreshAfterTabSwitch(tab.session);
   }
 
