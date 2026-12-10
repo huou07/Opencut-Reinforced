@@ -2033,6 +2033,164 @@ class RemoteProjectGateway implements ProjectGateway {
     }, session);
   }
 
+  /// The keyframes a clip's picture already moves by.
+  ///
+  /// Read out of the clip's own settings, because the animation is stored inside them
+  /// (`settings.value.animation.<channel>.keyframes`, measured 2026-12-10) and there is no
+  /// animation query of its own. An absent channel is an empty list, which is how the engine
+  /// writes a channel nobody has touched.
+  @override
+  Future<ProjectClipAnimation> getTimelineClipAnimation(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+  }) async {
+    final value = await _clipVisualValue(trackId, clipId);
+    return _animationFrom(value['animation']);
+  }
+
+  /// Writes a clip's whole animation.
+  ///
+  /// The clip travels with it: `timeline.clip.update` replaces `content` and `settings`
+  /// together, so the animation is swapped inside the settings the project already holds
+  /// rather than sent on its own.
+  @override
+  Future<ProjectActionResult> updateTimelineClipAnimation(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required ProjectClipAnimation animation,
+  }) async {
+    final entry = await _clipEntry(trackId, clipId);
+    final content = entry['content'];
+    final settingsWire = entry['settings'];
+    final valueWire = settingsWire is Map<String, Object?>
+        ? settingsWire['value']
+        : null;
+    final duration = entry['timeline_duration'];
+    if (content is! Map<String, Object?> ||
+        settingsWire is! Map<String, Object?> ||
+        valueWire is! Map<String, Object?> ||
+        duration is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_CLIP_UNREADABLE',
+        'the host described a clip this page cannot restate',
+      );
+    }
+    return _actionFromCommand('timeline.clip.update', {
+      'clip_id': clipId,
+      'timeline_duration': duration,
+      'content': _contentArguments(content),
+      'settings': _settingsArguments(settingsWire, {
+        ...valueWire,
+        'animation': _animationArguments(animation),
+      }),
+    }, session);
+  }
+
+  /// A clip's visual settings, or a refusal naming what it holds instead.
+  Future<Map<String, Object?>> _clipVisualValue(
+    String trackId,
+    String clipId,
+  ) async {
+    final entry = await _clipEntry(trackId, clipId);
+    final settingsWire = entry['settings'];
+    final valueWire = settingsWire is Map<String, Object?>
+        ? settingsWire['value']
+        : null;
+    if (settingsWire is! Map<String, Object?> ||
+        valueWire is! Map<String, Object?> ||
+        settingsWire['kind'] != 'visual') {
+      throw ProjectGatewayException(
+        'WEB_CLIP_NEEDS_VISUAL',
+        'only a visual clip carries a picture, and this one holds '
+            '${settingsWire is Map<String, Object?> ? settingsWire['kind'] : 'nothing'}',
+      );
+    }
+    return valueWire;
+  }
+
+  /// The eleven channels, decoded.
+  ProjectClipAnimation _animationFrom(Object? value) {
+    List<ProjectKeyframe> channel(String name) {
+      if (value is! Map<String, Object?>) return const [];
+      final entry = value[name];
+      if (entry is! Map<String, Object?>) return const [];
+      final keyframes = entry['keyframes'];
+      if (keyframes is! List<Object?>) return const [];
+      return [
+        for (final keyframe in keyframes)
+          if (keyframe is Map<String, Object?>)
+            ProjectKeyframe(
+              at: _rational(keyframe['at']),
+              value: _integer(keyframe, 'value', fallback: 0),
+              easing: _easingFrom(keyframe['easing']),
+            ),
+      ];
+    }
+
+    return ProjectClipAnimation(
+      opacityBasisPoints: channel('opacity_basis_points'),
+      xMilliCanvas: channel('x_milli_canvas'),
+      yMilliCanvas: channel('y_milli_canvas'),
+      scaleXMilli: channel('scale_x_milli'),
+      scaleYMilli: channel('scale_y_milli'),
+      rotationMilliDegrees: channel('rotation_milli_degrees'),
+      maskCentreXBasisPoints: channel('mask_centre_x_basis_points'),
+      maskCentreYBasisPoints: channel('mask_centre_y_basis_points'),
+      maskWidthBasisPoints: channel('mask_width_basis_points'),
+      maskHeightBasisPoints: channel('mask_height_basis_points'),
+      maskRotationMilliDegrees: channel('mask_rotation_milli_degrees'),
+    );
+  }
+
+  /// An easing as the engine spells it — the same six words the CLI takes.
+  ProjectKeyframeEasing _easingFrom(Object? value) => switch (value) {
+    'ease_in' => ProjectKeyframeEasing.easeIn,
+    'ease_out' => ProjectKeyframeEasing.easeOut,
+    'ease_in_out' => ProjectKeyframeEasing.easeInOut,
+    'ease_out_back' => ProjectKeyframeEasing.easeOutBack,
+    'ease_out_bounce' => ProjectKeyframeEasing.easeOutBounce,
+    _ => ProjectKeyframeEasing.linear,
+  };
+
+  /// The animation as the settings document stores it.
+  ///
+  /// Every channel is written even when empty, because the engine writes all eleven
+  /// (measured: a clip with one opacity keyframe carried eleven channel objects, ten of them
+  /// empty) and a reader that had to special-case a missing channel would be reading a shape
+  /// the engine never produces.
+  Map<String, Object?> _animationArguments(ProjectClipAnimation animation) {
+    Map<String, Object?> channel(List<ProjectKeyframe> keyframes) => {
+      'keyframes': [
+        for (final keyframe in keyframes)
+          {
+            'at': _timeArguments(keyframe.at),
+            'value': keyframe.value,
+            'easing': keyframe.easing.wireName,
+          },
+      ],
+    };
+
+    return {
+      'opacity_basis_points': channel(animation.opacityBasisPoints),
+      'x_milli_canvas': channel(animation.xMilliCanvas),
+      'y_milli_canvas': channel(animation.yMilliCanvas),
+      'scale_x_milli': channel(animation.scaleXMilli),
+      'scale_y_milli': channel(animation.scaleYMilli),
+      'rotation_milli_degrees': channel(animation.rotationMilliDegrees),
+      'mask_centre_x_basis_points': channel(animation.maskCentreXBasisPoints),
+      'mask_centre_y_basis_points': channel(animation.maskCentreYBasisPoints),
+      'mask_width_basis_points': channel(animation.maskWidthBasisPoints),
+      'mask_height_basis_points': channel(animation.maskHeightBasisPoints),
+      'mask_rotation_milli_degrees': channel(
+        animation.maskRotationMilliDegrees,
+      ),
+    };
+  }
+
   /// One held sequence's whole timeline, as the panel draws it.
   ///
   /// One query answers the sequence — its rate, canvas, shutter, markers, tracks and their

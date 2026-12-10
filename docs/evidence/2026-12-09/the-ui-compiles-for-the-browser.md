@@ -1013,7 +1013,36 @@ page body through a real engine. `crates/or_core/src/timeline.rs`
 `a_clip_write_speaks_the_tagged_shapes_this_type_serialises` now pins the contract where it
 lives — it round-trips both types, and asserts the wrapped forms are REFUSED.
 
-## The sequence panel's own read
+## Keyframes live inside the settings
+
+A clip's animation is not a field of its own: it is `settings.value.animation.<channel>
+.keyframes` in the clip's stored settings. Measured on 2026-12-10 by adding one opacity
+keyframe and reading the clip back — the clip carried ELEVEN channel objects and ten of them
+were empty, so a channel nobody touched is an empty list rather than an absence.
+
+That makes the read cheap (`getTimelineClipAnimation` walks the entry the clip write path
+already reads) and the write a restate: `updateTimelineClipAnimation` swaps the `animation`
+object inside the settings the project holds and sends the whole clip, because
+`timeline.clip.update` replaces `content` and `settings` together. All eleven channels are
+written on the way out, for the same reason the engine writes all eleven on the way in — a
+reader that had to special-case a missing channel would be reading a shape the engine never
+produces.
+
+The easing words are the six the CLI takes: `linear`, `ease_in`, `ease_out`, `ease_in_out`,
+`ease_out_back`, `ease_out_bounce`. Anything else decodes as `linear`, which is the engine's own
+default.
+
+A clip whose settings are the audio half is refused by name (`WEB_CLIP_NEEDS_VISUAL`) rather
+than answered with an empty animation, because "no keyframes" and "this clip has no picture"
+are different facts.
+
+Lane: `apps/or_app/test/remote_clip_animation_test.dart` (a clip's keyframes come back channel
+by channel, untouched channels as empty lists; a write swaps the animation inside the settings
+it read and keeps the rest; an audio clip is refused by name). **Proven red** by deleting the
+two overrides: `Unsupported operation: Symbol("getTimelineClipAnimation") is not routed to the
+host yet`.
+
+## The sequence panel's own read## The sequence panel's own read
 
 `sequenceTimeline` was recorded as "blocked on a read". It was not: `project.sequence.timeline`
 (schema 1) answers the whole held sequence — rate, canvas, shutter, markers, tracks with their
