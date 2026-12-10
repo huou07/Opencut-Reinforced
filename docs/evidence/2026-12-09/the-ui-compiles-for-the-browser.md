@@ -938,6 +938,33 @@ numerator arrives as an `int`. **Proven red** by removing the conversion: the la
 JsonUnsupportedObjectError`. Four existing lanes changed their expectations from
 `BigInt.from(5)` to `5` for the same reason — the number on the wire is a number.
 
+## One gesture, three commands, one order
+
+`setSequenceOutput` gives a sequence its canvas, rate and shutter. The bridge does it as three
+wrapper commands in a fixed order and stops at the first refusal
+(`crates/or_app_bridge/src/api/timeline.rs:2020`), because a half-applied set is a state a
+person did not ask for and could not undo in one step. The page mirrors that order and that
+stop rather than inventing its own: canvas, then rate, then shutter.
+
+Two things the page learned while mirroring it:
+
+- the bridge re-reads the host's revision between writes (`expected_revision.max(current)`)
+  because its caller's number goes stale after the first command. The page does not need that
+  dance: `command()` already takes the revision from each answer, so the second and third
+  wrapper commands carry the fresh number without a read.
+- asking for nothing is not an edit. The bridge answers with the project view and sends
+  nothing; the page answers with the summary and sends nothing, and the lane asserts the host
+  received no body at all.
+
+A half-stated canvas or rate is refused before anything travels
+(`WEB_SEQUENCE_SHAPE_INVALID`), the same rule as `createTimelineSequence`.
+
+Lanes: `apps/or_app/test/remote_sequences_test.dart` (one gesture is three commands in the
+bridge's order, with revisions 7 → 8 → 9 and no stale number; asking for nothing sends
+nothing; half of one shape is refused before anything is written). **Proven red** by deleting
+the override: `Unsupported operation: Symbol("setSequenceOutput") is not routed to the host
+yet`.
+
 ## Listing and making a sequence
 
 `listProjectSequences` is the query `project.sequences`

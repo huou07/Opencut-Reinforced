@@ -1120,6 +1120,75 @@ class RemoteProjectGateway implements ProjectGateway {
     );
   }
 
+  /// Gives a sequence its own canvas, frame rate or shutter.
+  ///
+  /// One gesture to a person, three commands to the engine: canvas, then frame rate, then
+  /// shutter, stopping at the first refusal — the same order and the same stop as the bridge's
+  /// `set_sequence_output` (`crates/or_app_bridge/src/api/timeline.rs:2020`), because a
+  /// half-applied set is a state a person did not ask for and could not undo in one step. A
+  /// half-stated canvas or rate is refused here, as the bridge refuses it there. Asking for
+  /// nothing is not an edit, so it sends nothing and answers with the summary.
+  @override
+  Future<ProjectActionResult> setSequenceOutput(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    int? canvasWidth,
+    int? canvasHeight,
+    int? frameRateNumerator,
+    int? frameRateDenominator,
+    int? shutterBasisPoints,
+  }) async {
+    if ((canvasWidth == null) != (canvasHeight == null) ||
+        (frameRateNumerator == null) != (frameRateDenominator == null)) {
+      throw const ProjectGatewayException(
+        'WEB_SEQUENCE_SHAPE_INVALID',
+        'a canvas and a frame rate are each two numbers, and half of one was left out',
+      );
+    }
+    if (canvasWidth != null && (canvasWidth == 0 || canvasHeight == 0)) {
+      throw const ProjectGatewayException(
+        'WEB_SEQUENCE_SHAPE_INVALID',
+        'a canvas is two positive numbers',
+      );
+    }
+    await ensureAttached();
+    if (canvasWidth != null) {
+      final applied = await _sequenceCommand(
+        session,
+        sequenceId,
+        'timeline.sequence.set_canvas',
+        {
+          'sequence_canvas': {'width': canvasWidth, 'height': canvasHeight},
+        },
+      );
+      if (!applied.succeeded) return applied;
+    }
+    if (frameRateNumerator != null) {
+      final applied = await _sequenceCommand(
+        session,
+        sequenceId,
+        'timeline.sequence.set_frame_rate',
+        {
+          'sequence_frame_rate': {
+            'numerator': frameRateNumerator,
+            'denominator': frameRateDenominator,
+          },
+        },
+      );
+      if (!applied.succeeded) return applied;
+    }
+    if (shutterBasisPoints != null) {
+      return _sequenceCommand(
+        session,
+        sequenceId,
+        'timeline.sequence.set_shutter',
+        {'fraction_basis_points': shutterBasisPoints},
+      );
+    }
+    return ProjectActionResult(succeeded: true, view: await summary(session));
+  }
+
   /// Every sequence the project holds, with its name and its size.
   ///
   /// `project.sequences` is the query, and the counts come with it: a panel that showed names

@@ -16,6 +16,10 @@ class _Host implements RemoteProjectTransport {
   final List<Map<String, Object?>> sequences;
   final List<Map<String, Object?>> posts = [];
 
+  /// The revision each command answers with: a real host moves it by one per command, and a
+  /// fake that answered the same number every time would hide a stale-revision bug.
+  int revision = 7;
+
   @override
   Future<Map<String, Object?>> get(String path) async => const {
     'project_id': 'a7f1',
@@ -41,13 +45,19 @@ class _Host implements RemoteProjectTransport {
         },
       };
     }
-    return const {
+    final before = revision;
+    revision += 1;
+    return {
       'result': {
         'command_id': 'timeline.sequences.create',
         'changed': true,
-        'before_revision': 7,
-        'after_revision': 8,
-        'summary': {'project_revision': 8, 'name': 'Fixture', 'dirty': true},
+        'before_revision': before,
+        'after_revision': revision,
+        'summary': {
+          'project_revision': revision,
+          'name': 'Fixture',
+          'dirty': true,
+        },
       },
     };
   }
@@ -158,5 +168,95 @@ void main() {
       isEmpty,
       reason: 'a shape the engine would refuse must not travel',
     );
+  });
+
+  test('one gesture is three commands, in the order the bridge uses', () async {
+    final host = _Host();
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    final current = await gateway.summary(session);
+
+    await gateway.setSequenceOutput(
+      session,
+      current,
+      sequenceId: 'sequence-3',
+      canvasWidth: 1920,
+      canvasHeight: 1080,
+      frameRateNumerator: 24,
+      frameRateDenominator: 1,
+      shutterBasisPoints: 5000,
+    );
+
+    List<Map<String, Object?>> arguments() => [
+      for (final sent in host.posts)
+        ((sent['request']! as Map<String, Object?>)['arguments']!
+                as Map<String, Object?>)['command']!
+            as Map<String, Object?>,
+    ];
+    expect(
+      [for (final inner in arguments()) inner['command_id']],
+      [
+        'timeline.sequence.set_canvas',
+        'timeline.sequence.set_frame_rate',
+        'timeline.sequence.set_shutter',
+      ],
+      reason: 'canvas first, then the rate, then the shutter',
+    );
+    expect(arguments()[0]['arguments'], {
+      'sequence_canvas': {'width': 1920, 'height': 1080},
+    });
+    expect(arguments()[1]['arguments'], {
+      'sequence_frame_rate': {'numerator': 24, 'denominator': 1},
+    });
+    expect(arguments()[2]['arguments'], {'fraction_basis_points': 5000});
+    expect(
+      [
+        for (final sent in host.posts)
+          (sent['request']!
+              as Map<String, Object?>)['expected_project_revision'],
+      ],
+      [7, 8, 9],
+      reason: 'each write asks against the revision the previous one reported',
+    );
+  });
+
+  test('asking for nothing is not an edit and sends nothing', () async {
+    final host = _Host();
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    final current = await gateway.summary(session);
+
+    final result = await gateway.setSequenceOutput(
+      session,
+      current,
+      sequenceId: 'sequence-3',
+    );
+
+    expect(result.succeeded, isTrue);
+    expect(host.posts, isEmpty);
+  });
+
+  test('half of one shape is refused before anything is written', () async {
+    final host = _Host();
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    final current = await gateway.summary(session);
+
+    await expectLater(
+      () => gateway.setSequenceOutput(
+        session,
+        current,
+        sequenceId: 'sequence-3',
+        frameRateNumerator: 24,
+      ),
+      throwsA(
+        isA<ProjectGatewayException>().having(
+          (error) => error.code,
+          'code',
+          'WEB_SEQUENCE_SHAPE_INVALID',
+        ),
+      ),
+    );
+    expect(host.posts, isEmpty);
   });
 }
