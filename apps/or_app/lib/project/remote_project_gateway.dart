@@ -748,6 +748,39 @@ class RemoteProjectGateway implements ProjectGateway {
     );
   }
 
+  /// Puts a piece of a media file on a track.
+  ///
+  /// The page names the new clip's id because the engine's answer says which revision the
+  /// project reached, not which id it made; a page that did not name it could not select what
+  /// it just inserted. `source_range` travels as the project stores it — `{start, duration}` —
+  /// because the engine compares the span against what the file actually holds and refuses a
+  /// clip that asks for more (measured: `a clip cannot use more of its source than the source
+  /// has`). `mode` is the engine's own two words, passed through untouched: `insert` keeps the
+  /// target range free and `overwrite` replaces it, and choosing between them is the person's.
+  @override
+  Future<ProjectActionResult> insertTimelineClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String mediaId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime sourceStart,
+    required ProjectRationalTime duration,
+    String? mode,
+    String? overwriteSplitClipId,
+  }) => _actionFromCommand('timeline.clip.insert', {
+    'clip_id': uuidV4(),
+    'track_id': trackId,
+    'media_id': mediaId,
+    'timeline_start': _timeArguments(timelineStart),
+    'source_range': {
+      'start': _timeArguments(sourceStart),
+      'duration': _timeArguments(duration),
+    },
+    'mode': ?mode,
+    'overwrite_split_clip_id': ?overwriteSplitClipId,
+  }, session);
+
   /// Moves several clips inside a held sequence by one signed time.
   ///
   /// One command rather than one per clip: the group moves together or not at all, and a page

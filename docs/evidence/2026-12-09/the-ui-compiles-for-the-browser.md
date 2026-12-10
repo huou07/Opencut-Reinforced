@@ -990,6 +990,33 @@ the shapes are optional; creating names, rates and sizes it; a half-stated shape
 before it reaches the host). **Proven red** by deleting the overrides:
 `Unsupported operation: Symbol("listProjectSequences") is not routed to the host yet`.
 
+## An insert names its own clip
+
+`insertTimelineClip` puts a piece of a media file on a track through `timeline.clip.insert`.
+Three things about the body are the engine's, and the page copies them rather than choosing:
+
+- the new clip's id comes from the page (`uuidV4()`), because the answer says which revision
+  the project reached, not which id it made. A page that let the engine name it could not
+  select what it just inserted.
+- `source_range` travels as the project stores it — `{start, duration}`, NOT `{start, end}`.
+  Measured against a 64/125 s file, a one-second span answers
+  `a clip cannot use more of its source than the source has`, which is the engine comparing the
+  span to the file rather than a shape problem.
+- `mode` is passed through untouched (`insert` keeps the target range free, `overwrite`
+  replaces it) and is omitted entirely when the caller did not state one, because the engine's
+  default is `Insert` and a page that sent `insert` explicitly would be asserting a choice
+  nobody made. `overwrite_split_clip_id` is likewise absent unless given.
+
+Lanes: `apps/or_app/test/remote_insert_clip_test.dart` (an insert names its own v4 clip and
+carries the span the project stores; a stated mode and split id travel as the engine words
+them, and neither key exists when unstated). **Proven red** by deleting the override:
+`Unsupported operation: Symbol("insertTimelineClip") is not routed to the host yet`.
+
+`insertTimelineCompoundClip` was NOT routed with it: it is `timeline.clip.insert_content` with
+`ClipContent::Compound { sequence_id }` AND `ClipSettings::Visual(VisualSettings::default())`
+(`crates/or_app_bridge/src/api/timeline.rs:758`), which means writing out the whole default
+settings document. That is the same reason the text inserts wait.
+
 ## Snapping is a question, and the answer names the edge
 
 `resolveTimelineSnap` is a query (`timeline.snap`, schema 2). Snapping reads the timeline's
