@@ -1120,6 +1120,97 @@ class RemoteProjectGateway implements ProjectGateway {
     );
   }
 
+  /// Every sequence the project holds, with its name and its size.
+  ///
+  /// `project.sequences` is the query, and the counts come with it: a panel that showed names
+  /// alone would make a person open each one to learn which has content.
+  @override
+  Future<ProjectSequenceList> listProjectSequences(
+    ProjectSessionHandle session,
+  ) async {
+    await ensureAttached();
+    final result = await query('project.sequences', const {});
+    final listed = result['project_sequences'];
+    if (listed is! List<Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_SEQUENCES_UNREADABLE',
+        'the host did not list this project\'s sequences',
+      );
+    }
+    _takeRevision(result);
+    return ProjectSequenceList(
+      projectId: _string(result, 'project_id', fallback: projectId),
+      projectInstanceId: _string(
+        result,
+        'project_instance_id',
+        fallback: projectInstanceId,
+      ),
+      projectRevision: revision,
+      items: [
+        for (final value in listed)
+          if (value is Map<String, Object?>)
+            ProjectSequenceSummary(
+              id: _string(value, 'id'),
+              name: _string(value, 'name'),
+              tracks: _integer(value, 'tracks', fallback: 0),
+              clips: _integer(value, 'clips', fallback: 0),
+              sequenceFrameRate: switch (value['sequence_frame_rate']) {
+                final Map<String, Object?> rate => ProjectRationalRate(
+                  _integer(rate, 'numerator', fallback: 1),
+                  _integer(rate, 'denominator', fallback: 1),
+                ),
+                _ => null,
+              },
+              sequenceCanvas: switch (value['sequence_canvas']) {
+                final Map<String, Object?> canvas => ProjectSequenceCanvas(
+                  _integer(canvas, 'width', fallback: 1),
+                  _integer(canvas, 'height', fallback: 1),
+                ),
+                _ => null,
+              },
+            ),
+      ],
+    );
+  }
+
+  /// Creates a sequence with its own name, frame rate and canvas.
+  ///
+  /// The id is the page's, for the reason a track's is: the command answers with the id it
+  /// used, but a page that read it from the answer would have two sources for one name. The
+  /// half-stated shapes are refused here as the bridge refuses them there — a canvas needs
+  /// both numbers, because the other half would be a number nobody typed.
+  @override
+  Future<ProjectActionResult> createTimelineSequence(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String name,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+    required int canvasWidth,
+    required int canvasHeight,
+  }) {
+    if (frameRateNumerator <= 0 ||
+        frameRateDenominator <= 0 ||
+        canvasWidth == 0 ||
+        canvasHeight == 0) {
+      throw ProjectGatewayException(
+        'WEB_SEQUENCE_SHAPE_INVALID',
+        'a sequence needs a positive frame rate and a canvas, and this one is '
+            '$frameRateNumerator/$frameRateDenominator on '
+            '${canvasWidth}x$canvasHeight',
+      );
+    }
+    return _actionFromCommand('timeline.sequences.create', {
+      'sequence_id': uuidV4(),
+      'name': name,
+      'frame_rate': {
+        'numerator': frameRateNumerator,
+        'denominator': frameRateDenominator,
+      },
+      'canvas': {'width': canvasWidth, 'height': canvasHeight},
+    }, session);
+  }
+
   /// Renames a sequence the project holds.
   ///
   /// One id and one name: the engine owns everything else about the sequence, and a page

@@ -938,6 +938,31 @@ numerator arrives as an `int`. **Proven red** by removing the conversion: the la
 JsonUnsupportedObjectError`. Four existing lanes changed their expectations from
 `BigInt.from(5)` to `5` for the same reason — the number on the wire is a number.
 
+## Listing and making a sequence
+
+`listProjectSequences` is the query `project.sequences`
+(`crates/or_core/src/application/types.rs:1423`) and answers
+`project_sequences: [{id, name, tracks, clips, sequence_frame_rate?, sequence_canvas?}]`
+(`types.rs:2828`), measured with `or timeline sequences --json` on 2026-12-10. The counts
+travel with the names because a panel that showed names alone would make a person open each
+sequence to learn which has content, and both shape fields are optional because a sequence
+that inherits the project's rate and canvas has none of its own.
+
+`createTimelineSequence` sends `timeline.sequences.create` with `{sequence_id, name,
+frame_rate, canvas}`. Two choices worth stating:
+
+- the id is the page's (a v4), even though the command answers with the id it used: two
+  sources for one name is the defect this repository keeps finding.
+- a half-stated shape is refused HERE, before it travels (`WEB_SEQUENCE_SHAPE_INVALID`), with
+  the same rule the bridge applies on the other side: a canvas is two numbers because a window
+  has two fields, and the other half would be a number nobody typed. The lane asserts the
+  host received nothing.
+
+Lanes: `apps/or_app/test/remote_sequences_test.dart` (the list is names with their size and
+the shapes are optional; creating names, rates and sizes it; a half-stated shape is refused
+before it reaches the host). **Proven red** by deleting the overrides:
+`Unsupported operation: Symbol("listProjectSequences") is not routed to the host yet`.
+
 ## Snapping is a question, and the answer names the edge
 
 `resolveTimelineSnap` is a query (`timeline.snap`, schema 2). Snapping reads the timeline's
