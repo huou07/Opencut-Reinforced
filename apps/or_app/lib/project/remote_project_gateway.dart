@@ -677,6 +677,95 @@ class RemoteProjectGateway implements ProjectGateway {
     );
   }
 
+  /// Where a dragged clip would land, if the host answered the drag.
+  ///
+  /// A query, not a command: snapping reads the timeline's own edges and markers and answers
+  /// the time it would resolve to, so a page that computed this would need the same edges and
+  /// would disagree the moment one of them moved. `target_kind` says WHAT it caught — the
+  /// timeline's zero, a clip's start or end, a marker — because "snapped" alone cannot tell a
+  /// person which edge they are about to align with.
+  @override
+  Future<ProjectTimelineSnapResult> resolveTimelineSnap(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required ProjectTimelineSnapOperation operation,
+    required String clipId,
+    String? targetTrackId,
+    required ProjectRationalTime targetTime,
+  }) async {
+    await ensureAttached();
+    final result = await query('timeline.snap', {
+      'operation': switch (operation) {
+        ProjectTimelineSnapOperation.move => 'move',
+        ProjectTimelineSnapOperation.trimStart => 'trim_start',
+        ProjectTimelineSnapOperation.trimEnd => 'trim_end',
+      },
+      'clip_id': clipId,
+      'target_track_id': ?targetTrackId,
+      'target_time': _timeArguments(targetTime),
+    });
+    final snap = result['timeline_snap'];
+    if (snap is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_SNAP_UNREADABLE',
+        'the host did not answer where this clip would land',
+      );
+    }
+    _takeRevision(result);
+    return ProjectTimelineSnapResult(
+      projectId: _string(result, 'project_id', fallback: projectId),
+      projectInstanceId: _string(
+        result,
+        'project_instance_id',
+        fallback: projectInstanceId,
+      ),
+      projectRevision: BigInt.from(revision),
+      rawTargetTime: _rational(snap['raw_target_time']),
+      resolvedTargetTime: _rational(snap['resolved_target_time']),
+      snapped: snap['snapped'] == true,
+      movingAnchor: switch (snap['moving_anchor']) {
+        'start' => ProjectTimelineSnapMovingAnchor.start,
+        'end' => ProjectTimelineSnapMovingAnchor.end,
+        _ => ProjectTimelineSnapMovingAnchor.none,
+      },
+      targetKind: switch (snap['target_kind']) {
+        'timeline_zero' => ProjectTimelineSnapTargetKind.timelineZero,
+        'clip_start' => ProjectTimelineSnapTargetKind.clipStart,
+        'clip_end' => ProjectTimelineSnapTargetKind.clipEnd,
+        'marker' => ProjectTimelineSnapTargetKind.marker,
+        _ => ProjectTimelineSnapTargetKind.none,
+      },
+      targetTime: _rational(snap['target_time']),
+      targetTrackId: snap['target_track_id'] is String
+          ? snap['target_track_id']! as String
+          : null,
+      targetClipId: snap['target_clip_id'] is String
+          ? snap['target_clip_id']! as String
+          : null,
+      targetMarkerId: snap['target_marker_id'] is String
+          ? snap['target_marker_id']! as String
+          : null,
+    );
+  }
+
+  /// Moves several clips inside a held sequence by one signed time.
+  ///
+  /// One command rather than one per clip: the group moves together or not at all, and a page
+  /// that sent N moves would leave a half-moved selection behind its first refusal.
+  @override
+  Future<ProjectActionResult> moveSequenceClips(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required List<String> clipIds,
+    required ProjectRationalTime delta,
+  }) => _sequenceCommand(session, sequenceId, 'timeline.clips.move', {
+    'track_id': trackId,
+    'clip_ids': clipIds,
+    'delta': _timeArguments(delta),
+  });
+
   /// Sends one command to a held sequence rather than to the root timeline.
   ///
   /// Measured on 2026-12-10: a sequence edit is the WRAPPER command

@@ -319,4 +319,27 @@ void main() {
     });
     expect(_inner(host.commands[3])['arguments'], {'marker_id': 'marker-1'});
   });
+
+  test('a group move is one command, not one per clip', () async {
+    final host = _Host();
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    final current = await gateway.summary(session);
+
+    await gateway.moveSequenceClips(
+      session,
+      current,
+      sequenceId: 'sequence-3',
+      trackId: 'track-2',
+      clipIds: const ['clip-7', 'clip-8'],
+      delta: ProjectRationalTime(BigInt.from(1), 2),
+    );
+
+    expect(_inner(host.commands.single)['command_id'], 'timeline.clips.move');
+    expect(_inner(host.commands.single)['arguments'], {
+      'track_id': 'track-2',
+      'clip_ids': ['clip-7', 'clip-8'],
+      'delta': {'numerator': 1, 'denominator': 2},
+    });
+  });
 }

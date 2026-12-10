@@ -938,6 +938,38 @@ numerator arrives as an `int`. **Proven red** by removing the conversion: the la
 JsonUnsupportedObjectError`. Four existing lanes changed their expectations from
 `BigInt.from(5)` to `5` for the same reason — the number on the wire is a number.
 
+## Snapping is a question, and the answer names the edge
+
+`resolveTimelineSnap` is a query (`timeline.snap`, schema 2). Snapping reads the timeline's
+own edges and markers, so a page that computed it would need the same edges and would
+disagree the moment one moved. The shapes are from `or timeline snap --json` on 2026-12-10:
+
+```json
+{"timeline_snap": {"moving_anchor": "none", "raw_target_time": {...},
+  "resolved_target_time": {...}, "snapped": false, "target_kind": "none",
+  "target_time": {...}}}
+```
+
+and the optional `target_track_id` / `target_clip_id` / `target_marker_id` appear only when
+something was caught. `target_kind` is the part that matters to a person: "snapped" alone
+cannot say whether a clip is about to align with the timeline's zero, another clip's start or
+end, or a marker. The wire names are `TimelineSnapOperation`'s own snake_case (`move`,
+`trim_start`, `trim_end`) and `TimelineSnapTargetKind`'s (`none`, `timeline_zero`,
+`clip_start`, `clip_end`, `marker`).
+
+The lane also pins a body detail worth having: a move with no target track sends NO
+`target_track_id` key rather than a null, because the envelope's `Option` is
+`skip_serializing_if`-free and a null would be a third state the engine never asked for.
+
+`moveSequenceClips` came with it: one `timeline.clips.move` for the group, not one per clip,
+because a page that sent N moves would leave a half-moved selection behind its first refusal.
+
+Lanes: `apps/or_app/test/remote_snap_test.dart` (a snap is a query and the answer names the
+edge; an unsnapped answer names none; an answer with no snap block is `WEB_SNAP_UNREADABLE`)
+and `apps/or_app/test/remote_sequence_clips_test.dart` `a group move is one command, not one
+per clip`. **Proven red** by deleting the overrides:
+`Unsupported operation: Symbol("resolveTimelineSnap") is not routed to the host yet`.
+
 ## One alias table for a profile's name
 
 `GET /api/export/size-bound?profile=&width=&height=&quality=&frames=&frame_rate_numerator=&frame_rate_denominator=`
