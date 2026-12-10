@@ -909,6 +909,84 @@ class RemoteProjectGateway implements ProjectGateway {
     'delta': _timeArguments(delta),
   });
 
+  /// Asks the host where one export job has got to.
+  ///
+  /// The job lives on the host, not on the page: the render reads the project's frames and
+  /// writes the file beside it, so a page can only ask. `POST /api/export/status` carries the
+  /// `ApplicationRequest` shape the whole surface already speaks — `{"kind": "export",
+  /// "request": {"operation": "status", "request": {...}}}` — which is the type's own serde
+  /// tag, not a second one invented here.
+  @override
+  Future<ProjectExportJob> exportStatus(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String jobId,
+  ) => _exportJob('/api/export/status', 'status', session, jobId);
+
+  /// Stops one export job between frames.
+  @override
+  Future<ProjectExportJob> cancelExport(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String jobId,
+  ) => _exportJob('/api/export/cancel', 'cancel', session, jobId);
+
+  Future<ProjectExportJob> _exportJob(
+    String path,
+    String operation,
+    ProjectSessionHandle session,
+    String jobId,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post(path, {
+      'kind': 'export',
+      'request': {
+        'operation': operation,
+        'request': {
+          'project_id': projectId,
+          'project_instance_id': projectInstanceId,
+          'job_id': jobId,
+        },
+      },
+    });
+    final result =
+        _resultOf(answer, operation) ?? (throw _missingAnswer(operation));
+    return _exportJobFrom(result);
+  }
+
+  /// One job's answer as the page's model.
+  ///
+  /// The job block is absent when the host refused before it started one (`ExportResponse`
+  /// carries `job: None`), so every job field falls back to empty and the refusal's own code
+  /// and message are what a caller reads.
+  ProjectExportJob _exportJobFrom(Map<String, Object?> result) {
+    final job = result['job'];
+    final jobMap = job is Map<String, Object?>
+        ? job
+        : const <String, Object?>{};
+    final progress = jobMap['progress'];
+    final progressMap = progress is Map<String, Object?>
+        ? progress
+        : const <String, Object?>{};
+    return ProjectExportJob(
+      succeeded: result['succeeded'] == true,
+      errorCode: _string(result, 'error_code', fallback: ''),
+      message: _string(result, 'message', fallback: ''),
+      jobId: _string(jobMap, 'id', fallback: ''),
+      state: _string(jobMap, 'state', fallback: ''),
+      progressCompleted: progressMap['completed'] is int
+          ? BigInt.from(progressMap['completed']! as int)
+          : null,
+      progressTotal: progressMap['total'] is int
+          ? BigInt.from(progressMap['total']! as int)
+          : null,
+      detail: jobMap['detail'] is String ? jobMap['detail']! as String : null,
+      failureMessage: jobMap['failure_message'] is String
+          ? jobMap['failure_message']! as String
+          : null,
+    );
+  }
+
   /// Renames a sequence the project holds.
   ///
   /// One id and one name: the engine owns everything else about the sequence, and a page

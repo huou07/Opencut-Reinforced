@@ -938,6 +938,37 @@ numerator arrives as an `int`. **Proven red** by removing the conversion: the la
 JsonUnsupportedObjectError`. Four existing lanes changed their expectations from
 `BigInt.from(5)` to `5` for the same reason — the number on the wire is a number.
 
+## Export is the host's job, so the page can only ask
+
+The routes were already there — `/api/export/start`, `/api/export/status`,
+`/api/export/cancel` all go through `application(request, context)`
+(`crates/or_web/src/server.rs:486`) — so what was missing was the page's side of the body.
+The surface already speaks `ApplicationRequest`, tagged `kind`/`request`
+(`crates/or_core/src/application/mod.rs:312`), and `ExportRequest` is tagged
+`operation`/`request` inside it (`crates/or_core/src/application/types.rs:3303`), so the
+client sends
+
+```json
+{"kind": "export", "request": {"operation": "status", "request": {"project_id", "project_instance_id", "job_id"}}}
+```
+
+— the types' own serde tags, not a second shape invented at the call site. The answer is
+`{"kind": "export", "result": {"succeeded", "error_code", "message", "job"}}`, and `job` is
+ABSENT (`ExportResponse::job: None`, `crates/or_core/src/application/mod.rs:269`) when the
+host refused before starting one — so every job field falls back to empty and the refusal's
+own code and sentence are what a caller reads. The lane asserts that case explicitly, because
+it is the one where a page showing "job  started" would be inventing a job that never existed.
+
+`startExport` is deliberately NOT routed yet: it needs a destination the page chooses and a
+file the host writes, which is the product decision recorded in
+`docs/architecture/remote-web-shares-the-window.md` ("export host-side + download"), not a
+mechanical route.
+
+Lanes: `apps/or_app/test/remote_export_status_test.dart` (a status ask is the application
+request shape; a cancel asks on its own route; a refusal that never started a job keeps its
+own code and shows no id). **Proven red** by deleting the overrides:
+`Unsupported operation: Symbol("exportStatus") is not routed to the host yet`.
+
 ## Markers inside a sequence, and the id a page has to keep
 
 `addSequenceMarker`, `moveSequenceMarker`, `renameSequenceMarker` and
