@@ -174,6 +174,23 @@ answers `{locked, muted, solo, visible}` while `ProjectTimelineTrackState` wants
 timeline that silently loses every track fader and every clip name, which is worse than the
 "could not be read" the panel shows now.
 
+Two refinements measured later the same day, which change that order:
+
+- `sequenceTimeline` needs NO core query: `project.sequence.timeline` (schema 1) already
+  answers `tracks[].state` as the FULL `TrackState` (gain, pan, bus, send, effects, bypassed)
+  and `markers`. What is missing is a page-side decode: `TimelineClipState`'s content is
+  `media`/`text`/`caption`/`compound` with defaults omitted (so absence IS the default),
+  `mediaName`/`hasAudio` need a join the bridge does host-side from the media page and which
+  the page can do with its own `mediaDisplayName`, and `formatting` needs a text-formatting
+  decoder the page has never had.
+- the whole clip-UPDATE family (text, caption, visual settings, animation) is waiting on ONE
+  thing: `timeline.clip.update` restates the entire `content` and `ClipSettings`, so the page
+  must keep each clip's raw maps beside its decoded fields — the pattern `_wholeTrackState`
+  already uses for tracks — instead of writing the engine's default settings document into
+  Dart.
+
+So the first step is not a core query but a page-side change: keep the raw clip document.
+
 The order the measurements point to next: one core query for a track's whole state (unblocks
 the sequence panel and the sequence inspector), then a host route for the three media artefact
 reads, then the export start with its download.
