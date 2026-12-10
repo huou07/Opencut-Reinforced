@@ -195,6 +195,30 @@ The order the measurements point to next: one core query for a track's whole sta
 the sequence panel and the sequence inspector), then a host route for the three media artefact
 reads, then the export start with its download.
 
+## What a browser person hits next, measured 2026-12-10
+
+89 of the 139 `ProjectGateway` methods are routed. The other 50 ALL have a call site in the app
+(none is dead code), so the order below is the order a person actually meets them. Counts are
+call sites outside the gateway files, from a scan of `apps/or_app/lib`:
+
+| verb | sites | what it needs |
+|---|---|---|
+| `close` | 26 | a host session surface: teardown lives with the owner of `LiveProjectHost` (`crates/or_ipc/src/live_host.rs:500`, `SharedProjectHost` exposes only `application`/`describe`/`borrowed_host`), so it is a new `or_web` trait method implemented by `or_app_bridge`, not a route over an existing call |
+| `importMedia` | 5 | FFmpeg probe on the host's disk (duration, streams) plus a picker decision |
+| `transcription*` (12 verbs) | 15 | a model download, a job, and the host's CPU |
+| `importReviewedTimelineCaptions` | 3 | host files |
+| `insertTimelineCompoundClip` / `insertTimelineTextClip` | 4 | a default `VisualSettings` document |
+| `getTimelineClipVisualSettings` / `updateTimelineClipVisualSettings` | 3 | a `ProjectClipVisualSettings` model (~40 fields) |
+| `recovery` trio | 3 | `Context` carries no project path |
+| `composition*` (6) | 6 | the motion renderer on the host |
+| the rest (1 each) | 11 | export, media artefacts, bus list, FFmpeg measurement |
+
+That ordering changes the frontier's own advice: the two items this document used to put first —
+a core query for a track's state and a core query for the sequence panel — are both DONE
+(``project.sequence.timeline` for the panel, `_clipEntry` + `timeline.track.set_state` for a track`), and what is left at the top is a *host session surface*, not a query. The
+cheapest of those is `close`: one trait method, one route, and 26 call sites stop ending in
+`noSuchMethod`.
+
 ## The wrong road, named so it is not taken
 
 `flutter_rust_bridge_codegen` can generate web/wasm bindings, and doing that would
