@@ -1013,7 +1013,34 @@ page body through a real engine. `crates/or_core/src/timeline.rs`
 `a_clip_write_speaks_the_tagged_shapes_this_type_serialises` now pins the contract where it
 lives — it round-trips both types, and asserts the wrapped forms are REFUSED.
 
-## The surface row describes the page it is in
+## An intermittent Windows failure, recorded so nobody chases it blind
+
+The Windows gate at `85722850` failed on the Rust suite with one lane:
+
+```
+---- an_audio_window_decoded_alone_matches_a_continuous_decode stdout ----
+thread 'an_audio_window_decoded_alone_matches_a_continuous_decode' panicked at
+crates\or_media\tests\software_decode.rs:1028:9:
+assertion `left == right` failed: window 5 decoded a different number of samples
+  left: 0
+ right: 3200
+```
+
+It has not reproduced. At the same revision on the same host, measured afterwards: the single
+lane passed 3/3 alone, and the WHOLE `software_decode` suite (27 lanes) passed 5/5
+(`test result: ok. 27 passed; 0 failed`). So this is an intermittent, not a regression from any
+commit in this session — the change under that gate was documentation only.
+
+What it is NOT: a budget refusal (the assertion is about sample count, and the failure is ZERO
+samples for a 1600-frame window, not a short one) and not a missing fixture (the other 26 lanes
+read the same file in the same process).
+
+What to try first if it comes back: run the suite five times as above and compare, then look at
+`collect_audio` (`crates/or_media/tests/software_decode.rs:846`) — it stops as soon as the worker
+thread reports finished, so a window seeked while the host is loaded is the shape of the suspect.
+The fixture is `LONG_FIXTURE`, the window is 1600 frames at 48 kHz.
+
+## The surface row describes the page it is in## The surface row describes the page it is in
 
 Settings → General → Remote (web) shows a switch and an address. On the page there is nothing to
 ask the host: the socket that delivered the document IS the surface that row is about. So the
