@@ -1013,7 +1013,37 @@ page body through a real engine. `crates/or_core/src/timeline.rs`
 `a_clip_write_speaks_the_tagged_shapes_this_type_serialises` now pins the contract where it
 lives — it round-trips both types, and asserts the wrapped forms are REFUSED.
 
-## Keyframes live inside the settings
+## The surface row describes the page it is in
+
+Settings → General → Remote (web) shows a switch and an address. On the page there is nothing to
+ask the host: the socket that delivered the document IS the surface that row is about. So the
+answer comes from `Uri.base` (`webSurfaceOriginOf`,
+`apps/or_app/lib/support/web_surface_origin.dart`) rather than from a route — an origin like
+`http://127.0.0.1:8737/#/apps` names host `127.0.0.1`, port `8737` and address
+`http://127.0.0.1:8737`.
+
+Two details that keep it honest:
+
+- a document that did NOT arrive over HTTP (`file://`, the desktop window, a `flutter test`
+  harness) answers `ProjectWebSurfaceState.stopped()`. Pretending otherwise would light the
+  switch in a window that is not serving anything, which is the exact lie the row exists to
+  prevent.
+- `connections` is zero because a page cannot count the other viewers. A number it cannot know is
+  better left at zero than invented.
+
+`startWebSurface` and `stopWebSurface` are refused by name (`WEB_SURFACE_IS_THIS_PAGE`): a page
+cannot bind a second socket, and it cannot release the one it is being served from. The window's
+own contract says a repeat start reports the running surface
+(`apps/or_app/lib/project/project_gateway.dart:4335`), but that contract assumes the caller can
+honour the host and port it was handed — the page cannot, and reporting the address already in
+use would look like the request worked.
+
+Lane: `apps/or_app/test/remote_web_surface_test.dart` (an origin names its host, port and
+address, including the default ports; a `file://` document reports stopped; both verbs are
+refused by name). **Proven red** by deleting the three overrides: `Unsupported operation:
+Symbol("webSurfaceState") is not routed to the host yet`.
+
+## Keyframes live inside the settings## Keyframes live inside the settings
 
 A clip's animation is not a field of its own: it is `settings.value.animation.<channel>
 .keyframes` in the clip's stored settings. Measured on 2026-12-10 by adding one opacity

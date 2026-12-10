@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../screens/editor_media_preview.dart' show mediaDisplayName;
 import '../support/uuid_v4.dart';
+import '../support/web_surface_origin.dart';
 import 'project_gateway.dart';
 
 /// The channel a browser uses to reach the core running on the host.
@@ -2032,6 +2033,56 @@ class RemoteProjectGateway implements ProjectGateway {
       'settings': _settingsArguments(settingsWire, valueWire),
     }, session);
   }
+
+  /// What the settings row should say: the surface this page arrived on.
+  ///
+  /// A browser cannot ask the host about the window's surface, because on the page there is no
+  /// separate surface to ask about — the socket that delivered this document IS it. The answer
+  /// therefore comes from the document's own origin, and `connections` stays zero because a page
+  /// has no way to count the other viewers.
+  ///
+  /// A document that did not arrive over HTTP (`file://`, the desktop window, a test harness)
+  /// has no surface to report and answers the stopped state, so the switch is not lit in a
+  /// window that is not serving anything.
+  @override
+  Future<ProjectWebSurfaceState> webSurfaceState(
+    ProjectSessionHandle session,
+  ) async {
+    final origin = webSurfaceOriginOf(Uri.base);
+    if (origin == null) return const ProjectWebSurfaceState.stopped();
+    return ProjectWebSurfaceState(
+      running: true,
+      address: origin.address,
+      host: origin.host,
+      port: origin.port,
+      connections: 0,
+    );
+  }
+
+  /// Refused by name: a page cannot bind the socket it is being served from.
+  ///
+  /// The window's own contract says a second start while the surface is up reports the running
+  /// surface (`project_gateway.dart:4335`) — but the page cannot honour a DIFFERENT host or port
+  /// it was handed, and silently reporting the one in use would look like the request worked.
+  @override
+  Future<ProjectWebSurfaceState> startWebSurface(
+    ProjectSessionHandle session, {
+    required String host,
+    required int port,
+  }) async => throw const ProjectGatewayException(
+    'WEB_SURFACE_IS_THIS_PAGE',
+    'this page is already being served by the surface it would start, so the address it '
+        'runs on is the one in the location bar',
+  );
+
+  /// Refused by name: a page cannot release the socket it is being served from.
+  @override
+  Future<ProjectWebSurfaceState> stopWebSurface(
+    ProjectSessionHandle session,
+  ) async => throw const ProjectGatewayException(
+    'WEB_SURFACE_IS_THIS_PAGE',
+    'stopping the surface would close the page asking, so it has to be done in the window',
+  );
 
   /// The keyframes a clip's picture already moves by.
   ///
