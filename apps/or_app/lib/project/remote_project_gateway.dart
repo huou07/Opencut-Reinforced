@@ -2032,6 +2032,154 @@ class RemoteProjectGateway implements ProjectGateway {
     }, session);
   }
 
+  /// Changes the words of a text clip INSIDE a held sequence.
+  ///
+  /// The clip is read out of the sequence's own answer (`project.sequence.timeline`, schema 1),
+  /// not out of the root timeline: a sequence's clips are a different list, and a page that
+  /// looked them up on the root would write a clip it never read. Only the words and the
+  /// formatting are replaced; the stored `settings` travel back as they arrived.
+  @override
+  Future<ProjectActionResult> updateSequenceTextClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String clipId,
+    required ProjectRationalTime timelineDuration,
+    required ProjectTimelineTextContent content,
+  }) async {
+    final entry = await _sequenceClipEntry(sequenceId, clipId);
+    final stored = entry['content'];
+    final settingsWire = entry['settings'];
+    final valueWire = settingsWire is Map<String, Object?>
+        ? settingsWire['value']
+        : null;
+    if (stored is! Map<String, Object?> ||
+        settingsWire is! Map<String, Object?> ||
+        valueWire is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_CLIP_UNREADABLE',
+        'the host described a sequence clip this page cannot restate',
+      );
+    }
+    final kind = switch (content.kind) {
+      ProjectTimelineClipContentKind.text => 'text',
+      ProjectTimelineClipContentKind.caption => 'caption',
+      _ => throw ProjectGatewayException(
+        'WEB_TEXT_KIND_INVALID',
+        'only a text or a caption clip carries words, and this one is '
+            '${content.kind.name}',
+      ),
+    };
+    if (stored['type'] != kind) {
+      throw ProjectGatewayException(
+        'WEB_TEXT_KIND_MISMATCH',
+        'the host holds this sequence clip as ${stored['type']}, so this page cannot '
+            'write it as $kind',
+      );
+    }
+    return _sequenceCommand(session, sequenceId, 'timeline.clip.update', {
+      'clip_id': clipId,
+      'timeline_duration': _timeArguments(timelineDuration),
+      'content': _contentArguments({
+        ...stored,
+        'text': content.text,
+        'formatting': _formattingArguments(content.formatting),
+      }),
+      'settings': _settingsArguments(settingsWire, valueWire),
+    });
+  }
+
+  /// One clip's own entry inside a held sequence, as `project.sequence.timeline` writes it.
+  ///
+  /// The sequence's answer carries its tracks and their clips in one document, so this walks
+  /// it rather than paging: a sequence is one read by construction.
+  Future<Map<String, Object?>> _sequenceClipEntry(
+    String sequenceId,
+    String clipId,
+  ) async {
+    final result = await query('project.sequence.timeline', {
+      'sequence_id': sequenceId,
+    });
+    _takeRevision(result);
+    final timeline = result['sequence_timeline'];
+    if (timeline is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_SEQUENCE_UNREADABLE',
+        'the host did not describe that sequence',
+      );
+    }
+    final tracks = timeline['tracks'];
+    if (tracks is! List<Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_SEQUENCE_UNREADABLE',
+        'the host described a sequence with no track list',
+      );
+    }
+    for (final track in tracks) {
+      if (track is! Map<String, Object?>) continue;
+      final clips = track['clips'];
+      if (clips is! List<Object?>) continue;
+      for (final clip in clips) {
+        if (clip is Map<String, Object?> && clip['clip_id'] == clipId) {
+          return clip;
+        }
+      }
+    }
+    throw ProjectGatewayException(
+      'TIMELINE_CLIP_NOT_FOUND',
+      'the sequence $sequenceId holds no clip $clipId',
+    );
+  }
+
+  /// Writes one track's state inside a held sequence.
+  ///
+  /// `TrackState` replaces itself whole, so the write starts from the state the sequence
+  /// reports — read out of `project.sequence.timeline`, because `listTimelineTracks` answers
+  /// the ROOT timeline and a sequence track is not in it.
+  @override
+  Future<ProjectActionResult> setSequenceTrackState(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required ProjectTimelineTrackState state,
+  }) async {
+    final now = await _sequenceTrackState(sequenceId, trackId);
+    return _sequenceCommand(session, sequenceId, 'timeline.track.set_state', {
+      'track_id': trackId,
+      'state': _wholeTrackState(state, now),
+    });
+  }
+
+  Future<ProjectTimelineTrackState> _sequenceTrackState(
+    String sequenceId,
+    String trackId,
+  ) async {
+    final result = await query('project.sequence.timeline', {
+      'sequence_id': sequenceId,
+    });
+    _takeRevision(result);
+    final timeline = result['sequence_timeline'];
+    if (timeline is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_SEQUENCE_UNREADABLE',
+        'the host did not describe that sequence',
+      );
+    }
+    final tracks = timeline['tracks'];
+    if (tracks is List<Object?>) {
+      for (final track in tracks) {
+        if (track is Map<String, Object?> && track['track_id'] == trackId) {
+          return _trackState(track['state']);
+        }
+      }
+    }
+    throw ProjectGatewayException(
+      'TIMELINE_TRACK_NOT_FOUND',
+      'the sequence $sequenceId holds no track $trackId',
+    );
+  }
+
   /// A formatting as the engine's `TextFormatting` reads it.
   ///
   /// Every field travels: the struct replaces itself rather than merging

@@ -1013,7 +1013,30 @@ page body through a real engine. `crates/or_core/src/timeline.rs`
 `a_clip_write_speaks_the_tagged_shapes_this_type_serialises` now pins the contract where it
 lives — it round-trips both types, and asserts the wrapped forms are REFUSED.
 
-## Changing a text clip's words
+## A sequence's clips are not the root's
+
+`updateSequenceTextClip` and `setSequenceTrackState` read first. That sounds obvious and is the
+whole point: a sequence's tracks and clips live in `project.sequence.timeline` (schema 1) and
+NOT in `timeline.tracks`/`timeline.clips`, so a page that looked a sequence clip up on the root
+would either find nothing or — worse — find a root clip with the same id and rewrite it.
+
+Both writes therefore walk the sequence's own document: `_sequenceClipEntry` finds the clip's
+raw maps, `_sequenceTrackState` finds the track's `state` and decodes it with the same
+`_trackState` the root read uses. Then the ordinary restate rule applies — only the edited
+fields are replaced, the stored `settings` travel back untouched, and the write goes out as one
+`timeline.sequences.command` wrapper.
+
+A clip or track the sequence does not hold is refused by name (`TIMELINE_CLIP_NOT_FOUND`,
+`TIMELINE_TRACK_NOT_FOUND`) before anything travels, which is also what stops a mistyped id from
+being applied to the root timeline.
+
+Lane: `apps/or_app/test/remote_sequence_restate_test.dart` (a sequence clip write starts from
+the sequence and restates it; a sequence track write keeps the pan the person did not touch
+while changing the gain; a clip the sequence does not hold is refused by name). **Proven red**
+by deleting the two overrides: `Unsupported operation:
+Symbol("updateSequenceTextClip") is not routed to the host yet`.
+
+## Changing a text clip's words## Changing a text clip's words
 
 `updateTimelineTextClip` reads the clip's own entry, replaces only `content.text` and
 `content.formatting`, and sends the stored `settings` back untouched — the same "restate what
