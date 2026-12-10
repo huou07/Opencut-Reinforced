@@ -127,21 +127,22 @@ void main() {
 
     final content = arguments['content']! as Map<String, Object?>;
     expect(
-      content.keys,
-      ['media'],
+      content['type'],
+      'media',
       reason:
-          'the answer tags the content with "type" and the command wants the variant as '
-          'the key',
+          'ClipContent is internally tagged, so the tag stays in place and the command '
+          'reads the same shape the answer writes',
     );
-    expect((content['media']! as Map<String, Object?>), {
+    expect(content, {
+      'type': 'media',
       'media_id': (sent['content']! as Map<String, Object?>)['media_id'],
       'source_range':
           (sent['content']! as Map<String, Object?>)['source_range'],
     });
 
     final settings = arguments['settings']! as Map<String, Object?>;
-    expect(settings.keys, ['visual']);
-    final visual = settings['visual']! as Map<String, Object?>;
+    expect(settings['kind'], 'visual');
+    final visual = settings['value']! as Map<String, Object?>;
     final before =
         (sent['settings']! as Map<String, Object?>)['value']!
             as Map<String, Object?>;
@@ -191,12 +192,9 @@ void main() {
           'engine refuses the write if the two disagree',
     );
     final content = arguments['content']! as Map<String, Object?>;
-    expect((content['media']! as Map<String, Object?>)['playback_rate'], {
-      'numerator': 2,
-      'denominator': 1,
-    });
+    expect(content['playback_rate'], {'numerator': 2, 'denominator': 1});
     expect(
-      (content['media']! as Map<String, Object?>)['source_range'],
+      content['source_range'],
       (_entry()['content']! as Map<String, Object?>)['source_range'],
       reason: 'the source span is what the clip reads, not what it plays',
     );

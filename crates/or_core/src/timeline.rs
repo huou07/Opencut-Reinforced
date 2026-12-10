@@ -6220,6 +6220,52 @@ impl Error for TimelineValidationError {}
 mod tests {
     use super::*;
 
+    /// The two shapes a clip write has to speak.
+    ///
+    /// The browser page builds these bodies itself, and it got both wrong once: it wrote
+    /// `ClipContent` as an externally tagged variant (`{"media": {...}}`) and `ClipSettings`
+    /// as `{"visual": {...}}`, then passed its own lanes because they asserted the same wrong
+    /// shape. Nothing caught it until the serde attributes were read. These two lanes pin the
+    /// contract where it lives, so a page that guesses is caught by a failing build rather
+    /// than by a user whose grade silently fails to apply.
+    #[test]
+    fn a_clip_write_speaks_the_tagged_shapes_this_type_serialises() {
+        let content = ClipContent::Text {
+            text: "Hello".to_owned(),
+            formatting: TextFormatting::default(),
+        };
+        let written = serde_json::to_value(&content).unwrap();
+        assert_eq!(written["type"], "text");
+        assert!(
+            written.get("text").is_some(),
+            "the internally tagged form keeps the fields beside the tag: {written}"
+        );
+        let read: ClipContent = serde_json::from_value(written.clone()).unwrap();
+        assert_eq!(read, content);
+
+        let wrapped = serde_json::json!({ "text": written.clone() });
+        assert!(
+            serde_json::from_value::<ClipContent>(wrapped).is_err(),
+            "the externally tagged form is not this type's: {written}"
+        );
+
+        let settings = ClipSettings::Visual(VisualSettings::default());
+        let written = serde_json::to_value(&settings).unwrap();
+        assert_eq!(written["kind"], "visual");
+        assert!(
+            written.get("value").is_some(),
+            "the adjacently tagged form writes kind and value: {written}"
+        );
+        let read: ClipSettings = serde_json::from_value(written.clone()).unwrap();
+        assert_eq!(read, settings);
+
+        let externally = serde_json::json!({ "visual": written["value"].clone() });
+        assert!(
+            serde_json::from_value::<ClipSettings>(externally).is_err(),
+            "the externally tagged form is not this type's: {written}"
+        );
+    }
+
     #[test]
     fn a_shutter_says_how_many_samples_a_frame_needs() {
         // The count is what an export actually pays, so it has to be the shutter's

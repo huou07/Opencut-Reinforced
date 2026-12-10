@@ -1716,10 +1716,9 @@ class RemoteProjectGateway implements ProjectGateway {
 
   /// The query tags a clip's content with `type`; the command wants the tag as the key.
   ///
-  /// `ClipContent` is externally tagged (`{"media": {...}}`) while the answer writes
-  /// `{"type": "media", ...}` — one translation, applied to whatever tag the host sent,
-  /// so a content kind this build has never heard of still round-trips instead of being
-  /// dropped.
+  /// `ClipContent` carries its tag in place (`{"type": "media", ...}`), so the translation is
+  /// a copy: a kind this build has never heard of still round-trips instead of being dropped,
+  /// which is why this does not enumerate the variants.
   Map<String, Object?> _contentArguments(Map<String, Object?> content) {
     final tag = content['type'];
     if (tag is! String) {
@@ -1728,12 +1727,12 @@ class RemoteProjectGateway implements ProjectGateway {
         'the host described a clip without saying what it holds',
       );
     }
-    return {
-      tag: {
-        for (final entry in content.entries)
-          if (entry.key != 'type') entry.key: entry.value,
-      },
-    };
+    // `ClipContent` is INTERNALLY tagged (`#[serde(tag = "type")]`,
+    // `crates/or_core/src/timeline.rs:516`), so the wire form keeps the tag in place:
+    // `{"type": "text", "text": …, "formatting": …}`. Wrapping it as `{text: {…}}` — the
+    // shape an externally-tagged enum would take — is refused by the engine with
+    // `INVALID_ARGUMENTS`, which `crates/or_web/tests/server.rs` now pins.
+    return {...content};
   }
 
   /// The same translation for the settings, which the answer writes as `{kind, value}`.
@@ -1748,7 +1747,11 @@ class RemoteProjectGateway implements ProjectGateway {
         'the host described a clip\'s settings without saying which half they are',
       );
     }
-    return {kind: value};
+    // `ClipSettings` is ADJACENTLY tagged (`#[serde(tag = "kind", content = "value")]`,
+    // `crates/or_core/src/timeline.rs:4700`), so the write keeps both keys. `{visual: {…}}` is
+    // the externally-tagged shape and the engine refuses it with `INVALID_ARGUMENTS`;
+    // `crates/or_web/tests/server.rs` pins both answers.
+    return {'kind': kind, 'value': value};
   }
 
   /// The audio half of a clip's settings, or an empty map when it has none.
@@ -1965,6 +1968,118 @@ class RemoteProjectGateway implements ProjectGateway {
     key: 'frozen',
     value: frozen,
   );
+
+  /// Changes the words of a text or caption clip, and how they look.
+  ///
+  /// The whole clip travels, because `timeline.clip.update` replaces `content` and `settings`
+  /// together (`crates/or_core/src/application/types.rs:602`) — so the write starts from what
+  /// the project stores, the same rule `_setContentFlag` follows one level down. Only the two
+  /// fields a person edited are replaced: the words, and the formatting beside them.
+  ///
+  /// The formatting names are measured, not guessed (`or timeline set-text` +
+  /// `or timeline clips --json`, 2026-12-10): `alignment` is `start|center|end`, `anchor` is
+  /// `top|center|bottom`, `weight` is `regular|medium|semibold|bold`, `font` is
+  /// `bundled_inter|be_vietnam_pro`, and a background carries its opacity in the colour's
+  /// alpha rather than in a field of its own.
+  @override
+  Future<ProjectActionResult> updateTimelineTextClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required ProjectTimelineTextContent content,
+    required ProjectRationalTime timelineDuration,
+  }) async {
+    final entry = await _clipEntry(trackId, clipId);
+    final stored = entry['content'];
+    final settingsWire = entry['settings'];
+    final valueWire = settingsWire is Map<String, Object?>
+        ? settingsWire['value']
+        : null;
+    if (stored is! Map<String, Object?> ||
+        settingsWire is! Map<String, Object?> ||
+        valueWire is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_CLIP_UNREADABLE',
+        'the host described a clip this page cannot restate',
+      );
+    }
+    final kind = switch (content.kind) {
+      ProjectTimelineClipContentKind.text => 'text',
+      ProjectTimelineClipContentKind.caption => 'caption',
+      _ => throw ProjectGatewayException(
+        'WEB_TEXT_KIND_INVALID',
+        'only a text or a caption clip carries words, and this one is '
+            '${content.kind.name}',
+      ),
+    };
+    if (stored['type'] != kind) {
+      throw ProjectGatewayException(
+        'WEB_TEXT_KIND_MISMATCH',
+        'the host holds this clip as ${stored['type']}, so this page cannot write it as '
+            '$kind',
+      );
+    }
+    return _actionFromCommand('timeline.clip.update', {
+      'clip_id': clipId,
+      'timeline_duration': _timeArguments(timelineDuration),
+      'content': _contentArguments({
+        ...stored,
+        'text': content.text,
+        'formatting': _formattingArguments(content.formatting),
+      }),
+      'settings': _settingsArguments(settingsWire, valueWire),
+    }, session);
+  }
+
+  /// A formatting as the engine's `TextFormatting` reads it.
+  ///
+  /// Every field travels: the struct replaces itself rather than merging
+  /// (`crates/or_core/src/timeline.rs:788`), so a field left out is a field reset.
+  Map<String, Object?> _formattingArguments(
+    ProjectTextFormatting formatting,
+  ) => {
+    'font': switch (formatting.font) {
+      ProjectFontIdentity.bundledInter => 'bundled_inter',
+      ProjectFontIdentity.beVietnamPro => 'be_vietnam_pro',
+    },
+    'size_milli_points': formatting.sizeMilliPoints,
+    'weight': switch (formatting.weight) {
+      ProjectTextWeight.regular => 'regular',
+      ProjectTextWeight.medium => 'medium',
+      ProjectTextWeight.semibold => 'semibold',
+      ProjectTextWeight.bold => 'bold',
+    },
+    'alignment': switch (formatting.alignment) {
+      ProjectTextAlignment.start => 'start',
+      ProjectTextAlignment.center => 'center',
+      ProjectTextAlignment.end => 'end',
+    },
+    'color': _colourArguments(formatting.color),
+    'anchor': switch (formatting.anchor) {
+      ProjectTextVerticalAnchor.top => 'top',
+      ProjectTextVerticalAnchor.center => 'center',
+      ProjectTextVerticalAnchor.bottom => 'bottom',
+    },
+    'offset_x_basis_points': formatting.offsetXBasisPoints,
+    'offset_y_basis_points': formatting.offsetYBasisPoints,
+    'background': formatting.background == null
+        ? null
+        : {
+            'color': _colourArguments(formatting.background!.color),
+            'padding_milli_points': formatting.background!.paddingMilliPoints,
+          },
+    'opacity_basis_points': formatting.opacityBasisPoints,
+    'line_height_permille': formatting.lineHeightPermille,
+    'letter_spacing_milli_points': formatting.letterSpacingMilliPoints,
+  };
+
+  Map<String, Object?> _colourArguments(ProjectTextColor colour) => {
+    'red': colour.red,
+    'green': colour.green,
+    'blue': colour.blue,
+    'alpha': colour.alpha,
+  };
 
   /// Restates one clip with one flag inside its `content` changed.
   ///

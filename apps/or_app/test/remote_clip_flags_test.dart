@@ -134,21 +134,20 @@ void main() {
       'denominator': 2,
     }, reason: 'the length travels as the host wrote it');
     final content = arguments['content']! as Map<String, Object?>;
-    expect(content.keys, ['media']);
-    final media = content['media']! as Map<String, Object?>;
-    expect(media['reversed'], isTrue);
+    expect(content['type'], 'media');
+    expect(content['reversed'], isTrue);
     expect(
-      media['media_id'],
+      content['media_id'],
       '258f10af-4926-4e69-a85d-80578d531aec',
       reason: 'one key changed, and the rest of the document is the host\'s',
     );
-    expect(media['source_range'], {
+    expect(content['source_range'], {
       'start': {'numerator': 0, 'denominator': 1},
       'duration': {'numerator': 1, 'denominator': 2},
     });
     final settings = arguments['settings']! as Map<String, Object?>;
-    expect(settings.keys, ['visual']);
-    final visual = settings['visual']! as Map<String, Object?>;
+    expect(settings['kind'], 'visual');
+    final visual = settings['value']! as Map<String, Object?>;
     expect(
       (visual['audio']! as Map<String, Object?>)['gain_millidecibels'],
       -300,
@@ -173,9 +172,7 @@ void main() {
     final arguments =
         (host.commands.single['request']! as Map<String, Object?>)['arguments']!
             as Map<String, Object?>;
-    final media =
-        (arguments['content']! as Map<String, Object?>)['media']!
-            as Map<String, Object?>;
+    final media = arguments['content']! as Map<String, Object?>;
     expect(media['frozen'], isFalse);
     expect(
       media.containsKey('reversed'),

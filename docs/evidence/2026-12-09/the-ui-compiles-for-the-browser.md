@@ -990,6 +990,48 @@ the shapes are optional; creating names, rates and sizes it; a half-stated shape
 before it reaches the host). **Proven red** by deleting the overrides:
 `Unsupported operation: Symbol("listProjectSequences") is not routed to the host yet`.
 
+## The two shapes a clip write speaks, and the pages that guessed wrong
+
+`timeline.clip.update` restates the whole of a clip: `{clip_id, timeline_duration, content,
+settings}` (`crates/or_core/src/application/types.rs:602`). The page had been building both
+halves in the WRONG shape since the first clip write landed, and its own lanes passed because
+they asserted the same wrong shape:
+
+| half | what the page sent | what the type serialises | why |
+|---|---|---|---|
+| `content` | `{"media": {…}}` | `{"type": "media", …}` | `ClipContent` is INTERNALLY tagged (`#[serde(tag = "type")]`, `crates/or_core/src/timeline.rs:516`) |
+| `settings` | `{"visual": {…}}` | `{"kind": "visual", "value": {…}}` | `ClipSettings` is ADJACENTLY tagged (`#[serde(tag = "kind", content = "value")]`, `crates/or_core/src/timeline.rs:4700`) |
+
+Both are now emitted in the type's own shape (`_contentArguments` / `_settingsArguments` in
+`apps/or_app/lib/project/remote_project_gateway.dart`), so every write that restates a clip —
+`setTimelineClipReversed`, `setTimelineClipFrozen`, `setTimelineClipPlaybackRate`,
+`setTimelineClipAudio`, and the new text update — sends a body the engine accepts.
+
+The mistake was found by reading the serde attributes while routing `updateTimelineTextClip`,
+not by a test: a Dart lane can only assert what the page builds, and no lane had ever put a
+page body through a real engine. `crates/or_core/src/timeline.rs`
+`a_clip_write_speaks_the_tagged_shapes_this_type_serialises` now pins the contract where it
+lives — it round-trips both types, and asserts the wrapped forms are REFUSED.
+
+## Changing a text clip's words
+
+`updateTimelineTextClip` reads the clip's own entry, replaces only `content.text` and
+`content.formatting`, and sends the stored `settings` back untouched — the same "restate what
+you read" rule `_setContentFlag` follows one level down. A clip the host holds as something
+else is refused by name (`WEB_TEXT_KIND_MISMATCH`) before anything travels, so a media clip
+cannot be overwritten with words.
+
+The formatting wire names are measured (`or timeline set-text` + `or timeline clips --json`,
+2026-12-10): `font` ∈ `bundled_inter|be_vietnam_pro`, `weight` ∈
+`regular|medium|semibold|bold`, `alignment` ∈ `start|center|end`, `anchor` ∈
+`top|center|bottom`, `color` = `{red, green, blue, alpha}`, a background carries its opacity in
+its colour's alpha, and `line_height_permille` / `letter_spacing_milli_points` travel with the
+rest because `TextFormatting` replaces itself rather than merging.
+
+Lane: `apps/or_app/test/remote_text_clip_test.dart` (a text update restates the clip it read
+and replaces only the words, settings and transform included; a clip the host does not hold as
+text is refused by name and only the read travelled).
+
 ## An insert names its own clip
 
 `insertTimelineClip` puts a piece of a media file on a track through `timeline.clip.insert`.
