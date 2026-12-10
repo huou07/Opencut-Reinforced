@@ -540,6 +540,34 @@ impl SharedProjectHost {
         }
     }
 
+    /// Ends the session for every surface sharing it.
+    ///
+    /// The same two checks as `LiveProjectHost::shutdown_with_recovery_policy`
+    /// (`crates/or_ipc/src/live_host.rs:338`) minus the IPC server, which a shared handle does
+    /// not own: a dirty project is refused rather than silently dropped, a permitted discard also
+    /// removes this session's recovery snapshot, and every surface is told once
+    /// (`ProjectHostEventKind::SessionClosing`) so none of them reports the end back as something
+    /// that happened TO the project.
+    ///
+    /// A second close answers `SessionClosing`, because `lock_open` refuses a state that is
+    /// already closing — so a page and a window cannot both close the same session twice.
+    pub fn close_shared(
+        &self,
+        discard_unsaved: bool,
+        discard_recovery_checkpoint: bool,
+    ) -> Result<(), LiveProjectHostError> {
+        let mut state = self.lock_open()?;
+        if state.session.is_dirty() && !discard_unsaved {
+            return Err(LiveProjectHostError::UnsavedChanges);
+        }
+        if state.session.is_dirty() && discard_recovery_checkpoint {
+            state.session.discard_unsaved_recovery_checkpoint()?;
+        }
+        state.closing = true;
+        state.publish(ProjectHostEventKind::SessionClosing);
+        Ok(())
+    }
+
     /// The project summary every surface opens with.
     pub fn describe(&self) -> Result<QueryResult, LiveProjectHostError> {
         let mut state = self.lock_open()?;

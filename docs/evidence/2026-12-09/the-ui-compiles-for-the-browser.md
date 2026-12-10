@@ -1013,7 +1013,39 @@ page body through a real engine. `crates/or_core/src/timeline.rs`
 `a_clip_write_speaks_the_tagged_shapes_this_type_serialises` now pins the contract where it
 lives — it round-trips both types, and asserts the wrapped forms are REFUSED.
 
-## An intermittent Windows failure, recorded so nobody chases it blind
+## Closing the project, from the page
+
+`close` had 26 call sites and no route: every way a person leaves a project ended in
+`noSuchMethod`. It needed a host session surface rather than a route over an existing call,
+because teardown lives with the owner of `LiveProjectHost` — `SharedProjectHost` exposed only
+`application`, `describe` and `borrowed_host`.
+
+The surface is small because the IPC layer already knew the policy:
+`SharedProjectHost::close_shared` (`crates/or_ipc/src/live_host.rs:519`) is
+`LiveProjectHost::shutdown_with_recovery_policy` (`:338`) minus the IPC server, which a shared
+handle does not own. A dirty project is REFUSED (`UNSAVED_CHANGES`) rather than silently
+dropped, a permitted discard also removes this session's recovery snapshot, and every surface is
+told once (`ProjectHostEventKind::SessionClosing`) so none reports the end as something that
+happened TO the project. A second close answers `SessionClosing`, because `lock_open` already
+refuses a state that is closing.
+
+`POST /api/close` (`crates/or_web/src/server.rs:605`) takes
+`{discard_unsaved, discard_recovery_checkpoint}` and defaults BOTH to false: an empty body is
+what a caller sends when it has not thought about losing work, so it asks for the safe thing.
+A refusal is 409 with `WEB_UNSAVED_CHANGES` / `WEB_SESSION_CLOSING` — the codes the rest of the
+surface already uses — so a page can tell "you must decide" from "try again later".
+
+The page's `close` posts and reports what the host said; a refusal throws rather than returning
+quietly, because a project that did NOT close must not look closed.
+
+Proven on both sides. Rust: `crates/or_web/tests/server.rs::closing_a_dirty_project_is_refused_until_the_caller_permits_the_loss`
+(dirty → 409 `WEB_UNSAVED_CHANGES`; permitted → 200 `{"closed":true}`; second close → 409
+`WEB_SESSION_CLOSING`; `/api/save` afterwards → 503, so the session really is closing). Dart:
+`apps/or_app/test/remote_close_test.dart` (the flags travel; a refusal keeps the project open
+and names the reason; the session is read first). **Proven red** by deleting the override:
+`Unsupported operation: Symbol("close") is not routed to the host yet`.
+
+## An intermittent Windows failure, recorded so nobody chases it blind## An intermittent Windows failure, recorded so nobody chases it blind
 
 The Windows gate at `85722850` failed on the Rust suite with one lane:
 

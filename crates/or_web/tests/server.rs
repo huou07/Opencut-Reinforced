@@ -624,6 +624,52 @@ fn a_command_through_the_web_route_edits_the_live_project() {
 }
 
 #[test]
+fn closing_a_dirty_project_is_refused_until_the_caller_permits_the_loss() {
+    let fixture = Fixture::new("web-close");
+    let server = start(&fixture);
+    // Make the project dirty through the same route a page writes with.
+    let (project_id, instance_id) = fixture.ids();
+    let envelope = ApplicationRequest::Command(CommandEnvelope::rename_project(
+        project_id,
+        instance_id,
+        ProjectRevision::INITIAL,
+        "Renamed but not saved".to_owned(),
+    ));
+    let body = serde_json::to_vec(&envelope).unwrap();
+    assert_eq!(post(server.address(), "/api/command", &body).status, 200);
+
+    // A body that says nothing asks for the safe thing.
+    let reply = post(server.address(), "/api/close", b"");
+    assert_eq!(reply.status, 409);
+    let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(decoded["code"], "WEB_UNSAVED_CHANGES");
+
+    // Permitting the loss closes it, and a second close says so instead of closing twice.
+    let reply = post(
+        server.address(),
+        "/api/close",
+        br#"{"discard_unsaved":true}"#,
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(decoded["closed"], true);
+
+    let reply = post(server.address(), "/api/close", b"");
+    assert_eq!(reply.status, 409);
+    let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(decoded["code"], "WEB_SESSION_CLOSING");
+
+    // The session really is closing: the routes that read it now refuse.
+    let reply = post(server.address(), "/api/save", b"");
+    assert_eq!(reply.status, 503);
+}
+
+#[test]
 fn a_stale_revision_is_refused_with_the_core_code() {
     let fixture = Fixture::new("web-stale");
     let server = start(&fixture);

@@ -490,6 +490,7 @@ fn route(request: &Request, context: &Context) -> Route {
             "/api/preview/transport" => Route::Respond(preview_transport(request, context)),
             "/api/preview/meters" => Route::Respond(preview_meters(context)),
             "/api/save" => Route::Respond(save(context)),
+            "/api/close" => Route::Respond(close_session(request, context)),
             "/api/checkpoint" => Route::Respond(checkpoint(context)),
             "/api/export/start"
             | "/api/export/status"
@@ -598,6 +599,46 @@ fn save(context: &Context) -> Response {
             });
             Response::json(200, body.to_string().into_bytes())
         }
+        Err(error) => host_error(error),
+    }
+}
+
+/// Ends the session, for every surface sharing it.
+///
+/// The page asks for this when a person closes the project in the browser. It is the same
+/// teardown the window performs (`SharedProjectHost::close_shared`,
+/// `crates/or_ipc/src/live_host.rs:519`): a dirty project is REFUSED rather than dropped, and a
+/// permitted discard also removes this session's recovery snapshot.
+///
+/// A body that says nothing asks for the safe thing — refuse while dirty — because an empty
+/// body is what a caller sends when it has not thought about losing work.
+fn close_session(request: &Request, context: &Context) -> Response {
+    let body = request.json().unwrap_or_default();
+    let discard_unsaved = body
+        .get("discard_unsaved")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let discard_recovery_checkpoint = body
+        .get("discard_recovery_checkpoint")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    match context
+        .host
+        .close_shared(discard_unsaved, discard_recovery_checkpoint)
+    {
+        Ok(()) => Response::json(200, br#"{"closed":true}"#.to_vec()),
+        // A refusal a caller acts on is a conflict, not a broken host: the same two codes the
+        // rest of the surface uses, at 409 so a page can tell them from "try again later".
+        Err(or_ipc::LiveProjectHostError::UnsavedChanges) => Response::error(
+            409,
+            "WEB_UNSAVED_CHANGES",
+            "The project has unsaved changes; save first, or close it discarding them.",
+        ),
+        Err(or_ipc::LiveProjectHostError::SessionClosing) => Response::error(
+            409,
+            "WEB_SESSION_CLOSING",
+            "The project is already closing.",
+        ),
         Err(error) => host_error(error),
     }
 }

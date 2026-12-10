@@ -2034,6 +2034,38 @@ class RemoteProjectGateway implements ProjectGateway {
     }, session);
   }
 
+  /// Ends the session — the same teardown the window performs.
+  ///
+  /// One POST, because the host owns the decision: `POST /api/close` refuses a dirty project
+  /// (`WEB_UNSAVED_CHANGES`, 409) unless the caller permits the loss, and answers
+  /// `WEB_SESSION_CLOSING` to the second close (`crates/or_web/src/server.rs:605`). The page
+  /// therefore does not decide whether the work is saved — it asks, and reports what the host
+  /// said.
+  ///
+  /// The answer is a refusal rather than a quiet `void` when the host refuses, because a project
+  /// that did NOT close must not look closed: the shell keeps the editor up and shows the reason.
+  @override
+  Future<void> close(
+    ProjectSessionHandle session, {
+    required bool discardUnsaved,
+    bool discardRecoveryCheckpoint = false,
+  }) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/close', {
+      'discard_unsaved': discardUnsaved,
+      'discard_recovery_checkpoint': discardRecoveryCheckpoint,
+    });
+    if (answer['closed'] == true) return;
+    throw ProjectGatewayException(
+      answer['code'] is String
+          ? answer['code']! as String
+          : 'WEB_CLOSE_REFUSED',
+      answer['message'] is String
+          ? answer['message']! as String
+          : 'the host did not close the project',
+    );
+  }
+
   /// What the settings row should say: the surface this page arrived on.
   ///
   /// A browser cannot ask the host about the window's surface, because on the page there is no
