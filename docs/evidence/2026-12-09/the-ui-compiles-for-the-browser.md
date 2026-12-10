@@ -938,6 +938,23 @@ numerator arrives as an `int`. **Proven red** by removing the conversion: the la
 JsonUnsupportedObjectError`. Four existing lanes changed their expectations from
 `BigInt.from(5)` to `5` for the same reason — the number on the wire is a number.
 
+## Markers inside a sequence, and the id a page has to keep
+
+`addSequenceMarker`, `moveSequenceMarker`, `renameSequenceMarker` and
+`deleteSequenceMarker` walk through the same wrapper. The bridge makes the marker id with
+`or_core::MarkerId::generate()` (`crates/or_app_bridge/src/api/timeline.rs:1382`) because an
+FRB call cannot answer with it; the page makes its own, which it must, because a page that
+never learned the id could not rename or move the marker it just made.
+
+`timeline.marker.add` takes `label` and `timeline_time` with the id; `move` takes the id and
+the new time; `rename` takes the id and the label; `delete` takes the id alone. The lane
+asserts all four in one pass so a copy-paste of one argument map into the wrong verb shows up
+as a wrong map rather than as a plausible one.
+
+Lane: `apps/or_app/test/remote_sequence_clips_test.dart` `a marker inside a sequence carries a
+v4 id the page made`. **Proven red** by deleting the four overrides:
+`Unsupported operation: Symbol("addSequenceMarker") is not routed to the host yet`.
+
 ## A track added to a sequence is named by the page
 
 `addSequenceTrack`, `removeSequenceTrack` and `moveSequenceTrack` walk through the same

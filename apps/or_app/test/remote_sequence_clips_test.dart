@@ -252,4 +252,71 @@ void main() {
     });
     expect(_inner(host.commands[2])['arguments'], {'track_id': 'track-2'});
   });
+
+  test('a marker inside a sequence carries a v4 id the page made', () async {
+    final host = _Host();
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    final current = await gateway.summary(session);
+    final at = ProjectRationalTime(BigInt.from(5), 1);
+
+    await gateway.addSequenceMarker(
+      session,
+      current,
+      sequenceId: 'sequence-3',
+      timelineTime: at,
+      label: 'Chapter one',
+    );
+    await gateway.moveSequenceMarker(
+      session,
+      current,
+      sequenceId: 'sequence-3',
+      markerId: 'marker-1',
+      timelineTime: at,
+    );
+    await gateway.renameSequenceMarker(
+      session,
+      current,
+      sequenceId: 'sequence-3',
+      markerId: 'marker-1',
+      label: 'Chapter two',
+    );
+    await gateway.deleteSequenceMarker(
+      session,
+      current,
+      sequenceId: 'sequence-3',
+      markerId: 'marker-1',
+    );
+
+    expect(
+      [for (final sent in host.commands) _inner(sent)['command_id']],
+      [
+        'timeline.marker.add',
+        'timeline.marker.move',
+        'timeline.marker.rename',
+        'timeline.marker.delete',
+      ],
+    );
+    final add = _inner(host.commands[0])['arguments']! as Map<String, Object?>;
+    expect(add['label'], 'Chapter one');
+    expect(add['timeline_time'], {'numerator': 5, 'denominator': 1});
+    expect(
+      add['marker_id'],
+      matches(
+        RegExp(
+          r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+        ),
+      ),
+      reason: 'a page that never learned the id could not move or rename the marker',
+    );
+    expect(_inner(host.commands[1])['arguments'], {
+      'marker_id': 'marker-1',
+      'timeline_time': {'numerator': 5, 'denominator': 1},
+    });
+    expect(_inner(host.commands[2])['arguments'], {
+      'marker_id': 'marker-1',
+      'label': 'Chapter two',
+    });
+    expect(_inner(host.commands[3])['arguments'], {'marker_id': 'marker-1'});
+  });
 }

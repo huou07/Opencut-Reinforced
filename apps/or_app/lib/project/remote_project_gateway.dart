@@ -697,6 +697,61 @@ class RemoteProjectGateway implements ProjectGateway {
     'command': {'command_id': commandId, 'arguments': arguments},
   }, session);
 
+  /// Adds a marker inside a held sequence at a time, with a label.
+  ///
+  /// The id is the page's, for the reason the root marker's is: `MarkerId::generate()`
+  /// exists on the host but an FRB call cannot answer with it, and a page that never learned
+  /// the id could not rename or move the marker it just made.
+  @override
+  Future<ProjectActionResult> addSequenceMarker(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required ProjectRationalTime timelineTime,
+    required String label,
+  }) => _sequenceCommand(session, sequenceId, 'timeline.marker.add', {
+    'marker_id': uuidV4(),
+    'timeline_time': _timeArguments(timelineTime),
+    'label': label,
+  });
+
+  /// Moves a marker inside a held sequence to another time.
+  @override
+  Future<ProjectActionResult> moveSequenceMarker(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String markerId,
+    required ProjectRationalTime timelineTime,
+  }) => _sequenceCommand(session, sequenceId, 'timeline.marker.move', {
+    'marker_id': markerId,
+    'timeline_time': _timeArguments(timelineTime),
+  });
+
+  /// Renames a marker inside a held sequence.
+  @override
+  Future<ProjectActionResult> renameSequenceMarker(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String markerId,
+    required String label,
+  }) => _sequenceCommand(session, sequenceId, 'timeline.marker.rename', {
+    'marker_id': markerId,
+    'label': label,
+  });
+
+  /// Deletes a marker inside a held sequence.
+  @override
+  Future<ProjectActionResult> deleteSequenceMarker(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String markerId,
+  }) => _sequenceCommand(session, sequenceId, 'timeline.marker.delete', {
+    'marker_id': markerId,
+  });
+
   /// Adds a track inside a held sequence.
   ///
   /// The id is made here rather than by the host, for the reason the root verb makes its
