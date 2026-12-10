@@ -143,6 +143,41 @@ So the order the measurements now force is:
 3. The rest of the 94 unrouted gateway methods, family by family, each with a lane that
    fails when the page and the window would read different facts.
 
+## The frontier, measured on 2026-12-10
+
+76 of `ProjectGateway`'s 139 methods are routed and every one of them grew a lane that fails
+when the page and the window would read different facts. The remaining 63 divide into three
+groups, and only ONE of them is mechanical work:
+
+**Mechanical, no new host surface** (a command or query that already exists and carries what
+the page holds): `insertTimelineTextClip`, `updateTimelineTextClip`,
+`insertSequenceTextClip`, `updateSequenceTextClip`, `insertSequenceCaptionClip`,
+`insertTimelineClip`, `insertTimelineCompoundClip`, `setTimelineClipVisualSettings`,
+`setTimelineClipAnimation`/`getTimelineClipAnimation`, `addTimelineBus`,
+`setTimelineBusState`, `updateTimelineBusRoom`. Several of these are NOT small: a text insert
+needs `ClipSettings::Visual(VisualSettings::default())` written out, and a bus write takes the
+whole list while `timeline.sequence.settings` describes a bus with `id` and `name` only.
+
+**Blocked on a host surface the page has no route to** — the work is in `or_web`/
+`or_app_bridge`, not in the page: `requestMediaThumbnail`, `requestMediaWaveform`,
+`readMediaArtifact` (`MediaArtifactService` lives on `ProjectHostHandle`, which the server's
+`Context` does not hold), `startExport` (needs the destination + download decision),
+`cleanUpAudio` (measures a noise floor from the source file with FFmpeg),
+`trackTimelineClip` (a frame-by-frame measurement on the host's CPU), the transcription family
+(nine methods around a model download and a job), the motion/composition family (eight), and
+`inspectRecovery`/`applyRecovery`/`discardRecovery` (`Context` carries no project path).
+
+**Blocked on a read the core does not answer yet**: `sequenceTimeline`. `timeline.tracks` v2
+answers `{locked, muted, solo, visible}` while `ProjectTimelineTrackState` wants
+`gainMillidecibels`, `panBasisPoints` and `effects`; the clips answer omits `mediaName`,
+`hasAudio`, `animated` and `link`. A page that assembled it from what exists would draw a
+timeline that silently loses every track fader and every clip name, which is worse than the
+"could not be read" the panel shows now.
+
+The order the measurements point to next: one core query for a track's whole state (unblocks
+the sequence panel and the sequence inspector), then a host route for the three media artefact
+reads, then the export start with its download.
+
 ## The wrong road, named so it is not taken
 
 `flutter_rust_bridge_codegen` can generate web/wasm bindings, and doing that would
