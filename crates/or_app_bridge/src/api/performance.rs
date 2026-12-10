@@ -89,18 +89,8 @@ pub fn export_size_bound(
     frame_rate_numerator: u64,
     frame_rate_denominator: u64,
 ) -> Option<u64> {
-    let profile = match profile.trim() {
-        "mp4" | "mp4_h264_aac" => or_core::ExportProfile::Mp4H264Aac,
-        "webm" | "webm_vp9_opus" => or_core::ExportProfile::WebmVp9Opus,
-        "ffv1" | "mkv" | "matroska_ffv1_pcm_s16le" => or_core::ExportProfile::MatroskaFfv1PcmS16le,
-        "wav" | "wav_pcm_s16le" | "audio" => or_core::ExportProfile::WavPcmS16le,
-        "png" | "png_sequence" | "sequence" => or_core::ExportProfile::PngSequence,
-        _ => return None,
-    };
-    let quality = match quality.trim() {
-        "speed" => or_core::ExportQuality::Speed,
-        _ => or_core::ExportQuality::Quality,
-    };
+    let profile = or_core::ExportProfile::parse(&profile)?;
+    let quality = or_core::ExportQuality::parse(&quality);
     or_core::export_size_bound(
         profile,
         width,

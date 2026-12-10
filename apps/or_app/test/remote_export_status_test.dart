@@ -10,20 +10,27 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/project/remote_project_gateway.dart';
 
 class _Host implements RemoteProjectTransport {
-  _Host({this.answer});
+  _Host({this.answer, this.bound});
 
   final Map<String, Object?>? answer;
+  final Map<String, Object?>? bound;
   final List<Map<String, Object?>> posts = [];
   final List<String> paths = [];
 
   @override
-  Future<Map<String, Object?>> get(String path) async => const {
-    'project_id': 'a7f1',
-    'project_instance_id': 'b8e2',
-    'project_revision': 7,
-    'name': 'Fixture',
-    'dirty': false,
-  };
+  Future<Map<String, Object?>> get(String path) async {
+    if (path.startsWith('/api/export/size-bound')) {
+      paths.add(path);
+      return bound ?? const {'bound': 148000000};
+    }
+    return const {
+      'project_id': 'a7f1',
+      'project_instance_id': 'b8e2',
+      'project_revision': 7,
+      'name': 'Fixture',
+      'dirty': false,
+    };
+  }
 
   @override
   Future<Map<String, Object?>> post(
@@ -142,5 +149,74 @@ void main() {
     expect(job.jobId, '', reason: 'no job started, so there is no id to show');
     expect(job.state, '');
     expect(job.isActive, isFalse);
+  });
+
+  test('a size bound asks the host for its own arithmetic', () async {
+    final host = _Host();
+    final gateway = RemoteProjectGateway(transport: host);
+
+    final bound = await gateway.exportSizeBound(
+      profile: 'mp4',
+      width: 1920,
+      height: 1080,
+      quality: 'quality',
+      frames: BigInt.from(30),
+      frameRateNumerator: BigInt.from(30),
+      frameRateDenominator: BigInt.one,
+    );
+
+    expect(
+      host.paths.single,
+      '/api/export/size-bound?profile=mp4&width=1920&height=1080&quality=quality'
+      '&frames=30&frame_rate_numerator=30&frame_rate_denominator=1',
+    );
+    expect(bound, BigInt.from(148000000));
+  });
+
+  test('a shape that cannot be bounded answers null, not zero', () async {
+    final host = _Host(bound: const {'bound': null});
+    final gateway = RemoteProjectGateway(transport: host);
+
+    expect(
+      await gateway.exportSizeBound(
+        profile: 'png',
+        width: 32,
+        height: 24,
+        quality: 'quality',
+        frames: BigInt.zero,
+        frameRateNumerator: BigInt.from(30),
+        frameRateDenominator: BigInt.one,
+      ),
+      isNull,
+    );
+  });
+
+  test('a name nobody publishes is the host\'s refusal', () async {
+    final host = _Host(
+      bound: const {
+        'code': 'WEB_INVALID_PROFILE',
+        'message': 'profile must be one of mp4, webm, ffv1, wav or png',
+      },
+    );
+    final gateway = RemoteProjectGateway(transport: host);
+
+    await expectLater(
+      () => gateway.exportSizeBound(
+        profile: 'prores',
+        width: 32,
+        height: 24,
+        quality: 'quality',
+        frames: BigInt.from(30),
+        frameRateNumerator: BigInt.from(30),
+        frameRateDenominator: BigInt.one,
+      ),
+      throwsA(
+        isA<Object>().having(
+          (error) => error.toString(),
+          'message',
+          contains('WEB_INVALID_PROFILE'),
+        ),
+      ),
+    );
   });
 }

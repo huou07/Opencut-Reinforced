@@ -1046,6 +1046,63 @@ fn a_project_s_credits_are_the_lines_the_catalogue_owes_for_its_media() {
     );
 }
 
+/// The size bound is the engine's arithmetic, reached from the page, and its `null` is a
+/// real answer rather than a refusal.
+#[test]
+fn a_size_bound_answers_the_engine_s_number_and_its_null() {
+    let fixture = Fixture::new("web-size-bound");
+    let server = start(&fixture);
+
+    let reply = request(
+        server.address(),
+        "GET /api/export/size-bound?profile=mp4&width=1920&height=1080&quality=quality&frames=30&frame_rate_numerator=30&frame_rate_denominator=1 HTTP/1.1\r\n\r\n",
+        b"",
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    let expected = or_core::export_size_bound(
+        or_core::ExportProfile::Mp4H264Aac,
+        1920,
+        1080,
+        or_core::ExportQuality::Quality,
+        30,
+        30,
+        1,
+    );
+    assert_eq!(
+        decoded["bound"].as_u64(),
+        expected,
+        "the page reads the engine's own number, not a second table"
+    );
+
+    // A shape the arithmetic cannot bound answers null, which is a fact about the shape.
+    let unbounded = request(
+        server.address(),
+        "GET /api/export/size-bound?profile=png&width=32&height=24&frames=0&frame_rate_numerator=30&frame_rate_denominator=1 HTTP/1.1\r\n\r\n",
+        b"",
+    );
+    let decoded: serde_json::Value = serde_json::from_slice(&unbounded.body).unwrap();
+    assert!(
+        decoded["bound"].is_null(),
+        "zero frames cannot be bounded, and saying 0 bytes would be worse than nothing"
+    );
+
+    // A name nobody publishes is refused by name rather than answered with a default.
+    let unknown = request(
+        server.address(),
+        "GET /api/export/size-bound?profile=prores&width=32&height=24&frames=30&frame_rate_numerator=30&frame_rate_denominator=1 HTTP/1.1\r\n\r\n",
+        b"",
+    );
+    assert_eq!(unknown.status, 400);
+    let decoded: serde_json::Value = serde_json::from_slice(&unknown.body).unwrap();
+    assert_eq!(decoded["code"], "WEB_INVALID_PROFILE");
+}
+
 /// The catalogue is a fact about the build, so the page reads it from the host that was
 /// built with it rather than from a copy compiled into the page.
 #[test]

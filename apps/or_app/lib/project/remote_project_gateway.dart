@@ -909,6 +909,50 @@ class RemoteProjectGateway implements ProjectGateway {
     'delta': _timeArguments(delta),
   });
 
+  /// The largest an export of this shape is expected to be, or null when it cannot be
+  /// bounded.
+  ///
+  /// The arithmetic belongs to the engine — the encoder's own bitrate table feeds it — so the
+  /// page asks rather than carrying a copy. `null` is an answer, not a failure: an unknown
+  /// duration cannot be bounded, and "looks like 0 bytes" is worse than nothing.
+  @override
+  Future<BigInt?> exportSizeBound({
+    required String profile,
+    required int width,
+    required int height,
+    required String quality,
+    required BigInt frames,
+    required BigInt frameRateNumerator,
+    required BigInt frameRateDenominator,
+  }) async {
+    final answer = await transport.get(
+      '/api/export/size-bound'
+      '?profile=${Uri.encodeQueryComponent(profile)}'
+      '&width=$width'
+      '&height=$height'
+      '&quality=${Uri.encodeQueryComponent(quality)}'
+      '&frames=$frames'
+      '&frame_rate_numerator=$frameRateNumerator'
+      '&frame_rate_denominator=$frameRateDenominator',
+    );
+    final refusal = answer['code'];
+    if (refusal is String) {
+      throw ProjectGatewayException(
+        refusal,
+        answer['message'] as String? ?? 'The host could not bound this export.',
+      );
+    }
+    final bound = answer['bound'];
+    if (bound == null) return null;
+    if (bound is! int) {
+      throw const ProjectGatewayException(
+        'WEB_BOUND_UNREADABLE',
+        'The host answered a size this build cannot read.',
+      );
+    }
+    return BigInt.from(bound);
+  }
+
   /// Asks the host where one export job has got to.
   ///
   /// The job lives on the host, not on the page: the render reads the project's frames and

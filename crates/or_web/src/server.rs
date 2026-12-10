@@ -444,6 +444,14 @@ fn route(request: &Request, context: &Context) -> Route {
                 let body = serde_json::json!({ "assets": assets });
                 return Route::Respond(Response::json(200, body.to_string().into_bytes()));
             }
+            // The largest an export of one shape is expected to be.
+            //
+            // The arithmetic is `or_core::export_size_bound`, which the encoder's own bitrate
+            // table feeds: a copy of that table in the page would be wrong the first time one
+            // side changed, and this is a read about a BUILD, not about the project.
+            "/api/export/size-bound" => {
+                return Route::Respond(export_size_bound(request));
+            }
             // Which catalogue assets this project uses, as the lines the catalogue owes
             // for them. The rule lives in `or_core::credit_lines` and the bridge answers
             // the same question for the window, so a licence cannot be read one way in a
@@ -946,6 +954,56 @@ fn preview_loudness(request: &Request, context: &Context) -> Response {
         ),
         Err(error) => Response::error(409, &error.code, &error.message),
     }
+}
+
+/// The bound for one export shape, or `null` when the shape cannot support one.
+///
+/// `null` is a real answer — an unknown duration cannot be bounded, and "looks like 0 bytes"
+/// is worse than nothing — so it is answered as JSON `null` rather than as a refusal.
+fn export_size_bound(request: &Request) -> Response {
+    let number = |name: &str| {
+        request
+            .param(name)
+            .and_then(|value| value.parse::<u64>().ok())
+    };
+    let (Some(width), Some(height), Some(frames), Some(numerator), Some(denominator)) = (
+        number("width"),
+        number("height"),
+        number("frames"),
+        number("frame_rate_numerator"),
+        number("frame_rate_denominator"),
+    ) else {
+        return Response::error(
+            400,
+            "WEB_INVALID_SHAPE",
+            "width, height, frames and both frame-rate numbers are required whole numbers",
+        );
+    };
+    let Some(profile) = request.param("profile") else {
+        return Response::error(400, "WEB_INVALID_SHAPE", "profile is required");
+    };
+    let Some(profile) = or_core::ExportProfile::parse(profile) else {
+        return Response::error(
+            400,
+            "WEB_INVALID_PROFILE",
+            "profile must be one of mp4, webm, ffv1, wav or png",
+        );
+    };
+    let bound = or_core::export_size_bound(
+        profile,
+        width as u32,
+        height as u32,
+        or_core::ExportQuality::parse(request.param("quality").unwrap_or("quality")),
+        frames,
+        numerator,
+        denominator,
+    );
+    Response::json(
+        200,
+        serde_json::json!({ "bound": bound })
+            .to_string()
+            .into_bytes(),
+    )
 }
 
 fn correction_json(correction: LoudnessCorrectionSnapshot) -> serde_json::Value {

@@ -938,6 +938,29 @@ numerator arrives as an `int`. **Proven red** by removing the conversion: the la
 JsonUnsupportedObjectError`. Four existing lanes changed their expectations from
 `BigInt.from(5)` to `5` for the same reason — the number on the wire is a number.
 
+## One alias table for a profile's name
+
+`GET /api/export/size-bound?profile=&width=&height=&quality=&frames=&frame_rate_numerator=&frame_rate_denominator=`
+answers `{"bound": <number or null>}` from `or_core::export_size_bound`. Reaching it needed
+one change in the core rather than a second table in the route: the bridge's
+`export_size_bound` carried the alias list (`mp4` | `mp4_h264_aac`, `webm` | `webm_vp9_opus`,
+`ffv1` | `mkv` | `matroska_ffv1_pcm_s16le`, `wav` | `wav_pcm_s16le` | `audio`,
+`png` | `png_sequence` | `sequence`), and a route that repeated it would be wrong the first
+time either side moved. The table is now `or_core::ExportProfile::parse` and
+`or_core::ExportQuality::parse` (`crates/or_core/src/application/types.rs`), and the bridge's
+function delegates to them — same behaviour, one statement.
+
+An unpublished profile is `400 WEB_INVALID_PROFILE` naming the five that exist, rather than a
+defaulted profile: a caller who wrote `prores` learns which names the build publishes.
+`null` stays an answer (`frames == 0`, `crates/or_core/src/hardware.rs:207`), because a shape
+that cannot be bounded is not a zero-byte file.
+
+Lanes: `crates/or_web/tests/server.rs::a_size_bound_answers_the_engine_s_number_and_its_null`
+(the engine's own number, verbatim comparison; the `null` case; the refused name) and
+`apps/or_app/test/remote_export_status_test.dart` (the exact path; `null` rather than zero;
+the host's refusal). **Proven red** by deleting the override:
+`Unsupported operation: Symbol("exportSizeBound") is not routed to the host yet`.
+
 ## Export is the host's job, so the page can only ask
 
 The routes were already there — `/api/export/start`, `/api/export/status`,

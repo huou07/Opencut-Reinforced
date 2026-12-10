@@ -3421,6 +3421,23 @@ impl ExportProfile {
     /// `#[serde(rename_all = "snake_case")]`, so a hand-written table beside it would be a
     /// second spelling of five words that already have one — and a record naming a
     /// profile this build does not spell is a record no later export can compare against.
+    /// A profile from the name a person or a surface writes, or `None`.
+    ///
+    /// Every spelling here is one a caller already sends: the app's dialog, the CLI and the
+    /// page all name a profile in words, and the aliases live in one table so a name added
+    /// for one caller is a name the others accept. `None` for a name nobody publishes —
+    /// the caller can then say which names exist instead of guessing a default.
+    pub fn parse(name: &str) -> Option<Self> {
+        match name.trim() {
+            "mp4" | "mp4_h264_aac" => Some(Self::Mp4H264Aac),
+            "webm" | "webm_vp9_opus" => Some(Self::WebmVp9Opus),
+            "ffv1" | "mkv" | "matroska_ffv1_pcm_s16le" => Some(Self::MatroskaFfv1PcmS16le),
+            "wav" | "wav_pcm_s16le" | "audio" => Some(Self::WavPcmS16le),
+            "png" | "png_sequence" | "sequence" => Some(Self::PngSequence),
+            _ => None,
+        }
+    }
+
     pub fn wire_name(self) -> String {
         match serde_json::to_value(self) {
             Ok(serde_json::Value::String(name)) => name,
@@ -3498,6 +3515,16 @@ pub enum ExportQuality {
 }
 
 impl ExportQuality {
+    /// A quality from the name a caller writes. Anything unrecognised is the quality
+    /// preference: a stale spelling should give a slower, better file rather than a faster,
+    /// worse one the person did not ask for.
+    pub fn parse(name: &str) -> Self {
+        match name.trim() {
+            "speed" => Self::Speed,
+            _ => Self::Quality,
+        }
+    }
+
     /// How this quality is spelled on the wire, derived from serde for the same reason
     /// [`ExportProfile::wire_name`] is.
     pub fn wire_name(self) -> String {
