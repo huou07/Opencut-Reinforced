@@ -19,6 +19,17 @@ set -uo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT" || exit 1
 
+# The pinned FFmpeg 8 prefix owns both the build (cargo links its libav) and the
+# runtime (the linked `libav*.so` resolve from it). `local_gate.sh` exports this
+# for the same reason; without it a freshly built `or` binary fails at load with
+# `libavutil.so.60: cannot open shared object file` and every Rust lane that
+# spawns the CLI reports exit 127. The media-fixture block below resolves its own
+# standalone FFmpeg 8 binaries for PATH, which is a different need.
+OR_FFMPEG_LIB_DIR="${OR_FFMPEG_PREFIX:-$HOME/or-build/ffmpeg-8.1.3-install}/lib"
+if [[ -d "$OR_FFMPEG_LIB_DIR" ]]; then
+  export LD_LIBRARY_PATH="$OR_FFMPEG_LIB_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+
 CHECK_TIMEOUT=900
 if [[ "${1:-}" == "--timeout" && -n "${2:-}" ]]; then CHECK_TIMEOUT=$2; fi
 
