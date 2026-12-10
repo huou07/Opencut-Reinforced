@@ -6,6 +6,12 @@ Scope: every dated receipt written in 2026-12, newest day first. The index for t
 whole tree is [../README.md](../README.md); the reporting vocabulary is in
 [../../operations/verification.md](../../operations/verification.md).
 
+## 2026-12-10
+
+| Receipt | Read it when | Filepath |
+|---|---|---|
+| The acceptance gate's two host gaps, closed | you are changing `scripts/acceptance.sh` FFmpeg resolution or the Linux UI preflight lane; it records the exit-127 lib path gap and the stale SnackBar assertion | `docs/evidence/2026-12-10/acceptance-gate-host-gaps.md` |
+
 ## 2026-12-09
 
 | Receipt | Read it when | Filepath |
