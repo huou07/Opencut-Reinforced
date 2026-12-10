@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
+import '../screens/editor_media_preview.dart' show mediaDisplayName;
 import '../support/uuid_v4.dart';
 import 'project_gateway.dart';
 
@@ -2030,6 +2031,339 @@ class RemoteProjectGateway implements ProjectGateway {
       }),
       'settings': _settingsArguments(settingsWire, valueWire),
     }, session);
+  }
+
+  /// One held sequence's whole timeline, as the panel draws it.
+  ///
+  /// One query answers the sequence — its rate, canvas, shutter, markers, tracks and their
+  /// clips — because a nested programme arrives in ONE answer (`SequenceTimelineView`,
+  /// `crates/or_core/src/application/types.rs:2796`) and has no second query. Two things the
+  /// answer does not carry are joined here, exactly as the bridge joins them host-side
+  /// (`crates/or_app_bridge/src/api/project.rs:1574`): a media clip's NAME, taken from the
+  /// media page's own URI with the app's `mediaDisplayName`, and whether that media has sound,
+  /// from its streams. A compound clip's sequence NAME comes from the sequence list, and that
+  /// read only happens when some clip actually draws a sequence.
+  @override
+  Future<ProjectSequenceTimeline> sequenceTimeline(
+    ProjectSessionHandle session,
+    String sequenceId,
+  ) async {
+    await ensureAttached();
+    final result = await query('project.sequence.timeline', {
+      'sequence_id': sequenceId,
+    });
+    _takeRevision(result);
+    final timeline = result['sequence_timeline'];
+    if (timeline is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_SEQUENCE_UNREADABLE',
+        'the host did not describe that sequence',
+      );
+    }
+    final rawTracks = timeline['tracks'];
+    if (rawTracks is! List<Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_SEQUENCE_UNREADABLE',
+        'the host described a sequence with no track list',
+      );
+    }
+    final media = await _mediaFacts();
+    final drawings = <String>{};
+    for (final track in rawTracks) {
+      if (track is! Map<String, Object?>) continue;
+      final clips = track['clips'];
+      if (clips is! List<Object?>) continue;
+      for (final clip in clips) {
+        if (clip is Map<String, Object?>) {
+          final content = clip['content'];
+          if (content is Map<String, Object?> &&
+              content['type'] == 'compound' &&
+              content['sequence'] is String) {
+            drawings.add(content['sequence']! as String);
+          }
+        }
+      }
+    }
+    final sequenceNames = drawings.isEmpty
+        ? const <String, String>{}
+        : await _sequenceNames();
+    final markers = timeline['markers'];
+    return ProjectSequenceTimeline(
+      projectId: _string(result, 'project_id', fallback: projectId),
+      projectInstanceId: _string(
+        result,
+        'project_instance_id',
+        fallback: projectInstanceId,
+      ),
+      projectRevision: revision,
+      sequenceId: _string(timeline, 'sequence_id', fallback: sequenceId),
+      name: _string(timeline, 'name'),
+      tracks: [
+        for (final track in rawTracks)
+          if (track is Map<String, Object?>)
+            ProjectSequenceTrack(
+              trackId: _string(track, 'track_id'),
+              kind: _trackKind(_string(track, 'kind')),
+              state: _trackState(track['state']),
+              clips: [
+                for (final clip
+                    in track['clips'] is List<Object?>
+                        ? track['clips']! as List<Object?>
+                        : const <Object?>[])
+                  if (clip is Map<String, Object?>)
+                    _sequenceClip(clip, media, sequenceNames),
+              ],
+            ),
+      ],
+      markers: [
+        for (final marker
+            in markers is List<Object?> ? markers : const <Object?>[])
+          if (marker is Map<String, Object?>)
+            ProjectTimelineMarker(
+              markerId: _string(marker, 'marker_id'),
+              timelineTime: _rational(marker['timeline_time']),
+              label: _string(marker, 'label'),
+            ),
+      ],
+      sequenceFrameRate: _rateOrNull(timeline['sequence_frame_rate']),
+      sequenceCanvas: _canvasOrNull(timeline['sequence_canvas']),
+      shutterBasisPoints: _shutterBasisPoints(timeline['shutter']),
+    );
+  }
+
+  /// One clip of a sequence, decoded from the shapes `TimelineClipState` writes.
+  ///
+  /// A field the engine omits IS the default (`crates/or_core/src/timeline.rs:516`), so an
+  /// absent `playback_rate`, `reversed` or `frozen` is read as exactly that rather than as
+  /// "unknown" — and a value the page cannot prove is left at the model's own default instead
+  /// of being invented.
+  ProjectTimelineClip _sequenceClip(
+    Map<String, Object?> value,
+    Map<String, ({String name, bool hasAudio})> media,
+    Map<String, String> sequenceNames,
+  ) {
+    final content = value['content'];
+    final contentMap = content is Map<String, Object?>
+        ? content
+        : const <String, Object?>{};
+    final tag = contentMap['type'] is String
+        ? contentMap['type']! as String
+        : 'media';
+    final mediaId = contentMap['media_id'] is String
+        ? contentMap['media_id']! as String
+        : null;
+    final facts = mediaId == null ? null : media[mediaId];
+    final drawn = contentMap['sequence'] is String
+        ? contentMap['sequence']! as String
+        : null;
+    return ProjectTimelineClip(
+      clipId: _string(value, 'clip_id'),
+      contentKind: _contentKind(tag),
+      playbackRate:
+          _rateOrNull(contentMap['playback_rate']) ??
+          const ProjectRationalRate(1, 1),
+      reversed: contentMap['reversed'] == true,
+      frozen: contentMap['frozen'] == true,
+      hasAudio: facts?.hasAudio ?? false,
+      mediaId: mediaId,
+      mediaName: facts?.name,
+      text: contentMap['text'] is String ? contentMap['text']! as String : null,
+      formatting: contentMap['formatting'] is Map<String, Object?>
+          ? _formattingFrom(
+              contentMap['formatting']! as Map<String, Object?>,
+              caption: tag == 'caption',
+            )
+          : null,
+      timelineStart: _rational(value['timeline_start']),
+      timelineDuration: _rational(value['timeline_duration']),
+      sourceStart: contentMap['source_range'] is Map<String, Object?>
+          ? _rationalOrNull(
+              (contentMap['source_range']! as Map<String, Object?>)['start'],
+            )
+          : null,
+      animated: _isAnimated(value['settings']),
+      link: value['link'] is String ? value['link']! as String : null,
+      sequenceId: drawn,
+      sequenceName: drawn == null ? null : sequenceNames[drawn],
+    );
+  }
+
+  /// Whether any channel of this clip's animation holds a keyframe.
+  ///
+  /// Read off the stored settings rather than off a flag, because the flag does not exist: a
+  /// clip is animated exactly when some channel has keyframes, and the engine writes every
+  /// channel with an empty list when it has none (measured 2026-12-10).
+  bool _isAnimated(Object? settings) {
+    if (settings is! Map<String, Object?>) return false;
+    final value = settings['value'];
+    if (value is! Map<String, Object?>) return false;
+    final animation = value['animation'];
+    if (animation is! Map<String, Object?>) return false;
+    for (final channel in animation.values) {
+      if (channel is Map<String, Object?> &&
+          channel['keyframes'] is List<Object?> &&
+          (channel['keyframes']! as List<Object?>).isNotEmpty) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// A formatting as the answer writes it, with the engine's own defaults for absent keys
+  /// (`TextFormatting::DEFAULT`, `crates/or_core/src/timeline.rs:825`), except the anchor:
+  /// a caption starts at the bottom (`CAPTION_DEFAULT`, `:842`).
+  ProjectTextFormatting _formattingFrom(
+    Map<String, Object?> value, {
+    required bool caption,
+  }) {
+    final colour = value['color'];
+    final background = value['background'];
+    return ProjectTextFormatting(
+      font: switch (value['font']) {
+        'be_vietnam_pro' => ProjectFontIdentity.beVietnamPro,
+        _ => ProjectFontIdentity.bundledInter,
+      },
+      sizeMilliPoints: _integer(value, 'size_milli_points', fallback: 48000),
+      weight: switch (value['weight']) {
+        'medium' => ProjectTextWeight.medium,
+        'semibold' => ProjectTextWeight.semibold,
+        'bold' => ProjectTextWeight.bold,
+        _ => ProjectTextWeight.regular,
+      },
+      alignment: switch (value['alignment']) {
+        'start' => ProjectTextAlignment.start,
+        'end' => ProjectTextAlignment.end,
+        _ => ProjectTextAlignment.center,
+      },
+      color: colour is Map<String, Object?>
+          ? _colourFrom(colour)
+          : const ProjectTextColor(red: 255, green: 255, blue: 255, alpha: 255),
+      anchor: switch (value['anchor']) {
+        'top' => ProjectTextVerticalAnchor.top,
+        'bottom' => ProjectTextVerticalAnchor.bottom,
+        'center' => ProjectTextVerticalAnchor.center,
+        _ =>
+          caption
+              ? ProjectTextVerticalAnchor.bottom
+              : ProjectTextVerticalAnchor.center,
+      },
+      offsetXBasisPoints: _integer(value, 'offset_x_basis_points', fallback: 0),
+      offsetYBasisPoints: _integer(value, 'offset_y_basis_points', fallback: 0),
+      background:
+          background is Map<String, Object?> &&
+              background['color'] is Map<String, Object?>
+          ? ProjectTextBackground(
+              color: _colourFrom(background['color']! as Map<String, Object?>),
+              paddingMilliPoints: _integer(
+                background,
+                'padding_milli_points',
+                fallback: 8000,
+              ),
+            )
+          : null,
+      opacityBasisPoints: _integer(
+        value,
+        'opacity_basis_points',
+        fallback: 10000,
+      ),
+      lineHeightPermille: _integer(
+        value,
+        'line_height_permille',
+        fallback: 1320,
+      ),
+      letterSpacingMilliPoints: _integer(
+        value,
+        'letter_spacing_milli_points',
+        fallback: 0,
+      ),
+    );
+  }
+
+  ProjectTextColor _colourFrom(Map<String, Object?> value) => ProjectTextColor(
+    red: _integer(value, 'red', fallback: 255),
+    green: _integer(value, 'green', fallback: 255),
+    blue: _integer(value, 'blue', fallback: 255),
+    alpha: _integer(value, 'alpha', fallback: 255),
+  );
+
+  ProjectSequenceCanvas? _canvasOrNull(Object? value) {
+    if (value is! Map<String, Object?>) return null;
+    final width = value['width'];
+    final height = value['height'];
+    if (width is int && height is int) {
+      return ProjectSequenceCanvas(width, height);
+    }
+    return null;
+  }
+
+  int _shutterBasisPoints(Object? value) {
+    if (value is Map<String, Object?>) {
+      return _integer(value, 'fraction_basis_points', fallback: 0);
+    }
+    return 0;
+  }
+
+  /// Each media file's display name and whether it carries sound.
+  ///
+  /// The name is the last segment of the source URI, which is the same derivation the media
+  /// panel already draws with (`mediaDisplayName`, `apps/or_app/lib/screens/editor_media_preview.dart:129`)
+  /// and the same one the bridge applies host-side. Sound is read off the streams' kinds,
+  /// because the page cannot probe the file itself.
+  Future<Map<String, ({String name, bool hasAudio})>> _mediaFacts() async {
+    final facts = <String, ({String name, bool hasAudio})>{};
+    var offset = 0;
+    while (true) {
+      final result = await query('media.list', {
+        'offset': offset,
+        'limit': 200,
+      });
+      final page = result['media_page'];
+      if (page is! Map<String, Object?>) return facts;
+      final items = page['items'];
+      if (items is List<Object?>) {
+        for (final item in items) {
+          if (item is! Map<String, Object?>) continue;
+          final source = item['source'];
+          final uri = source is Map<String, Object?> && source['uri'] is String
+              ? source['uri']! as String
+              : null;
+          final metadata = item['metadata'];
+          var hasAudio = false;
+          if (metadata is Map<String, Object?> &&
+              metadata['streams'] is List<Object?>) {
+            for (final stream in metadata['streams']! as List<Object?>) {
+              if (stream is Map<String, Object?> && stream['kind'] == 'audio') {
+                hasAudio = true;
+              }
+            }
+          }
+          facts[_string(item, 'id')] = (
+            name: uri == null ? '' : mediaDisplayName(uri),
+            hasAudio: hasAudio,
+          );
+        }
+      }
+      final next = page['next_offset'];
+      if (next is! int || next <= offset) return facts;
+      offset = next;
+    }
+  }
+
+  /// The project's sequence names, keyed by id.
+  Future<Map<String, String>> _sequenceNames() async {
+    final names = <String, String>{};
+    final result = await query('project.sequences');
+    final sequences = result['project_sequences'];
+    if (sequences is List<Object?>) {
+      for (final sequence in sequences) {
+        if (sequence is Map<String, Object?> &&
+            sequence['id'] is String &&
+            sequence['name'] is String) {
+          names[sequence['id']! as String] = sequence['name']! as String;
+        }
+      }
+    }
+    return names;
   }
 
   /// Changes the words of a text clip INSIDE a held sequence.

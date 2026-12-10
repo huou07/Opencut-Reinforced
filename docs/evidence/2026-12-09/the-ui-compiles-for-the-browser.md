@@ -1013,7 +1013,38 @@ page body through a real engine. `crates/or_core/src/timeline.rs`
 `a_clip_write_speaks_the_tagged_shapes_this_type_serialises` now pins the contract where it
 lives — it round-trips both types, and asserts the wrapped forms are REFUSED.
 
-## A sequence's clips are not the root's
+## The sequence panel's own read
+
+`sequenceTimeline` was recorded as "blocked on a read". It was not: `project.sequence.timeline`
+(schema 1) answers the whole held sequence — rate, canvas, shutter, markers, tracks with their
+FULL `TrackState`, and their clips — because a nested programme arrives in one answer and has no
+second query (`SequenceTimelineView`, `crates/or_core/src/application/types.rs:2796`). What the
+page had to add was decoding, and three joins the answer does not carry:
+
+- a media clip's NAME: the media page's own URI through `mediaDisplayName`
+  (`apps/or_app/lib/screens/editor_media_preview.dart:129`), the same derivation the bridge
+  applies host-side (`crates/or_app_bridge/src/api/project.rs:1574`);
+- whether that media has sound: any stream whose `kind` is `audio`, from the same page;
+- a compound clip's sequence NAME: `project.sequences`, read ONLY when some clip draws a
+  sequence (the lane asserts that read does not happen otherwise).
+
+Three defaults are the engine's, not the page's, and are read from `TextFormatting::DEFAULT`
+(`crates/or_core/src/timeline.rs:825`): size 48 000 milli-points, opacity 10 000 basis points,
+line height 1 320 permille (`DEFAULT_TEXT_LINE_HEIGHT_PERMILLE`, `:767`) — and a caption with no
+stated anchor sits at the bottom (`CAPTION_DEFAULT`, `:842`). A field the engine omits IS the
+default, so an absent `playback_rate`/`reversed`/`frozen` is read as exactly that.
+
+`animated` is not a flag on the wire: it is true when any channel of
+`settings.value.animation.<channel>.keyframes` is non-empty, which is how the engine writes it
+(measured 2026-12-10 by adding an opacity keyframe and reading the clip back).
+
+Lane: `apps/or_app/test/remote_sequence_timeline_test.dart` (a sequence arrives whole with
+tracks, clips, markers and the fader it holds; a caption with no stated anchor sits at the
+bottom and the sequence-name join does not run; an answer with no sequence is
+`WEB_SEQUENCE_UNREADABLE`). **Proven red** by deleting the override: `Unsupported operation:
+Symbol("sequenceTimeline") is not routed to the host yet`.
+
+## A sequence's clips are not the root's## A sequence's clips are not the root's
 
 `updateSequenceTextClip` and `setSequenceTrackState` read first. That sounds obvious and is the
 whole point: a sequence's tracks and clips live in `project.sequence.timeline` (schema 1) and
