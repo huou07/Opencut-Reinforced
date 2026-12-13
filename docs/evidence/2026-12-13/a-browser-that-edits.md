@@ -12,22 +12,28 @@ HEAD `8f186c97`).
    clip each), `GET /api/session` reporting revision 15 and clean.
 2. Two `ArrowRight` presses moved the preview: `frame_sequence` 7 → 9 at 30 fps,
    the host's own preview state growing a generation per step.
-3. `s` split the video clip: track query before `video:1`, after `video:2`, the
-   project revision moving 15 → 16 and dirty turning true. `history.undo` three
-   times and `/api/save` returned the fixture to one clip, revision 19, clean.
+3. Clicking the clip's own lane box (semantics reports it at `368,877,320,48`)
+   selected it: the semantics tree grew 7 → 158 nodes and the inspector's fields
+   appeared.
+4. `Delete` on the selection raised the confirmation dialog (the semantics tree
+   collapses to a single `Alert` node while it is up, and the dialog's rect is
+   `704,519,512,162`). Confirming it — the lower-right button of that dialog at
+   `1156,655` — deleted the clip: `video:0 audio:1`, revision 19 → 20, dirty.
+5. `history.undo` and `/api/save` put the fixture back to one clip, revision 21,
+   clean.
+6. `s` on a selected clip split the video clip: track query before `video:1`,
+   after `video:2`, revision 15 → 16. (An earlier run of this step is what left
+   revision 16 behind before the delete pass.)
 
 ## What did not work in this pass
 
-- **Selecting a clip by clicking its lane and pressing `Delete` did nothing.** The
-  clip's semantics node reports the correct on-screen rectangle (`368,877,328,48`
-  at this viewport), and clicking inside it neither changed the revision nor
-  removed a clip, while the same keystroke after clicking a toolbar button
-  (frame-rate menu, blade tool) does reach Flutter. The working hypothesis is that
-  the pointer reaches the canvas without the timeline's selection gesture being
-  recognised at these coordinates; the window's own delete lane passes on the
-  Linux device, so the page's pointer path is where the next probe goes. Nothing
-  here claims delete works from the page.
 - Pointer drags (moving a clip, trimming an edge) were not attempted.
+- The dialog's confirm button has no semantics label of its own while the dialog
+  is up (the tree is one `Alert` node), so the click was found by probing the
+  dialog's lower band; a person has the visible button, an agent needs its
+  coordinates or a label. A `Semantics` label on that button would make the flow
+  drivable without a grid search, and that is a real gap rather than a browser
+  limit.
 - The page's export dialog, import picker and transition/tracking pickers were
   covered by their own route and transport lanes; this pass did not drive those
   dialogs.
