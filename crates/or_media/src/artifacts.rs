@@ -11,13 +11,13 @@
 //! output is a cache entry, so they decode straight from a local file rather
 //! than going through the playback decoder's lease and budget machinery.
 
-use ffmpeg_the_third as ffmpeg;
 use ffmpeg::{
     ChannelLayout, codec,
     format::{self, Pixel, Sample, sample::Type as SampleType},
     frame, media,
     software::{resampling, scaling},
 };
+use ffmpeg_the_third as ffmpeg;
 use std::{io::Cursor, path::Path};
 
 /// The longest edge a library thumbnail is drawn at.
@@ -76,7 +76,10 @@ impl std::error::Error for ArtifactError {}
 ///
 /// The picture keeps its aspect ratio and is never enlarged: a 32 × 24 clip
 /// yields a 32 × 24 thumbnail rather than a blurred 320 × 320 one.
-pub fn thumbnail_png(source: &Path, cancelled: &dyn Fn() -> bool) -> Result<Vec<u8>, ArtifactError> {
+pub fn thumbnail_png(
+    source: &Path,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, ArtifactError> {
     ffmpeg::init().map_err(|_| ArtifactError::Runtime)?;
     let mut input = format::input(source).map_err(|_| ArtifactError::Unreadable)?;
     let (stream_index, context) = {
@@ -88,7 +91,10 @@ pub fn thumbnail_png(source: &Path, cancelled: &dyn Fn() -> bool) -> Result<Vec<
             .map_err(|_| ArtifactError::Decode)?;
         (stream.index(), context)
     };
-    let mut decoder = context.decoder().video().map_err(|_| ArtifactError::Decode)?;
+    let mut decoder = context
+        .decoder()
+        .video()
+        .map_err(|_| ArtifactError::Decode)?;
     let decoded = first_frame(&mut input, &mut decoder, stream_index, cancelled)?;
     let (width, height) = scaled_dimensions(decoded.width(), decoded.height());
     let rgba = to_rgba(&decoded, width, height)?;
@@ -109,7 +115,10 @@ pub fn waveform_png(source: &Path, cancelled: &dyn Fn() -> bool) -> Result<Vec<u
             .map_err(|_| ArtifactError::Decode)?;
         (stream.index(), context)
     };
-    let mut decoder = context.decoder().audio().map_err(|_| ArtifactError::Decode)?;
+    let mut decoder = context
+        .decoder()
+        .audio()
+        .map_err(|_| ArtifactError::Decode)?;
     let mut source_layout = decoder.ch_layout().clone();
     if source_layout.mask().is_none() {
         source_layout = ChannelLayout::default_for_channels(source_layout.channels().max(1));
@@ -255,8 +264,15 @@ fn encode_png(
 ) -> Result<Vec<u8>, ArtifactError> {
     let carries_alpha = matches!(
         source_format,
-        Pixel::RGBA | Pixel::BGRA | Pixel::ARGB | Pixel::ABGR | Pixel::YA8 | Pixel::YUVA420P
-            | Pixel::YUVA444P | Pixel::RGBA64LE | Pixel::RGBA64BE
+        Pixel::RGBA
+            | Pixel::BGRA
+            | Pixel::ARGB
+            | Pixel::ABGR
+            | Pixel::YA8
+            | Pixel::YUVA420P
+            | Pixel::YUVA444P
+            | Pixel::RGBA64LE
+            | Pixel::RGBA64BE
     ) || rgba.chunks_exact(4).any(|pixel| pixel[3] != u8::MAX);
     let mut output = Vec::new();
     {
@@ -266,7 +282,9 @@ fn encode_png(
         if carries_alpha {
             encoder.set_color(png::ColorType::Rgba);
             let mut writer = encoder.write_header().map_err(|_| ArtifactError::Encode)?;
-            writer.write_image_data(rgba).map_err(|_| ArtifactError::Encode)?;
+            writer
+                .write_image_data(rgba)
+                .map_err(|_| ArtifactError::Encode)?;
         } else {
             encoder.set_color(png::ColorType::Rgb);
             let mut rgb = Vec::with_capacity(rgba.len() / 4 * 3);
@@ -274,7 +292,9 @@ fn encode_png(
                 rgb.extend_from_slice(&pixel[..3]);
             }
             let mut writer = encoder.write_header().map_err(|_| ArtifactError::Encode)?;
-            writer.write_image_data(&rgb).map_err(|_| ArtifactError::Encode)?;
+            writer
+                .write_image_data(&rgb)
+                .map_err(|_| ArtifactError::Encode)?;
         }
     }
     Ok(output)
@@ -339,7 +359,9 @@ impl Envelope {
             // boundary consistent between neighbours, so no column is skipped
             // and none is counted twice.
             let start = index * width / bucket_samples;
-            let end = ((index + 1) * width / bucket_samples).max(start + 1).min(width);
+            let end = ((index + 1) * width / bucket_samples)
+                .max(start + 1)
+                .min(width);
             for column in &mut columns[start..end] {
                 column.0 = column.0.min(*low);
                 column.1 = column.1.max(*high);
