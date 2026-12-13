@@ -51,3 +51,13 @@ sound rather than silence. No `.delivery.json` accompanies a stem, and this run
 did not see the receipt's Download action before it expired: the file is the hậu
 quả that proves the export, and the download route itself was verified on the
 MP4 delivery.
+
+## Lossless Matroska through the same sheet
+
+"Keep every pixel" (Matroska lossless) — row `960,538`, Continue moved to
+`1126,945` once the row was chosen (the dialog grows with the selected profile,
+so the footer must be found again rather than reused) — wrote `Demo.mkv` beside
+the project: `ffv1` 1280×720 + `pcm_s16le`, 5.000 s, 22,050,438 bytes, the
+delivery receipt naming `matroska_ffv1_pcm_s16le`, quality `quality`, 30/1. So
+FFV1/PCM through Matroska is drivable from the browser and lands where the
+project lives.
