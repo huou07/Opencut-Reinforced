@@ -209,7 +209,13 @@ the `Continue` action, and the host wrote `Demo.mkv` beside the project (29,392,
 bytes; the core probes it as `ffv1` video 1280×720 plus `pcm_s16le` audio, 5 s).
 The probe itself waited for an automatic download and saw none, because a browser
 export downloads from the receipt, not when the file lands — the earlier MP4 run
-clicked the receipt's action to get its file.
+clicked the receipt's action to get its file. Later runs of the lossless row did
+not surface a node whose text begins "Download" in the page's semantics within 45
+to 180 seconds of submitting, even though the host wrote the file each time; the
+route behind that action does work when fetched directly (200,
+`video/x-matroska`, 29,392,459 bytes, same sha256 as the host's copy). Whether the
+snackbar is drawn late, drawn without a semantics node, or skipped on this profile
+is open.
 
 That export was blocked before by a real defect, not by the sheet: the page's
 gateway asked the host for 200-row pages while the core caps every paged read at
