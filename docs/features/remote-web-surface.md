@@ -149,6 +149,10 @@ and the receipt has an empty `aria-label` and its words as children. `OrSnackBar
 now also states the action's label explicitly, and the widget lane pins it, so a
 reader does not have to read a text node.
 
+The Text tool's four actions are real: `Add text track` added T2 to a timeline
+that already held V1, A1 and T1, and `Ctrl+Z` took it back (`revision 35`,
+`dirty:false` after save).
+
 Advanced settings exposes the container and codec rows explicitly (MP4, WebM,
 Matroska, WAV, PNG sequence, Quality/Faster, the resolution chip); "PNG sequence"
 wrote a complete 150-frame `Demo-frames/` at 1920×1080 with its plan file.

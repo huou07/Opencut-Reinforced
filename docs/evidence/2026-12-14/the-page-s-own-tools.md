@@ -18,12 +18,14 @@ Opens four full-width actions: `Add text track` (`160,241`),
 (`361`), under the copy "Titles and captions live on their own tracks. Select a
 clip to edit its content and formatting in the inspector."
 
-`Add text track` was clicked three times in three runs and left the timeline with
-its two tracks (V1, A1) unchanged each time, no new track header, no snackbar
-inside the observed area; the button list looked identical afterwards. Whether the
-action needs a title clip to put on the track, or the click is being swallowed,
-is the next question for this tool — it is recorded here as **unexplained**, not as
-working.
+`Add text track` works, and an earlier reading of this receipt was wrong: it said
+the timeline stayed at two tracks, because the track-header column was filtered to
+`y<1000` while the headers run lower. Counting `Move track …` buttons instead of
+guessing from a filter: before the click the timeline held V1 (`900`), A1 (`958`)
+and an existing T1 (`1016`); after it, T2 appeared at `1074`. Undo
+(`Ctrl+Z`) removed T2, leaving V1/A1/T1, and Save wrote the clean state
+(`revision 35`, `dirty:false`). The lesson is in the receipt so the next probe
+starts from the header buttons rather than a window of the panel.
 
 ## Illustration video (MotionScene)
 
