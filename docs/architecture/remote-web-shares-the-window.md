@@ -12,11 +12,11 @@ and `media.add`); and OTIO export, whose download was imported back by
 build is staged. OTIO import now runs from the window's File menu and the command
 palette on the desktop (the page keeps export and says why import needs the file
 picker on the project's machine). The media artefacts a timeline's library draws
-(thumbnails and waveforms) now reach the page too, through one cache door. Next
-on the frontier, in the order a person meets them: one frame of a join over the
-clip's own footage (the transition picker), stabilisation tracking, the
-composition ledger, and the recovery verbs — every one of them needs a host
-surface the page has no route to yet, not another envelope mapping. See "The
+(thumbnails and waveforms) now reach the page too, through one cache door, and
+so does one frame of a join over the clip's own footage. Next on the frontier,
+in the order a person meets them: stabilisation tracking, the composition
+ledger, and the recovery verbs — every one of them needs a host surface the page
+has no route to yet, not another envelope mapping. See "The
 frontier" below for the recounted method split.
 
 ## The request
@@ -166,8 +166,8 @@ the SHAPE of the remainder: the mechanical group is gone. Of the 36 methods the 
 does not implement, every one needs a host surface (`or_web` route + bridge handler) rather
 than an envelope the page already holds — twelve transcription verbs (model state, download,
 job, proposal, cancel), seven composition verbs (ledger, render job, dependencies,
-fingerprint, auto-refresh), `previewClipTransition` and `trackTimelineClip` (both need the
-preview renderer or the decode walk the page has no route to), three recovery verbs, and
+fingerprint, auto-refresh), `trackTimelineClip` (the stabilisation walk needs a surface the
+page has no route to), three recovery verbs, and
 the path-taking verbs a browser has no folder for (`importMedia` is the one exception: the
 page imports through the server's upload door instead, `WebMediaImportGateway`). Since
 2026-12-10 the mechanical group was routed and the media artefacts landed; see

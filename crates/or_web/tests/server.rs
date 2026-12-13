@@ -51,6 +51,7 @@ use or_scratch::Scratch;
 use or_web::{
     FrameError, FrameRequest, MediaArtifact, MediaArtifactHandler, MediaArtifactOutcome,
     MediaImportHandler, MediaImportOutcome, PreviewFrameHandler, PreviewStateSnapshot,
+    PreviewTransitionHandler,
     TransportAction, WebServer, WebServerConfig,
 };
 
@@ -2223,6 +2224,106 @@ impl MediaArtifactHandler for StickyArtifacts {
     }
 }
 
+
+/// A window whose transition picker can draw: the frame is the bytes the page
+/// should be able to read, and a kind named `refuse` answers a refusal.
+struct SteadyTransition;
+
+impl PreviewTransitionHandler for SteadyTransition {
+    fn frame_png(
+        &self,
+        track_id: &str,
+        clip_id: &str,
+        kind: &str,
+        progress_basis_points: u16,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, FrameError> {
+        if kind == "refuse" {
+            return Err(FrameError {
+                code: "TRANSITION_PREVIEW_FAILED".to_owned(),
+                message: format!("no join named {kind}"),
+            });
+        }
+        assert_eq!(track_id, "t1");
+        assert_eq!(clip_id, "c1");
+        assert_eq!(progress_basis_points, 2_500);
+        assert_eq!((width, height), (192, 108));
+        Ok(vec![0x89, b'P', b'N', b'G'])
+    }
+}
+
+fn start_with_transitions(fixture: &Fixture) -> WebServer {
+    WebServer::start_with_handlers_and_transition(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+            bundle: None,
+        },
+        None,
+        None,
+        None,
+        Some(Arc::new(SteadyTransition)),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_page_reads_one_frame_of_a_join_over_its_own_footage() {
+    let fixture = Fixture::new("web-transition-frame");
+    let server = start_with_transitions(&fixture);
+    let reply = request(
+        server.address(),
+        "GET /api/preview/transition?track_id=t1&clip_id=c1&kind=dissolve&progress_basis_points=2500 HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(reply.status, 200);
+    assert_eq!(reply.header("content-type"), Some("image/png"));
+    assert_eq!(reply.body, vec![0x89, b'P', b'N', b'G']);
+}
+
+#[test]
+fn a_join_the_renderer_refuses_says_which_one() {
+    let fixture = Fixture::new("web-transition-refused");
+    let server = start_with_transitions(&fixture);
+    let reply = request(
+        server.address(),
+        "GET /api/preview/transition?track_id=t1&clip_id=c1&kind=refuse HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(reply.status, 409);
+    let body: serde_json::Value =
+        serde_json::from_slice(&reply.body).expect("a refusal answers JSON");
+    assert_eq!(body["code"], "TRANSITION_PREVIEW_FAILED");
+}
+
+#[test]
+fn a_window_without_a_picker_says_so_instead_of_drawing() {
+    let fixture = Fixture::new("web-transition-absent");
+    let server = start_with_artifacts(&fixture);
+    let reply = request(
+        server.address(),
+        "GET /api/preview/transition?track_id=t1&clip_id=c1&kind=dissolve HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(reply.status, 503);
+    let body: serde_json::Value =
+        serde_json::from_slice(&reply.body).expect("the absence answers JSON");
+    assert_eq!(body["code"], "WEB_TRANSITION_UNAVAILABLE");
+}
+
+#[test]
+fn a_join_asked_for_without_a_clip_is_a_bad_request() {
+    let fixture = Fixture::new("web-transition-arguments");
+    let server = start_with_transitions(&fixture);
+    let reply = request(
+        server.address(),
+        "GET /api/preview/transition?kind=dissolve HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(reply.status, 400);
+}
 /// A server whose window has a media cache behind it.
 fn start_with_artifacts(fixture: &Fixture) -> WebServer {
     WebServer::start_with_handlers(

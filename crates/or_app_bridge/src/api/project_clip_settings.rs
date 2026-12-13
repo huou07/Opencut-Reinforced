@@ -370,18 +370,14 @@ impl ProjectHostHandle {
         ),
         ProjectBridgeError,
     > {
-        let (project_id, project_instance_id, revision, track_kind, clip) = self
-            .find_timeline_clip_state(
-                project_id,
-                project_instance_id,
-                expected_revision,
-                track_id,
-                clip_id,
-            )?;
-        if !track_kind.is_visual() {
-            return Err(unsupported_visual_settings());
-        }
-        Ok((project_id, project_instance_id, revision, clip))
+        super::project::find_visual_clip_host(
+            &self.host.shared_handle(),
+            project_id,
+            project_instance_id,
+            expected_revision,
+            track_id,
+            clip_id,
+        )
     }
 
     fn find_clip_with_audio(

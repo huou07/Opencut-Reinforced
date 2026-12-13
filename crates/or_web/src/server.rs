@@ -224,6 +224,27 @@ pub struct LoudnessCorrectionSnapshot {
     pub summary: String,
 }
 
+/// One frame of a transition, drawn over the clip's own picture.
+///
+/// The window's transition picker draws each join over the footage it will
+/// actually cover, and the page must draw the same picture: the renderer and the
+/// decoder live in the application crate, so this door is the only way a page
+/// can show "how does MY cut arrive" rather than a reference swatch.
+///
+/// The answer is a PNG because that is what the picker's image buffer reads; a
+/// refusal is a `FrameError` with the code the picker already knows.
+pub trait PreviewTransitionHandler: Send + Sync {
+    fn frame_png(
+        &self,
+        track_id: &str,
+        clip_id: &str,
+        kind: &str,
+        progress_basis_points: u16,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, FrameError>;
+}
+
 pub trait PreviewFrameHandler: Send + Sync {
     /// Renders one frame. Rendering is runtime activity: it must not change the
     /// project revision or write a history entry.
@@ -362,6 +383,18 @@ impl WebServer {
         imports: Option<Arc<dyn MediaImportHandler>>,
         artifacts: Option<Arc<dyn MediaArtifactHandler>>,
     ) -> Result<Self, WebServerError> {
+        Self::start_with_handlers_and_transition(host, config, frames, imports, artifacts, None)
+    }
+
+    /// The same start, with the door a transition picker needs.
+    pub fn start_with_handlers_and_transition(
+        host: SharedProjectHost,
+        config: &WebServerConfig,
+        frames: Option<Arc<dyn PreviewFrameHandler>>,
+        imports: Option<Arc<dyn MediaImportHandler>>,
+        artifacts: Option<Arc<dyn MediaArtifactHandler>>,
+        transitions: Option<Arc<dyn PreviewTransitionHandler>>,
+    ) -> Result<Self, WebServerError> {
         let ip: IpAddr = config
             .host
             .parse()
@@ -378,6 +411,7 @@ impl WebServer {
             bundle: config.bundle.clone(),
             imports,
             artifacts,
+            transitions,
             exports: std::sync::Mutex::new(std::collections::VecDeque::new()),
         });
         let worker_stopping = Arc::clone(&stopping);
@@ -453,6 +487,9 @@ struct Context {
     imports: Option<Arc<dyn MediaImportHandler>>,
     /// The door back into the window's media cache, when this build has one.
     artifacts: Option<Arc<dyn MediaArtifactHandler>>,
+    /// One frame of a join over the clip's own footage, or absent when this build
+    /// has no transition picker to draw for.
+    transitions: Option<Arc<dyn PreviewTransitionHandler>>,
     /// The files this surface started exporting, newest first.
     ///
     /// The download route answers only a path in this list. An export destination
@@ -634,6 +671,9 @@ fn route(request: &Request, context: &Context) -> Route {
         }
         if path == "/api/preview/frame" {
             return Route::Respond(preview_frame(request, context));
+        }
+        if path == "/api/preview/transition" {
+            return Route::Respond(preview_transition(request, context));
         }
         if path == "/api/preview/state" {
             return Route::Respond(preview_state(context));
@@ -1641,6 +1681,54 @@ fn rational_json(numerator: Option<i64>, denominator: Option<u32>) -> serde_json
             "denominator": denominator,
         }),
         _ => serde_json::Value::Null,
+    }
+}
+
+/// One frame of a transition, drawn through the application's own renderer.
+///
+/// The parameters are the window's own facts plus the box: which clip, which
+/// join, how far into it (basis points), and the size the picker has room for. A
+/// missing parameter is a 400 rather than a silent default, because a picker that
+/// asked for nothing would be told a picture of some other join.
+fn preview_transition(request: &Request, context: &Context) -> Response {
+    let Some(transitions) = context.transitions.as_ref() else {
+        return Response::error(
+            503,
+            "WEB_TRANSITION_UNAVAILABLE",
+            "this host has no renderer to draw a transition frame",
+        );
+    };
+    let Some(track_id) = request.param("track_id").filter(|value| !value.is_empty()) else {
+        return Response::error(400, "WEB_INVALID_TRANSITION", "track_id is required");
+    };
+    let Some(clip_id) = request.param("clip_id").filter(|value| !value.is_empty()) else {
+        return Response::error(400, "WEB_INVALID_TRANSITION", "clip_id is required");
+    };
+    let Some(kind) = request.param("kind").filter(|value| !value.is_empty()) else {
+        return Response::error(400, "WEB_INVALID_TRANSITION", "kind is required");
+    };
+    let progress_basis_points = request
+        .param("progress_basis_points")
+        .and_then(|value| value.parse::<u16>().ok())
+        .unwrap_or(5_000)
+        .min(10_000);
+    let width = request
+        .param("width")
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(192)
+        .clamp(16, 512);
+    let height = request
+        .param("height")
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(108)
+        .clamp(16, 512);
+    match transitions.frame_png(&track_id, &clip_id, &kind, progress_basis_points, width, height) {
+        Ok(png) => Response::Body {
+            status: 200,
+            content_type: "image/png",
+            body: png,
+        },
+        Err(error) => Response::error(409, &error.code, &error.message),
     }
 }
 

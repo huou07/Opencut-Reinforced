@@ -4614,6 +4614,43 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
     );
   }
 
+  /// One frame of a join, drawn over this clip's own footage, as a PNG.
+  ///
+  /// The window's picker draws each join over the picture it will cover; the page
+  /// asks the same renderer through the surface's route and gets the same frame.
+  /// A refusal is `null`, because that is what the window's picker falls back
+  /// from, and a page that threw on a clip with no picture would lose the whole
+  /// picker rather than one swatch.
+  @override
+  Future<Uint8List?> previewClipTransition(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required String kind,
+    required int progressBasisPoints,
+    int width = 192,
+    int height = 108,
+  }) async {
+    await ensureAttached();
+    final binary = transport;
+    if (binary is! RemoteBinaryTransport) return null;
+    try {
+      return await (binary as RemoteBinaryTransport).getBytes(
+        '/api/preview/transition?track_id=${Uri.encodeQueryComponent(trackId)}'
+        '&clip_id=${Uri.encodeQueryComponent(clipId)}'
+        '&kind=${Uri.encodeQueryComponent(kind)}'
+        '&progress_basis_points=$progressBasisPoints'
+        '&width=$width&height=$height',
+      );
+    } on ProjectGatewayException {
+      // A join over a clip whose media cannot be decoded is refused by the
+      // renderer rather than drawn over a reference swatch; the picker treats a
+      // missing frame as "no picture" and keeps the join itself selectable.
+      return null;
+    }
+  }
+
   /// The timeline's markers, one page at a time.
   ///
   /// A marker is a label and an exact time, and the page has nowhere else to get them:

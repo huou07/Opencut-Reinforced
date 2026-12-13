@@ -64,6 +64,12 @@ switch off releases the port immediately.
   (`GET /api/media/artifact?kind=…&key=…`). The cache, its FFmpeg and its files stay
   on the host; a build without a cache answers `WEB_ARTIFACT_UNSUPPORTED` and the
   row falls back to the still frame route.
+- **Transition picker** — each join is drawn over the clip's own footage
+  (`GET /api/preview/transition?track_id=…&clip_id=…&kind=…&progress_basis_points=…`),
+  through the window's own renderer and decoder; the page cannot grow a second
+  frame path, so the surface carries the PNG and the picker treats a refusal as
+  "no picture for this join". A build without the door answers
+  `WEB_TRANSITION_UNAVAILABLE` and the picker falls back.
 - **Inspector** — the selected clip's name, its track as `V1`/`A1`, start and
   duration, read from the timeline model the page already has.
 - **Editing verbs** — undo, redo, split at the playhead and delete the selected clip,

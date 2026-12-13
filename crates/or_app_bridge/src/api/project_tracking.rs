@@ -205,33 +205,7 @@ impl ProjectHostHandle {
         &self,
         clip: &or_core::TimelineClipState,
     ) -> Result<TrackTarget, ProjectBridgeError> {
-        let ClipContent::Media {
-            media_id,
-            source_range,
-            ..
-        } = &clip.content
-        else {
-            return Err(ProjectBridgeError {
-                code: "NOT_A_MEDIA_CLIP".to_owned(),
-                message: "Only a media clip has a picture to follow.".to_owned(),
-            });
-        };
-        let item = self.media_item(media_id)?;
-        let (width, height) = media_picture_size(&item).ok_or_else(|| ProjectBridgeError {
-            code: "NO_VIDEO_STREAM".to_owned(),
-            message: "This clip's media has no picture to follow.".to_owned(),
-        })?;
-        let (transform, crop) = match &clip.settings {
-            ClipSettings::Visual(visual) => (visual.transform, visual.crop),
-            ClipSettings::Audio(_) => (Transform::IDENTITY, or_core::Crop::NONE),
-        };
-        Ok(TrackTarget {
-            source: item.source().clone(),
-            start: source_range.start(),
-            duration: clip.timeline_duration,
-            picture: Picture::of(width, height, transform, crop),
-            base: transform,
-        })
+        track_target_host(&self.host.shared_handle(), clip)
     }
 
     /// Where a clip's picture decodes from, and when it starts.
@@ -253,12 +227,7 @@ impl ProjectHostHandle {
         clip: &or_core::TimelineClipState,
     ) -> Result<(or_core::MediaSourceRef, or_core::RationalTime, (u32, u32)), ProjectBridgeError>
     {
-        let target = self.track_target(clip)?;
-        Ok((
-            target.source,
-            target.start,
-            (target.picture.source_width, target.picture.source_height),
-        ))
+        clip_picture_source_host(&self.host.shared_handle(), clip)
     }
 
     /// The sequence's frame rate, which is what the walk samples at.
@@ -280,25 +249,61 @@ impl ProjectHostHandle {
 
     /// One media item, by id, through the same query the media panel uses.
     fn media_item(&self, media_id: &or_core::MediaId) -> Result<MediaItem, ProjectBridgeError> {
-        let summary = self.host.describe().map_err(host_error)?;
-        let request = or_core::QueryEnvelope::media_get(
-            summary.summary.project_id,
-            summary.summary.project_instance_id,
-            *media_id,
-        );
-        match self
-            .host
-            .handle_application_request(or_core::ApplicationRequest::Query(request))
-            .map_err(host_error)?
-        {
-            or_core::ApplicationResponse::Query(result) => result
-                .media_item
-                .map(|item| *item)
-                .ok_or_else(unexpected_response_error),
-            or_core::ApplicationResponse::Error(error) => Err(operation_bridge_error(error)),
-            _ => Err(unexpected_response_error()),
-        }
+        super::project::media_item_host(&self.host.shared_handle(), *media_id)
     }
+}
+
+/// A clip's picture target, from whichever host holds it.
+pub(crate) fn track_target_host(
+    host: &or_ipc::SharedProjectHost,
+    clip: &or_core::TimelineClipState,
+) -> Result<TrackTarget, ProjectBridgeError> {
+    let ClipContent::Media {
+        media_id,
+        source_range,
+        ..
+    } = &clip.content
+    else {
+        return Err(ProjectBridgeError {
+            code: "NOT_A_MEDIA_CLIP".to_owned(),
+            message: "Only a media clip has a picture to follow.".to_owned(),
+        });
+    };
+    let item = super::project::media_item_host(host, *media_id)?;
+    let (width, height) = media_picture_size(&item).ok_or_else(|| ProjectBridgeError {
+        code: "NO_VIDEO_STREAM".to_owned(),
+        message: "This clip's media has no picture to follow.".to_owned(),
+    })?;
+    let (transform, crop) = match &clip.settings {
+        ClipSettings::Visual(visual) => (visual.transform, visual.crop),
+        ClipSettings::Audio(_) => (Transform::IDENTITY, or_core::Crop::NONE),
+    };
+    Ok(TrackTarget {
+        source: item.source().clone(),
+        start: source_range.start(),
+        duration: clip.timeline_duration,
+        picture: Picture::of(width, height, transform, crop),
+        base: transform,
+    })
+}
+
+/// Where a clip's picture decodes from, and when it starts, from any host.
+#[cfg(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "android"
+))]
+pub(crate) fn clip_picture_source_host(
+    host: &or_ipc::SharedProjectHost,
+    clip: &or_core::TimelineClipState,
+) -> Result<(or_core::MediaSourceRef, or_core::RationalTime, (u32, u32)), ProjectBridgeError> {
+    let target = track_target_host(host, clip)?;
+    Ok((
+        target.source,
+        target.start,
+        (target.picture.source_width, target.picture.source_height),
+    ))
 }
 
 /// The picture's own size, from the media's video stream.

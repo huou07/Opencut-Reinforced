@@ -90,37 +90,18 @@ impl ProjectHostHandle {
     ) -> EffectPreviewView {
         let width = width.clamp(16, 512);
         let height = height.clamp(16, 512);
-        let Some(kind) = or_core::TransitionKind::parse(&kind) else {
-            return EffectPreviewView::refused(
-                width,
-                height,
-                "TRANSITION_NOT_FOUND",
-                format!("no transition is named {kind}"),
-            );
-        };
-        match self.preview_clip_transition_frame(
+        transition_view_host(
+            &self.host.shared_handle(),
             &project_id,
             &project_instance_id,
             expected_revision,
             &track_id,
             &clip_id,
-            kind,
+            &kind,
             progress_basis_points,
             width,
             height,
-        ) {
-            // The frame is the CLIP's own size, so it is the frame's dimensions that
-            // travel back — never the box that was asked for. The failure code is
-            // unused on this path: the pixels are already drawn, so the only thing
-            // left that can fail is the encode, which carries its own code.
-            Ok((frame_width, frame_height, pixels)) => EffectPreviewView::from_pixels(
-                frame_width,
-                frame_height,
-                "TRANSITION_PREVIEW_FAILED",
-                Ok(pixels),
-            ),
-            Err(error) => EffectPreviewView::refused(width, height, error.code, error.message),
-        }
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -136,26 +117,18 @@ impl ProjectHostHandle {
         width: u32,
         height: u32,
     ) -> Result<(u32, u32, Vec<u8>), ProjectBridgeError> {
-        let (_, _, _, clip) = self.find_visual_clip(
+        transition_frame_host(
+            &self.host.shared_handle(),
             project_id,
             project_instance_id,
             expected_revision,
             track_id,
             clip_id,
-        )?;
-        let frame = self.clip_preview_frame(&clip, width, height)?;
-        let pixels = or_render::transition_preview_from(
-            frame.width,
-            frame.height,
-            &frame.pixels,
             kind,
             progress_basis_points,
+            width,
+            height,
         )
-        .map_err(|error| ProjectBridgeError {
-            code: "TRANSITION_PREVIEW_FAILED".to_owned(),
-            message: error.to_string(),
-        })?;
-        Ok((frame.width, frame.height, pixels))
     }
 
     pub fn preview_seek(
@@ -311,62 +284,7 @@ impl ProjectHostHandle {
         width: u32,
         height: u32,
     ) -> Result<FramePixels, ProjectBridgeError> {
-        let (source, start, _) = self.clip_picture_source(clip)?;
-        let budgets = or_runtime::RuntimeBudgets::new(
-            or_runtime::BudgetLimits::new(1, 64 * 1024 * 1024).expect("nonzero render budget"),
-            or_runtime::BudgetLimits::new(1, 16 * 1024 * 1024).expect("nonzero audio budget"),
-            or_runtime::BudgetLimits::new(16, 256 * 1024 * 1024).expect("nonzero decode budget"),
-        );
-        let decoder = or_media::SoftwareMediaDecoder::new(&source, budgets).map_err(|_| {
-            ProjectBridgeError {
-                code: "MEDIA_UNREADABLE".to_owned(),
-                message: "This clip's media could not be opened.".to_owned(),
-            }
-        })?;
-        let cancellation = or_runtime::CancellationToken::new();
-        let mut session = decoder
-            .open_video_session_with_output(or_media::DecodeOutput::Rgba, &cancellation)
-            .map_err(|_| ProjectBridgeError {
-                code: "MEDIA_UNREADABLE".to_owned(),
-                message: "This clip's media has no video to decode.".to_owned(),
-            })?;
-        let frame = session
-            .frame_at(start, &cancellation)
-            .map_err(|error| ProjectBridgeError {
-                code: "MEDIA_UNREADABLE".to_owned(),
-                message: error.to_string(),
-            })?
-            .ok_or_else(|| ProjectBridgeError {
-                code: "CLIP_HAS_NO_FRAME".to_owned(),
-                message: "This clip's source has no picture at its first frame.".to_owned(),
-            })?;
-        let descriptor = frame.descriptor();
-        let (source_width, source_height) = (descriptor.width(), descriptor.height());
-        let pixels = frame.bytes();
-        let (target_width, target_height) = fit_inside(source_width, source_height, width, height);
-        if (target_width, target_height) == (source_width, source_height) {
-            return Ok(FramePixels {
-                width: source_width,
-                height: source_height,
-                pixels: pixels.to_vec(),
-            });
-        }
-        let resampled = or_render::resample_rgba(
-            source_width,
-            source_height,
-            pixels,
-            target_width,
-            target_height,
-        )
-        .map_err(|error| ProjectBridgeError {
-            code: "TRANSITION_PREVIEW_FAILED".to_owned(),
-            message: error.to_string(),
-        })?;
-        Ok(FramePixels {
-            width: target_width,
-            height: target_height,
-            pixels: resampled,
-        })
+        clip_frame_host(&self.host.shared_handle(), clip, width, height)
     }
 
     pub fn preview_complete_prepared(
@@ -927,5 +845,175 @@ mod clip_transition_preview_tests {
         );
         assert!(!view.ok);
         assert_eq!(view.code, "TRANSITION_NOT_FOUND");
+    }
+}
+
+/// One clip's source frame, fitted inside a box, from whichever host holds it.
+///
+/// The window and the page both draw a join over the clip's own picture, so the
+/// decode is one function: a page that grew its own frame path would drift from
+/// the window the first time either changed.
+#[cfg(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "android"
+))]
+pub(crate) fn clip_frame_host(
+    host: &or_ipc::SharedProjectHost,
+    clip: &or_core::TimelineClipState,
+    width: u32,
+    height: u32,
+) -> Result<FramePixels, ProjectBridgeError> {
+        let (source, start, _) = super::project_tracking::clip_picture_source_host(host, clip)?;
+        let budgets = or_runtime::RuntimeBudgets::new(
+            or_runtime::BudgetLimits::new(1, 64 * 1024 * 1024).expect("nonzero render budget"),
+            or_runtime::BudgetLimits::new(1, 16 * 1024 * 1024).expect("nonzero audio budget"),
+            or_runtime::BudgetLimits::new(16, 256 * 1024 * 1024).expect("nonzero decode budget"),
+        );
+        let decoder = or_media::SoftwareMediaDecoder::new(&source, budgets).map_err(|_| {
+            ProjectBridgeError {
+                code: "MEDIA_UNREADABLE".to_owned(),
+                message: "This clip's media could not be opened.".to_owned(),
+            }
+        })?;
+        let cancellation = or_runtime::CancellationToken::new();
+        let mut session = decoder
+            .open_video_session_with_output(or_media::DecodeOutput::Rgba, &cancellation)
+            .map_err(|_| ProjectBridgeError {
+                code: "MEDIA_UNREADABLE".to_owned(),
+                message: "This clip's media has no video to decode.".to_owned(),
+            })?;
+        let frame = session
+            .frame_at(start, &cancellation)
+            .map_err(|error| ProjectBridgeError {
+                code: "MEDIA_UNREADABLE".to_owned(),
+                message: error.to_string(),
+            })?
+            .ok_or_else(|| ProjectBridgeError {
+                code: "CLIP_HAS_NO_FRAME".to_owned(),
+                message: "This clip's source has no picture at its first frame.".to_owned(),
+            })?;
+        let descriptor = frame.descriptor();
+        let (source_width, source_height) = (descriptor.width(), descriptor.height());
+        let pixels = frame.bytes();
+        let (target_width, target_height) = fit_inside(source_width, source_height, width, height);
+        if (target_width, target_height) == (source_width, source_height) {
+            return Ok(FramePixels {
+                width: source_width,
+                height: source_height,
+                pixels: pixels.to_vec(),
+            });
+        }
+        let resampled = or_render::resample_rgba(
+            source_width,
+            source_height,
+            pixels,
+            target_width,
+            target_height,
+        )
+        .map_err(|error| ProjectBridgeError {
+            code: "TRANSITION_PREVIEW_FAILED".to_owned(),
+            message: error.to_string(),
+        })?;
+        Ok(FramePixels {
+            width: target_width,
+            height: target_height,
+            pixels: resampled,
+        })
+}
+
+/// One frame of a join over a clip's own picture, from whichever host holds it.
+#[cfg(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "android"
+))]
+pub(crate) fn transition_frame_host(
+    host: &or_ipc::SharedProjectHost,
+    project_id: &str,
+    project_instance_id: &str,
+    expected_revision: u64,
+    track_id: &str,
+    clip_id: &str,
+    kind: or_core::TransitionKind,
+    progress_basis_points: u16,
+    width: u32,
+    height: u32,
+) -> Result<(u32, u32, Vec<u8>), ProjectBridgeError> {
+        let (_, _, _, clip) = find_visual_clip_host(
+            host,
+
+            project_id,
+            project_instance_id,
+            expected_revision,
+            track_id,
+            clip_id,
+        )?;
+        let frame = clip_frame_host(host, &clip, width, height)?;
+        let pixels = or_render::transition_preview_from(
+            frame.width,
+            frame.height,
+            &frame.pixels,
+            kind,
+            progress_basis_points,
+        )
+        .map_err(|error| ProjectBridgeError {
+            code: "TRANSITION_PREVIEW_FAILED".to_owned(),
+            message: error.to_string(),
+        })?;
+        Ok((frame.width, frame.height, pixels))
+}
+
+/// The answer a picker draws: a PNG, or the code it already knows how to say.
+#[cfg(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "android"
+))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn transition_view_host(
+    host: &or_ipc::SharedProjectHost,
+    project_id: &str,
+    project_instance_id: &str,
+    expected_revision: u64,
+    track_id: &str,
+    clip_id: &str,
+    kind_name: &str,
+    progress_basis_points: u16,
+    width: u32,
+    height: u32,
+) -> EffectPreviewView {
+    let width = width.clamp(16, 512);
+    let height = height.clamp(16, 512);
+    let Some(kind) = or_core::TransitionKind::parse(kind_name) else {
+        return EffectPreviewView::refused(
+            width,
+            height,
+            "TRANSITION_NOT_FOUND",
+            format!("no transition is named {kind_name}"),
+        );
+    };
+    match transition_frame_host(
+        host,
+        project_id,
+        project_instance_id,
+        expected_revision,
+        track_id,
+        clip_id,
+        kind,
+        progress_basis_points,
+        width,
+        height,
+    ) {
+        Ok((frame_width, frame_height, pixels)) => EffectPreviewView::from_pixels(
+            frame_width,
+            frame_height,
+            "TRANSITION_PREVIEW_FAILED",
+            Ok(pixels),
+        ),
+        Err(error) => EffectPreviewView::refused(width, height, error.code, error.message),
     }
 }

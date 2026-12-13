@@ -20,7 +20,8 @@ use or_core::{ApplicationRequest, ApplicationResponse, CommandEnvelope};
 use or_core::{RationalRate, RationalTime};
 use or_web::{
     FrameError, FrameRequest, MediaArtifact, MediaArtifactHandler, MediaArtifactOutcome,
-    MediaImportHandler, MediaImportOutcome, PreviewFrameHandler, TransportAction, WebServer,
+    MediaImportHandler, MediaImportOutcome, PreviewFrameHandler, PreviewTransitionHandler,
+    TransportAction, WebServer,
     WebServerConfig, WebServerError,
 };
 
@@ -684,6 +685,52 @@ fn web_bundle_root() -> Option<std::path::PathBuf> {
     .find(|path| path.join("index.html").is_file())
 }
 
+/// One frame of a join, drawn through the window's own renderer.
+///
+/// The page's transition picker and the window's draw the same picture because
+/// both reach the one function: the decode, the resample, the transition and the
+/// PNG encoder are the application crate's, and this type only carries the
+/// session they run against.
+struct SurfaceTransitionPreview {
+    session: or_ipc::SharedProjectHost,
+}
+
+impl PreviewTransitionHandler for SurfaceTransitionPreview {
+    fn frame_png(
+        &self,
+        track_id: &str,
+        clip_id: &str,
+        kind: &str,
+        progress_basis_points: u16,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, FrameError> {
+        let summary = self.session.describe().map_err(|error| FrameError {
+            code: "WEB_STATE_UNAVAILABLE".to_owned(),
+            message: error.to_string(),
+        })?;
+        let view = super::project_preview::transition_view_host(
+            &self.session,
+            &summary.summary.project_id.to_string(),
+            &summary.summary.project_instance_id.to_string(),
+            summary.summary.project_revision.value(),
+            track_id,
+            clip_id,
+            kind,
+            progress_basis_points,
+            width,
+            height,
+        );
+        if view.ok {
+            return Ok(view.png);
+        }
+        Err(FrameError {
+            code: view.code,
+            message: view.message,
+        })
+    }
+}
+
 impl ProjectHostHandle {
     /// Starts the embedded surface for this project, or reports the running one.
     ///
@@ -724,7 +771,10 @@ impl ProjectHostHandle {
             session: self.host.shared_handle(),
             service: self.media_artifact_service.clone(),
         });
-        let server = WebServer::start_with_handlers(
+        let transitions = Arc::new(SurfaceTransitionPreview {
+            session: self.host.shared_handle(),
+        });
+        let server = WebServer::start_with_handlers_and_transition(
             self.host.shared_handle(),
             &WebServerConfig {
                 host: host.clone(),
@@ -734,6 +784,7 @@ impl ProjectHostHandle {
             Some(relay as Arc<dyn PreviewFrameHandler>),
             Some(imports as Arc<dyn MediaImportHandler>),
             Some(artifacts as Arc<dyn MediaArtifactHandler>),
+            Some(transitions as Arc<dyn PreviewTransitionHandler>),
         )
         .map_err(|error| match error {
             WebServerError::InvalidAddress(address) => {
