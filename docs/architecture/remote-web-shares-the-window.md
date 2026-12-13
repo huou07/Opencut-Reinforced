@@ -11,10 +11,13 @@ and `media.add`); and OTIO export, whose download was imported back by
 `or project import-otio`. The purpose-built page is still what `/` serves when no
 build is staged. OTIO import now runs from the window's File menu and the command
 palette on the desktop (the page keeps export and says why import needs the file
-picker on the project's machine). Next on the frontier, in the order a person
-meets them: the media artefacts a timeline needs to draw thumbnails and
-waveforms, transcription and composition routes, and the recovery verbs. See
-"What a browser person hits next" below for the method counts.
+picker on the project's machine). The media artefacts a timeline's library draws
+(thumbnails and waveforms) now reach the page too, through one cache door. Next
+on the frontier, in the order a person meets them: one frame of a join over the
+clip's own footage (the transition picker), stabilisation tracking, the
+composition ledger, and the recovery verbs — every one of them needs a host
+surface the page has no route to yet, not another envelope mapping. See "The
+frontier" below for the recounted method split.
 
 ## The request
 
@@ -155,9 +158,24 @@ So the order the measurements now force is:
 3. The rest of the 94 unrouted gateway methods, family by family, each with a lane that
    fails when the page and the window would read different facts.
 
+## The frontier, represented on 2026-12-10
+
+**Recount, 2026-12-13.** The interface holds 139 methods and 103 of them are routed; the
+list below is the 2026-12-10 reading and stands as history. What the recount changed is
+the SHAPE of the remainder: the mechanical group is gone. Of the 36 methods the page still
+does not implement, every one needs a host surface (`or_web` route + bridge handler) rather
+than an envelope the page already holds — twelve transcription verbs (model state, download,
+job, proposal, cancel), seven composition verbs (ledger, render job, dependencies,
+fingerprint, auto-refresh), `previewClipTransition` and `trackTimelineClip` (both need the
+preview renderer or the decode walk the page has no route to), three recovery verbs, and
+the path-taking verbs a browser has no folder for (`importMedia` is the one exception: the
+page imports through the server's upload door instead, `WebMediaImportGateway`). Since
+2026-12-10 the mechanical group was routed and the media artefacts landed; see
+[the picture receipt](../evidence/2026-12-13/the-page-draws-the-windows-pictures.md).
+
 ## The frontier, measured on 2026-12-10
 
-76 of `ProjectGateway`'s 139 methods are routed and every one of them grew a lane that fails
+76 of `ProjectGateway`'s 139 methods were routed and every one of them grew a lane that fails
 when the page and the window would read different facts. The remaining 63 divide into three
 groups, and only ONE of them is mechanical work:
 
