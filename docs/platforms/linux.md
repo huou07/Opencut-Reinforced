@@ -37,6 +37,18 @@ environment gaps. Commands are in [operations/local-lab.md](../operations/local-
   endpoint; on a host with no route out it prints `127.0.0.1`. There is no auth and
   no firewall rule is added: if the port must be reachable from outside the VPN,
   that is the person's firewall change, not the app's.
+- **Getting an app change onto the page.** The page is the `data/web` tree, not
+  the running Dart code, so a change to the Flutter app only reaches a browser
+  after `flutter build web --release` in `apps/or_app` and
+  `scripts/stage_web_bundle.sh apps/or_app/build/linux/x64/release/bundle
+  apps/or_app/build/web`, then a host restart. The script's first argument is the
+  native bundle (a bare `build/linux/...` path is not found — the bundle lives
+  under `apps/or_app/build/`). Restarting from a shell with no `DISPLAY` fails
+  with `Gtk-WARNING: cannot open display`; under Xvfb this host serves on `:99`.
+  Verify the host serves the new tree by comparing `sha256sum main.dart.js` in
+  `data/web` with `curl -s http://127.0.0.1:8737/main.dart.js | sha256sum`; the
+  hashes matched after the 2026-12-14 stage.
+
 - **What the window paints under Xvfb.** `X_GetImage` on the GTK window
   answers `BadMatch`, which makes the usual screenshot helpers look like a black
   or unreadable window; the window is drawing. `xwd -id <window> -silent` dumps
