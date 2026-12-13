@@ -1,8 +1,12 @@
 # The browser should run the same UI, not a second one
 
-Last reviewed: 2026-12-09
+Last reviewed: 2026-12-13
 
-Status: proposal, with the measurements that scope it. Nothing here is shipped.
+Status: in progress. S1's first slice has shipped: `crates/or_web` serves a staged
+Flutter web build, the browser drives the host's own window through the shared
+gateway, and playback, seeking, stepping, undo and save were measured end to end
+in a browser. The purpose-built page is still what `/` serves when no build is
+staged, and S2's parity lanes have not run, so S3 is not due yet.
 
 ## The request
 
@@ -231,7 +235,7 @@ on web the gateway is the remote one, and the host is the only writer.
 
 ## Staged plan
 
-**S1 — the app compiles for web against a remote gateway.**
+**S1 (first slice shipped 2026-12-13) — the app compiles for web against a remote gateway.**
 Conditional imports so `main.dart` starts either `RustProjectGateway` (native, FFI)
 or `RemoteProjectGateway` (web, HTTP); implement that gateway over
 `/api/query`, `/api/command`, `/api/save`, `/api/checkpoint`, `/api/events`,
@@ -342,3 +346,31 @@ sees the change. `ApplicationRequest` is `#[serde(tag = "kind", content =
 "request")]` (`crates/or_core/src/application/types.rs:3242`), so one adapter in
 `RemoteProjectGateway` covers every command and query: the envelopes differ in their
 `command_id`/`query_id` and `arguments`, not in their transport.
+
+## What S1 looks like as built (2026-12-13)
+
+`crates/or_web` serves the Flutter web build from `data/web` beside the executable
+when one is staged (`OR_WEB_BUNDLE` overrides the path), and falls back to the
+purpose-built page at `/index.html`, `/app.css` and `/app.js` when none is. The
+fallback is deliberate: an install without a staged build keeps its embedded page
+rather than answering 404 at the root.
+
+The page is the window's own Flutter app, so the gateway is `RemoteProjectGateway`
+over `POST /api/query`, `POST /api/command`, `POST /api/save`, `POST /api/checkpoint`,
+`GET /api/events` and the preview routes. `/api/session` now carries the project's
+`path`, which is how a browser tab attaches to the project the host already has
+open instead of opening a second copy of the file.
+
+One route pair changed shape because a browser has no render texture. A window
+receives frames as a texture; a page polls `/api/preview/state` and asks
+`/api/preview/frame` for a PNG. That made the state route the clock that drives
+playback (`HostFrameRelay::state` ticks the runtime) and made the frame route stop
+seeking while the transport runs — before that, every still request sought the
+runtime, and a seek stops it, so play went `playing: true` and froze. The
+measurements are in [evidence](../evidence/2026-12-13/the-browser-serves-the-window.md).
+
+`scripts/stage_web_bundle.sh` is the packaging step: `flutter build linux` rewrites
+the bundle directory, so a staged build must be copied in after it and before
+`scripts/package_linux_deb.sh`. A release build uses `flutter build web --release
+--no-web-resources-cdn`; the local debugging build uses `-O0 --source-maps` and is
+not shippable.

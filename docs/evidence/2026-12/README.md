@@ -10,6 +10,7 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 
 | Receipt | Read it when | Filepath |
 |---|---|---|
+| The browser serves the window, and playback runs through its poll | you are changing the embedded server's bundle staging, its preview routes or the web gateway's session attach; it records real-time playback through a polling browser, frame-accurate stepping, and three defects (seek-in-frame froze playback, `flutter build linux` deletes `data/web`, a killed host leaves a recovery block) | `docs/evidence/2026-12-13/the-browser-serves-the-window.md` |
 | A lossless export is the source, byte for byte | you are touching colour handling, the composite's 1:1 path, or an export writer; it measures a delivered FFV1 file against its source frame by frame (worst per-channel delta 0 over 30 frames) | `docs/evidence/2026-12-13/a-lossless-export-is-the-source.md` |
 
 ## 2026-12-10

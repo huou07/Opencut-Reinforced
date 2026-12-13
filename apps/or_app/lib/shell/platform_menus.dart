@@ -80,7 +80,9 @@ class PlatformMenus extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (Platform.isMacOS && !debugUseInWindowMenuBar) {
+    // A browser has no system menu bar, and `Platform` throws there; the in-window
+    // bar is the honest renderer for a page.
+    if (!kIsWeb && Platform.isMacOS && !debugUseInWindowMenuBar) {
       return PlatformMenuBar(menus: _macOSMenus(), child: child);
     }
     return Column(

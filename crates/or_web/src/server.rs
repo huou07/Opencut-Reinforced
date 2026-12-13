@@ -28,6 +28,13 @@ pub struct WebServerConfig {
     pub host: String,
     /// The port to bind. `0` asks the operating system for a free one.
     pub port: u16,
+    /// The directory a Flutter web build was staged into, when there is one.
+    ///
+    /// Set, the page at `/` is that build — the same editor the desktop window runs,
+    /// talking to this process over `/api`. Unset, the server answers the small
+    /// page it has always embedded, so an install that predates a staged bundle
+    /// still has a working surface rather than a 404.
+    pub bundle: Option<std::path::PathBuf>,
 }
 
 impl Default for WebServerConfig {
@@ -38,6 +45,7 @@ impl Default for WebServerConfig {
         Self {
             host: "0.0.0.0".to_owned(),
             port: 8737,
+            bundle: None,
         }
     }
 }
@@ -251,6 +259,7 @@ impl WebServer {
             host,
             frames,
             stopping: Arc::clone(&stopping),
+            bundle: config.bundle.clone(),
         });
         let worker_stopping = Arc::clone(&stopping);
         let worker_connections = Arc::clone(&connections);
@@ -319,6 +328,8 @@ struct Context {
     host: SharedProjectHost,
     frames: Option<Arc<dyn PreviewFrameHandler>>,
     stopping: Arc<AtomicBool>,
+    /// The staged web build, when there is one. See [`WebServerConfig::bundle`].
+    bundle: Option<PathBuf>,
 }
 
 /// What a route answers with.
@@ -362,9 +373,11 @@ fn route(request: &Request, context: &Context) -> Route {
     let path = request.path.as_str();
     if request.method == "GET" {
         match path {
-            "/" | "/index.html" => return Route::Respond(assets::html()),
-            "/app.css" => return Route::Respond(assets::css()),
-            "/app.js" => return Route::Respond(assets::js()),
+            "/" | "/index.html" if context.bundle.is_none() => {
+                return Route::Respond(assets::html());
+            }
+            "/app.css" if context.bundle.is_none() => return Route::Respond(assets::css()),
+            "/app.js" if context.bundle.is_none() => return Route::Respond(assets::js()),
             "/api/health" => {
                 let body = serde_json::json!({ "status": "ok" });
                 return Route::Respond(Response::json(200, body.to_string().into_bytes()));
@@ -477,6 +490,11 @@ fn route(request: &Request, context: &Context) -> Route {
         if path == "/api/preview/loudness" {
             return Route::Respond(preview_loudness(request, context));
         }
+        if let Some(root) = &context.bundle {
+            if let Some(response) = static_file(root, path) {
+                return Route::Respond(response);
+            }
+        }
         return Route::Respond(Response::error(
             404,
             "WEB_NOT_FOUND",
@@ -583,6 +601,15 @@ fn describe(context: &Context) -> Response {
     };
     if let Some(object) = body.as_object_mut() {
         object.insert("dirty".to_owned(), serde_json::Value::Bool(dirty));
+        // The tab a browser opens is a project on this host, and its path is how the
+        // page names it. A session without a file — one opened from bytes — says
+        // nothing rather than guessing a name that would not reopen.
+        if let Some(path) = context.host.project_path() {
+            object.insert(
+                "path".to_owned(),
+                serde_json::Value::String(path.to_string_lossy().into_owned()),
+            );
+        }
     }
     match serde_json::to_vec(&body) {
         Ok(bytes) => Response::json(200, bytes),
@@ -1259,6 +1286,53 @@ fn write_events(
         }
     }
     Ok(())
+}
+
+/// Serves one file from a staged web build, or `None` when it is not a servable path.
+///
+/// A browser build is a directory of static files (`index.html`, `main.dart.js`,
+/// `canvaskit/…`), so the whole route is one lookup. The path is decoded and
+/// refused rather than normalised: `..` in a request means the browser asked for a
+/// file outside the build, and answering it with the nearest thing it could find
+/// would serve a person's home directory.
+fn static_file(root: &std::path::Path, path: &str) -> Option<Response> {
+    let relative = if path == "/" {
+        "index.html".to_owned()
+    } else {
+        path.trim_start_matches('/').to_owned()
+    };
+    let decoded = crate::http::percent_decode(&relative);
+    let mut file = root.to_path_buf();
+    for segment in decoded.split('/') {
+        if segment.is_empty()
+            || segment == "."
+            || segment == ".."
+            || segment.contains('\\')
+            || segment.contains('\0')
+        {
+            return None;
+        }
+        file.push(segment);
+    }
+    let bytes = std::fs::read(&file).ok()?;
+    let cache = if file
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            name.ends_with(".html") || name.ends_with(".js") || name.ends_with(".json")
+        }) {
+        // A new build must reach a reloaded page on the next request; the service
+        // worker and `main.dart.js` are the two that decide which build runs.
+        "no-cache"
+    } else {
+        "public, max-age=3600"
+    };
+    Some(Response::WithHeaders {
+        status: 200,
+        content_type: content_type_for(&decoded),
+        headers: vec![("Cache-Control", cache.to_owned())],
+        body: bytes,
+    })
 }
 
 /// The three files the browser is served. They are embedded in the binary: a

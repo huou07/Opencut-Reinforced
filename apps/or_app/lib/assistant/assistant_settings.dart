@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
+
 import 'package:path_provider/path_provider.dart';
 
 import '../support/atomic_file.dart';
@@ -470,7 +472,14 @@ Future<String?> resolveOrCliPath({
   // A developer override, mirroring `OR_FFMPEG_PATH`: an unpackaged run has no
   // packaged CLI beside the executable, and walking up from the working
   // directory only works when the app was started from inside the checkout.
-  final override = (environment ?? Platform.environment)['OR_CLI_PATH'];
+  // A browser has no process environment, and `Platform.environment` throws
+  // there; the page also has no local CLI to resolve, so the empty map is the
+  // truth rather than a fallback.
+  final override =
+      (environment ??
+      (kIsWeb
+          ? const <String, String>{}
+          : Platform.environment))['OR_CLI_PATH'];
   if (override != null && override.trim().isNotEmpty) {
     final resolved = host.resolveExecutable(override);
     if (resolved != null) return resolved;

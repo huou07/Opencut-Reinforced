@@ -300,15 +300,25 @@ fn write_head_and_body(
     close: bool,
 ) -> std::io::Result<()> {
     let connection = if close { "close" } else { "keep-alive" };
+    // A route that has its own caching rule states it; everything else is a live
+    // answer about a project and must not be reused.
+    let cache_control = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("Cache-Control"))
+        .map(|(_, value)| value.as_str())
+        .unwrap_or("no-store");
     write!(
         stream,
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: {connection}\r\nCache-Control: no-store\r\n",
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: {connection}\r\nCache-Control: {cache_control}\r\n",
         status,
         Response::reason(status),
         content_type,
         body.len()
     )?;
     for (name, value) in headers {
+        if name.eq_ignore_ascii_case("Cache-Control") {
+            continue;
+        }
         write!(stream, "{name}: {value}\r\n")?;
     }
     write!(stream, "\r\n")?;
@@ -405,6 +415,13 @@ pub fn content_type_for(name: &str) -> &'static str {
         "css" => "text/css; charset=utf-8",
         "js" => "text/javascript; charset=utf-8",
         "json" => "application/json; charset=utf-8",
+        "wasm" => "application/wasm",
+        "mjs" => "text/javascript; charset=utf-8",
+        "map" | "symbols" => "text/plain; charset=utf-8",
+        "otf" => "font/otf",
+        "ttf" => "font/ttf",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
         "svg" => "image/svg+xml",
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
@@ -417,6 +434,8 @@ pub fn content_type_for(name: &str) -> &'static str {
         "m4a" | "aac" => "audio/mp4",
         "wav" => "audio/wav",
         "flac" => "audio/flac",
+        "tif" | "tiff" => "image/tiff",
+        "exr" => "image/x-exr",
         "ogg" | "opus" => "audio/ogg",
         _ => "application/octet-stream",
     }

@@ -445,7 +445,28 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
         _stillFor = key;
       });
     } catch (_) {
-      // No frame route on this host, or a desktop that draws through its texture.
+      // A host can answer "not ready" for the first frame of a freshly opened
+      // project, because the runtime publishes its first picture a moment after it
+      // starts. One retry covers that window; a second failure stays silent, since
+      // the placeholder below already names the state the viewer is in and a message
+      // over a picture that is merely late would be loud about nothing.
+      if (_stillFor == key) return;
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      if (!_isCurrent(epoch) || _stillFor == key) return;
+      try {
+        final bytes = await gateway.previewFramePng(
+          session,
+          preview.position,
+          maxWidth: maxWidth,
+        );
+        if (!_isCurrent(epoch)) return;
+        setState(() {
+          _still = bytes;
+          _stillFor = key;
+        });
+      } catch (_) {
+        // Still nothing: see above.
+      }
     }
   }
 

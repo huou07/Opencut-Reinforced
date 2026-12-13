@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 
 import 'export_profile.dart';
@@ -190,8 +191,12 @@ class FileSelectorProjectPicker implements ProjectFilePicker {
   );
 
   @override
+  // `kIsWeb` first, and not because the browser is one of the three: `Platform`
+  // itself throws `Unsupported operation: Platform._operatingSystem` there, and a
+  // getter that threw while the shell was being built turned the page blank
+  // (measured 2026-12-13, `flutter run -d web-server`).
   bool get isSupported =>
-      Platform.isMacOS || Platform.isWindows || Platform.isLinux;
+      !kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux);
 
   @override
   bool get supportsMediaImport => isSupported;
@@ -858,6 +863,7 @@ class AndroidSafProjectPicker implements ProjectFilePicker {
   });
 }
 
-ProjectFilePicker createDefaultProjectFilePicker() => Platform.isAndroid
+ProjectFilePicker createDefaultProjectFilePicker() =>
+    !kIsWeb && Platform.isAndroid
     ? AndroidSafProjectPicker()
     : const FileSelectorProjectPicker();

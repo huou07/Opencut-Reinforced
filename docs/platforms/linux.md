@@ -25,7 +25,12 @@ environment gaps. Commands are in [operations/local-lab.md](../operations/local-
   engine's binary messenger for this reason; anything else that registers a
   texture or a channel must do the same. See
   [evidence](../evidence/2026-11-14/linux-viewer-texture-lifetime.md).
-- **Remote web surface.** The embedded server (ADR 0027) listens on
+- **Remote web surface.** The embedded server (ADR 0027) serves the Flutter web
+  build from `data/web` beside the executable when one is staged (see
+  `scripts/stage_web_bundle.sh`), and the purpose-built page when none is.
+  `flutter build linux` rewrites the whole bundle directory, so the web build must
+  be staged *after* it and before `scripts/package_linux_deb.sh`; `.deb` packaging
+  copies the staged tree unchanged. It listens on
   `0.0.0.0:8737` when enabled, so a machine on the same tailnet or VPN reaches it
   without a proxy. The address the Settings row prints is the host's outbound
   address, found by opening a UDP socket toward `192.0.2.1:9` and reading the local

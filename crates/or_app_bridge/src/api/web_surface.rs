@@ -199,6 +199,12 @@ impl PreviewFrameHandler for HostFrameRelay {
 
     fn state(&self) -> Option<or_web::PreviewStateSnapshot> {
         let borrowed = self.session.borrowed_host();
+        // A page polls this route instead of holding the window's render texture, so
+        // the poll is also the clock that drives playback. Without it, `play` moved the
+        // transport's flag and nothing rendered: measured 2026-12-13, the playhead sat
+        // on the seek position while the page kept asking where it was. The tick is a
+        // no-op when the transport is stopped.
+        let _ = self.runtime.tick(&borrowed);
         let snapshot = self.runtime.status(&borrowed).ok()?;
         let playback = snapshot.playback;
         Some(or_web::PreviewStateSnapshot {
@@ -302,12 +308,22 @@ impl PreviewFrameHandler for HostFrameRelay {
         // A borrowed host is the same session, not a second one: the render sees the
         // project the desktop window is editing, at the revision it is editing.
         let borrowed = self.session.borrowed_host();
-        self.runtime
-            .seek(&borrowed, time)
-            .map_err(|error| FrameError {
-                code: error.code,
-                message: error.message,
-            })?;
+        // Running playback is a live picture: seeking it to the time this request named
+        // would stop the transport and freeze the page at the first still. The latest
+        // published frame is what the window's texture shows too.
+        let playing = self
+            .runtime
+            .status(&borrowed)
+            .map(|snapshot| snapshot.playback.playing)
+            .unwrap_or(false);
+        if !playing {
+            self.runtime
+                .seek(&borrowed, time)
+                .map_err(|error| FrameError {
+                    code: error.code,
+                    message: error.message,
+                })?;
+        }
         let lease = crate::viewer_texture::acquire_latest().ok_or_else(|| FrameError {
             code: "WEB_PREVIEW_NOT_READY".to_owned(),
             message: "the runtime has not published a frame at that position".to_owned(),
@@ -383,6 +399,32 @@ fn unpremultiply(red: u8, green: u8, blue: u8, alpha: u8) -> (u8, u8, u8) {
     (scale(red), scale(green), scale(blue))
 }
 
+/// Where a staged Flutter web build is, when this install carries one.
+///
+/// `OR_WEB_BUNDLE` is the development override and the lane hook; the three
+/// candidates are the layouts the three packages use — a Linux and a Windows
+/// bundle keep their resources in `data/` beside the executable, and a macOS app
+/// keeps them in `../Resources`. A directory without an `index.html` is not a
+/// build, so a half-staged folder falls back to the embedded page rather than
+/// serving a blank one.
+fn web_bundle_root() -> Option<std::path::PathBuf> {
+    if let Some(explicit) = std::env::var_os("OR_WEB_BUNDLE") {
+        let path = std::path::PathBuf::from(explicit);
+        if path.join("index.html").is_file() {
+            return Some(path);
+        }
+    }
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    [
+        dir.join("data").join("web"),
+        dir.join("web"),
+        dir.join("..").join("Resources").join("web"),
+    ]
+    .into_iter()
+    .find(|path| path.join("index.html").is_file())
+}
+
 impl ProjectHostHandle {
     /// Starts the embedded surface for this project, or reports the running one.
     ///
@@ -421,6 +463,7 @@ impl ProjectHostHandle {
             &WebServerConfig {
                 host: host.clone(),
                 port,
+                bundle: web_bundle_root(),
             },
             Some(relay as Arc<dyn PreviewFrameHandler>),
         )

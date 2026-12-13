@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
+
 import 'package:flutter/material.dart';
 
 import '../design/or_colors.dart';
@@ -82,6 +84,9 @@ class RecentProjectsList extends StatelessWidget {
 /// in the same folder differ only by their file, and a folder-only subtitle
 /// made them look like a duplicate row.
 String recentProjectPathLabel(String path) {
+  // A browser is not running on the host whose paths these are, and `Platform`
+  // throws there. A host path is already the most useful label a page can show.
+  if (kIsWeb) return path;
   final home =
       Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'];
   if (home != null && home.isNotEmpty && path.startsWith(home)) {

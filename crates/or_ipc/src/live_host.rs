@@ -568,6 +568,16 @@ impl SharedProjectHost {
         Ok(())
     }
 
+    /// Where the open project lives on this host, when the session has a file.
+    ///
+    /// The embedded browser surface carries it in `/api/session`: the page is a view
+    /// of a project the window opened, and a tab strip with no path would have to
+    /// invent a label for a file it can name exactly.
+    pub fn project_path(&self) -> Option<std::path::PathBuf> {
+        let state = self.shared.lock().ok()?;
+        Some(state.session.project_path().to_path_buf())
+    }
+
     /// The project summary every surface opens with.
     pub fn describe(&self) -> Result<QueryResult, LiveProjectHostError> {
         let mut state = self.lock_open()?;

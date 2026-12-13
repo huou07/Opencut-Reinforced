@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
+
 enum ExportProfile {
   mp4H264Aac(
     wireName: 'mp4_h264_aac',
@@ -121,8 +123,14 @@ enum ExportProfile {
   /// MP4 is the format people expect from a video editor. Linux keeps WebM as
   /// the default until that package carries a system H.264 encoder, so the
   /// first export there does not fail on a machine with no vendor encoder.
-  static ExportProfile get defaultForPlatform =>
-      Platform.isLinux ? webmVp9Opus : mp4H264Aac;
+  static ExportProfile get defaultForPlatform {
+    // A browser is not running on the host that will write the file, and
+    // `Platform` throws there. MP4 is the format the host's own dialog offers
+    // first; the export itself is refused or accepted by the host's encoder,
+    // never by this guess.
+    if (kIsWeb) return mp4H264Aac;
+    return Platform.isLinux ? webmVp9Opus : mp4H264Aac;
+  }
 
   /// The name a new export starts on.
   ///

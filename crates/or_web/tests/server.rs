@@ -169,6 +169,7 @@ fn start(fixture: &Fixture) -> WebServer {
         &WebServerConfig {
             host: "127.0.0.1".to_owned(),
             port: 0,
+            bundle: None,
         },
         None,
     )
@@ -987,6 +988,10 @@ fn the_session_route_reports_the_project_summary() {
     let mut raw: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
     assert_eq!(raw["dirty"], serde_json::Value::Bool(false));
     raw.as_object_mut().unwrap().remove("dirty");
+    // The page's tab names a file, so the route carries its path too. Removed for
+    // the same reason as `dirty`: what remains must be exactly the host's answer.
+    assert!(raw.get("path").is_some_and(serde_json::Value::is_string));
+    raw.as_object_mut().unwrap().remove("path");
     let decoded: QueryResult = serde_json::from_value(raw).unwrap();
     assert_eq!(decoded.summary.name, "Remote");
 }
@@ -1271,6 +1276,7 @@ fn a_loudness_read_reaches_the_relay_and_names_the_target_it_was_asked_about() {
         &WebServerConfig {
             host: "127.0.0.1".to_owned(),
             port: 0,
+            bundle: None,
         },
         Some(std::sync::Arc::new(Measured(std::sync::Arc::clone(&asked)))),
     )
@@ -1347,6 +1353,7 @@ fn an_unmeasured_mix_and_an_unknown_target_are_two_different_answers() {
         &WebServerConfig {
             host: "127.0.0.1".to_owned(),
             port: 0,
+            bundle: None,
         },
         Some(std::sync::Arc::new(Silent)),
     )
@@ -1415,6 +1422,7 @@ fn a_meter_reset_reaches_the_relay_and_answers_the_state_route_s_shape() {
         &WebServerConfig {
             host: "127.0.0.1".to_owned(),
             port: 0,
+            bundle: None,
         },
         Some(std::sync::Arc::new(Metered(std::sync::Arc::clone(&resets)))),
     )
@@ -1460,6 +1468,7 @@ fn a_meter_reset_without_meters_is_refused_by_name() {
         &WebServerConfig {
             host: "127.0.0.1".to_owned(),
             port: 0,
+            bundle: None,
         },
         Some(std::sync::Arc::new(OnlyFrames)),
     )
@@ -1516,6 +1525,7 @@ fn a_transport_action_reaches_the_relay_and_answers_where_it_now_stands() {
         &WebServerConfig {
             host: "127.0.0.1".to_owned(),
             port: 0,
+            bundle: None,
         },
         Some(std::sync::Arc::new(Driven(std::sync::Arc::clone(&seen)))),
     )
@@ -1594,6 +1604,7 @@ fn a_transport_request_that_names_nothing_is_refused_by_name() {
         &WebServerConfig {
             host: "127.0.0.1".to_owned(),
             port: 0,
+            bundle: None,
         },
         Some(std::sync::Arc::new(Refusing)),
     )
@@ -1693,6 +1704,7 @@ fn the_preview_state_route_answers_the_shape_the_page_reads() {
         &WebServerConfig {
             host: "127.0.0.1".to_owned(),
             port: 0,
+            bundle: None,
         },
         Some(std::sync::Arc::new(Fixed)),
     )
@@ -1751,6 +1763,7 @@ fn a_frame_request_answers_png_bytes() {
         &WebServerConfig {
             host: "127.0.0.1".to_owned(),
             port: 0,
+            bundle: None,
         },
         Some(std::sync::Arc::new(Painter)),
     )
@@ -1827,4 +1840,122 @@ fn the_shared_handle_survives_the_owner_handle() {
     drop(fixture.host);
     // The owner went away; a handle that outlived it still answers.
     assert!(clone.describe().is_ok());
+}
+
+/// A staged browser build is the page, and its files keep their own types.
+///
+/// This is the seam the remote surface exists for: the server serves the editor the
+/// desktop window runs, not a second page. The test stages a build the way
+/// `scripts/stage_web_bundle.sh` does and reads it back over the socket.
+#[test]
+fn a_staged_build_is_served_with_its_own_types() {
+    let fixture = Fixture::new("web-staged-build");
+    let bundle = fixture.scratch.join("web");
+    std::fs::create_dir_all(bundle.join("canvaskit")).unwrap();
+    std::fs::write(
+        bundle.join("index.html"),
+        "<!doctype html><title>Opencut Reinforced</title>",
+    )
+    .unwrap();
+    std::fs::write(bundle.join("main.dart.js"), "console.log('or');").unwrap();
+    std::fs::write(bundle.join("canvaskit/canvaskit.wasm"), b"\0asm").unwrap();
+    let server = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+            bundle: Some(bundle),
+        },
+        None,
+    )
+    .unwrap();
+    let address = server.address();
+
+    let page = request(address, "GET / HTTP/1.1\r\nHost: x\r\n\r\n", b"");
+    assert_eq!(page.status, 200);
+    assert_eq!(
+        page.header("Content-Type"),
+        Some("text/html; charset=utf-8")
+    );
+    assert!(String::from_utf8_lossy(&page.body).contains("Opencut Reinforced"));
+
+    let script = request(
+        address,
+        "GET /main.dart.js HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(script.status, 200);
+    assert_eq!(
+        script.header("Content-Type"),
+        Some("text/javascript; charset=utf-8")
+    );
+    // A reloaded page must ask again: the service worker keys off this file.
+    assert_eq!(script.header("Cache-Control"), Some("no-cache"));
+
+    let wasm = request(
+        address,
+        "GET /canvaskit/canvaskit.wasm HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(wasm.status, 200);
+    assert_eq!(wasm.header("Content-Type"), Some("application/wasm"));
+    assert_eq!(wasm.body, b"\0asm");
+}
+
+/// A request that climbs out of the build is refused, not normalised.
+///
+/// Answering `../Cargo.toml` with the nearest file it can find would turn the
+/// surface into a reader of the host's disk.
+#[test]
+fn a_path_that_leaves_the_bundle_is_not_a_file() {
+    let fixture = Fixture::new("web-staged-traversal");
+    let bundle = fixture.scratch.join("web");
+    std::fs::create_dir_all(&bundle).unwrap();
+    std::fs::write(bundle.join("index.html"), "<!doctype html>").unwrap();
+    // A canary beside the build, so a normalising resolver would return it.
+    std::fs::write(fixture.scratch.join("secret.txt"), "not for the page").unwrap();
+    let server = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+            bundle: Some(bundle),
+        },
+        None,
+    )
+    .unwrap();
+    let address = server.address();
+
+    for path in [
+        "/../secret.txt",
+        "/%2e%2e/secret.txt",
+        "/a/../../secret.txt",
+    ] {
+        let reply = request(
+            address,
+            &format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n"),
+            b"",
+        );
+        assert_eq!(reply.status, 404, "{path} was answered");
+        assert!(
+            !String::from_utf8_lossy(&reply.body).contains("not for the page"),
+            "{path} escaped the build"
+        );
+    }
+}
+
+/// Without a staged build the surface still answers the page it embeds.
+///
+/// This is the install that predates a web build; it must keep a working surface
+/// rather than turning the feature into a 404 after an upgrade.
+#[test]
+fn an_install_without_a_build_keeps_its_embedded_page() {
+    let fixture = Fixture::new("web-no-build");
+    let server = start(&fixture);
+    let page = request(server.address(), "GET / HTTP/1.1\r\nHost: x\r\n\r\n", b"");
+    assert_eq!(page.status, 200);
+    assert_eq!(
+        page.header("Content-Type"),
+        Some("text/html; charset=utf-8")
+    );
 }
