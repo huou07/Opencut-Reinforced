@@ -77,3 +77,21 @@ fn a_silent_source_is_reported_as_silent_rather_than_failed() {
     let error = or_core::measure_noise_floor_db(&source, 0.1).expect_err("a silent file has no floor");
     assert_eq!(error.code().as_str(), "CLEANUP_SILENT_SOURCE");
 }
+
+/// The report must name the program that did the work.
+///
+/// It used to say `afftdn=nf=…:nr=…` whichever backend ran, so an agent reading
+/// the JSON was told about an FFmpeg filter chain this build does not invoke.
+#[test]
+fn the_result_names_the_reducer_that_ran() {
+    or_media::install_linked_runtime();
+    let scratch = or_scratch::Scratch::new("or-cleanup-name");
+    let source = fixture("tiny_h264_aac.mp4");
+    let destination = scratch.join("cleaned.wav");
+    let result = or_core::clean_audio_file(&source, &destination, -40, 12).expect("a clean-up");
+    assert_eq!(
+        result.pipeline,
+        or_core::IN_PROCESS_PIPELINE,
+        "the report must name the in-process reducer, not a filter chain it never ran"
+    );
+}

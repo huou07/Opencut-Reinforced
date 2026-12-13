@@ -62,7 +62,7 @@ pub use asset_catalog::{
 };
 pub use audio_cleanup::{
     AudioCleanupError, AudioCleanupErrorCode, AudioCleanupRequest, AudioCleanupResult,
-    FfmpegBuildCapabilities, InProcessAudioCleanup, InProcessExportInventory,
+    FfmpegBuildCapabilities, IN_PROCESS_PIPELINE, InProcessAudioCleanup, InProcessExportInventory,
     audio_cleanup_arguments, clean_audio, clean_audio_file, describe_ffmpeg_build,
     in_process_audio_cleanup_installed, in_process_export_inventory_installed,
     install_in_process_audio_cleanup, install_in_process_export_inventory, measure_noise_floor,

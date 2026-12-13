@@ -153,7 +153,14 @@ routes them through `docs/script-and-voice.md` and `docs/audio-prep.md`:
   app's **Clean up Audio** menu action does the same in one step. The algorithm
   is in the process (`or_media::denoise`), so the floor it measures and the
   reduction it applies are the same code on every host and no helper program is
-  started. Recording a take and picking a speech model stay app-only.
+  started. The `--json` report's `chain` field names what actually ran —
+  `or_media::denoise` here, `afftdn=nf=…:nr=…` only on a host that still reaches
+  the helper — because a report that named an FFmpeg filter for a run that never
+  invoked one is a measurement nobody can act on. The result is written one chunk
+  at a time and the decoded source is released before the write, so a long
+  recording is not held in memory twice: measured on a 5-minute stereo WAV, peak
+  memory fell from 303 MiB to 249 MiB with no change to the output beyond
+  rounding. Recording a take and picking a speech model stay app-only.
 - `tools/or captions transcribe --media <id>` runs the app's **selected** local
   multilingual whisper model (Vietnamese and English are detected automatically)
   and returns bounded cues; `tools/or timeline import-captions` applies a

@@ -128,7 +128,18 @@ pub struct AudioCleanupResult {
     pub noise_floor_db: i32,
     pub reduction_db: u32,
     pub bytes_written: u64,
+    /// What the samples actually went through, named honestly.
+    ///
+    /// A caller reports this to a person or an agent, so it must not name a filter
+    /// chain that was not run: the in-process reducer and the helper's `afftdn`
+    /// are different programs, and the report used to say `afftdn=nf=…:nr=…` for
+    /// both.
+    pub pipeline: String,
 }
+
+/// The description of the in-process reducer, which is what runs when this build
+/// carries one.
+pub const IN_PROCESS_PIPELINE: &str = "or_media::denoise";
 
 /// Why a clean-up did not complete.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -305,7 +316,7 @@ pub fn clean_audio(request: &AudioCleanupRequest) -> Result<AudioCleanupResult, 
                 AudioCleanupErrorCode::GenerationFailed,
             ));
         }
-        return publish(request, &staging);
+        return publish(request, &staging, IN_PROCESS_PIPELINE);
     }
 
     let executable = ffmpeg_executable();
@@ -350,7 +361,14 @@ pub fn clean_audio(request: &AudioCleanupRequest) -> Result<AudioCleanupResult, 
         }
     }
 
-    publish(request, &staging)
+    publish(
+        request,
+        &staging,
+        &format!(
+            "afftdn=nf={}:nr={}",
+            request.noise_floor_db, request.reduction_db
+        ),
+    )
 }
 
 /// Publishes a completed staging file as the destination, or removes it.
@@ -361,6 +379,7 @@ pub fn clean_audio(request: &AudioCleanupRequest) -> Result<AudioCleanupResult, 
 fn publish(
     request: &AudioCleanupRequest,
     staging: &Path,
+    pipeline: &str,
 ) -> Result<AudioCleanupResult, AudioCleanupError> {
     let bytes_written = std::fs::metadata(staging)
         .map(|metadata| metadata.len())
@@ -380,6 +399,7 @@ fn publish(
         noise_floor_db: request.noise_floor_db,
         reduction_db: request.reduction_db,
         bytes_written,
+        pipeline: pipeline.to_owned(),
     })
 }
 

@@ -665,19 +665,15 @@ fn run_media_clean_audio(args: &[OsString], json: bool) -> Result<String, CliErr
                 "reduction_db": result.reduction_db,
                 "bytes_written": result.bytes_written,
                 "noise_floor_measured": measured_floor.is_some(),
-                "chain": format!(
-                    "afftdn=nf={}:nr={}",
-                    result.noise_floor_db, result.reduction_db
-                ),
+                "chain": result.pipeline,
             }
         })))
     } else {
         Ok(format!(
-            "Wrote {} ({} bytes) using afftdn=nf={}:nr={}",
+            "Wrote {} ({} bytes) using {}",
             result.destination.display(),
             result.bytes_written,
-            result.noise_floor_db,
-            result.reduction_db
+            result.pipeline
         ))
     }
 }

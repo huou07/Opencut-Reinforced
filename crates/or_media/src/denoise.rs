@@ -19,6 +19,7 @@ use ffmpeg::{
     software::resampling,
 };
 use ffmpeg_the_third as ffmpeg;
+use std::io::Write;
 use std::path::Path;
 
 /// The analysis window, in samples. 21 ms at 48 kHz: several pitches of a voice
@@ -278,11 +279,17 @@ pub fn denoise_to_wav(
         floor_power: db_to_power(noise_floor_db as f32),
         minimum_gain: db_to_gain(-(reduction_db.min(96) as f32)),
     };
+    let sample_rate = pcm.sample_rate;
+    let channel_count = pcm.channel_count();
     let mut cleaned = Vec::with_capacity(pcm.channels.len());
     for channel in &pcm.channels {
         cleaned.push(reduce_noise(channel, &settings));
     }
-    write_wav_pcm16(destination, pcm.sample_rate, pcm.channel_count(), &cleaned)
+    // The source samples are dead once every channel has been cleaned, and they
+    // are the largest thing this function owns; holding them through the write
+    // would keep a whole recording in memory for nothing.
+    drop(pcm);
+    write_wav_pcm16(destination, sample_rate, channel_count, &cleaned)
 }
 
 /// The two bounds a clean-up works inside.
@@ -324,11 +331,6 @@ pub fn reduce_noise(samples: &[f32], settings: &Settings) -> Vec<f32> {
     }
     let mut window = vec![0.0_f32; FRAME_SAMPLES];
     hann_window(&mut window);
-    // The summed square of the synthesis windows, so the overlap-add comes back
-    // at unity gain. Computed from the same window rather than assumed, because
-    // a change to the hop or the window must not change the level.
-    let mut normalisation = vec![0.0_f32; samples.len()];
-
     let bins = FRAME_SAMPLES / 2 + 1;
     let mut noise = vec![1e-12_f32; bins];
     // A short-term average of each band's power, which is what the minimum
@@ -418,19 +420,80 @@ pub fn reduce_noise(samples: &[f32], settings: &Settings) -> Vec<f32> {
                 break;
             }
             output[index] += spectrum[offset].re * window[offset];
-            normalisation[index] += window[offset] * window[offset];
         }
         start += HOP_SAMPLES;
     }
 
+    let weights = OverlapAdd::new(&window, samples.len());
     for (index, sample) in output.iter_mut().enumerate() {
-        let weight = normalisation[index];
+        let weight = weights.synthesis_weight(index);
         if weight > 1e-6 {
             *sample /= weight;
         }
         *sample = sample.clamp(-1.0, 1.0);
     }
     output
+}
+
+/// How much synthesis-window weight each sample of an overlap-add receives.
+///
+/// The weight has to be divided out, or a sample covered by four frames comes
+/// back four times as loud as one covered by a single frame at the ends. It is
+/// the summed square of the windows of every frame that covers the sample.
+///
+/// Only ONE HOP of that sum is stored. Every frame starts on a hop boundary, so
+/// once all of a sample's covering frames exist the weight is the same for every
+/// sample with the same offset in its hop, and only the head and the tail differ.
+/// A full-length accumulator would be the size of the audio again — an hour of
+/// stereo is another 691 MB per channel — for a number that repeats every 256
+/// samples.
+struct OverlapAdd {
+    window_squared: Vec<f32>,
+    steady: Vec<f32>,
+    last_start: usize,
+}
+
+impl OverlapAdd {
+    fn new(window: &[f32], length: usize) -> Self {
+        let mut steady = vec![0.0_f32; HOP_SAMPLES];
+        for (offset, value) in window.iter().enumerate() {
+            steady[offset % HOP_SAMPLES] += value * value;
+        }
+        Self {
+            window_squared: window.iter().map(|value| value * value).collect(),
+            steady,
+            // The loop that fills the signal starts a frame at every hop while it
+            // is still inside the signal, so this is the last frame there is.
+            last_start: length.saturating_sub(1) / HOP_SAMPLES * HOP_SAMPLES,
+        }
+    }
+
+    fn synthesis_weight(&self, index: usize) -> f32 {
+        if index >= FRAME_SAMPLES - 1 && index <= self.last_start {
+            return self.steady[index % HOP_SAMPLES];
+        }
+        self.covering_weight(index)
+    }
+
+    /// The weight at a sample whose covering frames may be missing, which is
+    /// true only within one frame of either end of the signal.
+    fn covering_weight(&self, index: usize) -> f32 {
+        let mut weight = 0.0;
+        // The first frame that can cover this sample starts no earlier than
+        // `index + 1 - FRAME_SAMPLES`, and frames start on hop boundaries, so the
+        // first candidate is that bound rounded UP to the next boundary. Rounding
+        // down instead would begin one offset past the frame's end.
+        let earliest = index.saturating_sub(FRAME_SAMPLES - 1);
+        let mut start = earliest.div_ceil(HOP_SAMPLES) * HOP_SAMPLES;
+        while start <= index && start <= self.last_start {
+            let offset = index - start;
+            if offset < FRAME_SAMPLES {
+                weight += self.window_squared[offset];
+            }
+            start += HOP_SAMPLES;
+        }
+        weight
+    }
 }
 
 /// Averages each band's gain with its neighbours, which is what stops a single
@@ -463,27 +526,47 @@ fn write_wav_pcm16(
     let channel_count = channel_count.max(1) as u16;
     let bytes_per_frame = u32::from(channel_count) * 2;
     let data_bytes = (frames as u32).saturating_mul(bytes_per_frame);
-    let mut bytes = Vec::with_capacity(44 + data_bytes as usize);
-    bytes.extend_from_slice(b"RIFF");
-    bytes.extend_from_slice(&(36 + data_bytes).to_le_bytes());
-    bytes.extend_from_slice(b"WAVEfmt ");
-    bytes.extend_from_slice(&16_u32.to_le_bytes());
-    bytes.extend_from_slice(&1_u16.to_le_bytes());
-    bytes.extend_from_slice(&channel_count.to_le_bytes());
-    bytes.extend_from_slice(&sample_rate.to_le_bytes());
-    bytes.extend_from_slice(&(sample_rate * bytes_per_frame).to_le_bytes());
-    bytes.extend_from_slice(&(bytes_per_frame as u16).to_le_bytes());
-    bytes.extend_from_slice(&16_u16.to_le_bytes());
-    bytes.extend_from_slice(b"data");
-    bytes.extend_from_slice(&data_bytes.to_le_bytes());
-    for frame in 0..frames {
-        for channel in channels {
-            let sample = channel.get(frame).copied().unwrap_or(0.0).clamp(-1.0, 1.0);
-            let quantised = (sample * f32::from(i16::MAX)).round() as i16;
-            bytes.extend_from_slice(&quantised.to_le_bytes());
+    let mut header = Vec::with_capacity(44);
+    header.extend_from_slice(b"RIFF");
+    header.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    header.extend_from_slice(b"WAVEfmt ");
+    header.extend_from_slice(&16_u32.to_le_bytes());
+    header.extend_from_slice(&1_u16.to_le_bytes());
+    header.extend_from_slice(&channel_count.to_le_bytes());
+    header.extend_from_slice(&sample_rate.to_le_bytes());
+    header.extend_from_slice(&(sample_rate * bytes_per_frame).to_le_bytes());
+    header.extend_from_slice(&(bytes_per_frame as u16).to_le_bytes());
+    header.extend_from_slice(&16_u16.to_le_bytes());
+    header.extend_from_slice(b"data");
+    header.extend_from_slice(&data_bytes.to_le_bytes());
+    let file = std::fs::File::create(destination).map_err(|_| DenoiseError::Write)?;
+    let mut writer = std::io::BufWriter::with_capacity(64 * 1024, file);
+    writer
+        .write_all(&header)
+        .map_err(|_| DenoiseError::Write)?;
+    // The interleaved body is produced one chunk at a time. Building it whole
+    // doubles the size of the delivery in peak memory — an hour of stereo would
+    // need a 1.4 GB buffer beside the samples it was made from — for a file that
+    // can be written as it is quantised.
+    const CHUNK_FRAMES: usize = 16 * 1024;
+    let mut bytes = Vec::with_capacity(CHUNK_FRAMES * usize::from(channel_count) * 2);
+    let mut frame = 0;
+    while frame < frames {
+        let end = (frame + CHUNK_FRAMES).min(frames);
+        bytes.clear();
+        for index in frame..end {
+            for channel in channels {
+                let sample = channel.get(index).copied().unwrap_or(0.0).clamp(-1.0, 1.0);
+                let quantised = (sample * f32::from(i16::MAX)).round() as i16;
+                bytes.extend_from_slice(&quantised.to_le_bytes());
+            }
         }
+        writer
+            .write_all(&bytes)
+            .map_err(|_| DenoiseError::Write)?;
+        frame = end;
     }
-    std::fs::write(destination, bytes).map_err(|_| DenoiseError::Write)
+    writer.flush().map_err(|_| DenoiseError::Write)
 }
 
 /// The RMS level in dBFS of every 100 ms window of `samples` at
@@ -631,6 +714,74 @@ impl Fft {
                 value.re *= scale;
                 value.im *= scale;
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod overlap_add {
+    use super::{hann_window, OverlapAdd, FRAME_SAMPLES, HOP_SAMPLES};
+
+    /// Every frame start the synthesis loop really uses.
+    fn frame_starts(length: usize) -> impl Iterator<Item = usize> {
+        (0..length).step_by(HOP_SAMPLES)
+    }
+
+    /// The answer, computed with no shortcut: add every window square of every
+    /// frame that covers the sample.
+    fn reference(window: &[f32], length: usize, index: usize) -> f32 {
+        frame_starts(length)
+            .filter(|start| *start <= index && index - *start < FRAME_SAMPLES)
+            .map(|start| {
+                let value = window[index - start];
+                value * value
+            })
+            .sum()
+    }
+
+    /// The one-hop shortcut is only correct if it agrees with the full sum at
+    /// every sample of every length — including a signal shorter than a frame,
+    /// one that ends exactly on a hop, and one that stops part way through.
+    #[test]
+    fn the_stored_hop_agrees_with_the_full_sum() {
+        let mut window = vec![0.0_f32; FRAME_SAMPLES];
+        hann_window(&mut window);
+        for length in [
+            1,
+            2,
+            HOP_SAMPLES - 1,
+            HOP_SAMPLES,
+            FRAME_SAMPLES - 1,
+            FRAME_SAMPLES,
+            FRAME_SAMPLES + 1,
+            3 * FRAME_SAMPLES + 77,
+            10_000,
+        ] {
+            let weights = OverlapAdd::new(&window, length);
+            for index in 0..length {
+                let stored = weights.synthesis_weight(index);
+                let expected = reference(&window, length, index);
+                assert!(
+                    (stored - expected).abs() < 1e-6,
+                    "length {length}, sample {index}: stored {stored}, full sum {expected}"
+                );
+            }
+        }
+    }
+
+    /// The interior must be a constant 1.5 for a Hann window at 75 % overlap;
+    /// if that stopped holding, the level of every cleaned file would move.
+    #[test]
+    fn the_interior_weight_is_the_cola_constant() {
+        let mut window = vec![0.0_f32; FRAME_SAMPLES];
+        hann_window(&mut window);
+        let weights = OverlapAdd::new(&window, 64 * FRAME_SAMPLES);
+        for index in FRAME_SAMPLES..32 * FRAME_SAMPLES {
+            let weight = weights.synthesis_weight(index);
+            assert!(
+                (weight - 1.5).abs() < 1e-5,
+                "sample {index} of a Hann overlap-add weighs {weight}, not 1.5"
+            );
         }
     }
 }
