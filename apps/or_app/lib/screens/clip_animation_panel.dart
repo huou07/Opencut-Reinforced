@@ -238,7 +238,6 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
     }
   }
 
-
   Future<void> _loopPattern({required bool mirror}) async {
     final next = loopPatternMotion(
       _animation,
@@ -263,12 +262,7 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
     final clipSeconds = widget.clipDuration.secondsForDisplay;
     final span = motionSpanFor(clipSeconds);
     await _save(
-      preset.build(
-        _animation,
-        span: span,
-        delay: 0,
-        clipSeconds: clipSeconds,
-      ),
+      preset.build(_animation, span: span, delay: 0, clipSeconds: clipSeconds),
     );
   }
 

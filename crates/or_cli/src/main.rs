@@ -829,6 +829,8 @@ fn usage() -> &'static str {
   or workspace group --root DIR --name NAME [--tags a,b] [--json]
   or workspace add --root DIR --file PROJECT [--group NAME] [--json]
   or workspace fork --root DIR --file PROJECT --to PATH [--name NAME] [--group NAME] [--json]
+  or workspace skills --root DIR [--json]
+  or workspace skill --root DIR --name NAME [--json]
   or workspace session show --file SESSION [--json]
   or workspace session group-create --file SESSION --name NAME [--json]
   or workspace session group-rename --file SESSION --id ID --name NAME [--json]

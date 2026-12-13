@@ -17675,7 +17675,9 @@ class _FakeProjectPicker implements ProjectFilePicker {
     saveCalls++;
     lastSuggestedProjectName = suggestedName;
     if (saveProjectUnsupported) {
-      throw UnsupportedError('a browser cannot choose where the host saves a project');
+      throw UnsupportedError(
+        'a browser cannot choose where the host saves a project',
+      );
     }
     return savePath;
   }
@@ -17713,7 +17715,9 @@ class _FakeProjectPicker implements ProjectFilePicker {
     captionOpenCalls++;
     if (captionPickUnsupported) {
       // What the page's picker does: a browser has no host to choose from.
-      throw UnsupportedError('a browser cannot pick a caption file on the host');
+      throw UnsupportedError(
+        'a browser cannot pick a caption file on the host',
+      );
     }
     return captionPath;
   }

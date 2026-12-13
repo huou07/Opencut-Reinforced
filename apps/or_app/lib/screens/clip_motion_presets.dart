@@ -129,7 +129,6 @@ ProjectClipAnimation popMotion(
   ],
 );
 
-
 /// Where an exit starts: the last `span` of the clip, moved earlier by `delay`.
 double exitStart(double clipSeconds, double span, double delay) =>
     math.max(0, clipSeconds - span - delay);
@@ -235,9 +234,21 @@ ProjectClipAnimation pulseLoopMotion(
       x.add(motionKeyframe(start, 1000, ProjectKeyframeEasing.easeOut));
       y.add(motionKeyframe(start, 1000, ProjectKeyframeEasing.easeOut));
     }
-    x.add(motionKeyframe(start + period / 2, pulseLoopPeak, ProjectKeyframeEasing.easeInOut));
+    x.add(
+      motionKeyframe(
+        start + period / 2,
+        pulseLoopPeak,
+        ProjectKeyframeEasing.easeInOut,
+      ),
+    );
     x.add(motionKeyframe(start + period, 1000, ProjectKeyframeEasing.linear));
-    y.add(motionKeyframe(start + period / 2, pulseLoopPeak, ProjectKeyframeEasing.easeInOut));
+    y.add(
+      motionKeyframe(
+        start + period / 2,
+        pulseLoopPeak,
+        ProjectKeyframeEasing.easeInOut,
+      ),
+    );
     y.add(motionKeyframe(start + period, 1000, ProjectKeyframeEasing.linear));
   }
   return current.copyWith(scaleXMilli: x, scaleYMilli: y);
@@ -310,13 +321,13 @@ List<ProjectKeyframe>? _tileTrack(
     final forwards = !mirror || copy.isEven;
     final source = forwards ? track : track.reversed;
     for (final frame in source) {
-      var at = base +
+      var at =
+          base +
           (forwards
               ? frame.at.secondsForDisplay - first
               : last - frame.at.secondsForDisplay);
       if (at > clipSeconds + 1e-9) continue;
-      if (out.isNotEmpty &&
-          (out.last.at.secondsForDisplay - at).abs() < 1e-9) {
+      if (out.isNotEmpty && (out.last.at.secondsForDisplay - at).abs() < 1e-9) {
         // Two copies share an instant. A mirrored copy meets the previous one on
         // the same value, so the shared frame is written once; a repeated copy
         // restarts on a different value, which cannot occupy the same instant —

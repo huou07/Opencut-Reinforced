@@ -104,26 +104,28 @@ void main() {
     expect(host.askedLimits.every((limit) => limit <= 100), isTrue);
   });
 
-  test('a caller asking for more than the cap is clamped, not refused',
-      () async {
-    final host = _CappedHost(_clips());
-    final gateway = RemoteProjectGateway(transport: host);
-    final session = await gateway.openProject('');
+  test(
+    'a caller asking for more than the cap is clamped, not refused',
+    () async {
+      final host = _CappedHost(_clips());
+      final gateway = RemoteProjectGateway(transport: host);
+      final session = await gateway.openProject('');
 
-    var offset = 0;
-    var pages = 0;
-    while (pages < 2) {
-      await gateway.listTimelineClips(
-        session,
-        trackId: '3a8f814e-d8c3-4a88-a6b2-4ce27681e1c6',
-        offset: offset,
-        limit: 1000,
-      );
-      pages += 1;
-      offset += 1000;
-      if (offset > 1000) break;
-    }
-    expect(host.askedLimits, isNotEmpty);
-    expect(host.askedLimits.every((limit) => limit <= 100), isTrue);
-  });
+      var offset = 0;
+      var pages = 0;
+      while (pages < 2) {
+        await gateway.listTimelineClips(
+          session,
+          trackId: '3a8f814e-d8c3-4a88-a6b2-4ce27681e1c6',
+          offset: offset,
+          limit: 1000,
+        );
+        pages += 1;
+        offset += 1000;
+        if (offset > 1000) break;
+      }
+      expect(host.askedLimits, isNotEmpty);
+      expect(host.askedLimits.every((limit) => limit <= 100), isTrue);
+    },
+  );
 }

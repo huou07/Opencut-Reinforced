@@ -5832,14 +5832,7 @@ fn run_recovery(args: &[OsString], json: bool) -> Result<String, CliError> {
 /// holds without opening every project, and so the manifest's rules have a
 /// public face to be checked through.
 const WORKSPACE_ACTIONS: [&str; 8] = [
-    "inspect",
-    "scan",
-    "group",
-    "session",
-    "add",
-    "fork",
-    "skills",
-    "skill",
+    "inspect", "scan", "group", "session", "add", "fork", "skills", "skill",
 ];
 
 fn run_workspace(args: &[OsString], json: bool) -> Result<String, CliError> {
@@ -5943,8 +5936,8 @@ fn run_workspace(args: &[OsString], json: bool) -> Result<String, CliError> {
         "skills" => {
             let options = Options::parse(&args[1..], &["--root"], &[], json)?;
             let root = required_path(&options, "--root", json)?;
-            let skills = or_core::agent_skills(&root)
-                .map_err(|error| CliError::workspace(error, json))?;
+            let skills =
+                or_core::agent_skills(&root).map_err(|error| CliError::workspace(error, json))?;
             if json {
                 let rows: Vec<_> = skills
                     .iter()
@@ -5976,8 +5969,7 @@ fn run_workspace(args: &[OsString], json: bool) -> Result<String, CliError> {
                 .join("\n"))
         }
         "skill" => {
-            let options =
-                Options::parse(&args[1..], &["--root", "--name"], &[], json)?;
+            let options = Options::parse(&args[1..], &["--root", "--name"], &[], json)?;
             let root = required_path(&options, "--root", json)?;
             let name = required_name(&options, "--name", json)?;
             match or_core::agent_skill_text(&root, &name)

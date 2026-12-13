@@ -724,10 +724,7 @@ pub fn agent_skills(root: &Path) -> Result<Vec<AgentSkill>, WorkspaceError> {
 /// `name` is a folder name, so it is matched against the folder names rather than
 /// joined onto the path: a caller passing `../../etc` finds no skill instead of
 /// reading a file outside the workspace.
-pub fn agent_skill_text(
-    root: &Path,
-    name: &str,
-) -> Result<Option<String>, WorkspaceError> {
+pub fn agent_skill_text(root: &Path, name: &str) -> Result<Option<String>, WorkspaceError> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
         return Ok(None);
@@ -781,7 +778,6 @@ fn unquote(value: &str) -> &str {
     }
     value
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -1049,7 +1045,10 @@ mod tests {
 
         let listed = agent_skills(&directory).expect("listed");
         assert_eq!(
-            listed.iter().map(|skill| skill.name.as_str()).collect::<Vec<_>>(),
+            listed
+                .iter()
+                .map(|skill| skill.name.as_str())
+                .collect::<Vec<_>>(),
             ["alpha", "beta"],
             "sorted by name"
         );

@@ -3370,7 +3370,11 @@ impl KeyframeEasing {
             }
             // A hold: every fraction but the end is still the earlier value.
             Self::Constant => {
-                if permille >= 1_000 { 1.0 } else { 0.0 }
+                if permille >= 1_000 {
+                    1.0
+                } else {
+                    0.0
+                }
             }
             Self::EaseOutBounce => {
                 const N1: f64 = 7.562_5;

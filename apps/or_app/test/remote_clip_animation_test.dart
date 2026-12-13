@@ -169,7 +169,10 @@ void main() {
       trackId: 'track-1',
       clipId: 'clip-1',
     );
-    expect(read.opacityBasisPoints.single.easing, ProjectKeyframeEasing.constant);
+    expect(
+      read.opacityBasisPoints.single.easing,
+      ProjectKeyframeEasing.constant,
+    );
 
     // Writing the same animation back names the step rather than the default,
     // so a project saved from the page keeps holding after it is reopened.
@@ -180,11 +183,12 @@ void main() {
       clipId: 'clip-1',
       animation: read,
     );
-    final sent = _arguments(host.posts.last)['settings']! as Map<String, Object?>;
+    final sent =
+        _arguments(host.posts.last)['settings']! as Map<String, Object?>;
     final sentValue = sent['value']! as Map<String, Object?>;
     final sentAnimation = sentValue['animation']! as Map<String, Object?>;
-    final opacity = sentAnimation['opacity_basis_points']!
-        as Map<String, Object?>;
+    final opacity =
+        sentAnimation['opacity_basis_points']! as Map<String, Object?>;
     expect(opacity['keyframes'], [
       {
         'at': {'numerator': 0, 'denominator': 1},

@@ -267,26 +267,38 @@ void main() {
     final tiled = loopPatternMotion(fade, clipSeconds: 3.5, mirror: true)!;
     final opacity = tiled.opacityBasisPoints;
     expect(opacity, hasLength(5));
-    expect(opacity.map((frame) => frame.value).toList(), [0, 10000, 0, 10000, 10000]);
+    expect(opacity.map((frame) => frame.value).toList(), [
+      0,
+      10000,
+      0,
+      10000,
+      10000,
+    ]);
     expect(opacity.last.at, motionTime(3.5));
   });
 
-  test('a pattern that cannot fit the keyframe cap is refused, not truncated', () {
-    final fade = ProjectClipAnimation(
-      opacityBasisPoints: [
-        motionKeyframe(0, 0, ProjectKeyframeEasing.easeOut),
-        motionKeyframe(0.5, 10000, ProjectKeyframeEasing.linear),
-      ],
-    );
-    expect(loopPatternMotion(fade, clipSeconds: 60, mirror: false), isNull);
-  });
+  test(
+    'a pattern that cannot fit the keyframe cap is refused, not truncated',
+    () {
+      final fade = ProjectClipAnimation(
+        opacityBasisPoints: [
+          motionKeyframe(0, 0, ProjectKeyframeEasing.easeOut),
+          motionKeyframe(0.5, 10000, ProjectKeyframeEasing.linear),
+        ],
+      );
+      expect(loopPatternMotion(fade, clipSeconds: 60, mirror: false), isNull);
+    },
+  );
 
   test('a clip with nothing to repeat keeps its animation untouched', () {
     final single = ProjectClipAnimation(
       scaleXMilli: [motionKeyframe(0, 900, ProjectKeyframeEasing.linear)],
     );
     expect(
-      identical(loopPatternMotion(single, clipSeconds: 4, mirror: false), single),
+      identical(
+        loopPatternMotion(single, clipSeconds: 4, mirror: false),
+        single,
+      ),
       isTrue,
     );
     expect(
