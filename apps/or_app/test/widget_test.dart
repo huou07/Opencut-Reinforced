@@ -16996,6 +16996,50 @@ void main() {
     expect(keyframes.last.at.secondsForDisplay, closeTo(4.0, 0.001));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('a loop preset pulses for the whole clip', (tester) async {
+    final gateway = _FakeProjectGateway();
+    final view = ProjectReadModel(
+      projectId: 'project-id',
+      projectInstanceId: 'instance-id',
+      revision: BigInt.zero,
+      name: 'Animation',
+      dirty: false,
+      descriptorPath: '/tmp/or-animation.json',
+    );
+    final session = _FakeSession('/tmp/or-animation.orproj', view);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: ClipAnimationPanel(
+              gateway: gateway,
+              session: session,
+              project: view,
+              trackId: 'track-1',
+              clipId: 'clip-1',
+              clipStart: ProjectRationalTime(BigInt.zero, 1),
+              clipDuration: ProjectRationalTime(BigInt.from(4), 1),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('animation-preset-pulse-loop')));
+    await tester.pumpAndSettle();
+
+    expect(gateway.updateAnimationCalls, 1);
+    final x = gateway.lastAnimation.scaleXMilli;
+    // Four seconds at 0.7 s a pulse is five whole beats: a start, then two
+    // keyframes each.
+    expect(x, hasLength(11));
+    expect(x.last.at.secondsForDisplay, closeTo(4.0, 0.001));
+    expect(x.last.value, 1000);
+    expect(gateway.lastAnimation.scaleYMilli.length, x.length);
+    expect(tester.takeException(), isNull);
+  });
 }
 
 double _contrastRatio(Color foreground, Color background) {

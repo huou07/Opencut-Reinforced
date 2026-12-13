@@ -185,6 +185,54 @@ void main() {
     expect(fake.updates, ['a']);
   });
 
+  test('a pulse loop fills the clip and lands its last beat on the end', () {
+    final animation = pulseLoopMotion(
+      const ProjectClipAnimation(),
+      span: 0.7,
+      delay: 0,
+      clipSeconds: 4.2,
+    );
+    final x = animation.scaleXMilli;
+    // 4.2 / 0.7 = 6 whole pulses: a start, then two keyframes each.
+    expect(x, hasLength(13));
+    expect(x.first.value, 1000);
+    expect(x[1].value, pulseLoopPeak);
+    expect(x.last.value, 1000);
+    expect(x.last.at, motionTime(4.2));
+    // The y channel pulses with x so the beat is uniform.
+    expect(animation.scaleYMilli.length, x.length);
+    expect(animation.scaleYMilli.last.at, motionTime(4.2));
+  });
+
+  test('a pulse loop stays under the keyframe cap on a long clip', () {
+    final animation = pulseLoopMotion(
+      const ProjectClipAnimation(),
+      span: 0.7,
+      delay: 0,
+      clipSeconds: 600,
+    );
+    expect(animation.scaleXMilli.length, lessThanOrEqualTo(64));
+    expect(animation.scaleXMilli.last.at, motionTime(600));
+    // The timestamps strictly increase: no pulse writes its start on the
+    // instant the previous pulse returns.
+    for (var i = 1; i < animation.scaleXMilli.length; i += 1) {
+      final prev = animation.scaleXMilli[i - 1].at.secondsForDisplay;
+      final next = animation.scaleXMilli[i].at.secondsForDisplay;
+      expect(next, greaterThan(prev));
+    }
+  });
+
+  test('a clip shorter than one period still gets one whole pulse', () {
+    final animation = pulseLoopMotion(
+      const ProjectClipAnimation(),
+      span: 0.7,
+      delay: 0,
+      clipSeconds: 0.4,
+    );
+    expect(animation.scaleXMilli, hasLength(3));
+    expect(animation.scaleXMilli.last.at, motionTime(0.4));
+  });
+
   test('a refused result carries its own message', () async {
     final fake = _FakeAnimationGateway(failOnClipId: 'a', failWithResult: true);
     final outcome = await applyStagger(

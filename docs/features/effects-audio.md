@@ -34,12 +34,15 @@ project file omits an empty animation, and validation rejects unsorted
 keyframes, offsets past the clip end, more than 64 keyframes per channel, and
 values outside the clip limits.
 
-Seven motion presets write ordinary keyframes through the same command. The
+Eight motion presets write ordinary keyframes through the same command. The
 entrances are Fade in (opacity), Slide up (position), Zoom in (scale) and Pop (a
 short scale bump); the exits beside them are Fade out, Zoom out and Slide down,
 and each exit reads the clip's own length so its last keyframe lands on the
 clip's end however long the clip is (a 0.4 s fade on a 12 s clip leaves 11.6 s
-untouched). A preset replaces the keyframes on the channels it animates and
+untouched). Pulse loop is neither an entrance nor an exit: it repeats a short
+scale beat across the clip, splitting the clip into whole cycles so the last beat
+lands on its end, and it drops to a coarser cycle rather than exceed the 64
+keyframes a channel allows (a ten-minute clip keeps 31 beats). A preset replaces the keyframes on the channels it animates and
 leaves the rest alone, so it is a starting point that the chips can then be
 edited or cleared; the project file stores keyframes, never a preset name. Applying a preset is one
 undoable command, so a single undo removes the keyframes it wrote. Copy and Paste in the

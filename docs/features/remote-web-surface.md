@@ -78,7 +78,7 @@ switch off releases the port immediately.
   refusal (no sequence rate, no picture, stale revision) answers its own code.
 - **Inspector** — the selected clip's name, its track as `V1`/`A1`, start and
   duration, read from the timeline model the page already has. Its cards are the
-  window's, including the animation card and its seven motion presets; on a
+  window's, including the animation card and its eight motion presets; on a
   browser window the card sits below the inspector's scroll, so a narrow screen
   reaches it by scrolling that column.
 - **Editing verbs** — undo, redo, cut at the playhead and delete the selected clip,

@@ -183,6 +183,66 @@ ProjectClipAnimation slideDownMotion(
   );
 }
 
+/// The loops the inspector offers. A loop is a series of whole pulses across the
+/// clip: the cycle count is chosen so the last pulse lands on the clip's end, and
+/// the channel stays under the animation view's sixty-four-keyframe cap.
+const List<MotionPreset> motionLoopPresets = [
+  MotionPreset(wire: 'pulse-loop', label: 'Pulse loop', build: pulseLoopMotion),
+];
+
+/// One pulse's own length: short enough to read as a beat, long enough that the
+/// peak is not a single frame.
+const double pulseLoopPeriod = 0.7;
+
+/// The pulse peak, in milli-units of scale.
+const int pulseLoopPeak = 1120;
+
+/// How many whole pulses fit a clip of [clipSeconds] for a given period, with
+/// the count capped so the pulses stay under [maxKeyframes]. A clip shorter than
+/// one period still gets one pulse, placed at its own start.
+///
+/// Each pulse after the first shares its start with the previous pulse's return,
+/// so a pulse adds two keyframes: the run reads start 0, peak .35, return .7,
+/// peak 1.05, return 1.4, and so on to the clip's end. Writing both the return
+/// and the next start would put two keyframes on one instant, which the
+/// animation validator refuses.
+int pulseLoopCount(
+  double clipSeconds, {
+  double period = pulseLoopPeriod,
+  int maxKeyframes = 64,
+}) {
+  final fits = (clipSeconds / period).floor();
+  return fits.clamp(1, (maxKeyframes - 1) ~/ 2);
+}
+
+ProjectClipAnimation pulseLoopMotion(
+  ProjectClipAnimation current, {
+  required double span,
+  required double delay,
+  required double clipSeconds,
+}) {
+  final count = pulseLoopCount(clipSeconds);
+  final period = clipSeconds > 0 ? clipSeconds / count : pulseLoopPeriod;
+  // The pulses share the clip evenly and the last one's return lands on its end,
+  // so a loop on a chopped clip does not end mid-beat.
+  final x = <ProjectKeyframe>[];
+  final y = <ProjectKeyframe>[];
+  for (var i = 0; i < count; i += 1) {
+    final start = delay + i * period;
+    // The return of the previous pulse IS this pulse's start: one keyframe at
+    // that instant, not two.
+    if (i == 0) {
+      x.add(motionKeyframe(start, 1000, ProjectKeyframeEasing.easeOut));
+      y.add(motionKeyframe(start, 1000, ProjectKeyframeEasing.easeOut));
+    }
+    x.add(motionKeyframe(start + period / 2, pulseLoopPeak, ProjectKeyframeEasing.easeInOut));
+    x.add(motionKeyframe(start + period, 1000, ProjectKeyframeEasing.linear));
+    y.add(motionKeyframe(start + period / 2, pulseLoopPeak, ProjectKeyframeEasing.easeInOut));
+    y.add(motionKeyframe(start + period, 1000, ProjectKeyframeEasing.linear));
+  }
+  return current.copyWith(scaleXMilli: x, scaleYMilli: y);
+}
+
 /// One clip's place in a staggered entrance.
 class StaggerStep {
   const StaggerStep({

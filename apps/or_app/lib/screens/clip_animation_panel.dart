@@ -359,6 +359,17 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
                     ? () => unawaited(_applyPreset(preset))
                     : null,
               ),
+            // The loop is not an entrance or an exit: it repeats for as long as
+            // the clip plays, so it sits after both groups and takes no delay
+            // from the stagger.
+            for (final preset in motionLoopPresets)
+              ActionChip(
+                key: ValueKey('animation-preset-${preset.wire}'),
+                label: Text(preset.label),
+                onPressed: widget.enabled && !_saving
+                    ? () => unawaited(_applyPreset(preset))
+                    : null,
+              ),
           ],
         ),
         Text(
