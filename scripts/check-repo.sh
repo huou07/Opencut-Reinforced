@@ -170,6 +170,18 @@ if [[ "$app_version" != "$crate_version" ]]; then
   fail "apps/or_app/pubspec.yaml is $app_version but Cargo.toml [workspace.package] is $crate_version; bump both"
 fi
 
+# A command the documentation tells a person to type must be executable in the
+# index. `scripts/acceptance.sh` was tracked as 100644 while every sibling was
+# 100755, so a fresh clone answered "Permission denied" to the very command
+# AGENTS.md names. Every tracked shell script under `scripts/` is executable,
+# without an exceptions list to keep true.
+while IFS=$'\t' read -r record path; do
+  mode="${record%% *}"
+  if [[ "$mode" != "100755" ]]; then
+    fail "tracked shell script is not executable in the index: $path"
+  fi
+done < <(git ls-files -s -- 'scripts/*.sh')
+
 # One pass over the tracked set, using git's own plumbing instead of two
 # subprocesses per file. The previous form ran `git cat-file -e`, `git show` and
 # `git diff --no-index --check` once per tracked file per side (in index and in
@@ -555,4 +567,4 @@ if (( failed != 0 )); then
   exit 1
 fi
 
-printf 'Repository hygiene checks passed (%s tracked files; whitespace, paths, size, license, key-file, docs, claims, dependency boundary and host-appropriate hermetic checks).\n' "$tracked_count"
+printf 'Repository hygiene checks passed (%s tracked files; whitespace, paths, size, script modes, license, key-file, docs, claims, dependency boundary and host-appropriate hermetic checks).\n' "$tracked_count"
