@@ -1,4 +1,4 @@
-//! What the FFmpeg this process links can write.
+//! What the FFmpeg this process links can read and write.
 //!
 //! The product used to answer "what can OR export" by spawning an `ffmpeg` and
 //! reading its `-muxers`/`-encoders` tables. That answer describes whichever
@@ -64,6 +64,39 @@ pub fn encoder_names() -> Vec<String> {
             }
             if let Ok(text) = CStr::from_ptr(name).to_str() {
                 names.push(text.to_owned());
+            }
+        }
+    }
+    names
+}
+
+/// Every container this build can OPEN, with a demuxer's comma-separated aliases
+/// split into their own names.
+///
+/// This is the list the import matrix has to stay inside. A matrix entry with no
+/// demuxer here is not a format the product refuses with a clear code — the file
+/// fails to open first, and the person is told "ffprobe failed to inspect the
+/// media file" instead of which container was refused.
+pub fn demuxer_names() -> Vec<String> {
+    let mut names = Vec::new();
+    // SAFETY: `opaque` is a null pointer that ffmpeg fills in on the first call
+    // and advances on each subsequent one; the loop stops when the runtime
+    // returns null, and every returned format is a static descriptor whose
+    // `name` lives for the process's lifetime.
+    unsafe {
+        let _ = ffmpeg::init();
+        let mut opaque: *mut core::ffi::c_void = std::ptr::null_mut();
+        loop {
+            let demuxer = ffi::av_demuxer_iterate(&mut opaque);
+            if demuxer.is_null() {
+                break;
+            }
+            let name = (*demuxer).name;
+            if name.is_null() {
+                continue;
+            }
+            if let Ok(text) = CStr::from_ptr(name).to_str() {
+                names.extend(text.split(',').map(|alias| alias.trim().to_owned()));
             }
         }
     }

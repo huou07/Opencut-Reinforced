@@ -35,10 +35,16 @@ profile, not from the local build: Matroska/WebM, the ISO BMFF family
 single PNG/JPEG/WebP stills. Anything else is refused at the header, before a
 decoder is opened, with `UNSUPPORTED_CONTAINER` or `UNSUPPORTED_CODEC`.
 
-GIF and TIFF are refused on purpose. They are listed in some video-editor
-marketing tables, but this product has no still-image path for them and the
-pinned macOS build has no TIFF decoder, so admitting them would create a clip
-that cannot play.
+GIF and TIFF are refused on purpose, and the reason is a measurement rather than
+a preference: the import matrix is the format list the pinned FFmpeg build was
+compiled with. That build carries ten demuxers — `aiff`, `avi`, `flac`, `image2`,
+`image2pipe`, `matroska,webm`, `mov,mp4,m4a,3gp,3g2,mj2`, `mp3`, `ogg`, `wav` —
+so nothing else can be opened at all: probing a GIF with the pinned build fails
+`Invalid data found when processing input`, while a distribution FFmpeg reads the
+same file. Admitting a format the build cannot demux would not create a clip that
+cannot play; it would fail earlier, as `PROBE_FAILED` with FFmpeg's own sentence
+instead of the import matrix's clear refusal. Still images are not affected: PNG,
+JPEG and WebP arrive through `image2` and do import, as do their durations.
 
 ## macOS 15 (Apple silicon), pinned FFmpeg 8.1.3
 
