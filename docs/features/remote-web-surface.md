@@ -203,11 +203,13 @@ script should find a row by its text prefix (`"Keep every pixel"`) and click the
 node's centre instead of a remembered coordinate. Clicking by remembered geometry
 is how an earlier probe closed the sheet without starting a job.
 
-Driving the rows past the one shipping case is still open: selecting "Keep every
-pixel" and clicking the node whose text starts with "Continue" closed the sheet
-and started nothing (2026-12-14, no `/api/export` job in the host's log, no
-download). The row selection itself is reachable; what follows it is not yet
-understood.
+Driving the rows past the one shipping case is underway: the browser's sheet
+started a lossless delivery when a probe selected "Keep every pixel" and clicked
+the `Continue` action, and the host wrote `Demo.mkv` beside the project (29,392,459
+bytes; the core probes it as `ffv1` video 1280×720 plus `pcm_s16le` audio, 5 s).
+The probe itself waited for an automatic download and saw none, because a browser
+export downloads from the receipt, not when the file lands — the earlier MP4 run
+clicked the receipt's action to get its file.
 
 That export was blocked before by a real defect, not by the sheet: the page's
 gateway asked the host for 200-row pages while the core caps every paged read at
