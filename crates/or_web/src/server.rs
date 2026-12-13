@@ -410,15 +410,7 @@ impl WebServer {
         artifacts: Option<Arc<dyn MediaArtifactHandler>>,
         transitions: Option<Arc<dyn PreviewTransitionHandler>>,
     ) -> Result<Self, WebServerError> {
-        Self::start_with_every_surface(
-            host,
-            config,
-            frames,
-            imports,
-            artifacts,
-            transitions,
-            None,
-        )
+        Self::start_with_every_surface(host, config, frames, imports, artifacts, transitions, None)
     }
 
     /// The same start, with every door this application can open.
@@ -724,10 +716,10 @@ fn route(request: &Request, context: &Context) -> Route {
         if path == "/api/preview/loudness" {
             return Route::Respond(preview_loudness(request, context));
         }
-        if let Some(root) = &context.bundle {
-            if let Some(response) = static_file(root, path) {
-                return Route::Respond(response);
-            }
+        if let Some(root) = &context.bundle
+            && let Some(response) = static_file(root, path)
+        {
+            return Route::Respond(response);
         }
         return Route::Respond(Response::error(
             404,
@@ -1760,7 +1752,7 @@ fn preview_track(request: &Request, context: &Context) -> Response {
             "the request names no clip to measure",
         );
     };
-    let stabilise = match request.param("stabilise").as_deref() {
+    let stabilise = match request.param("stabilise") {
         None => false,
         Some("true" | "1") => true,
         Some("false" | "0") => false,
@@ -1779,11 +1771,7 @@ fn preview_track(request: &Request, context: &Context) -> Response {
         .clamp(1, 240);
     match tracking.track(track_id, clip_id, stabilise, stride_frames) {
         Ok(report) => Response::json(200, report.to_string().into_bytes()),
-        Err(error) => Response::error(
-            409,
-            &error.code,
-            &error.message,
-        ),
+        Err(error) => Response::error(409, &error.code, &error.message),
     }
 }
 
@@ -1819,7 +1807,14 @@ fn preview_transition(request: &Request, context: &Context) -> Response {
         .and_then(|value| value.parse::<u32>().ok())
         .unwrap_or(108)
         .clamp(16, 512);
-    match transitions.frame_png(&track_id, &clip_id, &kind, progress_basis_points, width, height) {
+    match transitions.frame_png(
+        track_id,
+        clip_id,
+        kind,
+        progress_basis_points,
+        width,
+        height,
+    ) {
         Ok(png) => Response::Body {
             status: 200,
             content_type: "image/png",

@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import '../screens/editor_media_preview.dart' show mediaDisplayName;
 import '../support/uuid_v4.dart';
 import '../support/web_surface_origin.dart';
+import 'project_error_message.dart';
 import 'project_gateway.dart';
 import 'web_media_import.dart';
 
@@ -1270,13 +1271,12 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
           'project_instance_id': projectInstanceId,
           'expected_project_revision': revision,
           'destination': destination,
-          if (profile != null) 'profile': profile,
-          if (quality != null) 'quality': quality,
-          if (shortSide != null) 'short_side': shortSide,
-          if (performance.isNotEmpty) 'performance': performance,
-          if (transparentBackground != null)
-            'transparent_background': transparentBackground,
-          if (reuseFrom != null) 'reuse_from': reuseFrom,
+          'profile': ?profile,
+          'quality': ?quality,
+          'short_side': ?shortSide,
+          'performance': ?(performance.isEmpty ? null : performance),
+          'transparent_background': ?transparentBackground,
+          'reuse_from': ?reuseFrom,
         },
       },
     });
@@ -4267,7 +4267,7 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
       return ProjectBusResult(
         succeeded: false,
         errorCode: error.code,
-        message: error.message,
+        message: projectErrorMessage(error),
       );
     }
     return ProjectBusResult(succeeded: true, busId: busId);
@@ -4296,7 +4296,7 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
       return ProjectBusResult(
         succeeded: false,
         errorCode: error.code,
-        message: error.message,
+        message: projectErrorMessage(error),
       );
     }
     final trimmed = name.trim();
@@ -4363,7 +4363,7 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
       return ProjectBusResult(
         succeeded: false,
         errorCode: error.code,
-        message: error.message,
+        message: projectErrorMessage(error),
       );
     }
     final index = buses.indexWhere((bus) => bus['id'] == busId);
@@ -4400,7 +4400,7 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
       return ProjectBusResult(
         succeeded: false,
         errorCode: error.code,
-        message: error.message,
+        message: projectErrorMessage(error),
       );
     }
     final index = buses.indexWhere((bus) => bus['id'] == busId);
@@ -4694,7 +4694,7 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
       return ProjectClipTracking(
         succeeded: false,
         errorCode: error.code,
-        message: error.message,
+        message: projectErrorMessage(error),
         steady: stabilise,
       );
     }
@@ -4927,13 +4927,21 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
   Future<ProjectMediaArtifactRequest> requestMediaThumbnail(
     ProjectSessionHandle session,
     String mediaId,
-  ) => _requestMediaArtifact(session, mediaId, ProjectMediaArtifactKind.thumbnail);
+  ) => _requestMediaArtifact(
+    session,
+    mediaId,
+    ProjectMediaArtifactKind.thumbnail,
+  );
 
   @override
   Future<ProjectMediaArtifactRequest> requestMediaWaveform(
     ProjectSessionHandle session,
     String mediaId,
-  ) => _requestMediaArtifact(session, mediaId, ProjectMediaArtifactKind.waveform);
+  ) => _requestMediaArtifact(
+    session,
+    mediaId,
+    ProjectMediaArtifactKind.waveform,
+  );
 
   Future<ProjectMediaArtifactRequest> _requestMediaArtifact(
     ProjectSessionHandle session,
@@ -4942,7 +4950,9 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
   ) async {
     await ensureAttached();
     final answer = await transport.post('/api/media/artifact', {
-      'kind': kind == ProjectMediaArtifactKind.waveform ? 'waveform' : 'thumbnail',
+      'kind': kind == ProjectMediaArtifactKind.waveform
+          ? 'waveform'
+          : 'thumbnail',
       'media_id': mediaId,
     });
     final state = switch (answer['state']) {

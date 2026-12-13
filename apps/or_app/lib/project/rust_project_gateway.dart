@@ -132,6 +132,7 @@ class RustProjectGateway implements ProjectGateway {
     }
   }
 
+  @override
   Future<ProjectReadModel> summary(ProjectSessionHandle session) async {
     try {
       return _readModel(await _host(session).summary());

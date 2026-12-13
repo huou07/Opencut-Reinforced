@@ -62,7 +62,11 @@ void main() {
     // tile reads to know whether it draws a picture or a waveform.
     expect(item.hasVideoStream, isTrue);
     expect(item.hasAudioStream, isTrue);
-    expect(item.videoDetails, isNull, reason: 'no made-up sentence on the page');
+    expect(
+      item.videoDetails,
+      isNull,
+      reason: 'no made-up sentence on the page',
+    );
     expect(page.totalCount, 1);
   });
 

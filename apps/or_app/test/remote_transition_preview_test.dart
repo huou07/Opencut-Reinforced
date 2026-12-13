@@ -55,55 +55,59 @@ ProjectReadModel _current() => ProjectReadModel(
 );
 
 void main() {
-  test('the join asks for the clip, the kind and the box it has room for',
-      () async {
-    final host = _Pictures();
-    final gateway = RemoteProjectGateway(transport: host);
-    final session = await gateway.openProject('');
+  test(
+    'the join asks for the clip, the kind and the box it has room for',
+    () async {
+      final host = _Pictures();
+      final gateway = RemoteProjectGateway(transport: host);
+      final session = await gateway.openProject('');
 
-    final png = await gateway.previewClipTransition(
-      session,
-      _current(),
-      trackId: 'track-1',
-      clipId: 'clip-2',
-      kind: 'dissolve',
-      progressBasisPoints: 2500,
-    );
+      final png = await gateway.previewClipTransition(
+        session,
+        _current(),
+        trackId: 'track-1',
+        clipId: 'clip-2',
+        kind: 'dissolve',
+        progressBasisPoints: 2500,
+      );
 
-    expect(png, isNotNull);
-    final asked = host.asked.single;
-    expect(asked, startsWith('/api/preview/transition?'));
-    expect(asked, contains('track_id=track-1'));
-    expect(asked, contains('clip_id=clip-2'));
-    expect(asked, contains('kind=dissolve'));
-    expect(asked, contains('progress_basis_points=2500'));
-    expect(asked, contains('width=192'));
-    expect(asked, contains('height=108'));
-  });
+      expect(png, isNotNull);
+      final asked = host.asked.single;
+      expect(asked, startsWith('/api/preview/transition?'));
+      expect(asked, contains('track_id=track-1'));
+      expect(asked, contains('clip_id=clip-2'));
+      expect(asked, contains('kind=dissolve'));
+      expect(asked, contains('progress_basis_points=2500'));
+      expect(asked, contains('width=192'));
+      expect(asked, contains('height=108'));
+    },
+  );
 
-  test('a join the renderer refuses is no picture, not a broken picker',
-      () async {
-    final host = _Pictures(
-      refusal: const ProjectGatewayException(
-        'WEB_HTTP_409',
-        'the host refused /api/preview/transition',
-      ),
-    );
-    final gateway = RemoteProjectGateway(transport: host);
-    final session = await gateway.openProject('');
+  test(
+    'a join the renderer refuses is no picture, not a broken picker',
+    () async {
+      final host = _Pictures(
+        refusal: const ProjectGatewayException(
+          'WEB_HTTP_409',
+          'the host refused /api/preview/transition',
+        ),
+      );
+      final gateway = RemoteProjectGateway(transport: host);
+      final session = await gateway.openProject('');
 
-    final png = await gateway.previewClipTransition(
-      session,
-      _current(),
-      trackId: 'track-1',
-      clipId: 'clip-2',
-      kind: 'whip_pan',
-      progressBasisPoints: 5000,
-      width: 320,
-      height: 180,
-    );
+      final png = await gateway.previewClipTransition(
+        session,
+        _current(),
+        trackId: 'track-1',
+        clipId: 'clip-2',
+        kind: 'whip_pan',
+        progressBasisPoints: 5000,
+        width: 320,
+        height: 180,
+      );
 
-    expect(png, isNull);
-    expect(host.asked.single, contains('width=320'));
-  });
+      expect(png, isNull);
+      expect(host.asked.single, contains('width=320'));
+    },
+  );
 }

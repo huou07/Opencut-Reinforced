@@ -11,10 +11,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/project/project_gateway.dart'
     show
-        ProjectFontIdentity,
         ProjectRationalTime,
-        ProjectTextAlignment,
-        ProjectTextColor,
         ProjectTextFormatting,
         ProjectTimelineClipContentKind,
         ProjectTimelineTextContent;

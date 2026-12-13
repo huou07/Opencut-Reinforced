@@ -187,6 +187,13 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
   Uint8List? _still;
   String? _stillFor;
 
+  /// The one pending retry of a still the host was not ready to draw.
+  ///
+  /// Held so `dispose` can cancel it: a widget test that tears the panel down
+  /// inside the retry window otherwise ends with a pending timer, which is an
+  /// exception in every lane that opens and closes the editor.
+  Timer? _stillRetry;
+
   int _epoch = 0;
   bool _busy = false;
   bool _tickInFlight = false;
@@ -312,6 +319,7 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
 
   @override
   void dispose() {
+    _stillRetry?.cancel();
     _previewNotifier.dispose();
     _speedNotifier.dispose();
     _zoomNotifier.dispose();
@@ -451,22 +459,24 @@ class EditorViewerPanelState extends State<EditorViewerPanel>
       // the placeholder below already names the state the viewer is in and a message
       // over a picture that is merely late would be loud about nothing.
       if (_stillFor == key) return;
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-      if (!_isCurrent(epoch) || _stillFor == key) return;
-      try {
-        final bytes = await gateway.previewFramePng(
-          session,
-          preview.position,
-          maxWidth: maxWidth,
-        );
-        if (!_isCurrent(epoch)) return;
-        setState(() {
-          _still = bytes;
-          _stillFor = key;
-        });
-      } catch (_) {
-        // Still nothing: see above.
-      }
+      _stillRetry?.cancel();
+      _stillRetry = Timer(const Duration(milliseconds: 250), () async {
+        if (!_isCurrent(epoch) || _stillFor == key) return;
+        try {
+          final bytes = await gateway.previewFramePng(
+            session,
+            preview.position,
+            maxWidth: maxWidth,
+          );
+          if (!_isCurrent(epoch)) return;
+          setState(() {
+            _still = bytes;
+            _stillFor = key;
+          });
+        } catch (_) {
+          // Still nothing: see above.
+        }
+      });
     }
   }
 

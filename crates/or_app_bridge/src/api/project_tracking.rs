@@ -58,7 +58,7 @@ pub struct ProjectClipTrackingView {
 }
 
 /// What a walk needs from the clip before it can start.
-struct TrackTarget {
+pub(crate) struct TrackTarget {
     source: or_core::MediaSourceRef,
     /// Where the clip starts in the source: the walk's instants are offsets into
     /// the clip, and this is what turns one into a source instant.
@@ -144,58 +144,6 @@ impl ProjectHostHandle {
             stabilise,
             stride_frames,
         )
-    }
-
-    /// The clip's own picture, resolved to the file it decodes from.
-    fn track_target(
-        &self,
-        clip: &or_core::TimelineClipState,
-    ) -> Result<TrackTarget, ProjectBridgeError> {
-        track_target_host(&self.host.shared_handle(), clip)
-    }
-
-    /// Where a clip's picture decodes from, and when it starts.
-    ///
-    /// A narrow door onto [`Self::track_target`] for the surfaces that need a
-    /// frame but not a walk — the transition picker draws its join over this
-    /// clip's own footage instead of a reference swatch. Returning the three
-    /// facts rather than the target keeps `TrackTarget` private: a caller that
-    /// could reach its `Picture` would be a caller free to redo the tracker's
-    /// own conversion.
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "linux",
-        target_os = "windows",
-        target_os = "android"
-    ))]
-    pub(crate) fn clip_picture_source(
-        &self,
-        clip: &or_core::TimelineClipState,
-    ) -> Result<(or_core::MediaSourceRef, or_core::RationalTime, (u32, u32)), ProjectBridgeError>
-    {
-        clip_picture_source_host(&self.host.shared_handle(), clip)
-    }
-
-    /// The sequence's frame rate, which is what the walk samples at.
-    fn track_frame_rate(&self) -> Result<or_core::RationalRate, ProjectBridgeError> {
-        let settings = self.timeline_sequence_settings()?;
-        let rate = settings
-            .sequence_frame_rate
-            .ok_or_else(|| ProjectBridgeError {
-                code: "NO_SEQUENCE_RATE".to_owned(),
-                message: "This sequence has no frame rate to sample at.".to_owned(),
-            })?;
-        or_core::RationalRate::new(rate.numerator, rate.denominator).map_err(|error| {
-            ProjectBridgeError {
-                code: "NO_SEQUENCE_RATE".to_owned(),
-                message: error.to_string(),
-            }
-        })
-    }
-
-    /// One media item, by id, through the same query the media panel uses.
-    fn media_item(&self, media_id: &or_core::MediaId) -> Result<MediaItem, ProjectBridgeError> {
-        super::project::media_item_host(&self.host.shared_handle(), *media_id)
     }
 }
 

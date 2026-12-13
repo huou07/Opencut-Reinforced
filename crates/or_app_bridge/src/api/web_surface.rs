@@ -21,8 +21,7 @@ use or_core::{RationalRate, RationalTime};
 use or_web::{
     FrameError, FrameRequest, MediaArtifact, MediaArtifactHandler, MediaArtifactOutcome,
     MediaImportHandler, MediaImportOutcome, PreviewFrameHandler, PreviewTrackingHandler,
-    PreviewTransitionHandler, TransportAction, WebServer,
-    WebServerConfig, WebServerError,
+    PreviewTransitionHandler, TransportAction, WebServer, WebServerConfig, WebServerError,
 };
 
 use super::project::{ProjectBridgeError, ProjectHostHandle, prepare_import_source};
@@ -121,10 +120,12 @@ impl MediaArtifactHandler for SurfaceMediaArtifacts {
             "waveform" => or_core::CacheArtifactKind::Waveform,
             _ => or_core::CacheArtifactKind::Thumbnail,
         };
-        let bytes = service.read_artifact(kind, key).map_err(|error| FrameError {
-            code: error.code().to_owned(),
-            message: error.to_string(),
-        })?;
+        let bytes = service
+            .read_artifact(kind, key)
+            .map_err(|error| FrameError {
+                code: error.code().to_owned(),
+                message: error.to_string(),
+            })?;
         Ok(bytes.map(|bytes| MediaArtifact {
             bytes,
             mime_type: "image/png".to_owned(),
@@ -133,20 +134,14 @@ impl MediaArtifactHandler for SurfaceMediaArtifacts {
 }
 
 impl SurfaceMediaArtifacts {
-    fn media_item(
-        &self,
-        id: or_core::MediaId,
-    ) -> Result<or_core::MediaItem, (String, String)> {
+    fn media_item(&self, id: or_core::MediaId) -> Result<or_core::MediaItem, (String, String)> {
         let summary = self
             .session
             .describe()
             .map_err(|error| ("WEB_STATE_UNAVAILABLE".to_owned(), error.to_string()))?
             .summary;
-        let request = or_core::QueryEnvelope::media_get(
-            summary.project_id,
-            summary.project_instance_id,
-            id,
-        );
+        let request =
+            or_core::QueryEnvelope::media_get(summary.project_id, summary.project_instance_id, id);
         match self.session.application(ApplicationRequest::Query(request)) {
             Ok(ApplicationResponse::Query(result)) => result.media_item.map(|item| *item).ok_or((
                 "WEB_MEDIA_NOT_FOUND".to_owned(),
@@ -314,7 +309,7 @@ impl MediaImportHandler for SurfaceMediaImport {
         let Some(project_path) = self.session.project_path() else {
             return Err(FrameError {
                 code: "WEB_IMPORT_NO_PROJECT".to_owned(),
-                message: "the project has no file to keep an upload beside".to_owned(),
+                message: "The project has no file to keep an upload beside.".to_owned(),
             });
         };
         let directory = project_path
@@ -323,7 +318,10 @@ impl MediaImportHandler for SurfaceMediaImport {
             .join("imports");
         std::fs::create_dir_all(&directory).map_err(|error| FrameError {
             code: "WEB_IMPORT_UNWRITABLE".to_owned(),
-            message: format!("{} cannot hold an upload: {error}", directory.display()),
+            message: format!(
+                "The folder {} cannot hold an upload: {error}.",
+                directory.display()
+            ),
         })?;
         // The browser's file name is untrusted text: keep its base name and its
         // extension, and nothing else. A name that escapes the directory would

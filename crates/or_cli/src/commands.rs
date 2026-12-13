@@ -6972,13 +6972,6 @@ fn headless_import_otio(project: &Path, source: &Path, json: bool) -> Result<Str
             if resolved.contains_key(target) {
                 continue;
             }
-            let existing = session
-                .session()
-                .project()
-                .media_items()
-                .iter()
-                .find(|item| item.source().uri() == target)
-                .map(|item| item.id());
             if let Some(item) = session
                 .session()
                 .project()
@@ -7160,7 +7153,11 @@ fn headless_import_otio(project: &Path, source: &Path, json: bool) -> Result<Str
         if skipped > 0 {
             report.push_str(&format!(
                 " {skipped} {} skipped.",
-                if skipped == 1 { "clip was" } else { "clips were" }
+                if skipped == 1 {
+                    "clip was"
+                } else {
+                    "clips were"
+                }
             ));
         }
         if !unresolved.is_empty() {

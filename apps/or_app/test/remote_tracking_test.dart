@@ -63,32 +63,35 @@ ProjectReadModel _current() => ProjectReadModel(
 );
 
 void main() {
-  test('the walk is asked for with the clip, the mode and the stride', () async {
-    final host = _Reports();
-    final gateway = RemoteProjectGateway(transport: host);
-    final session = await gateway.openProject('');
+  test(
+    'the walk is asked for with the clip, the mode and the stride',
+    () async {
+      final host = _Reports();
+      final gateway = RemoteProjectGateway(transport: host);
+      final session = await gateway.openProject('');
 
-    final report = await gateway.trackTimelineClip(
-      session,
-      _current(),
-      trackId: 'track-1',
-      clipId: 'clip-2',
-      stabilise: true,
-      strideFrames: 3,
-    );
+      final report = await gateway.trackTimelineClip(
+        session,
+        _current(),
+        trackId: 'track-1',
+        clipId: 'clip-2',
+        stabilise: true,
+        strideFrames: 3,
+      );
 
-    expect(report.succeeded, isTrue);
-    expect(report.keyframes, 42);
-    expect(report.movedPixelsX, 3.5);
-    expect(report.measuredFrames, 60);
-    expect(report.workingFactor, 2);
-    expect(report.steady, isTrue);
-    final asked = host.asked.single;
-    expect(asked, contains('track_id=track-1'));
-    expect(asked, contains('clip_id=clip-2'));
-    expect(asked, contains('stabilise=true'));
-    expect(asked, contains('stride_frames=3'));
-  });
+      expect(report.succeeded, isTrue);
+      expect(report.keyframes, 42);
+      expect(report.movedPixelsX, 3.5);
+      expect(report.measuredFrames, 60);
+      expect(report.workingFactor, 2);
+      expect(report.steady, isTrue);
+      final asked = host.asked.single;
+      expect(asked, contains('track_id=track-1'));
+      expect(asked, contains('clip_id=clip-2'));
+      expect(asked, contains('stabilise=true'));
+      expect(asked, contains('stride_frames=3'));
+    },
+  );
 
   test('a refused walk answers the code, not an exception', () async {
     final host = _Reports(

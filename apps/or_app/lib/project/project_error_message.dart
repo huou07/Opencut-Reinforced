@@ -371,8 +371,7 @@ String projectErrorMessage(
   'TIMELINE_SLIDE_NEIGHBOURS_MUST_TOUCH' =>
     'A slide borrows from the edges this clip shares with its neighbours, so both '
         'have to touch it exactly. Close the gap or remove the overlap first.',
-  'TIMELINE_SLIDE_WOULD_EMPTY_NEIGHBOUR' =>
-    'Sliding this far would leave a neighbour with no time left. Slide by less.',
+  'TIMELINE_SLIDE_WOULD_EMPTY_NEIGHBOUR' => 'Sliding this far would leave a neighbour with no time left. Slide by less.',
   'TIMELINE_SOURCE_RANGE_OUTSIDE_MEDIA' =>
     'The clip asks for more of its file than the file holds. Shorten it, or '
         'start it later in the recording.',
@@ -617,6 +616,10 @@ String projectErrorMessage(
   // The remote (web) row's refusals. They arrive through the same gateway as every
   // other command, so they belong in the same table rather than in the panel: the
   // panel's port sentence adds the number a person typed on top of this one.
+  'WEB_IMPORT_UNAVAILABLE' => 'This page could not reach the project to keep the file. Open the page again and retry.',
+  'WEB_IMPORT_FAILED' => 'The project could not keep the file the browser read. Try the import again.',
+  'WEB_IMPORT_NO_PROJECT' => 'This project has no file on the host, so there is nothing to keep the upload beside. Save the project first.',
+  'WEB_IMPORT_UNWRITABLE' => 'The project folder could not accept the upload. Check that it is writable and try again.',
   'WEB_BIND_FAILED' => 'That port is already in use on this machine. Choose another one and try again.',
   'WEB_INVALID_ADDRESS' => 'That address cannot be served from. Use a host this machine has, or leave it as the default.',
   'WEB_STATE_UNAVAILABLE' =>

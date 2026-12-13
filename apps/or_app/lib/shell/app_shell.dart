@@ -4802,7 +4802,7 @@ class _AppShellState extends State<AppShell> {
     // getters throw, and this line runs inside the export receipt — the one place
     // that must survive a finished export. Both separators are handled because the
     // destination is the HOST's path and a page does not know its separator.
-    final name = destination.split(RegExp(r'[\\/]')).last;
+    final name = fileNameOf(destination);
     var size = '';
     if (!kIsWeb) {
       try {
@@ -8135,9 +8135,8 @@ class _AppShellState extends State<AppShell> {
     try {
       final export = await widget.projectGateway.exportOtio(session);
       if (!mounted) return;
-      final stem = _suggestedProjectFileName(
-        _activeProject?.name ?? 'timeline',
-      ).replaceAll(RegExp(r'\.orproj$'), '');
+      final stem = _suggestedProjectFileName(_activeProject?.name ?? 'timeline')
+          .replaceAll(RegExp(r'\.orproj$'), '');
       final fileName = '$stem.otio';
       String? where;
       if (kIsWeb) {
@@ -8151,7 +8150,8 @@ class _AppShellState extends State<AppShell> {
           return;
         }
         final directory = File(projectPath).parent;
-        final destination = '${directory.path}${Platform.pathSeparator}$fileName';
+        final destination =
+            '${directory.path}${Platform.pathSeparator}$fileName';
         await File(destination).writeAsString(export.json);
         where = destination;
       }
@@ -8161,7 +8161,7 @@ class _AppShellState extends State<AppShell> {
           : ' OTIO cannot carry ${export.skipped.length} '
                 '${export.skipped.length == 1 ? 'clip' : 'clips'} (titles, captions '
                 'and compound clips); the cut keeps their timing as gaps.';
-      final landed = where == null ? fileName : where;
+      final landed = where ?? fileName;
       _showUnavailable('Exported $landed$holes');
     } on ProjectGatewayException catch (error) {
       if (mounted) _showProjectError(error);

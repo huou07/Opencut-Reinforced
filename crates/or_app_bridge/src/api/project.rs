@@ -2429,8 +2429,7 @@ impl ProjectHostHandle {
         query_host(&self.host.shared_handle(), request)
     }
 
-
-/// Writes the live cut as OpenTimelineIO text, reporting what it could not carry.
+    /// Writes the live cut as OpenTimelineIO text, reporting what it could not carry.
     ///
     /// The document is the project's own; the caller decides where the text goes,
     /// because a window saves a file and a browser downloads one.
@@ -4528,67 +4527,70 @@ pub(crate) fn find_timeline_clip_state_host(
     ),
     ProjectBridgeError,
 > {
-        let (project_id, project_instance_id, revision) =
-            parse_session_identity(project_id, project_instance_id, expected_revision)?;
-        let track_id = TrackId::from_str(track_id).map_err(|error| ProjectBridgeError {
-            code: "INVALID_TRACK_ID".to_owned(),
-            message: error.to_string(),
-        })?;
-        let clip_id = ClipId::from_str(clip_id).map_err(|error| ProjectBridgeError {
-            code: "INVALID_CLIP_ID".to_owned(),
-            message: error.to_string(),
-        })?;
+    let (project_id, project_instance_id, revision) =
+        parse_session_identity(project_id, project_instance_id, expected_revision)?;
+    let track_id = TrackId::from_str(track_id).map_err(|error| ProjectBridgeError {
+        code: "INVALID_TRACK_ID".to_owned(),
+        message: error.to_string(),
+    })?;
+    let clip_id = ClipId::from_str(clip_id).map_err(|error| ProjectBridgeError {
+        code: "INVALID_CLIP_ID".to_owned(),
+        message: error.to_string(),
+    })?;
 
-        let tracks = query_host(host, QueryEnvelope::timeline_tracks_v2(
-            project_id,
-            project_instance_id,
-        ))?;
-        ensure_visual_settings_snapshot(&tracks, project_id, project_instance_id, revision)?;
-        let track = tracks
-            .timeline_tracks_v2
-            .as_ref()
-            .and_then(|items| items.iter().find(|item| item.track_id == track_id))
-            .ok_or_else(|| ProjectBridgeError {
-                code: "TIMELINE_TRACK_NOT_FOUND".to_owned(),
-                message: "The selected timeline track no longer exists.".to_owned(),
-            })?;
-        let track_kind = track.kind;
+    let tracks = query_host(
+        host,
+        QueryEnvelope::timeline_tracks_v2(project_id, project_instance_id),
+    )?;
+    ensure_visual_settings_snapshot(&tracks, project_id, project_instance_id, revision)?;
+    let track = tracks
+        .timeline_tracks_v2
+        .as_ref()
+        .and_then(|items| items.iter().find(|item| item.track_id == track_id))
+        .ok_or_else(|| ProjectBridgeError {
+            code: "TIMELINE_TRACK_NOT_FOUND".to_owned(),
+            message: "The selected timeline track no longer exists.".to_owned(),
+        })?;
+    let track_kind = track.kind;
 
-        let mut offset = 0;
-        loop {
-            let result = query_host(host, QueryEnvelope::timeline_clips_v2(
+    let mut offset = 0;
+    loop {
+        let result = query_host(
+            host,
+            QueryEnvelope::timeline_clips_v2(
                 project_id,
                 project_instance_id,
                 track_id,
                 offset,
                 or_core::MAX_TIMELINE_CLIP_PAGE_SIZE,
-            ))?;
-            ensure_visual_settings_snapshot(&result, project_id, project_instance_id, revision)?;
-            let page: &TimelineClipPageV2 = result
-                .timeline_clip_page_v2
-                .as_ref()
-                .ok_or_else(unexpected_response_error)?;
-            if let Some(clip) = page.items.iter().find(|item| item.clip_id == clip_id) {
-                return Ok((
-                    project_id,
-                    project_instance_id,
-                    revision,
-                    track_kind,
-                    clip.clone(),
-                ));
-            }
-            let Some(next_offset) = page.next_offset else {
-                break;
-            };
-            if next_offset <= offset {
-                return Err(timeline_query_arguments_error());
-            }
-            offset = next_offset;
+            ),
+        )?;
+        ensure_visual_settings_snapshot(&result, project_id, project_instance_id, revision)?;
+        let page: &TimelineClipPageV2 = result
+            .timeline_clip_page_v2
+            .as_ref()
+            .ok_or_else(unexpected_response_error)?;
+        if let Some(clip) = page.items.iter().find(|item| item.clip_id == clip_id) {
+            return Ok((
+                project_id,
+                project_instance_id,
+                revision,
+                track_kind,
+                clip.clone(),
+            ));
         }
-        Err(ProjectBridgeError {
-            code: "TIMELINE_CLIP_NOT_FOUND".to_owned(),
-            message: "The selected timeline clip no longer exists.".to_owned(),
-        })
+        let Some(next_offset) = page.next_offset else {
+            break;
+        };
+        if next_offset <= offset {
+            return Err(timeline_query_arguments_error());
+        }
+        offset = next_offset;
+    }
+    Err(ProjectBridgeError {
+        code: "TIMELINE_CLIP_NOT_FOUND".to_owned(),
+        message: "The selected timeline clip no longer exists.".to_owned(),
+    })
 }
 
 /// One media item by id, from whichever host holds it.
@@ -4596,15 +4598,9 @@ pub(crate) fn media_item_host(
     host: &or_ipc::SharedProjectHost,
     media_id: or_core::MediaId,
 ) -> Result<or_core::MediaItem, ProjectBridgeError> {
-    let summary = host
-        .describe()
-        .map_err(host_error)?
-        .summary;
-    let request = QueryEnvelope::media_get(
-        summary.project_id,
-        summary.project_instance_id,
-        media_id,
-    );
+    let summary = host.describe().map_err(host_error)?.summary;
+    let request =
+        QueryEnvelope::media_get(summary.project_id, summary.project_instance_id, media_id);
     match query_host(host, request) {
         Ok(result) => result
             .media_item

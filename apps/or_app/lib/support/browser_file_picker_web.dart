@@ -41,10 +41,7 @@ Future<List<BrowserPickedFile>> pickBrowserFiles({String? accept}) async {
       if (file == null) continue;
       final buffer = await file.arrayBuffer().toDart;
       picked.add(
-        BrowserPickedFile(
-          name: file.name,
-          bytes: buffer.toDart.asUint8List(),
-        ),
+        BrowserPickedFile(name: file.name, bytes: buffer.toDart.asUint8List()),
       );
     }
     if (!completion.isCompleted) completion.complete(picked);

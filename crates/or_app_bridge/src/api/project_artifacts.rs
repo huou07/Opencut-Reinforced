@@ -7,8 +7,7 @@ use std::thread;
 
 use crate::frb_generated::StreamSink;
 use or_core::{
-    ApplicationRequest, ApplicationResponse, CacheKey, MediaArtifactEvent,
-    MediaId, QueryEnvelope,
+    ApplicationRequest, ApplicationResponse, CacheKey, MediaArtifactEvent, MediaId, QueryEnvelope,
 };
 
 use super::project::{

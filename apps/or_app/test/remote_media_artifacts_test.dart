@@ -81,10 +81,10 @@ void main() {
   });
 
   test('the bytes are read under the key the host chose', () async {
-    final host = _Host(
-      const {'state': 'ready', 'cache_key': 'b71f00d2'},
-      bytes: Uint8List.fromList([0x89, 0x50, 0x4e, 0x47]),
-    );
+    final host = _Host(const {
+      'state': 'ready',
+      'cache_key': 'b71f00d2',
+    }, bytes: Uint8List.fromList([0x89, 0x50, 0x4e, 0x47]));
     final gateway = RemoteProjectGateway(transport: host);
     final session = await gateway.openProject('');
 

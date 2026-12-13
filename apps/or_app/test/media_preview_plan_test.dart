@@ -21,17 +21,20 @@ ProjectMediaItem _audio(String id) => ProjectMediaItem(
   audioDetails: 'PCM',
 );
 
-ProjectMediaItem _browser(String id, {required bool video, required bool audio}) =>
-    ProjectMediaItem(
-      mediaId: id,
-      sourceUri: Uri.file('/tmp/$id.$id').toString(),
-      formatNames: const ['mp4'],
-      duration: '10 s',
-      videoDetails: null,
-      audioDetails: null,
-      hasVideoStream: video,
-      hasAudioStream: audio,
-    );
+ProjectMediaItem _browser(
+  String id, {
+  required bool video,
+  required bool audio,
+}) => ProjectMediaItem(
+  mediaId: id,
+  sourceUri: Uri.file('/tmp/$id.$id').toString(),
+  formatNames: const ['mp4'],
+  duration: '10 s',
+  videoDetails: null,
+  audioDetails: null,
+  hasVideoStream: video,
+  hasAudioStream: audio,
+);
 
 void main() {
   test('a browser item without sentences still knows what to draw', () {

@@ -51,8 +51,7 @@ use or_scratch::Scratch;
 use or_web::{
     FrameError, FrameRequest, MediaArtifact, MediaArtifactHandler, MediaArtifactOutcome,
     MediaImportHandler, MediaImportOutcome, PreviewFrameHandler, PreviewStateSnapshot,
-    PreviewTransitionHandler,
-    TransportAction, WebServer, WebServerConfig,
+    PreviewTransitionHandler, TransportAction, WebServer, WebServerConfig,
 };
 
 struct Fixture {
@@ -2232,7 +2231,6 @@ impl MediaArtifactHandler for StickyArtifacts {
     }
 }
 
-
 /// A window whose transition picker can draw: the frame is the bytes the page
 /// should be able to read, and a kind named `refuse` answers a refusal.
 struct SteadyTransition;
@@ -2379,7 +2377,10 @@ fn a_page_reads_the_picture_the_window_cached() {
     assert_eq!(bytes.status, 200);
     assert_eq!(bytes.header("content-type"), Some("image/png"));
     assert_eq!(bytes.header("cache-control"), Some("public, max-age=3600"));
-    assert_eq!(bytes.body, vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+    assert_eq!(
+        bytes.body,
+        vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]
+    );
 }
 
 #[test]
@@ -2478,7 +2479,10 @@ fn a_page_reads_the_window_s_tracking_report() {
         b"",
     );
     assert_eq!(reply.status, 200, "{}", reply.body_as_str());
-    assert_eq!(reply.header("content-type"), Some("application/json; charset=utf-8"));
+    assert_eq!(
+        reply.header("content-type"),
+        Some("application/json; charset=utf-8")
+    );
     let body = reply.json();
     assert_eq!(body["succeeded"], true);
     assert_eq!(body["keyframes"], 42);
