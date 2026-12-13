@@ -1,6 +1,6 @@
 # Feature — Assistant Panel
 
-Last reviewed: 2026-11-04
+Last reviewed: 2026-12-13
 
 Scope: the in-editor AI panel, its connection to a local DeepSeek Harness over
 ACP, the `or` CLI surface and MCP fallback that edit the open project, and the
@@ -148,10 +148,12 @@ routes them through `docs/script-and-voice.md` and `docs/audio-prep.md`:
   as the in-app dialog (mood, tempo, length, drums), printing the same readback
   and `plan.notes`; explicit `--mood`, `--tempo`, `--duration` and `--seed` still
   win. It is deterministic per seed and has no network path.
-- `tools/or media clean-audio --source <file> --out <file>` runs the packaged
-  FFmpeg noise reduction on one file and writes another; the agent imports the
-  result as its own item, and the app's **Clean up Audio** menu action does the
-  same in one step. Recording a take and picking a speech model stay app-only.
+- `tools/or media clean-audio --source <file> --out <file>` reduces noise in one
+  file and writes another; the agent imports the result as its own item, and the
+  app's **Clean up Audio** menu action does the same in one step. The algorithm
+  is in the process (`or_media::denoise`), so the floor it measures and the
+  reduction it applies are the same code on every host and no helper program is
+  started. Recording a take and picking a speech model stay app-only.
 - `tools/or captions transcribe --media <id>` runs the app's **selected** local
   multilingual whisper model (Vietnamese and English are detected automatically)
   and returns bounded cues; `tools/or timeline import-captions` applies a

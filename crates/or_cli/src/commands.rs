@@ -490,7 +490,16 @@ pub(super) fn run(args: Vec<OsString>) -> Result<CommandOutput, CliError> {
     Ok(CommandOutput::Immediate(output))
 }
 
-const PROJECT_ACTIONS: [&str; 6] = ["create", "audit", "receipt", "summary", "rename", "save"];
+const PROJECT_ACTIONS: [&str; 8] = [
+    "create",
+    "audit",
+    "receipt",
+    "summary",
+    "rename",
+    "save",
+    "export-otio",
+    "import-otio",
+];
 
 fn run_project(args: &[OsString], json: bool) -> Result<String, CliError> {
     let Some(action) = args.first().and_then(|value| value.to_str()) else {
@@ -536,6 +545,18 @@ fn run_project(args: &[OsString], json: bool) -> Result<String, CliError> {
             } else {
                 headless_rename(&path, name, json)
             }
+        }
+        "export-otio" => {
+            let options = Options::parse(&args[1..], &["--file", "--out"], &[], json)?;
+            let path = required_path(&options, "--file", json)?;
+            let out = required_path(&options, "--out", json)?;
+            headless_export_otio(&path, &out, json)
+        }
+        "import-otio" => {
+            let options = Options::parse(&args[1..], &["--file", "--from"], &[], json)?;
+            let path = required_path(&options, "--file", json)?;
+            let source = required_path(&options, "--from", json)?;
+            headless_import_otio(&path, &source, json)
         }
         "save" => {
             let options = Options::parse(&args[1..], &["--attach"], &[], json)?;
@@ -6808,6 +6829,255 @@ fn headless_summary(path: &Path, json: bool) -> Result<String, CliError> {
         json,
     )?;
     Ok(render_summary(&result, json))
+}
+
+/// Writes the project's programme timeline as OpenTimelineIO.
+///
+/// The report is not decoration: a project with titles or compound clips loses
+/// them in OTIO, and the command says so rather than leaving a person to
+/// discover it inside the other editor.
+fn headless_export_otio(project: &Path, out: &Path, json: bool) -> Result<String, CliError> {
+    let session = ProjectFileSession::open(project).map_err(|error| CliError::file(error, json))?;
+    let export = or_core::export_otio(session.session().project());
+    std::fs::write(out, export.json.as_bytes()).map_err(|error| {
+        CliError::new(
+            3,
+            json,
+            "application",
+            "OTIO_FILE_UNWRITABLE",
+            format!("The timeline could not be written: {error}"),
+        )
+    })?;
+    Ok(if json {
+        json_string(json!({
+            "out": out.to_string_lossy(),
+            "clips": export.clips,
+            "gaps": export.gaps,
+            "skipped": export.skipped.iter().map(|skipped| json!({
+                "track": skipped.track,
+                "content": skipped.content,
+                "start": skipped.start,
+            })).collect::<Vec<_>>(),
+        }))
+    } else if export.is_complete() {
+        format!(
+            "Wrote {} clips and {} gaps to {}.",
+            export.clips,
+            export.gaps,
+            out.display()
+        )
+    } else {
+        let mut report = format!(
+            "Wrote {} clips and {} gaps to {}.",
+            export.clips,
+            export.gaps,
+            out.display()
+        );
+        report.push_str(&format!(
+            " {} clips OTIO cannot carry were left as holes: {}.",
+            export.skipped.len(),
+            export
+                .skipped
+                .iter()
+                .map(|skipped| format!("{} on {}", skipped.content, skipped.track))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+        report
+    })
+}
+
+/// Adds the tracks and clips an OpenTimelineIO document describes.
+///
+/// A clip whose media is not in the project is not silently dropped: its target
+/// is imported when the file is on this host, and otherwise it is named in the
+/// report as unresolved, because a cut with a missing reel is something a person
+/// has to decide about.
+fn headless_import_otio(project: &Path, source: &Path, json: bool) -> Result<String, CliError> {
+    let text = std::fs::read_to_string(source).map_err(|error| {
+        CliError::new(
+            3,
+            json,
+            "application",
+            "OTIO_FILE_UNREADABLE",
+            format!("The timeline could not be read: {error}"),
+        )
+    })?;
+    let imported = or_core::import_otio(&text)
+        .map_err(|error| CliError::new(3, json, "application", error.code(), error.to_string()))?;
+    let mut session =
+        ProjectFileSession::open(project).map_err(|error| CliError::file(error, json))?;
+
+    // Resolve every reference before touching the timeline: a media import can
+    // fail, and a half-built timeline is worse than a refusal.
+    let mut resolved: std::collections::HashMap<String, or_core::MediaId> =
+        std::collections::HashMap::new();
+    let mut unresolved: Vec<String> = Vec::new();
+    for track in &imported.tracks {
+        for clip in &track.clips {
+            let Some(target) = clip.target.as_deref() else {
+                continue;
+            };
+            if resolved.contains_key(target) {
+                continue;
+            }
+            let existing = session
+                .session()
+                .project()
+                .media_items()
+                .iter()
+                .find(|item| item.source().uri() == target)
+                .map(|item| item.id());
+            if let Some(id) = existing {
+                resolved.insert(target.to_owned(), id);
+                continue;
+            }
+            let path = match or_core::MediaSourceRef::local_file(target)
+                .ok()
+                .and_then(|reference| reference.to_file_path().ok())
+            {
+                Some(path) if path.is_file() => path,
+                _ => {
+                    unresolved.push(target.to_owned());
+                    continue;
+                }
+            };
+            match session.import_media_recording(&path, None) {
+                Ok((item, _)) => {
+                    resolved.insert(target.to_owned(), item.id());
+                }
+                Err(_) => unresolved.push(target.to_owned()),
+            }
+        }
+    }
+
+    let mut tracks_added = 0;
+    let mut clips_added = 0;
+    let mut skipped = 0;
+    for track in &imported.tracks {
+        let track_id = or_core::TrackId::generate();
+        let kind = match track.kind {
+            or_core::TrackKind::Audio => "audio",
+            _ => "video",
+        };
+        apply_cli_command(
+            &mut session,
+            "timeline.track.add",
+            json!({ "track_id": track_id, "kind": kind }),
+            json,
+        )?;
+        tracks_added += 1;
+        for clip in &track.clips {
+            let Some(media_id) = clip
+                .target
+                .as_deref()
+                .and_then(|target| resolved.get(target))
+                .copied()
+            else {
+                skipped += 1;
+                continue;
+            };
+            if clip.duration.is_zero() {
+                skipped += 1;
+                continue;
+            }
+            let settings = match track.kind {
+                or_core::TrackKind::Audio => {
+                    or_core::ClipSettings::Audio(or_core::AudioSettings::default())
+                }
+                _ => or_core::ClipSettings::Visual(or_core::VisualSettings::default()),
+            };
+            let mut content = json!({
+                "type": "media",
+                "media_id": media_id,
+                "source_range": {
+                    "start": clip.source_start,
+                    "duration": clip.source_duration,
+                },
+            });
+            if clip.source_duration != clip.duration {
+                // A clip that does not play its source one-for-one states the
+                // rate, exactly as the editing surface does.
+                let numerator = u32::try_from(
+                    i128::from(clip.source_duration.numerator())
+                        * i128::from(clip.duration.denominator())
+                        / i128::from(clip.duration.numerator()).max(1),
+                )
+                .ok()
+                .filter(|value| *value > 0);
+                let denominator = u32::try_from(clip.source_duration.denominator()).ok();
+                if let (Some(numerator), Some(denominator)) = (numerator, denominator) {
+                    content["playback_rate"] =
+                        json!({ "numerator": numerator, "denominator": denominator });
+                }
+            }
+            apply_cli_command(
+                &mut session,
+                "timeline.clip.insert_content",
+                json!({
+                    "clip_id": or_core::ClipId::generate(),
+                    "track_id": track_id,
+                    "timeline_start": clip.start,
+                    "timeline_duration": clip.duration,
+                    "content": content,
+                    "settings": serde_json::to_value(settings).expect("settings encode"),
+                }),
+                json,
+            )?;
+            clips_added += 1;
+        }
+    }
+    session
+        .save()
+        .map_err(|error| CliError::file(error, json))?;
+    Ok(if json {
+        json_string(json!({
+            "tracks": tracks_added,
+            "clips": clips_added,
+            "skipped": skipped,
+            "unresolved": unresolved,
+        }))
+    } else {
+        let mut report = format!(
+            "Added {clips_added} clips on {tracks_added} tracks from {}.",
+            source.display()
+        );
+        if skipped > 0 {
+            report.push_str(&format!(
+                " {skipped} clips had no media anywhere and were skipped."
+            ));
+        }
+        if !unresolved.is_empty() {
+            report.push_str(&format!(
+                " {} references could not be found: {}.",
+                unresolved.len(),
+                unresolved.join(", ")
+            ));
+        }
+        report
+    })
+}
+
+/// Applies one command to an open session without saving.
+fn apply_cli_command(
+    session: &mut ProjectFileSession,
+    command_id: &str,
+    arguments: Value,
+    json: bool,
+) -> Result<(), CliError> {
+    let request = command_request(
+        command_id,
+        session.session().project_id(),
+        session.session().project_instance_id(),
+        session.session().project_revision(),
+        arguments,
+        json,
+    )?;
+    expect_command(
+        session.handle_application_request(ApplicationRequest::Command(request)),
+        json,
+    )?;
+    Ok(())
 }
 
 fn headless_rename(path: &Path, name: String, json: bool) -> Result<String, CliError> {

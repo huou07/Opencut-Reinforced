@@ -1,6 +1,6 @@
 # Feature — Export
 
-Last reviewed: 2026-11-26
+Last reviewed: 2026-12-13
 
 Scope: turning a project into a playable file — profiles, job behaviour, failure
 semantics, and how an export is validated.
@@ -533,10 +533,42 @@ workspace guide is `docs/export-and-delivery.md`.
 
 SRT/WebVTT subtitles are supported. `or captions export --out FILE.srt|.vtt`
 collects every caption clip in start order with the same encoder the app uses.
-OpenTimelineIO is a bounded Rust/serde JSON
-adapter over a documented subset (never a second project format), with Lottie
-1.0/dotLottie 2.0 as bounded interchange; EDL/XML are future. Importers do not
-execute expressions or fetch remote assets.
+
+### OpenTimelineIO
+
+`crates/or_core/src/otio.rs` reads and writes OTIO as plain JSON: a
+`Timeline.1` whose `tracks` is a `Stack.1` of `Track.1`s, with `Gap.1` children
+where the project has a hole, `Clip.2` children for media, and an
+`ExternalReference.1` whose `target_url` is the media item's own `file:` URI.
+Nothing is spawned and no Python is involved — the document that OR holds is
+walked directly, so the format works on a host with no OTIO installation.
+
+It is an interchange format, never a second project format: a project opens from
+`.orproj` and OTIO is written beside it.
+
+- `or project export-otio --file PATH --out FILE.otio` writes the programme
+  timeline. The command reports the clips it wrote, the holes it needed and
+  **every clip OTIO cannot carry** — text, captions and compound clips leave a
+  hole of their own duration and are named in the report, so a title track never
+  disappears silently inside another editor.
+- `or project import-otio --file PATH --from FILE.otio` adds the document's
+  tracks and clips. A reference that names a file on this host is imported into
+  the library first; one that names nothing is reported as unresolved and its
+  clip is skipped rather than placed against the wrong reel.
+
+OTIO has no speed, no direction and no freeze, so a clip that does not play its
+source one-for-one is written with the **source span it really reads** and its
+timeline duration in `metadata.or`; reading it back restores both. The round trip
+is held by a lane that exports a two-clip cut, imports it into an empty project
+and requires the second export to be byte-identical to the first
+(`crates/or_cli/tests/otio_round_trip.rs`), and by unit lanes over the document
+shapes (`crates/or_core/tests/otio_interchange.rs`): contiguous tape, gaps,
+source ranges, a slow clip, an unexportable title, a foreign document with
+nested stacks and a missing reference, and the refusal codes.
+
+Lottie 1.0/dotLottie 2.0 remain bounded motion interchange (`or motion
+from-lottie`); EDL/XML are future. Importers do not execute expressions or fetch
+remote assets.
 
 ## Related
 

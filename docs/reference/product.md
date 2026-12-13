@@ -150,8 +150,11 @@ for now.
 
 ## Interchange and extensibility
 
-SRT/WebVTT now; OTIO, Lottie/dotLottie, ASS, audio stems, EDL/XML as bounded
-adapters later. Plugins, a community template marketplace, themes and community
+SRT/WebVTT and OpenTimelineIO now: OTIO export and import are plain JSON in
+`or_core` (`or project export-otio` / `or project import-otio`), with text,
+caption and compound clips reported rather than dropped. Lottie/dotLottie is
+bounded motion interchange; ASS, EDL/XML and a project-level audio-stem bundle
+are later. Plugins, a community template marketplace, themes and community
 distribution are future and default to no code execution. Bundled templates,
 text looks, sound effects and motion scenes ship today and are covered by the
 credits panel in Library → Guide.

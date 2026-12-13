@@ -3,6 +3,7 @@ use serde::Serialize;
 mod application;
 mod asset_catalog;
 mod audio_cleanup;
+mod otio;
 mod audio_enhance;
 mod cache;
 mod colour_wheels;
@@ -65,6 +66,10 @@ pub use audio_cleanup::{
     clean_audio_file, describe_ffmpeg_build, in_process_audio_cleanup_installed,
     install_in_process_audio_cleanup, measure_noise_floor, measure_noise_floor_db, percentile,
     window_rms_dbfs,
+};
+pub use otio::{
+    OtioClipIn, OtioError, OtioExport, OtioSkipped, OtioTimeline, OtioTrackIn, export_otio,
+    import_otio,
 };
 pub use audio_enhance::{EnhanceRecipe, VoicePreset, apply_recipe, enhance_recipe, recipe_summary};
 pub use cache::{
