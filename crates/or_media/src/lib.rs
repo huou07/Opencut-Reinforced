@@ -1,6 +1,7 @@
 pub mod artifacts;
 pub mod audio_export;
 mod decoder;
+pub mod denoise;
 mod encoder;
 mod probe;
 #[cfg(unix)]
@@ -83,6 +84,39 @@ pub fn install_in_process_artifacts() {
     or_core::install_in_process_artifacts(std::sync::Arc::new(LinkedRuntimeArtifacts));
 }
 
+/// The linked runtime, presented as `or_core`'s in-process noise reducer.
+struct LinkedRuntimeAudioCleanup;
+
+impl or_core::InProcessAudioCleanup for LinkedRuntimeAudioCleanup {
+    fn clean(
+        &self,
+        source: &std::path::Path,
+        destination: &std::path::Path,
+        noise_floor_db: i32,
+        reduction_db: u32,
+    ) -> Result<(), String> {
+        denoise::denoise_to_wav(source, destination, noise_floor_db, reduction_db)
+            .map_err(|error| error.to_string())
+    }
+
+    fn window_levels(&self, source: &std::path::Path) -> Result<Vec<f64>, String> {
+        let samples = denoise::decode_mono(source).map_err(|error| error.to_string())?;
+        Ok(denoise::window_levels(&samples))
+    }
+}
+
+/// Makes this process reduce noise and measure a floor in-process instead of
+/// through an `ffmpeg` executable.
+///
+/// The helper path kept this feature behind an installation and made the result
+/// depend on which FFmpeg the host happened to carry: a build without the
+/// `afftdn` filter could measure a floor and then fail to reduce by it. The
+/// algorithm now lives in [`denoise`], so the measurement and the reduction are
+/// the same code on every host.
+pub fn install_in_process_audio_cleanup() {
+    or_core::install_in_process_audio_cleanup(std::sync::Arc::new(LinkedRuntimeAudioCleanup));
+}
+
 /// Installs every backend this process can serve from the runtime it links.
 ///
 /// Entry points call this once before any media work. It exists so a caller
@@ -91,6 +125,7 @@ pub fn install_in_process_artifacts() {
 pub fn install_linked_runtime() {
     install_in_process_probe();
     install_in_process_artifacts();
+    install_in_process_audio_cleanup();
 }
 
 /// Probes a seekable Android document through the file descriptor the SAF

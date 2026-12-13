@@ -16,6 +16,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::media_helpers::ffmpeg_executable;
@@ -62,6 +63,49 @@ const NOISE_FLOOR_MARGIN_DB: i32 = 2;
 
 /// The percentile of window levels used as the floor estimate: the quietest tenth.
 const NOISE_FLOOR_PERCENTILE: f64 = 0.1;
+
+/// Noise reduction and floor measurement done inside the process.
+///
+/// The same inversion the probe uses: this crate must not link FFmpeg, so the
+/// algorithm lives where the media runtime does and is registered here. Once a
+/// reader is installed it is the only backend — there is no fallback to a helper,
+/// because the two share the same libraries and a fallback would turn one clear
+/// refusal into two attempts and a worse diagnostic.
+pub trait InProcessAudioCleanup: Send + Sync {
+    /// Reduces noise in `source`, writing a 16-bit PCM WAV to `destination`.
+    fn clean(
+        &self,
+        source: &Path,
+        destination: &Path,
+        noise_floor_db: i32,
+        reduction_db: u32,
+    ) -> Result<(), String>;
+
+    /// The RMS level in dBFS of every [`WINDOW_SAMPLES`]-long window of the
+    /// source, decoded to one channel at [`SAMPLE_RATE`].
+    ///
+    /// Only the windows are shared, not the floor: the percentile, the margin and
+    /// the clamp are the product's rule about what a floor means, and both
+    /// backends must answer that question identically.
+    fn window_levels(&self, source: &Path) -> Result<Vec<f64>, String>;
+}
+
+static IN_PROCESS_AUDIO_CLEANUP: OnceLock<Arc<dyn InProcessAudioCleanup>> = OnceLock::new();
+
+/// Registers the in-process clean-up. Later calls are ignored, so the first
+/// installation wins and a second cannot change the meaning of the product.
+pub fn install_in_process_audio_cleanup(reader: Arc<dyn InProcessAudioCleanup>) {
+    let _ = IN_PROCESS_AUDIO_CLEANUP.set(reader);
+}
+
+/// Whether a clean-up runs in this process rather than through a helper.
+pub fn in_process_audio_cleanup_installed() -> bool {
+    IN_PROCESS_AUDIO_CLEANUP.get().is_some()
+}
+
+fn in_process_audio_cleanup() -> Option<Arc<dyn InProcessAudioCleanup>> {
+    IN_PROCESS_AUDIO_CLEANUP.get().cloned()
+}
 
 /// A request to reduce noise in one media file.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -242,6 +286,28 @@ pub fn clean_audio(request: &AudioCleanupRequest) -> Result<AudioCleanupResult, 
         destination: staging.clone(),
         ..request.clone()
     };
+
+    if let Some(reader) = in_process_audio_cleanup() {
+        // The reader writes the staging file, never the destination, so a failure
+        // here leaves a previous good result exactly as it was — the same promise
+        // the helper path makes.
+        if reader
+            .clean(
+                &request.source,
+                &staging,
+                request.noise_floor_db,
+                request.reduction_db,
+            )
+            .is_err()
+        {
+            let _ = std::fs::remove_file(&staging);
+            return Err(AudioCleanupError::new(
+                AudioCleanupErrorCode::GenerationFailed,
+            ));
+        }
+        return publish(request, &staging);
+    }
+
     let executable = ffmpeg_executable();
     let mut child = Command::new(&executable)
         .args(audio_cleanup_arguments(&staged_request))
@@ -284,17 +350,29 @@ pub fn clean_audio(request: &AudioCleanupRequest) -> Result<AudioCleanupResult, 
         }
     }
 
-    let bytes_written = std::fs::metadata(&staging)
+    publish(request, &staging)
+}
+
+/// Publishes a completed staging file as the destination, or removes it.
+///
+/// Written once and used by both backends: the check that the run produced
+/// something, and the rename that only a successful run may perform, are the
+/// product's promises rather than one backend's habits.
+fn publish(
+    request: &AudioCleanupRequest,
+    staging: &Path,
+) -> Result<AudioCleanupResult, AudioCleanupError> {
+    let bytes_written = std::fs::metadata(staging)
         .map(|metadata| metadata.len())
         .unwrap_or(0);
     if bytes_written == 0 {
-        let _ = std::fs::remove_file(&staging);
+        let _ = std::fs::remove_file(staging);
         return Err(AudioCleanupError::new(
             AudioCleanupErrorCode::GenerationFailed,
         ));
     }
     // Published only now, so a failure leaves the previous result exactly as it was.
-    std::fs::rename(&staging, &request.destination)
+    std::fs::rename(staging, &request.destination)
         .map_err(|_| AudioCleanupError::new(AudioCleanupErrorCode::GenerationFailed))?;
 
     Ok(AudioCleanupResult {
@@ -426,15 +504,12 @@ pub fn window_rms_dbfs(samples: &[i16], window_len: usize) -> Vec<f64> {
         .collect()
 }
 
-pub fn measure_noise_floor_db(
-    source: &Path,
-    percentile_rank: f64,
-) -> Result<i32, AudioCleanupError> {
-    if !source.is_file() {
-        return Err(AudioCleanupError::new(
-            AudioCleanupErrorCode::InvalidArguments,
-        ));
-    }
+/// Measures the window levels by decoding the source through the helper.
+///
+/// Used only when no in-process reader is installed; the numbers it returns are
+/// the same shape the reader returns, so the floor rule above cannot tell them
+/// apart.
+fn measure_windows_with_helper(source: &Path) -> Result<Vec<f64>, AudioCleanupError> {
     let executable = ffmpeg_executable();
     let decoded = std::env::temp_dir().join(format!(
         "or-noise-floor-{}-{}.wav",
@@ -486,7 +561,24 @@ pub fn measure_noise_floor_db(
     let _ = std::fs::remove_file(&decoded);
     let samples =
         samples.ok_or_else(|| AudioCleanupError::new(AudioCleanupErrorCode::GenerationFailed))?;
-    let windows = window_rms_dbfs(&samples, WINDOW_SAMPLES);
+    Ok(window_rms_dbfs(&samples, WINDOW_SAMPLES))
+}
+
+pub fn measure_noise_floor_db(
+    source: &Path,
+    percentile_rank: f64,
+) -> Result<i32, AudioCleanupError> {
+    if !source.is_file() {
+        return Err(AudioCleanupError::new(
+            AudioCleanupErrorCode::InvalidArguments,
+        ));
+    }
+    let windows = match in_process_audio_cleanup() {
+        Some(reader) => reader
+            .window_levels(source)
+            .map_err(|_| AudioCleanupError::new(AudioCleanupErrorCode::GenerationFailed))?,
+        None => measure_windows_with_helper(source)?,
+    };
     // A recording with no measurable window is silent, which is a fact about the
     // material rather than a failed run; the caller can say so.
     if windows.is_empty() {

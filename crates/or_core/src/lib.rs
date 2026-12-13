@@ -61,8 +61,9 @@ pub use asset_catalog::{
 };
 pub use audio_cleanup::{
     AudioCleanupError, AudioCleanupErrorCode, AudioCleanupRequest, AudioCleanupResult,
-    FfmpegBuildCapabilities, audio_cleanup_arguments, clean_audio, clean_audio_file,
-    describe_ffmpeg_build, measure_noise_floor, measure_noise_floor_db, percentile,
+    FfmpegBuildCapabilities, InProcessAudioCleanup, audio_cleanup_arguments, clean_audio,
+    clean_audio_file, describe_ffmpeg_build, in_process_audio_cleanup_installed,
+    install_in_process_audio_cleanup, measure_noise_floor, measure_noise_floor_db, percentile,
     window_rms_dbfs,
 };
 pub use audio_enhance::{EnhanceRecipe, VoicePreset, apply_recipe, enhance_recipe, recipe_summary};
@@ -133,12 +134,12 @@ pub use media_artifacts::{
     MediaArtifactRequestState, MediaArtifactService, MediaArtifactServiceConfig,
     MediaArtifactServiceInitError, SOURCE_FINGERPRINT_MAX_TOTAL_SAMPLE_BYTES,
     SOURCE_FINGERPRINT_SAMPLE_WINDOW_BYTES, SourceFingerprintError,
-    ffmpeg_executable_from_environment, fingerprint_media_source,
-    in_process_artifacts_installed, install_in_process_artifacts,
+    ffmpeg_executable_from_environment, fingerprint_media_source, in_process_artifacts_installed,
+    install_in_process_artifacts,
 };
 pub use media_helpers::{
     FFMPEG_PATH_ENVIRONMENT_VARIABLE, FFPROBE_PATH_ENVIRONMENT_VARIABLE, HelperProvenance,
-    ffmpeg_executable, ffmpeg_provenance, ffmpeg_program_named_by_environment, ffprobe_executable,
+    ffmpeg_executable, ffmpeg_program_named_by_environment, ffmpeg_provenance, ffprobe_executable,
     ffprobe_program_named_by_environment, helper_provenance, packaged_helper_directory,
     resolve_helper_executable,
 };
