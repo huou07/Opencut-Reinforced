@@ -62,3 +62,11 @@ flags first and falls back to the sentences.
   library's own queue, which is the same queue the window uses.
 - Waveforms share the route and the tests, but the browser run only had a video and a
   still in the library; no audio row was drawn in that session.
+
+## Reach
+
+The same staged build answered through the WireGuard address as well as the
+loopback one: `GET http://10.8.0.1:8737/` → `200`, and `/api/app-info` returned
+`{"name":"Opencut Reinforced","version":"0.1.32","license":"GPL-3.0-or-later"}`.
+`ss -ltn` shows the window listening on `0.0.0.0:8737`, so the VPN address is the
+host's own interface (`wg0`, 10.8.0.1/24) and no second listener exists.
