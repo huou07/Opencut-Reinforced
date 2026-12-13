@@ -153,6 +153,10 @@ Advanced settings exposes the container and codec rows explicitly (MP4, WebM,
 Matroska, WAV, PNG sequence, Quality/Faster, the resolution chip); "PNG sequence"
 wrote a complete 150-frame `Demo-frames/` at 1920×1080 with its plan file.
 
+The File menu drives project interchange from the page: "Export Timeline as
+OTIO…" downloads an OTIO timeline with the tracks and frame counts (verified), and
+"Import Timeline from OTIO…" is listed but has not been driven to completion.
+
 The audio-only row exports too: "Audio only" wrote `Demo.wav` beside the project
 (48 kHz stereo PCM, 5.000 s, mean −23 dB — the mix, not silence).
 

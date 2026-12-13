@@ -75,3 +75,23 @@ Choosing "PNG sequence" there wrote `Demo-frames/` beside the project: 150 frame
 `Demo-frames.plan.json` with `frame_count: 150`, `30/1`, `revision: 32` and the
 clip list. 150 frames at 30 fps is the project's 5.000 s exactly, so the folder
 is a complete image sequence rather than a prefix.
+
+## The File menu, and an OTIO round trip (one way)
+
+Opening `File` (`34,20`) on the page lists the window's own items, found by name
+at 1920×1200: `68` New Project… Meta+N, `108` Open Project… Meta+O, `149` Save
+Meta+S, `189` Import Media… Meta+I, `229` Import Folder… Meta+Shift+I, `269`
+Import Timeline from OTIO…, `309` Export Video… Meta+E, `349` Export Timeline as
+OTIO…, `390` Close Project. The same click also revealed rail tools that had been
+out of the earlier listing: `Illustration video (MotionScene)`, `Scopes`, and
+`Levels`.
+
+"Export Timeline as OTIO…" downloaded `Demo.otio` (3,669 bytes): an OTIO
+`Timeline` named Demo with a `Stack` of two `Track`s — V1 carrying
+`long720_h264_aac.mp4` with a 150-frame `source_range` at 30 fps, A1 carrying
+`tiny_h264_aac.mp4` with 15 frames. So the browser's OTIO export writes the same
+timeline the desktop does, with the clip names and frame counts intact.
+
+The other direction was not proven: clicking "Import Timeline from OTIO…" left the
+session on Demo with `dirty: false` and raised no file chooser, so the page's OTIO
+import path still needs its own probe.
