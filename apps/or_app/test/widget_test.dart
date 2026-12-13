@@ -3993,6 +3993,30 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a caption chosen nowhere says why on the page', (tester) async {
+    // The page's picker throws UnsupportedError, which used to land in the
+    // generic catch and read "The selected caption file could not be imported"
+    // as if a file had been chosen and failed.
+    _setViewport(tester, const Size(1280, 800));
+    final picker = _FakeProjectPicker()
+      ..savePath = '/tmp/caption-chosen-nowhere.orproj'
+      ..captionPickUnsupported = true;
+    await _mount(tester, picker: picker);
+    await _createProject(tester, 'Caption here or there');
+
+    await _tapTimelineCreate(tester, 'Import captions (SRT)…');
+
+    expect(
+      find.text(
+        'Choosing a caption file needs the machine that owns the project: pick '
+        'the .srt in the window, then the page follows the project it has open.',
+      ),
+      findsOneWidget,
+    );
+    expect(picker.captionOpenCalls, 1);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('caption import reviews and applies user-corrected cues', (
     tester,
   ) async {
@@ -17556,6 +17580,7 @@ class _FakeProjectPicker implements ProjectFilePicker {
   String? captionPath;
   String? timelinePath;
   int timelineOpenCalls = 0;
+  bool captionPickUnsupported = false;
   String? companionInputPath;
   int companionInputCalls = 0;
   String? lastCompanionInputLabel;
@@ -17655,6 +17680,10 @@ class _FakeProjectPicker implements ProjectFilePicker {
   @override
   Future<String?> openCaptionFile() async {
     captionOpenCalls++;
+    if (captionPickUnsupported) {
+      // What the page's picker does: a browser has no host to choose from.
+      throw UnsupportedError('a browser cannot pick a caption file on the host');
+    }
     return captionPath;
   }
 

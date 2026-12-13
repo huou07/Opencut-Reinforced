@@ -4974,6 +4974,15 @@ class _AppShellState extends State<AppShell> {
             .importReviewedTimelineCaptions(session, current, reviewed),
         onSuccess: (message) => setState(() => _projectNotice = message),
       );
+    } on UnsupportedError {
+      // The page's picker has no host to choose from: it throws
+      // UnsupportedError, which used to fall through to the generic sentence
+      // "The selected caption file could not be imported" as if a file had
+      // been chosen and failed.
+      _showUnavailable(
+        'Choosing a caption file needs the machine that owns the project: pick '
+        'the .srt in the window, then the page follows the project it has open.',
+      );
     } on ProjectSafStorageException catch (error) {
       _showUnavailable(error.message);
     } on ProjectGatewayException catch (error) {
@@ -5825,6 +5834,11 @@ class _AppShellState extends State<AppShell> {
       if (mounted) {
         setState(() => _projectNotice = 'Caption file exported.');
       }
+    } on UnsupportedError {
+      _showUnavailable(
+        'Saving a caption file needs the machine that owns the project: export '
+        'it in the window.',
+      );
     } on ProjectSafStorageException catch (error) {
       _showUnavailable(error.message);
     } catch (_) {

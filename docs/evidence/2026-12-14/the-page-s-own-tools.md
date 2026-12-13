@@ -68,6 +68,22 @@ Reinforced` was typed into the focused textarea, `Add` was pressed, and
 `/project/timeline/tracks[2]/clips[0]/content/text` is "Opencut Reinforced" —
 a title on T1, added and saved from the page.
 
+## Captions, chosen nowhere
+
+The Text tool's `Import captions…` (`160,321`) and `Export captions…` (`160,361`)
+both opened a picker that a browser cannot have: the web picker throws
+`UnsupportedError('a browser cannot pick a caption file on the host')`, which fell
+into the generic catch and read "The selected caption file could not be imported"
+— as if a file had been chosen and failed. Both flows now catch `UnsupportedError`
+first and say what is true: "Choosing a caption file needs the machine that owns
+the project: pick the .srt in the window, then the page follows the project it has
+open" and "Saving a caption file needs the machine that owns the project: export it
+in the window". Measured after the rebuild: the first appears on `Import
+captions…`; the second appears after `Export captions…` → the format dialog
+(`SubRip (.srt)` `548`, `WebVTT (.vtt)` `596`, `Cancel`/`Continue` `668`) →
+`Continue`. The widget lane's "a caption chosen nowhere says why on the page"
+pins the import sentence.
+
 ## The Audio tool, and the crash that its first click caused
 
 The Audio tool (`135,119`) offers `Add audio track` (`160,241`), `Import audio or

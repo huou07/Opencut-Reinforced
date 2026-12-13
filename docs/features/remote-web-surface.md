@@ -157,6 +157,11 @@ item now states its label, and the title sheet's textarea takes real typing:
 (`docs/evidence/2026-12-14/titles-from-the-browser.md`). The compositor drawing
 that title in preview and export was not separately measured.
 
+Caption import and export answer on the page instead of claiming a chosen file
+failed: both say they need the machine that owns the project (the picker and the
+save are host paths), and the format dialog still opens so a person sees what
+would be written.
+
 Narration, music and recording answer on the page rather than crashing: the Audio
 tool's three generation flows state that they need the machine that owns the
 project (the local speech server and recorder write beside it), which is where
