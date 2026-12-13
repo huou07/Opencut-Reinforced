@@ -1,0 +1,32 @@
+# A browser export, from the sheet to a downloaded file
+
+Date: 2026-12-14. Host: the Debian development host. Project:
+`/home/huou07/or-demo/demo.orproj` (one 5 s clip). Page:
+`http://127.0.0.1:8737/`.
+
+The whole browser export loop ran in one session:
+
+```
+page       select the clip → Control+E opens the sheet (726,294 468×613)
+click      Continue (1082,851 88×32)
+POST       /api/export/start → 200 {"succeeded":true,"message":"Export queued.", "job":{…}}
+POST       /api/export/status → job.state "succeeded"
+receipt    "Exported Demo.mp4" — "This delivery is already this render byte for
+           byte, so nothing was encoded again."
+click      the receipt's action (68×18 at the snackbar's left edge)
+download   Demo.mp4 — 6,576,755 bytes, ffprobe duration 5.013 s
+```
+
+Two findings came out of it. The reuse is real and correct: the sheet offered the
+delivery the project already carried, the host said so in words, and no second
+encode ran. And the receipt's action was reachable by mouse but announced no
+label: the page's semantics tree had a `button` with `aria-label: null`
+where the visible text was "Download". `OrSnackBar` now states the label on the
+action rather than relying on the child's text (a snackbar wraps its content in a
+way that dropped it), and
+`apps/or_app/test/widget_test.dart`'s "a snackbar action announces its own label"
+holds the node's label.
+
+The one blind step left is which preset row in the sheet selects which profile;
+the run above used the sheet's defaults (H.264, the sheet's own resolution), and
+driveability of the profile rows is still unmeasured.

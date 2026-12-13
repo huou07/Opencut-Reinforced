@@ -12916,6 +12916,32 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a snackbar action announces its own label', (tester) async {
+    // The page probe on 2026-12-14 found the receipt's Download action as a
+    // 68x18 button with a null accessibility label — the visible text never
+    // reached the semantics tree inside a snackbar. Measured here on the node
+    // the reader would announce.
+    _setViewport(tester, const Size(1440, 900));
+    final gateway = _FakeProjectGateway();
+    await _mount(tester, gateway: gateway);
+    final handle = tester.ensureSemantics();
+    OrSnackBar.show(
+      tester.element(find.byType(Scaffold).first),
+      'Exported Demo.mp4',
+      actionLabel: 'Download',
+      onAction: () {},
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    final node = tester.getSemantics(
+      find.byKey(const ValueKey('or-snackbar-action')),
+    );
+    // The node carries the message and the action's own word; what matters for a
+    // reader is that the action is announced, not that it is anonymous.
+    expect(node.label, contains('Download'));
+    handle.dispose();
+  });
+
   testWidgets('candidate recovery offers recover discard and cancel', (
     tester,
   ) async {

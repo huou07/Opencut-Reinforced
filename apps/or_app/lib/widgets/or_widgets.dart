@@ -74,16 +74,26 @@ class OrSnackBar {
             children: [
               Text(message, maxLines: 2, overflow: TextOverflow.ellipsis),
               if (actionLabel != null && onAction != null)
-                TextButton(
-                  key: const ValueKey('or-snackbar-action'),
-                  onPressed: onAction,
-                  style: TextButton.styleFrom(
-                    padding: EdgeInsets.zero,
-                    minimumSize: Size.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    foregroundColor: OrColors.selection,
+                // The visible text alone did not reach the semantics tree inside
+                // a snackbar: a page probe found the action as a 68x18 button
+                // with a null label (2026-12-14), so a screen reader would
+                // announce a button with nothing to say. The label is stated
+                // here instead of left to the child's text.
+                Semantics(
+                  button: true,
+                  label: actionLabel,
+                  excludeSemantics: true,
+                  child: TextButton(
+                    key: const ValueKey('or-snackbar-action'),
+                    onPressed: onAction,
+                    style: TextButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      foregroundColor: OrColors.selection,
+                    ),
+                    child: Text(actionLabel),
                   ),
-                  child: Text(actionLabel),
                 ),
             ],
           ),

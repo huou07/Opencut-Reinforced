@@ -137,10 +137,15 @@ handler); `Continue` runs the same export path. A browser export now reaches the
 host and completes: `POST /api/export/start` queued, `POST /api/export/status`
 reported `succeeded` at 150/150 frames with "This delivery is already this render
 byte for byte, so nothing was encoded again" — the job reused the existing
-delivery, which is why no new file appeared. Which rect selects which profile is
-still read by guesswork (a second pass that clicked a different preset row started
-no job); the sheet's Cancel and Continue rects are `1005,851 70×32` and
-`1082,851 88×32` in a `726,294 468×613` dialog at 1920×1200.
+delivery, which is why no new file appeared. The sheet's Cancel and Continue rects are
+`1005,851 70×32` and `1082,851 88×32` in a `726,294 468×613` dialog at
+1920×1200, and which rect selects which profile is still read by guesswork (a
+pass that clicked a different preset row started no job). Finishing the loop took
+one more click: the receipt's own action, a 68×18 button at the snackbar's left
+edge, downloaded `Demo.mp4` (6,576,755 bytes, 5.013 s) through
+`/api/export/download`. That button announced no label in the page's semantics
+tree, so `OrSnackBar` now wraps it in `Semantics(label: actionLabel)` and the
+widget lane pins the label.
 
 That export was blocked before by a real defect, not by the sheet: the page's
 gateway asked the host for 200-row pages while the core caps every paged read at
