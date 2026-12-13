@@ -130,9 +130,21 @@ name; whether the strip draws it in the page's layout is unmeasured.
 A plain (primary) click on the same lane does select: the inspector then lists the
 clip's own controls — "Playback speed", "Play backwards", "Hold this frame" — at
 `1608,148`, so most clip actions are reachable from a browser through the inspector.
-What is missing is the menu-only path. A later secondary click at the lane's measured
-centre (`528,880`, after the track rows moved to `y=872` in the page's layout) still
-left no menu rows, so the earlier misses were not only misplaced coordinates.
+
+A capture of the DOM's own `contextmenu` event during a right-click shows it reaching
+`FLUTTER-VIEW` with `defaultPrevented: false` (2026-12-14), and suppressing it from
+outside did not make the menu appear. The lane opens the menu from a `Listener` that
+tests `event.buttons & kSecondaryMouseButton`
+(`apps/or_app/lib/screens/editor_timeline_panel.dart:4135`), so a delivered secondary
+pointer event would reach it.
+
+The likeliest explanation is the probe's own harness: every measurement here enabled
+the page's semantics overlay first (clicking `flt-semantics-placeholder`) so labels
+could be read, and with that overlay on, clicks are translated into semantics
+actions — a primary click still selects, but a secondary click has no semantics
+action to carry it. Whether right-click works for a person using a normal browser
+(no screen reader, no semantics overlay) is therefore still unmeasured, and so is the
+Clip actions button, which no node labels.
 
 ## What it deliberately does not do
 
