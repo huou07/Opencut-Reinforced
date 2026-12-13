@@ -133,7 +133,12 @@ void main() {
   test('a preset writes its keyframes after the delay', () {
     final animation = motionPresets
         .firstWhere((preset) => preset.wire == 'fade-in')
-        .build(ProjectClipAnimation.empty, 0.4, 0.2);
+        .build(
+          ProjectClipAnimation.empty,
+          span: 0.4,
+          delay: 0.2,
+          clipSeconds: 0,
+        );
     expect(animation.opacityBasisPoints, hasLength(2));
     expect(animation.opacityBasisPoints.first.at.secondsForDisplay, 0.2);
     expect(animation.opacityBasisPoints.first.value, 0);

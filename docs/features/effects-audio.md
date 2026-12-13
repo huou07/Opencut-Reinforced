@@ -34,11 +34,14 @@ project file omits an empty animation, and validation rejects unsorted
 keyframes, offsets past the clip end, more than 64 keyframes per channel, and
 values outside the clip limits.
 
-Four motion presets write ordinary keyframes through the same command: Fade in
-(opacity), Slide up (position), Zoom in (scale) and Pop (a short scale bump).
-A preset replaces the keyframes on the channels it animates and leaves the rest
-alone, so it is a starting point that the chips can then be edited or cleared;
-the project file stores keyframes, never a preset name. Applying a preset is one
+Seven motion presets write ordinary keyframes through the same command. The
+entrances are Fade in (opacity), Slide up (position), Zoom in (scale) and Pop (a
+short scale bump); the exits beside them are Fade out, Zoom out and Slide down,
+and each exit reads the clip's own length so its last keyframe lands on the
+clip's end however long the clip is (a 0.4 s fade on a 12 s clip leaves 11.6 s
+untouched). A preset replaces the keyframes on the channels it animates and
+leaves the rest alone, so it is a starting point that the chips can then be
+edited or cleared; the project file stores keyframes, never a preset name. Applying a preset is one
 undoable command, so a single undo removes the keyframes it wrote. Copy and Paste in the
 same header move the channels that have keyframes onto another clip without
 touching that clip's static fields. A clip with any keyframe shows a diamond in
@@ -51,7 +54,7 @@ reused on a clip that already fades; the clipboard lives in the process and is
 never written to the project file. Graph editing and effect-parameter keyframes
 remain deferred.
 
-Stagger applies one of those presets across a multi-clip selection, each clip
+Stagger applies one of the entrances across a multi-clip selection, each clip
 starting a little later than the one before, so a row of titles enters as a
 cascade instead of together. The timeline's selection toolbar and the `A` key
 open the same dialog (preset and 0–0.5 s offset); the action writes each clip as

@@ -16951,6 +16951,51 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets("an exit preset lands on the clip's own end", (tester) async {
+    final gateway = _FakeProjectGateway();
+    final view = ProjectReadModel(
+      projectId: 'project-id',
+      projectInstanceId: 'instance-id',
+      revision: BigInt.zero,
+      name: 'Animation',
+      dirty: false,
+      descriptorPath: '/tmp/or-animation.json',
+    );
+    final session = _FakeSession('/tmp/or-animation.orproj', view);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: ClipAnimationPanel(
+              gateway: gateway,
+              session: session,
+              project: view,
+              trackId: 'track-1',
+              clipId: 'clip-1',
+              clipStart: ProjectRationalTime(BigInt.zero, 1),
+              clipDuration: ProjectRationalTime(BigInt.from(4), 1),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('animation-preset-fade-out')));
+    await tester.pumpAndSettle();
+
+    expect(gateway.updateAnimationCalls, 1);
+    final keyframes = gateway.lastAnimation.opacityBasisPoints;
+    expect(keyframes, hasLength(2));
+    expect(keyframes.first.value, 10000);
+    expect(keyframes.last.value, 0);
+    // Four seconds of clip with the 0.7 s ceiling: the fade starts at 3.3 s and
+    // finishes on the clip's end, not on a fixed offset from its start.
+    expect(keyframes.first.at.secondsForDisplay, closeTo(3.3, 0.001));
+    expect(keyframes.last.at.secondsForDisplay, closeTo(4.0, 0.001));
+    expect(tester.takeException(), isNull);
+  });
 }
 
 double _contrastRatio(Color foreground, Color background) {

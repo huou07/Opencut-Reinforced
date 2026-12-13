@@ -72,7 +72,14 @@ Future<StaggerOutcome> applyStagger({
         trackId: trackId,
         clipId: step.clipId,
       );
-      final next = preset.build(animation, step.spanSeconds, step.delaySeconds);
+      // The stagger applies entrances only; `motionExitPresets` are offered
+      // beside them and read the clip's end, which a cascade has no meaning for.
+      final next = preset.build(
+        animation,
+        span: step.spanSeconds,
+        delay: step.delaySeconds,
+        clipSeconds: 0,
+      );
       final result = await gateway.updateTimelineClipAnimation(
         session,
         current,

@@ -19,12 +19,15 @@ class MotionPreset {
   final String label;
 
   /// `current` keeps the channels the preset does not touch, `span` is how long
-  /// the entrance lasts, and `delay` moves it later from the clip's own start.
+  /// the animation lasts, `delay` moves it later from the clip's own start, and
+  /// `clipSeconds` is the clip's whole length, which an exit needs in order to
+  /// place its last keyframe on the clip's own end.
   final ProjectClipAnimation Function(
-    ProjectClipAnimation current,
-    double span,
-    double delay,
-  )
+    ProjectClipAnimation current, {
+    required double span,
+    required double delay,
+    required double clipSeconds,
+  })
   build;
 }
 
@@ -34,6 +37,15 @@ const List<MotionPreset> motionPresets = [
   MotionPreset(wire: 'slide-up', label: 'Slide up', build: slideUpMotion),
   MotionPreset(wire: 'zoom-in', label: 'Zoom in', build: zoomInMotion),
   MotionPreset(wire: 'pop', label: 'Pop', build: popMotion),
+];
+
+/// The exits the inspector offers beside the entrances. An exit reads the clip's
+/// own length, so its last keyframe lands on the clip's end rather than a fixed
+/// offset: a 0.4 s fade on a 12 s clip leaves 11.6 s untouched.
+const List<MotionPreset> motionExitPresets = [
+  MotionPreset(wire: 'fade-out', label: 'Fade out', build: fadeOutMotion),
+  MotionPreset(wire: 'zoom-out', label: 'Zoom out', build: zoomOutMotion),
+  MotionPreset(wire: 'slide-down', label: 'Slide down', build: slideDownMotion),
 ];
 
 /// A keyframe at [at] seconds from the clip start, in the millisecond basis the
@@ -60,10 +72,11 @@ const double minimumStaggerSpan = 0.05;
 const double maximumStaggerSpan = 0.7;
 
 ProjectClipAnimation fadeInMotion(
-  ProjectClipAnimation current,
-  double span,
-  double delay,
-) => current.copyWith(
+  ProjectClipAnimation current, {
+  required double span,
+  required double delay,
+  required double clipSeconds,
+}) => current.copyWith(
   opacityBasisPoints: [
     motionKeyframe(delay, 0, ProjectKeyframeEasing.easeOut),
     motionKeyframe(delay + span, 10000, ProjectKeyframeEasing.linear),
@@ -71,10 +84,11 @@ ProjectClipAnimation fadeInMotion(
 );
 
 ProjectClipAnimation slideUpMotion(
-  ProjectClipAnimation current,
-  double span,
-  double delay,
-) => current.copyWith(
+  ProjectClipAnimation current, {
+  required double span,
+  required double delay,
+  required double clipSeconds,
+}) => current.copyWith(
   yMilliCanvas: [
     motionKeyframe(delay, 120, ProjectKeyframeEasing.easeOut),
     motionKeyframe(delay + span, 0, ProjectKeyframeEasing.linear),
@@ -82,10 +96,11 @@ ProjectClipAnimation slideUpMotion(
 );
 
 ProjectClipAnimation zoomInMotion(
-  ProjectClipAnimation current,
-  double span,
-  double delay,
-) => current.copyWith(
+  ProjectClipAnimation current, {
+  required double span,
+  required double delay,
+  required double clipSeconds,
+}) => current.copyWith(
   scaleXMilli: [
     motionKeyframe(delay, 850, ProjectKeyframeEasing.easeOut),
     motionKeyframe(delay + span, 1000, ProjectKeyframeEasing.linear),
@@ -97,10 +112,11 @@ ProjectClipAnimation zoomInMotion(
 );
 
 ProjectClipAnimation popMotion(
-  ProjectClipAnimation current,
-  double span,
-  double delay,
-) => current.copyWith(
+  ProjectClipAnimation current, {
+  required double span,
+  required double delay,
+  required double clipSeconds,
+}) => current.copyWith(
   scaleXMilli: [
     motionKeyframe(delay, 1000, ProjectKeyframeEasing.easeOut),
     motionKeyframe(delay + span / 2, 1120, ProjectKeyframeEasing.easeInOut),
@@ -112,6 +128,60 @@ ProjectClipAnimation popMotion(
     motionKeyframe(delay + span, 1000, ProjectKeyframeEasing.linear),
   ],
 );
+
+
+/// Where an exit starts: the last `span` of the clip, moved earlier by `delay`.
+double exitStart(double clipSeconds, double span, double delay) =>
+    math.max(0, clipSeconds - span - delay);
+
+ProjectClipAnimation fadeOutMotion(
+  ProjectClipAnimation current, {
+  required double span,
+  required double delay,
+  required double clipSeconds,
+}) {
+  final start = exitStart(clipSeconds, span, delay);
+  return current.copyWith(
+    opacityBasisPoints: [
+      motionKeyframe(start, 10000, ProjectKeyframeEasing.linear),
+      motionKeyframe(start + span, 0, ProjectKeyframeEasing.easeIn),
+    ],
+  );
+}
+
+ProjectClipAnimation zoomOutMotion(
+  ProjectClipAnimation current, {
+  required double span,
+  required double delay,
+  required double clipSeconds,
+}) {
+  final start = exitStart(clipSeconds, span, delay);
+  return current.copyWith(
+    scaleXMilli: [
+      motionKeyframe(start, 1000, ProjectKeyframeEasing.linear),
+      motionKeyframe(start + span, 850, ProjectKeyframeEasing.easeIn),
+    ],
+    scaleYMilli: [
+      motionKeyframe(start, 1000, ProjectKeyframeEasing.linear),
+      motionKeyframe(start + span, 850, ProjectKeyframeEasing.easeIn),
+    ],
+  );
+}
+
+ProjectClipAnimation slideDownMotion(
+  ProjectClipAnimation current, {
+  required double span,
+  required double delay,
+  required double clipSeconds,
+}) {
+  final start = exitStart(clipSeconds, span, delay);
+  return current.copyWith(
+    yMilliCanvas: [
+      motionKeyframe(start, 0, ProjectKeyframeEasing.linear),
+      motionKeyframe(start + span, 120, ProjectKeyframeEasing.easeIn),
+    ],
+  );
+}
 
 /// One clip's place in a staggered entrance.
 class StaggerStep {

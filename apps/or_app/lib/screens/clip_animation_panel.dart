@@ -238,8 +238,16 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
   }
 
   Future<void> _applyPreset(MotionPreset preset) async {
-    final span = motionSpanFor(widget.clipDuration.secondsForDisplay);
-    await _save(preset.build(_animation, span, 0));
+    final clipSeconds = widget.clipDuration.secondsForDisplay;
+    final span = motionSpanFor(clipSeconds);
+    await _save(
+      preset.build(
+        _animation,
+        span: span,
+        delay: 0,
+        clipSeconds: clipSeconds,
+      ),
+    );
   }
 
   @override
@@ -336,6 +344,14 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
           runSpacing: OrSpacing.x1,
           children: [
             for (final preset in motionPresets)
+              ActionChip(
+                key: ValueKey('animation-preset-${preset.wire}'),
+                label: Text(preset.label),
+                onPressed: widget.enabled && !_saving
+                    ? () => unawaited(_applyPreset(preset))
+                    : null,
+              ),
+            for (final preset in motionExitPresets)
               ActionChip(
                 key: ValueKey('animation-preset-${preset.wire}'),
                 label: Text(preset.label),

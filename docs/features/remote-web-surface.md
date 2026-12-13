@@ -77,7 +77,10 @@ switch off releases the port immediately.
   working factor, and the edit lands on the project revision the host owns. A
   refusal (no sequence rate, no picture, stale revision) answers its own code.
 - **Inspector** — the selected clip's name, its track as `V1`/`A1`, start and
-  duration, read from the timeline model the page already has.
+  duration, read from the timeline model the page already has. Its cards are the
+  window's, including the animation card and its seven motion presets; on a
+  browser window the card sits below the inspector's scroll, so a narrow screen
+  reaches it by scrolling that column.
 - **Editing verbs** — undo, redo, cut at the playhead and delete the selected clip,
   sent as the application's own `history.undo`, `history.redo`, `timeline.clip.split`
   and `timeline.clip.delete` commands. The chords are the desktop window's, and all of
