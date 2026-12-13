@@ -44,6 +44,21 @@ to read back. Everything the transcript reports — keys tapped, labels seen,
 timing — still comes from the real app, so behavioural evidence is complete and
 only the pixels are missing.
 
+On Debian, `FFMPEG_INSTALL_PREFIX` is not enough for a Linux run: the harness
+prepends the prefix's `bin` to `PATH` for Windows, and a Linux build links the
+FFmpeg shared objects, so `LD_LIBRARY_PATH` must name the prefix's `lib` in the
+environment that starts `or_ui.py`. Without it the app dies in `setUpAll` with
+`Failed to load dynamic library 'libor_app_bridge.so': libavutil.so.60: cannot
+open shared object file`, which reads as a broken scenario rather than a missing
+library. Measured on Debian 2026-12-13:
+
+```sh
+export PATH="$HOME/.cargo/bin:$HOME/or-build/flutter/bin:$PATH"
+export LD_LIBRARY_PATH="$HOME/or-build/ffmpeg-8.1.3-install/lib"
+export FFMPEG_INSTALL_PREFIX="$HOME/or-build/ffmpeg-8.1.3-install"
+python3 scripts/or_ui.py run scripts/ui_scenarios/editor-journey.json
+```
+
 Before any Windows run, clear the native-asset temp target the Flutter build
 leaves behind: a stale `%LOCALAPPDATA%\Temp\frb_native_assets_*` makes the run
 stop at `Building native assets failed` with no test line, which reads as a code

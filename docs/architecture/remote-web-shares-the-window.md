@@ -2,11 +2,18 @@
 
 Last reviewed: 2026-12-13
 
-Status: in progress. S1's first slice has shipped: `crates/or_web` serves a staged
-Flutter web build, the browser drives the host's own window through the shared
-gateway, and playback, seeking, stepping, undo and save were measured end to end
-in a browser. The purpose-built page is still what `/` serves when no build is
-staged, and S2's parity lanes have not run, so S3 is not due yet.
+Status: in progress. `crates/or_web` serves a staged Flutter web build, so the
+page is the window's own widget tree. Measured end to end in a browser, on the
+host's own core: playback, seeking and stepping; undo, save and the timeline
+verbs; export + download (byte-identical to the host's file); media import by
+upload (`POST /api/media/upload` → `<project dir>/imports/` → the window's probe
+and `media.add`); and OTIO export, whose download was imported back by
+`or project import-otio`. The purpose-built page is still what `/` serves when no
+build is staged. Next on the frontier, in the order a person meets them: OTIO
+import from the GUI (`or project import-otio` is the supported path today), the
+media artefacts a timeline needs to draw thumbnails and waveforms, transcription
+and composition routes, and the recovery verbs. See "What a browser person hits
+next" below for the method counts.
 
 ## The request
 
