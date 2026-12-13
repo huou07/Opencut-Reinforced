@@ -8946,6 +8946,179 @@ fn a_sequence_can_be_filled_without_leaving_the_sequence() {
     );
 }
 
+/// A cut on a real clip, delivered by a headless host: import, insert, split,
+/// ripple-delete the tail, export, read the result back.
+///
+/// Each verb has its own lane; this one is the chain a person actually performs,
+/// so a duration that survives split but not ripple (or a delivery whose audio is
+/// longer than its picture) fails here rather than in a project. The source is the
+/// tracked 720p24 fixture, decoded by the in-process reader and encoded by the
+/// linked writer, so the whole path an edit takes is exercised.
+#[test]
+fn a_cut_on_a_real_clip_is_delivered_through_a_headless_host() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../or_media/tests/fixtures/long720_h264_aac.mp4");
+    if !fixture.is_file() {
+        eprintln!("skipping: the cut lane needs the tracked 720p fixture");
+        return;
+    }
+    let directory = TestDirectory::new();
+    let project = directory.0.join("cut.orproj");
+    let descriptor = directory.0.join("endpoint.json");
+    let destination = directory.0.join("cut.mkv");
+    create_project(&project, "A cut");
+    let json = |output: Output| -> Value {
+        assert!(
+            output.status.success(),
+            "`or` failed: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).expect("one JSON result")
+    };
+
+    json(cli(path_args(
+        &["timeline", "set-frame-rate"],
+        "--project",
+        &project,
+        &["--rate", "24/1", "--json"],
+    )));
+    json(cli(path_args(
+        &["timeline", "set-canvas"],
+        "--project",
+        &project,
+        &["--width", "1280", "--height", "720", "--json"],
+    )));
+    let added = json(cli(path_args(
+        &["media", "add"],
+        "--project",
+        &project,
+        &["--source", fixture.to_str().unwrap(), "--json"],
+    )));
+    let media = added["command"]["change_set"]["changes"][0]["item"]["id"]
+        .as_str()
+        .expect("a media id")
+        .to_owned();
+    let track = json(cli(path_args(
+        &["timeline", "add-track"],
+        "--project",
+        &project,
+        &["--kind", "video", "--json"],
+    )))["command"]["change_set"]["changes"][0]["track_id"]
+        .as_str()
+        .expect("a track id")
+        .to_owned();
+    const HEAD: &str = "11111111-2222-4333-8444-555555555555";
+    const TAIL: &str = "99999999-8888-4777-8666-555555555555";
+    json(cli(path_args(
+        &["timeline", "insert-clip"],
+        "--project",
+        &project,
+        &[
+            "--track", &track, "--media", &media, "--at", "0/1",
+            "--source-start", "0/1", "--duration", "6/1", "--id", HEAD, "--json",
+        ],
+    )));
+    json(cli(path_args(
+        &["timeline", "split-clip"],
+        "--project",
+        &project,
+        &["--clip", HEAD, "--at", "2/1", "--id", TAIL, "--json"],
+    )));
+    json(cli(path_args(
+        &["timeline", "ripple-delete-clip"],
+        "--project",
+        &project,
+        &["--clip", TAIL, "--json"],
+    )));
+    let clips = json(cli(path_args(
+        &["timeline", "clips"],
+        "--project",
+        &project,
+        &["--track", &track, "--json"],
+    )));
+    let items = clips["timeline_clip_page_v2"]["items"]
+        .as_array()
+        .expect("clip items");
+    assert_eq!(items.len(), 1, "ripple delete leaves one clip: {clips}");
+    assert_eq!(
+        items[0]["timeline_duration"]["numerator"], 2,
+        "the remaining clip is the first two seconds: {clips}"
+    );
+    assert_eq!(
+        items[0]["timeline_duration"]["denominator"], 1,
+        "and it is two whole seconds: {clips}"
+    );
+
+    let (server, _token) = start_server(&project, &descriptor);
+    let output = cli(attach_args(
+        &["export", "start"],
+        &descriptor,
+        &[
+            "--destination",
+            destination.to_str().unwrap(),
+            "--profile",
+            "matroska_ffv1_pcm_s16le",
+            "--json",
+        ],
+    ));
+    drop(server);
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    if stdout.contains("no Vulkan device") || stdout.contains("adapter") {
+        eprintln!("skipping: this host offers no Vulkan device to render with");
+        return;
+    }
+    assert!(
+        output.status.success(),
+        "the delivery failed: {stdout} {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_str(&stdout).expect("one JSON export report");
+    assert_eq!(report["job"]["state"], "succeeded", "{report}");
+
+    let probed = json(cli(path_args(
+        &["media", "probe"],
+        "--file",
+        &destination,
+        &["--json"],
+    )));
+    let seconds = |time: &Value| -> f64 {
+        let numerator = time["numerator"].as_f64().unwrap_or(0.0);
+        let denominator = time["denominator"].as_f64().unwrap_or(1.0);
+        numerator / denominator
+    };
+    let duration = seconds(&probed["duration"]);
+    assert!(
+        (duration - 2.0).abs() <= 0.06,
+        "the delivery is the length of the cut, not the source: {duration} s"
+    );
+    let streams = probed["streams"].as_array().expect("streams");
+    let video = streams
+        .iter()
+        .find(|stream| stream["kind"] == "video")
+        .expect("a picture");
+    assert_eq!(video["metadata"]["codec_name"], "ffv1");
+    assert_eq!(video["metadata"]["width"], 1280);
+    assert_eq!(video["metadata"]["height"], 720);
+    assert_eq!(video["metadata"]["average_frame_rate"]["numerator"], 24);
+    let audio = streams
+        .iter()
+        .find(|stream| stream["kind"] == "audio")
+        .expect("the source's audio survives the cut");
+    assert_eq!(audio["metadata"]["codec_name"], "pcm_s16le");
+    assert_eq!(audio["metadata"]["sample_rate"], 48000);
+    // A Matroska stream carries no duration tag, so only a container that reports
+    // one per stream is measured here; the delivery's own length was already
+    // compared with the cut above.
+    if audio["metadata"]["duration"].is_object() {
+        let audio_seconds = seconds(&audio["metadata"]["duration"]);
+        assert!(
+            (audio_seconds - duration).abs() <= 0.1,
+            "the audio is the picture's length within a tenth: {audio_seconds} s against {duration} s"
+        );
+    }
+}
+
 /// A headless host delivers: `session serve` plus `export start --attach` writes a
 /// playable file with no app open.
 ///

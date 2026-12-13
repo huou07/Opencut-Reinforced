@@ -7497,6 +7497,34 @@ fn required_path(options: &Options, flag: &str, json: bool) -> Result<PathBuf, C
         .ok_or_else(|| CliError::usage(json, format!("{flag} requires a path")))
 }
 
+/// Refuses a flag where a value belongs, and says which two flags were involved.
+///
+/// `--media --at 0/1` used to consume `--at` as the media id and report
+/// `unknown option: 0/1` two words later, which points at the wrong token: a
+/// caller reading it changes `0/1` instead of the flag that lost its value. Any
+/// value equal to one of THIS action's own flags is a missing value, so the
+/// answer names both flags and stops before the confusing one.
+fn refuse_a_flag_as_a_value(
+    json: bool,
+    key: &str,
+    value: &OsStr,
+    value_flags: &[&str],
+    repeated_flags: &[&str],
+    boolean_flags: &[&str],
+) -> Result<(), CliError> {
+    let Some(next) = value.to_str() else {
+        return Ok(());
+    };
+    if value_flags.contains(&next) || repeated_flags.contains(&next) || boolean_flags.contains(&next)
+    {
+        return Err(CliError::usage(
+            json,
+            format!("{key} requires a value; {next} is the next option"),
+        ));
+    }
+    Ok(())
+}
+
 /// A verb that takes nothing but `--json` names the word it did not understand.
 ///
 /// `or commands extra` answered `unexpected argument` and stopped: the word was
@@ -7585,6 +7613,7 @@ impl Options {
                 let value = args
                     .get(index + 1)
                     .ok_or_else(|| CliError::usage(json, format!("{key} requires a value")))?;
+                refuse_a_flag_as_a_value(json, key, value, value_flags, repeated_flags, boolean_flags)?;
                 options
                     .repeated
                     .entry(key.to_owned())
@@ -7597,6 +7626,7 @@ impl Options {
                 let value = args
                     .get(index + 1)
                     .ok_or_else(|| CliError::usage(json, format!("{key} requires a value")))?;
+                refuse_a_flag_as_a_value(json, key, value, value_flags, repeated_flags, boolean_flags)?;
                 if options
                     .values
                     .insert(key.to_owned(), value.clone())

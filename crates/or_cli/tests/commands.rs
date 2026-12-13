@@ -29,6 +29,30 @@ fn spawn(args: &[&str]) -> Output {
         .expect("run or executable")
 }
 
+/// A flag where a value belongs names both flags, not the token two words later.
+///
+/// `--media --at 0/1` consumed `--at` as the media id and answered `unknown
+/// option: 0/1`, so the caller was told to look at the argument that was fine.
+#[test]
+fn a_missing_value_names_the_flag_that_swallowed_the_next_one() {
+    let output = spawn(&[
+        "timeline",
+        "insert-clip",
+        "--track",
+        "T",
+        "--media",
+        "--at",
+        "0/1",
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(2), "{}", String::from_utf8_lossy(&output.stdout));
+    let value: Value = serde_json::from_slice(&output.stdout).expect("a JSON refusal");
+    assert_eq!(
+        value["error"]["message"],
+        "--media requires a value; --at is the next option"
+    );
+}
+
 /// Prints what one import probe costs end to end, which is the number the media
 /// library's per-source cost is made of.
 ///
