@@ -42,7 +42,15 @@ clip's end however long the clip is (a 0.4 s fade on a 12 s clip leaves 11.6 s
 untouched). Pulse loop is neither an entrance nor an exit: it repeats a short
 scale beat across the clip, splitting the clip into whole cycles so the last beat
 lands on its end, and it drops to a coarser cycle rather than exceed the 64
-keyframes a channel allows (a ten-minute clip keeps 31 beats). A preset replaces the keyframes on the channels it animates and
+keyframes a channel allows (a ten-minute clip keeps 31 beats). Beside the presets, **Repeat to end** and **Ping-pong to end** tile the
+keyframes a clip already has until they reach its end: the repeat restarts the
+pattern at each copy's end, and the ping-pong plays it backwards between copies
+so two copies meet on one value. A repeated copy's restart cannot share an
+instant with the previous copy's last keyframe, so it starts a millisecond later
+rather than write an illegal duplicate; a copy cut by the clip's end holds its
+last value to the end, and a pattern that would need more than 64 keyframes is
+refused with a line under the buttons instead of being truncated.
+A preset replaces the keyframes on the channels it animates and
 leaves the rest alone, so it is a starting point that the chips can then be
 edited or cleared; the project file stores keyframes, never a preset name. Applying a preset is one
 undoable command, so a single undo removes the keyframes it wrote. Copy and Paste in the

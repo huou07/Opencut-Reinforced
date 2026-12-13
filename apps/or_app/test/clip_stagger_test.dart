@@ -233,6 +233,75 @@ void main() {
     expect(animation.scaleXMilli.last.at, motionTime(0.4));
   });
 
+  test('a repeated pattern restarts at every seam and holds its end', () {
+    final fade = ProjectClipAnimation(
+      opacityBasisPoints: [
+        motionKeyframe(0, 0, ProjectKeyframeEasing.easeOut),
+        motionKeyframe(1, 10000, ProjectKeyframeEasing.linear),
+      ],
+    );
+    final tiled = loopPatternMotion(fade, clipSeconds: 3.5, mirror: false)!;
+    final opacity = tiled.opacityBasisPoints;
+    // The restart cannot share an instant with the previous copy's end, so it
+    // starts a millisecond later; the pattern ends held on the clip's own end.
+    expect(opacity, hasLength(8));
+    expect(opacity.last.at, motionTime(3.5));
+    expect(opacity.last.value, 0);
+    expect(opacity[1].value, 10000);
+    expect(opacity[2].value, 0);
+    for (var i = 1; i < opacity.length; i += 1) {
+      expect(
+        opacity[i].at.secondsForDisplay,
+        greaterThan(opacity[i - 1].at.secondsForDisplay),
+      );
+    }
+  });
+
+  test('a ping-ponged pattern meets itself on the same value', () {
+    final fade = ProjectClipAnimation(
+      opacityBasisPoints: [
+        motionKeyframe(0, 0, ProjectKeyframeEasing.easeOut),
+        motionKeyframe(1, 10000, ProjectKeyframeEasing.linear),
+      ],
+    );
+    final tiled = loopPatternMotion(fade, clipSeconds: 3.5, mirror: true)!;
+    final opacity = tiled.opacityBasisPoints;
+    expect(opacity, hasLength(5));
+    expect(opacity.map((frame) => frame.value).toList(), [0, 10000, 0, 10000, 10000]);
+    expect(opacity.last.at, motionTime(3.5));
+  });
+
+  test('a pattern that cannot fit the keyframe cap is refused, not truncated', () {
+    final fade = ProjectClipAnimation(
+      opacityBasisPoints: [
+        motionKeyframe(0, 0, ProjectKeyframeEasing.easeOut),
+        motionKeyframe(0.5, 10000, ProjectKeyframeEasing.linear),
+      ],
+    );
+    expect(loopPatternMotion(fade, clipSeconds: 60, mirror: false), isNull);
+  });
+
+  test('a clip with nothing to repeat keeps its animation untouched', () {
+    final single = ProjectClipAnimation(
+      scaleXMilli: [motionKeyframe(0, 900, ProjectKeyframeEasing.linear)],
+    );
+    expect(
+      identical(loopPatternMotion(single, clipSeconds: 4, mirror: false), single),
+      isTrue,
+    );
+    expect(
+      identical(
+        loopPatternMotion(
+          const ProjectClipAnimation(),
+          clipSeconds: 4,
+          mirror: false,
+        ),
+        const ProjectClipAnimation(),
+      ),
+      isTrue,
+    );
+  });
+
   test('a refused result carries its own message', () async {
     final fake = _FakeAnimationGateway(failOnClipId: 'a', failWithResult: true);
     final outcome = await applyStagger(

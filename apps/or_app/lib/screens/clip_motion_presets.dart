@@ -243,6 +243,104 @@ ProjectClipAnimation pulseLoopMotion(
   return current.copyWith(scaleXMilli: x, scaleYMilli: y);
 }
 
+/// Tiles the keyframes already on a clip so the pattern runs to the clip's end.
+///
+/// A repeated pattern restarts at the point where the previous copy ended; a
+/// mirrored one plays it backwards between copies, so two copies meet on the
+/// same value and the motion does not jump at the seam. Keyframes past the clip's
+/// end are dropped, and a pattern that would need more than 64 keyframes on any
+/// channel leaves the clip untouched (returns null) instead of truncating motion
+/// into a visible jump.
+ProjectClipAnimation? loopPatternMotion(
+  ProjectClipAnimation current, {
+  required double clipSeconds,
+  required bool mirror,
+}) {
+  final tracks = <List<ProjectKeyframe>>[
+    current.opacityBasisPoints,
+    current.xMilliCanvas,
+    current.yMilliCanvas,
+    current.scaleXMilli,
+    current.scaleYMilli,
+    current.rotationMilliDegrees,
+    current.maskCentreXBasisPoints,
+    current.maskCentreYBasisPoints,
+    current.maskWidthBasisPoints,
+    current.maskHeightBasisPoints,
+    current.maskRotationMilliDegrees,
+  ];
+  final tiled = <List<ProjectKeyframe>>[];
+  var changed = false;
+  for (final track in tracks) {
+    final next = _tileTrack(track, clipSeconds, mirror);
+    if (next == null) return null;
+    tiled.add(next);
+    changed = changed || next.length != track.length;
+  }
+  if (!changed) return current;
+  return ProjectClipAnimation(
+    opacityBasisPoints: tiled[0],
+    xMilliCanvas: tiled[1],
+    yMilliCanvas: tiled[2],
+    scaleXMilli: tiled[3],
+    scaleYMilli: tiled[4],
+    rotationMilliDegrees: tiled[5],
+    maskCentreXBasisPoints: tiled[6],
+    maskCentreYBasisPoints: tiled[7],
+    maskWidthBasisPoints: tiled[8],
+    maskHeightBasisPoints: tiled[9],
+    maskRotationMilliDegrees: tiled[10],
+  );
+}
+
+List<ProjectKeyframe>? _tileTrack(
+  List<ProjectKeyframe> track,
+  double clipSeconds,
+  bool mirror,
+) {
+  if (track.length < 2) return track;
+  final first = track.first.at.secondsForDisplay;
+  final last = track.last.at.secondsForDisplay;
+  final span = last - first;
+  if (!span.isFinite || span <= 0 || !(clipSeconds > first)) return track;
+  final out = <ProjectKeyframe>[];
+  for (var copy = 0; copy < 4096; copy += 1) {
+    final base = first + copy * span;
+    if (base >= clipSeconds + 1e-9) break;
+    final forwards = !mirror || copy.isEven;
+    final source = forwards ? track : track.reversed;
+    for (final frame in source) {
+      var at = base +
+          (forwards
+              ? frame.at.secondsForDisplay - first
+              : last - frame.at.secondsForDisplay);
+      if (at > clipSeconds + 1e-9) continue;
+      if (out.isNotEmpty &&
+          (out.last.at.secondsForDisplay - at).abs() < 1e-9) {
+        // Two copies share an instant. A mirrored copy meets the previous one on
+        // the same value, so the shared frame is written once; a repeated copy
+        // restarts on a different value, which cannot occupy the same instant —
+        // it starts a millisecond later, as a visible cut rather than an
+        // illegal duplicate.
+        if (out.last.value == frame.value || mirror) continue;
+        at += 0.001;
+        if (at > clipSeconds + 1e-9) continue;
+      }
+      out.add(motionKeyframe(at, frame.value, frame.easing));
+    }
+  }
+  if (out.length < 2) return track;
+  // A copy cut by the clip's end leaves the pattern mid-way: hold its last value
+  // to the end so the motion stops where it reached instead of snapping back.
+  if (out.last.at.secondsForDisplay < clipSeconds - 1e-9) {
+    out.add(
+      motionKeyframe(clipSeconds, out.last.value, ProjectKeyframeEasing.linear),
+    );
+  }
+  if (out.length > 64) return null;
+  return out;
+}
+
 /// One clip's place in a staggered entrance.
 class StaggerStep {
   const StaggerStep({

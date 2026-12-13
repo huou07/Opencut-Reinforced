@@ -59,6 +59,7 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
   /// behind the first.
   bool _tracking = false;
   ProjectClipTracking? _tracked;
+  String? _patternProblem;
 
   @override
   void initState() {
@@ -237,6 +238,27 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
     }
   }
 
+
+  Future<void> _loopPattern({required bool mirror}) async {
+    final next = loopPatternMotion(
+      _animation,
+      clipSeconds: _clipSeconds,
+      mirror: mirror,
+    );
+    if (next == null) {
+      setState(() {
+        _patternProblem =
+            'The pattern would exceed 64 keyframes before the clip ends. '
+            'Shorten the clip or the pattern, or delete a channel first.';
+      });
+      return;
+    }
+    setState(() {
+      _patternProblem = null;
+    });
+    await _save(next);
+  }
+
   Future<void> _applyPreset(MotionPreset preset) async {
     final clipSeconds = widget.clipDuration.secondsForDisplay;
     final span = motionSpanFor(clipSeconds);
@@ -372,6 +394,49 @@ class _ClipAnimationPanelState extends State<ClipAnimationPanel> {
               ),
           ],
         ),
+        const SizedBox(height: OrSpacing.x2),
+        Text(
+          'PATTERN',
+          style: TextStyle(
+            color: OrColors.textMuted,
+            fontSize: OrType.tinySize,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        Text(
+          'Tiles the keyframes this clip already has so they run to its end.',
+          style: TextStyle(
+            color: OrColors.textMuted,
+            fontSize: OrType.tinySize,
+          ),
+        ),
+        const SizedBox(height: OrSpacing.x1),
+        Wrap(
+          spacing: OrSpacing.x1,
+          runSpacing: OrSpacing.x1,
+          children: [
+            ActionChip(
+              key: const ValueKey('animation-loop-repeat'),
+              label: const Text('Repeat to end'),
+              onPressed: widget.enabled && !_saving && !_animation.isEmpty
+                  ? () => unawaited(_loopPattern(mirror: false))
+                  : null,
+            ),
+            ActionChip(
+              key: const ValueKey('animation-loop-mirror'),
+              label: const Text('Ping-pong to end'),
+              onPressed: widget.enabled && !_saving && !_animation.isEmpty
+                  ? () => unawaited(_loopPattern(mirror: true))
+                  : null,
+            ),
+          ],
+        ),
+        if (_patternProblem != null)
+          Text(
+            _patternProblem!,
+            key: const ValueKey('animation-loop-problem'),
+            style: TextStyle(color: OrColors.danger, fontSize: OrType.tinySize),
+          ),
         Text(
           'A preset replaces the keyframes on the channels it animates.',
           style: TextStyle(

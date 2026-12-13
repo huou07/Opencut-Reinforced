@@ -10,6 +10,7 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 
 | Receipt | Read it when | Filepath |
 |---|---|---|
+| Loop the pattern on the page | you are changing the repeat/ping-pong tiling, the animation card, or a page probe; the repeated copy restarts 1 ms later because the validator refuses two keyframes on one instant | `docs/evidence/2026-12-14/the-loop-the-pattern-on-the-page.md` |
 | The pulse loop on the page | you are changing the loop preset or the animation validator; a first version wrote duplicate timestamps and the page got 409 INVALID_ARGUMENTS, and the fixed one saves 15 keyframes ending on 5/1 | `docs/evidence/2026-12-14/the-pulse-loop-on-the-page.md` |
 | The exit presets on the page | you are changing the animation presets or the page's inspector; it shows the page writing Fade out's two keyframes (4.3 s → 5.0 s on a 5 s clip) and the saved project file | `docs/evidence/2026-12-14/the-exit-presets-on-the-page.md` |
 | The native journey still passes | you are judging whether a change broke the real editor beyond the widget lane; it runs the bounded preflight on `d17ada6c` and prints the build and the pass | `docs/evidence/2026-12-14/the-native-journey-still-passes.md` |

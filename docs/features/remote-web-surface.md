@@ -205,6 +205,16 @@ at window launch: a cold launch of the demo project was answering on 8737 after
 64 s on 2026-12-14, while the window was already painted. Until then a connection
 is refused; it is not a missing toggle.
 
+A launch after an unclean stop is the one time the surface does not come up on
+its own. The host keeps the unsaved changes in a recovery file beside the project
+(`.demo.orproj.or-recovery`) and the window opens the recovery screen instead of
+the last tab, so no project is open and nothing is serving — the page then shows a
+refused connection rather than a broken editor. Choosing the recovery opens the
+project and starts the surface like any other project; discarding the recovery and
+opening the project does the same. Measured on 2026-12-14 while restarting the
+host: a launch with the recovery file answered nothing on 8737 for minutes, and the
+same launch after discarding it was answering in 45 s.
+
 ## Failure states
 
 | State | What the person sees |

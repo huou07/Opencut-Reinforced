@@ -17040,6 +17040,60 @@ void main() {
     expect(gateway.lastAnimation.scaleYMilli.length, x.length);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('the loop pattern tiles the animation to the clip end', (
+    tester,
+  ) async {
+    final gateway = _FakeProjectGateway();
+    final view = ProjectReadModel(
+      projectId: 'project-id',
+      projectInstanceId: 'instance-id',
+      revision: BigInt.zero,
+      name: 'Animation',
+      dirty: false,
+      descriptorPath: '/tmp/or-animation.json',
+    );
+    final session = _FakeSession('/tmp/or-animation.orproj', view);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: ClipAnimationPanel(
+              gateway: gateway,
+              session: session,
+              project: view,
+              trackId: 'track-1',
+              clipId: 'clip-1',
+              clipStart: ProjectRationalTime(BigInt.zero, 1),
+              clipDuration: ProjectRationalTime(BigInt.from(4), 1),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('animation-preset-fade-in')));
+    await tester.pumpAndSettle();
+    expect(gateway.updateAnimationCalls, 1);
+    final entrance = gateway.lastAnimation.opacityBasisPoints;
+    expect(entrance, hasLength(2));
+
+    await tester.tap(find.byKey(const ValueKey('animation-loop-repeat')));
+    await tester.pumpAndSettle();
+
+    expect(gateway.updateAnimationCalls, 2);
+    final tiled = gateway.lastAnimation.opacityBasisPoints;
+    expect(tiled.length, greaterThan(entrance.length));
+    expect(tiled.last.at.secondsForDisplay, closeTo(4.0, 0.001));
+    for (var i = 1; i < tiled.length; i += 1) {
+      expect(
+        tiled[i].at.secondsForDisplay,
+        greaterThan(tiled[i - 1].at.secondsForDisplay),
+      );
+    }
+    expect(tester.takeException(), isNull);
+  });
 }
 
 double _contrastRatio(Color foreground, Color background) {
