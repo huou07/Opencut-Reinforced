@@ -8461,8 +8461,13 @@ mod desktop {
             );
         };
         if !destination.is_file() {
+            // The FIRST delivery, which is the ordinary case: the sentence is read
+            // in the job detail of an export that is about to succeed, so it must
+            // say why nothing was reused rather than read as a complaint about the
+            // destination ("… is not a file this export could stand on" read as a
+            // refusal of a path the export had just been told to write).
             return or_core::DeliveryReuse::refused(format!(
-                "{} is not a file this export could stand on.",
+                "Nothing is at {} yet, so every frame is rendered.",
                 destination.display()
             ));
         }

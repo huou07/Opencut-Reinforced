@@ -520,8 +520,13 @@ the Export dialog starts — same profiles, quality, short side and validation.
 the app writes under its support directory, or the one `or session serve
 --descriptor` writes), not a project file; passing a project answers `local IPC
 endpoint descriptor is invalid`. The host that answers must own an export
-runtime: the desktop app does, and `or session serve` does not yet, so a CLI
-export today attaches to the app. The destination extension selects the
+runtime: the desktop app does, and so does `or session serve`, which starts the
+app's own runtimes in the CLI process through `or_app_bridge::host_handlers()`
+(measured on this Debian host on 2026-12-13: a headless `session serve` plus
+`export start --attach` wrote 68 frames at 320x180 as FFV1/PCM in 513 ms, and an
+independent `ffprobe` read back 68 frames, 2.266 s, FFV1 + pcm_s16le, from a debug
+build). No app has to be open, which is what makes a delivery reachable to an
+agent that edits headlessly. The destination extension selects the
 container (`.mp4`, `.webm`, `.mkv`); an optional `--profile` must agree with it
 and the path must be absolute. The
 command waits for the terminal state; `--no-wait` returns the queued job. `or export

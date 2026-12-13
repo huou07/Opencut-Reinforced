@@ -8945,3 +8945,115 @@ fn a_sequence_can_be_filled_without_leaving_the_sequence() {
         "not held by the project",
     );
 }
+
+/// A headless host delivers: `session serve` plus `export start --attach` writes a
+/// playable file with no app open.
+///
+/// This is the claim an agent depends on — it edits and delivers without a window —
+/// and it was documented as impossible for a while after it became possible. The
+/// export runs the app's own runtimes, so the lane validates the artifact by
+/// reading it back through the same probe a person's import uses, not by trusting
+/// the job's own success.
+#[test]
+fn a_headless_session_delivers_an_export() {
+    let directory = TestDirectory::new();
+    let project = directory.0.join("headless.orproj");
+    let descriptor = directory.0.join("endpoint.json");
+    let destination = directory.0.join("delivery.mkv");
+    create_project(&project, "Headless delivery");
+
+    // A title on a text track, at a small canvas and a whole-number rate: the
+    // cheapest content that still goes through the real renderer, the real text
+    // rasteriser and the real encoder.
+    let track = "9f3e1a2b-4c5d-4e6f-8a9b-0c1d2e3f4a5b";
+    let clip = "1a2b3c4d-5e6f-4a8b-9c0d-1e2f3a4b5c6d";
+    for args in [
+        vec!["timeline", "set-frame-rate", "--project", project.to_str().unwrap(), "--rate", "30/1", "--json"],
+        vec!["timeline", "set-canvas", "--project", project.to_str().unwrap(), "--width", "320", "--height", "180", "--json"],
+        vec!["timeline", "add-track", "--project", project.to_str().unwrap(), "--kind", "text", "--id", track, "--json"],
+        vec!["timeline", "insert-text", "--project", project.to_str().unwrap(), "--track", track, "--at", "0/1", "--duration", "1/1", "--text", "Headless", "--id", clip, "--json"],
+    ] {
+        let output = cli(words(&args));
+        assert!(
+            output.status.success(),
+            "`or {}` failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let (server, _token) = start_server(&project, &descriptor);
+    let output = cli(attach_args(
+        &["export", "start"],
+        &descriptor,
+        &[
+            "--destination",
+            destination.to_str().unwrap(),
+            "--profile",
+            "ffv1",
+            "--json",
+        ],
+    ));
+    drop(server);
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    if stdout.contains("no Vulkan device")
+        || stdout.contains("adapter")
+        || stdout.contains("EXPORT_RENDERER_UNAVAILABLE")
+    {
+        eprintln!("skipping: this host offers no Vulkan device to render with");
+        return;
+    }
+    assert!(
+        output.status.success(),
+        "a headless export failed: {stdout} {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_str(&stdout).expect("one JSON export report");
+    assert_eq!(
+        report["job"]["state"], "succeeded",
+        "the job did not finish: {report}"
+    );
+    assert!(
+        fs::metadata(&destination).is_ok_and(|metadata| metadata.len() > 1024),
+        "the delivery carries frames, not just a header"
+    );
+
+    // Read the file back the way an import does, so a delivery that the encoder
+    // wrote but this build cannot open fails here instead of in a person's hands.
+    let probed = cli(path_args(
+        &["media", "probe"],
+        "--file",
+        &destination,
+        &["--json"],
+    ));
+    assert!(
+        probed.status.success(),
+        "the delivery could not be read back: {}",
+        String::from_utf8_lossy(&probed.stderr)
+    );
+    let readback: Value = serde_json::from_slice(&probed.stdout).expect("a JSON probe");
+    let formats: Vec<&str> = readback["format_names"]
+        .as_array()
+        .expect("format names")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(
+        formats.contains(&"matroska"),
+        "the delivery is the container that was asked for: {formats:?}"
+    );
+    let codecs: Vec<String> = readback["streams"]
+        .as_array()
+        .expect("streams")
+        .iter()
+        .filter_map(|stream| stream["metadata"]["codec_name"].as_str().map(str::to_owned))
+        .collect();
+    assert!(
+        codecs.iter().any(|codec| codec == "ffv1"),
+        "the picture is the profile that was asked for: {codecs:?}"
+    );
+    assert!(
+        codecs.iter().any(|codec| codec == "pcm_s16le"),
+        "the delivery carries the project's audio: {codecs:?}"
+    );
+}
