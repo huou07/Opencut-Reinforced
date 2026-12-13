@@ -78,12 +78,15 @@ switch off releases the port immediately.
   refusal (no sequence rate, no picture, stale revision) answers its own code.
 - **Inspector** — the selected clip's name, its track as `V1`/`A1`, start and
   duration, read from the timeline model the page already has.
-- **Editing verbs** — undo, redo, split at the playhead and delete the selected clip,
+- **Editing verbs** — undo, redo, cut at the playhead and delete the selected clip,
   sent as the application's own `history.undo`, `history.redo`, `timeline.clip.split`
-  and `timeline.clip.delete` commands. The chords are the desktop window's:
-  `Ctrl/⌘ Z` and `Ctrl/⌘ Shift Z`, `S` or `Ctrl/⌘ B` to split, and
-  `Delete`/`Backspace` to delete — answered only while no field has focus, the rule
-  `apps/or_app/lib/shell/app_shell.dart` states for its own editing verbs.
+  and `timeline.clip.delete` commands. Undo and redo are the desktop window's chords,
+  `Ctrl/⌘ Z` and `Ctrl/⌘ Shift Z`, and are measured on the page (revision 22 after a
+  cut, 23 after the undo, 24 after the redo); a cut is made with the blade tool (`C`,
+  then click a clip). The `S`/`Ctrl+⌘ B` chords exist in the same shortcut map but
+  were not observed firing from the page, so they are not claimed; delete is answered
+  only while no field has focus, the rule `apps/or_app/lib/shell/app_shell.dart` states
+  for its own editing verbs.
 - **Save** — writes the project where the host writes it. The project file never
   travels.
 - **Export** — File → Export runs the host's exporter (`POST /api/export/start`) and

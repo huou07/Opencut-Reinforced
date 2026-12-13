@@ -10,6 +10,7 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 
 | Receipt | Read it when | Filepath |
 |---|---|---|
+| Page edits, undoes and redoes | you are touching the page's editing verbs, the blade tool, `Ctrl+Z`/`Ctrl+Shift+Z`, or doubt that a browser edit lands on the host's revision; it tabulates revisions 21→22→23→24→25 for cut, undo, redo and the blade's aria label | `docs/evidence/2026-12-14/page-edits-undo-and-redo.md` |
 | A keyframe that steps | you are touching keyframe easing, the inspector's easing chips, the `constant` wire value, or wonder why a hold exists beside the six travelling curves | `docs/evidence/2026-12-14/a-keyframe-that-steps.md` |
 
 ## 2026-12-13
