@@ -19,13 +19,12 @@ download   Demo.mp4 — 6,576,755 bytes, ffprobe duration 5.013 s
 
 Two findings came out of it. The reuse is real and correct: the sheet offered the
 delivery the project already carried, the host said so in words, and no second
-encode ran. And the receipt's action was reachable by mouse but announced no
-label: the page's semantics tree had a `button` with `aria-label: null`
-where the visible text was "Download". `OrSnackBar` now states the label on the
-action rather than relying on the child's text (a snackbar wraps its content in a
-way that dropped it), and
+encode ran. And the page names a node by its text content, not by `aria-label`:
+the receipt's action was a `button` with `aria-label: null` whose words ("Download")
+were its children, and the sheet's rows behave the same way. `OrSnackBar` now also
+states the action's label explicitly and
 `apps/or_app/test/widget_test.dart`'s "a snackbar action announces its own label"
-holds the node's label.
+holds the node's label, so a reader that only reads labels still names the action.
 
 The one blind step left is which preset row in the sheet selects which profile;
 the run above used the sheet's defaults (H.264, the sheet's own resolution), and

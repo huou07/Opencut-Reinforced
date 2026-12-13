@@ -74,11 +74,11 @@ class OrSnackBar {
             children: [
               Text(message, maxLines: 2, overflow: TextOverflow.ellipsis),
               if (actionLabel != null && onAction != null)
-                // The visible text alone did not reach the semantics tree inside
-                // a snackbar: a page probe found the action as a 68x18 button
-                // with a null label (2026-12-14), so a screen reader would
-                // announce a button with nothing to say. The label is stated
-                // here instead of left to the child's text.
+                // A page probe (2026-12-14) found this action as a 68x18 node
+                // whose accessible name was only its text content: the
+                // `aria-label` the page's tree reports was empty. Stating the
+                // label here gives a reader or a driving script the name without
+                // having to read text nodes.
                 Semantics(
                   button: true,
                   label: actionLabel,

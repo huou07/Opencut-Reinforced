@@ -141,11 +141,21 @@ delivery, which is why no new file appeared. The sheet's Cancel and Continue rec
 `1005,851 70×32` and `1082,851 88×32` in a `726,294 468×613` dialog at
 1920×1200, and which rect selects which profile is still read by guesswork (a
 pass that clicked a different preset row started no job). Finishing the loop took
-one more click: the receipt's own action, a 68×18 button at the snackbar's left
-edge, downloaded `Demo.mp4` (6,576,755 bytes, 5.013 s) through
-`/api/export/download`. That button announced no label in the page's semantics
-tree, so `OrSnackBar` now wraps it in `Semantics(label: actionLabel)` and the
-widget lane pins the label.
+one more click: the receipt's own action, a 68×18 node at the snackbar's left
+edge (`65,1167`; the other is the 40×40 close at `1884,1147`), downloaded
+`Demo.mp4` (6,576,755 bytes, 5.013 s) through `/api/export/download`. The page
+names a node by its text content, not by `aria-label`: every node in the sheet
+and the receipt has an empty `aria-label` and its words as children. `OrSnackBar`
+now also states the action's label explicitly, and the widget lane pins it, so a
+reader does not have to read a text node.
+
+The sheet's rows, named by that text and measured 2026-12-14 at 1920×1200 in the
+`726,294 468×613` dialog: `y=384` "Share or upload" (MP4 1080p), `428` "Smaller
+file" (WebM 1080p), `472` "Highest quality" (MP4 at project resolution), `516`
+"Keep every pixel" (Matroska lossless), `560` "Audio only" (WAV), `620` "Image
+sequence" (PNG frames), `707` "Advanced settings", and the actions `851`
+"Cancel"/"Continue". The rows are siblings of the dialog's `Alert` node in the
+DOM, which is why reading only the `Alert` group made the sheet look empty.
 
 That export was blocked before by a real defect, not by the sheet: the page's
 gateway asked the host for 200-row pages while the core caps every paged read at
