@@ -194,13 +194,20 @@ window — the import needs a local path, which a browser does not have.
 The audio-only row exports too: "Audio only" wrote `Demo.wav` beside the project
 (48 kHz stereo PCM, 5.000 s, mean −23 dB — the mix, not silence).
 
-The sheet's rows, named by that text and measured 2026-12-14 at 1920×1200 in the
-`726,294 468×613` dialog: `y=384` "Share or upload" (MP4 1080p), `428` "Smaller
-file" (WebM 1080p), `472` "Highest quality" (MP4 at project resolution), `516`
-"Keep every pixel" (Matroska lossless), `560` "Audio only" (WAV), `620` "Image
-sequence" (PNG frames), `707` "Advanced settings", and the actions `851`
-"Cancel"/"Continue". The rows are siblings of the dialog's `Alert` node in the
-DOM, which is why reading only the `Alert` group made the sheet look empty.
+The sheet's rows are named by their text and are siblings of the dialog's `Alert`
+node in the DOM, which is why reading only the `Alert` group made the sheet look
+empty. Their geometry is not stable: one measurement put "Share or upload" at
+`y=384` and "Keep every pixel" at `516`; a later one, on the same viewport after a
+rebuild, put the same rows at `406` and `538` with the actions at `945`. A driving
+script should find a row by its text prefix (`"Keep every pixel"`) and click the
+node's centre instead of a remembered coordinate. Clicking by remembered geometry
+is how an earlier probe closed the sheet without starting a job.
+
+Driving the rows past the one shipping case is still open: selecting "Keep every
+pixel" and clicking the node whose text starts with "Continue" closed the sheet
+and started nothing (2026-12-14, no `/api/export` job in the host's log, no
+download). The row selection itself is reachable; what follows it is not yet
+understood.
 
 That export was blocked before by a real defect, not by the sheet: the page's
 gateway asked the host for 200-row pages while the core caps every paged read at
