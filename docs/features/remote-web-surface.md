@@ -198,6 +198,13 @@ sudo ufw allow in on wg0 to any port 8737 proto tcp comment 'huou07 private app 
 Without it a peer on the VPN times out while `curl` from the host itself answers `200` — the
 symptom looks like a bind failure and is not one.
 
+### When the port is up
+
+The server starts when a project opens and the stored preference asks for it, not
+at window launch: a cold launch of the demo project was answering on 8737 after
+64 s on 2026-12-14, while the window was already painted. Until then a connection
+is refused; it is not a missing toggle.
+
 ## Failure states
 
 | State | What the person sees |
