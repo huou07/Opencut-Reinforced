@@ -134,70 +134,16 @@ impl ProjectHostHandle {
         stabilise: bool,
         stride_frames: u32,
     ) -> Result<ProjectClipTrackingView, ProjectBridgeError> {
-        let (project_id, project_instance_id, revision, clip) = self.find_visual_clip(
+        track_clip_host(
+            &self.host.shared_handle(),
             project_id,
             project_instance_id,
             expected_revision,
             track_id,
             clip_id,
-        )?;
-        let target = self.track_target(&clip)?;
-        let rate = self.track_frame_rate()?;
-        let options = AnalysisOptions {
+            stabilise,
             stride_frames,
-            frame_rate_numerator: rate.numerator(),
-            frame_rate_denominator: rate.denominator(),
-            ..AnalysisOptions::default()
-        };
-        let analysed = walk(&target, options, stabilise)?;
-        let animation = transform_with_channels(
-            target.base,
-            &analysed.x_milli_canvas,
-            &analysed.y_milli_canvas,
-        );
-        // The write goes through the same command an inspector edit uses, so a
-        // tracked clip is a normal edit: it dirties the project, it bumps the
-        // revision, and the same undo reverses it. A private write path would be
-        // a change the rest of the application cannot see.
-        let ClipSettings::Visual(mut visual) = clip.settings.clone() else {
-            return Err(unsupported_visual_settings());
-        };
-        visual.animation = animation;
-        let result = self.dispatch_command(or_core::CommandEnvelope::update_timeline_clip(
-            project_id,
-            project_instance_id,
-            revision,
-            clip.clip_id,
-            clip.timeline_duration,
-            clip.content.clone(),
-            ClipSettings::Visual(visual),
-        ));
-        if !result.succeeded {
-            return Err(ProjectBridgeError {
-                code: result.error_code,
-                message: result.message,
-            });
-        }
-        Ok(ProjectClipTrackingView {
-            succeeded: true,
-            error_code: String::new(),
-            message: String::new(),
-            keyframes: count(analysed.x_milli_canvas.keyframes.len()),
-            moved_pixels_x: analysed
-                .measurements
-                .last()
-                .map_or(0.0, |measurement| measurement.dx_pixels),
-            moved_pixels_y: analysed
-                .measurements
-                .last()
-                .map_or(0.0, |measurement| measurement.dy_pixels),
-            measured_frames: count(analysed.measurements.len()),
-            source_width: analysed.source_width,
-            source_height: analysed.source_height,
-            working_factor: analysed.working_factor,
-            gaps: count(analysed.gaps.len()),
-            steady: stabilise,
-        })
+        )
     }
 
     /// The clip's own picture, resolved to the file it decodes from.
@@ -913,4 +859,120 @@ mod tracking_tests {
         assert!(!view.succeeded, "a title has nothing to follow");
         assert_eq!(view.error_code, "NOT_A_MEDIA_CLIP");
     }
+}
+
+/// The sequence's frame rate, which is what the walk samples at.
+#[cfg(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "android"
+))]
+pub(crate) fn track_frame_rate_host(
+    host: &or_ipc::SharedProjectHost,
+) -> Result<or_core::RationalRate, ProjectBridgeError> {
+    let described = host.describe().map_err(super::project::host_error)?;
+    let result = super::project::query_host(
+        host,
+        or_core::QueryEnvelope::timeline_sequence_settings(
+            described.summary.project_id,
+            described.summary.project_instance_id,
+        ),
+    )?;
+    let settings = result
+        .timeline_sequence_settings
+        .ok_or_else(super::project::unexpected_response_error)?;
+    settings
+        .sequence_frame_rate
+        .ok_or_else(|| ProjectBridgeError {
+            code: "NO_SEQUENCE_RATE".to_owned(),
+            message: "This sequence has no frame rate to sample at.".to_owned(),
+        })
+}
+
+/// Measures a clip's motion, and writes the stabilisation or follow as an edit.
+///
+/// The window and the page both run the one walk and leave the one command
+/// behind, so a tracked clip is a project edit whichever surface asked for it.
+#[cfg(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "android"
+))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn track_clip_host(
+    host: &or_ipc::SharedProjectHost,
+    project_id: &str,
+    project_instance_id: &str,
+    expected_revision: u64,
+    track_id: &str,
+    clip_id: &str,
+    stabilise: bool,
+    stride_frames: u32,
+) -> Result<ProjectClipTrackingView, ProjectBridgeError> {
+    let (project_id, project_instance_id, revision, clip) = super::project::find_visual_clip_host(
+        host,
+        project_id,
+        project_instance_id,
+        expected_revision,
+        track_id,
+        clip_id,
+    )?;
+    let target = track_target_host(host, &clip)?;
+    let rate = track_frame_rate_host(host)?;
+    let options = AnalysisOptions {
+        stride_frames,
+        frame_rate_numerator: rate.numerator(),
+        frame_rate_denominator: rate.denominator(),
+        ..AnalysisOptions::default()
+    };
+    let analysed = walk(&target, options, stabilise)?;
+    let animation = transform_with_channels(
+        target.base,
+        &analysed.x_milli_canvas,
+        &analysed.y_milli_canvas,
+    );
+    let ClipSettings::Visual(mut visual) = clip.settings.clone() else {
+        return Err(unsupported_visual_settings());
+    };
+    visual.animation = animation;
+    let result = super::project::dispatch_command_host(
+        host,
+        or_core::CommandEnvelope::update_timeline_clip(
+            project_id,
+            project_instance_id,
+            revision,
+            clip.clip_id,
+            clip.timeline_duration,
+            clip.content.clone(),
+            ClipSettings::Visual(visual),
+        ),
+    );
+    if !result.succeeded {
+        return Err(ProjectBridgeError {
+            code: result.error_code,
+            message: result.message,
+        });
+    }
+    Ok(ProjectClipTrackingView {
+        succeeded: true,
+        error_code: String::new(),
+        message: String::new(),
+        keyframes: count(analysed.x_milli_canvas.keyframes.len()),
+        moved_pixels_x: analysed
+            .measurements
+            .last()
+            .map_or(0.0, |measurement| measurement.dx_pixels),
+        moved_pixels_y: analysed
+            .measurements
+            .last()
+            .map_or(0.0, |measurement| measurement.dy_pixels),
+        measured_frames: count(analysed.measurements.len()),
+        source_width: analysed.source_width,
+        source_height: analysed.source_height,
+        working_factor: analysed.working_factor,
+        gaps: count(analysed.gaps.len()),
+        steady: stabilise,
+    })
 }

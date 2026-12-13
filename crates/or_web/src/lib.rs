@@ -17,7 +17,8 @@ pub use http::{
 };
 pub use server::{
     FrameError, FrameRequest, LoudnessCorrectionSnapshot, MediaArtifact, MediaArtifactHandler,
-    MediaArtifactOutcome, MediaImportHandler, MediaImportOutcome, PreviewFrameHandler, PreviewStateSnapshot, PreviewTransitionHandler,
+    MediaArtifactOutcome, MediaImportHandler, MediaImportOutcome, PreviewFrameHandler, PreviewStateSnapshot, PreviewTrackingHandler,
+    PreviewTransitionHandler,
     TransportAction, WebServer, WebServerConfig, WebServerError,
     WebServerStatus,
 };

@@ -70,6 +70,12 @@ switch off releases the port immediately.
   frame path, so the surface carries the PNG and the picker treats a refusal as
   "no picture for this join". A build without the door answers
   `WEB_TRANSITION_UNAVAILABLE` and the picker falls back.
+- **Stabilisation and follow** — `trackTimelineClip` asks
+  (`GET /api/preview/track?track_id=…&clip_id=…&stabilise=…&stride_frames=…`)
+  and the host runs the same decode walk and the same timeline command the window
+  runs, so the page's inspector shows the same keyframe count, measured frames and
+  working factor, and the edit lands on the project revision the host owns. A
+  refusal (no sequence rate, no picture, stale revision) answers its own code.
 - **Inspector** — the selected clip's name, its track as `V1`/`A1`, start and
   duration, read from the timeline model the page already has.
 - **Editing verbs** — undo, redo, split at the playhead and delete the selected clip,

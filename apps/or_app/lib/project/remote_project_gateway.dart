@@ -4651,6 +4651,55 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
     }
   }
 
+  /// A clip's motion measurement, with the edit it left behind on the host.
+  ///
+  /// The walk runs where the decoder is, so the page asks for the report rather
+  /// than replaying the analysis: the same numbers the window's inspector shows,
+  /// and the same project revision bump, because the host writes the keyframes
+  /// through the same command.
+  @override
+  Future<ProjectClipTracking> trackTimelineClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required bool stabilise,
+    int strideFrames = 1,
+  }) async {
+    await ensureAttached();
+    try {
+      final body = await transport.get(
+        '/api/preview/track?track_id=${Uri.encodeQueryComponent(trackId)}'
+        '&clip_id=${Uri.encodeQueryComponent(clipId)}'
+        '&stabilise=$stabilise&stride_frames=$strideFrames',
+      );
+      return ProjectClipTracking(
+        succeeded: body['succeeded'] == true,
+        errorCode: (body['error_code'] as String?) ?? '',
+        message: (body['message'] as String?) ?? '',
+        keyframes: (body['keyframes'] as num?)?.toInt() ?? 0,
+        movedPixelsX: (body['moved_pixels_x'] as num?)?.toDouble() ?? 0,
+        movedPixelsY: (body['moved_pixels_y'] as num?)?.toDouble() ?? 0,
+        measuredFrames: (body['measured_frames'] as num?)?.toInt() ?? 0,
+        sourceWidth: (body['source_width'] as num?)?.toInt() ?? 0,
+        sourceHeight: (body['source_height'] as num?)?.toInt() ?? 0,
+        workingFactor: (body['working_factor'] as num?)?.toInt() ?? 1,
+        gaps: (body['gaps'] as num?)?.toInt() ?? 0,
+        steady: body['steady'] == true,
+      );
+    } on ProjectGatewayException catch (error) {
+      // A refusal is the walk's own answer (no sequence rate, no picture, a
+      // stale revision); the inspector shows its code the way it shows the
+      // window's, rather than losing the panel to an exception.
+      return ProjectClipTracking(
+        succeeded: false,
+        errorCode: error.code,
+        message: error.message,
+        steady: stabilise,
+      );
+    }
+  }
+
   /// The timeline's markers, one page at a time.
   ///
   /// A marker is a label and an exact time, and the page has nowhere else to get them:

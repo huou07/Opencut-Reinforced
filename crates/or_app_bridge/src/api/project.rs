@@ -7368,3 +7368,31 @@ pub(crate) fn query_host(
         Err(error) => Err(host_error(error)),
     }
 }
+
+/// One command against a host handle, answered as the window's action result.
+///
+/// A tracking walk writes through this door so a tracked clip is a normal edit:
+/// it dirties the project, it bumps the revision, and the same undo reverses it.
+pub(crate) fn dispatch_command_host(
+    host: &or_ipc::SharedProjectHost,
+    envelope: CommandEnvelope,
+) -> ProjectActionResult {
+    match host.application(ApplicationRequest::Command(envelope)) {
+        Ok(ApplicationResponse::Command(_) | ApplicationResponse::Transaction(_)) => {
+            ProjectActionResult {
+                succeeded: true,
+                error_code: String::new(),
+                message: String::new(),
+                view: None,
+            }
+        }
+        Ok(ApplicationResponse::Error(error)) => action_operation_error(error),
+        Ok(_) => ProjectActionResult {
+            succeeded: false,
+            error_code: "UNEXPECTED_RESPONSE".to_owned(),
+            message: "The project host returned an unexpected response.".to_owned(),
+            view: None,
+        },
+        Err(error) => action_error(host_error(error)),
+    }
+}

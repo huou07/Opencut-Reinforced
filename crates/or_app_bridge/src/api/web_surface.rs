@@ -20,8 +20,8 @@ use or_core::{ApplicationRequest, ApplicationResponse, CommandEnvelope};
 use or_core::{RationalRate, RationalTime};
 use or_web::{
     FrameError, FrameRequest, MediaArtifact, MediaArtifactHandler, MediaArtifactOutcome,
-    MediaImportHandler, MediaImportOutcome, PreviewFrameHandler, PreviewTransitionHandler,
-    TransportAction, WebServer,
+    MediaImportHandler, MediaImportOutcome, PreviewFrameHandler, PreviewTrackingHandler,
+    PreviewTransitionHandler, TransportAction, WebServer,
     WebServerConfig, WebServerError,
 };
 
@@ -685,6 +685,61 @@ fn web_bundle_root() -> Option<std::path::PathBuf> {
     .find(|path| path.join("index.html").is_file())
 }
 
+/// The page's tracking walk, run through the window's own tracker.
+///
+/// Stabilising or following motion is a decode walk and a timeline command; the
+/// report is eleven numbers and flags, which the page's inspector already knows
+/// how to read because the window's does. Answering from the bridge means the
+/// walk and the write are the ones the window would have done.
+struct SurfaceTracking {
+    session: or_ipc::SharedProjectHost,
+}
+
+impl PreviewTrackingHandler for SurfaceTracking {
+    fn track(
+        &self,
+        track_id: &str,
+        clip_id: &str,
+        stabilise: bool,
+        stride_frames: u32,
+    ) -> Result<serde_json::Value, FrameError> {
+        let described = self.session.describe().map_err(|error| FrameError {
+            code: "WEB_STATE_UNAVAILABLE".to_owned(),
+            message: error.to_string(),
+        })?;
+        let summary = described.summary;
+        match super::project_tracking::track_clip_host(
+            &self.session,
+            &summary.project_id.to_string(),
+            &summary.project_instance_id.to_string(),
+            summary.project_revision.value(),
+            track_id,
+            clip_id,
+            stabilise,
+            stride_frames,
+        ) {
+            Ok(view) => Ok(serde_json::json!({
+                "succeeded": view.succeeded,
+                "error_code": view.error_code,
+                "message": view.message,
+                "keyframes": view.keyframes,
+                "moved_pixels_x": view.moved_pixels_x,
+                "moved_pixels_y": view.moved_pixels_y,
+                "measured_frames": view.measured_frames,
+                "source_width": view.source_width,
+                "source_height": view.source_height,
+                "working_factor": view.working_factor,
+                "gaps": view.gaps,
+                "steady": view.steady,
+            })),
+            Err(error) => Err(FrameError {
+                code: error.code,
+                message: error.message,
+            }),
+        }
+    }
+}
+
 /// One frame of a join, drawn through the window's own renderer.
 ///
 /// The page's transition picker and the window's draw the same picture because
@@ -774,7 +829,10 @@ impl ProjectHostHandle {
         let transitions = Arc::new(SurfaceTransitionPreview {
             session: self.host.shared_handle(),
         });
-        let server = WebServer::start_with_handlers_and_transition(
+        let tracking = Arc::new(SurfaceTracking {
+            session: self.host.shared_handle(),
+        });
+        let server = WebServer::start_with_every_surface(
             self.host.shared_handle(),
             &WebServerConfig {
                 host: host.clone(),
@@ -785,6 +843,7 @@ impl ProjectHostHandle {
             Some(imports as Arc<dyn MediaImportHandler>),
             Some(artifacts as Arc<dyn MediaArtifactHandler>),
             Some(transitions as Arc<dyn PreviewTransitionHandler>),
+            Some(tracking as Arc<dyn PreviewTrackingHandler>),
         )
         .map_err(|error| match error {
             WebServerError::InvalidAddress(address) => {

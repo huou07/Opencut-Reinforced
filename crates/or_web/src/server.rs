@@ -245,6 +245,21 @@ pub trait PreviewTransitionHandler: Send + Sync {
     ) -> Result<Vec<u8>, FrameError>;
 }
 
+/// Measures a clip's motion, and leaves the measurement behind as an edit.
+///
+/// Stabilising a clip is a decode walk and a timeline command, which only the
+/// host can run; the page asks through this door and gets the same report the
+/// window gets, so the two surfaces cannot disagree about what was measured.
+pub trait PreviewTrackingHandler: Send + Sync {
+    fn track(
+        &self,
+        track_id: &str,
+        clip_id: &str,
+        stabilise: bool,
+        stride_frames: u32,
+    ) -> Result<serde_json::Value, FrameError>;
+}
+
 pub trait PreviewFrameHandler: Send + Sync {
     /// Renders one frame. Rendering is runtime activity: it must not change the
     /// project revision or write a history entry.
@@ -395,6 +410,27 @@ impl WebServer {
         artifacts: Option<Arc<dyn MediaArtifactHandler>>,
         transitions: Option<Arc<dyn PreviewTransitionHandler>>,
     ) -> Result<Self, WebServerError> {
+        Self::start_with_every_surface(
+            host,
+            config,
+            frames,
+            imports,
+            artifacts,
+            transitions,
+            None,
+        )
+    }
+
+    /// The same start, with every door this application can open.
+    pub fn start_with_every_surface(
+        host: SharedProjectHost,
+        config: &WebServerConfig,
+        frames: Option<Arc<dyn PreviewFrameHandler>>,
+        imports: Option<Arc<dyn MediaImportHandler>>,
+        artifacts: Option<Arc<dyn MediaArtifactHandler>>,
+        transitions: Option<Arc<dyn PreviewTransitionHandler>>,
+        tracking: Option<Arc<dyn PreviewTrackingHandler>>,
+    ) -> Result<Self, WebServerError> {
         let ip: IpAddr = config
             .host
             .parse()
@@ -412,6 +448,7 @@ impl WebServer {
             imports,
             artifacts,
             transitions,
+            tracking,
             exports: std::sync::Mutex::new(std::collections::VecDeque::new()),
         });
         let worker_stopping = Arc::clone(&stopping);
@@ -490,6 +527,9 @@ struct Context {
     /// One frame of a join over the clip's own footage, or absent when this build
     /// has no transition picker to draw for.
     transitions: Option<Arc<dyn PreviewTransitionHandler>>,
+    /// Where a tracking walk's report comes from, or absent when this build has
+    /// no walk to run.
+    tracking: Option<Arc<dyn PreviewTrackingHandler>>,
     /// The files this surface started exporting, newest first.
     ///
     /// The download route answers only a path in this list. An export destination
@@ -674,6 +714,9 @@ fn route(request: &Request, context: &Context) -> Route {
         }
         if path == "/api/preview/transition" {
             return Route::Respond(preview_transition(request, context));
+        }
+        if path == "/api/preview/track" {
+            return Route::Respond(preview_track(request, context));
         }
         if path == "/api/preview/state" {
             return Route::Respond(preview_state(context));
@@ -1690,6 +1733,60 @@ fn rational_json(numerator: Option<i64>, denominator: Option<u32>) -> serde_json
 /// join, how far into it (basis points), and the size the picker has room for. A
 /// missing parameter is a 400 rather than a silent default, because a picker that
 /// asked for nothing would be told a picture of some other join.
+/// Measures a clip's motion and leaves the measurement behind as an edit.
+///
+/// The answer is a small JSON report rather than a body with a type, because the
+/// walk's facts are eleven numbers and flags; the page hands them to the same
+/// inspector the window fills, so a tracked clip looks the same on both surfaces.
+fn preview_track(request: &Request, context: &Context) -> Response {
+    let Some(tracking) = &context.tracking else {
+        return Response::error(
+            503,
+            "WEB_TRACKING_UNAVAILABLE",
+            "this build started no tracking walk to measure with",
+        );
+    };
+    let Some(track_id) = request.param("track_id").filter(|id| !id.is_empty()) else {
+        return Response::error(
+            400,
+            "WEB_INVALID_TRACKING",
+            "the request names no track to measure",
+        );
+    };
+    let Some(clip_id) = request.param("clip_id").filter(|id| !id.is_empty()) else {
+        return Response::error(
+            400,
+            "WEB_INVALID_TRACKING",
+            "the request names no clip to measure",
+        );
+    };
+    let stabilise = match request.param("stabilise").as_deref() {
+        None => false,
+        Some("true" | "1") => true,
+        Some("false" | "0") => false,
+        Some(_) => {
+            return Response::error(
+                400,
+                "WEB_INVALID_TRACKING",
+                "stabilise must be true or false",
+            );
+        }
+    };
+    let stride_frames = request
+        .param("stride_frames")
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(1)
+        .clamp(1, 240);
+    match tracking.track(track_id, clip_id, stabilise, stride_frames) {
+        Ok(report) => Response::json(200, report.to_string().into_bytes()),
+        Err(error) => Response::error(
+            409,
+            &error.code,
+            &error.message,
+        ),
+    }
+}
+
 fn preview_transition(request: &Request, context: &Context) -> Response {
     let Some(transitions) = context.transitions.as_ref() else {
         return Response::error(

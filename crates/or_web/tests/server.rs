@@ -114,6 +114,14 @@ struct Reply {
 }
 
 impl Reply {
+    fn body_as_str(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+
+    fn json(&self) -> serde_json::Value {
+        serde_json::from_slice(&self.body).expect("the reply is JSON")
+    }
+
     fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
@@ -2407,4 +2415,116 @@ fn a_window_without_a_cache_says_so() {
         b"",
     );
     assert_eq!(bytes.status, 503);
+}
+
+struct SteadyWalk;
+
+impl or_web::PreviewTrackingHandler for SteadyWalk {
+    fn track(
+        &self,
+        track_id: &str,
+        clip_id: &str,
+        stabilise: bool,
+        stride_frames: u32,
+    ) -> Result<serde_json::Value, or_web::FrameError> {
+        if clip_id == "no-picture" {
+            return Err(or_web::FrameError {
+                code: "TRACKING_NO_PICTURE".to_owned(),
+                message: "the clip has no picture to track".to_owned(),
+            });
+        }
+        Ok(serde_json::json!({
+            "succeeded": true,
+            "error_code": "",
+            "message": "",
+            "keyframes": 42,
+            "moved_pixels_x": 3.5,
+            "moved_pixels_y": -1.25,
+            "measured_frames": 60,
+            "source_width": 1280,
+            "source_height": 720,
+            "working_factor": 2,
+            "gaps": 0,
+            "steady": stabilise,
+            "asked": format!("{track_id}|{clip_id}|{stride_frames}"),
+        }))
+    }
+}
+
+fn start_with_tracking(fixture: &Fixture) -> WebServer {
+    WebServer::start_with_every_surface(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+            bundle: None,
+        },
+        None,
+        None,
+        None,
+        None,
+        Some(Arc::new(SteadyWalk)),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_page_reads_the_window_s_tracking_report() {
+    let fixture = Fixture::new("web-tracking-report");
+    let server = start_with_tracking(&fixture);
+    let reply = request(
+        server.address(),
+        "GET /api/preview/track?track_id=v1&clip_id=clip-2&stabilise=true HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(reply.status, 200, "{}", reply.body_as_str());
+    assert_eq!(reply.header("content-type"), Some("application/json; charset=utf-8"));
+    let body = reply.json();
+    assert_eq!(body["succeeded"], true);
+    assert_eq!(body["keyframes"], 42);
+    assert_eq!(body["moved_pixels_x"], 3.5);
+    assert_eq!(body["measured_frames"], 60);
+    assert_eq!(body["working_factor"], 2);
+    assert_eq!(body["steady"], true);
+    assert_eq!(body["asked"], "v1|clip-2|1");
+}
+
+#[test]
+fn a_tracking_refusal_keeps_the_walk_s_own_code() {
+    let fixture = Fixture::new("web-tracking-refused");
+    let server = start_with_tracking(&fixture);
+    let reply = request(
+        server.address(),
+        "GET /api/preview/track?track_id=v1&clip_id=no-picture&stabilise=false HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(reply.status, 409, "{}", reply.body_as_str());
+    assert_eq!(reply.json()["code"], "TRACKING_NO_PICTURE");
+    assert_eq!(reply.json()["steady"], serde_json::Value::Null);
+}
+
+#[test]
+fn a_window_without_a_tracker_says_so_instead_of_measuring() {
+    let fixture = Fixture::new("web-no-tracker");
+    let server = start(&fixture);
+    let reply = request(
+        server.address(),
+        "GET /api/preview/track?track_id=v1&clip_id=clip-2 HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(reply.status, 503, "{}", reply.body_as_str());
+    assert_eq!(reply.json()["code"], "WEB_TRACKING_UNAVAILABLE");
+}
+
+#[test]
+fn a_tracking_request_must_say_whether_it_stabilises() {
+    let fixture = Fixture::new("web-tracking-bad-bool");
+    let server = start_with_tracking(&fixture);
+    let reply = request(
+        server.address(),
+        "GET /api/preview/track?track_id=v1&clip_id=clip-2&stabilise=maybe HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(reply.status, 400, "{}", reply.body_as_str());
+    assert_eq!(reply.json()["code"], "WEB_INVALID_TRACKING");
 }
