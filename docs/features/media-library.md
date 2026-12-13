@@ -291,9 +291,20 @@ matching decision is one function in the core), and the bulk path was measured a
 
 A five-thousand-item library was measured on 2026-11-27, and it holds up: the
 project file reaches 4.2 MB, reading it takes 11 ms, writing it 4 ms, and one page of
-a hundred items 18 ms in a release build. The cost of adding a source is the ffprobe
-(~45 ms) at every library size — 59 ms at five thousand items against 50 ms at zero —
-so nothing in this list grows badly with the library. The WINDOW was measured
+a hundred items 18 ms in a release build. The cost of adding a source is the probe at
+every library size — 59 ms at five thousand items against 50 ms at zero — so nothing
+in this list grows badly with the library.
+
+The probe used to be that ~45 ms share, because it spawned a packaged `ffprobe`.
+It is now the reader the linked runtime installs, so the same file is inspected in
+this process: measured on this Debian host on 2026-12-13, fifteen runs each in a
+release build, `or media probe` on a one-second MP4 has a median of 4.5 ms end to
+end where `or version` — the cost of starting the program and doing nothing — is
+4.0 ms, so the probe itself is about half a millisecond. A spawn cannot be cheaper
+than the helper's own startup, which is why the old row was what it was. The sweep
+above was taken while the spawn was still the path, so its absolute numbers move
+down by that share; its growth with library size is the part that still describes
+the current path, because a probe does not read the library. The WINDOW was measured
 next, and it does not scale either: a five-thousand-item list lays out in 367 ms
 against 371 ms for two thousand, because `ListView(children:)` lays out lazily even
 though it constructs its children eagerly. A lane pins that (inside a second) and

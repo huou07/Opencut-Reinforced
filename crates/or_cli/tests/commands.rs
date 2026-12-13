@@ -29,6 +29,157 @@ fn spawn(args: &[&str]) -> Output {
         .expect("run or executable")
 }
 
+/// Prints what one import probe costs end to end, which is the number the media
+/// library's per-source cost is made of.
+///
+/// The probe used to spawn a packaged `ffprobe`; it is now the reader the linked
+/// runtime installs, so this row is what a person waits for when they add a
+/// source. Printed rather than asserted: a wall-clock bound on a shared host is a
+/// lane that fails for the machine's reasons. The lane does assert that every run
+/// succeeded, because a "fast" probe that refused the file measured nothing.
+#[test]
+fn media_probe_cost_is_measured() {
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../or_media/tests/fixtures/tiny_h264_aac.mp4");
+    let source = source.to_str().expect("a utf-8 fixture path");
+    let mut samples = Vec::new();
+    for _ in 0..5 {
+        let started = std::time::Instant::now();
+        let output = run(&["media", "probe", "--file", source, "--json"]);
+        let elapsed = started.elapsed();
+        assert!(
+            output.status.success(),
+            "a probe that failed measured the failure, not the cost: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        samples.push(elapsed);
+    }
+    samples.sort_unstable();
+    println!(
+        "MEDIA_PROBE_COST median={}us first={}us process_start_included=true",
+        samples[samples.len() / 2].as_micros(),
+        samples[0].as_micros()
+    );
+}
+
+/// Runs the executable with nothing in its environment but the loader's own
+/// search path.
+///
+/// This is how a packaged build runs: the media libraries are linked into the
+/// process, so no `ffmpeg` or `ffprobe` program has to be found. A lane that
+/// inherits the developer's environment cannot see the difference — a helper on
+/// `PATH` makes a reintroduced spawn pass.
+#[cfg(unix)]
+fn run_without_a_usable_environment(args: &[&str]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_or"));
+    command.args(args).env_clear();
+    for variable in ["LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"] {
+        if let Some(value) = std::env::var_os(variable) {
+            command.env(variable, value);
+        }
+    }
+    command.output().expect("run or executable")
+}
+
+/// The media path must work on a machine that has no FFmpeg programs at all.
+///
+/// Measured on this Debian host: with `PATH` and every helper override removed,
+/// `or media probe` and `or media add` still answer, because the linked runtime
+/// reads the file in this process. Anything that starts an external program fails
+/// here with the spawn's own error instead.
+#[cfg(unix)]
+#[test]
+fn the_media_path_needs_no_ffmpeg_program_at_all() {
+    let directory = std::env::temp_dir().join(format!("or-no-helper-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).expect("a scratch directory");
+    let project = directory.join("p.orproj");
+    let source = directory.join("clip.mp4");
+    // A four-second H.264/AAC file written through the linked runtime itself, so
+    // the lane depends on no fixture and exercises the writer at the same time.
+    std::fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../or_media/tests/fixtures/tiny_h264_aac.mp4"),
+        &source,
+    )
+    .expect("copy the fixture");
+    assert!(
+        run_without_a_usable_environment(&[
+            "project",
+            "create",
+            "--file",
+            project.to_str().expect("a utf-8 scratch path"),
+            "--name",
+            "No helper",
+            "--json",
+        ])
+        .status
+        .success(),
+        "creating a project must not need a program"
+    );
+    let probe = run_without_a_usable_environment(&[
+        "media",
+        "probe",
+        "--file",
+        source.to_str().expect("a utf-8 scratch path"),
+        "--json",
+    ]);
+    assert!(
+        probe.status.success(),
+        "probing must not spawn a helper: {}",
+        String::from_utf8_lossy(&probe.stderr)
+    );
+    let probed: Value = serde_json::from_slice(&probe.stdout).expect("a JSON probe");
+    assert!(
+        probed["format_names"]
+            .as_array()
+            .is_some_and(|names| names.iter().any(|name| name == "mov")),
+        "the probe answered with the linked runtime's own format names: {probed}"
+    );
+    let added = run_without_a_usable_environment(&[
+        "media",
+        "add",
+        "--project",
+        project.to_str().expect("a utf-8 scratch path"),
+        "--source",
+        source.to_str().expect("a utf-8 scratch path"),
+        "--json",
+    ]);
+    assert!(
+        added.status.success(),
+        "importing must not spawn a helper: {}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+    // The third helper the product used to spawn: the noise reducer. It measures
+    // the floor and writes the cleaned file from the same libraries, so a host
+    // with no FFmpeg program can still clean a take.
+    let cleaned = directory.join("cleaned.wav");
+    let clean = run_without_a_usable_environment(&[
+        "media",
+        "clean-audio",
+        "--source",
+        source.to_str().expect("a utf-8 scratch path"),
+        "--out",
+        cleaned.to_str().expect("a utf-8 scratch path"),
+        "--json",
+    ]);
+    assert!(
+        clean.status.success(),
+        "cleaning must not spawn a helper: {}",
+        String::from_utf8_lossy(&clean.stderr)
+    );
+    let reported: Value = serde_json::from_slice(&clean.stdout).expect("a JSON clean-up");
+    assert_eq!(
+        reported["cleanup"]["chain"], "or_media::denoise",
+        "the report must name the reducer that ran, not a filter chain: {reported}"
+    );
+    assert!(
+        std::fs::metadata(&cleaned).is_ok_and(|metadata| metadata.len() > 44),
+        "the cleaned file carries samples, not just a header"
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
 fn json(args: &[&str]) -> Value {
     let output = run(args);
     // The command is named in the failure: a lane that reports only

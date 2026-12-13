@@ -1,6 +1,6 @@
 # Media Pipeline — Probe, Decode, Cache, Jobs, Encode
 
-Last reviewed: 2026-11-04
+Last reviewed: 2026-12-13
 
 Scope: how media enters the project, how frames and audio are produced, what is
 cached, and how bounded background work is scheduled.
@@ -13,14 +13,25 @@ packaged-first helper executables; a packaged user journey requires no system
 `ffmpeg`/`ffprobe` and no developer `PATH` override. Unpackaged development may
 use explicit overrides.
 
-- Probing: `or_core::probe_media_file(&Path)` runs the packaged-first `ffprobe`
-  helper directly (no shell), requests a bounded JSON field set, and enforces a
-  timeout, output limits, process cleanup and metadata validation.
-- Helper fallback: when the helper cannot start or exits without reading the
-  file (`PROBE_FAILED`, `PROBE_BACKEND_UNAVAILABLE`, `INVALID_PROBE_OUTPUT`), the
-  bridge probes the same path through the libavformat it already links for
-  playback and export, then applies the identical import matrix. A file the
-  helper rejected on its matrix is not retried; the helper's diagnostic wins.
+- Probing: `or_core::probe_media_file(&Path)` asks the reader the linked runtime
+  installed FIRST — the libavformat this process already links for playback and
+  export — and only runs an external `ffprobe` when no reader is installed or a
+  program is named by `OR_FFPROBE_PATH`, which is a deliberate configuration
+  rather than a fallback. The helper path, when it is the one that answers, is
+  packaged-first, runs with direct arguments and no shell, requests a bounded
+  JSON field set, and enforces a timeout, output limits, process cleanup and
+  metadata validation. Both answers pass the identical import matrix.
+- The same precedence holds for the other three media seams: the thumbnail and
+  waveform writer, the noise reducer and the export capability report all ask
+  the linked runtime before any program on the host, so the answer describes the
+  build that will do the work. With `PATH` and every
+  helper override removed, `or media probe`, `or media add` and
+  `or media clean-audio` all still answer.
+- Helper fallback: when the core reports the helper could not start or exited
+  without reading the file (`PROBE_FAILED`, `PROBE_BACKEND_UNAVAILABLE`,
+  `INVALID_PROBE_OUTPUT`), the bridge retries the same path through
+  `or_media::probe_media_path` and applies the identical import matrix. A file
+  refused on the matrix is not retried; that diagnostic wins.
 - Decoding: `or_media` uses `ffmpeg-the-third` for demux, software decode and
   seek, with bounded queues and exact timestamps. Video decoders open with
   FFmpeg frame threading (`thread_count = 0`, one thread per core) instead of one
