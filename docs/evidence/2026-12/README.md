@@ -10,6 +10,7 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 
 | Receipt | Read it when | Filepath |
 |---|---|---|
+| The native journey still passes | you are judging whether a change broke the real editor beyond the widget lane; it runs the bounded preflight on `d17ada6c` and prints the build and the pass | `docs/evidence/2026-12-14/the-native-journey-still-passes.md` |
 | Page edits, undoes and redoes | you are touching the page's editing verbs, the blade tool, `Ctrl+Z`/`Ctrl+Shift+Z`, or doubt that a browser edit lands on the host's revision; it tabulates revisions 21→22→23→24→25 for cut, undo, redo and the blade's aria label | `docs/evidence/2026-12-14/page-edits-undo-and-redo.md` |
 | The skills can be listed from the CLI | you are touching the agent workspace's `.agents/skills`, the `or workspace skills`/`skill` verbs, or a skill refusal; it prints the real five-skill list, the JSON shape, `SKILL_NOT_FOUND`, and the traversal refusal | `docs/evidence/2026-12-14/the-skills-can-be-listed-from-the-cli.md` |
 | A keyframe that steps | you are touching keyframe easing, the inspector's easing chips, the `constant` wire value, or wonder why a hold exists beside the six travelling curves | `docs/evidence/2026-12-14/a-keyframe-that-steps.md` |
@@ -270,4 +271,3 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 | two layers one pass and why it cannot be | Row 234 ended with a sentence I wrote the same day: merging two layers needs ONE pass that composites them in… | `docs/evidence/2026-12-01/two-layers-one-pass-and-why-it-cannot-be.md` |
 | 2026-12-04 | all three hosts run the whole gate | Debian/Windows/macOS at one commit; the detached-child log defect and the hook's missing Windows branch |
 | 2026-12-04 | three controls that reached nothing | four effect kinds no lane could reach, a saved transition that could not be forgotten, and a sequence drill-in drawn behind the Media tab |
-| 2026-12-14 | the native journey still passes | `run_linux_ui_preflight.py` builds the debug bundle and drives the real Rust state under Xvfb: PASS on `d17ada6c`, one journey, 8 s |
