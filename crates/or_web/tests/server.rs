@@ -49,8 +49,9 @@ use or_core::{
 use or_ipc::LiveProjectHost;
 use or_scratch::Scratch;
 use or_web::{
-    FrameError, FrameRequest, MediaImportHandler, MediaImportOutcome, PreviewFrameHandler,
-    PreviewStateSnapshot, TransportAction, WebServer, WebServerConfig,
+    FrameError, FrameRequest, MediaArtifact, MediaArtifactHandler, MediaArtifactOutcome,
+    MediaImportHandler, MediaImportOutcome, PreviewFrameHandler, PreviewStateSnapshot,
+    TransportAction, WebServer, WebServerConfig,
 };
 
 struct Fixture {
@@ -2193,4 +2194,116 @@ fn the_otio_route_writes_the_hosts_own_conversion() {
         body["skipped"].as_array().is_some(),
         "the report is a list even when it is empty"
     );
+}
+
+/// The window's media cache, as a page sees it.
+///
+/// The page has no decoder of its own and is not told where the cache keeps its
+/// files: it names a medium and a kind, and reads back the bytes under the key
+/// the host chose. This fake stands in for the host's cache; the real one is
+/// exercised by the bridge's own handler.
+struct StickyArtifacts;
+
+impl MediaArtifactHandler for StickyArtifacts {
+    fn request(&self, media_id: &str, kind: &str) -> MediaArtifactOutcome {
+        assert_eq!(media_id, "8ea59661-666f-4067-9ad1-e92cdeaa470b");
+        assert_eq!(kind, "thumbnail", "a waveform asks for its own kind");
+        MediaArtifactOutcome::ready("b71f00d2")
+    }
+
+    fn read(&self, kind: &str, cache_key: &str) -> Result<Option<MediaArtifact>, FrameError> {
+        assert_eq!(kind, "thumbnail");
+        if cache_key != "b71f00d2" {
+            return Ok(None);
+        }
+        Ok(Some(MediaArtifact {
+            bytes: vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a],
+            mime_type: "image/png".to_owned(),
+        }))
+    }
+}
+
+/// A server whose window has a media cache behind it.
+fn start_with_artifacts(fixture: &Fixture) -> WebServer {
+    WebServer::start_with_handlers(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+            bundle: None,
+        },
+        None,
+        None,
+        Some(Arc::new(StickyArtifacts)),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_page_reads_the_picture_the_window_cached() {
+    let fixture = Fixture::new("web-artifact-ready");
+    let server = start_with_artifacts(&fixture);
+    let reply = post(
+        server.address(),
+        "/api/media/artifact",
+        br#"{"kind":"thumbnail","media_id":"8ea59661-666f-4067-9ad1-e92cdeaa470b"}"#,
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let body: serde_json::Value =
+        serde_json::from_slice(&reply.body).expect("the route answers JSON");
+    assert_eq!(body["state"], "ready");
+    assert_eq!(
+        body["cache_key"], "b71f00d2",
+        "the page reads the bytes with this key"
+    );
+
+    let bytes = request(
+        server.address(),
+        "GET /api/media/artifact?kind=thumbnail&key=b71f00d2 HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(bytes.status, 200);
+    assert_eq!(bytes.header("content-type"), Some("image/png"));
+    assert_eq!(bytes.header("cache-control"), Some("public, max-age=3600"));
+    assert_eq!(bytes.body, vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+}
+
+#[test]
+fn a_key_the_cache_does_not_have_is_not_found() {
+    let fixture = Fixture::new("web-artifact-missing");
+    let server = start_with_artifacts(&fixture);
+    let reply = request(
+        server.address(),
+        "GET /api/media/artifact?kind=thumbnail&key=00000000 HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(reply.status, 404);
+    let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(body["code"], "WEB_ARTIFACT_NOT_FOUND");
+}
+
+#[test]
+fn a_window_without_a_cache_says_so() {
+    let fixture = Fixture::new("web-artifact-absent");
+    let server = start(&fixture);
+    let reply = post(
+        server.address(),
+        "/api/media/artifact",
+        br#"{"kind":"thumbnail","media_id":"8ea59661-666f-4067-9ad1-e92cdeaa470b"}"#,
+    );
+    assert_eq!(reply.status, 503);
+    let body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(body["code"], "WEB_ARTIFACT_UNSUPPORTED");
+
+    let bytes = request(
+        server.address(),
+        "GET /api/media/artifact?kind=thumbnail&key=b71f00d2 HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    assert_eq!(bytes.status, 503);
 }

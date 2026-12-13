@@ -7,7 +7,7 @@ use std::thread;
 
 use crate::frb_generated::StreamSink;
 use or_core::{
-    ApplicationRequest, ApplicationResponse, CacheKey, MediaArtifactEvent, MediaArtifactService,
+    ApplicationRequest, ApplicationResponse, CacheKey, MediaArtifactEvent,
     MediaId, QueryEnvelope,
 };
 
@@ -79,10 +79,10 @@ impl ProjectHostHandle {
     ) -> Option<mpsc::Receiver<MediaArtifactEvent>> {
         self.media_artifact_service
             .as_ref()
-            .map(MediaArtifactService::subscribe_events)
+            .map(|service| service.subscribe_events())
     }
 
-    fn request_media_artifact(
+    pub(crate) fn request_media_artifact(
         &self,
         media_id: String,
         kind: MediaArtifactKindView,

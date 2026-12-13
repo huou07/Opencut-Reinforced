@@ -494,6 +494,8 @@ class RustProjectGateway implements ProjectGateway {
                 formatNames: List.unmodifiable(item.formatNames),
                 duration: item.duration,
                 videoDetails: item.videoDetails,
+                hasVideoStream: item.videoDetails != null,
+                hasAudioStream: item.audioDetails != null,
                 audioDetails: item.audioDetails,
                 provenanceTool: item.provenanceTool,
                 provenanceVersion: item.provenanceVersion,

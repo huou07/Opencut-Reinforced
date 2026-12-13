@@ -16,7 +16,8 @@ pub use http::{
     content_type_for, parse_range, percent_decode, read_request, write_response,
 };
 pub use server::{
-    FrameError, FrameRequest, LoudnessCorrectionSnapshot, MediaImportHandler, MediaImportOutcome,
-    PreviewFrameHandler, PreviewStateSnapshot, TransportAction, WebServer, WebServerConfig,
-    WebServerError, WebServerStatus,
+    FrameError, FrameRequest, LoudnessCorrectionSnapshot, MediaArtifact, MediaArtifactHandler,
+    MediaArtifactOutcome, MediaImportHandler, MediaImportOutcome, PreviewFrameHandler,
+    PreviewStateSnapshot, TransportAction, WebServer, WebServerConfig, WebServerError,
+    WebServerStatus,
 };

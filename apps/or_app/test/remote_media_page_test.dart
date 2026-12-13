@@ -58,6 +58,11 @@ void main() {
     );
     expect(item.formatNames, contains('mp4'));
     expect(item.duration, '64/125');
+    // The page has the streams, not the sentences; the flags are what a preview
+    // tile reads to know whether it draws a picture or a waveform.
+    expect(item.hasVideoStream, isTrue);
+    expect(item.hasAudioStream, isTrue);
+    expect(item.videoDetails, isNull, reason: 'no made-up sentence on the page');
     expect(page.totalCount, 1);
   });
 

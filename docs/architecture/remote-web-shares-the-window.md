@@ -233,9 +233,11 @@ cleanup:
 That ordering changes the frontier's own advice: the two items this document used to put first —
 a core query for a track's state and a core query for the sequence panel — are both DONE
 (``project.sequence.timeline` for the panel, `_clipEntry` + `timeline.track.set_state` for a track`), and `close` is now routed too (`POST /api/close` → `SharedProjectHost::close_shared`,
-with a 409 when the host refuses unsaved work). What is left at the top is the *media
-artefacts* a timeline draws from — thumbnails and waveforms — because the page's clip rows
-currently fall back to the preview frame route.
+with a 409 when the host refuses unsaved work), and media artefacts are served from the
+window's own cache (`POST /api/media/artifact` asks and waits, `GET /api/media/artifact`
+returns the bytes under the key the host chose), so a library row draws the same picture
+the window draws. What is left at the top is the transcription model download and job, then
+composition rendering and the recovery verbs.
 
 ## The wrong road, named so it is not taken
 

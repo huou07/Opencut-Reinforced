@@ -6,8 +6,15 @@ import '../project/project_gateway.dart';
 /// with a thumbnail, an audio-only item with a waveform, and anything else
 /// (a still with no audio stream, an unprobed item) with nothing at all.
 ProjectMediaArtifactKind? mediaPreviewKind(ProjectMediaItem item) {
-  if (item.videoDetails != null) return ProjectMediaArtifactKind.thumbnail;
-  if (item.audioDetails != null) return ProjectMediaArtifactKind.waveform;
+  // Stream kinds first: a browser has the probe's streams but not the window's
+  // formatted sentences, and a page whose tiles never asked for a picture
+  // because the detail text was null was the shape of that gap.
+  if (item.hasVideoStream ?? (item.videoDetails != null)) {
+    return ProjectMediaArtifactKind.thumbnail;
+  }
+  if (item.hasAudioStream ?? (item.audioDetails != null)) {
+    return ProjectMediaArtifactKind.waveform;
+  }
   return null;
 }
 

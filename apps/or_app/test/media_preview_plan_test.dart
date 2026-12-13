@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/project/project_gateway.dart';
+import 'package:or_app/production/media_preview_kinds.dart';
 import 'package:or_app/production/media_preview_plan.dart';
 
 ProjectMediaItem _video(String id) => ProjectMediaItem(
@@ -20,7 +21,37 @@ ProjectMediaItem _audio(String id) => ProjectMediaItem(
   audioDetails: 'PCM',
 );
 
+ProjectMediaItem _browser(String id, {required bool video, required bool audio}) =>
+    ProjectMediaItem(
+      mediaId: id,
+      sourceUri: Uri.file('/tmp/$id.$id').toString(),
+      formatNames: const ['mp4'],
+      duration: '10 s',
+      videoDetails: null,
+      audioDetails: null,
+      hasVideoStream: video,
+      hasAudioStream: audio,
+    );
+
 void main() {
+  test('a browser item without sentences still knows what to draw', () {
+    // The page has the probe's stream kinds and not the window's formatted
+    // details; reading only the details meant a browser queued no preview at all.
+    expect(
+      mediaPreviewKind(_browser('picture', video: true, audio: false)),
+      ProjectMediaArtifactKind.thumbnail,
+    );
+    expect(
+      mediaPreviewKind(_browser('sound', video: false, audio: true)),
+      ProjectMediaArtifactKind.waveform,
+    );
+    expect(
+      mediaPreviewKind(_browser('dry', video: false, audio: false)),
+      isNull,
+      reason: 'a file with neither stream has nothing to draw',
+    );
+  });
+
   test('a page with no previews queues the kind each item previews with', () {
     final plan = planMediaPreviews([
       _video('video'),

@@ -60,7 +60,7 @@ pub struct ProjectHostHandle {
     /// bridge method cannot ask a `LiveProjectHost` for a path: the host speaks
     /// queries, and a query answers about content rather than about the filesystem.
     pub(crate) project_path: std::path::PathBuf,
-    pub(crate) media_artifact_service: Option<MediaArtifactService>,
+    pub(crate) media_artifact_service: Option<std::sync::Arc<MediaArtifactService>>,
     pub(crate) transcription_service: Option<Arc<TranscriptionService>>,
     pub(crate) preview_runtime: Arc<PreviewRuntime>,
     /// The embedded web surface, when this build has one and the person has used
@@ -432,7 +432,7 @@ fn start_host(
     Ok(ProjectHostHandle {
         host,
         project_path,
-        media_artifact_service: create_media_artifact_service(),
+        media_artifact_service: create_media_artifact_service().map(std::sync::Arc::new),
         transcription_service,
         preview_runtime,
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]

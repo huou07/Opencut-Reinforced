@@ -12,17 +12,156 @@
 //! dispatched by `or_web` into the host's own validated path, exactly as the
 //! desktop window dispatches it.
 
+use std::str::FromStr;
 use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
 use or_core::{ApplicationRequest, ApplicationResponse, CommandEnvelope};
 use or_core::{RationalRate, RationalTime};
 use or_web::{
-    FrameError, FrameRequest, MediaImportHandler, MediaImportOutcome, PreviewFrameHandler,
-    TransportAction, WebServer, WebServerConfig, WebServerError,
+    FrameError, FrameRequest, MediaArtifact, MediaArtifactHandler, MediaArtifactOutcome,
+    MediaImportHandler, MediaImportOutcome, PreviewFrameHandler, TransportAction, WebServer,
+    WebServerConfig, WebServerError,
 };
 
 use super::project::{ProjectBridgeError, ProjectHostHandle, prepare_import_source};
+
+/// The window's media cache, as the page sees it.
+///
+/// A page cannot make a thumbnail and must not be told where the cache keeps its
+/// files, so both halves stay here: the request runs through the host's own
+/// cache (the same one the library draws from) and only the finished bytes leave.
+/// The request waits for the work, because the page's preview model reads the
+/// bytes immediately when it is told `ready` — an answer of `queued` with no
+/// event stream behind it would leave a grey square forever.
+struct SurfaceMediaArtifacts {
+    session: or_ipc::SharedProjectHost,
+    service: Option<Arc<or_core::MediaArtifactService>>,
+}
+
+impl MediaArtifactHandler for SurfaceMediaArtifacts {
+    fn request(&self, media_id: &str, kind: &str) -> MediaArtifactOutcome {
+        let Some(service) = self.service.as_ref() else {
+            return MediaArtifactOutcome::failed(
+                "CACHE_UNAVAILABLE",
+                "media preview cache is unavailable",
+            );
+        };
+        let id = match or_core::MediaId::from_str(media_id) {
+            Ok(id) => id,
+            Err(error) => {
+                return MediaArtifactOutcome::failed("INVALID_MEDIA_ID", error.to_string());
+            }
+        };
+        let item = match self.media_item(id) {
+            Ok(item) => item,
+            Err((code, message)) => return MediaArtifactOutcome::failed(code, message),
+        };
+        let artifact = match kind {
+            "waveform" => service.request_waveform(&item),
+            _ => service.request_thumbnail(&item),
+        };
+        let request = match artifact {
+            Ok(request) => request,
+            Err(error) => {
+                return MediaArtifactOutcome::failed(error.code(), error.to_string());
+            }
+        };
+        let Some(cache_key) = request.cache_key else {
+            return match request.state {
+                or_core::MediaArtifactRequestState::NotApplicable => {
+                    MediaArtifactOutcome::not_applicable()
+                }
+                _ => MediaArtifactOutcome::failed(
+                    "ARTIFACT_KEY_MISSING",
+                    "the cache accepted the work but named no key",
+                ),
+            };
+        };
+        if request.state == or_core::MediaArtifactRequestState::NotApplicable {
+            return MediaArtifactOutcome::not_applicable();
+        }
+        if request.state == or_core::MediaArtifactRequestState::Ready {
+            return MediaArtifactOutcome::ready(cache_key.to_hex());
+        }
+        // Queued or running: wait for the job rather than answering a state the
+        // page has no event stream to leave.
+        let started = std::time::Instant::now();
+        loop {
+            match service.read_artifact(request.kind, cache_key) {
+                Ok(Some(_)) => return MediaArtifactOutcome::ready(cache_key.to_hex()),
+                Ok(None) => {}
+                Err(error) => {
+                    return MediaArtifactOutcome::failed(error.code(), error.to_string());
+                }
+            }
+            if started.elapsed() >= std::time::Duration::from_secs(30) {
+                return MediaArtifactOutcome::failed(
+                    "GENERATION_TIMEOUT",
+                    "the preview was still being made after 30 seconds",
+                );
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
+    fn read(&self, kind: &str, cache_key: &str) -> Result<Option<MediaArtifact>, FrameError> {
+        let Some(service) = self.service.as_ref() else {
+            return Err(FrameError {
+                code: "CACHE_UNAVAILABLE".to_owned(),
+                message: "media preview cache is unavailable".to_owned(),
+            });
+        };
+        let key = or_core::CacheKey::from_hex(cache_key).map_err(|error| FrameError {
+            code: "INVALID_CACHE_KEY".to_owned(),
+            message: error.to_string(),
+        })?;
+        let kind = match kind {
+            "waveform" => or_core::CacheArtifactKind::Waveform,
+            _ => or_core::CacheArtifactKind::Thumbnail,
+        };
+        let bytes = service.read_artifact(kind, key).map_err(|error| FrameError {
+            code: error.code().to_owned(),
+            message: error.to_string(),
+        })?;
+        Ok(bytes.map(|bytes| MediaArtifact {
+            bytes,
+            mime_type: "image/png".to_owned(),
+        }))
+    }
+}
+
+impl SurfaceMediaArtifacts {
+    fn media_item(
+        &self,
+        id: or_core::MediaId,
+    ) -> Result<or_core::MediaItem, (String, String)> {
+        let summary = self
+            .session
+            .describe()
+            .map_err(|error| ("WEB_STATE_UNAVAILABLE".to_owned(), error.to_string()))?
+            .summary;
+        let request = or_core::QueryEnvelope::media_get(
+            summary.project_id,
+            summary.project_instance_id,
+            id,
+        );
+        match self.session.application(ApplicationRequest::Query(request)) {
+            Ok(ApplicationResponse::Query(result)) => result.media_item.map(|item| *item).ok_or((
+                "WEB_MEDIA_NOT_FOUND".to_owned(),
+                "this project has no media with that id".to_owned(),
+            )),
+            Ok(ApplicationResponse::Error(error)) => {
+                Err(("WEB_MEDIA_NOT_FOUND".to_owned(), error.to_string()))
+            }
+            Ok(_) => Err((
+                "WEB_ARTIFACT_UNEXPECTED".to_owned(),
+                "the host answered a media query with something else".to_owned(),
+            )),
+            Err(error) => Err(("WEB_STATE_UNAVAILABLE".to_owned(), error.to_string())),
+        }
+    }
+}
 
 /// The listening surface plus the settings the row remembers between toggles.
 ///
@@ -581,7 +720,11 @@ impl ProjectHostHandle {
         let imports = Arc::new(SurfaceMediaImport {
             session: self.host.shared_handle(),
         });
-        let server = WebServer::start_with_importer(
+        let artifacts = Arc::new(SurfaceMediaArtifacts {
+            session: self.host.shared_handle(),
+            service: self.media_artifact_service.clone(),
+        });
+        let server = WebServer::start_with_handlers(
             self.host.shared_handle(),
             &WebServerConfig {
                 host: host.clone(),
@@ -590,6 +733,7 @@ impl ProjectHostHandle {
             },
             Some(relay as Arc<dyn PreviewFrameHandler>),
             Some(imports as Arc<dyn MediaImportHandler>),
+            Some(artifacts as Arc<dyn MediaArtifactHandler>),
         )
         .map_err(|error| match error {
             WebServerError::InvalidAddress(address) => {

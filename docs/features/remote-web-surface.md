@@ -59,6 +59,11 @@ switch off releases the port immediately.
   and runs the same probe and `media.add` the window runs. The result is an ordinary
   undoable command and appears in the window too. A host path can also be imported
   through `POST /api/media/import`. Folder import stays a desktop action.
+- **Media pictures** — a library row asks the host for its thumbnail or waveform
+  (`POST /api/media/artifact`) and reads the bytes back under the key it is given
+  (`GET /api/media/artifact?kind=…&key=…`). The cache, its FFmpeg and its files stay
+  on the host; a build without a cache answers `WEB_ARTIFACT_UNSUPPORTED` and the
+  row falls back to the still frame route.
 - **Inspector** — the selected clip's name, its track as `V1`/`A1`, start and
   duration, read from the timeline model the page already has.
 - **Editing verbs** — undo, redo, split at the playhead and delete the selected clip,

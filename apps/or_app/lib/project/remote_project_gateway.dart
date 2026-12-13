@@ -586,6 +586,20 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
         ? metadata
         : const <String, Object?>{};
     final formats = metadataMap['format_names'];
+    final streams = metadataMap['streams'];
+    var hasVideoStream = false;
+    var hasAudioStream = false;
+    if (streams is List<Object?>) {
+      for (final stream in streams) {
+        if (stream is! Map<String, Object?>) continue;
+        switch (stream['kind']) {
+          case 'video':
+            hasVideoStream = true;
+          case 'audio':
+            hasAudioStream = true;
+        }
+      }
+    }
     return ProjectMediaItem(
       mediaId: _string(value, 'id'),
       sourceUri: _string(sourceMap, 'uri'),
@@ -600,6 +614,8 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
       // second description of the same file.
       videoDetails: null,
       audioDetails: null,
+      hasVideoStream: hasVideoStream,
+      hasAudioStream: hasAudioStream,
     );
   }
 
@@ -4813,6 +4829,82 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
       'WEB_OTIO_IMPORT_UNSUPPORTED',
       'Importing a timeline needs a file picker on the machine that owns the project. Use the desktop window.',
     );
+  }
+
+  /// Asks the window's cache for the picture a library row draws.
+  ///
+  /// The host makes the thumbnail and answers with the key its bytes are read
+  /// with; the page never learns where the cache lives. A host with no cache (a
+  /// build without FFmpeg) answers a failure code, which the row shows as the
+  /// same `CACHE_UNAVAILABLE` the window would.
+  @override
+  Future<ProjectMediaArtifactRequest> requestMediaThumbnail(
+    ProjectSessionHandle session,
+    String mediaId,
+  ) => _requestMediaArtifact(session, mediaId, ProjectMediaArtifactKind.thumbnail);
+
+  @override
+  Future<ProjectMediaArtifactRequest> requestMediaWaveform(
+    ProjectSessionHandle session,
+    String mediaId,
+  ) => _requestMediaArtifact(session, mediaId, ProjectMediaArtifactKind.waveform);
+
+  Future<ProjectMediaArtifactRequest> _requestMediaArtifact(
+    ProjectSessionHandle session,
+    String mediaId,
+    ProjectMediaArtifactKind kind,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/media/artifact', {
+      'kind': kind == ProjectMediaArtifactKind.waveform ? 'waveform' : 'thumbnail',
+      'media_id': mediaId,
+    });
+    final state = switch (answer['state']) {
+      'ready' => ProjectMediaArtifactRequestState.ready,
+      'queued' => ProjectMediaArtifactRequestState.queued,
+      'running' => ProjectMediaArtifactRequestState.running,
+      'not_applicable' => ProjectMediaArtifactRequestState.notApplicable,
+      _ => ProjectMediaArtifactRequestState.failed,
+    };
+    final cacheKey = answer['cache_key'];
+    final errorCode = answer['error_code'];
+    final message = answer['message'];
+    return ProjectMediaArtifactRequest(
+      mediaId: mediaId,
+      kind: kind,
+      state: state,
+      cacheKey: cacheKey is String ? cacheKey : null,
+      errorCode: errorCode is String ? errorCode : null,
+      message: message is String ? message : null,
+    );
+  }
+
+  /// The bytes of a finished thumbnail or waveform.
+  @override
+  Future<ProjectMediaArtifact?> readMediaArtifact(
+    ProjectSessionHandle session, {
+    required ProjectMediaArtifactKind kind,
+    required String cacheKey,
+  }) async {
+    await ensureAttached();
+    final binary = transport;
+    if (binary is! RemoteBinaryTransport) {
+      throw const ProjectGatewayException(
+        'WEB_ARTIFACT_UNREADABLE',
+        'this transport cannot carry a picture',
+      );
+    }
+    final path =
+        '/api/media/artifact?kind=${kind == ProjectMediaArtifactKind.waveform ? 'waveform' : 'thumbnail'}&key=$cacheKey';
+    try {
+      final bytes = await (binary as RemoteBinaryTransport).getBytes(path);
+      return ProjectMediaArtifact(bytes: bytes, mimeType: 'image/png');
+    } on ProjectGatewayException catch (error) {
+      // A key the cache has since evicted is "not there yet", which the window
+      // expresses as null rather than as a failure of the row.
+      if (error.code == 'WEB_HTTP_404') return null;
+      rethrow;
+    }
   }
 
   /// The summary the window shows, from the answer the handshake already read.

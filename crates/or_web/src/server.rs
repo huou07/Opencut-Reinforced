@@ -139,6 +139,71 @@ pub struct MediaImportOutcome {
     pub message: String,
 }
 
+/// Asks the window's own cache for the pictures a timeline draws from.
+///
+/// A page has no decoder worth the name and no business knowing where the
+/// window's cache lives, so thumbnails and waveforms stay on the host: this
+/// trait is the door to the cache the window already owns, and nothing more.
+/// The request blocks until the artefact is finished (or the host gives up), so
+/// an answer of `ready` is one whose bytes can be read immediately.
+pub trait MediaArtifactHandler: Send + Sync {
+    /// Asks for one artefact and reports where it ended up.
+    fn request(&self, media_id: &str, kind: &str) -> MediaArtifactOutcome;
+    /// The bytes of a finished artefact, or `None` when the cache has no such key.
+    fn read(&self, kind: &str, cache_key: &str) -> Result<Option<MediaArtifact>, FrameError>;
+}
+
+/// One finished thumbnail or waveform, with the type it is drawn as.
+pub struct MediaArtifact {
+    pub bytes: Vec<u8>,
+    pub mime_type: String,
+}
+
+/// What a request said, in the words the window's own preview model reads.
+///
+/// The state strings are the wire spellings the page's model already parses
+/// (`ready`, `queued`, `running`, `not_applicable`); a failure is a code and a
+/// sentence rather than a state nobody can act on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MediaArtifactOutcome {
+    pub state: String,
+    pub cache_key: Option<String>,
+    pub error_code: Option<String>,
+    pub message: Option<String>,
+}
+
+impl MediaArtifactOutcome {
+    /// The artefact is on disk and can be read with this key.
+    pub fn ready(cache_key: impl Into<String>) -> Self {
+        Self {
+            state: "ready".to_owned(),
+            cache_key: Some(cache_key.into()),
+            error_code: None,
+            message: None,
+        }
+    }
+
+    /// The host could not make the artefact, and says why.
+    pub fn failed(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            state: "failed".to_owned(),
+            cache_key: None,
+            error_code: Some(code.into()),
+            message: Some(message.into()),
+        }
+    }
+
+    /// The medium has nothing to draw (an audio file has no picture).
+    pub fn not_applicable() -> Self {
+        Self {
+            state: "not_applicable".to_owned(),
+            cache_key: None,
+            error_code: None,
+            message: None,
+        }
+    }
+}
+
 /// Turns a timeline time into a PNG of the picture at that time.
 ///
 /// Implemented by the application crate, which owns the preview runtime and the
@@ -286,6 +351,17 @@ impl WebServer {
         frames: Option<Arc<dyn PreviewFrameHandler>>,
         imports: Option<Arc<dyn MediaImportHandler>>,
     ) -> Result<Self, WebServerError> {
+        Self::start_with_handlers(host, config, frames, imports, None)
+    }
+
+    /// Binds the address and starts accepting, with every door the window opens.
+    pub fn start_with_handlers(
+        host: SharedProjectHost,
+        config: &WebServerConfig,
+        frames: Option<Arc<dyn PreviewFrameHandler>>,
+        imports: Option<Arc<dyn MediaImportHandler>>,
+        artifacts: Option<Arc<dyn MediaArtifactHandler>>,
+    ) -> Result<Self, WebServerError> {
         let ip: IpAddr = config
             .host
             .parse()
@@ -301,6 +377,7 @@ impl WebServer {
             stopping: Arc::clone(&stopping),
             bundle: config.bundle.clone(),
             imports,
+            artifacts,
             exports: std::sync::Mutex::new(std::collections::VecDeque::new()),
         });
         let worker_stopping = Arc::clone(&stopping);
@@ -374,6 +451,8 @@ struct Context {
     bundle: Option<PathBuf>,
     /// The door back into the window's importer, when this build has one.
     imports: Option<Arc<dyn MediaImportHandler>>,
+    /// The door back into the window's media cache, when this build has one.
+    artifacts: Option<Arc<dyn MediaArtifactHandler>>,
     /// The files this surface started exporting, newest first.
     ///
     /// The download route answers only a path in this list. An export destination
@@ -541,6 +620,7 @@ fn route(request: &Request, context: &Context) -> Route {
             "/api/session" => return Route::Respond(describe(context)),
             "/api/events" => return Route::Events,
             "/api/media" => return Route::Respond(media_page(request, context)),
+            "/api/media/artifact" => return Route::Respond(read_media_artifact(request, context)),
             _ => {}
         }
         if let Some(media_id) = path
@@ -582,6 +662,7 @@ fn route(request: &Request, context: &Context) -> Route {
             "/api/close" => Route::Respond(close_session(request, context)),
             "/api/checkpoint" => Route::Respond(checkpoint(context)),
             "/api/media/import" => Route::Respond(import_media(request, context)),
+            "/api/media/artifact" => Route::Respond(request_media_artifact(request, context)),
             "/api/otio/export" => Route::Respond(otio_export(context)),
             "/api/export/start"
             | "/api/export/status"
@@ -1041,6 +1122,76 @@ fn describe_envelope(
 /// The bytes come from the file the project already points at, so an export made
 /// on the host still reads and writes that same file: this route is a reader, not
 /// a copy, and nothing about it moves media off the machine.
+/// Asks the host for one thumbnail or waveform.
+///
+/// The body names the medium and which picture is wanted; the answer carries the
+/// cache key its bytes are read with, because a browser can neither generate the
+/// picture nor be trusted with the host's cache path.
+fn request_media_artifact(request: &Request, context: &Context) -> Response {
+    let Some(artifacts) = context.artifacts.as_deref() else {
+        return Response::error(
+            503,
+            "WEB_ARTIFACT_UNSUPPORTED",
+            "this window has no media cache to draw from",
+        );
+    };
+    let body = request.json().unwrap_or_default();
+    let kind = body.get("kind").and_then(serde_json::Value::as_str);
+    let media_id = body.get("media_id").and_then(serde_json::Value::as_str);
+    let (Some(kind @ ("thumbnail" | "waveform")), Some(media_id)) = (kind, media_id) else {
+        return Response::error(
+            400,
+            "WEB_ARTIFACT_ARGUMENTS",
+            "name a media_id and a kind of thumbnail or waveform",
+        );
+    };
+    let outcome = artifacts.request(media_id, kind);
+    let answer = serde_json::json!({
+        "state": outcome.state,
+        "cache_key": outcome.cache_key,
+        "error_code": outcome.error_code,
+        "message": outcome.message,
+    });
+    Response::json(200, answer.to_string().into_bytes())
+}
+
+/// The bytes of a finished artefact.
+///
+/// The key is the only name a page has for it: the route never takes a path, so
+/// a browser cannot ask this window for a file outside its cache.
+fn read_media_artifact(request: &Request, context: &Context) -> Response {
+    let Some(artifacts) = context.artifacts.as_deref() else {
+        return Response::error(
+            503,
+            "WEB_ARTIFACT_UNSUPPORTED",
+            "this window has no media cache to draw from",
+        );
+    };
+    let kind = request.query.get("kind").map(String::as_str);
+    let cache_key = request.query.get("key").map(String::as_str);
+    let (Some(kind @ ("thumbnail" | "waveform")), Some(cache_key)) = (kind, cache_key) else {
+        return Response::error(
+            400,
+            "WEB_ARTIFACT_ARGUMENTS",
+            "name a kind of thumbnail or waveform and its key",
+        );
+    };
+    match artifacts.read(kind, cache_key) {
+        Ok(Some(artifact)) => Response::WithHeaders {
+            status: 200,
+            content_type: Box::leak(artifact.mime_type.into_boxed_str()),
+            headers: vec![("Cache-Control", "public, max-age=3600".to_owned())],
+            body: artifact.bytes,
+        },
+        Ok(None) => Response::error(
+            404,
+            "WEB_ARTIFACT_NOT_FOUND",
+            "the cache has no artefact under that key",
+        ),
+        Err(error) => Response::error(503, "WEB_ARTIFACT_FAILED", &error.message),
+    }
+}
+
 fn stream_media(media_id: &str, request: &Request, context: &Context) -> Response {
     let Ok((project_id, instance_id)) = describe_envelope(context) else {
         return Response::error(503, "WEB_STATE_UNAVAILABLE", "the project is not readable");

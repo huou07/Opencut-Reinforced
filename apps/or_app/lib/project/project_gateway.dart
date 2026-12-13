@@ -1487,6 +1487,8 @@ class ProjectMediaItem {
     this.containerDuration,
     this.firstVideoDuration,
     this.firstAudioDuration,
+    this.hasVideoStream,
+    this.hasAudioStream,
   });
 
   final String mediaId;
@@ -1495,6 +1497,15 @@ class ProjectMediaItem {
   final String? duration;
   final String? videoDetails;
   final String? audioDetails;
+
+  /// Whether the probe found a video stream, when the reader knows.
+  ///
+  /// The window puts the answer in [videoDetails] (a formatted sentence); a
+  /// browser only has the probe's stream kinds, so it records them here rather
+  /// than inventing sentences it cannot translate. A preview kind reads these
+  /// and falls back to the sentences, so both readers draw the same tile.
+  final bool? hasVideoStream;
+  final bool? hasAudioStream;
 
   /// The companion tool that produced this file, when a sidecar records it.
   /// Whether the source file is still where the project says it is.
