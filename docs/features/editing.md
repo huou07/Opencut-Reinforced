@@ -1,6 +1,6 @@
 # Feature — Timeline Editing
 
-Last reviewed: 2026-12-13
+Last reviewed: 2026-12-14
 
 Scope: the editing core — tracks, clips, exact-time operations, selection,
 snapping, undo, and the interaction surface that drives them.
@@ -8,9 +8,14 @@ snapping, undo, and the interaction surface that drives them.
 ## Model
 
 One Rust-owned timeline with closed track kinds (Video, Audio, Text, Caption)
-and closed clip content (Media, Text, Caption). Stable clip IDs, exact rational
-start/duration, and lossless media source ranges are canonical. Text and caption
-clips have no fake media IDs or ranges. Selection, viewport and drag previews are
+and closed clip content (Media, Text, Caption, Compound). Stable clip IDs, exact
+rational start/duration, and lossless media source ranges are canonical. Text and
+caption clips have no fake media IDs or ranges. A compound clip names a sequence
+instead of a source: it draws that sequence's picture and sound. Nesting is refused
+when a clip names a sequence the project does not hold or when one sequence draws
+itself (directly or through other compound clips); a held sequence also may not
+carry its own master or buses, because its sound is flattened into the programme
+that draws it. Selection, viewport and drag previews are
 presentation-only.
 
 ## Commands
@@ -90,12 +95,35 @@ clip is in at most one group.
   link as well as a pair, and a restriction the model cannot state would refuse a
   pairing the engine holds.
 
+## Nested sequences (compound clips)
+
+A compound clip is one block on the timeline that draws another sequence. It is
+not a flattened copy: editing the inner sequence changes every compound clip that
+names it, and the project validator refuses a project whose clips name a sequence
+that does not exist or whose nesting revisits a sequence
+(`crates/or_core/src/project_document.rs:37`, `:89`, `:190`, `:208`).
+
+- Command: `timeline.insert_compound` with a target track, a sequence and an
+  exact-time start and duration (`or timeline insert-compound`).
+- Reaching it: right-click a compound clip and choose **Show sequence contents**
+  (`apps/or_app/lib/screens/editor_shell_preview_screen.dart:1835`, panel in
+  `apps/or_app/lib/screens/sequence_contents_panel.dart`). The panel lists what the
+  sequence holds and offers removing a sequence a shot no longer needs; the drill-in
+  is a read of `_openSequence`, so editing commands during a drill-in target the
+  sequence rather than the root timeline.
+- Preview and export draw a compound clip through the same compositor as any other
+  layer (`crates/or_app_bridge/src/preview.rs:2409`).
+
+The GUI path is pinned by `apps/or_app/test/widget_test.dart:6495` (reached through
+the clip's own menu, not by calling the panel) and
+`apps/or_app/test/timeline_sequence_view_test.dart`.
+
 ## Deferred
 
 The graph editor and effect-parameter keyframes (transform and opacity
-keyframes ship; see [effects-audio.md](effects-audio.md)), nested/compound
-clips, speed ramps, multicam, adjustment layers. Do not add these without an approved
-scope and typed migration rules.
+keyframes ship; see [effects-audio.md](effects-audio.md)), speed ramps, multicam,
+adjustment layers. Do not add these without an approved scope and typed migration
+rules.
 
 ## Where
 
