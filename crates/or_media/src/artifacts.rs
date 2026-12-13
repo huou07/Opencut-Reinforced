@@ -167,7 +167,7 @@ pub fn waveform_png(source: &Path, cancelled: &dyn Fn() -> bool) -> Result<Vec<u
     if envelope.samples == 0 {
         return Err(ArtifactError::MissingStream);
     }
-    Ok(envelope.to_png())
+    Ok(envelope.into_png())
 }
 
 /// Decodes until the first frame comes out, which is the poster frame.
@@ -273,7 +273,11 @@ fn encode_png(
             | Pixel::YUVA444P
             | Pixel::RGBA64LE
             | Pixel::RGBA64BE
-    ) || rgba.chunks_exact(4).any(|pixel| pixel[3] != u8::MAX);
+    ) || rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|pixel| pixel[3] != u8::MAX);
     let mut output = Vec::new();
     {
         let mut encoder = png::Encoder::new(Cursor::new(&mut output), width, height);
@@ -288,7 +292,7 @@ fn encode_png(
         } else {
             encoder.set_color(png::ColorType::Rgb);
             let mut rgb = Vec::with_capacity(rgba.len() / 4 * 3);
-            for pixel in rgba.chunks_exact(4) {
+            for pixel in rgba.as_chunks::<4>().0 {
                 rgb.extend_from_slice(&pixel[..3]);
             }
             let mut writer = encoder.write_header().map_err(|_| ArtifactError::Encode)?;
@@ -348,7 +352,8 @@ impl Envelope {
         self.open_high = f32::MIN;
     }
 
-    fn to_png(mut self) -> Vec<u8> {
+    /// Consumes the image, which is why this is `into_png` and not `to_png`.
+    fn into_png(mut self) -> Vec<u8> {
         self.close_bucket();
         let width = WAVEFORM_WIDTH as usize;
         let height = WAVEFORM_HEIGHT as usize;

@@ -541,9 +541,7 @@ fn write_wav_pcm16(
     header.extend_from_slice(&data_bytes.to_le_bytes());
     let file = std::fs::File::create(destination).map_err(|_| DenoiseError::Write)?;
     let mut writer = std::io::BufWriter::with_capacity(64 * 1024, file);
-    writer
-        .write_all(&header)
-        .map_err(|_| DenoiseError::Write)?;
+    writer.write_all(&header).map_err(|_| DenoiseError::Write)?;
     // The interleaved body is produced one chunk at a time. Building it whole
     // doubles the size of the delivery in peak memory — an hour of stereo would
     // need a 1.4 GB buffer beside the samples it was made from — for a file that
@@ -561,9 +559,7 @@ fn write_wav_pcm16(
                 bytes.extend_from_slice(&quantised.to_le_bytes());
             }
         }
-        writer
-            .write_all(&bytes)
-            .map_err(|_| DenoiseError::Write)?;
+        writer.write_all(&bytes).map_err(|_| DenoiseError::Write)?;
         frame = end;
     }
     writer.flush().map_err(|_| DenoiseError::Write)
@@ -720,7 +716,7 @@ impl Fft {
 
 #[cfg(test)]
 mod overlap_add {
-    use super::{hann_window, OverlapAdd, FRAME_SAMPLES, HOP_SAMPLES};
+    use super::{FRAME_SAMPLES, HOP_SAMPLES, OverlapAdd, hann_window};
 
     /// Every frame start the synthesis loop really uses.
     fn frame_starts(length: usize) -> impl Iterator<Item = usize> {

@@ -134,9 +134,7 @@ impl or_core::InProcessExportInventory for LinkedRuntimeExportInventory {
 /// Makes this process answer "what can this build write" from the libraries it
 /// links, instead of from an `ffmpeg` program on the host.
 pub fn install_in_process_export_inventory() {
-    or_core::install_in_process_export_inventory(std::sync::Arc::new(
-        LinkedRuntimeExportInventory,
-    ));
+    or_core::install_in_process_export_inventory(std::sync::Arc::new(LinkedRuntimeExportInventory));
 }
 
 /// Installs every backend this process can serve from the runtime it links.

@@ -7007,8 +7007,10 @@ fn headless_import_otio(project: &Path, source: &Path, json: bool) -> Result<Str
                 )
                 .ok()
                 .filter(|value| *value > 0);
-                let denominator = u32::try_from(clip.source_duration.denominator()).ok();
-                if let (Some(numerator), Some(denominator)) = (numerator, denominator) {
+                // `denominator()` already answers a `u32`; converting to the same
+                // type only produced an `Option` that could never be `None`.
+                let denominator = clip.source_duration.denominator();
+                if let (Some(numerator), true) = (numerator, denominator > 0) {
                     content["playback_rate"] =
                         json!({ "numerator": numerator, "denominator": denominator });
                 }
@@ -7515,7 +7517,9 @@ fn refuse_a_flag_as_a_value(
     let Some(next) = value.to_str() else {
         return Ok(());
     };
-    if value_flags.contains(&next) || repeated_flags.contains(&next) || boolean_flags.contains(&next)
+    if value_flags.contains(&next)
+        || repeated_flags.contains(&next)
+        || boolean_flags.contains(&next)
     {
         return Err(CliError::usage(
             json,
@@ -7613,7 +7617,14 @@ impl Options {
                 let value = args
                     .get(index + 1)
                     .ok_or_else(|| CliError::usage(json, format!("{key} requires a value")))?;
-                refuse_a_flag_as_a_value(json, key, value, value_flags, repeated_flags, boolean_flags)?;
+                refuse_a_flag_as_a_value(
+                    json,
+                    key,
+                    value,
+                    value_flags,
+                    repeated_flags,
+                    boolean_flags,
+                )?;
                 options
                     .repeated
                     .entry(key.to_owned())
@@ -7626,7 +7637,14 @@ impl Options {
                 let value = args
                     .get(index + 1)
                     .ok_or_else(|| CliError::usage(json, format!("{key} requires a value")))?;
-                refuse_a_flag_as_a_value(json, key, value, value_flags, repeated_flags, boolean_flags)?;
+                refuse_a_flag_as_a_value(
+                    json,
+                    key,
+                    value,
+                    value_flags,
+                    repeated_flags,
+                    boolean_flags,
+                )?;
                 if options
                     .values
                     .insert(key.to_owned(), value.clone())

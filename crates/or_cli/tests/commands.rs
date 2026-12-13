@@ -45,7 +45,12 @@ fn a_missing_value_names_the_flag_that_swallowed_the_next_one() {
         "0/1",
         "--json",
     ]);
-    assert_eq!(output.status.code(), Some(2), "{}", String::from_utf8_lossy(&output.stdout));
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
     let value: Value = serde_json::from_slice(&output.stdout).expect("a JSON refusal");
     assert_eq!(
         value["error"]["message"],

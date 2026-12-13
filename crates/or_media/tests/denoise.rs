@@ -3,7 +3,7 @@
 // signal, because a lane that only asserts "the file is smaller" proves nothing
 // about either.
 
-use or_media::denoise::{decode_mono, denoise_to_wav, power_dbfs, reduce_noise, Settings};
+use or_media::denoise::{Settings, decode_mono, denoise_to_wav, power_dbfs, reduce_noise};
 
 const RATE: u32 = 48_000;
 

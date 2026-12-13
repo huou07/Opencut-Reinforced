@@ -11,8 +11,8 @@
 //! the product's own classification live in `or_core`, which is where the
 //! question "which of these can the export dialog offer" belongs.
 
-use ffmpeg_the_third as ffmpeg;
 use ffmpeg::ffi;
+use ffmpeg_the_third as ffmpeg;
 use std::ffi::CStr;
 
 /// Every container this build carries a writer for.

@@ -4,8 +4,7 @@
 // picture the library can show as a blank box forever.
 
 use or_media::artifacts::{
-    ArtifactError, THUMBNAIL_MAX_EDGE, WAVEFORM_HEIGHT, WAVEFORM_WIDTH, thumbnail_png,
-    waveform_png,
+    ArtifactError, THUMBNAIL_MAX_EDGE, WAVEFORM_HEIGHT, WAVEFORM_WIDTH, thumbnail_png, waveform_png,
 };
 
 fn fixture(name: &str) -> std::path::PathBuf {
@@ -56,10 +55,15 @@ fn a_thumbnail_is_the_first_frame_scaled_inside_the_library_bound() {
     // has to carry a real range of colour.
     let distinct = picture
         .pixels
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|pixel| pixel[0] / 32)
         .collect::<std::collections::BTreeSet<_>>();
-    assert!(distinct.len() > 2, "the poster has {distinct:?} luminance bands");
+    assert!(
+        distinct.len() > 2,
+        "the poster has {distinct:?} luminance bands"
+    );
 }
 
 #[test]
@@ -76,16 +80,23 @@ fn a_waveform_is_the_media_strips_shape_with_a_drawn_envelope() {
     let source = fixture("tiny_h264_aac.mp4");
     let bytes = waveform_png(&source, &never_cancel).expect("draw a waveform");
     let picture = read_png(&bytes);
-    assert_eq!((picture.width, picture.height), (WAVEFORM_WIDTH, WAVEFORM_HEIGHT));
+    assert_eq!(
+        (picture.width, picture.height),
+        (WAVEFORM_WIDTH, WAVEFORM_HEIGHT)
+    );
     assert_eq!(picture.color, png::ColorType::Rgba);
     let opaque = picture
         .pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|pixel| pixel[3] == u8::MAX)
         .count();
     let clear = picture
         .pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|pixel| pixel[3] == 0)
         .count();
     assert!(opaque > 0, "the envelope is drawn");
@@ -94,7 +105,9 @@ fn a_waveform_is_the_media_strips_shape_with_a_drawn_envelope() {
     assert!(
         picture
             .pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|pixel| pixel[3] == u8::MAX)
             .all(|pixel| pixel[..3] == [255, 255, 255])
     );
@@ -173,7 +186,9 @@ fn the_artifact_service_draws_pictures_without_a_helper_program() {
     .expect("initialize the artifact service");
     let events = service.subscribe_events();
 
-    let thumbnail = service.request_thumbnail(&item).expect("request a thumbnail");
+    let thumbnail = service
+        .request_thumbnail(&item)
+        .expect("request a thumbnail");
     wait_for_success(&events, &thumbnail, CacheArtifactKind::Thumbnail);
     let key = thumbnail.cache_key.expect("thumbnail cache key");
     let bytes = service
@@ -190,6 +205,9 @@ fn the_artifact_service_draws_pictures_without_a_helper_program() {
         .unwrap()
         .expect("a cached waveform");
     let picture = read_png(&bytes);
-    assert_eq!((picture.width, picture.height), (WAVEFORM_WIDTH, WAVEFORM_HEIGHT));
+    assert_eq!(
+        (picture.width, picture.height),
+        (WAVEFORM_WIDTH, WAVEFORM_HEIGHT)
+    );
     service.shutdown();
 }

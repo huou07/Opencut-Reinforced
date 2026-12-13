@@ -3,7 +3,6 @@ use serde::Serialize;
 mod application;
 mod asset_catalog;
 mod audio_cleanup;
-mod otio;
 mod audio_enhance;
 mod cache;
 mod colour_wheels;
@@ -23,6 +22,7 @@ mod media_artifacts;
 mod media_helpers;
 mod media_import;
 mod media_probe;
+mod otio;
 mod project;
 mod project_document;
 mod project_file_session;
@@ -67,10 +67,6 @@ pub use audio_cleanup::{
     in_process_audio_cleanup_installed, in_process_export_inventory_installed,
     install_in_process_audio_cleanup, install_in_process_export_inventory, measure_noise_floor,
     measure_noise_floor_db, percentile, window_rms_dbfs,
-};
-pub use otio::{
-    OtioClipIn, OtioError, OtioExport, OtioSkipped, OtioTimeline, OtioTrackIn, export_otio,
-    import_otio,
 };
 pub use audio_enhance::{EnhanceRecipe, VoicePreset, apply_recipe, enhance_recipe, recipe_summary};
 pub use cache::{
@@ -120,6 +116,10 @@ pub use loudness_target::{
     LOUDNESS_DEADBAND_LU, LoudnessCorrection, LoudnessTarget, correction_for, correction_summary,
 };
 pub use lut::{Lut, LutError, MAX_LUT_RAMP, MAX_LUT_SIZE, MIN_LUT_SIZE};
+pub use otio::{
+    OtioClipIn, OtioError, OtioExport, OtioSkipped, OtioTimeline, OtioTrackIn, export_otio,
+    import_otio,
+};
 
 pub use lut_library::{
     LUT_LIBRARY_SUFFIX, LutLibrary, LutLibraryError, MAX_LUT_FILE_BYTES, StoredLut,

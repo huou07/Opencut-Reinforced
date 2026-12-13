@@ -16,7 +16,9 @@ use std::sync::{Mutex, MutexGuard};
 static ENVIRONMENT: Mutex<()> = Mutex::new(());
 
 fn alone() -> MutexGuard<'static, ()> {
-    ENVIRONMENT.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    ENVIRONMENT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn scratch(name: &str) -> PathBuf {
@@ -48,7 +50,10 @@ fn the_report_describes_the_runtime_this_process_links() {
         !executable.ends_with("ffmpeg") && !executable.ends_with("ffmpeg.exe"),
         "a linked report names this process, not an ffmpeg: {executable}"
     );
-    assert!(!executable.is_empty(), "a report that names no program names nothing");
+    assert!(
+        !executable.is_empty(),
+        "a report that names no program names nothing"
+    );
 }
 
 #[test]

@@ -142,11 +142,11 @@ pub fn export_otio(document: &ProjectDocument) -> OtioExport {
         let mut cursor = RationalTime::ZERO;
         for clip in track.clips() {
             let start = clip.timeline_start();
-            if start > cursor {
-                if let Ok(hole) = start.checked_sub(cursor) {
-                    children.push(gap_node(hole, rate));
-                    gaps += 1;
-                }
+            if start > cursor
+                && let Ok(hole) = start.checked_sub(cursor)
+            {
+                children.push(gap_node(hole, rate));
+                gaps += 1;
             }
             let duration = clip.timeline_duration();
             match clip.content() {

@@ -38,7 +38,10 @@ fn a_clean_up_runs_without_a_helper_program() {
     };
     let result = or_core::clean_audio(&request).expect("clean the fixture's audio");
     assert_eq!(result.destination, destination);
-    assert!(result.bytes_written > 44, "the result carries samples, not just a header");
+    assert!(
+        result.bytes_written > 44,
+        "the result carries samples, not just a header"
+    );
     assert!(destination.is_file(), "the staging file was published");
 
     // The point of the run: the quiet part of the result is quieter than the
@@ -74,7 +77,8 @@ fn a_silent_source_is_reported_as_silent_rather_than_failed() {
     bytes.extend(std::iter::repeat_n(0_u8, data_bytes as usize));
     std::fs::write(&source, bytes).expect("write the silent fixture");
 
-    let error = or_core::measure_noise_floor_db(&source, 0.1).expect_err("a silent file has no floor");
+    let error =
+        or_core::measure_noise_floor_db(&source, 0.1).expect_err("a silent file has no floor");
     assert_eq!(error.code().as_str(), "CLEANUP_SILENT_SOURCE");
 }
 

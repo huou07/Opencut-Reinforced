@@ -7,8 +7,8 @@
 // out" proves nothing about whether a cut survives.
 
 use or_core::{
-    ClipContent, ClipId, ClipSettings, CommandEnvelope, MediaId, OtioError, ProjectDocument,
-    ProjectSession, TextFormatting, TrackId, VisualSettings, export_otio, import_otio,
+    ClipId, ClipSettings, CommandEnvelope, OtioError, ProjectDocument, ProjectSession,
+    TextFormatting, VisualSettings, export_otio, import_otio,
 };
 use serde_json::{Value, json};
 
@@ -109,6 +109,10 @@ fn add_audio_media(session: &mut ProjectSession, id: &str, uri: &str, seconds: i
     assert!(run(session, "media.add", item), "the audio item was added");
 }
 
+/// Each argument below is a field of one command, spelled out so a reader sees
+/// the wire values an import test depends on; grouping them into a struct would
+/// hide the four spans this lane is about.
+#[allow(clippy::too_many_arguments)]
 fn insert_media_clip(
     session: &mut ProjectSession,
     track: &str,
