@@ -5,6 +5,9 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 
 import 'export_profile.dart';
+import 'web_export_picker_stub.dart'
+    if (dart.library.js_interop) 'web_export_picker.dart'
+    as web_picker;
 
 abstract interface class ProjectFilePicker {
   bool get isSupported;
@@ -863,7 +866,8 @@ class AndroidSafProjectPicker implements ProjectFilePicker {
   });
 }
 
-ProjectFilePicker createDefaultProjectFilePicker() =>
-    !kIsWeb && Platform.isAndroid
+ProjectFilePicker createDefaultProjectFilePicker() => kIsWeb
+    ? web_picker.createWebExportPicker()
+    : Platform.isAndroid
     ? AndroidSafProjectPicker()
     : const FileSelectorProjectPicker();

@@ -260,6 +260,7 @@ impl WebServer {
             frames,
             stopping: Arc::clone(&stopping),
             bundle: config.bundle.clone(),
+            exports: std::sync::Mutex::new(std::collections::VecDeque::new()),
         });
         let worker_stopping = Arc::clone(&stopping);
         let worker_connections = Arc::clone(&connections);
@@ -330,6 +331,14 @@ struct Context {
     stopping: Arc<AtomicBool>,
     /// The staged web build, when there is one. See [`WebServerConfig::bundle`].
     bundle: Option<PathBuf>,
+    /// The files this surface started exporting, newest first.
+    ///
+    /// The download route answers only a path in this list. An export destination
+    /// is a host path, and a route that served any path a page named would hand the
+    /// whole disk to whoever reaches the port — the port has no auth by design. A
+    /// browser names a destination once, in the request that starts the write, and
+    /// can read back only what it asked to be written.
+    exports: std::sync::Mutex<std::collections::VecDeque<PathBuf>>,
 }
 
 /// What a route answers with.
@@ -481,6 +490,9 @@ fn route(request: &Request, context: &Context) -> Route {
         {
             return Route::Respond(stream_media(media_id, request, context));
         }
+        if path == "/api/export/download" {
+            return Route::Respond(export_download(request, context));
+        }
         if path == "/api/preview/frame" {
             return Route::Respond(preview_frame(request, context));
         }
@@ -540,15 +552,124 @@ fn application(request: &Request, context: &Context) -> Response {
             "the body must be a JSON application request",
         );
     };
+    // The destination of an export start, read before the request is consumed.
+    // It is what the download route is allowed to hand back; see `Context::exports`.
+    let export_destination = export_start_destination(&body);
     let application_request: ApplicationRequest = match serde_json::from_value(body) {
         Ok(request) => request,
         Err(error) => {
             return Response::error(400, "WEB_INVALID_REQUEST", &error.to_string());
         }
     };
-    match context.host.application(application_request) {
-        Ok(response) => application_response(response),
-        Err(error) => host_error(error),
+    let response = match context.host.application(application_request) {
+        Ok(response) => response,
+        Err(error) => return host_error(error),
+    };
+    if let (Some(destination), ApplicationResponse::Export(export)) =
+        (export_destination, &response)
+        && export.succeeded
+        && export.job.is_some()
+    {
+        remember_export(context, destination);
+    }
+    application_response(response)
+}
+
+/// The destination inside an `ApplicationRequest::Export(Start)`, if this body is one.
+///
+/// The envelope nests twice (`{"kind":"export","request":{"operation":"start",
+/// "request":{"destination":…}}}`, because `ApplicationRequest` and `ExportRequest`
+/// each carry their own tag), and this reads that shape rather than re-decoding the
+/// type: the body is decoded once, by the same serde that admits it, and a second
+/// decoder here could disagree with it.
+fn export_start_destination(body: &serde_json::Value) -> Option<PathBuf> {
+    if body.get("kind")?.as_str()? != "export" {
+        return None;
+    }
+    let inner = body.get("request")?;
+    if inner.get("operation")?.as_str()? != "start" {
+        return None;
+    }
+    let destination = inner.get("request")?.get("destination")?.as_str()?;
+    if destination.trim().is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(destination))
+}
+
+/// Remembers one export destination, keeping the list bounded.
+fn remember_export(context: &Context, destination: PathBuf) {
+    let Ok(mut exports) = context.exports.lock() else {
+        return;
+    };
+    exports.retain(|known| known != &destination);
+    exports.push_front(destination);
+    exports.truncate(16);
+}
+
+/// Serves a finished export back to the browser that asked for it.
+///
+/// Only a destination this surface started an export for is answerable, and the file
+/// must still exist: a path that was never exported, or one whose file has been
+/// moved since, is refused by name rather than by a generic 404.
+fn export_download(request: &Request, context: &Context) -> Response {
+    let Some(path) = request.param("path").filter(|path| !path.is_empty()) else {
+        return Response::error(
+            400,
+            "WEB_EXPORT_PATH_REQUIRED",
+            "the download route needs the destination path an export wrote",
+        );
+    };
+    let path = PathBuf::from(path);
+    let known = context
+        .exports
+        .lock()
+        .map(|exports| exports.iter().any(|candidate| candidate == &path))
+        .unwrap_or(false);
+    if !known {
+        return Response::error(
+            403,
+            "WEB_EXPORT_NOT_STARTED",
+            "this surface did not export to that path; start an export and download it from its receipt",
+        );
+    }
+    let response = serve_file(&path, request);
+    with_attachment(response, &path)
+}
+
+/// Adds `Content-Disposition: attachment` so a browser saves rather than plays it.
+fn with_attachment(response: Response, path: &std::path::Path) -> Response {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "export".to_owned());
+    // A quote or a backslash in a filename would end the quoted string early and a
+    // newline would end the header; neither can appear in a saved export name this
+    // surface produced, and replacing them costs nothing.
+    let safe: String = name
+        .chars()
+        .map(|character| match character {
+            '"' | '\\' | '\r' | '\n' => '_',
+            other => other,
+        })
+        .collect();
+    let disposition = format!("attachment; filename=\"{safe}\"");
+    match response {
+        Response::WithHeaders {
+            status,
+            content_type,
+            mut headers,
+            body,
+        } => {
+            headers.push(("Content-Disposition", disposition));
+            Response::WithHeaders {
+                status,
+                content_type,
+                headers,
+                body,
+            }
+        }
+        other => other,
     }
 }
 

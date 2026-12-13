@@ -70,3 +70,37 @@ dirty state and the sequence panel read `Sequence frame rate 30 fps`.
   VPN. JPEG or a multipart stream is the next measurement, not yet taken.
 - **Build shape.** This build is `-O0 --source-maps` for debugging and must not be
   the shipped one.
+
+## Export, from the browser to a file on the host (same day, later slice)
+
+The export job already lived in the host process and was reachable through the
+application contract — `{"kind":"export","request":{"operation":"start","request":{…}}}`
+on `/api/export/start`, answered with `{"kind":"export","result":{succeeded,…,job:{…}}}`.
+What was missing was the page's side: `RemoteProjectGateway.startExport` did not exist,
+the browser had no destination, and nothing served the finished file back.
+
+| Piece | Where | Why |
+|---|---|---|
+| `startExport` over the application contract | `apps/or_app/lib/project/remote_project_gateway.dart` | the same double-tagged envelope the status/cancel methods already spoke; the host encodes, the page names where |
+| A browser picker | `apps/or_app/lib/project/web_export_picker.dart` (selected for web in `project_file_picker.dart:869`) | `supportsExport` is true and the destination is the project's own folder on the host; publish/discard are no-ops because the host already wrote the file |
+| Download route | `crates/or_web/src/server.rs` (`/api/export/download`) | serves a destination the surface started an export for, and only that; the list is bounded to 16 and the response carries `Content-Disposition: attachment` |
+| Download action | `apps/or_app/lib/shell/app_shell.dart` `_showExportReceipt` | on web the receipt's action is **Download** (the desktop's "reveal in folder" has no page equivalent); the URL is `/api/export/download?path=…` |
+| Web-aware copy | `app_shell.dart:6448` | the dialog promised "Next you choose where to save the file"; on web the file is written beside the project and the receipt downloads it |
+| Two web failures removed | `app_shell.dart` | `Platform.pathSeparator` throws inside the receipt on web (`dart:io` stub), which silently swallowed the receipt; and the delivery-memory write goes through `path_provider`, which has no page implementation. Both are skipped on web now |
+
+Measured, hand-driven, with the host at revision 9 and the demo project (5 s,
+720p, 30 fps chosen in the browser's frame-rate dialog):
+
+| Check | Result |
+|---|---|
+| Export started from the File menu in the browser | `POST /api/export/start` → `Export queued`; two status polls later `state: succeeded`, detail `Encoding with h264_vaapi (hardware) — h264_nvenc: the device this encoder needs did not open.` |
+| The host wrote the file | `/home/huou07/or-demo/Demo.mp4`, 6 576 755 bytes |
+| The receipt appeared | `Exported Demo.mp4 This delivery is already this render byte for byte, so nothing was encoded again.` with a **Download** action, ~0.5 s after the success poll |
+| Download through the page | Chromium download event saved 6 576 755 bytes; `cmp` says identical to the host's file |
+| The route answers only this surface's exports | `GET /api/export/download?path=/home/huou07/or-demo/Demo.mp4` → 200, `video/mp4`; the same route with `/etc/passwd` → 403 `WEB_EXPORT_NOT_STARTED` |
+| The destination is on the host | the browser chose none; `WebExportPicker.saveExportPath` answered `/home/huou07/or-demo/Demo.mp4` from `/api/session`'s path |
+
+What remains for exports: a PNG-sequence destination on a host that has no project
+path (the picker answers null and the export does not start), a chosen-name dialog
+for people who want a different file name, and the still-open question of whether
+large deliveries should stream rather than be read into memory by the route.

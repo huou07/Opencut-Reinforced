@@ -369,6 +369,13 @@ seeking while the transport runs — before that, every still request sought the
 runtime, and a seek stops it, so play went `playing: true` and froze. The
 measurements are in [evidence](../evidence/2026-12-13/the-browser-serves-the-window.md).
 
+Export runs on the host through the application contract's `Export` request, and a
+page asks `/api/export/download` for a destination it started. The route answers only
+a destination in this surface's own bounded list: the port has no auth by design, so
+a route that served any path a page named would hand the disk to the VPN. A browser
+names its destination from the project's folder (it has no folder picker), and the
+receipt's action is Download rather than reveal.
+
 `scripts/stage_web_bundle.sh` is the packaging step: `flutter build linux` rewrites
 the bundle directory, so a staged build must be copied in after it and before
 `scripts/package_linux_deb.sh`. A release build uses `flutter build web --release

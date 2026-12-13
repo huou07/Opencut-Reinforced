@@ -1959,3 +1959,45 @@ fn an_install_without_a_build_keeps_its_embedded_page() {
         Some("text/html; charset=utf-8")
     );
 }
+
+/// The download route answers only a destination this surface started an export for.
+///
+/// The surface has no authentication by design (it is a VPN-local port), so the
+/// destination list is the whole guard: a page can read back the file it asked the
+/// host to write and nothing else. This lane names a real file on the host and is
+/// refused for not being one of those.
+#[test]
+fn the_download_route_serves_only_an_export_it_started() {
+    let fixture = Fixture::new("web-export-download-guard");
+    let private = fixture.scratch.join("not-an-export.mp4");
+    std::fs::write(&private, b"not really a video").unwrap();
+    let server = WebServer::start(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+            bundle: None,
+        },
+        None,
+    )
+    .unwrap();
+    let address = server.address();
+    let path = private.to_string_lossy().replace(' ', "%20");
+    let reply = request(
+        address,
+        &format!("GET /api/export/download?path={path} HTTP/1.1\r\nHost: x\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(reply.status, 403);
+    assert_eq!(
+        reply.header("Content-Type"),
+        Some("application/json; charset=utf-8")
+    );
+    let body = String::from_utf8_lossy(&reply.body);
+    assert!(
+        body.contains("WEB_EXPORT_NOT_STARTED"),
+        "the refusal must name itself: {body}"
+    );
+    // The body is a refusal, not the file.
+    assert!(!body.contains("not really a video"));
+}

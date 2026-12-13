@@ -32,6 +32,8 @@ import '../project/export_capability.dart';
 import '../project/export_profile.dart';
 import '../support/byte_size.dart';
 import '../support/file_name.dart';
+import '../support/browser_download_stub.dart'
+    if (dart.library.js_interop) '../support/browser_download_web.dart';
 import '../support/host_platform.dart';
 import '../project/project_file_picker.dart';
 import '../project/recent_projects.dart';
@@ -932,11 +934,19 @@ class _AppShellState extends State<AppShell> {
               // a later export can copy frames from: an MP4 is one inter-frame
               // stream, and recording it over the sequence folder would lose the
               // frames the next sequence export was about to reuse.
-              unawaited(
-                profile == ExportProfile.pngSequence
-                    ? _deliveryMemory.record(id, path)
-                    : _deliveryMemory.recordFile(id, path),
-              );
+              //
+              // A browser keeps no delivery memory: that store writes in the APP's
+              // support directory through `path_provider`, which a page does not
+              // have, and its failure would surface as an unhandled error during a
+              // finished export. The memory is a host fact, and the host already has
+              // the delivery beside its project.
+              if (!kIsWeb) {
+                unawaited(
+                  profile == ExportProfile.pngSequence
+                      ? _deliveryMemory.record(id, path)
+                      : _deliveryMemory.recordFile(id, path),
+                );
+              }
               _lastReceipts[id] = path;
               if (profile == ExportProfile.pngSequence) {
                 _lastDeliveries[id] = path;
@@ -4764,31 +4774,48 @@ class _AppShellState extends State<AppShell> {
   }
 
   Future<void> _showExportReceipt(String destination, String? detail) async {
-    final name = destination.split(Platform.pathSeparator).last;
+    final host = HostPlatform.current();
+    // Not `Platform.pathSeparator`: on web `dart:io`'s Platform is a stub whose
+    // getters throw, and this line runs inside the export receipt — the one place
+    // that must survive a finished export. Both separators are handled because the
+    // destination is the HOST's path and a page does not know its separator.
+    final name = destination.split(RegExp(r'[\\/]')).last;
     var size = '';
-    try {
-      // The file can be gigabytes on a slow volume; a synchronous stat on the
-      // UI isolate would stall the frame that reports a finished export.
-      final bytes = await File(destination).length();
-      size = bytes >= 1024 * 1024
-          ? ' · ${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB'
-          : ' · ${(bytes / 1024).toStringAsFixed(0)} KB';
-    } on FileSystemException {
-      size = '';
+    if (!kIsWeb) {
+      try {
+        // The file can be gigabytes on a slow volume; a synchronous stat on the
+        // UI isolate would stall the frame that reports a finished export.
+        final bytes = await File(destination).length();
+        size = bytes >= 1024 * 1024
+            ? ' · ${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB'
+            : ' · ${(bytes / 1024).toStringAsFixed(0)} KB';
+      } on FileSystemException {
+        size = '';
+      }
     }
     if (!mounted) return;
-    final host = HostPlatform.current();
     // The engine names the encoder it actually opened; showing it proves the
     // performance profile reached the file rather than only the dialog.
     final message = detail == null
         ? 'Exported $name$size'
         : 'Exported $name$size\n$detail';
+    // A browser has no folder to reveal: the file is on the host, and the only
+    // way to get it is to download it through the route that answers the exports
+    // this surface started.
     OrSnackBar.show(
       context,
       message,
       duration: const Duration(seconds: 8),
-      actionLabel: host.revealLabel,
-      onAction: () => unawaited(_revealExport(destination)),
+      actionLabel: kIsWeb ? 'Download' : host.revealLabel,
+      onAction: kIsWeb
+          ? () => downloadFromBrowser(
+              Uri.base
+                  .resolve(
+                    '/api/export/download?path=${Uri.encodeQueryComponent(destination)}',
+                  )
+                  .toString(),
+            )
+          : () => unawaited(_revealExport(destination)),
     );
   }
 
@@ -6428,7 +6455,20 @@ class _AppShellState extends State<AppShell> {
                       ],
                       const SizedBox(height: OrSpacing.x3),
                       Text(
-                        selected.writesDirectory
+                        // A browser has no save panel: its picker answers the
+                        // project's own folder on the host, and the finished
+                        // export is downloaded from its receipt. Promising a
+                        // choice that will not appear is the same defect as a
+                        // destination the person did not pick.
+                        kIsWeb
+                            ? selected.writesDirectory
+                                  ? 'The frames are written to a folder beside '
+                                        'the project on the host, and the '
+                                        'receipt offers the folder for download.'
+                                  : 'The file is written beside the project on '
+                                        'the host, and its receipt offers a '
+                                        'download.'
+                            : selected.writesDirectory
                             ? 'Next you choose the folder the frames go into.'
                             : 'Next you choose where to save the file.',
                         key: const ValueKey('export-destination-hint'),

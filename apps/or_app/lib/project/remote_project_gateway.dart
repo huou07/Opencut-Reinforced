@@ -1206,6 +1206,58 @@ class RemoteProjectGateway implements ProjectGateway {
     return BigInt.from(bound);
   }
 
+  /// Starts one export on the host, where the frames and the encoder live.
+  ///
+  /// The destination is a path on the HOST, not in the browser: the job renders the
+  /// project's frames and writes beside them, so a page can only name where and ask.
+  /// The finished file is handed back through `/api/export/download`, which answers
+  /// only the destinations this surface started — see the route's comment.
+  @override
+  Future<ProjectExportJob> startExport(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String destination, {
+    String? quality,
+    int? shortSide,
+    String? performanceProfile,
+    String? preferredH264Encoder,
+    String? profile,
+    bool? transparentBackground,
+    String? reuseFrom,
+  }) async {
+    await ensureAttached();
+    final performance = <String, Object?>{};
+    if (performanceProfile != null) {
+      performance['profile'] = performanceProfile;
+    }
+    if (preferredH264Encoder != null) {
+      performance['preferred_h264_encoder'] = preferredH264Encoder;
+    }
+    final answer = await transport.post('/api/export/start', {
+      'kind': 'export',
+      'request': {
+        'operation': 'start',
+        'request': {
+          'project_id': projectId,
+          'project_instance_id': projectInstanceId,
+          'expected_project_revision': revision,
+          'destination': destination,
+          if (profile != null) 'profile': profile,
+          if (quality != null) 'quality': quality,
+          if (shortSide != null) 'short_side': shortSide,
+          if (performance.isNotEmpty) 'performance': performance,
+          if (transparentBackground != null)
+            'transparent_background': transparentBackground,
+          if (reuseFrom != null) 'reuse_from': reuseFrom,
+        },
+      },
+    });
+    final result =
+        _resultOf(answer, 'export.start') ??
+        (throw _missingAnswer('export.start'));
+    return _exportJobFrom(result);
+  }
+
   /// Asks the host where one export job has got to.
   ///
   /// The job lives on the host, not on the page: the render reads the project's frames and
