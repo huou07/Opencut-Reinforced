@@ -1,10 +1,16 @@
 # Evidence — 2026-12
 
-Last reviewed: 2026-12-09
+Last reviewed: 2026-12-13
 
 Scope: every dated receipt written in 2026-12, newest day first. The index for the
 whole tree is [../README.md](../README.md); the reporting vocabulary is in
 [../../operations/verification.md](../../operations/verification.md).
+
+## 2026-12-13
+
+| Receipt | Read it when | Filepath |
+|---|---|---|
+| A lossless export is the source, byte for byte | you are touching colour handling, the composite's 1:1 path, or an export writer; it measures a delivered FFV1 file against its source frame by frame (worst per-channel delta 0 over 30 frames) | `docs/evidence/2026-12-13/a-lossless-export-is-the-source.md` |
 
 ## 2026-12-10
 
