@@ -110,18 +110,22 @@ disagree about a control: there is one widget tree. A build with no staged bundl
 still answers `/`, `/app.css` and `/app.js` from the embedded hand-written page in
 `crates/or_web/assets/`, which is the fallback and no longer the surface people see.
 
-### The clip context menu does not open from the page's pointer
+### The clip menu does not open from a secondary click on the page
 
-The timeline's clip menu (split, ripple, reverse, hold this frame, delete, advanced
-actions, and for a compound clip "Show sequence contents") is a `PopupMenuButton` in
-`apps/or_app/lib/screens/editor_timeline_panel.dart:2350-2420`, and the widget lane
-reaches it with a secondary click. On the page, secondary clicks at the video clip's
-body (`700,901`) and at its trim-handle cluster (`528,901`, 2026-12-14) opened no menu
-and left no menu rows in the semantics tree; the same page then still answered
-`Control+B` with a split. A browser's own context menu or its secondary-button
-delivery is the likeliest reason, and the gesture is not yet measured where a person
-right-clicks by hand. Until it is fixed or explained, every action that exists only
-in that menu is unreachable from a browser, including the compound-clip drill-in.
+The timeline's clip menu (split, ripple, reverse, hold this frame, delete,
+advanced actions, and for a compound clip "Show sequence contents") is built by
+`_showClipMenu` in `apps/or_app/lib/screens/editor_timeline_panel.dart:2297` and
+the widget lane reaches it with a secondary click. On the page, secondary clicks
+at the video clip's body (`700,901`) and at its trim-handle cluster (`528,901`,
+2026-12-14) opened no menu and left no menu rows in the semantics tree, and a
+secondary click did not even select the clip; the same page still split on
+`Control+B`. Whether a browser drops secondary clicks or the page never forwards
+them is not yet measured where a person right-clicks by hand.
+
+The menu also opens from the selection strip's **Clip actions** button
+(`tooltip: 'Clip actions'`, `editor_timeline_panel.dart:1397`), a plain tap target,
+so menu actions are not necessarily unreachable from a browser; that path has not
+been probed yet.
 
 ## What it deliberately does not do
 
