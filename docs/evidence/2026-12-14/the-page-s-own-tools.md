@@ -97,12 +97,16 @@ same way." That sentence is pinned by the widget lane "a project created nowhere
 says why on the page"; it was not separately observed on the page because the page
 disables the buttons instead.
 
-Closing a project from the page is the one path that still needs a restart:
-`Close project` (`1069,69`) returns to Home, and the host then answers
-`/api/session` with `WEB_SESSION_CLOSING` ("project host is closing") even after
-the recent row "The project this window has open" is clicked; restarting the
-window reopened `Demo` at revision 38 (its session restore). So the page can
-*follow* a project but not *switch* one until the closing state settles.
+Closing a project from the page used to brick the host: `Close project` (`1069,69`)
+set the bridge's closing flag through the route it shares with the window's own
+flow, `/api/session` then answered `WEB_SESSION_CLOSING` ("project host is
+closing") even after the recent row "The project this window has open" was
+clicked, and only a window restart reopened `Demo` (revision 38, session restore).
+The page cannot release that state, so `AppShell._closeProject` now refuses on the
+web with "Closing needs the window that owns the project: close it there and the
+page returns to its Home." Measured on the page after the change: the sentence
+appears, and `/api/session` still reports `Demo` (`dirty:false`) rather than a
+closing state. The page still follows a project; it does not switch or close one.
 
 ## The Audio tool, and the crash that its first click caused
 

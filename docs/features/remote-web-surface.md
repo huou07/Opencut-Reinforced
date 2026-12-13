@@ -157,6 +157,11 @@ item now states its label, and the title sheet's textarea takes real typing:
 (`docs/evidence/2026-12-14/titles-from-the-browser.md`). The compositor drawing
 that title in preview and export was not separately measured.
 
+Closing belongs to the window: `AppShell._closeProject` refuses on the web with
+"Closing needs the window that owns the project", because the page's close left the
+host answering `WEB_SESSION_CLOSING` until a restart (measured 2026-12-14). The
+guard keeps the host serving the project the window has open.
+
 Project creation and opening are stated, not attempted: the Home screen's three
 controls carry "Project file access is unavailable in this build." A picker that
 throws anyway now says it needs the machine that owns the project instead of

@@ -9605,6 +9605,18 @@ class _AppShellState extends State<AppShell> {
   }
 
   Future<void> _closeProject() async {
+    if (kIsWeb) {
+      // Closing from the page sets the host's closing flag through the route it
+      // shares with this flow, and the window that owns the host has no way to
+      // release it afterwards: /api/session kept answering WEB_SESSION_CLOSING
+      // and only a restart reopened a project (measured 2026-12-14).
+      _showUnavailable(
+        'Closing needs the window that owns the project: close it there and '
+        'the page returns to its Home. The page follows the project that window '
+        'has open.',
+      );
+      return;
+    }
     if (_busy) {
       _refuseWhileRunning();
       return;
