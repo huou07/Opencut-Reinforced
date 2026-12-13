@@ -272,17 +272,47 @@ else
   esac
 fi
 
-if command -v gitleaks >/dev/null 2>&1; then
-  # The repository has GitHub's hosted secret scanning and push protection, but
-  # that is a hosting control: nothing local scanned for secrets before this.
-  run "Secret scan (gitleaks $(gitleaks version 2>/dev/null || echo unknown))" \
-    gitleaks detect --source . --redact --no-banner --exit-code 1
+# The scanner CI pins, not whatever `gitleaks` happens to be on this host.
+#
+# A distribution gitleaks (Debian ships 8.16.0) reads the old `[allowlist]` table
+# and silently ignores the `[[allowlists]]` form this repository's `.gitleaks.toml`
+# uses, so it reported the recorded `design_authority_sha` false positive as a leak
+# while the pinned scanner reports none: a local run that disagrees with CI in the
+# unsafe direction proves nothing and wastes the reader's time. The version and
+# digest are read out of the workflow that runs the scan, so there is one pin, and
+# the binary is cached by version and verified against that digest before it runs.
+secret_scan_step="$(awk '/Scan history for secrets with a pinned gitleaks/{found=1} found && /- name:/{if (seen) exit; seen=1} found' .github/workflows/repo-hygiene.yml)"
+gitleaks_version="$(printf '%s\n' "$secret_scan_step" | sed -n 's/^ *version=\([0-9][0-9.]*\)$/\1/p' | head -n 1)"
+gitleaks_sha256="$(printf '%s\n' "$secret_scan_step" | sed -n 's/^ *sha256=\([0-9a-f]\{64\}\)$/\1/p' | head -n 1)"
+if [[ -z "$gitleaks_version" || -z "$gitleaks_sha256" ]]; then
+  printf '\n== Secret scan (pinned gitleaks) ==\n'
+  printf 'RESULT: UNVERIFIED — the pinned scanner is not readable from repo-hygiene.yml.\n'
+  unverified+=("Secret scan: the pinned gitleaks version and digest could not be read from repo-hygiene.yml")
+  not_run_checks+=("Secret scan (pinned gitleaks)"$'\t'"the pin could not be read from repo-hygiene.yml, so no secret scan backed this gate")
 else
-  printf '\n== Secret scan (gitleaks) ==\n'
-  printf 'RESULT: UNVERIFIED — gitleaks is not installed, so no secret scan backed this gate.\n'
-  printf '        Install gitleaks or rely on the pinned scan in repo-hygiene.yml.\n'
-  unverified+=("Secret scan: gitleaks is not installed")
-  not_run_checks+=("Secret scan (gitleaks)"$'\t'"gitleaks is not installed, so no secret scan backed this gate; the pinned scan in repo-hygiene.yml owns it")
+  gitleaks_bin="${OR_TOOLS_CACHE:-$HOME/.cache/or-tools}/gitleaks-$gitleaks_version/gitleaks"
+  if [[ ! -x "$gitleaks_bin" ]] && command -v curl >/dev/null 2>&1; then
+    fetch_dir="$(dirname "$gitleaks_bin")"
+    mkdir -p "$fetch_dir"
+    if curl -sSfL -o "$fetch_dir/gitleaks.tar.gz" \
+      "https://github.com/gitleaks/gitleaks/releases/download/v${gitleaks_version}/gitleaks_${gitleaks_version}_linux_x64.tar.gz" \
+      && printf '%s  %s\n' "$gitleaks_sha256" "$fetch_dir/gitleaks.tar.gz" | sha256sum -c - >/dev/null 2>&1 \
+      && tar -xzf "$fetch_dir/gitleaks.tar.gz" -C "$fetch_dir" gitleaks; then
+      :
+    else
+      rm -rf "$fetch_dir"
+    fi
+  fi
+  if [[ -x "$gitleaks_bin" ]]; then
+    run "Secret scan (pinned gitleaks $gitleaks_version, digest verified)" \
+      "$gitleaks_bin" detect --source . --redact --no-banner --exit-code 1
+  else
+    printf '\n== Secret scan (pinned gitleaks) ==\n'
+    printf 'RESULT: UNVERIFIED — pinned gitleaks %s is not cached and could not be fetched.\n' "$gitleaks_version"
+    printf '        Fetch it once with network access, or rely on the pinned scan in repo-hygiene.yml.\n'
+    unverified+=("Secret scan: pinned gitleaks $gitleaks_version is unavailable on this host")
+    not_run_checks+=("Secret scan (pinned gitleaks $gitleaks_version)"$'\t'"the pinned scanner is neither cached nor fetchable, so no secret scan backed this gate; repo-hygiene.yml owns it")
+  fi
 fi
 
 # The hosted release lanes are the authority for native, packaged and

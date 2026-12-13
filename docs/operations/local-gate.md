@@ -1,6 +1,6 @@
 # Local gate — the checks that run on the owner's machines
 
-Last reviewed: 2026-12-04
+Last reviewed: 2026-12-13
 
 Scope: which checks run where, and why CI is no longer the authority. This is
 procedure; the gate's own code is [`scripts/local_gate.sh`](../../scripts/local_gate.sh)
@@ -132,6 +132,23 @@ The packaged journey inside the matrix still exists and still supports
 `OR_PACKAGED_JOURNEY_LIGHT=1` — a two-second 320×180 clip synthesised by the packaged helper
 — so a tag build proves the mechanism in seconds rather than encoding 720 frames of 1080p on
 a shared runner.
+
+## The secret scan runs the pinned scanner
+
+`scripts/acceptance.sh` used to run whatever `gitleaks` was on `PATH`. Debian ships
+8.16.0, which reads the old `[allowlist]` table and silently ignores the
+`[[allowlists]]` form `.gitleaks.toml` uses, so on 2026-12-13 it reported the two
+recorded `design_authority_sha` false positives in a removed
+`docs/execution/automation/V2_CONTRACT.json` as leaks — while the scanner CI pins
+(8.30.1) read the same config and found none. A local lane that disagrees with CI in
+the unsafe direction is worse than no lane: it teaches a reader to ignore the one scan
+that looks for secrets.
+
+The lane now reads the version and SHA-256 out of `repo-hygiene.yml`'s own scan step,
+caches the binary under `$HOME/.cache/or-tools/gitleaks-<version>/` (override with
+`OR_TOOLS_CACHE`), verifies the digest before running it, and answers UNVERIFIED with
+a sentence if the binary is neither cached nor fetchable. One pin, one scanner, on
+both sides.
 
 ## What CI still has to do
 
