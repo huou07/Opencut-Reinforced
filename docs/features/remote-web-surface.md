@@ -149,6 +149,11 @@ and the receipt has an empty `aria-label` and its words as children. `OrSnackBar
 now also states the action's label explicitly, and the widget lane pins it, so a
 reader does not have to read a text node.
 
+Narration, music and recording answer on the page rather than crashing: the Audio
+tool's three generation flows state that they need the machine that owns the
+project (the local speech server and recorder write beside it), which is where
+`dart:io` had thrown before the guard.
+
 The Text tool's four actions are real: `Add text track` added T2 to a timeline
 that already held V1, A1 and T1, and `Ctrl+Z` took it back (`revision 35`,
 `dirty:false` after save).

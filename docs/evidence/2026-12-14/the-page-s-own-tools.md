@@ -54,3 +54,28 @@ title appeared). Whether the popup needs a hover or a focus the synthetic click
 does not deliver is unexplained; "Add title" therefore stays unproven from the
 browser, while the *track* actions in the Text panel (which do work, above) are
 the proven path to a text track.
+
+## The Audio tool, and the crash that its first click caused
+
+The Audio tool (`135,119`) offers `Add audio track` (`160,241`), `Import audio or
+video…` (`281`), `Record voice…` (`321`), `Generate voiceover…` (`361`),
+`Generate music…` (`401`).
+
+`Generate voiceover…` opened its dialog and the dialog's header carried the line
+"Each non-empty line becomes one narration clip and one caption at its exact
+duration. Narration runs offline: an installed macOS voice, or a local speech
+server with voice cloning. Nothing is uploaded." — inside the dialog, two banners
+read "The voice list could not be loaded: Unsupported operation: _Namespace":
+`dart:io`'s `Platform` reached from the browser, because the voice list is loaded
+through the host platform. A browser cannot have a macOS voice or a local speech
+server, so `AudioToolFlows` now answers first for all three flows
+(`apps/or_app/lib/production/audio_tool_flows.dart`, `_hostOwnsAudioFiles`):
+"Generating a voiceover needs the machine that owns the project: the local speech
+server and the recorder write beside it. This page follows the project that window
+has open." Measured after the rebuild and restage: the notice appears at the page
+(a full-width banner), no dialog, and no `_Namespace` banner.
+
+The 409 console line a load produces is `GET /api/preview/frame?…max_width=1280`
+answering `WEB_PREVIEW_NOT_READY` ("the runtime has not published a frame at that
+position") for the first frame, before the preview runtime has published one; the
+page retries.

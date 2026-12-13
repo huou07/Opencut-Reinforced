@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../project/project_error_message.dart';
@@ -31,8 +32,24 @@ class AudioToolFlows {
   final void Function(String message) notice;
   final void Function(String message) unavailable;
 
+  /// Narration, music and recording all write files on the machine that owns the
+  /// project: the local speech server's voices come from that host, and the
+  /// recorder writes a WAV beside it. A browser tab has neither, and reaching
+  /// for them raised `Unsupported operation: _Namespace` from `dart:io` inside the
+  /// voiceover dialog (2026-12-14), so each flow answers first.
+  bool _hostOwnsAudioFiles(String what) {
+    if (!kIsWeb) return true;
+    unavailable(
+      '$what needs the machine that owns the project: the local speech server '
+      'and the recorder write beside it. This page follows the project that '
+      'window has open.',
+    );
+    return false;
+  }
+
   /// Opens the voiceover workflow, then reports the clip and caption count.
   Future<void> generateVoiceover(BuildContext context) async {
+    if (!_hostOwnsAudioFiles('Generating a voiceover')) return;
     final session = activeSession();
     final project = activeProject();
     if (session == null || project == null || isBusy()) return;
@@ -55,6 +72,7 @@ class AudioToolFlows {
 
   /// Records one take and places it as an ordinary audio clip.
   Future<void> recordVoice(BuildContext context) async {
+    if (!_hostOwnsAudioFiles('Recording a voice')) return;
     final session = activeSession();
     final project = activeProject();
     if (session == null || project == null || isBusy()) return;
@@ -102,6 +120,7 @@ class AudioToolFlows {
 
   /// Opens the generated-music workflow and reports the bed and any ducking.
   Future<void> generateMusic(BuildContext context) async {
+    if (!_hostOwnsAudioFiles('Generating music')) return;
     final session = activeSession();
     final project = activeProject();
     if (session == null || project == null || isBusy()) return;
