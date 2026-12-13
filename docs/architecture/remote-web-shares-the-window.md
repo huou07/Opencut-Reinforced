@@ -9,11 +9,12 @@ verbs; export + download (byte-identical to the host's file); media import by
 upload (`POST /api/media/upload` → `<project dir>/imports/` → the window's probe
 and `media.add`); and OTIO export, whose download was imported back by
 `or project import-otio`. The purpose-built page is still what `/` serves when no
-build is staged. Next on the frontier, in the order a person meets them: OTIO
-import from the GUI (`or project import-otio` is the supported path today), the
-media artefacts a timeline needs to draw thumbnails and waveforms, transcription
-and composition routes, and the recovery verbs. See "What a browser person hits
-next" below for the method counts.
+build is staged. OTIO import now runs from the window's File menu and the command
+palette on the desktop (the page keeps export and says why import needs the file
+picker on the project's machine). Next on the frontier, in the order a person
+meets them: the media artefacts a timeline needs to draw thumbnails and
+waveforms, transcription and composition routes, and the recovery verbs. See
+"What a browser person hits next" below for the method counts.
 
 ## The request
 

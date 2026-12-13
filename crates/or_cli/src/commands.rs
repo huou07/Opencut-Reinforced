@@ -6924,6 +6924,24 @@ fn headless_export_otio(project: &Path, out: &Path, json: bool) -> Result<String
 /// is imported when the file is on this host, and otherwise it is named in the
 /// report as unresolved, because a cut with a missing reel is something a person
 /// has to decide about.
+/// Whether a media file carries a stream the track can play.
+///
+/// The timeline's own validation refuses an incompatible insert; asking the
+/// question before the command runs is what keeps a refused clip from leaving a
+/// track behind.
+fn media_fits_track(item: &or_core::MediaItem, kind: or_core::TrackKind) -> bool {
+    let streams = item.metadata().streams();
+    match kind {
+        or_core::TrackKind::Audio => streams
+            .iter()
+            .any(|stream| matches!(stream, or_core::MediaStreamMetadata::Audio(_))),
+        or_core::TrackKind::Text | or_core::TrackKind::Caption => false,
+        or_core::TrackKind::Video => streams
+            .iter()
+            .any(|stream| matches!(stream, or_core::MediaStreamMetadata::Video(_))),
+    }
+}
+
 fn headless_import_otio(project: &Path, source: &Path, json: bool) -> Result<String, CliError> {
     let text = std::fs::read_to_string(source).map_err(|error| {
         CliError::new(
@@ -6943,6 +6961,8 @@ fn headless_import_otio(project: &Path, source: &Path, json: bool) -> Result<Str
     // fail, and a half-built timeline is worse than a refusal.
     let mut resolved: std::collections::HashMap<String, or_core::MediaId> =
         std::collections::HashMap::new();
+    let mut resolved_items: std::collections::HashMap<or_core::MediaId, or_core::MediaItem> =
+        std::collections::HashMap::new();
     let mut unresolved: Vec<String> = Vec::new();
     for track in &imported.tracks {
         for clip in &track.clips {
@@ -6959,8 +6979,16 @@ fn headless_import_otio(project: &Path, source: &Path, json: bool) -> Result<Str
                 .iter()
                 .find(|item| item.source().uri() == target)
                 .map(|item| item.id());
-            if let Some(id) = existing {
-                resolved.insert(target.to_owned(), id);
+            if let Some(item) = session
+                .session()
+                .project()
+                .media_items()
+                .iter()
+                .find(|item| item.source().uri() == target)
+                .cloned()
+            {
+                resolved.insert(target.to_owned(), item.id());
+                resolved_items.insert(item.id(), item);
                 continue;
             }
             let path = match or_core::MediaSourceRef::local_file(target)
@@ -6976,6 +7004,7 @@ fn headless_import_otio(project: &Path, source: &Path, json: bool) -> Result<Str
             match session.import_media_recording(&path, None) {
                 Ok((item, _)) => {
                     resolved.insert(target.to_owned(), item.id());
+                    resolved_items.insert(item.id(), item);
                 }
                 Err(_) => unresolved.push(target.to_owned()),
             }
@@ -6985,7 +7014,48 @@ fn headless_import_otio(project: &Path, source: &Path, json: bool) -> Result<Str
     let mut tracks_added = 0;
     let mut clips_added = 0;
     let mut skipped = 0;
+    let mut mismatched: Vec<String> = Vec::new();
     for track in &imported.tracks {
+        // Which of its clips can this track actually hold? A timeline can name a
+        // sound file on a Video track (or a picture on an Audio one); inserting it
+        // would fail after the media and the track had already landed, so the
+        // clips that cannot play are counted before anything is added. A track
+        // with nothing placeable is not created at all.
+        let mut placeable = 0usize;
+        for clip in &track.clips {
+            let Some(media_id) = clip
+                .target
+                .as_deref()
+                .and_then(|target| resolved.get(target))
+                .copied()
+            else {
+                continue;
+            };
+            let fits = resolved_items
+                .get(&media_id)
+                .is_some_and(|item| media_fits_track(item, track.kind));
+            if fits && !clip.duration.is_zero() {
+                placeable += 1;
+            }
+        }
+        if placeable == 0 {
+            for clip in &track.clips {
+                if clip.target.as_deref().is_some_and(|target| {
+                    resolved.get(target).is_some_and(|media_id| {
+                        resolved_items
+                            .get(media_id)
+                            .is_some_and(|item| !media_fits_track(item, track.kind))
+                    })
+                }) {
+                    let target = clip.target.clone().unwrap_or_default();
+                    if !mismatched.contains(&target) {
+                        mismatched.push(target);
+                    }
+                }
+                skipped += 1;
+            }
+            continue;
+        }
         let track_id = or_core::TrackId::generate();
         let kind = match track.kind {
             or_core::TrackKind::Audio => "audio",
@@ -7008,6 +7078,17 @@ fn headless_import_otio(project: &Path, source: &Path, json: bool) -> Result<Str
                 skipped += 1;
                 continue;
             };
+            if !resolved_items
+                .get(&media_id)
+                .is_some_and(|item| media_fits_track(item, track.kind))
+            {
+                let target = clip.target.clone().unwrap_or_default();
+                if !mismatched.contains(&target) {
+                    mismatched.push(target);
+                }
+                skipped += 1;
+                continue;
+            }
             if clip.duration.is_zero() {
                 skipped += 1;
                 continue;
@@ -7069,6 +7150,7 @@ fn headless_import_otio(project: &Path, source: &Path, json: bool) -> Result<Str
             "clips": clips_added,
             "skipped": skipped,
             "unresolved": unresolved,
+            "mismatched": mismatched,
         }))
     } else {
         let mut report = format!(
@@ -7077,7 +7159,8 @@ fn headless_import_otio(project: &Path, source: &Path, json: bool) -> Result<Str
         );
         if skipped > 0 {
             report.push_str(&format!(
-                " {skipped} clips had no media anywhere and were skipped."
+                " {skipped} {} skipped.",
+                if skipped == 1 { "clip was" } else { "clips were" }
             ));
         }
         if !unresolved.is_empty() {
@@ -7085,6 +7168,18 @@ fn headless_import_otio(project: &Path, source: &Path, json: bool) -> Result<Str
                 " {} references could not be found: {}.",
                 unresolved.len(),
                 unresolved.join(", ")
+            ));
+        }
+        if !mismatched.is_empty() {
+            report.push_str(&format!(
+                " {} {} a file that cannot play on its track: {}.",
+                mismatched.len(),
+                if mismatched.len() == 1 {
+                    "clip names"
+                } else {
+                    "clips name"
+                },
+                mismatched.join(", ")
             ));
         }
         report

@@ -25,6 +25,12 @@ abstract interface class ProjectFilePicker {
   });
   Future<String?> openCaptionFile();
 
+  /// Asks for an OpenTimelineIO timeline.
+  ///
+  /// The path names a file on the machine running the window; importing it reads
+  /// the cut and adds the media it can resolve from this host.
+  Future<String?> openTimelineFile();
+
   /// Asks for the one file a companion job cannot run without.
   ///
   /// The file is used where it is: OR never copies a source the person owns.
@@ -191,6 +197,11 @@ class FileSelectorProjectPicker implements ProjectFilePicker {
   static const _captionType = XTypeGroup(
     label: 'SubRip or WebVTT captions',
     extensions: ['srt', 'vtt'],
+  );
+
+  static const _timelineType = XTypeGroup(
+    label: 'OpenTimelineIO timelines',
+    extensions: ['otio'],
   );
 
   @override
@@ -370,6 +381,13 @@ class FileSelectorProjectPicker implements ProjectFilePicker {
   Future<String?> openCaptionFile() async {
     if (!isSupported) return null;
     final file = await openFile(acceptedTypeGroups: [_captionType]);
+    return file?.path;
+  }
+
+  @override
+  Future<String?> openTimelineFile() async {
+    if (!isSupported) return null;
+    final file = await openFile(acceptedTypeGroups: [_timelineType]);
     return file?.path;
   }
 
@@ -664,6 +682,9 @@ class AndroidSafProjectPicker implements ProjectFilePicker {
     // Android picker has nothing to offer a job that needs one.
     return null;
   }
+
+  @override
+  Future<String?> openTimelineFile() async => null;
 
   @override
   Future<String?> openCaptionFile() async {

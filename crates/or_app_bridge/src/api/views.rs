@@ -36,6 +36,24 @@ pub struct ProjectActionResult {
     pub view: Option<ProjectView>,
 }
 
+/// What an OpenTimelineIO import added.
+///
+/// `unresolved` names the references whose files are not on this host: their
+/// clips are skipped rather than placed against the wrong reel, and the surface
+/// repeats them so the person can relink or find the media.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectOtioImportView {
+    pub tracks: u32,
+    pub clips: u32,
+    pub skipped: u32,
+    pub unresolved: Vec<String>,
+    /// References that resolved to a file the named track cannot carry.
+    ///
+    /// A timeline can name a sound file on a Video track, or the reverse; the
+    /// clip is skipped and named rather than inserted somewhere it cannot play.
+    pub mismatched: Vec<String>,
+}
+
 /// What an OpenTimelineIO export produced.
 ///
 /// `skipped` is not a failure: OTIO has no title tool and no compound clip, so

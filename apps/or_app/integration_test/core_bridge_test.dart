@@ -1979,6 +1979,9 @@ Future<void> _pumpUntilProjectPanelsLoaded(WidgetTester tester) async {
 }
 
 class _NativeProjectPicker implements ProjectFilePicker {
+  @override
+  Future<String?> openTimelineFile() async => null;
+
   _NativeProjectPicker(this.projectPath);
 
   final String projectPath;

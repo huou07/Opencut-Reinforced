@@ -1534,6 +1534,7 @@ class _AppShellState extends State<AppShell> {
                 onSaveProject: _saveProject,
                 onExport: () => unawaited(_startExport()),
                 onExportOtio: () => unawaited(_exportOtio()),
+                onImportOtio: () => unawaited(_importOtio()),
                 onUndo: _undoProject,
                 onRedo: _redoProject,
                 onCloseProject: () => unawaited(_closeProject()),
@@ -2342,6 +2343,11 @@ class _AppShellState extends State<AppShell> {
             CommandPaletteAction(
               label: 'Export Timeline as OTIO…',
               onSelected: () => unawaited(_exportOtio()),
+            ),
+          if (_activeSession != null && !kIsWeb)
+            CommandPaletteAction(
+              label: 'Import Timeline from OTIO…',
+              onSelected: () => unawaited(_importOtio()),
             ),
           if (widget.projectFilePicker.supportsMediaImport) ...[
             CommandPaletteAction(
@@ -8161,6 +8167,64 @@ class _AppShellState extends State<AppShell> {
       if (mounted) _showProjectError(error);
     } catch (error) {
       if (mounted) _showUnavailable('PROBE-OTIO-FAILED $error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// Adds the tracks and clips an OpenTimelineIO file names.
+  ///
+  /// The picker supplies a path on this machine, never a URL: the host resolves
+  /// each reference against the library and then the disk before it runs a single
+  /// command, so a file it cannot find leaves no half-built timeline behind. The
+  /// notice names those references and skips their clips rather than placing them
+  /// against a guess.
+  Future<void> _importOtio() async {
+    final session = _activeSession;
+    if (session == null) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
+    if (kIsWeb) {
+      _showUnavailable(
+        'Importing a timeline needs a file picker on the machine that owns the project; '
+        'this page follows the project the desktop window has open.',
+      );
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final path = await widget.projectFilePicker.openTimelineFile();
+      if (!mounted || path == null) return;
+      final imported = await widget.projectGateway.importOtio(session, path);
+      if (!mounted) return;
+      final shown = imported.unresolved.take(3).join(', ');
+      final holes = imported.unresolved.isEmpty
+          ? ''
+          : ' ${imported.unresolved.length} reference'
+                '${imported.unresolved.length == 1 ? ' is' : 's are'} not on this '
+                'machine ($shown${imported.unresolved.length > 3 ? '…' : ''}); '
+                'those clips were skipped.';
+      // A file can exist and still not play where the timeline put it: a sound
+      // file on a Video track, or a picture on an Audio one. Naming it is the
+      // difference between "the import lost a clip" and "the file disagreed".
+      final wrongTrack = imported.mismatched.isEmpty
+          ? ''
+          : ' ${imported.mismatched.length} '
+                '${imported.mismatched.length == 1 ? 'clip names a file that cannot' : 'clips name files that cannot'} '
+                'play on the track the timeline gives '
+                '${imported.mismatched.length == 1 ? 'it' : 'them'}; '
+                'skipped.';
+      _showUnavailable(
+        'Imported ${imported.tracks} '
+        '${imported.tracks == 1 ? 'track' : 'tracks'} and ${imported.clips} '
+        '${imported.clips == 1 ? 'clip' : 'clips'}.$holes$wrongTrack',
+      );
+    } on ProjectGatewayException catch (error) {
+      if (mounted) _showProjectError(error);
+    } catch (error) {
+      if (mounted) _showUnavailable('PROBE-OTIO-IMPORT-FAILED $error');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

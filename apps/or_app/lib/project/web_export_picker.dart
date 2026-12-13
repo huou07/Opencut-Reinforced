@@ -104,6 +104,10 @@ class WebExportPicker implements ProjectFilePicker {
       _unsupported('pick a caption file on the host');
 
   @override
+  Future<String?> openTimelineFile() async =>
+      _unsupported('pick a timeline on the host');
+
+  @override
   Future<List<String>> openMediaFolderPaths() async =>
       _unsupported('list a host folder for relinking');
 

@@ -1958,6 +1958,28 @@ class _FixturePicker extends FileSelectorProjectPicker {
     return companionInput;
   }
 
+  /// The timeline file an import picks.
+  ///
+  /// One video track with one half-second clip pointing at the scenario's own
+  /// fixture, so the import resolves a file that exists on this machine: the
+  /// same door the CLI verb uses, driven from the file dialog a person hits.
+  @override
+  Future<String?> openTimelineFile() async {
+    final path = '${directory.path}/scenario-timeline.otio';
+    final target = Uri.file(media).toString();
+    File(path).writeAsStringSync(
+      '{"OTIO_SCHEMA":"Timeline.1","name":"Scenario",'
+      '"tracks":{"OTIO_SCHEMA":"Stack.1","children":[{"OTIO_SCHEMA":"Track.1",'
+      '"name":"V1","kind":"Video","children":[{"OTIO_SCHEMA":"Clip.2",'
+      '"source_range":{"OTIO_SCHEMA":"TimeRange.1",'
+      '"start_time":{"OTIO_SCHEMA":"RationalTime.1","rate":30.0,"value":0.0},'
+      '"duration":{"OTIO_SCHEMA":"RationalTime.1","rate":30.0,"value":15.0}},'
+      '"media_reference":{"OTIO_SCHEMA":"ExternalReference.1",'
+      '"target_url":"$target"}}]}]}}',
+    );
+    return path;
+  }
+
   @override
   Future<String?> openCaptionFile() async {
     final path = '${directory.path}/scenario-captions.srt';

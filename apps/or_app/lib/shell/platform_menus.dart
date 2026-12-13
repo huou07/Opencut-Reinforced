@@ -44,6 +44,7 @@ class PlatformMenus extends StatelessWidget {
     required this.canImport,
     required this.onImportMedia,
     required this.onImportFolder,
+    required this.onImportOtio,
     required this.child,
   });
 
@@ -58,6 +59,7 @@ class PlatformMenus extends StatelessWidget {
 
   /// Writes the cut as OpenTimelineIO, the format another editor imports.
   final VoidCallback onExportOtio;
+  final VoidCallback onImportOtio;
   final VoidCallback onUndo;
   final VoidCallback onRedo;
   final VoidCallback onCloseProject;
@@ -133,6 +135,10 @@ class PlatformMenus extends StatelessWidget {
           shift: true,
         ),
         onSelected: onImportFolder,
+      ),
+      _OrMenuAction(
+        'Import Timeline from OTIO…',
+        onSelected: canEditProject ? onImportOtio : null,
       ),
       _OrMenuAction(
         'Export Video…',

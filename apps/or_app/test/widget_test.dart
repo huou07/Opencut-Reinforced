@@ -17292,6 +17292,8 @@ class _FakeProjectPicker implements ProjectFilePicker {
   String? savePath;
   String? exportPath;
   String? captionPath;
+  String? timelinePath;
+  int timelineOpenCalls = 0;
   String? companionInputPath;
   int companionInputCalls = 0;
   String? lastCompanionInputLabel;
@@ -17392,6 +17394,12 @@ class _FakeProjectPicker implements ProjectFilePicker {
   Future<String?> openCaptionFile() async {
     captionOpenCalls++;
     return captionPath;
+  }
+
+  @override
+  Future<String?> openTimelineFile() async {
+    timelineOpenCalls++;
+    return timelinePath;
   }
 
   @override
@@ -17547,6 +17555,21 @@ class ProjectCompositionRenderOutcome {
 }
 
 class _FakeProjectGateway implements ProjectGateway {
+  /// What an import returns; a lane that only exercises the flow can set it.
+  ProjectOtioImport otioImport = const ProjectOtioImport(
+    tracks: 1,
+    clips: 2,
+    skipped: 0,
+    unresolved: <String>[],
+    mismatched: <String>[],
+  );
+
+  @override
+  Future<ProjectOtioImport> importOtio(
+    ProjectSessionHandle session,
+    String path,
+  ) async => otioImport;
+
   /// The desktop draws its preview through a texture, so this fake has no still to
   /// hand out. Recorded rather than silently absent: a lane that expected a still on
   /// the desktop path would otherwise pass while nothing was drawn.

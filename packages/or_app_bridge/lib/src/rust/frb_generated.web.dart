@@ -732,6 +732,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectOtioExportView dco_decode_project_otio_export_view(dynamic raw);
 
   @protected
+  ProjectOtioImportView dco_decode_project_otio_import_view(dynamic raw);
+
+  @protected
   ProjectOtioSkippedView dco_decode_project_otio_skipped_view(dynamic raw);
 
   @protected
@@ -1832,6 +1835,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectOtioExportView sse_decode_project_otio_export_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectOtioImportView sse_decode_project_otio_import_view(
     SseDeserializer deserializer,
   );
 
@@ -3198,6 +3206,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_otio_export_view(
     ProjectOtioExportView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_otio_import_view(
+    ProjectOtioImportView self,
     SseSerializer serializer,
   );
 

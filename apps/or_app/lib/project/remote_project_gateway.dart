@@ -4798,6 +4798,23 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
     );
   }
 
+  /// An imported timeline has to be read from the desktop's disk.
+  ///
+  /// The file a person picks exists on the machine holding the window, not on the
+  /// host that owns the project, and this surface has no way to hand the host a
+  /// path it can read. The sentence says where the work happens rather than
+  /// pretending the page failed.
+  @override
+  Future<ProjectOtioImport> importOtio(
+    ProjectSessionHandle session,
+    String path,
+  ) async {
+    throw const ProjectGatewayException(
+      'WEB_OTIO_IMPORT_UNSUPPORTED',
+      'Importing a timeline needs a file picker on the machine that owns the project. Use the desktop window.',
+    );
+  }
+
   /// The summary the window shows, from the answer the handshake already read.
   ///
   /// [ProjectReadModel.descriptorPath] is empty: it is the host's path for the

@@ -1229,6 +1229,27 @@ class ProjectOtioExport {
   final List<ProjectOtioSkipped> skipped;
 }
 
+/// What one OpenTimelineIO import added to the open project.
+class ProjectOtioImport {
+  const ProjectOtioImport({
+    required this.tracks,
+    required this.clips,
+    required this.skipped,
+    required this.unresolved,
+    required this.mismatched,
+  });
+
+  final int tracks;
+  final int clips;
+  final int skipped;
+
+  /// The references whose files are not on this host, in the order the file names them.
+  final List<String> unresolved;
+
+  /// The references whose files exist but cannot play on the track they name.
+  final List<String> mismatched;
+}
+
 class ProjectActionResult {
   const ProjectActionResult({
     required this.succeeded,
@@ -4285,6 +4306,15 @@ abstract interface class ProjectGateway {
   /// text is what another editor imports. The host converts, the surface decides
   /// where the bytes go: a window saves a file, a browser downloads one.
   Future<ProjectOtioExport> exportOtio(ProjectSessionHandle session);
+
+  /// Adds the tracks and clips an OpenTimelineIO file names to the open project.
+  ///
+  /// The references must be media this host has imported or files it can read;
+  /// a missing file is reported rather than placed against a guess.
+  Future<ProjectOtioImport> importOtio(
+    ProjectSessionHandle session,
+    String path,
+  );
   Future<ProjectPreviewState> previewState(ProjectSessionHandle session);
   Future<ProjectPreviewState> previewSeek(
     ProjectSessionHandle session,

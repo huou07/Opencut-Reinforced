@@ -559,14 +559,20 @@ It is an interchange format, never a second project format: a project opens from
 - `or project import-otio --file PATH --from FILE.otio` adds the document's
   tracks and clips. A reference that names a file on this host is imported into
   the library first; one that names nothing is reported as unresolved and its
-  clip is skipped rather than placed against the wrong reel.
+  clip is skipped rather than placed against the wrong reel. A file that exists
+  but cannot play on the track the timeline names — a sound file on a Video
+  track, say — is reported as `mismatched` and its clip skipped, and a track
+  whose every clip is skipped is not created empty.
 
 Both verbs are also in the app. **File → Export Timeline as OTIO…** (and the command
 palette's item of the same name) asks the host to convert the open cut; a window
 writes `<project name>.otio` beside the project, a browser downloads the text, and
-the notice names the clips OTIO could not carry. Importing from the GUI is not
-wired yet — `or project import-otio` is the supported path, and it is the one the
-page's exported file was measured through.
+the notice names the clips OTIO could not carry. **File → Import Timeline from
+OTIO…** (same palette item) asks for a timeline file, adds its tracks and clips
+through the bridge, imports the media the references name, and reports the counts
+plus any unresolved or mismatched references. The page keeps export and refuses
+import: a browser has no path on the host to hand the importer, and the sentence
+says so instead of failing silently.
 
 OTIO has no speed, no direction and no freeze, so a clip that does not play its
 source one-for-one is written with the **source span it really reads** and its

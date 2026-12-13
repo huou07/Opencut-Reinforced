@@ -100,13 +100,6 @@ pub struct Head {
 }
 
 impl Head {
-    /// The value of one header, case-insensitively.
-    pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .get(&name.to_ascii_lowercase())
-            .map(String::as_str)
-    }
-
     /// One query parameter, decoded.
     pub fn param(&self, name: &str) -> Option<&str> {
         self.query.get(name).map(String::as_str)

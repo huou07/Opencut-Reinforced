@@ -2517,6 +2517,311 @@ impl ProjectHostHandle {
         })
     }
 
+    /// Adds the tracks and clips an OpenTimelineIO file names to the open project.
+    ///
+    /// The same rules the CLI verb applies: every reference is resolved before a
+    /// single command runs, so a missing media file leaves no half-built timeline;
+    /// a reference this host cannot resolve is reported and its clip skipped
+    /// rather than placed against a guess. Each command goes through the host's
+    /// validated path and publishes its event, so the window and the page redraw
+    /// as the import lands.
+    pub fn import_otio(&self, path: String) -> Result<ProjectOtioImportView, ProjectBridgeError> {
+        let text = std::fs::read_to_string(&path).map_err(|error| ProjectBridgeError {
+            code: "OTIO_FILE_UNREADABLE".to_owned(),
+            message: format!("The timeline could not be read: {error}"),
+        })?;
+        let imported = or_core::import_otio(&text).map_err(|error| ProjectBridgeError {
+            code: error.code().to_owned(),
+            message: error.to_string(),
+        })?;
+
+        let existing = self.all_media_items()?;
+        let mut resolved: std::collections::HashMap<String, or_core::MediaId> =
+            std::collections::HashMap::new();
+        let mut resolved_items: std::collections::HashMap<or_core::MediaId, or_core::MediaItem> =
+            std::collections::HashMap::new();
+        let mut unresolved: Vec<String> = Vec::new();
+        for track in &imported.tracks {
+            for clip in &track.clips {
+                let Some(target) = clip.target.as_deref() else {
+                    continue;
+                };
+                if resolved.contains_key(target) {
+                    continue;
+                }
+                if let Some(item) = existing.iter().find(|item| item.source().uri() == target) {
+                    resolved.insert(target.to_owned(), item.id());
+                    continue;
+                }
+                let Some(file) = or_core::MediaSourceRef::local_file(target)
+                    .ok()
+                    .and_then(|reference| reference.to_file_path().ok())
+                    .filter(|file| file.is_file())
+                else {
+                    unresolved.push(target.to_owned());
+                    continue;
+                };
+                let item = prepare_import_source(&file.to_string_lossy()).map_err(|error| {
+                    ProjectBridgeError {
+                        code: error.code_str().to_owned(),
+                        message: error.to_string(),
+                    }
+                })?;
+                let id = self.add_media_item(item.clone())?;
+                resolved.insert(target.to_owned(), id);
+                resolved_items.insert(id, item);
+            }
+        }
+
+        let mut tracks = 0u32;
+        let mut clips = 0u32;
+        let mut skipped = 0u32;
+        let mut mismatched: Vec<String> = Vec::new();
+        for track in &imported.tracks {
+            let kind = match track.kind {
+                or_core::TrackKind::Audio => "audio",
+                _ => "video",
+            };
+            // Which of its clips can this track actually hold? A timeline can
+            // name a sound file on a Video track (or a picture on an Audio one);
+            // inserting it would fail after the media and the track had already
+            // landed, so the clips that cannot play are counted before anything
+            // is added. A track with nothing placeable is not created at all.
+            let mut placeable = 0usize;
+            for clip in &track.clips {
+                let Some(media_id) = clip
+                    .target
+                    .as_deref()
+                    .and_then(|target| resolved.get(target))
+                    .copied()
+                else {
+                    continue;
+                };
+                let fits = resolved_items
+                    .get(&media_id)
+                    .is_some_and(|item| Self::media_fits(item, track.kind));
+                if fits && !clip.duration.is_zero() {
+                    placeable += 1;
+                }
+            }
+            if placeable == 0 {
+                for clip in &track.clips {
+                    if clip.target.as_deref().is_some_and(|target| {
+                        resolved.get(target).is_some_and(|media_id| {
+                            resolved_items
+                                .get(media_id)
+                                .is_some_and(|item| !Self::media_fits(item, track.kind))
+                        })
+                    }) {
+                        let target = clip.target.clone().unwrap_or_default();
+                        if !mismatched.contains(&target) {
+                            mismatched.push(target);
+                        }
+                    }
+                    skipped += 1;
+                }
+                continue;
+            }
+            let track_id = or_core::TrackId::generate();
+            self.dispatch_named_command(
+                "timeline.track.add",
+                serde_json::json!({ "track_id": track_id, "kind": kind }),
+            )?;
+            tracks += 1;
+            for clip in &track.clips {
+                let Some(media_id) = clip
+                    .target
+                    .as_deref()
+                    .and_then(|target| resolved.get(target))
+                    .copied()
+                else {
+                    skipped += 1;
+                    continue;
+                };
+                let fits = resolved_items
+                    .get(&media_id)
+                    .is_some_and(|item| Self::media_fits(item, track.kind));
+                if !fits {
+                    let target = clip.target.clone().unwrap_or_default();
+                    if !mismatched.contains(&target) {
+                        mismatched.push(target);
+                    }
+                    skipped += 1;
+                    continue;
+                }
+                if clip.duration.is_zero() {
+                    skipped += 1;
+                    continue;
+                }
+                let settings = match track.kind {
+                    or_core::TrackKind::Audio => {
+                        or_core::ClipSettings::Audio(or_core::AudioSettings::default())
+                    }
+                    _ => or_core::ClipSettings::Visual(or_core::VisualSettings::default()),
+                };
+                let mut content = serde_json::json!({
+                    "type": "media",
+                    "media_id": media_id,
+                    "source_range": {
+                        "start": clip.source_start,
+                        "duration": clip.source_duration,
+                    },
+                });
+                if clip.source_duration != clip.duration {
+                    // A clip that does not play its source one-for-one states the
+                    // rate, exactly as the editing surface does.
+                    let numerator = u32::try_from(
+                        i128::from(clip.source_duration.numerator())
+                            * i128::from(clip.duration.denominator())
+                            / i128::from(clip.duration.numerator()).max(1),
+                    )
+                    .ok()
+                    .filter(|value| *value > 0);
+                    let denominator = clip.source_duration.denominator();
+                    if let (Some(numerator), true) = (numerator, denominator > 0) {
+                        content["playback_rate"] = serde_json::json!({ "numerator": numerator, "denominator": denominator });
+                    }
+                }
+                self.dispatch_named_command(
+                    "timeline.clip.insert_content",
+                    serde_json::json!({
+                        "clip_id": or_core::ClipId::generate(),
+                        "track_id": track_id,
+                        "timeline_start": clip.start,
+                        "timeline_duration": clip.duration,
+                        "content": content,
+                        "settings": serde_json::to_value(settings).expect("settings encode"),
+                    }),
+                )?;
+                clips += 1;
+            }
+        }
+        Ok(ProjectOtioImportView {
+            tracks,
+            clips,
+            skipped,
+            unresolved,
+            mismatched,
+        })
+    }
+
+    /// Whether a media file carries a stream the track can play.
+    ///
+    /// The timeline's own validation refuses an incompatible insert; asking the
+    /// question before the command runs is what keeps a refused clip from leaving
+    /// a track (or a library row) behind.
+    fn media_fits(item: &or_core::MediaItem, kind: or_core::TrackKind) -> bool {
+        match kind {
+            or_core::TrackKind::Audio => item
+                .metadata()
+                .streams()
+                .iter()
+                .any(|stream| matches!(stream, or_core::MediaStreamMetadata::Audio(_))),
+            or_core::TrackKind::Text | or_core::TrackKind::Caption => false,
+            or_core::TrackKind::Video => item
+                .metadata()
+                .streams()
+                .iter()
+                .any(|stream| matches!(stream, or_core::MediaStreamMetadata::Video(_))),
+        }
+    }
+
+    /// Every media item the project has, read in pages.
+    ///
+    /// An import asks "is this reference already in the library" for each clip, and
+    /// the answer must be about the whole library rather than about one page.
+    fn all_media_items(&self) -> Result<Vec<or_core::MediaItem>, ProjectBridgeError> {
+        let mut items = Vec::new();
+        let mut offset = 0usize;
+        loop {
+            let summary = self.host.describe().map_err(host_error)?;
+            let request = QueryEnvelope::media_list(
+                summary.summary.project_id,
+                summary.summary.project_instance_id,
+                offset,
+                100,
+                None,
+            );
+            let result = match self
+                .host
+                .handle_application_request(ApplicationRequest::Query(request))
+            {
+                Ok(ApplicationResponse::Query(result)) => result,
+                Ok(ApplicationResponse::Error(error)) => {
+                    return Err(operation_bridge_error(error));
+                }
+                Ok(_) => return Err(unexpected_response_error()),
+                Err(error) => return Err(host_error(error)),
+            };
+            let Some(page) = result.media_page else {
+                return Err(unexpected_response_error());
+            };
+            items.extend(page.items.iter().cloned());
+            match page.next_offset {
+                Some(next) => offset = next,
+                None => break,
+            }
+        }
+        Ok(items)
+    }
+
+    /// Adds one media item at the revision the host reports now.
+    fn add_media_item(
+        &self,
+        item: or_core::MediaItem,
+    ) -> Result<or_core::MediaId, ProjectBridgeError> {
+        let id = item.id();
+        let summary = self.host.describe().map_err(host_error)?.summary;
+        let envelope = CommandEnvelope::add_media(
+            summary.project_id,
+            summary.project_instance_id,
+            summary.project_revision,
+            item,
+        );
+        match self
+            .host
+            .handle_application_request(ApplicationRequest::Command(envelope))
+        {
+            Ok(ApplicationResponse::Command(_) | ApplicationResponse::Transaction(_)) => Ok(id),
+            Ok(ApplicationResponse::Error(error)) => Err(operation_bridge_error(error)),
+            Ok(_) => Err(unexpected_response_error()),
+            Err(error) => Err(host_error(error)),
+        }
+    }
+
+    /// Runs one catalogued command at the revision the host reports now.
+    fn dispatch_named_command(
+        &self,
+        command_id: &str,
+        arguments: serde_json::Value,
+    ) -> Result<(), ProjectBridgeError> {
+        let descriptor = or_core::command_catalog()
+            .iter()
+            .find(|descriptor| descriptor.id == command_id)
+            .ok_or_else(|| ProjectBridgeError {
+                code: "UNKNOWN_COMMAND".to_owned(),
+                message: format!("{command_id} is not in the command catalog"),
+            })?;
+        let summary = self.host.describe().map_err(host_error)?.summary;
+        let envelope = CommandEnvelope {
+            command_id: command_id.to_owned(),
+            schema_version: descriptor.schema_version,
+            project_id: summary.project_id,
+            project_instance_id: summary.project_instance_id,
+            expected_project_revision: summary.project_revision,
+            arguments,
+        };
+        match self
+            .host
+            .handle_application_request(ApplicationRequest::Command(envelope))
+        {
+            Ok(ApplicationResponse::Command(_) | ApplicationResponse::Transaction(_)) => Ok(()),
+            Ok(ApplicationResponse::Error(error)) => Err(operation_bridge_error(error)),
+            Ok(_) => Err(unexpected_response_error()),
+            Err(error) => Err(host_error(error)),
+        }
+    }
+
     pub(crate) fn dispatch_command(&self, envelope: CommandEnvelope) -> ProjectActionResult {
         match self
             .host
