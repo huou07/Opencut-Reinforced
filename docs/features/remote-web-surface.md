@@ -275,6 +275,15 @@ opening the project does the same. Measured on 2026-12-14 while restarting the
 host: a launch with the recovery file answered nothing on 8737 for minutes, and the
 same launch after discarding it was answering in 45 s.
 
+## Following the host across a restart
+
+The page's event stream ends silently when the window process goes away, so the
+page heartbeats `/api/session` every five seconds and, when an answer fails, polls
+the same route until it names a project and reloads. Measured 2026-12-14 by killing
+and relaunching the window under an open page: one reload once the host answered
+(about 50 seconds after launch), and an editor on the same project afterwards. The
+desktop window is unchanged; this arm is web-only.
+
 ## Failure states
 
 | State | What the person sees |
