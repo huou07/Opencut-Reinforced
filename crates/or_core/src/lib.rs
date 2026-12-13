@@ -128,12 +128,13 @@ pub use media::{
     source_matches_query,
 };
 pub use media_artifacts::{
-    MediaArtifactErrorCode, MediaArtifactEvent, MediaArtifactEventState,
+    InProcessArtifacts, MediaArtifactErrorCode, MediaArtifactEvent, MediaArtifactEventState,
     MediaArtifactNotApplicableReason, MediaArtifactRequest, MediaArtifactRequestError,
     MediaArtifactRequestState, MediaArtifactService, MediaArtifactServiceConfig,
     MediaArtifactServiceInitError, SOURCE_FINGERPRINT_MAX_TOTAL_SAMPLE_BYTES,
     SOURCE_FINGERPRINT_SAMPLE_WINDOW_BYTES, SourceFingerprintError,
     ffmpeg_executable_from_environment, fingerprint_media_source,
+    in_process_artifacts_installed, install_in_process_artifacts,
 };
 pub use media_helpers::{
     FFMPEG_PATH_ENVIRONMENT_VARIABLE, FFPROBE_PATH_ENVIRONMENT_VARIABLE, HelperProvenance,
@@ -145,7 +146,8 @@ pub use media_import::{
     prepare_media_import_with_probe,
 };
 pub use media_probe::{
-    MediaProbeError, MediaProbeErrorCode, parse_media_probe_output, probe_media_file,
+    InProcessProbe, MediaProbeError, MediaProbeErrorCode, in_process_probe_installed,
+    install_in_process_probe, parse_media_probe_output, probe_media_file,
 };
 pub use project::{
     ProjectId, ProjectInstanceId, ProjectRevision, ProjectRevisionOverflow, UuidV4ParseError,

@@ -22,6 +22,9 @@ pub(crate) fn media_artifact_worker_count_for(parallelism: usize) -> usize {
 }
 
 pub(crate) fn create_media_artifact_service() -> Option<MediaArtifactService> {
+    // A project opened from disk draws its thumbnails before anything imports,
+    // so the in-process writer has to exist by the time the service does.
+    or_media::install_linked_runtime();
     #[cfg(target_os = "android")]
     {
         None

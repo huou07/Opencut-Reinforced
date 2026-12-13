@@ -1945,6 +1945,7 @@ dependencies = [
  "or_app_bridge",
  "or_core",
  "or_ipc",
+ "or_media",
  "or_motion",
  "or_render",
  "or_scratch",

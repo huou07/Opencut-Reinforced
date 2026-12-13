@@ -8,6 +8,10 @@ use std::ffi::{OsStr, OsString};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    // Every verb that reads, draws or exports media uses the FFmpeg runtime
+    // this binary links rather than an external `ffprobe`/`ffmpeg`. It runs
+    // before the argument parse so no verb can reach a media read first.
+    or_media::install_linked_runtime();
     // A catalog id is what the catalog HANDS to a planner, an MCP client and the
     // agent guides, so it has to be invocable, not merely documented. It was not:
     // `or timeline.clip.insert …` answered `unknown command` while

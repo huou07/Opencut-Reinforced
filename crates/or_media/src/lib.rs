@@ -1,3 +1,4 @@
+pub mod artifacts;
 pub mod audio_export;
 mod decoder;
 mod encoder;
@@ -30,6 +31,67 @@ pub use sequence_export::{
 pub use snapshot_queue::{SnapshotItem, SnapshotQueue, SnapshotQueueSendError};
 
 pub use probe::probe_media_path;
+
+/// The linked FFmpeg runtime, presented as `or_core`'s in-process probe reader.
+struct LinkedRuntimeProbe;
+
+impl or_core::InProcessProbe for LinkedRuntimeProbe {
+    fn probe(&self, path: &std::path::Path) -> Result<Vec<u8>, String> {
+        probe_media_path(path).map_err(|error| error.to_string())
+    }
+}
+
+/// Makes this process read media metadata in-process instead of by helper process.
+///
+/// `ffprobe` is a separate program that has to be installed, found on `PATH` and
+/// trusted to describe the file the same way the runtime this process links
+/// would. On a host whose `PATH` carries another FFmpeg release it answers with
+/// that release's behaviour, so a file can be admitted here and fail at the
+/// first decode. Installing this reader removes the disagreement and the
+/// external dependency together. It is idempotent and safe to call from every
+/// entry point; the first call wins.
+pub fn install_in_process_probe() {
+    or_core::install_in_process_probe(std::sync::Arc::new(LinkedRuntimeProbe));
+}
+
+/// The linked runtime, presented as `or_core`'s in-process picture writer.
+struct LinkedRuntimeArtifacts;
+
+impl or_core::InProcessArtifacts for LinkedRuntimeArtifacts {
+    fn picture(
+        &self,
+        source: &std::path::Path,
+        kind: or_core::CacheArtifactKind,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Vec<u8>, String> {
+        let drawn = match kind {
+            or_core::CacheArtifactKind::Thumbnail => artifacts::thumbnail_png(source, cancelled),
+            or_core::CacheArtifactKind::Waveform => artifacts::waveform_png(source, cancelled),
+            // A proxy is a transcode with its own writer and is not a picture;
+            // the service routes it separately.
+            or_core::CacheArtifactKind::Proxy => {
+                return Err("a proxy is not a picture".to_owned());
+            }
+        };
+        drawn.map_err(|error| error.to_string())
+    }
+}
+
+/// Makes this process draw the library's thumbnails and waveforms in-process
+/// instead of through an `ffmpeg` executable.
+pub fn install_in_process_artifacts() {
+    or_core::install_in_process_artifacts(std::sync::Arc::new(LinkedRuntimeArtifacts));
+}
+
+/// Installs every backend this process can serve from the runtime it links.
+///
+/// Entry points call this once before any media work. It exists so a caller
+/// cannot install one backend and forget the other, which would leave a host
+/// with no `ffmpeg` capable of importing a file but unable to show it.
+pub fn install_linked_runtime() {
+    install_in_process_probe();
+    install_in_process_artifacts();
+}
 
 /// Probes a seekable Android document through the file descriptor the SAF
 /// capability hands over. It is Unix-only because the capability itself is.

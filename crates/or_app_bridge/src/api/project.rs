@@ -2633,6 +2633,11 @@ fn ensure_decoders_available(item: &MediaItem) -> Result<(), or_core::MediaImpor
 }
 
 fn probe_import_source(source: &str) -> Result<MediaItem, or_core::MediaImportError> {
+    // The app reads metadata and draws library pictures through the FFmpeg
+    // runtime it links, so an import cannot be admitted by one FFmpeg release
+    // and then decoded by another. The call is idempotent and sits here because
+    // this is the one place every GUI import and relink passes through.
+    or_media::install_linked_runtime();
     #[cfg(target_os = "android")]
     if source.starts_with("content://") {
         let source = MediaSourceRef::android_saf_document_uri(source)

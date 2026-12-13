@@ -12,7 +12,7 @@ use std::{
     num::NonZeroU32,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::mpsc,
+    sync::{Arc, OnceLock, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -133,6 +133,61 @@ impl fmt::Display for MediaProbeError {
 
 impl Error for MediaProbeError {}
 
+/// Reads one local file's metadata without starting a helper process.
+///
+/// `or_core` deliberately links no FFmpeg: the same crate is compiled for targets
+/// that carry no libav. The in-process reader therefore lives in `or_media`,
+/// which already links the runtime for decode and export, and the application
+/// installs it once at start-up. A process that installs nothing keeps the
+/// `ffprobe`-executable path, which is what the standalone `or_core` tests use.
+pub trait InProcessProbe: Send + Sync {
+    /// Returns the same JSON document `ffprobe -show_entries ... -of json` would
+    /// write for `path`, or a bounded diagnostic explaining the refusal.
+    fn probe(&self, path: &Path) -> Result<Vec<u8>, String>;
+}
+
+static IN_PROCESS_PROBE: OnceLock<Arc<dyn InProcessProbe>> = OnceLock::new();
+
+/// Installs the process-wide in-process reader.
+///
+/// Installing twice is a no-op rather than a panic: several entry points call
+/// this defensively before the first media read, and the first one wins.
+pub fn install_in_process_probe(probe: Arc<dyn InProcessProbe>) {
+    let _ = IN_PROCESS_PROBE.set(probe);
+}
+
+/// Whether this process reads metadata in-process instead of by helper process.
+pub fn in_process_probe_installed() -> bool {
+    IN_PROCESS_PROBE.get().is_some()
+}
+
+fn in_process_probe_output(path: &Path) -> Option<Result<Vec<u8>, MediaProbeError>> {
+    IN_PROCESS_PROBE.get().map(|probe| {
+        probe.probe(path).map_err(|diagnostic| {
+            MediaProbeError::with_diagnostic(
+                MediaProbeErrorCode::ProbeFailed,
+                clamp_diagnostic(&diagnostic, path),
+            )
+        })
+    })
+}
+
+/// Bounds a reader's own message to the same shape a helper's stderr gets.
+fn clamp_diagnostic(text: &str, path: &Path) -> Option<String> {
+    let path_string = path.to_string_lossy();
+    let mut text = text.to_owned();
+    if !path_string.is_empty() {
+        text = text.replace(path_string.as_ref(), "<media file>");
+    }
+    let text: String = text
+        .chars()
+        .filter(|character| !character.is_control() || character.is_whitespace())
+        .take(MAX_DIAGNOSTIC_CHARS)
+        .collect();
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
 /// Inspects one local filesystem file through the packaged-first `ffprobe`.
 ///
 /// The call is synchronous and read-only. It does not create a `MediaId`, open
@@ -200,7 +255,14 @@ impl FfprobeBackend {
             }
         })?;
         reject_unsupported_container(&resolved_path)?;
-        let stdout = self.run(&resolved_path)?;
+        // The installed reader is the only backend when there is one. A reader
+        // failure is reported as such instead of being retried through a
+        // helper process: the two read the same libraries, and a fallback would
+        // turn one clear refusal into two attempts and a worse diagnostic.
+        let stdout = match in_process_probe_output(&resolved_path) {
+            Some(output) => output?,
+            None => self.run(&resolved_path)?,
+        };
         parse_probe_json(&stdout, metadata.len())
     }
 

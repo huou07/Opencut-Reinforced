@@ -20,10 +20,40 @@ use std::{
     io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex, MutexGuard, mpsc},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, mpsc},
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+/// Draws the library's pictures without starting a helper process.
+///
+/// `or_core` links no FFmpeg, so the drawing lives in `or_media` and the
+/// application installs it once at start-up. A process that installs nothing
+/// keeps the `ffmpeg`-executable path, which is what the standalone `or_core`
+/// tests use.
+pub trait InProcessArtifacts: Send + Sync {
+    /// Returns the PNG bytes for `kind`, or a bounded diagnostic explaining why
+    /// the picture could not be drawn.
+    fn picture(
+        &self,
+        source: &Path,
+        kind: CacheArtifactKind,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Vec<u8>, String>;
+}
+
+static IN_PROCESS_ARTIFACTS: OnceLock<Arc<dyn InProcessArtifacts>> = OnceLock::new();
+
+/// Installs the process-wide in-process picture writer. Installing twice is a
+/// no-op; the first call wins.
+pub fn install_in_process_artifacts(artifacts: Arc<dyn InProcessArtifacts>) {
+    let _ = IN_PROCESS_ARTIFACTS.set(artifacts);
+}
+
+/// Whether this process draws library pictures in-process.
+pub fn in_process_artifacts_installed() -> bool {
+    IN_PROCESS_ARTIFACTS.get().is_some()
+}
 
 pub const SOURCE_FINGERPRINT_SAMPLE_WINDOW_BYTES: usize = 256 * 1024;
 pub const SOURCE_FINGERPRINT_MAX_TOTAL_SAMPLE_BYTES: usize = 1024 * 1024;
@@ -698,21 +728,34 @@ fn generate_artifact(
     if context.is_cancelled() {
         return Err(MediaArtifactErrorCode::Cancelled);
     }
-    let arguments = ffmpeg_arguments(source, kind);
-    let timeout = match kind {
-        CacheArtifactKind::Thumbnail => limits.thumbnail_timeout,
-        CacheArtifactKind::Waveform => limits.waveform_timeout,
-        CacheArtifactKind::Proxy => unreachable!("proxy generation is handled above"),
+    let bytes = match IN_PROCESS_ARTIFACTS.get() {
+        Some(artifacts) => {
+            let drawn = artifacts
+                .picture(source, kind, &|| context.is_cancelled())
+                .map_err(|_| MediaArtifactErrorCode::GenerationFailed)?;
+            if context.is_cancelled() {
+                return Err(MediaArtifactErrorCode::Cancelled);
+            }
+            drawn
+        }
+        None => {
+            let arguments = ffmpeg_arguments(source, kind);
+            let timeout = match kind {
+                CacheArtifactKind::Thumbnail => limits.thumbnail_timeout,
+                CacheArtifactKind::Waveform => limits.waveform_timeout,
+                CacheArtifactKind::Proxy => unreachable!("proxy generation is handled above"),
+            };
+            run_ffmpeg(
+                executable,
+                &arguments,
+                context,
+                timeout,
+                limits.stdout_limit,
+                limits.stderr_limit,
+                limits.poll_interval,
+            )?
+        }
     };
-    let bytes = run_ffmpeg(
-        executable,
-        &arguments,
-        context,
-        timeout,
-        limits.stdout_limit,
-        limits.stderr_limit,
-        limits.poll_interval,
-    )?;
     if context.is_cancelled() {
         return Err(MediaArtifactErrorCode::Cancelled);
     }
