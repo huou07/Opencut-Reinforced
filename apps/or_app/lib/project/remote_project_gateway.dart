@@ -783,6 +783,74 @@ class RemoteProjectGateway implements ProjectGateway {
     'overwrite_split_clip_id': ?overwriteSplitClipId,
   }, session);
 
+  /// Puts a title on a track, or a caption on a caption track.
+  ///
+  /// `timeline.clip.insert_content` rather than [insertTimelineClip]: that verb names a
+  /// media id and a source range, and a text clip has neither — what it holds is words and
+  /// their formatting. The id is the page's for the reason [insertTimelineClip] gives, and
+  /// the settings half is the engine's own default visual document, because the command
+  /// requires it and the engine's default is the shape every other writer sends.
+  ///
+  /// The kind travels as the person chose it. A title belongs on a text track and a caption
+  /// on a caption track, and that pair rule is the engine's: a page that picked the track's
+  /// kind for it would be a second voice about which pair is legal.
+  @override
+  Future<ProjectActionResult> insertTimelineTextClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime timelineDuration,
+    required ProjectTimelineTextContent content,
+  }) => _actionFromCommand('timeline.clip.insert_content', {
+    'clip_id': uuidV4(),
+    'track_id': trackId,
+    'timeline_start': _timeArguments(timelineStart),
+    'timeline_duration': _timeArguments(timelineDuration),
+    'content': _contentArguments({
+      'type': switch (content.kind) {
+        ProjectTimelineClipContentKind.text => 'text',
+        ProjectTimelineClipContentKind.caption => 'caption',
+        _ => throw ProjectGatewayException(
+          'WEB_TEXT_KIND_INVALID',
+          'only a text or a caption clip carries words, and this one is '
+              '${content.kind.name}',
+        ),
+      },
+      'text': content.text,
+      'formatting': _formattingArguments(content.formatting),
+    }),
+    'settings': _settingsArguments(const {
+      'kind': 'visual',
+    }, _visualDefaultSettings),
+  }, session);
+
+  /// Places a compound clip: one whose picture is a sequence the project holds.
+  ///
+  /// The content tag is `compound`, and the sequence travels under the key `sequence` —
+  /// taken from `ClipContent::Compound` itself (`#[serde(rename = "sequence")] sequence_id`,
+  /// `crates/or_core/src/timeline.rs:587`), not from the Dart field it came from, because
+  /// `ClipContent` is `deny_unknown_fields` and a `sequence_id` key is a refusal rather
+  /// than something ignored.
+  @override
+  Future<ProjectActionResult> insertTimelineCompoundClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String sequenceId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime timelineDuration,
+  }) => _actionFromCommand('timeline.clip.insert_content', {
+    'clip_id': uuidV4(),
+    'track_id': trackId,
+    'timeline_start': _timeArguments(timelineStart),
+    'timeline_duration': _timeArguments(timelineDuration),
+    'content': _contentArguments({'type': 'compound', 'sequence': sequenceId}),
+    'settings': _settingsArguments(const {
+      'kind': 'visual',
+    }, _visualDefaultSettings),
+  }, session);
+
   /// Moves several clips inside a held sequence by one signed time.
   ///
   /// One command rather than one per clip: the group moves together or not at all, and a page
@@ -837,6 +905,67 @@ class RemoteProjectGateway implements ProjectGateway {
     'marker_id': uuidV4(),
     'timeline_time': _timeArguments(timelineTime),
     'label': label,
+  });
+
+  /// Puts a title INSIDE a held sequence.
+  ///
+  /// The inner command is `timeline.clip.insert_content`, sent through the wrapper the
+  /// root timeline does not need; the formatting is the engine's default
+  /// (`TextFormatting::DEFAULT`), which is what the bridge's own sequence door writes
+  /// (`crates/or_app_bridge/src/api/timeline.rs:2244`) — a title has nobody's font to
+  /// inherit, and inventing one here would be a second definition of the default.
+  @override
+  Future<ProjectActionResult> insertSequenceTextClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime timelineDuration,
+    required String text,
+  }) => _sequenceCommand(session, sequenceId, 'timeline.clip.insert_content', {
+    'clip_id': uuidV4(),
+    'track_id': trackId,
+    'timeline_start': _timeArguments(timelineStart),
+    'timeline_duration': _timeArguments(timelineDuration),
+    'content': _contentArguments({
+      'type': 'text',
+      'text': text,
+      'formatting': _formattingArguments(ProjectTextFormatting.defaults),
+    }),
+    'settings': _settingsArguments(const {
+      'kind': 'visual',
+    }, _visualDefaultSettings),
+  });
+
+  /// Puts a caption clip inside a held sequence, on the caption track that holds it.
+  ///
+  /// The same envelope as the title with the other kind, because the difference between the
+  /// two is the pair rule the engine applies and not a different document: the bridge's
+  /// caption door writes the same default formatting its text door does
+  /// (`crates/or_app_bridge/src/api/timeline.rs:2171`).
+  @override
+  Future<ProjectActionResult> insertSequenceCaptionClip(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String sequenceId,
+    required String trackId,
+    required ProjectRationalTime timelineStart,
+    required ProjectRationalTime timelineDuration,
+    required String text,
+  }) => _sequenceCommand(session, sequenceId, 'timeline.clip.insert_content', {
+    'clip_id': uuidV4(),
+    'track_id': trackId,
+    'timeline_start': _timeArguments(timelineStart),
+    'timeline_duration': _timeArguments(timelineDuration),
+    'content': _contentArguments({
+      'type': 'caption',
+      'text': text,
+      'formatting': _formattingArguments(ProjectTextFormatting.defaults),
+    }),
+    'settings': _settingsArguments(const {
+      'kind': 'visual',
+    }, _visualDefaultSettings),
   });
 
   /// Moves a marker inside a held sequence to another time.
@@ -2116,6 +2245,70 @@ class RemoteProjectGateway implements ProjectGateway {
     'stopping the surface would close the page asking, so it has to be done in the window',
   );
 
+  /// One clip's visual settings, as the panel draws them.
+  ///
+  /// Read out of the clip's own stored settings, behind [getTimelineClipAnimation]'s rule:
+  /// a clip's picture is `settings.value`, and there is no visual query of its own. The
+  /// decoded value states what the clip HOLDS and sets every `update…` flag false, so an
+  /// apply that changed one control writes one control.
+  @override
+  Future<ProjectTimelineVisualSettings> getTimelineClipVisualSettings(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+  }) async => _visualSettingsFrom(await _clipVisualValue(trackId, clipId));
+
+  /// Writes a clip's picture — transform, crop, opacity, blend, mask, key, pin, curves,
+  /// wheels, lookup table, shader, effects, transitions — as one whole-clip update.
+  ///
+  /// [ProjectTimelineVisualSettings] has no half a command could patch: `timeline.clip.update`
+  /// replaces `content` and `settings` together, so the write starts from the document the
+  /// project holds, states only the fields this call's `update…` flags name, and restates the
+  /// rest — which is why a crop change cannot blank a grade beside it. The transform, crop and
+  /// opacity are written unconditionally, because the native path writes all three whatever
+  /// else was asked (`crates/or_app_bridge/src/api/project_clip_settings.rs:594`).
+  ///
+  /// The clip's sound is its own verb's to write ([updateTimelineClipAudioSettings]): a visual
+  /// update that carries an audio value moves the level, pan, fades and noise reduction, and
+  /// leaves the stages the clip already holds alone, because a stage is a parameter set this
+  /// page has no verb for and dropping one silently would change the mix with no message.
+  @override
+  Future<ProjectActionResult> updateTimelineClipVisualSettings(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String trackId,
+    required String clipId,
+    required ProjectTimelineVisualSettings settings,
+  }) async {
+    final entry = await _clipEntry(trackId, clipId);
+    final content = entry['content'];
+    final settingsWire = entry['settings'];
+    final valueWire = settingsWire is Map<String, Object?>
+        ? settingsWire['value']
+        : null;
+    final duration = entry['timeline_duration'];
+    if (content is! Map<String, Object?> ||
+        settingsWire is! Map<String, Object?> ||
+        valueWire is! Map<String, Object?> ||
+        duration is! Map<String, Object?> ||
+        settingsWire['kind'] != 'visual') {
+      throw const ProjectGatewayException(
+        'WEB_CLIP_UNREADABLE',
+        'the host described a clip this page cannot restate',
+      );
+    }
+    return _actionFromCommand('timeline.clip.update', {
+      'clip_id': clipId,
+      'timeline_duration': duration,
+      'content': _contentArguments(content),
+      'settings': _settingsArguments(
+        settingsWire,
+        _visualSettingsArguments(settings, valueWire),
+      ),
+    }, session);
+  }
+
   /// The keyframes a clip's picture already moves by.
   ///
   /// Read out of the clip's own settings, because the animation is stored inside them
@@ -2193,6 +2386,872 @@ class RemoteProjectGateway implements ProjectGateway {
       );
     }
     return valueWire;
+  }
+
+  /// The engine's default visual document, as a text or compound insert sends it.
+  ///
+  /// `VisualSettings::default()` serialised (`crates/or_core/src/timeline.rs:3262`): the
+  /// transform, the crop and the opacity carry their identity numbers, the effect stack is
+  /// empty, and both transitions are `null`. Those six keys are the ones the struct does not
+  /// default on the way in, so a document that omitted one would be refused; the other
+  /// fields are left out exactly as the engine leaves them out.
+  static const Map<String, Object?> _visualDefaultSettings = {
+    'transform': {
+      'x_milli_canvas': 0,
+      'y_milli_canvas': 0,
+      'scale_x_milli': 1000,
+      'scale_y_milli': 1000,
+      'rotation_milli_degrees': 0,
+      'anchor_x_basis_points': 5000,
+      'anchor_y_basis_points': 5000,
+    },
+    'crop': {
+      'left_basis_points': 0,
+      'top_basis_points': 0,
+      'right_basis_points': 0,
+      'bottom_basis_points': 0,
+    },
+    'opacity': {'basis_points': 10000},
+    'effects': <Object?>[],
+    'transition_in': null,
+    'transition_out': null,
+    'audio': {
+      'gain_millidecibels': 0,
+      'pan_basis_points': 0,
+      'fade_in': {'numerator': 0, 'denominator': 1},
+      'fade_out': {'numerator': 0, 'denominator': 1},
+      'noise_reduction_decibels': 0,
+    },
+  };
+
+  /// One clip's stored visual document, decoded for the panel.
+  ///
+  /// A mirror of the bridge's `visual_settings_view`
+  /// (`crates/or_app_bridge/src/api/project.rs:3392`), field for field and default for
+  /// default: an absent mask is no mask, an absent key is the default green one behind a
+  /// `chromaKeyPresent` of false, and a missing wheel is the neutral one. The `update…`
+  /// flags are all false because a read states what the clip holds — a surface that wrote
+  /// back what it read must not be able to reset a field nobody touched.
+  ProjectTimelineVisualSettings _visualSettingsFrom(
+    Map<String, Object?> value,
+  ) {
+    Map<String, Object?> part(String key) {
+      final under = value[key];
+      return under is Map<String, Object?> ? under : const {};
+    }
+
+    int number(Map<String, Object?> under, String key, {int fallback = 0}) =>
+        _integer(under, key, fallback: fallback);
+
+    ProjectRationalTime time(Object? under) =>
+        under == null ? ProjectRationalTime(BigInt.zero, 1) : _rational(under);
+
+    final transform = part('transform');
+    final crop = part('crop');
+    final opacity = part('opacity');
+    final mask = value['mask'];
+    final key = value['chroma_key'];
+    final pin = value['corner_pin'];
+    final curves = part('curves');
+    final wheels = value['wheels'];
+    final lut = value['lut'];
+    final shader = value['shader'];
+    final audio = part('audio');
+    final transitionIn = value['transition_in'];
+    final transitionOut = value['transition_out'];
+
+    /// A curve as the `input:output` text the panel edits, the form the bridge formats
+    /// (`crates/or_app_bridge/src/api/project.rs:3751`): the stored form is the point list,
+    /// and a text that was never edited has to come back identical to one nobody touched.
+    String curveText(String name) {
+      final curve = curves[name];
+      if (curve is! Map<String, Object?>) return '';
+      final points = curve['points'];
+      if (points is! List<Object?>) return '';
+      return [
+        for (final point in points)
+          if (point is Map<String, Object?>)
+            '${_integer(point, 'input', fallback: 0)}:'
+                '${_integer(point, 'output', fallback: 0)}',
+      ].join(',');
+    }
+
+    int wheel(String name, String axis) {
+      final under = wheels is Map<String, Object?> ? wheels[name] : null;
+      return under is Map<String, Object?>
+          ? _integer(under, axis, fallback: 0)
+          : 0;
+    }
+
+    // The effects are stored tagged (`{"kind": …, "parameters": {...}}`) and the panel's
+    // flat fields are a view of the same values, so the rows are read once by kind: the
+    // last row of a kind wins, which is the order `visual_settings_view` walks them in.
+    final stack = <int>[];
+    final parameters = <int, Map<String, Object?>>{};
+    final rows = value['effects'];
+    if (rows is List<Object?>) {
+      for (final row in rows) {
+        if (row is! Map<String, Object?>) continue;
+        final kind = _effectKindCode(row['kind']);
+        if (kind == 0) continue;
+        stack.add(kind);
+        final controls = row['parameters'];
+        parameters[kind] = controls is Map<String, Object?>
+            ? controls
+            : const {};
+      }
+    }
+    int effect(int kind, String name, {int fallback = 0}) => _integer(
+      parameters[kind] ?? const <String, Object?>{},
+      name,
+      fallback: fallback,
+    );
+
+    return ProjectTimelineVisualSettings(
+      xMilliCanvas: number(transform, 'x_milli_canvas'),
+      yMilliCanvas: number(transform, 'y_milli_canvas'),
+      scaleXMilli: number(transform, 'scale_x_milli', fallback: 1000),
+      scaleYMilli: number(transform, 'scale_y_milli', fallback: 1000),
+      rotationMilliDegrees: number(transform, 'rotation_milli_degrees'),
+      anchorXBasisPoints: number(
+        transform,
+        'anchor_x_basis_points',
+        fallback: 5000,
+      ),
+      anchorYBasisPoints: number(
+        transform,
+        'anchor_y_basis_points',
+        fallback: 5000,
+      ),
+      cropLeftBasisPoints: number(crop, 'left_basis_points'),
+      cropTopBasisPoints: number(crop, 'top_basis_points'),
+      cropRightBasisPoints: number(crop, 'right_basis_points'),
+      cropBottomBasisPoints: number(crop, 'bottom_basis_points'),
+      opacityBasisPoints: number(opacity, 'basis_points', fallback: 10000),
+      blend: _blendFrom(value['blend']),
+      adjustment: _flag(value, 'adjustment'),
+      mask: mask is Map<String, Object?>
+          ? ProjectTimelineMask(
+              shape: _maskShapeFrom(mask['shape']),
+              centreXBasisPoints: number(
+                mask,
+                'centre_x_basis_points',
+                fallback: 5000,
+              ),
+              centreYBasisPoints: number(
+                mask,
+                'centre_y_basis_points',
+                fallback: 5000,
+              ),
+              widthBasisPoints: number(
+                mask,
+                'width_basis_points',
+                fallback: 10000,
+              ),
+              heightBasisPoints: number(
+                mask,
+                'height_basis_points',
+                fallback: 10000,
+              ),
+              rotationMilliDegrees: number(mask, 'rotation_milli_degrees'),
+              featherBasisPoints: number(mask, 'feather_basis_points'),
+              inverted: _flag(mask, 'inverted'),
+            )
+          : null,
+      chromaKey: key is Map<String, Object?>
+          ? ProjectTimelineChromaKey(
+              red: number(key, 'red'),
+              green: number(key, 'green', fallback: 255),
+              blue: number(key, 'blue'),
+              similarityBasisPoints: number(
+                key,
+                'similarity_basis_points',
+                fallback: 4000,
+              ),
+              smoothnessBasisPoints: number(
+                key,
+                'smoothness_basis_points',
+                fallback: 1000,
+              ),
+              spillBasisPoints: number(
+                key,
+                'spill_basis_points',
+                fallback: 5000,
+              ),
+            )
+          : null,
+      cornerPin: pin is Map<String, Object?>
+          ? ProjectTimelineCornerPin(
+              topLeft: _cornerFrom(pin['top_left']),
+              topRight: _cornerFrom(pin['top_right']),
+              bottomRight: _cornerFrom(pin['bottom_right']),
+              bottomLeft: _cornerFrom(pin['bottom_left']),
+            )
+          : null,
+      curveMaster: curveText('master'),
+      curveRed: curveText('red'),
+      curveGreen: curveText('green'),
+      curveBlue: curveText('blue'),
+      updateCurves: false,
+      wheelShadowsBlueAmber: wheel('shadows', 'blue_amber'),
+      wheelShadowsGreenMagenta: wheel('shadows', 'green_magenta'),
+      wheelShadowsLumaCodes: wheel('shadows', 'luma_codes'),
+      wheelMidtonesBlueAmber: wheel('midtones', 'blue_amber'),
+      wheelMidtonesGreenMagenta: wheel('midtones', 'green_magenta'),
+      wheelMidtonesLumaCodes: wheel('midtones', 'luma_codes'),
+      wheelHighlightsBlueAmber: wheel('highlights', 'blue_amber'),
+      wheelHighlightsGreenMagenta: wheel('highlights', 'green_magenta'),
+      wheelHighlightsLumaCodes: wheel('highlights', 'luma_codes'),
+      updateWheels: false,
+      lutName: lut is Map<String, Object?> && lut['name'] is String
+          ? lut['name']! as String
+          : '',
+      lutAmountBasisPoints: lut is Map<String, Object?>
+          ? number(lut, 'amount_basis_points', fallback: 10000)
+          : 10000,
+      updateLut: false,
+      shaderName: shader is Map<String, Object?> && shader['name'] is String
+          ? shader['name']! as String
+          : '',
+      shaderAmountBasisPoints: shader is Map<String, Object?>
+          ? number(shader, 'amount_basis_points', fallback: 10000)
+          : 10000,
+      shaderParametersMilli:
+          shader is Map<String, Object?> &&
+              shader['parameters'] is List<Object?>
+          ? [
+              for (final value in shader['parameters']! as List<Object?>)
+                if (value is int) value,
+            ]
+          : const [],
+      updateShader: false,
+      brightnessAmountMilli: effect(1, 'amount_milli'),
+      contrastAmountMilli: effect(2, 'amount_milli', fallback: 1000),
+      saturationAmountMilli: effect(3, 'amount_milli', fallback: 1000),
+      gaussianBlurRadiusMilli: effect(4, 'radius_milli'),
+      exposureStopsMilli: effect(5, 'stops_milli'),
+      temperatureAmountMilli: effect(6, 'amount_milli'),
+      tintAmountMilli: effect(7, 'amount_milli'),
+      vibranceAmountMilli: effect(8, 'amount_milli'),
+      vignetteAmountMilli: effect(9, 'amount_milli'),
+      sharpenAmountMilli: effect(10, 'amount_milli'),
+      sharpenRadiusMilli: effect(10, 'radius_milli'),
+      posterizeLevels: effect(11, 'levels', fallback: 64),
+      hueRotateDegreesMilli: effect(12, 'degrees_milli'),
+      motionBlurDistanceMilli: effect(13, 'distance_milli'),
+      motionBlurAngleMilliDegrees: effect(13, 'angle_milli_degrees'),
+      spinBlurSweepMilliDegrees: effect(14, 'sweep_milli_degrees'),
+      zoomBlurAmountBasisPoints: effect(15, 'amount_basis_points'),
+      glowRadiusMilli: effect(16, 'radius_milli'),
+      glowAmountBasisPoints: effect(16, 'amount_basis_points'),
+      grainAmountBasisPoints: effect(17, 'amount_basis_points'),
+      grainSizeHundredths: effect(17, 'size_hundredths', fallback: 8),
+      shadowLiftBasisPoints: effect(18, 'lift_basis_points'),
+      highlightRecoverBasisPoints: effect(18, 'recover_basis_points'),
+      clarityAmountBasisPoints: effect(19, 'amount_basis_points'),
+      clarityRadiusMilli: effect(19, 'radius_milli', fallback: 8000),
+      pixelateSizeMilli: effect(20, 'size_milli', fallback: 8000),
+      glitchDistanceMilli: effect(21, 'distance_milli'),
+      glitchBandMilli: effect(21, 'band_milli', fallback: 60),
+      edgeDetectAmountBasisPoints: effect(22, 'amount_basis_points'),
+      sketchAmountBasisPoints: effect(23, 'amount_basis_points'),
+      vhsChromaShiftMilli: effect(24, 'chroma_shift_milli'),
+      vhsScanlineBasisPoints: effect(24, 'scanline_basis_points'),
+      transitionIn: _transitionFrom(
+        transitionIn is Map<String, Object?> ? transitionIn['kind'] : null,
+      ),
+      transitionInDuration: time(
+        transitionIn is Map<String, Object?> ? transitionIn['duration'] : null,
+      ),
+      transitionInEasing: _transitionEasingFrom(
+        transitionIn is Map<String, Object?> ? transitionIn['easing'] : null,
+      ),
+      transitionOut: _transitionFrom(
+        transitionOut is Map<String, Object?> ? transitionOut['kind'] : null,
+      ),
+      transitionOutDuration: time(
+        transitionOut is Map<String, Object?>
+            ? transitionOut['duration']
+            : null,
+      ),
+      transitionOutEasing: _transitionEasingFrom(
+        transitionOut is Map<String, Object?> ? transitionOut['easing'] : null,
+      ),
+      updateTransitionIn: false,
+      updateTransitionOut: false,
+      modifiedEffects: const {},
+      bypassedEffects: number(value, 'bypassed'),
+      updateEffectBypass: false,
+      effectStack: stack,
+      updateEffectStack: false,
+      audio: ProjectTimelineAudioSettings(
+        gainMilliDecibels: number(audio, 'gain_millidecibels'),
+        panBasisPoints: number(audio, 'pan_basis_points'),
+        fadeIn: time(audio['fade_in']),
+        fadeOut: time(audio['fade_out']),
+        noiseReductionDecibels: number(audio, 'noise_reduction_decibels'),
+      ),
+    );
+  }
+
+  /// The whole visual document a clip update writes, built from the document it holds.
+  ///
+  /// `settings.value` is replaced by this map, so every key the caller did not state is the
+  /// key the project already had: the stored map is the base and only the fields whose
+  /// `update…` flag is set are overwritten. That is the same rule the bridge's
+  /// `apply_visual_settings` follows (`crates/or_app_bridge/src/api/project_clip_settings.rs:594`),
+  /// including its two clearings — an inert chroma key and an identity corner pin are stored
+  /// as absence rather than as a value that draws nothing.
+  Map<String, Object?> _visualSettingsArguments(
+    ProjectTimelineVisualSettings settings,
+    Map<String, Object?> stored,
+  ) {
+    final visual = <String, Object?>{
+      ...stored,
+      'transform': {
+        'x_milli_canvas': settings.xMilliCanvas,
+        'y_milli_canvas': settings.yMilliCanvas,
+        'scale_x_milli': settings.scaleXMilli,
+        'scale_y_milli': settings.scaleYMilli,
+        'rotation_milli_degrees': settings.rotationMilliDegrees,
+        'anchor_x_basis_points': settings.anchorXBasisPoints,
+        'anchor_y_basis_points': settings.anchorYBasisPoints,
+      },
+      'crop': {
+        'left_basis_points': settings.cropLeftBasisPoints,
+        'top_basis_points': settings.cropTopBasisPoints,
+        'right_basis_points': settings.cropRightBasisPoints,
+        'bottom_basis_points': settings.cropBottomBasisPoints,
+      },
+      'opacity': {'basis_points': settings.opacityBasisPoints},
+    };
+    if (settings.updateAdjustment) {
+      visual['adjustment'] = settings.adjustment;
+    }
+    if (settings.updateBlend) {
+      visual['blend'] = settings.blend.wireName;
+    }
+    if (settings.updateMask) {
+      final mask = settings.mask;
+      visual['mask'] = mask == null
+          ? null
+          : {
+              'shape': mask.shape.wireName,
+              'centre_x_basis_points': mask.centreXBasisPoints,
+              'centre_y_basis_points': mask.centreYBasisPoints,
+              'width_basis_points': mask.widthBasisPoints,
+              'height_basis_points': mask.heightBasisPoints,
+              'rotation_milli_degrees': mask.rotationMilliDegrees,
+              'feather_basis_points': mask.featherBasisPoints,
+              'inverted': mask.inverted,
+            };
+    }
+    if (settings.updateChromaKey) {
+      final key = settings.chromaKey;
+      // A key with no similarity and no smoothness removes nothing, which is the user
+      // asking for none; the bridge stores absence for both that and a null key.
+      visual['chroma_key'] = key == null || key.removesNothing
+          ? null
+          : {
+              'red': key.red,
+              'green': key.green,
+              'blue': key.blue,
+              'similarity_basis_points': key.similarityBasisPoints,
+              'smoothness_basis_points': key.smoothnessBasisPoints,
+              'spill_basis_points': key.spillBasisPoints,
+            };
+    }
+    if (settings.updateCornerPin) {
+      final pin = settings.cornerPin;
+      // Refused here rather than at the engine, with the bridge's own code: a quad whose
+      // corners cross has no transform, and the alternative is a project file that will not
+      // load later. An adjustment layer draws no picture to warp, which is the same refusal.
+      if (pin != null && !pin.isValid) {
+        throw const ProjectGatewayException(
+          'INVALID_CORNER_PIN',
+          'the four corners must form a convex quad inside ten layer widths',
+        );
+      }
+      if (pin != null && !pin.isIdentity && visual['adjustment'] == true) {
+        throw const ProjectGatewayException(
+          'INVALID_CORNER_PIN',
+          'an adjustment layer has no picture to warp',
+        );
+      }
+      visual['corner_pin'] = pin == null || pin.isIdentity
+          ? null
+          : {
+              'top_left': {
+                'x_basis_points': pin.topLeft.xBasisPoints,
+                'y_basis_points': pin.topLeft.yBasisPoints,
+              },
+              'top_right': {
+                'x_basis_points': pin.topRight.xBasisPoints,
+                'y_basis_points': pin.topRight.yBasisPoints,
+              },
+              'bottom_right': {
+                'x_basis_points': pin.bottomRight.xBasisPoints,
+                'y_basis_points': pin.bottomRight.yBasisPoints,
+              },
+              'bottom_left': {
+                'x_basis_points': pin.bottomLeft.xBasisPoints,
+                'y_basis_points': pin.bottomLeft.yBasisPoints,
+              },
+            };
+    }
+    if (settings.updateCurves) {
+      visual['curves'] = _curvesArguments(settings);
+    }
+    if (settings.updateWheels) {
+      visual['wheels'] = _wheelsArguments(settings);
+    }
+    if (settings.updateLut) {
+      final name = settings.lutName.trim();
+      visual['lut'] = name.isEmpty || name == 'none'
+          ? null
+          : {
+              'name': name,
+              'amount_basis_points': settings.lutAmountBasisPoints,
+            };
+    }
+    if (settings.updateShader) {
+      final name = settings.shaderName.trim();
+      visual['shader'] = name.isEmpty || name == 'none'
+          ? null
+          : {
+              'name': name,
+              'amount_basis_points': settings.shaderAmountBasisPoints,
+              'parameters': settings.shaderParametersMilli,
+            };
+    }
+    final storedEffects = stored['effects'];
+    if (settings.updateEffectStack) {
+      // The stack a caller states is the clip's whole order: each kind is rebuilt from the
+      // same per-kind values an update would use, and a kind whose values are neutral is
+      // dropped rather than stored as a no-op, exactly as `stack_from_view` does.
+      final stack = <Object?>[];
+      for (final kind in settings.effectStack) {
+        if (stack.length >= 16) break;
+        final row = _effectRow(kind, settings);
+        if (row != null) stack.add(row);
+      }
+      visual['effects'] = stack;
+    } else if (settings.modifiedEffects.isNotEmpty) {
+      visual['effects'] = _effectsPatched(storedEffects, settings);
+    }
+    if (settings.updateEffectBypass) {
+      final effects = visual['effects'];
+      final carried = effects is List<Object?> ? effects.length : 0;
+      if (settings.bypassedEffects >> carried != 0) {
+        throw const ProjectGatewayException(
+          'INVALID_EFFECT_BYPASS',
+          'The effect bypass names an effect this clip does not carry.',
+        );
+      }
+      visual['bypassed'] = settings.bypassedEffects;
+    }
+    if (settings.updateTransitionIn) {
+      visual['transition_in'] = _transitionArguments(
+        settings.transitionIn,
+        settings.transitionInDuration,
+        settings.transitionInEasing,
+      );
+    }
+    if (settings.updateTransitionOut) {
+      visual['transition_out'] = _transitionArguments(
+        settings.transitionOut,
+        settings.transitionOutDuration,
+        settings.transitionOutEasing,
+      );
+    }
+    final audio = settings.audio;
+    if (audio != null) {
+      final storedAudio = stored['audio'];
+      visual['audio'] = {
+        if (storedAudio is Map<String, Object?>) ...storedAudio,
+        'gain_millidecibels': audio.gainMilliDecibels,
+        'pan_basis_points': audio.panBasisPoints,
+        'fade_in': _timeArguments(audio.fadeIn),
+        'fade_out': _timeArguments(audio.fadeOut),
+        'noise_reduction_decibels': audio.noiseReductionDecibels,
+      };
+    }
+    return visual;
+  }
+
+  /// One effect as the engine stores it, or null when its values say "no change".
+  ///
+  /// The conditions and the parameter names are `effect_from_view`'s and `parameters()`'s
+  /// (`crates/or_app_bridge/src/api/project.rs:3913`, `crates/or_core/src/timeline.rs:1841`):
+  /// the engine reads an omitted control at its neutral value, so a row that states both
+  /// halves of a kind is the same document as one that omits the neutral half, and a kind
+  /// whose controls are all neutral is not stored at all — which is what makes clearing one
+  /// remove it from the stack.
+  Map<String, Object?>? _effectRow(
+    int kind,
+    ProjectTimelineVisualSettings settings,
+  ) {
+    Map<String, Object?> row(String name, Map<String, Object?> parameters) => {
+      'kind': name,
+      'parameters': parameters,
+    };
+    return switch (kind) {
+      1 when settings.brightnessAmountMilli != 0 => row('brightness', {
+        'amount_milli': settings.brightnessAmountMilli,
+      }),
+      2 when settings.contrastAmountMilli != 1000 => row('contrast', {
+        'amount_milli': settings.contrastAmountMilli,
+      }),
+      3 when settings.saturationAmountMilli != 1000 => row('saturation', {
+        'amount_milli': settings.saturationAmountMilli,
+      }),
+      4 when settings.gaussianBlurRadiusMilli != 0 => row('gaussian_blur', {
+        'radius_milli': settings.gaussianBlurRadiusMilli,
+      }),
+      5 when settings.exposureStopsMilli != 0 => row('exposure', {
+        'stops_milli': settings.exposureStopsMilli,
+      }),
+      6 when settings.temperatureAmountMilli != 0 => row('temperature', {
+        'amount_milli': settings.temperatureAmountMilli,
+      }),
+      7 when settings.tintAmountMilli != 0 => row('tint', {
+        'amount_milli': settings.tintAmountMilli,
+      }),
+      8 when settings.vibranceAmountMilli != 0 => row('vibrance', {
+        'amount_milli': settings.vibranceAmountMilli,
+      }),
+      9 when settings.vignetteAmountMilli != 0 => row('vignette', {
+        'amount_milli': settings.vignetteAmountMilli,
+      }),
+      10
+          when settings.sharpenAmountMilli != 0 &&
+              settings.sharpenRadiusMilli != 0 =>
+        row('sharpen', {
+          'amount_milli': settings.sharpenAmountMilli,
+          'radius_milli': settings.sharpenRadiusMilli,
+        }),
+      11 when settings.posterizeLevels < 64 => row('posterize', {
+        'levels': settings.posterizeLevels,
+      }),
+      12 when settings.hueRotateDegreesMilli != 0 => row('hue_rotate', {
+        'degrees_milli': settings.hueRotateDegreesMilli,
+      }),
+      13 when settings.motionBlurDistanceMilli != 0 => row('motion_blur', {
+        'distance_milli': settings.motionBlurDistanceMilli,
+        'angle_milli_degrees': settings.motionBlurAngleMilliDegrees,
+      }),
+      14 when settings.spinBlurSweepMilliDegrees != 0 => row('spin_blur', {
+        'sweep_milli_degrees': settings.spinBlurSweepMilliDegrees,
+      }),
+      15 when settings.zoomBlurAmountBasisPoints != 0 => row('zoom_blur', {
+        'amount_basis_points': settings.zoomBlurAmountBasisPoints,
+      }),
+      16
+          when settings.glowRadiusMilli != 0 &&
+              settings.glowAmountBasisPoints != 0 =>
+        row('glow', {
+          'radius_milli': settings.glowRadiusMilli,
+          'amount_basis_points': settings.glowAmountBasisPoints,
+        }),
+      17 when settings.grainAmountBasisPoints != 0 => row('grain', {
+        'amount_basis_points': settings.grainAmountBasisPoints,
+        'size_hundredths': settings.grainSizeHundredths,
+      }),
+      18
+          when settings.shadowLiftBasisPoints != 0 ||
+              settings.highlightRecoverBasisPoints != 0 =>
+        row('shadow_highlight', {
+          'lift_basis_points': settings.shadowLiftBasisPoints,
+          'recover_basis_points': settings.highlightRecoverBasisPoints,
+        }),
+      19 when settings.clarityAmountBasisPoints != 0 => row('clarity', {
+        'amount_basis_points': settings.clarityAmountBasisPoints,
+        'radius_milli': settings.clarityRadiusMilli,
+      }),
+      20 when settings.pixelateSizeMilli > 1000 => row('pixelate', {
+        'size_milli': settings.pixelateSizeMilli,
+      }),
+      21 when settings.glitchDistanceMilli != 0 => row('glitch', {
+        'distance_milli': settings.glitchDistanceMilli,
+        'band_milli': settings.glitchBandMilli,
+      }),
+      22 when settings.edgeDetectAmountBasisPoints != 0 => row('edge_detect', {
+        'amount_basis_points': settings.edgeDetectAmountBasisPoints,
+      }),
+      23 when settings.sketchAmountBasisPoints != 0 => row('sketch', {
+        'amount_basis_points': settings.sketchAmountBasisPoints,
+      }),
+      24
+          when settings.vhsChromaShiftMilli != 0 ||
+              settings.vhsScanlineBasisPoints != 0 =>
+        row('vhs', {
+          'chroma_shift_milli': settings.vhsChromaShiftMilli,
+          'scanline_basis_points': settings.vhsScanlineBasisPoints,
+        }),
+      _ => null,
+    };
+  }
+
+  /// The stack with the kinds this write names replaced, in the order it already had.
+  ///
+  /// `effects_from_view`'s other half (`crates/or_app_bridge/src/api/project.rs:3781`): an
+  /// entry whose kind was not named keeps its stored parameters, a named one is rebuilt from
+  /// the flat values (and dropped when those say neutral), and a kind that is named but not
+  /// stored is appended in code order. The order is the point — it is what makes "the blur
+  /// before the sharpen" a thing a caller can state.
+  List<Object?> _effectsPatched(
+    Object? stored,
+    ProjectTimelineVisualSettings settings,
+  ) {
+    final existing = stored is List<Object?> ? stored : const <Object?>[];
+    final modified = {
+      for (final kind in settings.modifiedEffects) kind.index + 1,
+    };
+    final patched = <Object?>[];
+    for (final row in existing) {
+      final kind = row is Map<String, Object?>
+          ? _effectKindCode(row['kind'])
+          : 0;
+      if (kind == 0 || !modified.contains(kind)) {
+        patched.add(row);
+        continue;
+      }
+      final updated = _effectRow(kind, settings);
+      if (updated != null) patched.add(updated);
+    }
+    for (var kind = 1; kind <= 24; kind++) {
+      if (!modified.contains(kind)) continue;
+      final held = existing.any(
+        (row) =>
+            row is Map<String, Object?> && _effectKindCode(row['kind']) == kind,
+      );
+      if (held) continue;
+      final added = _effectRow(kind, settings);
+      if (added != null) patched.add(added);
+    }
+    return patched;
+  }
+
+  /// The engine's stable code for an effect, or `0` for a kind this build does not know.
+  ///
+  /// The codes are `effect_kind_code`'s (`crates/or_app_bridge/src/api/project.rs:3853`) and
+  /// are never renumbered: a saved view and a stored row both carry them.
+  int _effectKindCode(Object? name) => switch (name) {
+    'brightness' => 1,
+    'contrast' => 2,
+    'saturation' => 3,
+    'gaussian_blur' => 4,
+    'exposure' => 5,
+    'temperature' => 6,
+    'tint' => 7,
+    'vibrance' => 8,
+    'vignette' => 9,
+    'sharpen' => 10,
+    'posterize' => 11,
+    'hue_rotate' => 12,
+    'motion_blur' => 13,
+    'spin_blur' => 14,
+    'zoom_blur' => 15,
+    'glow' => 16,
+    'grain' => 17,
+    'shadow_highlight' => 18,
+    'clarity' => 19,
+    'pixelate' => 20,
+    'glitch' => 21,
+    'edge_detect' => 22,
+    'sketch' => 23,
+    'vhs' => 24,
+    _ => 0,
+  };
+
+  /// The curve set as the engine stores it, or null when every channel is the identity.
+  ///
+  /// `ToneCurves` keeps one curve per channel and every one is written, so a channel whose
+  /// text is empty travels as the identity line rather than as a missing key. An all-identity
+  /// set is stored as absence, which is what the bridge does
+  /// (`crates/or_app_bridge/src/api/project_clip_settings.rs:665`) so a project that never
+  /// graded pays nothing.
+  Map<String, Object?>? _curvesArguments(
+    ProjectTimelineVisualSettings settings,
+  ) {
+    final master = _curvePoints(settings.curveMaster);
+    final red = _curvePoints(settings.curveRed);
+    final green = _curvePoints(settings.curveGreen);
+    final blue = _curvePoints(settings.curveBlue);
+    bool identity(List<Map<String, Object?>> points) =>
+        points.length == 2 &&
+        points.first['input'] == 0 &&
+        points.first['output'] == 0 &&
+        points.last['input'] == 255 &&
+        points.last['output'] == 255;
+    if (identity(master) &&
+        identity(red) &&
+        identity(green) &&
+        identity(blue)) {
+      return null;
+    }
+    return {
+      'master': {'points': master},
+      'red': {'points': red},
+      'green': {'points': green},
+      'blue': {'points': blue},
+    };
+  }
+
+  /// A curve's `input:output` text as the points the engine stores.
+  ///
+  /// The text is the form a person types and a preset carries, and `ToneCurve::new` is the
+  /// reader (`crates/or_core/src/tone_curve.rs:100`): points are sorted by input, need two to
+  /// sixteen of them, and no two may share an input level. Those are refused here rather than
+  /// left to the engine, because a curve that stores but cannot load is a project that will
+  /// not open.
+  List<Map<String, Object?>> _curvePoints(String text) {
+    const identity = <(int, int)>[(0, 0), (255, 255)];
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) {
+      return [
+        for (final point in identity) {'input': point.$1, 'output': point.$2},
+      ];
+    }
+    final points = <(int, int)>[];
+    for (final pair in trimmed.split(',')) {
+      final value = pair.trim();
+      if (value.isEmpty) continue;
+      final halves = value.split(':');
+      final input = halves.length == 2 ? int.tryParse(halves[0].trim()) : null;
+      final output = halves.length == 2 ? int.tryParse(halves[1].trim()) : null;
+      if (input == null ||
+          output == null ||
+          input < 0 ||
+          input > 255 ||
+          output < 0 ||
+          output > 255) {
+        throw ProjectGatewayException(
+          'INVALID_CURVE',
+          'a curve needs input:output pairs, like 0:0,128:150,255:255, not $value',
+        );
+      }
+      points.add((input, output));
+    }
+    if (points.length < 2 || points.length > 16) {
+      throw const ProjectGatewayException(
+        'INVALID_CURVE',
+        'A curve needs between 2 and 16 points.',
+      );
+    }
+    points.sort((left, right) => left.$1.compareTo(right.$1));
+    for (var index = 1; index < points.length; index++) {
+      if (points[index].$1 == points[index - 1].$1) {
+        throw const ProjectGatewayException(
+          'INVALID_CURVE',
+          'Two curve points cannot share the same input level.',
+        );
+      }
+    }
+    return [
+      for (final point in points) {'input': point.$1, 'output': point.$2},
+    ];
+  }
+
+  /// The three wheels as the engine stores them, or null when every wheel is neutral.
+  ///
+  /// Nine plain numbers on the panel, three nested wheels on the wire
+  /// (`crates/or_core/src/colour_wheels.rs:129`), and a neutral set stored as absence so a
+  /// project that never opened the grading panel carries nothing.
+  Map<String, Object?>? _wheelsArguments(
+    ProjectTimelineVisualSettings settings,
+  ) {
+    final neutral =
+        settings.wheelShadowsBlueAmber == 0 &&
+        settings.wheelShadowsGreenMagenta == 0 &&
+        settings.wheelShadowsLumaCodes == 0 &&
+        settings.wheelMidtonesBlueAmber == 0 &&
+        settings.wheelMidtonesGreenMagenta == 0 &&
+        settings.wheelMidtonesLumaCodes == 0 &&
+        settings.wheelHighlightsBlueAmber == 0 &&
+        settings.wheelHighlightsGreenMagenta == 0 &&
+        settings.wheelHighlightsLumaCodes == 0;
+    if (neutral) return null;
+    return {
+      'shadows': {
+        'blue_amber': settings.wheelShadowsBlueAmber,
+        'green_magenta': settings.wheelShadowsGreenMagenta,
+        'luma_codes': settings.wheelShadowsLumaCodes,
+      },
+      'midtones': {
+        'blue_amber': settings.wheelMidtonesBlueAmber,
+        'green_magenta': settings.wheelMidtonesGreenMagenta,
+        'luma_codes': settings.wheelMidtonesLumaCodes,
+      },
+      'highlights': {
+        'blue_amber': settings.wheelHighlightsBlueAmber,
+        'green_magenta': settings.wheelHighlightsGreenMagenta,
+        'luma_codes': settings.wheelHighlightsLumaCodes,
+      },
+    };
+  }
+
+  /// A transition as the engine stores it, or null when the clip has none.
+  ///
+  /// `kind` is the engine's own word ([ProjectTimelineTransition.wireName]); `duration` is the
+  /// reference's length, and the model's null means the zero time the bridge sends when it has
+  /// none — a stated kind needs a positive length, because a join with no length cannot be
+  /// drawn. The easing's four words are the engine's (`linear`, `ease_in`, `ease_out`,
+  /// `ease_in_out`), and `steady` is `linear`.
+  Map<String, Object?>? _transitionArguments(
+    ProjectTimelineTransition kind,
+    ProjectRationalTime? duration,
+    ProjectTimelineTransitionEasing easing,
+  ) {
+    if (kind == ProjectTimelineTransition.none) return null;
+    return {
+      'kind': kind.wireName,
+      'duration': _timeArguments(
+        duration ?? ProjectRationalTime(BigInt.zero, 1),
+      ),
+      'easing': switch (easing) {
+        ProjectTimelineTransitionEasing.accelerating => 'ease_in',
+        ProjectTimelineTransitionEasing.settling => 'ease_out',
+        ProjectTimelineTransitionEasing.deliberate => 'ease_in_out',
+        ProjectTimelineTransitionEasing.steady => 'linear',
+      },
+    };
+  }
+
+  ProjectTimelineTransition _transitionFrom(Object? value) =>
+      ProjectTimelineTransition.values.firstWhere(
+        (transition) => transition.wireName == value,
+        orElse: () => ProjectTimelineTransition.none,
+      );
+
+  ProjectTimelineTransitionEasing _transitionEasingFrom(Object? value) =>
+      switch (value) {
+        'ease_in' => ProjectTimelineTransitionEasing.accelerating,
+        'ease_out' => ProjectTimelineTransitionEasing.settling,
+        'ease_in_out' => ProjectTimelineTransitionEasing.deliberate,
+        _ => ProjectTimelineTransitionEasing.steady,
+      };
+
+  /// The blend mode a stored document names, or normal when it names none.
+  ProjectTimelineBlend _blendFrom(Object? value) =>
+      ProjectTimelineBlend.values.firstWhere(
+        (blend) => blend.wireName == value,
+        orElse: () => ProjectTimelineBlend.normal,
+      );
+
+  /// The mask shape a stored document names, or a rectangle for an unknown word.
+  ProjectMaskShape _maskShapeFrom(Object? value) =>
+      ProjectMaskShape.values.firstWhere(
+        (shape) => shape.wireName == value,
+        orElse: () => ProjectMaskShape.rectangle,
+      );
+
+  ProjectCorner _cornerFrom(Object? value) {
+    if (value is! Map<String, Object?>) return const ProjectCorner();
+    return ProjectCorner(
+      xBasisPoints: _integer(value, 'x_basis_points', fallback: 0),
+      yBasisPoints: _integer(value, 'y_basis_points', fallback: 0),
+    );
   }
 
   /// The eleven channels, decoded.
@@ -3084,6 +4143,229 @@ class RemoteProjectGateway implements ProjectGateway {
     'clip_ids': clipIds,
     'unlink': unlink,
   }, session);
+
+  /// The named channels this project mixes through, as the project holds them.
+  ///
+  /// There is no bus query of its own: the buses travel inside the sequence settings
+  /// (`timeline_sequence_settings.buses`, `crates/or_core/src/application/types.rs:2857`),
+  /// which is the read a renderer makes too. The maps are returned RAW rather than decoded:
+  /// `timeline.buses.set` replaces the whole set, so a bus carrying a stage this page has no
+  /// control for still round-trips instead of being dropped by a decoder that did not know
+  /// about it.
+  Future<List<Map<String, Object?>>> _busesNow() async {
+    final result = await query('timeline.sequence.settings');
+    final settings = result['timeline_sequence_settings'];
+    if (settings is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_SEQUENCE_SETTINGS_UNREADABLE',
+        'the host did not describe the sequence',
+      );
+    }
+    _takeRevision(result);
+    final buses = settings['buses'];
+    if (buses is! List<Object?>) return const [];
+    return [
+      for (final bus in buses)
+        if (bus is Map<String, Object?>) {...bus},
+    ];
+  }
+
+  /// Writes the whole bus set, answering the way the window's bus verbs answer.
+  ///
+  /// `timeline.buses.set` replaces every bus (`CommandEnvelope::set_timeline_buses`,
+  /// `crates/or_core/src/application/types.rs:1024`), so the caller hands the complete list
+  /// it read and patched. A refusal comes back as a result rather than an exception because
+  /// the panel that asked is drawing a row it has to keep when the write did not land.
+  Future<ProjectBusResult> _busWrite(
+    ProjectSessionHandle session,
+    List<Map<String, Object?>> buses,
+    String busId,
+  ) async {
+    try {
+      await _actionFromCommand('timeline.buses.set', {'buses': buses}, session);
+    } on ProjectGatewayException catch (error) {
+      return ProjectBusResult(
+        succeeded: false,
+        errorCode: error.code,
+        message: error.message,
+      );
+    }
+    return ProjectBusResult(succeeded: true, busId: busId);
+  }
+
+  /// Appends a named bus with a room, or reports why it could not.
+  ///
+  /// The whole set is written, so this reads what the project holds first and pushes onto
+  /// it: a command that named only the new bus would erase every group beside it. The name
+  /// rules are the bridge's (`usable_bus_name`, `crates/or_app_bridge/src/api/timeline.rs:1530`):
+  /// a name is trimmed, may not be empty or longer than 64 bytes, and a project holds at most
+  /// 16 groups. A group with no room at all is a grouping nothing can hear, which is why this
+  /// verb always carries one.
+  @override
+  Future<ProjectBusResult> addTimelineBus(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String name,
+    required int roomDecayMilliseconds,
+    required int roomMixHundredths,
+  }) async {
+    late final List<Map<String, Object?>> buses;
+    try {
+      buses = await _busesNow();
+    } on ProjectGatewayException catch (error) {
+      return ProjectBusResult(
+        succeeded: false,
+        errorCode: error.code,
+        message: error.message,
+      );
+    }
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      return const ProjectBusResult(
+        succeeded: false,
+        errorCode: 'INVALID_BUS_NAME',
+        message: 'a group needs a name, so it can be picked',
+      );
+    }
+    // Bytes rather than code units: a name of accented letters is longer on the wire than
+    // it looks, and the limit is the engine's own byte count.
+    if (utf8.encode(trimmed).length > 64) {
+      return const ProjectBusResult(
+        succeeded: false,
+        errorCode: 'INVALID_BUS_NAME',
+        message: 'a group name is at most 64 characters',
+      );
+    }
+    if (buses.length >= 16) {
+      return const ProjectBusResult(
+        succeeded: false,
+        errorCode: 'TOO_MANY_BUSES',
+        message: 'a project holds at most 16 groups',
+      );
+    }
+    final id = uuidV4();
+    buses.add({
+      'id': id,
+      'name': trimmed,
+      'stages': {
+        'reverb': {
+          'decay_milliseconds': roomDecayMilliseconds,
+          'mix_hundredths': roomMixHundredths,
+          'size_hundredths': 5000,
+          'damping_hundredths': 4000,
+        },
+      },
+      'gain_millidecibels': 0,
+      'pan_basis_points': 0,
+      'muted': false,
+      'solo': false,
+    });
+    return _busWrite(session, buses, id);
+  }
+
+  /// Silences a group or auditions it, keeping everything else it holds.
+  ///
+  /// Mute and solo travel together because they are the two halves of one question — who is
+  /// heard — and a caller that set one without naming the other would have to read first,
+  /// which is how two surfaces come to disagree about the mix.
+  @override
+  Future<ProjectBusResult> setTimelineBusState(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String busId,
+    required bool muted,
+    required bool solo,
+  }) async {
+    late final List<Map<String, Object?>> buses;
+    try {
+      buses = await _busesNow();
+    } on ProjectGatewayException catch (error) {
+      return ProjectBusResult(
+        succeeded: false,
+        errorCode: error.code,
+        message: error.message,
+      );
+    }
+    final index = buses.indexWhere((bus) => bus['id'] == busId);
+    if (index < 0) {
+      return const ProjectBusResult(
+        succeeded: false,
+        errorCode: 'BUS_NOT_FOUND',
+        message: 'that group is not in this project',
+      );
+    }
+    buses[index] = {...buses[index], 'muted': muted, 'solo': solo};
+    return _busWrite(session, buses, busId);
+  }
+
+  /// Changes the room on a group tracks already feed.
+  ///
+  /// Only the room's two audible numbers are replaced; its size and damping stay as the bus
+  /// carried them, and so do its mute, solo, gain and pan — a person changing the decay of a
+  /// group they muted must not unmute it. That is `room_updated`'s rule
+  /// (`crates/or_app_bridge/src/api/timeline.rs:1569`), including its defaults for a bus that
+  /// has no room yet.
+  @override
+  Future<ProjectBusResult> updateTimelineBusRoom(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String busId,
+    required int roomDecayMilliseconds,
+    required int roomMixHundredths,
+  }) async {
+    late final List<Map<String, Object?>> buses;
+    try {
+      buses = await _busesNow();
+    } on ProjectGatewayException catch (error) {
+      return ProjectBusResult(
+        succeeded: false,
+        errorCode: error.code,
+        message: error.message,
+      );
+    }
+    final index = buses.indexWhere((bus) => bus['id'] == busId);
+    if (index < 0) {
+      return const ProjectBusResult(
+        succeeded: false,
+        errorCode: 'BUS_NOT_FOUND',
+        message: 'that group is not in this project',
+      );
+    }
+    final bus = buses[index];
+    final stages = bus['stages'];
+    final stageMap = stages is Map<String, Object?>
+        ? {...stages}
+        : <String, Object?>{};
+    final room = stageMap['reverb'];
+    final roomMap = room is Map<String, Object?>
+        ? room
+        : const <String, Object?>{};
+    // Refused here with the bridge's own code, because a decay under 100 ms is a slap and
+    // one over ten seconds is a buffer nobody asked for; the engine would refuse the whole
+    // set, but the sentence would not say which room.
+    if (roomDecayMilliseconds < 100 ||
+        roomDecayMilliseconds > 10000 ||
+        roomMixHundredths < 0 ||
+        roomMixHundredths > 10000) {
+      return const ProjectBusResult(
+        succeeded: false,
+        errorCode: 'INVALID_ROOM',
+        message: 'that room is not a usable one',
+      );
+    }
+    stageMap['reverb'] = {
+      'decay_milliseconds': roomDecayMilliseconds,
+      'mix_hundredths': roomMixHundredths,
+      'size_hundredths': _integer(roomMap, 'size_hundredths', fallback: 5000),
+      'damping_hundredths': _integer(
+        roomMap,
+        'damping_hundredths',
+        fallback: 4000,
+      ),
+    };
+    buses[index] = {...bus, 'stages': stageMap};
+    return _busWrite(session, buses, busId);
+  }
 
   /// An exact time as the core's argument struct reads it.
   ///
