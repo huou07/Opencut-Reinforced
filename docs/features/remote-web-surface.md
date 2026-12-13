@@ -124,30 +124,32 @@ still answers `/`, `/app.css` and `/app.js` from the embedded hand-written page 
   and handed to the window's importer; the probe, the catalogue asset and the
   revision check stay in the application crate.
 
-### The export sheet starts exports, and they do not land yet
+### A browser exports through the same sheet, and the page now reads what it selects
 
 `Control+E` on the page opens the window's export sheet (same widget, same
-handler). Its actions are Cancel and Continue; Continue returns the chosen
-profile and the page's export path then runs. Opening it and clicking Continue
-does not error on the page, but **no file appears in the project folder and the
-host log shows no Rust export lines**, so a browser export still does not finish.
-The page's semantics after that click reports "Export complete" with "2 items"
-together with "OR could not read that request. Nothing was changed" — a stale
-banner plus a real refusal, and three requests fail:
+handler); `Continue` runs the same export path. A browser export now reaches the
+host and completes: `POST /api/export/start` queued, `POST /api/export/status`
+reported `succeeded` at 150/150 frames with "This delivery is already this render
+byte for byte, so nothing was encoded again" — the job reused the existing
+delivery, which is why no new file appeared. Which rect selects which profile is
+still read by guesswork (a second pass that clicked a different preset row started
+no job); the sheet's Cancel and Continue rects are `1005,851 70×32` and
+`1082,851 88×32` in a `726,294 468×613` dialog at 1920×1200.
 
-| Request | Answer |
-|---|---|
-| `GET /api/preview/frame?numerator=875133&denominator=1000000&max_width=1280` | 409 `WEB_PREVIEW_NOT_READY` "the runtime has not published a frame at that position" |
-| `POST /api/query` `timeline.sequence.settings`, schema 1, `{}` (twice) | 409 `INVALID_ARGUMENTS` |
+That export was blocked before by a real defect, not by the sheet: the page's
+gateway asked the host for 200-row pages while the core caps every paged read at
+100 (`MAX_MEDIA_PAGE_SIZE`, `MAX_TIMELINE_CLIP_PAGE_SIZE`,
+`MAX_TIMELINE_MARKER_PAGE_SIZE`, `crates/or_core/src/application/mod.rs:63-65`),
+so `timeline.clips` answered 409 `INVALID_ARGUMENTS` and the page could select a
+track but not read it — "OR could not read that request. Nothing was changed".
+`apps/or_app/lib/project/remote_project_gateway.dart` now pages at
+`_hostPageLimit = 100` and clamps callers, held by
+`apps/or_app/test/remote_page_limit_test.dart`. Receipt:
+`docs/evidence/2026-12-14/the-page-asked-for-more-than-the-host-has.md`.
 
-The same settings query answered correctly when issued with `curl` right after
-that run, so the refusal is not the query's shape. What is established: the
-sheet's rects (`726,294 468×613` dialog; presets `750,384…620`; foot actions
-`1005,851 70×32` Cancel and `1082,851 88×32` Continue), that Continue closes
-the sheet, and that the job does not start. The next probe is the *page's* export
-path after the sheet returns — the refusal appears there — and the preview-frame
-409 is a separate defect to fix (a poller asking for a frame the runtime has not
-published yet). Recorded 2026-12-14 against host at `219bd43d` + the dev bundle.
+Still open: a `GET /api/preview/frame` for a position the runtime has not
+published yet answers 409 `WEB_PREVIEW_NOT_READY`; the page treats it as a
+refresh, but it is a request the page need not make.
 
 ## Where it lives
 

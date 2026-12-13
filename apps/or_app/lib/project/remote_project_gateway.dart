@@ -11,6 +11,16 @@ import 'project_error_message.dart';
 import 'project_gateway.dart';
 import 'web_media_import.dart';
 
+/// The largest page the host answers.
+///
+/// The core refuses pages above `MAX_TIMELINE_CLIP_PAGE_SIZE` /
+/// `MAX_MEDIA_PAGE_SIZE` / `MAX_TIMELINE_MARKER_PAGE_SIZE` (100 today,
+/// `crates/or_core/src/application/mod.rs:63-65`) with `INVALID_ARGUMENTS`.
+/// Asking for more is a refusal rather than a bigger page, and the page then
+/// cannot read a track it was just able to select: every paged read here has to
+/// stay at or under this number.
+const _hostPageLimit = 100;
+
 /// The channel a browser uses to reach the core running on the host.
 ///
 /// It is an interface, not an HTTP client, so the gateway below can be tested on
@@ -372,7 +382,9 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
     final result = await query('timeline.clips', {
       'track_id': trackId,
       'offset': offset,
-      'limit': limit,
+      // The host refuses a page above its own cap, so a caller asking for more
+      // would get a refusal instead of a page.
+      'limit': limit.clamp(1, _hostPageLimit),
     }, 2);
     final page = result['timeline_clip_page_v2'];
     if (page is! Map<String, Object?>) {
@@ -543,7 +555,7 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
     // the same name here.
     final result = await this.query('media.list', {
       'offset': offset,
-      'limit': limit,
+      'limit': limit.clamp(1, _hostPageLimit),
       if (query != null && query.isNotEmpty) 'query': query,
     });
     final page = result['media_page'];
@@ -1897,7 +1909,7 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
       final result = await query('timeline.clips', {
         'track_id': trackId,
         'offset': offset,
-        'limit': 200,
+        'limit': _hostPageLimit,
       }, 2);
       _takeRevision(result);
       final page = result['timeline_clip_page_v2'];
@@ -3695,7 +3707,7 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
     while (true) {
       final result = await query('media.list', {
         'offset': offset,
-        'limit': 200,
+        'limit': _hostPageLimit,
       });
       final page = result['media_page'];
       if (page is! Map<String, Object?>) return facts;
@@ -4714,7 +4726,9 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
     await ensureAttached();
     final result = await query('timeline.markers', {
       'offset': offset,
-      'limit': limit,
+      // The host refuses a page above its own cap, so a caller asking for more
+      // would get a refusal instead of a page.
+      'limit': limit.clamp(1, _hostPageLimit),
     });
     final page = result['timeline_marker_page'];
     if (page is! Map<String, Object?>) {
