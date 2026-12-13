@@ -9285,3 +9285,68 @@ fn a_headless_session_delivers_an_export() {
         "the delivery carries the project's audio: {codecs:?}"
     );
 }
+
+/// The skills installed in a folder are listed and readable from the CLI.
+///
+/// The verb exists for a caller that wants to know what is installed without
+/// walking the tree: a model choosing a skill, or a person checking what the app
+/// put in the workspace. The name of a skill is a folder name, so a path-shaped
+/// one must find nothing rather than escape the folder, and a name that is not
+/// installed must name the code and the listing command instead of blaming the
+/// arguments.
+#[test]
+fn the_installed_skills_are_listed_and_a_missing_one_is_named() {
+    let directory = TestDirectory::new();
+    let root = directory.path();
+    let skills = root.join(".agents").join("skills");
+    std::fs::create_dir_all(skills.join("or-one")).unwrap();
+    std::fs::write(
+        skills.join("or-one").join("SKILL.md"),
+        "---\nname: or-one\ndescription: \"Do one thing.\"\n---\n\n# One\n",
+    )
+    .unwrap();
+
+    let (list, _) = json_success(path_args(
+        &["workspace", "skills"],
+        "--root",
+        root,
+        &["--json"],
+    ));
+    assert_eq!(list["skill_count"], 1);
+    assert_eq!(list["skills"][0]["name"], "or-one");
+    assert_eq!(list["skills"][0]["description"], "Do one thing.");
+
+    let (one, _) = json_success(paths_args(
+        &["workspace", "skill", "--name", "or-one"],
+        &[("--root", root)],
+        &["--json"],
+    ));
+    assert!(
+        one["text"].as_str().unwrap().contains("# One"),
+        "the whole skill file is what a loader needs, got {}",
+        one["text"]
+    );
+
+    let missing = cli(paths_args(
+        &["workspace", "skill", "--name", "nope"],
+        &[("--root", root)],
+        &["--json"],
+    ));
+    assert_eq!(missing.status.code(), Some(4), "{missing:?}");
+    let refusal: Value = serde_json::from_slice(&missing.stdout).unwrap();
+    assert_eq!(refusal["error"]["code"], "SKILL_NOT_FOUND");
+    assert!(
+        refusal["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("or workspace skills"),
+        "a refusal has to say where the real names are: {refusal}"
+    );
+
+    let escaped = cli(paths_args(
+        &["workspace", "skill", "--name", "../../etc"],
+        &[("--root", root)],
+        &["--json"],
+    ));
+    assert_eq!(escaped.status.code(), Some(4));
+}

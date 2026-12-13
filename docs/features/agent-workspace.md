@@ -1,6 +1,6 @@
 # Feature — Agent Workspace
 
-Last reviewed: 2026-11-27
+Last reviewed: 2026-12-14
 
 Scope: the workspace the assistant opens by default, its `AGENTS.md` index,
 guides, skills and tools, and how the app installs and binds it to the open
@@ -36,6 +36,15 @@ asks for that. A style pack holds the reusable method (timing, palette, camera,
 beat shape, cue rules, voice settings) without any story content; the machinery
 templates hold the scripts. `.agents/skills` is the harness's project skill root;
 the app does not copy skills into a user-global directory.
+
+The installed skills are readable from the CLI as well as invocable by a model:
+`or workspace skills --root DIR` lists each folder's name and the one-line purpose
+from its front matter (`--json` carries name/description/path and the folder it
+read), and `or workspace skill --root DIR --name NAME` prints one whole skill file
+so a harness or a person can load it in one step instead of walking the tree. A
+name that is not installed answers `SKILL_NOT_FOUND` with the list command in the
+message, and a path-shaped name finds nothing rather than reading outside the
+folder.
 
 ## A reading verb refuses an option instead of dropping it
 
@@ -246,8 +255,6 @@ export table's first extractor modelled its shapes and found four of eighteen.
   user opens from the filesystem.
 - Framework files are replaced on a bundle version bump; user edits to a guide
   do not merge.
-- The installed skills are model-invocable only; there is no separate
-  user-invocable workspace command list.
 - No per-project workspace or per-project library; the workspace is shared by
   every project this app opens.
 - The production tools are model-free except for transcription; narration uses

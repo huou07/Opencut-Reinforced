@@ -643,6 +643,146 @@ fn check_relative_path(path: &str) -> Result<(), WorkspaceError> {
     Ok(())
 }
 
+/// Where an installed agent workspace keeps its task skills.
+///
+/// The app installs the bundle's `.agents/skills/<name>/SKILL.md` files into the
+/// folder a person chose, and a harness discovers them from there. This is a
+/// constant rather than a string in two places because the CLI lists from the same
+/// folder the harness reads.
+pub const AGENT_SKILLS_DIR: &str = ".agents/skills";
+
+/// One task skill found under [`AGENT_SKILLS_DIR`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AgentSkill {
+    /// The folder name, which is also the name the harness invokes.
+    pub name: String,
+    /// The one-line purpose from the file's front matter, empty when it has none.
+    pub description: String,
+    /// The skill file, so a caller can print it or name it in a refusal.
+    pub path: PathBuf,
+}
+
+impl AgentSkill {
+    /// The folder name and the sentence, as one line a list can print.
+    pub fn summary(&self) -> String {
+        if self.description.is_empty() {
+            self.name.clone()
+        } else {
+            format!("{} — {}", self.name, self.description)
+        }
+    }
+}
+
+/// Every skill installed under `root`'s `.agents/skills`, sorted by name.
+///
+/// A folder with no skills directory is an empty list rather than an error: a
+/// workspace that predates the bundle, or one a person made by hand, is still a
+/// workspace, and a listing verb that failed on it would be a dead end where the
+/// question "what skills do I have?" has a true answer ("none").
+///
+/// A skill file that cannot be read or whose front matter is broken is skipped
+/// rather than failing the whole list, because the other four are still
+/// answerable; [`agent_skill_text`] is the verb that reports a specific one.
+pub fn agent_skills(root: &Path) -> Result<Vec<AgentSkill>, WorkspaceError> {
+    let skills_dir = root.join(AGENT_SKILLS_DIR);
+    let entries = match std::fs::read_dir(&skills_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            return Err(WorkspaceError::Io(format!(
+                "{}: {error}",
+                skills_dir.display()
+            )));
+        }
+    };
+    let mut skills = Vec::new();
+    for entry in entries {
+        let Ok(entry) = entry else { continue };
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_dir() {
+            continue;
+        }
+        let path = entry.path().join("SKILL.md");
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        skills.push(AgentSkill {
+            description: skill_description(&text),
+            name,
+            path,
+        });
+    }
+    skills.sort_by(|left, right| left.name.cmp(&right.name));
+    Ok(skills)
+}
+
+/// The whole text of one installed skill, or `None` when `root` has no such skill.
+///
+/// `name` is a folder name, so it is matched against the folder names rather than
+/// joined onto the path: a caller passing `../../etc` finds no skill instead of
+/// reading a file outside the workspace.
+pub fn agent_skill_text(
+    root: &Path,
+    name: &str,
+) -> Result<Option<String>, WorkspaceError> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    for skill in agent_skills(root)? {
+        if skill.name == trimmed {
+            let text = std::fs::read_to_string(&skill.path).map_err(|error| {
+                WorkspaceError::Io(format!("{}: {error}", skill.path.display()))
+            })?;
+            return Ok(Some(text));
+        }
+    }
+    Ok(None)
+}
+
+/// The `description:` line of a skill file's front matter, empty when there is none.
+///
+/// The front matter is the small YAML block a harness reads, but only two keys are
+/// asked for here and the values are one-line strings, so a full YAML reader would
+/// be a dependency for a field this parser reads in four lines. A block without a
+/// closing fence is not front matter, which is how a Markdown file that merely
+/// starts with `---` (a horizontal rule) stays a file with no description.
+fn skill_description(text: &str) -> String {
+    let mut lines = text.lines();
+    if lines.next().map(str::trim) != Some("---") {
+        return String::new();
+    }
+    for line in lines {
+        let line = line.trim();
+        if line == "---" {
+            break;
+        }
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        if key.trim() == "description" {
+            return unquote(value.trim()).to_owned();
+        }
+    }
+    String::new()
+}
+
+fn unquote(value: &str) -> &str {
+    if value.len() >= 2 {
+        let bytes = value.as_bytes();
+        let quoted = (bytes[0] == b'"' && bytes[value.len() - 1] == b'"')
+            || (bytes[0] == b'\'' && bytes[value.len() - 1] == b'\'');
+        if quoted {
+            return &value[1..value.len() - 1];
+        }
+    }
+    value
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -879,6 +1019,53 @@ mod tests {
         let empty = directory.join("empty");
         std::fs::create_dir_all(&empty).expect("empty");
         assert!(matches!(load_workspace(&empty), Err(WorkspaceError::Io(_))));
+
+        std::fs::remove_dir_all(&directory).expect("cleanup");
+    }
+
+    /// The skills a folder installs are listed by name and purpose, and a name
+    /// that is not a folder cannot reach a file outside the workspace.
+    #[test]
+    fn the_installed_skills_are_listed_and_bounded() {
+        let directory = std::env::temp_dir().join(format!("or-skills-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).expect("directory");
+        // A folder with no skills is an answer ("none"), not a failure.
+        assert_eq!(agent_skills(&directory).expect("none"), Vec::new());
+
+        let skills = directory.join(AGENT_SKILLS_DIR);
+        std::fs::create_dir_all(skills.join("beta")).expect("beta");
+        std::fs::create_dir_all(skills.join("alpha")).expect("alpha");
+        std::fs::write(
+            skills.join("alpha").join("SKILL.md"),
+            "---\nname: alpha\ndescription: \"Do the first thing.\"\n---\n\n# Alpha\n",
+        )
+        .expect("alpha file");
+        // No front matter at all: the folder still names a skill.
+        std::fs::write(
+            skills.join("beta").join("SKILL.md"),
+            "# Beta\n\nNo front matter here.\n",
+        )
+        .expect("beta file");
+
+        let listed = agent_skills(&directory).expect("listed");
+        assert_eq!(
+            listed.iter().map(|skill| skill.name.as_str()).collect::<Vec<_>>(),
+            ["alpha", "beta"],
+            "sorted by name"
+        );
+        assert_eq!(listed[0].description, "Do the first thing.");
+        assert_eq!(listed[1].description, "");
+        assert_eq!(listed[0].summary(), "alpha — Do the first thing.");
+
+        let text = agent_skill_text(&directory, "beta").expect("text");
+        assert!(text.expect("beta").contains("No front matter here."));
+        // A name is a folder name, so a path-shaped one finds nothing instead of
+        // reading outside the workspace.
+        assert_eq!(
+            agent_skill_text(&directory, "../../etc").expect("traversal"),
+            None
+        );
+        assert_eq!(agent_skill_text(&directory, "").expect("empty"), None);
 
         std::fs::remove_dir_all(&directory).expect("cleanup");
     }

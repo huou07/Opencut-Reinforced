@@ -5831,7 +5831,16 @@ fn run_recovery(args: &[OsString], json: bool) -> Result<String, CliError> {
 /// Read-only in this round. It exists so a caller can discover what a folder
 /// holds without opening every project, and so the manifest's rules have a
 /// public face to be checked through.
-const WORKSPACE_ACTIONS: [&str; 6] = ["inspect", "scan", "group", "session", "add", "fork"];
+const WORKSPACE_ACTIONS: [&str; 8] = [
+    "inspect",
+    "scan",
+    "group",
+    "session",
+    "add",
+    "fork",
+    "skills",
+    "skill",
+];
 
 fn run_workspace(args: &[OsString], json: bool) -> Result<String, CliError> {
     let Some(action) = args.first().and_then(|value| value.to_str()) else {
@@ -5929,6 +5938,76 @@ fn run_workspace(args: &[OsString], json: bool) -> Result<String, CliError> {
                     .map(|finding| finding.to_string())
                     .collect::<Vec<_>>()
                     .join("\n"))
+            }
+        }
+        "skills" => {
+            let options = Options::parse(&args[1..], &["--root"], &[], json)?;
+            let root = required_path(&options, "--root", json)?;
+            let skills = or_core::agent_skills(&root)
+                .map_err(|error| CliError::workspace(error, json))?;
+            if json {
+                let rows: Vec<_> = skills
+                    .iter()
+                    .map(|skill| {
+                        json!({
+                            "name": skill.name,
+                            "description": skill.description,
+                            "path": skill.path.display().to_string(),
+                        })
+                    })
+                    .collect();
+                return Ok(json_string(json!({
+                    "root": root.display().to_string(),
+                    "skills_dir": root.join(or_core::AGENT_SKILLS_DIR).display().to_string(),
+                    "skill_count": rows.len(),
+                    "skills": rows,
+                })));
+            }
+            if skills.is_empty() {
+                return Ok(format!(
+                    "No skills installed under {}",
+                    root.join(or_core::AGENT_SKILLS_DIR).display()
+                ));
+            }
+            Ok(skills
+                .iter()
+                .map(|skill| skill.summary())
+                .collect::<Vec<_>>()
+                .join("\n"))
+        }
+        "skill" => {
+            let options =
+                Options::parse(&args[1..], &["--root", "--name"], &[], json)?;
+            let root = required_path(&options, "--root", json)?;
+            let name = required_name(&options, "--name", json)?;
+            match or_core::agent_skill_text(&root, &name)
+                .map_err(|error| CliError::workspace(error, json))?
+            {
+                Some(text) => {
+                    if json {
+                        return Ok(json_string(json!({
+                            "root": root.display().to_string(),
+                            "name": name,
+                            "text": text,
+                        })));
+                    }
+                    Ok(text)
+                }
+                // A name that is not installed is a fact about this folder, not a
+                // malformed argument: the caller spelled a skill the way they meant
+                // to, so the answer names what IS installed rather than accusing the
+                // argument of being wrong.
+                None => Err(CliError::new(
+                    4,
+                    json,
+                    "workspace",
+                    "SKILL_NOT_FOUND",
+                    format!(
+                        "no skill named '{name}' is installed under {}; run `or workspace skills --root {}` for the list",
+                        root.join(or_core::AGENT_SKILLS_DIR).display(),
+                        root.display()
+                    ),
+                )),
             }
         }
         "group" => run_workspace_group(&args[1..], json),

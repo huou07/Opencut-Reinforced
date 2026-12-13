@@ -233,10 +233,12 @@ pub use user_asset::{
     UserAssetFacts, UserAssetLicence, UserAssetState, UserAssetStore, user_asset_root,
 };
 pub use workspace::{
-    CURRENT_WORKSPACE_SCHEMA_VERSION, GroupId, MAX_WORKSPACE_FILE_BYTES, MAX_WORKSPACE_GROUPS,
-    MAX_WORKSPACE_NAME_BYTES, MAX_WORKSPACE_PATH_BYTES, MAX_WORKSPACE_PROJECTS,
-    ProjectBranchOrigin, WORKSPACE_MANIFEST_FILE_NAME, Workspace, WorkspaceError, WorkspaceFinding,
-    WorkspaceGroup, WorkspaceId, WorkspaceProject, load_workspace, save_workspace, scan_workspace,
+    AGENT_SKILLS_DIR, AgentSkill, CURRENT_WORKSPACE_SCHEMA_VERSION, GroupId,
+    MAX_WORKSPACE_FILE_BYTES, MAX_WORKSPACE_GROUPS, MAX_WORKSPACE_NAME_BYTES,
+    MAX_WORKSPACE_PATH_BYTES, MAX_WORKSPACE_PROJECTS, ProjectBranchOrigin,
+    WORKSPACE_MANIFEST_FILE_NAME, Workspace, WorkspaceError, WorkspaceFinding, WorkspaceGroup,
+    WorkspaceId, WorkspaceProject, agent_skill_text, agent_skills, load_workspace, save_workspace,
+    scan_workspace,
 };
 pub use workspace_session::{
     CURRENT_SESSION_SCHEMA_VERSION, MAX_GROUP_NAME_BYTES, MAX_SESSION_FILE_BYTES,
