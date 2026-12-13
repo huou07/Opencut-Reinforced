@@ -10,6 +10,7 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 
 | Receipt | Read it when | Filepath |
 |---|---|---|
+| A lossless export from the page | you are changing the sheet's rows past the first, or the browser export's download path; the Matroska/FFV1 row delivered a file the core probes as ffv1 + pcm_s16le | `docs/evidence/2026-12-14/a-lossless-export-from-the-page.md` |
 | The page follows its host | you are changing the page's heartbeat, the reload bound, or how the page reacts to a window that closes or restarts; it measures one reload with a two-minute bound and explains why 40 seconds was too short | `docs/evidence/2026-12-14/the-page-follows-its-host.md` |
 | A browser export completes | you are changing the page's export sheet, the receipt snackbar, or download route; the run reused an existing delivery and the receipt action's label was missing until fixed | `docs/evidence/2026-12-14/a-browser-export-completes.md` |
 | Loop the pattern on the page | you are changing the repeat/ping-pong tiling, the animation card, or a page probe; the repeated copy restarts 1 ms later because the validator refuses two keyframes on one instant | `docs/evidence/2026-12-14/the-loop-the-pattern-on-the-page.md` |
