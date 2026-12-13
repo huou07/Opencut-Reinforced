@@ -154,8 +154,10 @@ Matroska, WAV, PNG sequence, Quality/Faster, the resolution chip); "PNG sequence
 wrote a complete 150-frame `Demo-frames/` at 1920×1080 with its plan file.
 
 The File menu drives project interchange from the page: "Export Timeline as
-OTIO…" downloads an OTIO timeline with the tracks and frame counts (verified), and
-"Import Timeline from OTIO…" is listed but has not been driven to completion.
+OTIO…" downloads an OTIO timeline with the tracks and frame counts (verified).
+Importing a timeline is refused in words rather than silently: the page says the
+picker belongs to the machine that owns the project and points at the desktop
+window — the import needs a local path, which a browser does not have.
 
 The audio-only row exports too: "Audio only" wrote `Demo.wav` beside the project
 (48 kHz stereo PCM, 5.000 s, mean −23 dB — the mix, not silence).

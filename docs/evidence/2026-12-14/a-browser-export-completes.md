@@ -92,6 +92,9 @@ out of the earlier listing: `Illustration video (MotionScene)`, `Scopes`, and
 `tiny_h264_aac.mp4` with 15 frames. So the browser's OTIO export writes the same
 timeline the desktop does, with the clip names and frame counts intact.
 
-The other direction was not proven: clicking "Import Timeline from OTIO…" left the
-session on Demo with `dirty: false` and raised no file chooser, so the page's OTIO
-import path still needs its own probe.
+The other direction is refused on purpose and says so: clicking "Import Timeline
+from OTIO…" raises a full-width notice at `y=115`, "Importing a timeline needs a
+file picker on the machine that owns the project; this page follows the project
+the desktop window has open." The session stayed on Demo with `dirty: false`
+(app_shell.dart:8182 takes the `kIsWeb` branch and shows that message), so the
+page has no silent dead item here: it explains which machine holds the picker.
