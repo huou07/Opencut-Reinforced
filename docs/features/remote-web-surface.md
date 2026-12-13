@@ -157,6 +157,11 @@ item now states its label, and the title sheet's textarea takes real typing:
 (`docs/evidence/2026-12-14/titles-from-the-browser.md`). The compositor drawing
 that title in preview and export was not separately measured.
 
+Project creation and opening are stated, not attempted: the Home screen's three
+controls carry "Project file access is unavailable in this build." A picker that
+throws anyway now says it needs the machine that owns the project instead of
+reporting that the project could not be created.
+
 Caption import and export answer on the page instead of claiming a chosen file
 failed: both say they need the machine that owns the project (the picker and the
 save are host paths), and the format dialog still opens so a person sees what

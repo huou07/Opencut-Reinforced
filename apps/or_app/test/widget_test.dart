@@ -3993,6 +3993,33 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a project created nowhere says why on the page', (tester) async {
+    // The page's save picker throws UnsupportedError and the flow used to say
+    // "The new project could not be created", as if the host had refused it.
+    _setViewport(tester, const Size(1280, 800));
+    final picker = _FakeProjectPicker()..saveProjectUnsupported = true;
+    await _mount(tester, picker: picker);
+
+    await tester.tap(find.byKey(const ValueKey('home-new-project')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('new-project-name')),
+      'Made on the page',
+    );
+    await tester.tap(find.byKey(const ValueKey('confirm-new-project')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        'Creating a project needs the machine that owns the project: create it '
+        'in the window, then the page follows the project it has open. Open '
+        'another project the same way.',
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a caption chosen nowhere says why on the page', (tester) async {
     // The page's picker throws UnsupportedError, which used to land in the
     // generic catch and read "The selected caption file could not be imported"
@@ -17581,6 +17608,7 @@ class _FakeProjectPicker implements ProjectFilePicker {
   String? timelinePath;
   int timelineOpenCalls = 0;
   bool captionPickUnsupported = false;
+  bool saveProjectUnsupported = false;
   String? companionInputPath;
   int companionInputCalls = 0;
   String? lastCompanionInputLabel;
@@ -17646,6 +17674,9 @@ class _FakeProjectPicker implements ProjectFilePicker {
   Future<String?> saveProjectPath({required String suggestedName}) async {
     saveCalls++;
     lastSuggestedProjectName = suggestedName;
+    if (saveProjectUnsupported) {
+      throw UnsupportedError('a browser cannot choose where the host saves a project');
+    }
     return savePath;
   }
 

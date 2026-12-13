@@ -2893,6 +2893,15 @@ class _AppShellState extends State<AppShell> {
       _showProjectError(error);
     } on ProjectSafStorageException catch (error) {
       _showUnavailable(error.message);
+    } on UnsupportedError {
+      // A page has no host directory to name, so its picker throws instead of
+      // answering a path. That used to read "The new project could not be
+      // created" as if the host had refused the write.
+      _showUnavailable(
+        'Creating a project needs the machine that owns the project: create it '
+        'in the window, then the page follows the project it has open. Open '
+        'another project the same way.',
+      );
     } catch (_) {
       _showUnavailable('The new project could not be created.');
     } finally {

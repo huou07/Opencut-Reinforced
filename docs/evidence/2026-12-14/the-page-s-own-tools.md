@@ -84,6 +84,27 @@ captions…`; the second appears after `Export captions…` → the format dialo
 `Continue`. The widget lane's "a caption chosen nowhere says why on the page"
 pins the import sentence.
 
+## Creating and opening a project from the page
+
+The home screen's `New project` (`500,506`), `New Project` (`483,625`) and
+`Open Project` (`626,625`) each carry the `aria-label` "Project file access is
+unavailable in this build." — the page states the limitation before a click, which
+is the right shape. The shell's path for a picker that throws anyway (a build with
+no dialog) used to fall through to "The new project could not be created"; it now
+says "Creating a project needs the machine that owns the project: create it in the
+window, then the page follows the project it has open. Open another project the
+same way." That sentence is pinned by the widget lane "a project created nowhere
+says why on the page"; it was not separately observed on the page because the page
+disables the buttons instead.
+
+Closing a project from the page is the one path that still needs a restart:
+`Close project` (`1069,69`) returns to Home, and the host then answers
+`/api/session` with `WEB_SESSION_CLOSING` ("project host is closing") even after
+the recent row "The project this window has open" is clicked; restarting the
+window reopened `Demo` at revision 38. Reading that row again after the restart
+worked. So the page can *follow* a project but not *switch* one until the closing
+state settles.
+
 ## The Audio tool, and the crash that its first click caused
 
 The Audio tool (`135,119`) offers `Add audio track` (`160,241`), `Import audio or
