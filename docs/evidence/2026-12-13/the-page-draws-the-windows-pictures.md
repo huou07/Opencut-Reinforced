@@ -70,3 +70,10 @@ loopback one: `GET http://10.8.0.1:8737/` → `200`, and `/api/app-info` returne
 `{"name":"Opencut Reinforced","version":"0.1.32","license":"GPL-3.0-or-later"}`.
 `ss -ltn` shows the window listening on `0.0.0.0:8737`, so the VPN address is the
 host's own interface (`wg0`, 10.8.0.1/24) and no second listener exists.
+
+## The window after the model change
+
+`editor-journey` re-ran on this tree through `scripts/or_ui.py` after
+`ProjectMediaItem` gained the stream flags (fixture `/tmp/regress-editor`,
+`RESULT: OR_UI=PASS`), so the window's own library still plans and draws its
+previews from the formatted details it has always read.
