@@ -132,8 +132,28 @@ impl CliError {
     }
 
     /// An operating-system failure that is not a project file failure.
+    ///
+    /// This keeps the bare OS words, and nothing should call it: they name the
+    /// reason and not the file, so `project receipt --sidecar missing.json`
+    /// answered "No such file or directory (os error 2)" with no path in it. Use
+    /// [`Self::io_at`].
+    #[allow(dead_code)]
     fn io(error: std::io::Error, json: bool) -> Self {
         Self::new(4, json, "workspace", "IO_ERROR", error.to_string())
+    }
+
+    /// The same failure, with the path it happened to.
+    ///
+    /// `"{path}: {reason}"` is the shape a person already reads from every other
+    /// tool; the code stays `IO_ERROR` so a caller that matched on it still does.
+    fn io_at(error: std::io::Error, path: &Path, json: bool) -> Self {
+        Self::new(
+            4,
+            json,
+            "workspace",
+            "IO_ERROR",
+            format!("{}: {error}", path.display()),
+        )
     }
 
     /// A project file that could not be read or written outside a session.
@@ -6236,7 +6256,9 @@ fn run_workspace_group(args: &[OsString], json: bool) -> Result<String, CliError
             tags,
         })
         .map_err(|error| CliError::usage(json, format!("group was refused: {error}")))?;
-    std::fs::create_dir_all(root.join(&path)).map_err(|error| CliError::io(error, json))?;
+    let group_directory = root.join(&path);
+    std::fs::create_dir_all(&group_directory)
+        .map_err(|error| CliError::io_at(error, &group_directory, json))?;
     or_core::save_workspace(&root, &workspace).map_err(|error| CliError::workspace(error, json))?;
     Ok(if json {
         json_string(json!({
@@ -6269,10 +6291,10 @@ fn run_workspace_add(args: &[OsString], json: bool) -> Result<String, CliError> 
     };
     let canonical_root = root
         .canonicalize()
-        .map_err(|error| CliError::io(error, json))?;
+        .map_err(|error| CliError::io_at(error, &root, json))?;
     let canonical_project = project_path
         .canonicalize()
-        .map_err(|error| CliError::io(error, json))?;
+        .map_err(|error| CliError::io_at(error, &project_path, json))?;
     let relative = canonical_project
         .strip_prefix(&canonical_root)
         .map_err(|_| {
@@ -6358,16 +6380,16 @@ fn run_workspace_fork(args: &[OsString], json: bool) -> Result<String, CliError>
     if let Some(parent) = destination.parent()
         && !parent.as_os_str().is_empty()
     {
-        std::fs::create_dir_all(parent).map_err(|error| CliError::io(error, json))?;
+        std::fs::create_dir_all(parent).map_err(|error| CliError::io_at(error, parent, json))?;
     }
     or_core::save_project_file_atomic(&destination, &branch)
         .map_err(|error| CliError::storage(error, json))?;
     let canonical_root = root
         .canonicalize()
-        .map_err(|error| CliError::io(error, json))?;
+        .map_err(|error| CliError::io_at(error, &root, json))?;
     let canonical_destination = destination
         .canonicalize()
-        .map_err(|error| CliError::io(error, json))?;
+        .map_err(|error| CliError::io_at(error, &destination, json))?;
     let relative = canonical_destination
         .strip_prefix(&canonical_root)
         .map_err(|_| {
@@ -6646,7 +6668,7 @@ fn headless_create(path: &Path, name: String, json: bool) -> Result<String, CliE
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
-        std::fs::create_dir_all(parent).map_err(|error| CliError::io(error, json))?;
+        std::fs::create_dir_all(parent).map_err(|error| CliError::io_at(error, parent, json))?;
     }
     ProjectFileSession::create_new(path, name).map_err(|error| CliError::file(error, json))?;
     headless_summary(path, json)
@@ -6664,7 +6686,8 @@ fn headless_receipt(
     project: Option<&Path>,
     json: bool,
 ) -> Result<String, CliError> {
-    let text = std::fs::read_to_string(sidecar).map_err(|error| CliError::io(error, json))?;
+    let text =
+        std::fs::read_to_string(sidecar).map_err(|error| CliError::io_at(error, sidecar, json))?;
     let receipt: or_core::RenderSnapshot = serde_json::from_str(&text).map_err(|error| {
         CliError::usage(json, format!("the receipt could not be read: {error}"))
     })?;
@@ -6767,8 +6790,8 @@ fn headless_audit(path: &Path, baseline: Option<&Path>, json: bool) -> Result<St
     let differences = match baseline {
         None => None,
         Some(baseline) => {
-            let text =
-                std::fs::read_to_string(baseline).map_err(|error| CliError::io(error, json))?;
+            let text = std::fs::read_to_string(baseline)
+                .map_err(|error| CliError::io_at(error, baseline, json))?;
             let previous: or_core::RenderSnapshot =
                 serde_json::from_str(&text).map_err(|error| {
                     CliError::usage(json, format!("--baseline could not be read: {error}"))

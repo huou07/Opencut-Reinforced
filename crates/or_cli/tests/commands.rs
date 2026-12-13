@@ -29,6 +29,37 @@ fn spawn(args: &[&str]) -> Output {
         .expect("run or executable")
 }
 
+/// A file the verb could not open is named in the refusal.
+///
+/// `project receipt --sidecar missing.json` answered "No such file or directory
+/// (os error 2)": the reason without the file, which is the one thing a caller
+/// can act on. Every `IO_ERROR` in `commands.rs` now carries the path it
+/// happened to.
+#[test]
+fn a_file_that_cannot_be_opened_is_named_in_the_refusal() {
+    let missing = std::env::temp_dir().join("or-receipt-that-does-not-exist.json");
+    let output = spawn(&[
+        "project",
+        "receipt",
+        "--sidecar",
+        missing.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(
+        output.status.code(),
+        Some(4),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let value: Value = serde_json::from_slice(&output.stdout).expect("a JSON refusal");
+    assert_eq!(value["error"]["code"], "IO_ERROR");
+    let message = value["error"]["message"].as_str().expect("a message");
+    assert!(
+        message.contains(missing.to_str().unwrap()),
+        "the refusal names the file: {message}"
+    );
+}
+
 /// A flag where a value belongs names both flags, not the token two words later.
 ///
 /// `--media --at 0/1` consumed `--at` as the media id and answered `unknown
