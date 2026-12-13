@@ -14,7 +14,10 @@ import 'remote_project_gateway.dart';
 /// desktop window, so the page and the API arrive from the same place and no
 /// configuration can point the UI at somebody else's project.
 class WebSurfaceTransport
-    implements RemoteProjectTransport, RemoteBinaryTransport {
+    implements
+        RemoteProjectTransport,
+        RemoteBinaryTransport,
+        RemoteUploadTransport {
   WebSurfaceTransport({this.origin = ''});
 
   /// Empty means "whatever origin served this page".
@@ -56,6 +59,42 @@ class WebSurfaceTransport
   @override
   Future<Map<String, Object?>> post(String path, Map<String, Object?> body) =>
       _send(path, jsonEncode(body));
+
+  /// Sends a body that is a file rather than a JSON message.
+  ///
+  /// An upload route streams its body to disk, so the file's size is not bounded
+  /// by the JSON body limit; the content type is the file's own, which the host
+  /// sniffs by probe rather than by header.
+  @override
+  Future<Map<String, Object?>> postBytes(String path, Uint8List bytes) async {
+    final response = await web.window
+        .fetch(
+          '$origin$path'.toJS,
+          web.RequestInit(
+            method: 'POST',
+            headers:
+                {'content-type': 'application/octet-stream'}.jsify()
+                    as web.HeadersInit,
+            body: bytes.toJS,
+          ),
+        )
+        .toDart;
+    final text = (await response.text().toDart).toDart;
+    Map<String, Object?> decoded = const {};
+    if (text.isNotEmpty) {
+      final value = jsonDecode(text);
+      if (value is Map<String, Object?>) decoded = value;
+    }
+    if (!response.ok) {
+      final code = decoded['code'];
+      final message = decoded['message'];
+      throw ProjectGatewayException(
+        code is String ? code : 'WEB_HTTP_${response.status}',
+        message is String ? message : 'the host refused $path',
+      );
+    }
+    return decoded;
+  }
 
   Future<Map<String, Object?>> _send(String path, String? body) async {
     final init = body == null

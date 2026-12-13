@@ -8,6 +8,7 @@ import '../screens/editor_media_preview.dart' show mediaDisplayName;
 import '../support/uuid_v4.dart';
 import '../support/web_surface_origin.dart';
 import 'project_gateway.dart';
+import 'web_media_import.dart';
 
 /// The channel a browser uses to reach the core running on the host.
 ///
@@ -37,6 +38,17 @@ abstract interface class RemoteProjectTransport {
 abstract interface class RemoteBinaryTransport {
   /// Reads one host path and returns its body unparsed.
   Future<Uint8List> getBytes(String path);
+}
+
+/// A transport that can carry a file TO the host, which only the browser's can.
+///
+/// The window imports a path; a page has no path to give, so it hands the bytes it
+/// read from the person's own disk. Separate from [RemoteProjectTransport] for the
+/// same reason [RemoteBinaryTransport] is: a lane that replays JSON should not have
+/// to answer a body that is a file.
+abstract interface class RemoteUploadTransport {
+  /// Sends one host path whose body is [bytes], and returns its JSON answer.
+  Future<Map<String, Object?>> postBytes(String path, Uint8List bytes);
 }
 
 /// One change the host announced: which project revision it left behind, and whether
@@ -124,7 +136,7 @@ class RemoteProjectSession implements ProjectSessionHandle {
 /// Everything not yet routed through [query] and [command] throws: a browser that
 /// silently did nothing would look like a browser that worked, and the point of
 /// this seam is that the remaining work is visible in one list.
-class RemoteProjectGateway implements ProjectGateway {
+class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
   RemoteProjectGateway({
     required this.transport,
     this.projectId = '',
@@ -4698,6 +4710,58 @@ class RemoteProjectGateway implements ProjectGateway {
     final after = result['after_revision'];
     if (after is int) revision = after;
     return ProjectActionResult(succeeded: true, view: await summary(session));
+  }
+
+  /// Imports one file the page read from the person's own disk.
+  ///
+  /// The bytes go to the host, which writes them beside the project and runs
+  /// the same probe and `media.add` the window runs. The revision is refreshed
+  /// from the host rather than inferred from the upload: the import is a
+  /// command, and the host is the only authority on what revision it produced.
+  @override
+  Future<ProjectActionResult> importUploadedMedia(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String name,
+    Uint8List bytes,
+  ) async {
+    if (transport is! RemoteUploadTransport) {
+      return const ProjectActionResult(
+        succeeded: false,
+        errorCode: 'WEB_IMPORT_UNSUPPORTED',
+        message: 'This surface cannot receive a file.',
+      );
+    }
+    final carrier = transport as RemoteUploadTransport;
+    await ensureAttached();
+    final answer = await carrier.postBytes(
+      '/api/media/upload?name=${Uri.encodeQueryComponent(name)}',
+      bytes,
+    );
+    final succeeded = answer['succeeded'] == true;
+    final refreshed = await _refreshSummary();
+    return ProjectActionResult(
+      succeeded: succeeded,
+      errorCode: (answer['error_code'] as String?) ?? '',
+      message: (answer['message'] as String?) ?? '',
+      view: refreshed,
+    );
+  }
+
+  /// Reads the host's summary query and adopts what it says.
+  ///
+  /// Every write route in this gateway updates the revision from its own answer;
+  /// an upload's answer is about a file, so the revision comes from the one
+  /// question that owns it.
+  Future<ProjectReadModel> _refreshSummary() async {
+    final result = await query('project.summary');
+    final freshRevision = result['project_revision'];
+    if (freshRevision is int) revision = freshRevision;
+    final reportedDirty = result['dirty'];
+    if (reportedDirty is bool) dirty = reportedDirty;
+    final reportedName = result['name'];
+    if (reportedName is String) name = reportedName;
+    return summary(RemoteProjectSession(this));
   }
 
   /// The summary the window shows, from the answer the handshake already read.

@@ -14,8 +14,14 @@ use std::net::TcpStream;
 
 /// The largest request line and header block this server accepts.
 pub const MAX_HEAD_BYTES: usize = 64 * 1024;
-/// The largest body this server accepts on any route.
+/// The largest JSON body this server accepts on any route but an upload.
 pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
+/// The largest upload this server accepts, streamed to disk.
+///
+/// An upload is the one body that is a media file rather than a message: it is
+/// written straight to its destination, so the bound is a disk bound rather than
+/// a memory one.
+pub const MAX_UPLOAD_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 /// How long a socket may take to produce a complete request head.
 pub const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 /// The read/write window used for file bytes.
@@ -79,8 +85,47 @@ impl From<std::io::Error> for RequestError {
     }
 }
 
-/// Reads one request from a connection, leaving the stream open for the next.
-pub fn read_request(stream: &mut BufReader<TcpStream>) -> Result<Request, RequestError> {
+/// A parsed request head, before its body is read.
+///
+/// Split from the body so one route can stream its body to a file. An uploaded
+/// video is larger than any JSON this server accepts, and reading it into memory
+/// only to write it out again would cost twice the file's size for nothing.
+#[derive(Debug)]
+pub struct Head {
+    pub method: String,
+    pub path: String,
+    pub query: HashMap<String, String>,
+    pub headers: HashMap<String, String>,
+    pub content_length: u64,
+}
+
+impl Head {
+    /// The value of one header, case-insensitively.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .get(&name.to_ascii_lowercase())
+            .map(String::as_str)
+    }
+
+    /// One query parameter, decoded.
+    pub fn param(&self, name: &str) -> Option<&str> {
+        self.query.get(name).map(String::as_str)
+    }
+
+    /// The request this head describes, with the body that was read for it.
+    pub fn into_request(self, body: Vec<u8>) -> Request {
+        Request {
+            method: self.method,
+            path: self.path,
+            query: self.query,
+            headers: self.headers,
+            body,
+        }
+    }
+}
+
+/// Reads one request head from a connection.
+pub fn read_head(stream: &mut BufReader<TcpStream>) -> Result<Head, RequestError> {
     let mut line = String::new();
     let read = stream.read_line(&mut line)?;
     if read == 0 {
@@ -124,26 +169,64 @@ pub fn read_request(stream: &mut BufReader<TcpStream>) -> Result<Request, Reques
 
     let content_length = headers
         .get("content-length")
-        .map(|value| value.parse::<usize>())
+        .map(|value| value.parse::<u64>())
         .transpose()
         .map_err(|_| RequestError::Malformed("invalid content-length"))?
         .unwrap_or(0);
-    if content_length > MAX_BODY_BYTES {
-        return Err(RequestError::BodyTooLarge);
-    }
-    let mut body = vec![0; content_length];
-    if content_length > 0 {
-        stream.read_exact(&mut body)?;
-    }
-
     let (path, query) = split_target(&target);
-    Ok(Request {
+    Ok(Head {
         method,
         path,
         query,
         headers,
-        body,
+        content_length,
     })
+}
+
+/// Reads the declared body of a request that is not an upload.
+pub fn read_body(stream: &mut BufReader<TcpStream>, head: &Head) -> Result<Vec<u8>, RequestError> {
+    if head.content_length > MAX_BODY_BYTES as u64 {
+        return Err(RequestError::BodyTooLarge);
+    }
+    let mut body = vec![0; head.content_length as usize];
+    if !body.is_empty() {
+        stream.read_exact(&mut body)?;
+    }
+    Ok(body)
+}
+
+/// Streams a request body to `destination`, answering how many bytes were copied.
+///
+/// Uploads take this path rather than `read_body`: the size a media file can have
+/// is not the size a JSON message can have, and a page that imported a 2 GB clip
+/// should not make this server hold 2 GB of it.
+pub fn copy_body_to(
+    stream: &mut BufReader<TcpStream>,
+    head: &Head,
+    destination: &mut dyn Write,
+) -> Result<u64, RequestError> {
+    if head.content_length > MAX_UPLOAD_BYTES {
+        return Err(RequestError::BodyTooLarge);
+    }
+    let mut remaining = head.content_length;
+    let mut buffer = vec![0; WRITE_CHUNK];
+    let mut copied = 0;
+    while remaining > 0 {
+        let want = (remaining.min(buffer.len() as u64)) as usize;
+        stream.read_exact(&mut buffer[..want])?;
+        destination.write_all(&buffer[..want])?;
+        remaining -= want as u64;
+        copied += want as u64;
+    }
+    destination.flush()?;
+    Ok(copied)
+}
+
+/// Reads one request from a connection, leaving the stream open for the next.
+pub fn read_request(stream: &mut BufReader<TcpStream>) -> Result<Request, RequestError> {
+    let head = read_head(stream)?;
+    let body = read_body(stream, &head)?;
+    Ok(head.into_request(body))
 }
 
 /// Splits a request target into its path and its decoded query parameters.

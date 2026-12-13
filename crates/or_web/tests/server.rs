@@ -49,8 +49,8 @@ use or_core::{
 use or_ipc::LiveProjectHost;
 use or_scratch::Scratch;
 use or_web::{
-    FrameError, FrameRequest, PreviewFrameHandler, PreviewStateSnapshot, TransportAction,
-    WebServer, WebServerConfig,
+    FrameError, FrameRequest, MediaImportHandler, MediaImportOutcome, PreviewFrameHandler,
+    PreviewStateSnapshot, TransportAction, WebServer, WebServerConfig,
 };
 
 struct Fixture {
@@ -2000,4 +2000,169 @@ fn the_download_route_serves_only_an_export_it_started() {
     );
     // The body is a refusal, not the file.
     assert!(!body.contains("not really a video"));
+}
+
+/// An importer that answers from a field, records what it was asked and writes
+/// uploads into a scratch directory — the same contract the application crate
+/// implements, with none of ffprobe in it.
+struct SurfaceImporter {
+    root: std::path::PathBuf,
+    seen: std::sync::Mutex<Vec<String>>,
+    succeeds: bool,
+}
+
+impl SurfaceImporter {
+    fn new(root: std::path::PathBuf, succeeds: bool) -> Arc<Self> {
+        Arc::new(Self {
+            root,
+            seen: std::sync::Mutex::new(Vec::new()),
+            succeeds,
+        })
+    }
+
+    fn seen(&self) -> Vec<String> {
+        self.seen.lock().unwrap().clone()
+    }
+}
+
+impl MediaImportHandler for SurfaceImporter {
+    fn import(&self, source: &str) -> Result<MediaImportOutcome, FrameError> {
+        self.seen.lock().unwrap().push(source.to_owned());
+        Ok(MediaImportOutcome {
+            succeeded: self.succeeds,
+            error_code: if self.succeeds {
+                String::new()
+            } else {
+                "MEDIA_PROBE_FAILED".to_owned()
+            },
+            message: if self.succeeds {
+                String::new()
+            } else {
+                "the probe refused it".to_owned()
+            },
+        })
+    }
+
+    fn upload_destination(&self, name: &str) -> Result<std::path::PathBuf, FrameError> {
+        let base = name.rsplit('/').next().unwrap_or("upload");
+        Ok(self.root.join(base))
+    }
+}
+
+fn start_with_importer(fixture: &Fixture, importer: Arc<dyn MediaImportHandler>) -> WebServer {
+    WebServer::start_with_importer(
+        fixture.host.shared_handle(),
+        &WebServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port: 0,
+            bundle: None,
+        },
+        None,
+        Some(importer),
+    )
+    .unwrap()
+}
+
+/// An install that has no importer says so, rather than pretending an upload
+/// happened and dropping it.
+#[test]
+fn an_install_without_an_importer_refuses_an_import() {
+    let fixture = Fixture::new("web-import-absent");
+    let server = start(&fixture);
+    let body = br#"{"path":"/tmp/clip.mp4"}"#;
+    let reply = post(server.address(), "/api/media/import", body);
+    assert_eq!(reply.status, 503);
+    let text = String::from_utf8_lossy(&reply.body);
+    assert!(text.contains("WEB_IMPORT_UNSUPPORTED"), "{text}");
+}
+
+/// The route is the window's importer answering: its code and its sentence come
+/// back unchanged, so a page and a window refuse a file identically.
+#[test]
+fn an_import_reaches_the_importer_and_answers_its_outcome() {
+    let fixture = Fixture::new("web-import-answer");
+    let root = fixture.scratch.join("uploads");
+    std::fs::create_dir_all(&root).unwrap();
+    let importer = SurfaceImporter::new(root.clone(), false);
+    let server = start_with_importer(&fixture, importer.clone());
+
+    let body = br#"{"path":"/home/someone/clip.mp4"}"#;
+    let reply = post(server.address(), "/api/media/import", body);
+    assert_eq!(reply.status, 200);
+    let text = String::from_utf8_lossy(&reply.body);
+    assert!(text.contains(r#""succeeded":false"#), "{text}");
+    assert!(text.contains("MEDIA_PROBE_FAILED"), "{text}");
+    assert!(text.contains("the probe refused it"), "{text}");
+    assert_eq!(
+        importer.seen(),
+        vec!["/home/someone/clip.mp4".to_owned()],
+        "the route must hand the importer the path it was given"
+    );
+
+    let missing = post(server.address(), "/api/media/import", b"{}");
+    assert_eq!(missing.status, 400, "an import needs a path");
+}
+
+/// An upload is streamed to the destination the importer chose, then imported
+/// from that path: the bytes are the person's file, not a base64 envelope.
+#[test]
+fn an_upload_is_written_to_the_importers_destination_and_imported() {
+    let fixture = Fixture::new("web-upload-stream");
+    let root = fixture.scratch.join("uploads");
+    std::fs::create_dir_all(&root).unwrap();
+    let importer = SurfaceImporter::new(root.clone(), true);
+    let server = start_with_importer(&fixture, importer.clone());
+
+    let bytes: Vec<u8> = (0..300_000u32).map(|index| (index % 251) as u8).collect();
+    let head = format!(
+        "POST /api/media/upload?name=clip.mp4 HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
+        bytes.len()
+    );
+    let reply = request(server.address(), &head, &bytes);
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let text = String::from_utf8_lossy(&reply.body);
+    assert!(text.contains(r#""succeeded":true"#), "{text}");
+
+    let written = root.join("clip.mp4");
+    let written_bytes = std::fs::read(&written).unwrap();
+    assert_eq!(written_bytes.len(), bytes.len());
+    assert!(
+        written_bytes == bytes,
+        "the upload's bytes must arrive intact"
+    );
+    assert_eq!(
+        importer.seen(),
+        vec![written.to_string_lossy().into_owned()]
+    );
+}
+
+/// An upload the importer refuses is not left beside the project: nothing
+/// references it, and a page that retries would pile up copies.
+#[test]
+fn a_refused_upload_leaves_no_file() {
+    let fixture = Fixture::new("web-upload-refused");
+    let root = fixture.scratch.join("uploads");
+    std::fs::create_dir_all(&root).unwrap();
+    let importer = SurfaceImporter::new(root.clone(), false);
+    let server = start_with_importer(&fixture, importer.clone());
+
+    let body = b"not a video";
+    let head = format!(
+        "POST /api/media/upload?name=broken.mp4 HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    let reply = request(server.address(), &head, body);
+    assert_eq!(reply.status, 200);
+    let text = String::from_utf8_lossy(&reply.body);
+    assert!(text.contains("MEDIA_PROBE_FAILED"), "{text}");
+    assert!(
+        !root.join("broken.mp4").exists(),
+        "a refused upload must not survive beside the project"
+    );
+    assert_eq!(importer.seen().len(), 1);
 }

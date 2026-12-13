@@ -201,9 +201,14 @@ reads, then the export start with its download.
 
 ## What a browser person hits next, measured 2026-12-10
 
-89 of the 139 `ProjectGateway` methods are routed. The other 50 ALL have a call site in the app
-(none is dead code), so the order below is the order a person actually meets them. Counts are
-call sites outside the gateway files, from a scan of `apps/or_app/lib`:
+100 of the 139 `ProjectGateway` methods are routed (recounted 2026-12-13, after playback,
+export start and the browser upload landed). The other 39 nearly all have a call site in
+the app, so the order below is close to the order a person meets them. Counts are call
+sites outside the gateway files, from a scan of `apps/or_app/lib`. `importMedia` itself is
+still absent from the gateway because the page does not take host paths: its import is
+`importUploadedMedia` (bytes → `<project dir>/imports/` → the same `media.add`), so this
+row now affects only the desktop-only callers — music generation, narration and audio
+cleanup:
 
 | verb | sites | what it needs |
 |---|---|---|

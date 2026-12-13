@@ -34,11 +34,14 @@ import '../support/byte_size.dart';
 import '../support/file_name.dart';
 import '../support/browser_download_stub.dart'
     if (dart.library.js_interop) '../support/browser_download_web.dart';
+import '../support/browser_file_picker_stub.dart'
+    if (dart.library.js_interop) '../support/browser_file_picker_web.dart';
 import '../support/host_platform.dart';
 import '../project/project_file_picker.dart';
 import '../project/recent_projects.dart';
 import '../project/duplicate_route.dart';
 import '../project/project_gateway.dart';
+import '../project/web_media_import.dart';
 import '../project/source_path.dart';
 import '../project/timeline_clip_clipboard.dart';
 import '../screens/sequence_contents_panel.dart';
@@ -8105,6 +8108,10 @@ class _AppShellState extends State<AppShell> {
       _refuseWhileRunning();
       return;
     }
+    if (kIsWeb) {
+      await _importMediaFromBrowser(session, folder: folder);
+      return;
+    }
     List<String> sources;
     try {
       sources = folder
@@ -8197,6 +8204,67 @@ class _AppShellState extends State<AppShell> {
     // RenderPointerListener -> …`. On the Projects screen there is no editor row,
     // so the band is still what a person sees there.
     _showUnavailable(message);
+  }
+
+  /// Imports what the page's own file dialog returned.
+  ///
+  /// The window's import is a path plus a probe; a page has neither, so the bytes
+  /// cross to the host and the host writes them beside the project before running
+  /// its ordinary import. Everything after that — the notice, the media library
+  /// refresh, the revision — is the same flow a desktop import takes.
+  Future<void> _importMediaFromBrowser(
+    ProjectSessionHandle session, {
+    required bool folder,
+  }) async {
+    final gateway = widget.projectGateway;
+    if (gateway is! WebMediaImportGateway) {
+      _showUnavailable('This surface cannot import media.');
+      return;
+    }
+    if (folder) {
+      _showUnavailable(
+        'A whole folder is imported in the desktop app; the browser imports the '
+        'files you choose.',
+      );
+      return;
+    }
+    List<BrowserPickedFile> picked;
+    try {
+      picked = await pickBrowserFiles();
+    } catch (_) {
+      _showUnavailable('A media file could not be selected.');
+      return;
+    }
+    if (picked.isEmpty || !mounted || !identical(session, _activeSession)) {
+      return;
+    }
+    final uploader = gateway as WebMediaImportGateway;
+    var imported = 0;
+    String? failure;
+    for (final file in picked) {
+      if (!mounted || !identical(session, _activeSession)) break;
+      _setImportStatus('Importing ${file.name}…');
+      final updated = await _runProjectAction(
+        (session, current) => uploader.importUploadedMedia(
+          session,
+          current,
+          file.name,
+          file.bytes,
+        ),
+        onFailure: (message) => failure = message,
+      );
+      if (updated == null) break;
+      imported += 1;
+    }
+    _setImportStatus(null);
+    if (!mounted) return;
+    if (imported > 0) {
+      _showUnavailable(
+        imported == 1 ? 'Imported 1 file.' : 'Imported $imported files.',
+      );
+    } else if (failure != null) {
+      _showUnavailable(failure!);
+    }
   }
 
   void _setImportStatus(String? value) {

@@ -104,3 +104,38 @@ What remains for exports: a PNG-sequence destination on a host that has no proje
 path (the picker answers null and the export does not start), a chosen-name dialog
 for people who want a different file name, and the still-open question of whether
 large deliveries should stream rather than be read into memory by the route.
+
+## Importing media from the browser (same day, after export)
+
+The window's import is a host path plus a probe; a page has neither. `importMedia` was
+among the 50 gateway methods that threw, so the page's Import button did not exist
+(`supportsMediaImport` was false) — a browser could edit a project it could never feed.
+
+The import now goes through the window's own importer rather than a second pipeline:
+
+| Piece | Where | Why |
+|---|---|---|
+| `MediaImportHandler` trait + `MediaImportOutcome` | `crates/or_web/src/server.rs` | the only door from an HTTP route back into the application crate, which owns the probe, the catalogue asset and the revision-checked `media.add` |
+| `POST /api/media/import` (`{"path": …}`) | `crates/or_web/src/server.rs` | answers the host's own `error_code` and sentence, so a page and a window refuse a file identically |
+| `POST /api/media/upload?name=…` (raw body) | `crates/or_web/src/server.rs` | the body is streamed to disk, not buffered: `MAX_UPLOAD_BYTES` is 8 GiB, distinct from the 8 MiB JSON body cap. The file is removed when the importer refuses it |
+| `SurfaceMediaImport` | `crates/or_app_bridge/src/api/web_surface.rs` | runs `prepare_import_source` + `CommandEnvelope::add_media` on the shared host; writes uploads to `<project dir>/imports/<name>` with a numeric suffix on collision |
+| `importUploadedMedia` + `postBytes` | `apps/or_app/lib/project/remote_project_gateway.dart`, `web_surface_transport.dart` | the bytes ride the page's fetch; the revision is then read from `project.summary`, not inferred from the upload |
+| Browser file dialog | `apps/or_app/lib/support/browser_file_picker_{stub,web}.dart` | `input[type=file]` created per call; cancel is detected on window focus |
+| Web import flow | `apps/or_app/lib/shell/app_shell.dart` `_importMediaFromBrowser` | same `_runProjectAction`, same busy flag and failure mapping as a desktop import; folder import answers "imported in the desktop app" |
+| `supportsMediaImport` | `apps/or_app/lib/project/web_export_picker.dart` | true on web, because the shell's web branch replaces the path picker |
+
+Measured against the running host (Demo project, revision 9 at the start):
+
+| Check | Result |
+|---|---|
+| Upload through the route | 825 222-byte `long720_h264_aac.mp4` → `{"succeeded":true}`; file at `/home/huou07/or-demo/imports/long720_h264_aac.mp4`; `media.list` gained an item at that path |
+| A second upload | revision 9 → 10; `imports/tiny_h264_aac.mp4` written |
+| The page's own dialog | command palette → `Import Media…` → file dialog chose a PNG; `POST /api/media/upload?name=thumbnail.png` → 200; media count 5 → 6 in the shell's semantics label (`… Demo Unsaved 5 items …`) and revision 11 → 12 |
+| Undo after the import | `Ctrl+Z` in the page: media count 6 → 5, revision 12 → 13 — the import is an ordinary undoable command, not a side effect |
+| The upload is streamed | `crates/or_web/tests/server.rs` sends a 300 000-byte body and asserts the written file is byte-identical; a refused import leaves no file |
+| A route with no importer | 503 `WEB_IMPORT_UNSUPPORTED` |
+
+Limits kept on purpose: no folder import from a browser, no drag-and-drop of OS files
+onto the page yet, and a cancelled dialog shows nothing rather than an error. The
+remaining unrouted methods are still listed in
+`docs/architecture/remote-web-shares-the-window.md`.

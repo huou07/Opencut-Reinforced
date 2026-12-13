@@ -15,13 +15,14 @@
 use std::sync::Arc;
 
 use flutter_rust_bridge::frb;
+use or_core::{ApplicationRequest, ApplicationResponse, CommandEnvelope};
 use or_core::{RationalRate, RationalTime};
 use or_web::{
-    FrameError, FrameRequest, PreviewFrameHandler, TransportAction, WebServer, WebServerConfig,
-    WebServerError,
+    FrameError, FrameRequest, MediaImportHandler, MediaImportOutcome, PreviewFrameHandler,
+    TransportAction, WebServer, WebServerConfig, WebServerError,
 };
 
-use super::project::{ProjectBridgeError, ProjectHostHandle};
+use super::project::{ProjectBridgeError, ProjectHostHandle, prepare_import_source};
 
 /// The listening surface plus the settings the row remembers between toggles.
 ///
@@ -98,6 +99,125 @@ fn reachable_address(host: &str, port: u16) -> String {
 struct HostFrameRelay {
     runtime: Arc<crate::preview::PreviewRuntime>,
     session: or_ipc::SharedProjectHost,
+}
+
+/// The window's importer, reached from an HTTP route.
+///
+/// The page cannot open a host folder and does not speak the application
+/// contract, but an import must still be the window's import: the same probe, the
+/// same catalogue asset handling, the same revision-checked `media.add`. This
+/// handler is the whole of the web-side adapter — it holds no media state and
+/// adds no pipeline, and every failure it reports is the host's own code and
+/// sentence.
+struct SurfaceMediaImport {
+    session: or_ipc::SharedProjectHost,
+}
+
+impl MediaImportHandler for SurfaceMediaImport {
+    fn import(&self, source: &str) -> Result<MediaImportOutcome, FrameError> {
+        let summary = match self.session.describe() {
+            Ok(summary) => summary.summary,
+            Err(error) => {
+                return Ok(MediaImportOutcome {
+                    succeeded: false,
+                    error_code: "WEB_IMPORT_UNAVAILABLE".to_owned(),
+                    message: error.to_string(),
+                });
+            }
+        };
+        let item = match prepare_import_source(source) {
+            Ok(item) => item,
+            Err(error) => {
+                return Ok(MediaImportOutcome {
+                    succeeded: false,
+                    error_code: error.code_str().to_owned(),
+                    message: error.to_string(),
+                });
+            }
+        };
+        let envelope = CommandEnvelope::add_media(
+            summary.project_id,
+            summary.project_instance_id,
+            summary.project_revision,
+            item,
+        );
+        match self
+            .session
+            .application(ApplicationRequest::Command(envelope))
+        {
+            Ok(ApplicationResponse::Command(_) | ApplicationResponse::Transaction(_)) => {
+                Ok(MediaImportOutcome {
+                    succeeded: true,
+                    error_code: String::new(),
+                    message: String::new(),
+                })
+            }
+            Ok(ApplicationResponse::Error(error)) => Ok(MediaImportOutcome {
+                succeeded: false,
+                error_code: super::project::operation_error_code(error.code).to_owned(),
+                message: error.to_string(),
+            }),
+            Ok(_) => Ok(MediaImportOutcome {
+                succeeded: false,
+                error_code: "UNEXPECTED_RESPONSE".to_owned(),
+                message: "The project host returned an unexpected response.".to_owned(),
+            }),
+            Err(error) => Ok(MediaImportOutcome {
+                succeeded: false,
+                error_code: "WEB_IMPORT_FAILED".to_owned(),
+                message: error.to_string(),
+            }),
+        }
+    }
+
+    fn upload_destination(&self, name: &str) -> Result<std::path::PathBuf, FrameError> {
+        let Some(project_path) = self.session.project_path() else {
+            return Err(FrameError {
+                code: "WEB_IMPORT_NO_PROJECT".to_owned(),
+                message: "the project has no file to keep an upload beside".to_owned(),
+            });
+        };
+        let directory = project_path
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."))
+            .join("imports");
+        std::fs::create_dir_all(&directory).map_err(|error| FrameError {
+            code: "WEB_IMPORT_UNWRITABLE".to_owned(),
+            message: format!("{} cannot hold an upload: {error}", directory.display()),
+        })?;
+        // The browser's file name is untrusted text: keep its base name and its
+        // extension, and nothing else. A name that escapes the directory would
+        // write outside the project, and one that collides would overwrite the
+        // file an earlier import already points at.
+        let base = name
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or("upload")
+            .trim()
+            .trim_start_matches('.')
+            .replace(['\0', ':', '*', '?', '"', '<', '>', '|'], "_");
+        let base = if base.is_empty() {
+            "upload".to_owned()
+        } else {
+            base
+        };
+        let (stem, extension) = match base.rsplit_once('.') {
+            Some((stem, extension)) if !stem.is_empty() => (stem, extension),
+            _ => (base.as_str(), ""),
+        };
+        let mut candidate = directory.join(&base);
+        let mut counter = 1;
+        while candidate.exists() {
+            let numbered = if extension.is_empty() {
+                format!("{stem}-{counter}")
+            } else {
+                format!("{stem}-{counter}.{extension}")
+            };
+            candidate = directory.join(numbered);
+            counter += 1;
+        }
+        Ok(candidate)
+    }
 }
 
 /// The project could not be read well enough to answer about the mix.
@@ -458,7 +578,10 @@ impl ProjectHostHandle {
             runtime: Arc::clone(&self.preview_runtime),
             session: self.host.shared_handle(),
         });
-        let server = WebServer::start(
+        let imports = Arc::new(SurfaceMediaImport {
+            session: self.host.shared_handle(),
+        });
+        let server = WebServer::start_with_importer(
             self.host.shared_handle(),
             &WebServerConfig {
                 host: host.clone(),
@@ -466,6 +589,7 @@ impl ProjectHostHandle {
                 bundle: web_bundle_root(),
             },
             Some(relay as Arc<dyn PreviewFrameHandler>),
+            Some(imports as Arc<dyn MediaImportHandler>),
         )
         .map_err(|error| match error {
             WebServerError::InvalidAddress(address) => {

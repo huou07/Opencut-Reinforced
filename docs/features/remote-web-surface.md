@@ -54,6 +54,11 @@ switch off releases the port immediately.
   second line the desktop library draws: the format names, the duration, the
   picture size and codec, and the audio codec, as `mov, mp4 · 0.512 s · 32×24 h264 ·
   Audio aac`.
+- **Import** — the media library's Import Media asks the page's own file dialog and
+  uploads the bytes to the host, which writes them into `<project dir>/imports/`
+  and runs the same probe and `media.add` the window runs. The result is an ordinary
+  undoable command and appears in the window too. A host path can also be imported
+  through `POST /api/media/import`. Folder import stays a desktop action.
 - **Inspector** — the selected clip's name, its track as `V1`/`A1`, start and
   duration, read from the timeline model the page already has.
 - **Editing verbs** — undo, redo, split at the playhead and delete the selected clip,
@@ -64,15 +69,20 @@ switch off releases the port immediately.
   `apps/or_app/lib/shell/app_shell.dart` states for its own editing verbs.
 - **Save** — writes the project where the host writes it. The project file never
   travels.
+- **Export** — File → Export runs the host's exporter (`POST /api/export/start`) and
+  writes where the host writes; the receipt offers **Download**, served back only for
+  a destination this surface started (`GET /api/export/download`).
 - **Live updates** — `GET /api/events` is a server-sent event stream carrying the
   host's own `ProjectChanged`/`ProjectSaved`/`SessionClosing` events, so an edit made
   at the window appears in the page without a reload, and a changed revision reloads
   the timeline.
 
-The page is hand-written HTML, CSS and JavaScript, embedded in the binary. There is
-no framework, no bundler, no CDN and no build step: opening the address is enough. Its
-colour tokens are the desktop app's own, and its layout mirrors the editor — topbar,
-tool rail, media panel, viewer, inspector, timeline.
+The served page is the **desktop app's own Flutter build**, compiled to the web and
+staged beside the binary by `scripts/stage_web_bundle.sh`; `/` reads it from
+`<install>/data/web` (or `OR_WEB_BUNDLE`). That is why the page and the window cannot
+disagree about a control: there is one widget tree. A build with no staged bundle
+still answers `/`, `/app.css` and `/app.js` from the embedded hand-written page in
+`crates/or_web/assets/`, which is the fallback and no longer the surface people see.
 
 ## What it deliberately does not do
 
@@ -88,7 +98,11 @@ tool rail, media panel, viewer, inspector, timeline.
   opens an arbitrary one.
 - **No export on the client.** Export runs on the host and writes where the host
   writes; `POST /api/export/start` is the host's own job. The original media file
-  stays on the host, unmodified.
+  stays on the host, unmodified. The download route serves back only a destination
+  this surface started.
+- **No import pipeline of its own.** An uploaded file is written beside the project
+  and handed to the window's importer; the probe, the catalogue asset and the
+  revision check stay in the application crate.
 
 ## Where it lives
 
@@ -100,6 +114,8 @@ tool rail, media panel, viewer, inspector, timeline.
 | Toggle, frame relay, address choice | `crates/or_app_bridge/src/api/web_surface.rs` |
 | Settings row | `apps/or_app/lib/screens/web_surface_panel.dart` |
 | Gateway verbs | `apps/or_app/lib/project/{project_gateway,rust_project_gateway}.dart` |
+| Upload + import plumbing | `crates/or_web/src/{http,server}.rs` (`MediaImportHandler`), `apps/or_app/lib/project/{remote_project_gateway,web_media_import,web_surface_transport}.dart` |
+| Browser file dialog | `apps/or_app/lib/support/browser_file_picker{_stub,_web}.dart` |
 
 ## Verified from a second machine over WireGuard (2026-12-09)
 

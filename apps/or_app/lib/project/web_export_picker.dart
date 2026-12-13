@@ -25,7 +25,7 @@ class WebExportPicker implements ProjectFilePicker {
   bool get isSupported => false;
 
   @override
-  bool get supportsMediaImport => false;
+  bool get supportsMediaImport => true;
 
   @override
   bool get supportsExport => true;

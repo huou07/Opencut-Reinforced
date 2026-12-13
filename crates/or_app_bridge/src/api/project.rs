@@ -4508,7 +4508,7 @@ pub(crate) fn host_error(error: LiveProjectHostError) -> ProjectBridgeError {
     }
 }
 
-fn operation_error_code(code: OperationErrorCode) -> &'static str {
+pub(crate) fn operation_error_code(code: OperationErrorCode) -> &'static str {
     match code {
         OperationErrorCode::UnknownCommand => "UNKNOWN_COMMAND",
         OperationErrorCode::UnsupportedCommandSchema => "UNSUPPORTED_COMMAND_SCHEMA",

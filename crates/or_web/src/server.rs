@@ -17,7 +17,7 @@ use std::str::FromStr;
 
 use crate::http::{
     ByteRange, READ_TIMEOUT, RangeError, Request, RequestError, Response, WRITE_CHUNK,
-    content_type_for, parse_range, read_request, write_response,
+    content_type_for, copy_body_to, parse_range, read_body, read_head, write_response,
 };
 
 /// How the server is reached.
@@ -107,6 +107,35 @@ pub struct FrameRequest {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FrameError {
     pub code: String,
+    pub message: String,
+}
+
+/// What a host can do with a media source the page names.
+///
+/// The page cannot open a host folder, and the port speaks HTTP rather than the
+/// application contract, so an import needs one door back into the window's own
+/// importer — the probe, the catalogue asset and the revision-checked `media.add`
+/// stay in the application crate. This trait is that door, and deliberately
+/// nothing more: it has no queue, no progress and no second import pipeline.
+pub trait MediaImportHandler: Send + Sync {
+    /// Imports a file that already lives on this host.
+    fn import(&self, source: &str) -> Result<MediaImportOutcome, FrameError>;
+    /// Chooses where an uploaded file is written, creating what it needs.
+    ///
+    /// The route streams the body into this path before asking [`Self::import`],
+    /// so a large clip is never held in memory. The path must be inside the
+    /// project's own storage: an upload that landed in `/tmp` would leave the
+    /// project pointing at a file nobody can find.
+    fn upload_destination(&self, name: &str) -> Result<PathBuf, FrameError>;
+}
+
+/// What an import said. The host's own error code and sentence are kept: the
+/// window shows `MEDIA_PROBE_FAILED` and a `moov atom not found` hint, and the
+/// page must show the same two strings rather than a generic failure.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MediaImportOutcome {
+    pub succeeded: bool,
+    pub error_code: String,
     pub message: String,
 }
 
@@ -246,6 +275,17 @@ impl WebServer {
         config: &WebServerConfig,
         frames: Option<Arc<dyn PreviewFrameHandler>>,
     ) -> Result<Self, WebServerError> {
+        Self::start_with_importer(host, config, frames, None)
+    }
+
+    /// Binds the address and starts accepting, with a door back into the
+    /// window's importer.
+    pub fn start_with_importer(
+        host: SharedProjectHost,
+        config: &WebServerConfig,
+        frames: Option<Arc<dyn PreviewFrameHandler>>,
+        imports: Option<Arc<dyn MediaImportHandler>>,
+    ) -> Result<Self, WebServerError> {
         let ip: IpAddr = config
             .host
             .parse()
@@ -260,6 +300,7 @@ impl WebServer {
             frames,
             stopping: Arc::clone(&stopping),
             bundle: config.bundle.clone(),
+            imports,
             exports: std::sync::Mutex::new(std::collections::VecDeque::new()),
         });
         let worker_stopping = Arc::clone(&stopping);
@@ -331,6 +372,8 @@ struct Context {
     stopping: Arc<AtomicBool>,
     /// The staged web build, when there is one. See [`WebServerConfig::bundle`].
     bundle: Option<PathBuf>,
+    /// The door back into the window's importer, when this build has one.
+    imports: Option<Arc<dyn MediaImportHandler>>,
     /// The files this surface started exporting, newest first.
     ///
     /// The download route answers only a path in this list. An export destination
@@ -357,11 +400,27 @@ fn serve_connection(stream: TcpStream, context: &Arc<Context>) {
     };
     let mut reader = BufReader::new(stream);
     let mut writer = write_half;
-    let request = match read_request(&mut reader) {
-        Ok(request) => request,
+    let head = match read_head(&mut reader) {
+        Ok(head) => head,
         // A client that opens a socket to say hello and closes it is how `stop`
         // releases the accept loop, and how a probe asks "is this up".
         Err(RequestError::Closed) => return,
+        Err(error) => {
+            let response = Response::error(400, "WEB_MALFORMED_REQUEST", &error.to_string());
+            let _ = write_response(&mut writer, response, true);
+            return;
+        }
+    };
+    // An upload is the one body whose size is a file rather than a message. It
+    // is streamed to its destination instead of being buffered: the cap on a
+    // JSON body is 8 MiB, and a clip is not a message.
+    if head.method == "POST" && head.path == "/api/media/upload" {
+        let response = upload_media(&head, &mut reader, context);
+        let _ = write_response(&mut writer, response, true);
+        return;
+    }
+    let request = match read_body(&mut reader, &head) {
+        Ok(body) => head.into_request(body),
         Err(error) => {
             let response = Response::error(400, "WEB_MALFORMED_REQUEST", &error.to_string());
             let _ = write_response(&mut writer, response, true);
@@ -522,6 +581,7 @@ fn route(request: &Request, context: &Context) -> Route {
             "/api/save" => Route::Respond(save(context)),
             "/api/close" => Route::Respond(close_session(request, context)),
             "/api/checkpoint" => Route::Respond(checkpoint(context)),
+            "/api/media/import" => Route::Respond(import_media(request, context)),
             "/api/export/start"
             | "/api/export/status"
             | "/api/export/cancel"
@@ -541,6 +601,101 @@ fn route(request: &Request, context: &Context) -> Route {
         "WEB_METHOD_NOT_ALLOWED",
         "that route answers GET and POST only",
     ))
+}
+
+/// Imports one file the page names by its host path.
+///
+/// The window's importer is the only one there is: this route asks the handler
+/// for the outcome and answers the host's own code and sentence, so a page and a
+/// window refuse the same file for the same reason.
+fn import_media(request: &Request, context: &Context) -> Response {
+    let Some(importer) = &context.imports else {
+        return Response::error(
+            503,
+            "WEB_IMPORT_UNSUPPORTED",
+            "this surface has no media importer",
+        );
+    };
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must be {\"path\": ...}");
+    };
+    let Some(source) = body
+        .get("path")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    else {
+        return Response::error(400, "WEB_INVALID_BODY", "an import needs a path");
+    };
+    match importer.import(source) {
+        Ok(outcome) => import_outcome_response(outcome),
+        Err(error) => Response::error(503, &error.code, &error.message),
+    }
+}
+
+/// Receives an uploaded file and imports it as the host's media.
+///
+/// The body is the file itself, streamed to a destination the importer chose;
+/// the query names it. The file is removed again when the import refuses it: an
+/// upload the project does not reference is litter beside the project.
+fn upload_media(
+    head: &crate::http::Head,
+    reader: &mut BufReader<TcpStream>,
+    context: &Context,
+) -> Response {
+    let Some(importer) = &context.imports else {
+        return Response::error(
+            503,
+            "WEB_IMPORT_UNSUPPORTED",
+            "this surface has no media importer",
+        );
+    };
+    let Some(name) = head
+        .param("name")
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    else {
+        return Response::error(400, "WEB_INVALID_BODY", "an upload needs a name");
+    };
+    let destination = match importer.upload_destination(name) {
+        Ok(path) => path,
+        Err(error) => return Response::error(503, &error.code, &error.message),
+    };
+    let mut file = match std::fs::File::create(&destination) {
+        Ok(file) => file,
+        Err(error) => {
+            return Response::error(500, "WEB_UPLOAD_UNWRITABLE", &error.to_string());
+        }
+    };
+    if let Err(error) = copy_body_to(reader, head, &mut file) {
+        drop(file);
+        let _ = std::fs::remove_file(&destination);
+        return Response::error(400, "WEB_MALFORMED_REQUEST", &error.to_string());
+    }
+    drop(file);
+    let source = destination.to_string_lossy().into_owned();
+    match importer.import(&source) {
+        Ok(outcome) => {
+            if !outcome.succeeded {
+                let _ = std::fs::remove_file(&destination);
+            }
+            import_outcome_response(outcome)
+        }
+        Err(error) => {
+            let _ = std::fs::remove_file(&destination);
+            Response::error(503, &error.code, &error.message)
+        }
+    }
+}
+
+/// The one shape an import answer takes on the wire.
+fn import_outcome_response(outcome: MediaImportOutcome) -> Response {
+    let body = serde_json::json!({
+        "succeeded": outcome.succeeded,
+        "error_code": outcome.error_code,
+        "message": outcome.message,
+    });
+    Response::json(200, body.to_string().into_bytes())
 }
 
 /// Dispatches an application request through the shared, validated host path.
