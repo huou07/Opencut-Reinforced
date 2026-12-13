@@ -37,6 +37,16 @@ environment gaps. Commands are in [operations/local-lab.md](../operations/local-
   endpoint; on a host with no route out it prints `127.0.0.1`. There is no auth and
   no firewall rule is added: if the port must be reachable from outside the VPN,
   that is the person's firewall change, not the app's.
+- **Running the development bundle.** A `flutter build linux` tree does not ship
+  the FFmpeg shared libraries: `libor_app_bridge.so` needs `libavutil.so.60` and
+  friends from the FFmpeg install it was built against, so launching the bundle
+  without them makes the bridge fail to load and the window shows "Opencut
+  Reinforced could not start its Rust bridge" (on a display without a compositor
+  it can instead stay black, because nothing paints before the first frame).
+  Launch it with the install's `lib` on the loader path, e.g.
+  `LD_LIBRARY_PATH=$HOME/or-build/ffmpeg-8.1.3-install/lib ./or_app`; a packaged
+  install carries the libraries itself and needs nothing. Measured on
+  2026-12-13 while restarting the host behind `http://127.0.0.1:8737/`.
 - **Lane lock.** The native UI lane holds `/tmp/aeh-native-ui-<uid>.lock`. A killed
   lane can leave a child holding it; find the holder with `fuser` and let it exit,
   never delete the lock.

@@ -124,6 +124,19 @@ still answers `/`, `/app.css` and `/app.js` from the embedded hand-written page 
   and handed to the window's importer; the probe, the catalogue asset and the
   revision check stay in the application crate.
 
+### The export sheet, opened and not yet driven
+
+`Control+E` on the page opens the window's export sheet over the same handler the
+window uses, and the sheet is drawn from the same widgets (measured 2026-12-13 on
+the live host at `http://127.0.0.1:8737/`). Two limits stand between that and a
+completed browser export: the sheet's buttons expose no `aria-label` while it is
+open — the semantics tree collapses to one `Alert` node whose children are
+unlabeled `role="button"` rects — and a blind click on the sheet's lower-right
+action closed the sheet without starting a job. The route and the download behind
+the sheet are verified (`docs/evidence/2026-12-10/`); driving the sheet itself is
+still open, and the next probe should read the sheet's own preset rects rather
+than guess.
+
 ## Where it lives
 
 | Piece | Path |
