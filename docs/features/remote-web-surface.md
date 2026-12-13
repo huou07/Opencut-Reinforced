@@ -80,13 +80,13 @@ switch off releases the port immediately.
   duration, read from the timeline model the page already has.
 - **Editing verbs** — undo, redo, cut at the playhead and delete the selected clip,
   sent as the application's own `history.undo`, `history.redo`, `timeline.clip.split`
-  and `timeline.clip.delete` commands. Undo and redo are the desktop window's chords,
-  `Ctrl/⌘ Z` and `Ctrl/⌘ Shift Z`, and are measured on the page (revision 22 after a
-  cut, 23 after the undo, 24 after the redo); a cut is made with the blade tool (`C`,
-  then click a clip). The `S`/`Ctrl+⌘ B` chords exist in the same shortcut map but
-  were not observed firing from the page, so they are not claimed; delete is answered
-  only while no field has focus, the rule `apps/or_app/lib/shell/app_shell.dart` states
-  for its own editing verbs.
+  and `timeline.clip.delete` commands. The chords are the desktop window's, and all of
+  them are measured on the page: `Ctrl/⌘ Z` and `Ctrl/⌘ Shift Z` step the revision
+  (21→22→23→24), `S` and `Ctrl/⌘ B` split a selected clip when the playhead is strictly
+  inside it (26→27, 28; 29, 30), and a cut at the clip's own edge is a deliberate no-op
+  because it would shorten nothing. The blade tool (`C`, then click a clip) cuts at the
+  pointer. Delete is answered only while no field has focus, the rule
+  `apps/or_app/lib/shell/app_shell.dart` states for its own editing verbs.
 - **Save** — writes the project where the host writes it. The project file never
   travels.
 - **Export** — File → Export runs the host's exporter (`POST /api/export/start`) and

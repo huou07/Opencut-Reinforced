@@ -24,9 +24,27 @@ The same run also proved the keyboard reaches the page in general: with
 The blade tool's aria label on the page says `Blade tool (C) · click a clip to cut
 it`, which is the path that cut the clip here.
 
-What did **not** fire: pressing `s` (or `Control+b`) after selecting the clip with
-a click left the revision at 25. Those bindings exist
-(`apps/or_app/lib/shell/app_shell.dart:287-288`, `SingleActivator keyS` and
-`OrCommandActivator keyB`), so either the selection is not what `SplitClipIntent`
-reads, or the shortcut needs the timeline's own focus. This is the page's next
-keyboard question; the blade route is verified and the chords are not claimed.
+### The split chords, after a run that read as a failure
+
+An earlier run pressed `s` and `Control+b` after clicking the clip and saw the
+revision unchanged, which looked like a page defect. It was not: the playhead sat
+at 0 s (the clip started at 0) in one run and at the clip's end in another, and
+`splitSelectedClipAtPlayhead` deliberately returns when
+`position <= clip.timelineStart || position >= clip.timelineEnd`
+(`apps/or_app/lib/screens/editor_timeline_panel.dart:2139-2141`). A cut at a
+boundary makes no clip shorter, so it is a no-op rather than an error.
+
+With the playhead inside the clip the chords do fire, measured in one run on Demo:
+
+| Step | Revision | Clips in V1 |
+|---|---|---|
+| start (one clip) | 26 | 1 |
+| `s` after clicking the clip | 27 | 2 |
+| `Control+z` | 28 | 1 |
+| `Control+b` after clicking the clip | 29 | 2 |
+| `Control+z` | 30 | 1 |
+| `history.undo` (the earlier run's cut) | 31 | 1, and `dirty: false` |
+
+The lesson for a future probe: a keyboard verb that "does nothing" needs the
+precondition it documents (here a playhead strictly inside a selected clip) before
+it is called broken; the shared code states its own no-op conditions.
