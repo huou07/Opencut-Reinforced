@@ -43,3 +43,14 @@ Choosing a title-card preset and pressing `Add text` composed a scene but wrote
 nothing into the project: the file kept `revision: 32` and 3 clips when saved
 afterwards. On this page the composer is a scene editor whose output needs its own
 "save a composed scene" step before the timeline can hold it.
+
+## The timeline's own + menu
+
+The timeline's add control is a 40×40 button at `989,812` labelled "Add a track,
+title, captio…". Clicking it with `mouse.click`, with a held press and release, and
+after first clicking the canvas produced **no** menu nodes in the page's semantics
+tree and no change to the timeline (the track buttons still read V1/A1/T1 and no
+title appeared). Whether the popup needs a hover or a focus the synthetic click
+does not deliver is unexplained; "Add title" therefore stays unproven from the
+browser, while the *track* actions in the Text panel (which do work, above) are
+the proven path to a text track.
