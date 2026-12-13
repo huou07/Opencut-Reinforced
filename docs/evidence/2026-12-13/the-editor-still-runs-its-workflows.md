@@ -43,10 +43,43 @@ the build, not the product — the same lesson the harness already records for t
 negative control (a run that never reached a step is the host's failure, not the
 control's). Run a lane against a commit, not against a working directory.
 
+## Second pass, same day: the capabilities the first pass did not cover
+
+After the OTIO-import slice landed (`986281ba`), thirteen more scenarios were run
+on the committed tree, chosen to cover the capability list rather than the
+editor's frame: masks, chroma key, blend modes, grading, LUTs, text, captions,
+audio automation, the track mixer, speed, freeze, a ripple trim and a compound
+sequence's drill-in.
+
+| Scenario | What it drives | Result |
+|---|---|---|
+| `mask-shape` | a shape mask drawn and adjusted | PASS |
+| `chroma-key` | a key set from the inspector | PASS |
+| `blend-mode` | the blend picker applied to a clip | PASS |
+| `colour-grading` | the grading controls | PASS |
+| `lut-look` | a look table loaded and applied | PASS |
+| `text-journey` | a title added, styled and kept on save | PASS |
+| `caption-import` | a SubRip file through the review dialog | PASS |
+| `audio-automation` | gain automation keyframes | PASS |
+| `track-mixer` | the mixer's faders | PASS |
+| `clip-speed` | speed changed on a clip | PASS |
+| `clip-freeze` | a clip frozen | PASS |
+| `ripple-trim` | a ripple trim on the timeline | PASS |
+| `compact-sequence-drill-in` | a compound sequence opened, edited and left | PASS |
+
+(The sweep also listed a `sequence-drill-in` name that does not exist — the file
+is `compact-sequence-drill-in.json` — and the harness refused it as an unknown
+scenario, which is the right answer to a name nobody wrote.)
+
+That is twenty scenarios on this tree, and it covers every workflow the
+capability list names at the level the harness can drive: drawing a mask,
+keying, grading, a title, a caption file, a mix, a speed change, a freeze and a
+nested sequence all reach the engine through the window's own controls.
+
 ## What this does not establish
 
-- The other ~180 scenarios were not run in this pass. A passing set of seven is
-  not a green suite; it is a claim that these seven workflows still work.
+- The other ~168 scenarios were not run. A passing set of twenty is not a green
+  suite; it is a claim that these twenty workflows still work.
 - No packaging, no other host. `editor-journey` at `0.1.29` was a macOS journey
   with its own fixtures; the workflows are the same, the pixels are not.
 - `motion-scene-edit` and `transition-gui` pass with software rendering under

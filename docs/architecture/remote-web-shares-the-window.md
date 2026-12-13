@@ -207,11 +207,12 @@ The order the measurements point to next: one core query for a track's whole sta
 the sequence panel and the sequence inspector), then a host route for the three media artefact
 reads, then the export start with its download.
 
-## What a browser person hits next, measured 2026-12-10
+## What a browser person hits next, measured 2026-12-13
 
-100 of the 139 `ProjectGateway` methods are routed (recounted 2026-12-13, after playback,
-export start and the browser upload landed). The other 39 nearly all have a call site in
-the app, so the order below is close to the order a person meets them. Counts are call
+106 of the 141 `ProjectGateway` methods are routed (recounted 2026-12-13, after playback,
+export start, the browser upload, OTIO import and the host session's close landed). The
+other 35 nearly all have a call site in the app, so the order below is close to the order
+a person meets them. Counts are call
 sites outside the gateway files, from a scan of `apps/or_app/lib`. `importMedia` itself is
 still absent from the gateway because the page does not take host paths: its import is
 `importUploadedMedia` (bytes → `<project dir>/imports/` → the same `media.add`), so this
@@ -220,7 +221,6 @@ cleanup:
 
 | verb | sites | what it needs |
 |---|---|---|
-| `close` | 26 | a host session surface: teardown lives with the owner of `LiveProjectHost` (`crates/or_ipc/src/live_host.rs:500`, `SharedProjectHost` exposes only `application`/`describe`/`borrowed_host`), so it is a new `or_web` trait method implemented by `or_app_bridge`, not a route over an existing call |
 | `importMedia` | 5 | FFmpeg probe on the host's disk (duration, streams) plus a picker decision |
 | `transcription*` (12 verbs) | 15 | a model download, a job, and the host's CPU |
 | `importReviewedTimelineCaptions` | 3 | host files |
@@ -232,9 +232,10 @@ cleanup:
 
 That ordering changes the frontier's own advice: the two items this document used to put first —
 a core query for a track's state and a core query for the sequence panel — are both DONE
-(``project.sequence.timeline` for the panel, `_clipEntry` + `timeline.track.set_state` for a track`), and what is left at the top is a *host session surface*, not a query. The
-cheapest of those is `close`: one trait method, one route, and 26 call sites stop ending in
-`noSuchMethod`.
+(``project.sequence.timeline` for the panel, `_clipEntry` + `timeline.track.set_state` for a track`), and `close` is now routed too (`POST /api/close` → `SharedProjectHost::close_shared`,
+with a 409 when the host refuses unsaved work). What is left at the top is the *media
+artefacts* a timeline draws from — thumbnails and waveforms — because the page's clip rows
+currently fall back to the preview frame route.
 
 ## The wrong road, named so it is not taken
 
