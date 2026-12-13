@@ -775,8 +775,11 @@ impl ProjectSession {
         let before = track_states(&self.project, track_index)?;
         if index == 0 || index + 1 >= before.len() {
             // A slide is defined by the neighbours it borrows from; at either end
-            // of the track there is nothing to slide against.
-            return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+            // of the track there is nothing to slide against. Said in its own words
+            // because `InvalidArguments` sent a caller to check the `--delta`.
+            return Err(OperationError::new(
+                OperationErrorCode::TimelineSlideNeedsBothNeighbours,
+            ));
         }
         let previous = before[index - 1].clone();
         let moving = before[index].clone();
@@ -784,7 +787,11 @@ impl ProjectSession {
         let old_start = moving.timeline_start;
         let old_end = timeline_clip_end(&moving)?;
         if timeline_clip_end(&previous)? != old_start || next.timeline_start != old_end {
-            return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+            // The clip has neighbours, but one of them does not touch it: a slide
+            // borrows span from an edge that is shared, and there is none to borrow.
+            return Err(OperationError::new(
+                OperationErrorCode::TimelineSlideNeighboursMustTouch,
+            ));
         }
         let delta = arguments.delta.into_time()?;
         if !delta.is_positive() && !delta.is_negative() {
@@ -804,7 +811,11 @@ impl ProjectSession {
             .checked_sub(new_end)
             .map_err(|_| OperationError::new(OperationErrorCode::InvalidArguments))?;
         if !previous_duration.is_positive() || !next_duration.is_positive() {
-            return Err(OperationError::new(OperationErrorCode::InvalidArguments));
+            // The clip and its neighbours all touch, so the request is well formed
+            // and the AMOUNT is what cannot be done: a neighbour would be consumed.
+            return Err(OperationError::new(
+                OperationErrorCode::TimelineSlideWouldEmptyNeighbour,
+            ));
         }
         let mut after = before.clone();
         after[index - 1] = previous.recut(

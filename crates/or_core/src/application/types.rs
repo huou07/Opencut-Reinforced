@@ -3052,6 +3052,20 @@ pub enum OperationErrorCode {
     /// number was a position within the clip rather than an absolute time — found by running
     /// `timeline split-clip --at 9/1` on a two-second clip.
     TimelineSplitPointOutsideClip,
+    /// A slide borrows from both neighbours, so a clip at either end of its track
+    /// has nothing to slide against.
+    ///
+    /// Its own code because the shared "operation arguments are invalid" sent a
+    /// person looking at their `--delta`, which was the one argument that was
+    /// right: found by running `timeline slide-clip` on a clip with a neighbour
+    /// on one side only.
+    TimelineSlideNeedsBothNeighbours,
+    /// A slide moves the clip and lets its neighbours follow, so both must touch it
+    /// exactly; a gap or an overlap on either side has nothing to borrow.
+    TimelineSlideNeighboursMustTouch,
+    /// A slide of this much would leave a neighbour with no time left, so the
+    /// amount is wrong rather than the clip.
+    TimelineSlideWouldEmptyNeighbour,
     /// A marker needs words, within `MAX_TIMELINE_MARKER_LABEL_BYTES`.
     TimelineMarkerLabelInvalid,
     /// A clip asks for more of its source than the source has.
@@ -3221,6 +3235,15 @@ impl fmt::Display for OperationError {
             }
             OperationErrorCode::TimelineSplitPointOutsideClip => {
                 "a split has to land inside the clip, after its start and before its end"
+            }
+            OperationErrorCode::TimelineSlideNeedsBothNeighbours => {
+                "a slide needs a clip on both sides of the clip it moves"
+            }
+            OperationErrorCode::TimelineSlideNeighboursMustTouch => {
+                "a slide needs both neighbours to touch that clip exactly"
+            }
+            OperationErrorCode::TimelineSlideWouldEmptyNeighbour => {
+                "that slide would leave a neighbour with no duration"
             }
             OperationErrorCode::TimelineSourceRangeOutsideMedia => {
                 "a clip cannot use more of its source than the source has"

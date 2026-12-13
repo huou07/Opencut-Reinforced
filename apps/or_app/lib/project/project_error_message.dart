@@ -365,6 +365,14 @@ String projectErrorMessage(
     'A marker needs a label of 1 to 256 bytes.',
   'TIMELINE_SPLIT_POINT_OUTSIDE_CLIP' =>
     'A split has to land inside the clip, after its start and before its end.',
+  'TIMELINE_SLIDE_NEEDS_BOTH_NEIGHBOURS' =>
+    'A slide borrows time from the clips on either side, so it needs a clip on '
+        'both sides of this one. Add a clip before or after it first.',
+  'TIMELINE_SLIDE_NEIGHBOURS_MUST_TOUCH' =>
+    'A slide borrows from the edges this clip shares with its neighbours, so both '
+        'have to touch it exactly. Close the gap or remove the overlap first.',
+  'TIMELINE_SLIDE_WOULD_EMPTY_NEIGHBOUR' =>
+    'Sliding this far would leave a neighbour with no time left. Slide by less.',
   'TIMELINE_SOURCE_RANGE_OUTSIDE_MEDIA' =>
     'The clip asks for more of its file than the file holds. Shorten it, or '
         'start it later in the recording.',

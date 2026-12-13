@@ -1,6 +1,6 @@
 # Feature — Timeline Editing
 
-Last reviewed: 2026-11-25
+Last reviewed: 2026-12-13
 
 Scope: the editing core — tracks, clips, exact-time operations, selection,
 snapping, undo, and the interaction surface that drives them.
@@ -33,6 +33,14 @@ the group move (`timeline move-clips`), playback rate, reverse and freeze
 (`timeline set-clip-playback`), the sequence canvas (`timeline set-canvas`) and
 its shutter (`timeline set-shutter`),
 so an agent edit and an inspector edit share one validated path.
+
+The re-cut verbs each name the reason they cannot run, instead of falling through
+to "operation arguments are invalid": `timeline slide-clip` answers
+`TIMELINE_SLIDE_NEEDS_BOTH_NEIGHBOURS` when the clip is at either end of its track,
+`TIMELINE_SLIDE_NEIGHBOURS_MUST_TOUCH` when a neighbour does not share the edge the
+slide would borrow from, and `TIMELINE_SLIDE_WOULD_EMPTY_NEIGHBOUR` when the amount
+asked for would consume one — three different fixes that one code named none of
+(2026-12-13). The app's sentence table answers all three.
 
 Time is exact and half-open. A split takes an exact interior point and Rust
 generates the right-clip ID. **Reverse is picture-only:** a reversed clip plays

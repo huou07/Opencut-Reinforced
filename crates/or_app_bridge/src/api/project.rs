@@ -4554,6 +4554,15 @@ fn operation_error_code(code: OperationErrorCode) -> &'static str {
         OperationErrorCode::TimelineClipStartInvalid => "TIMELINE_CLIP_START_INVALID",
         OperationErrorCode::TimelineClipDurationInvalid => "TIMELINE_CLIP_DURATION_INVALID",
         OperationErrorCode::TimelineSplitPointOutsideClip => "TIMELINE_SPLIT_POINT_OUTSIDE_CLIP",
+        OperationErrorCode::TimelineSlideNeedsBothNeighbours => {
+            "TIMELINE_SLIDE_NEEDS_BOTH_NEIGHBOURS"
+        }
+        OperationErrorCode::TimelineSlideNeighboursMustTouch => {
+            "TIMELINE_SLIDE_NEIGHBOURS_MUST_TOUCH"
+        }
+        OperationErrorCode::TimelineSlideWouldEmptyNeighbour => {
+            "TIMELINE_SLIDE_WOULD_EMPTY_NEIGHBOUR"
+        }
         OperationErrorCode::TimelineSourceRangeOutsideMedia => {
             "TIMELINE_SOURCE_RANGE_OUTSIDE_MEDIA"
         }
