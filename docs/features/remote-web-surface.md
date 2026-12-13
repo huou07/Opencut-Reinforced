@@ -124,8 +124,15 @@ them is not yet measured where a person right-clicks by hand.
 
 The menu also opens from the selection strip's **Clip actions** button
 (`tooltip: 'Clip actions'`, `editor_timeline_panel.dart:1397`), a plain tap target,
-so menu actions are not necessarily unreachable from a browser; that path has not
-been probed yet.
+but no node carries that label in the page's semantics, so a probe cannot find it by
+name; whether the strip draws it in the page's layout is unmeasured.
+
+A plain (primary) click on the same lane does select: the inspector then lists the
+clip's own controls — "Playback speed", "Play backwards", "Hold this frame" — at
+`1608,148`, so most clip actions are reachable from a browser through the inspector.
+What is missing is the menu-only path. A later secondary click at the lane's measured
+centre (`528,880`, after the track rows moved to `y=872` in the page's layout) still
+left no menu rows, so the earlier misses were not only misplaced coordinates.
 
 ## What it deliberately does not do
 
