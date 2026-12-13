@@ -1391,6 +1391,23 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                   icon: const Icon(Icons.speed, size: 15),
                   label: Text(playbackSpeedLabel(selectedClip.playbackRate)),
                 ),
+              // The clip menu is the only place a compound clip's contents can be
+              // opened, and a page's secondary click does not reach the lane's
+              // menu listener (measured 2026-12-14). A primary-tap route in the
+              // selection strip keeps the drill-in reachable from a browser
+              // without inventing a second editor.
+              if (selectedTrack != null &&
+                  selectedClip.contentKind ==
+                      ProjectTimelineClipContentKind.compound &&
+                  widget.onShowSequenceContents != null)
+                TextButton.icon(
+                  key: const ValueKey('timeline-selection-contents'),
+                  onPressed: widget.busy
+                      ? null
+                      : () => widget.onShowSequenceContents!(selectedClip),
+                  icon: const Icon(Icons.account_tree_outlined, size: 15),
+                  label: const Text('Sequence contents'),
+                ),
               Builder(
                 builder: (buttonContext) => IconButton(
                   key: const ValueKey('timeline-selection-actions'),
