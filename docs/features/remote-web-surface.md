@@ -128,14 +128,25 @@ still answers `/`, `/app.css` and `/app.js` from the embedded hand-written page 
 
 `Control+E` on the page opens the window's export sheet over the same handler the
 window uses, and the sheet is drawn from the same widgets (measured 2026-12-13 on
-the live host at `http://127.0.0.1:8737/`). Two limits stand between that and a
-completed browser export: the sheet's buttons expose no `aria-label` while it is
-open — the semantics tree collapses to one `Alert` node whose children are
-unlabeled `role="button"` rects — and a blind click on the sheet's lower-right
-action closed the sheet without starting a job. The route and the download behind
-the sheet are verified (`docs/evidence/2026-12-10/`); driving the sheet itself is
-still open, and the next probe should read the sheet's own preset rects rather
-than guess.
+the live host at `http://127.0.0.1:8737/`). The sheet is reachable only by
+geometry: while it is open the page's semantics is one `Alert` node over the
+editor, and the sheet's own controls are unlabeled `role="button"` rects. Measured
+rects at 1920×1200:
+
+| Rect | What it is |
+|---|---|
+| `726,294 468×613` | the sheet's dialog surface |
+| `750,384 420×44` … `750,620 420×60` | six preset rows, 44 px then 60 px tall |
+| `750,707 148×32` | a small action under the presets |
+| `1005,851 70×32` and `1082,851 88×32` | the two actions at the foot |
+
+Clicking either foot action closed the sheet without starting a job, so the foot
+rows are not both "start": one is Cancel and the other appears to need a step the
+blind click did not take (a preset row was clicked first and the sheet still
+closed). The route and the download behind the sheet are verified
+(`docs/evidence/2026-12-10/`); driving the sheet itself is still open, and the
+next probe should first click the `750,707 148×32` action and read the editor's
+own status before touching the foot rows.
 
 ## Where it lives
 
