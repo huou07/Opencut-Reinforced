@@ -36,6 +36,8 @@ import '../support/browser_download_stub.dart'
     if (dart.library.js_interop) '../support/browser_download_web.dart';
 import '../support/browser_file_picker_stub.dart'
     if (dart.library.js_interop) '../support/browser_file_picker_web.dart';
+import '../support/page_follow_stub.dart'
+    if (dart.library.js_interop) '../support/page_follow_web.dart';
 import '../support/host_platform.dart';
 import '../project/project_file_picker.dart';
 import '../project/recent_projects.dart';
@@ -1145,6 +1147,7 @@ class _AppShellState extends State<AppShell> {
     );
     unawaited(_loadRecentProjects());
     unawaited(_restoreSession());
+    if (kIsWeb) startPageSessionWatch();
     unawaited(_loadDirections());
     unawaited(_loadWelcome());
     unawaited(_loadDeliveryMemory());
@@ -4307,6 +4310,12 @@ class _AppShellState extends State<AppShell> {
       final intended = identical(_sessionBeingClosed, session);
       if (intended) _sessionBeingClosed = null;
       _clearActiveProject(session);
+      if (kIsWeb) {
+        // Nothing here can release the host's closing state or choose the next
+        // project; the page's job is to come back when the host serves one.
+        unawaited(reloadPageWhenSessionReady());
+        return;
+      }
       if (!intended) {
         _showUnavailable('The attached local project session was closed.');
       }
@@ -9665,6 +9674,14 @@ class _AppShellState extends State<AppShell> {
           },
           onError: (Object _) {
             if (mounted && identical(session, _activeSession)) {
+              if (kIsWeb) {
+                // A host that restarted (or moved to another project) ends this
+                // stream. Reloading when its session answers again is the same
+                // page, a working one, instead of a sentence asking for a
+                // manual refresh.
+                unawaited(reloadPageWhenSessionReady());
+                return;
+              }
               _showUnavailable(
                 'Live project updates are unavailable. Refresh the project to continue.',
               );
