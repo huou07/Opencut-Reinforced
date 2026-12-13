@@ -10,6 +10,7 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 
 | Receipt | Read it when | Filepath |
 |---|---|---|
+| A sequence created from the page | you are changing the sequence picker, the New sequence dialog, or a page probe; a browser creates a sequence and the picker lists it, placement is still open | `docs/evidence/2026-12-14/a-sequence-created-from-the-page.md` |
 | A primary tap opens a compound clip | you are changing the selection strip, the compound drill-in, or a page's context menu; a plain tap now opens the sequence contents the menu opens | `docs/evidence/2026-12-14/a-primary-tap-opens-a-compound-clip.md` |
 | A lossless export from the page | you are changing the sheet's rows past the first, or the browser export's download path; the Matroska/FFV1 row delivered a file the core probes as ffv1 + pcm_s16le | `docs/evidence/2026-12-14/a-lossless-export-from-the-page.md` |
 | The page follows its host | you are changing the page's heartbeat, the reload bound, or how the page reacts to a window that closes or restarts; it measures one reload with a two-minute bound and explains why 40 seconds was too short | `docs/evidence/2026-12-14/the-page-follows-its-host.md` |

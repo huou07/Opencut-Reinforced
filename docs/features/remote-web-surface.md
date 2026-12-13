@@ -110,6 +110,12 @@ disagree about a control: there is one widget tree. A build with no staged bundl
 still answers `/`, `/app.css` and `/app.js` from the embedded hand-written page in
 `crates/or_web/assets/`, which is the fallback and no longer the surface people see.
 
+A sequence can be created from the page: the timeline's add menu offers
+"Add sequence clip…", the **New sequence** dialog's input is a real `<input>`, and
+**Create** makes the sequence the picker then lists ("Shot A · 0 clip(s)"). Placing
+that row as a compound clip did not happen in the same run (2026-12-14), so the
+drill-in has still not been driven end to end from a browser.
+
 ### The clip menu does not open from a secondary click on the page
 
 The timeline's clip menu (split, ripple, reverse, hold this frame, delete,
