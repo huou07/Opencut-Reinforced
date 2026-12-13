@@ -149,6 +149,14 @@ and the receipt has an empty `aria-label` and its words as children. `OrSnackBar
 now also states the action's label explicitly, and the widget lane pins it, so a
 reader does not have to read a text node.
 
+Titles are authored from the page. The timeline's create menu had ten items with
+no accessible name (empty `aria-label`, no text), so nothing could choose one; each
+item now states its label, and the title sheet's textarea takes real typing:
+`Opencut Reinforced` typed there, `Add` pressed and `Ctrl+S` wrote a title clip to
+`/project/timeline/tracks[2]/clips[0]/content/text` at revision 38
+(`docs/evidence/2026-12-14/titles-from-the-browser.md`). The compositor drawing
+that title in preview and export was not separately measured.
+
 Narration, music and recording answer on the page rather than crashing: the Audio
 tool's three generation flows state that they need the machine that owns the
 project (the local speech server and recorder write beside it), which is where

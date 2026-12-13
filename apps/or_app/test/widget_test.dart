@@ -13969,6 +13969,38 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the timeline create menu announces every item by name', (
+    tester,
+  ) async {
+    // The page published ten menuitems with an empty name: a screen reader or a
+    // driving script could see the menu but not one item in it. Each item now
+    // states its own label instead of leaving it to the child's text.
+    await _mountClipWorkspace(
+      tester,
+      size: const Size(1280, 800),
+      name: 'Create menu labels',
+    );
+    final handle = tester.ensureSemantics();
+    await tester.tap(find.byKey(const ValueKey('timeline-create-menu')));
+    await tester.pumpAndSettle();
+    for (final label in const [
+      'Add video track',
+      'Add audio track',
+      'Add text track',
+      'Add title',
+      'Add marker at playhead',
+      'Import captions (SRT)…',
+    ]) {
+      expect(
+        find.bySemanticsLabel(label),
+        findsOneWidget,
+        reason: '$label must be announced as a menu item',
+      );
+    }
+    handle.dispose();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('compact controls meet the 44 px contact floor', (tester) async {
     // The compact presentation is the touch one. These controls were 40x40
     // (transport), 38 px (toolbar actions) and 33 px (timeline view controls),

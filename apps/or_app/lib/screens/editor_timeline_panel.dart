@@ -1589,24 +1589,40 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                 },
                 itemBuilder: (context) => [
                   if (_menuItems.addVideoTrack)
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'video',
-                      child: Text('Add video track'),
+                      child: Semantics(
+                        label: 'Add video track',
+                        excludeSemantics: true,
+                        child: Text('Add video track'),
+                      ),
                     ),
                   if (_menuItems.addAudioTrack)
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'audio',
-                      child: Text('Add audio track'),
+                      child: Semantics(
+                        label: 'Add audio track',
+                        excludeSemantics: true,
+                        child: Text('Add audio track'),
+                      ),
                     ),
                   if (_menuItems.addTextTrack)
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'text',
-                      child: Text('Add text track'),
+                      child: Semantics(
+                        label: 'Add text track',
+                        excludeSemantics: true,
+                        child: Text('Add text track'),
+                      ),
                     ),
                   if (_menuItems.addCaptionTrack)
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'caption',
-                      child: Text('Add caption track'),
+                      child: Semantics(
+                        label: 'Add caption track',
+                        excludeSemantics: true,
+                        child: Text('Add caption track'),
+                      ),
                     ),
                   if (_menuItems.hasTrack && _menuItems.hasBelowTracks)
                     const PopupMenuDivider(),
@@ -1618,22 +1634,34 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                   // direction: a caption track is one a sequence may hold, and the panel hid
                   // the way to put anything on it while the contents panel offered one.
                   if (_menuItems.addTitle)
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'title',
-                      child: Text('Add title'),
+                      child: Semantics(
+                        label: 'Add title',
+                        excludeSemantics: true,
+                        child: Text('Add title'),
+                      ),
                     ),
                   if (_menuItems.addCaption)
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'caption-clip',
-                      child: Text('Add caption'),
+                      child: Semantics(
+                        label: 'Add caption',
+                        excludeSemantics: true,
+                        child: Text('Add caption'),
+                      ),
                     ),
                   // A sequence cannot hold a compound clip that names another sequence
                   // (nested sequences stop at MAX_COMPOUND_DEPTH and a compound may not sit
                   // on an audio track), so that control is absent at that level.
                   if (_menuItems.addSequenceClip)
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'sequence-clip',
-                      child: Text('Add sequence clip…'),
+                      child: Semantics(
+                        label: 'Add sequence clip…',
+                        excludeSemantics: true,
+                        child: Text('Add sequence clip…'),
+                      ),
                     ),
                   // A marker IS allowed inside a sequence — `timeline.marker.add` is one of
                   // the verbs a sequence may run — and this control used to be hidden here on
@@ -1642,9 +1670,13 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                   // not be marked from the window while the same operation worked from the
                   // terminal. The scoped verb exists now, so the control does.
                   if (_menuItems.addMarker)
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'marker',
-                      child: Text('Add marker at playhead'),
+                      child: Semantics(
+                        label: 'Add marker at playhead',
+                        excludeSemantics: true,
+                        child: Text('Add marker at playhead'),
+                      ),
                     ),
                   // Both read and write the PROJECT's captions, not the timeline on screen:
                   // importing inside a sequence would file a subtitle track against the
@@ -1653,13 +1685,21 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                   // per-subtitle-file, so there is nothing at that level to offer.
                   if (_menuItems.importCaptions) ...[
                     const PopupMenuDivider(),
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'import-captions',
-                      child: Text('Import captions (SRT)…'),
+                      child: Semantics(
+                        label: 'Import captions (SRT)…',
+                        excludeSemantics: true,
+                        child: Text('Import captions (SRT)…'),
+                      ),
                     ),
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'export-captions',
-                      child: Text('Export captions (SRT)…'),
+                      child: Semantics(
+                        label: 'Export captions (SRT)…',
+                        excludeSemantics: true,
+                        child: Text('Export captions (SRT)…'),
+                      ),
                     ),
                   ],
                 ],

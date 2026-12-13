@@ -47,20 +47,26 @@ afterwards. On this page the composer is a scene editor whose output needs its o
 ## The timeline's own + menu
 
 The timeline's add control is a 40×40 button at `989,812` labelled "Add a track,
-title, captio…". Clicking it with `mouse.click`, with a held press and release, at five small
-offset positions, and after first clicking the canvas produced no menu items and
-no timeline change, and it also **collapsed the page's semantics tree**: 130
-`flt-semantics` nodes before the click, 16 after, still 16 at +1.5 s, +3 s and
-+6 s, and no node carried a menu label. The tree does not recover without a
-reload (`Tab` did not restore it). So on the page today this control is not
-usable by a screen reader or a driving script at all: not because the menu is
-empty, but because the tree the page publishes for it goes away.
+title, captio…". Clicking it took the page's `flt-semantics` count from 130 to 16, which stayed 16
+at +1.5 s, +3 s and +6 s; `Tab` did not restore it, `Escape` did (132, then 130
+after a click-away). The count is not a collapse: while the popup route is open
+the page publishes the *menu's* scope, and the menu was there — `role=menu` at
+`785,664 224×528` and ten `role=menuitem` rects. What was missing was their names:
+every menuitem had an empty `aria-label` and no text, so a reader or a driver saw
+ten anonymous rows and could not choose one. The items now wrap their child in
+`Semantics(label: …, excludeSemantics: true)`; after the rebuild each menuitem
+carries its label (`aria-label` "Add video track" … "Export captions (SRT)…"),
+and the widget lane's "the timeline create menu announces every item by name"
+pins six of them.
 
-"Add title" therefore stays unproven from the browser; the Text panel's *track*
-actions (which work, above) are the proven path to a text track. Any next attempt
-should start by reading the desktop window's menu (where the item is drawn from
-`timeline_menu_rule.dart`) and comparing what the page publishes for the same
-widget.
+With the names readable the title workflow drove from the browser: the menu's
+`Add title` opened the sheet (a `textbox` titled "Title text / Enter text", the
+duration and font-size inputs, font/weight/alignment, colour, position, opacity,
+line height, tracking, a "Background box" switch, Cancel/Add), `Opencut
+Reinforced` was typed into the focused textarea, `Add` was pressed, and
+`Ctrl+S` wrote revision 38 whose
+`/project/timeline/tracks[2]/clips[0]/content/text` is "Opencut Reinforced" —
+a title on T1, added and saved from the page.
 
 ## The Audio tool, and the crash that its first click caused
 
