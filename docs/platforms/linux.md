@@ -37,6 +37,16 @@ environment gaps. Commands are in [operations/local-lab.md](../operations/local-
   endpoint; on a host with no route out it prints `127.0.0.1`. There is no auth and
   no firewall rule is added: if the port must be reachable from outside the VPN,
   that is the person's firewall change, not the app's.
+- **What the window paints under Xvfb.** `X_GetImage` on the GTK window
+  answers `BadMatch`, which makes the usual screenshot helpers look like a black
+  or unreadable window; the window is drawing. `xwd -id <window> -silent` dumps
+  it (1280×720×4 here) and its payload converts to a normal picture: the Demo
+  project's viewer, inspector and timeline are all there (2026-12-14, display
+  `:99`, bundle built from `219bd43d`). Capture with
+  `DISPLAY=:99 xwd -id $(xwininfo -root -tree | grep -o '0x[0-9a-f]*' | head -1) -silent > win.xwd`
+  and read the 32-bit BGRA payload after the header, colour map and window name.
+  So the desktop surface *can* be verified by a screenshot lane; only the
+  `X_GetImage` route is unusable.
 - **Running the development bundle.** A `flutter build linux` tree does not ship
   the FFmpeg shared libraries: `libor_app_bridge.so` needs `libavutil.so.60` and
   friends from the FFmpeg install it was built against, so launching the bundle
