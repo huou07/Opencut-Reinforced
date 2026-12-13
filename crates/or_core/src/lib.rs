@@ -62,10 +62,11 @@ pub use asset_catalog::{
 };
 pub use audio_cleanup::{
     AudioCleanupError, AudioCleanupErrorCode, AudioCleanupRequest, AudioCleanupResult,
-    FfmpegBuildCapabilities, InProcessAudioCleanup, audio_cleanup_arguments, clean_audio,
-    clean_audio_file, describe_ffmpeg_build, in_process_audio_cleanup_installed,
-    install_in_process_audio_cleanup, measure_noise_floor, measure_noise_floor_db, percentile,
-    window_rms_dbfs,
+    FfmpegBuildCapabilities, InProcessAudioCleanup, InProcessExportInventory,
+    audio_cleanup_arguments, clean_audio, clean_audio_file, describe_ffmpeg_build,
+    in_process_audio_cleanup_installed, in_process_export_inventory_installed,
+    install_in_process_audio_cleanup, install_in_process_export_inventory, measure_noise_floor,
+    measure_noise_floor_db, percentile, window_rms_dbfs,
 };
 pub use otio::{
     OtioClipIn, OtioError, OtioExport, OtioSkipped, OtioTimeline, OtioTrackIn, export_otio,

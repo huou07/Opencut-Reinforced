@@ -3,6 +3,7 @@ pub mod audio_export;
 mod decoder;
 pub mod denoise;
 mod encoder;
+pub mod inventory;
 mod probe;
 #[cfg(unix)]
 mod seekable_io;
@@ -117,6 +118,27 @@ pub fn install_in_process_audio_cleanup() {
     or_core::install_in_process_audio_cleanup(std::sync::Arc::new(LinkedRuntimeAudioCleanup));
 }
 
+/// The linked runtime, presented as `or_core`'s export inventory.
+struct LinkedRuntimeExportInventory;
+
+impl or_core::InProcessExportInventory for LinkedRuntimeExportInventory {
+    fn muxers(&self) -> Vec<String> {
+        inventory::muxer_names()
+    }
+
+    fn encoders(&self) -> Vec<String> {
+        inventory::encoder_names()
+    }
+}
+
+/// Makes this process answer "what can this build write" from the libraries it
+/// links, instead of from an `ffmpeg` program on the host.
+pub fn install_in_process_export_inventory() {
+    or_core::install_in_process_export_inventory(std::sync::Arc::new(
+        LinkedRuntimeExportInventory,
+    ));
+}
+
 /// Installs every backend this process can serve from the runtime it links.
 ///
 /// Entry points call this once before any media work. It exists so a caller
@@ -126,6 +148,7 @@ pub fn install_linked_runtime() {
     install_in_process_probe();
     install_in_process_artifacts();
     install_in_process_audio_cleanup();
+    install_in_process_export_inventory();
 }
 
 /// Probes a seekable Android document through the file descriptor the SAF

@@ -4625,7 +4625,9 @@ fn run_export_formats(args: &[OsString], json: bool) -> Result<String, CliError>
              without changing what this program can export",
             capability.executable.display()
         )),
-        or_core::HelperProvenance::Packaged => None,
+        // Nothing was asked: these are the libraries the export writer itself
+        // links, so the rows are the product's own answer and need no caution.
+        or_core::HelperProvenance::Packaged | or_core::HelperProvenance::Linked => None,
     };
     if json {
         let document = json!({
@@ -4642,11 +4644,15 @@ fn run_export_formats(args: &[OsString], json: bool) -> Result<String, CliError>
         return serde_json::to_string_pretty(&document)
             .map_err(|_| CliError::usage(json, "the capability report could not be encoded"));
     }
-    let mut lines = vec![format!(
-        "Asked {} ({})",
-        capability.executable.display(),
-        provenance.label()
-    )];
+    let mut lines = vec![if provenance == or_core::HelperProvenance::Linked {
+        "Reported from the FFmpeg this program links.".to_owned()
+    } else {
+        format!(
+            "Asked {} ({})",
+            capability.executable.display(),
+            provenance.label()
+        )
+    }];
     if let Some(caution) = &caution {
         lines.push(String::new());
         lines.push(format!("WARNING: {caution}"));

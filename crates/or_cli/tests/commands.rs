@@ -6705,25 +6705,36 @@ fn linking_two_clips_writes_one_group_across_both_tracks() {
     }
 }
 
+/// The capability report must describe the build the product EXPORTS with.
+///
+/// It used to spawn an `ffmpeg` and read its tables, which on a host with a
+/// distribution FFmpeg answered with containers this build has no writer for —
+/// measured on Debian, where it listed `avi`, `avif` and dozens more while the
+/// linked build carries seven. The default answer now comes from the libraries in
+/// this process; an explicitly named program still wins, because a caller who set
+/// `OR_FFMPEG_PATH` is asking about that program.
 #[test]
-fn export_formats_says_which_program_answered_and_warns_when_it_is_not_the_packaged_one() {
+fn export_formats_says_where_its_numbers_came_from() {
     let report = json(&["export", "formats", "--json"]);
     let provenance = report["provenance"]
         .as_str()
         .expect("the report must name where its numbers came from");
     assert!(
-        ["path", "override", "packaged"].contains(&provenance),
+        ["path", "override", "packaged", "linked"].contains(&provenance),
         "an unknown provenance is a report nobody can act on: {provenance}"
     );
+    // A linked runtime and a packaged sibling both describe the build the product
+    // ships; the other two describe somebody else's program.
+    let shipped = matches!(provenance, "packaged" | "linked");
     assert_eq!(
         report["packaged"].as_bool(),
-        Some(provenance == "packaged"),
+        Some(shipped),
         "`packaged` must agree with `provenance`"
     );
-    if provenance == "packaged" {
+    if shipped {
         assert!(
             report["caution"].is_null(),
-            "the packaged program is what the product ships, so there is nothing to warn about"
+            "the build the product ships is what it exports with, so there is nothing to warn about"
         );
     } else {
         let caution = report["caution"]
@@ -6733,6 +6744,27 @@ fn export_formats_says_which_program_answered_and_warns_when_it_is_not_the_packa
             caution.contains("export writer links"),
             "the warning must say why the rows do not describe this product: {caution}"
         );
+    }
+    if provenance == "linked" {
+        // The report came from this process, so the "program" is this binary and
+        // the containers are the ones its own writer can open.
+        let executable = report["executable"].as_str().unwrap_or_default();
+        assert!(
+            executable.ends_with("or") || executable.ends_with("or.exe"),
+            "a linked answer names this program, not an ffmpeg: {executable}"
+        );
+        let muxers: Vec<&str> = report["muxers"]
+            .as_array()
+            .expect("a muxer list")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        for required in ["matroska", "mov", "wav"] {
+            assert!(
+                muxers.contains(&required),
+                "every build that can export carries {required}: {muxers:?}"
+            );
+        }
     }
 }
 

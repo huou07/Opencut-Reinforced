@@ -681,6 +681,36 @@ const AUDIO_ENCODER_NAMES: &[&str] = &[
     "mp3",
 ];
 
+/// What encoders and containers the FFmpeg this process links carries.
+///
+/// The same inversion the probe, the artifacts and the clean-up use: `or_core`
+/// must not link FFmpeg, so the inventory lives where the runtime does and is
+/// registered here. Once a reader is installed it answers instead of a spawned
+/// program, which is the only way this report can describe the build the export
+/// writer actually uses.
+pub trait InProcessExportInventory: Send + Sync {
+    /// Container names this build can write, sorted.
+    fn muxers(&self) -> Vec<String>;
+    /// Encoder names this build carries, sorted.
+    fn encoders(&self) -> Vec<String>;
+}
+
+static IN_PROCESS_EXPORT_INVENTORY: OnceLock<Arc<dyn InProcessExportInventory>> = OnceLock::new();
+
+/// Registers the in-process inventory. Later calls are ignored.
+pub fn install_in_process_export_inventory(inventory: Arc<dyn InProcessExportInventory>) {
+    let _ = IN_PROCESS_EXPORT_INVENTORY.set(inventory);
+}
+
+/// Whether an export inventory comes from this process rather than a program.
+pub fn in_process_export_inventory_installed() -> bool {
+    IN_PROCESS_EXPORT_INVENTORY.get().is_some()
+}
+
+fn in_process_export_inventory() -> Option<Arc<dyn InProcessExportInventory>> {
+    IN_PROCESS_EXPORT_INVENTORY.get().cloned()
+}
+
 /// Audits the packaged FFmpeg build by asking it.
 ///
 /// **Two spawns, not one.** These are not flags FFmpeg accumulates: each listing
@@ -693,6 +723,27 @@ const AUDIO_ENCODER_NAMES: &[&str] = &[
 /// an empty capability set, because "no muxers" and "no helper" have different
 /// fixes.
 pub fn describe_ffmpeg_build() -> Result<FfmpegBuildCapabilities, AudioCleanupError> {
+    // An explicitly named program wins, exactly as it does for the probe: a
+    // caller who set `OR_FFMPEG_PATH` is asking about THAT program. Otherwise the
+    // report describes the libraries this process links, because those are what
+    // an export runs through — asking a different program would describe a build
+    // the product cannot use.
+    if !crate::media_helpers::ffmpeg_program_named_by_environment()
+        && let Some(inventory) = in_process_export_inventory()
+    {
+        let mut muxers = inventory.muxers();
+        muxers.sort();
+        muxers.dedup();
+        let mut encoders = inventory.encoders();
+        encoders.sort();
+        encoders.dedup();
+        return Ok(FfmpegBuildCapabilities {
+            executable: std::env::current_exe().unwrap_or_default(),
+            provenance: crate::media_helpers::HelperProvenance::Linked,
+            muxers,
+            encoders,
+        });
+    }
     let executable = crate::media_helpers::ffmpeg_executable();
     let muxers = parse_helper_listing(&ask_helper(&executable, "-muxers")?, "Formats:");
     let encoders = parse_helper_listing(&ask_helper(&executable, "-encoders")?, "Encoders:");
