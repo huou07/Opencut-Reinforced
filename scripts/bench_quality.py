@@ -190,7 +190,15 @@ ROWS = {
         },
     },
     "command.import": {
-        "description": "media.add after a real ffprobe of a 1 s clip",
+        # What this row times is the FALLBACK: the app and the CLI ask the reader
+        # the linked runtime installs first, and only spawn a helper when none is
+        # installed or `OR_FFPROBE_PATH` names one — measured at 4.5 ms end to end
+        # including process start, of which the probe itself is about half a
+        # millisecond (`or_cli`'s `media_probe_cost_is_measured` lane). This lane
+        # runs in `or_core`, which cannot link FFmpeg, so the spawn is what is left
+        # to measure here. Keep it: it is the path a host without the linked
+        # runtime still has to keep working.
+        "description": "media.add with the ffprobe FALLBACK answering (the product imports in-process)",
         "threshold_p95_ms": 60.0,
         # The row's cost is dominated by starting the ffprobe helper once per
         # import, and process creation plus Defender's scan of each freshly copied
