@@ -27,8 +27,23 @@ disk and `/project/timeline/tracks[2]/clips[0]/content/text` reads
 "Opencut Reinforced": a title on T1, authored and saved from a browser tab, in the
 same project the window has open.
 
+## The title's pixels
+
+Preview, measured in the same session: with the title track visible the page's
+first frame (`GET /api/preview/frame?…max_width=1280`) had, in the centre
+`480×200` crop, luma average **132.6** and maximum **235**; with the track's
+`Hide track` control pressed (and `Show track` pressed again after) the same crop
+read **124.9** and **209**. The only difference between the two frames was the
+title track's visibility.
+
+Export, measured through the page: the old `Demo-frames` delivery was moved to
+`Demo-frames.before-title`, `Control+E` → `Advanced settings` → `PNG sequence` →
+`Continue` was followed to `succeeded` (revision 40's plan, 150 frames), and the
+new `frame_000001.png` reads **129.8 / 255** in the same crop against the
+title-less export's **125.4 / 213** — pure-white text is present, and the two
+files' SHA-256 differ (`9db939ca…` against `a94499dd…`).
+
 ## What this does not prove
 
-The title's pixels were not compared in the preview or in an export. The project
-state is proven; the compositor drawing that text is the ordinary title pipeline
-and was not separately measured here.
+The title was not checked in an MP4/WebM encode; its pixels are proven in the
+preview compositor and in the lossless PNG-sequence export.
