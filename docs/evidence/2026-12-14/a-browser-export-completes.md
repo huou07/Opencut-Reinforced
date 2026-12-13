@@ -29,3 +29,14 @@ holds the node's label, so a reader that only reads labels still names the actio
 The one blind step left is which preset row in the sheet selects which profile;
 the run above used the sheet's defaults (H.264, the sheet's own resolution), and
 driveability of the profile rows is still unmeasured.
+
+## The same sheet, a different profile
+
+The sheet's rows are named by their text content. Chosen by name — "Smaller file"
+(WebM 1080p) at `960,450` — and Continue at `1126,867` (unchanged after the
+profile change), the host wrote `Demo.webm` beside the project at 03:12:
+VP9 1920×1080 + Opus, 5.008 s, 1,546,450 bytes, its delivery receipt
+(`Demo.webm.delivery.json`) naming `webm_vp9_opus`, quality `speed`, encoder
+`libvpx-vp9`. So the browser drives a non-default profile through the same sheet
+and the same export path; the default H.264 run above and this one share the
+code path.
