@@ -47,13 +47,20 @@ afterwards. On this page the composer is a scene editor whose output needs its o
 ## The timeline's own + menu
 
 The timeline's add control is a 40×40 button at `989,812` labelled "Add a track,
-title, captio…". Clicking it with `mouse.click`, with a held press and release, and
-after first clicking the canvas produced **no** menu nodes in the page's semantics
-tree and no change to the timeline (the track buttons still read V1/A1/T1 and no
-title appeared). Whether the popup needs a hover or a focus the synthetic click
-does not deliver is unexplained; "Add title" therefore stays unproven from the
-browser, while the *track* actions in the Text panel (which do work, above) are
-the proven path to a text track.
+title, captio…". Clicking it with `mouse.click`, with a held press and release, at five small
+offset positions, and after first clicking the canvas produced no menu items and
+no timeline change, and it also **collapsed the page's semantics tree**: 130
+`flt-semantics` nodes before the click, 16 after, still 16 at +1.5 s, +3 s and
++6 s, and no node carried a menu label. The tree does not recover without a
+reload (`Tab` did not restore it). So on the page today this control is not
+usable by a screen reader or a driving script at all: not because the menu is
+empty, but because the tree the page publishes for it goes away.
+
+"Add title" therefore stays unproven from the browser; the Text panel's *track*
+actions (which work, above) are the proven path to a text track. Any next attempt
+should start by reading the desktop window's menu (where the item is drawn from
+`timeline_menu_rule.dart`) and comparing what the page publishes for the same
+widget.
 
 ## The Audio tool, and the crash that its first click caused
 
