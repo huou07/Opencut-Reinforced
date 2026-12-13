@@ -726,6 +726,7 @@ String _easingLabel(ProjectKeyframeEasing easing) => switch (easing) {
   ProjectKeyframeEasing.easeInOut => 'Ease in and out',
   ProjectKeyframeEasing.easeOutBack => 'Overshoot',
   ProjectKeyframeEasing.easeOutBounce => 'Bounce',
+  ProjectKeyframeEasing.constant => 'Constant (hold)',
 };
 
 String _secondsLabel(double seconds) => '${seconds.toStringAsFixed(2)}s';

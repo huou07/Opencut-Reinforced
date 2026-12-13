@@ -3,6 +3,8 @@
 // The animation lives inside the clip's settings (`settings.value.animation.<channel>
 // .keyframes`, measured 2026-12-10): a clip with one opacity keyframe carried eleven channel
 // objects, ten of them empty. So a channel nobody touched is an empty list, not an absence.
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/project/project_gateway.dart'
     show
@@ -141,6 +143,55 @@ void main() {
       reason: 'a channel nobody touched is an empty list, not an absence',
     );
     expect(animation.maskRotationMilliDegrees, isEmpty);
+  });
+
+  test('a step easing survives the trip in both directions', () async {
+    final clip = jsonDecode(jsonEncode(_clip)) as Map<String, Object?>;
+    final settings = clip['settings']! as Map<String, Object?>;
+    final value = settings['value']! as Map<String, Object?>;
+    final animation = value['animation']! as Map<String, Object?>;
+    (animation['opacity_basis_points']!
+        as Map<String, Object?>)['keyframes'] = [
+      {
+        'at': {'denominator': 1, 'numerator': 0},
+        'easing': 'constant',
+        'value': 2500,
+      },
+    ];
+    final host = _Host(clip: clip);
+    final gateway = RemoteProjectGateway(transport: host);
+    final session = await gateway.openProject('');
+    final current = await gateway.summary(session);
+
+    final read = await gateway.getTimelineClipAnimation(
+      session,
+      current,
+      trackId: 'track-1',
+      clipId: 'clip-1',
+    );
+    expect(read.opacityBasisPoints.single.easing, ProjectKeyframeEasing.constant);
+
+    // Writing the same animation back names the step rather than the default,
+    // so a project saved from the page keeps holding after it is reopened.
+    await gateway.updateTimelineClipAnimation(
+      session,
+      current,
+      trackId: 'track-1',
+      clipId: 'clip-1',
+      animation: read,
+    );
+    final sent = _arguments(host.posts.last)['settings']! as Map<String, Object?>;
+    final sentValue = sent['value']! as Map<String, Object?>;
+    final sentAnimation = sentValue['animation']! as Map<String, Object?>;
+    final opacity = sentAnimation['opacity_basis_points']!
+        as Map<String, Object?>;
+    expect(opacity['keyframes'], [
+      {
+        'at': {'numerator': 0, 'denominator': 1},
+        'value': 2500,
+        'easing': 'constant',
+      },
+    ]);
   });
 
   test('a write swaps the animation inside the settings it read', () async {

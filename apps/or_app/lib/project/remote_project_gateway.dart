@@ -3387,6 +3387,7 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
     'ease_in_out' => ProjectKeyframeEasing.easeInOut,
     'ease_out_back' => ProjectKeyframeEasing.easeOutBack,
     'ease_out_bounce' => ProjectKeyframeEasing.easeOutBounce,
+    'constant' => ProjectKeyframeEasing.constant,
     _ => ProjectKeyframeEasing.linear,
   };
 

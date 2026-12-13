@@ -1091,8 +1091,9 @@ CLI without a second code path.
   stay on every piece. A caller that sends a *different* settings payload is
   making a deliberate settings edit and keeps the strict bounds of R2, R4 and R5;
   only a payload identical to the clip's own means "this is a timing edit".
-- **R7** The six easings are a closed set with stable wire names: `linear`,
-  `ease_in`, `ease_out`, `ease_in_out`, `ease_out_back`, `ease_out_bounce`.
+- **R7** The seven easings are a closed set with stable wire names: `linear`,
+  `ease_in`, `ease_out`, `ease_in_out`, `ease_out_back`, `ease_out_bounce`,
+  `constant` (a hold that steps at the next keyframe).
   Interpolation may overshoot the target on `ease_out_back`; opacity and scale are
   clamped at render time.
 - **R8** Before the first and after the last keyframe a channel holds the nearest

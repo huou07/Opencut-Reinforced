@@ -3311,16 +3311,24 @@ pub enum KeyframeEasing {
     EaseOutBack,
     /// Bounces a few times before resting on the target.
     EaseOutBounce,
+    /// Holds the earlier keyframe's value until the next one, then steps to it.
+    ///
+    /// A step is how a counter digit or a typewriter reveal moves: nothing travels
+    /// between the two points, so there is nothing to smooth. The same easing
+    /// also holds across a partial segment cut from a ramp, which is why it is a
+    /// first-class easing rather than a flag on the keyframe.
+    Constant,
 }
 
 impl KeyframeEasing {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Linear,
         Self::EaseIn,
         Self::EaseOut,
         Self::EaseInOut,
         Self::EaseOutBack,
         Self::EaseOutBounce,
+        Self::Constant,
     ];
 
     pub const fn wire_name(self) -> &'static str {
@@ -3331,6 +3339,7 @@ impl KeyframeEasing {
             Self::EaseInOut => "ease_in_out",
             Self::EaseOutBack => "ease_out_back",
             Self::EaseOutBounce => "ease_out_bounce",
+            Self::Constant => "constant",
         }
     }
 
@@ -3358,6 +3367,10 @@ impl KeyframeEasing {
                 const C1: f64 = 1.701_58;
                 const C3: f64 = C1 + 1.0;
                 1.0 + C3 * (t - 1.0).powi(3) + C1 * (t - 1.0).powi(2)
+            }
+            // A hold: every fraction but the end is still the earlier value.
+            Self::Constant => {
+                if permille >= 1_000 { 1.0 } else { 0.0 }
             }
             Self::EaseOutBounce => {
                 const N1: f64 = 7.562_5;
@@ -7838,6 +7851,19 @@ mod tests {
         for easing in KeyframeEasing::ALL {
             assert_eq!(KeyframeEasing::parse(easing.wire_name()), Some(easing));
         }
+    }
+
+    #[test]
+    fn constant_holds_the_earlier_value_then_steps() {
+        let held = two_keyframes(KeyframeEasing::Constant);
+        // Every fraction before the next keyframe is still the earlier value.
+        assert_eq!(held.sample_at(time(1, 4), 0), 0);
+        assert_eq!(held.sample_at(time(1, 2), 0), 0);
+        assert_eq!(held.sample_at(time(999, 1_000), 0), 0);
+        // At the keyframe itself the value is the one it steps to.
+        assert_eq!(held.sample_at(time(1, 1), 0), 1_000);
+        // Before the first point and after the last, the track still holds.
+        assert_eq!(held.sample_at(time(0, 1), 0), 0);
     }
 
     #[test]

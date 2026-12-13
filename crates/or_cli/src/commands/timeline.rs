@@ -921,7 +921,7 @@ pub(super) fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliE
                 Some(name) => KeyframeEasing::parse(name).ok_or_else(|| {
                     CliError::usage(
                         json,
-                        "--easing must be linear, ease_in, ease_out, ease_in_out, ease_out_back or ease_out_bounce",
+                        "--easing must be linear, ease_in, ease_out, ease_in_out, ease_out_back, ease_out_bounce or constant",
                     )
                 })?,
             };

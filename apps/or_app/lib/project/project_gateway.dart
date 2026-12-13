@@ -3370,7 +3370,8 @@ enum ProjectKeyframeEasing {
   easeOut,
   easeInOut,
   easeOutBack,
-  easeOutBounce;
+  easeOutBounce,
+  constant;
 
   String get wireName => switch (this) {
     ProjectKeyframeEasing.linear => 'linear',
@@ -3379,6 +3380,7 @@ enum ProjectKeyframeEasing {
     ProjectKeyframeEasing.easeInOut => 'ease_in_out',
     ProjectKeyframeEasing.easeOutBack => 'ease_out_back',
     ProjectKeyframeEasing.easeOutBounce => 'ease_out_bounce',
+    ProjectKeyframeEasing.constant => 'constant',
   };
 
   static ProjectKeyframeEasing fromWire(String value) =>
