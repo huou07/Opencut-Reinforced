@@ -124,29 +124,30 @@ still answers `/`, `/app.css` and `/app.js` from the embedded hand-written page 
   and handed to the window's importer; the probe, the catalogue asset and the
   revision check stay in the application crate.
 
-### The export sheet, opened and not yet driven
+### The export sheet starts exports, and they do not land yet
 
-`Control+E` on the page opens the window's export sheet over the same handler the
-window uses, and the sheet is drawn from the same widgets (measured 2026-12-13 on
-the live host at `http://127.0.0.1:8737/`). The sheet is reachable only by
-geometry: while it is open the page's semantics is one `Alert` node over the
-editor, and the sheet's own controls are unlabeled `role="button"` rects. Measured
-rects at 1920×1200:
+`Control+E` on the page opens the window's export sheet (same widget, same
+handler). Its actions are Cancel and Continue; Continue returns the chosen
+profile and the page's export path then runs. Opening it and clicking Continue
+does not error on the page, but **no file appears in the project folder and the
+host log shows no Rust export lines**, so a browser export still does not finish.
+The page's semantics after that click reports "Export complete" with "2 items"
+together with "OR could not read that request. Nothing was changed" — a stale
+banner plus a real refusal, and three requests fail:
 
-| Rect | What it is |
+| Request | Answer |
 |---|---|
-| `726,294 468×613` | the sheet's dialog surface |
-| `750,384 420×44` … `750,620 420×60` | six preset rows, 44 px then 60 px tall |
-| `750,707 148×32` | a small action under the presets |
-| `1005,851 70×32` and `1082,851 88×32` | the two actions at the foot |
+| `GET /api/preview/frame?numerator=875133&denominator=1000000&max_width=1280` | 409 `WEB_PREVIEW_NOT_READY` "the runtime has not published a frame at that position" |
+| `POST /api/query` `timeline.sequence.settings`, schema 1, `{}` (twice) | 409 `INVALID_ARGUMENTS` |
 
-Clicking either foot action closed the sheet without starting a job, so the foot
-rows are not both "start": one is Cancel and the other appears to need a step the
-blind click did not take (a preset row was clicked first and the sheet still
-closed). The route and the download behind the sheet are verified
-(`docs/evidence/2026-12-10/`); driving the sheet itself is still open, and the
-next probe should first click the `750,707 148×32` action and read the editor's
-own status before touching the foot rows.
+The same settings query answered correctly when issued with `curl` right after
+that run, so the refusal is not the query's shape. What is established: the
+sheet's rects (`726,294 468×613` dialog; presets `750,384…620`; foot actions
+`1005,851 70×32` Cancel and `1082,851 88×32` Continue), that Continue closes
+the sheet, and that the job does not start. The next probe is the *page's* export
+path after the sheet returns — the refusal appears there — and the preview-frame
+409 is a separate defect to fix (a poller asking for a frame the runtime has not
+published yet). Recorded 2026-12-14 against host at `219bd43d` + the dev bundle.
 
 ## Where it lives
 
