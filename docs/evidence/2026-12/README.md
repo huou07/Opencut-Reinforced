@@ -1,10 +1,16 @@
 # Evidence — 2026-12
 
-Last reviewed: 2026-12-13
+Last reviewed: 2026-12-14
 
 Scope: every dated receipt written in 2026-12, newest day first. The index for the
 whole tree is [../README.md](../README.md); the reporting vocabulary is in
 [../../operations/verification.md](../../operations/verification.md).
+
+## 2026-12-14
+
+| Receipt | Read it when | Filepath |
+|---|---|---|
+| A keyframe that steps | you are touching keyframe easing, the inspector's easing chips, the `constant` wire value, or wonder why a hold exists beside the six travelling curves | `docs/evidence/2026-12-14/a-keyframe-that-steps.md` |
 
 ## 2026-12-13
 
