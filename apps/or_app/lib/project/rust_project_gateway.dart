@@ -94,6 +94,25 @@ class RustProjectGateway implements ProjectGateway {
       );
 
   @override
+  @override
+  Future<ProjectOtioExport> exportOtio(ProjectSessionHandle session) async {
+    try {
+      final view = await _host(session).exportOtio();
+      return ProjectOtioExport(
+        json: view.json,
+        clips: view.clips.toInt(),
+        gaps: view.gaps.toInt(),
+        complete: view.complete,
+        skipped: [
+          for (final skipped in view.skipped)
+            ProjectOtioSkipped(track: skipped.track, content: skipped.content),
+        ],
+      );
+    } on rust.ProjectBridgeError catch (error) {
+      throw ProjectGatewayException(error.code, error.message);
+    }
+  }
+
   Future<ProjectReadModel> summary(ProjectSessionHandle session) async {
     try {
       return _readModel(await _host(session).summary());

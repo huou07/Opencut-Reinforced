@@ -16,3 +16,20 @@ void downloadFromBrowser(String url) {
   anchor.click();
   anchor.remove();
 }
+
+/// Saves text the page produced without a host file: the bytes never leave the
+/// browser, because the conversion already answered them.
+void downloadTextFromBrowser(String fileName, String contents) {
+  final blob = web.Blob(
+    [contents.toJS].toJS,
+    web.BlobPropertyBag(type: 'application/json'),
+  );
+  final url = web.URL.createObjectURL(blob);
+  final anchor = web.HTMLAnchorElement()
+    ..href = url
+    ..download = fileName;
+  web.document.body?.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  web.URL.revokeObjectURL(url);
+}

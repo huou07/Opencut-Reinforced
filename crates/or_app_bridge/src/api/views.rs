@@ -36,6 +36,25 @@ pub struct ProjectActionResult {
     pub view: Option<ProjectView>,
 }
 
+/// What an OpenTimelineIO export produced.
+///
+/// `skipped` is not a failure: OTIO has no title tool and no compound clip, so
+/// those clips are reported instead of being dropped in silence. `complete` is
+/// the one flag a surface needs to say whether the file carries the whole cut.
+pub struct ProjectOtioExportView {
+    pub json: String,
+    pub clips: u32,
+    pub gaps: u32,
+    pub complete: bool,
+    pub skipped: Vec<ProjectOtioSkippedView>,
+}
+
+/// One clip OTIO could not carry, named by its track and kind.
+pub struct ProjectOtioSkippedView {
+    pub track: String,
+    pub content: String,
+}
+
 /// What a batch relink did, file by file.
 ///
 /// `succeeded` says the batch RAN, not that every file was fixed: a folder that

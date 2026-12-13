@@ -398,6 +398,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   dco_decode_list_project_missing_media_skip_view(dynamic raw);
 
   @protected
+  List<ProjectOtioSkippedView> dco_decode_list_project_otio_skipped_view(
+    dynamic raw,
+  );
+
+  @protected
   List<ProjectSequenceTrackView> dco_decode_list_project_sequence_track_view(
     dynamic raw,
   );
@@ -720,6 +725,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectModelDownloadView dco_decode_project_model_download_view(dynamic raw);
+
+  @protected
+  ProjectOtioExportView dco_decode_project_otio_export_view(dynamic raw);
+
+  @protected
+  ProjectOtioSkippedView dco_decode_project_otio_skipped_view(dynamic raw);
 
   @protected
   ProjectPreviewPreparationView dco_decode_project_preview_preparation_view(
@@ -1387,6 +1398,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   sse_decode_list_project_missing_media_skip_view(SseDeserializer deserializer);
 
   @protected
+  List<ProjectOtioSkippedView> sse_decode_list_project_otio_skipped_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ProjectSequenceTrackView> sse_decode_list_project_sequence_track_view(
     SseDeserializer deserializer,
   );
@@ -1809,6 +1825,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectModelDownloadView sse_decode_project_model_download_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectOtioExportView sse_decode_project_otio_export_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectOtioSkippedView sse_decode_project_otio_skipped_view(
     SseDeserializer deserializer,
   );
 
@@ -2646,6 +2672,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_project_otio_skipped_view(
+    List<ProjectOtioSkippedView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_project_sequence_track_view(
     List<ProjectSequenceTrackView> self,
     SseSerializer serializer,
@@ -3158,6 +3190,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_model_download_view(
     ProjectModelDownloadView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_otio_export_view(
+    ProjectOtioExportView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_otio_skipped_view(
+    ProjectOtioSkippedView self,
     SseSerializer serializer,
   );
 

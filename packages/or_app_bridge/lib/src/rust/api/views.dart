@@ -1169,6 +1169,65 @@ class ProjectModelDownloadView {
           license == other.license;
 }
 
+/// What an OpenTimelineIO export produced.
+///
+/// `skipped` is not a failure: OTIO has no title tool and no compound clip, so
+/// those clips are reported instead of being dropped in silence. `complete` is
+/// the one flag a surface needs to say whether the file carries the whole cut.
+class ProjectOtioExportView {
+  final String json;
+  final int clips;
+  final int gaps;
+  final bool complete;
+  final List<ProjectOtioSkippedView> skipped;
+
+  const ProjectOtioExportView({
+    required this.json,
+    required this.clips,
+    required this.gaps,
+    required this.complete,
+    required this.skipped,
+  });
+
+  @override
+  int get hashCode =>
+      json.hashCode ^
+      clips.hashCode ^
+      gaps.hashCode ^
+      complete.hashCode ^
+      skipped.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectOtioExportView &&
+          runtimeType == other.runtimeType &&
+          json == other.json &&
+          clips == other.clips &&
+          gaps == other.gaps &&
+          complete == other.complete &&
+          skipped == other.skipped;
+}
+
+/// One clip OTIO could not carry, named by its track and kind.
+class ProjectOtioSkippedView {
+  final String track;
+  final String content;
+
+  const ProjectOtioSkippedView({required this.track, required this.content});
+
+  @override
+  int get hashCode => track.hashCode ^ content.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectOtioSkippedView &&
+          runtimeType == other.runtimeType &&
+          track == other.track &&
+          content == other.content;
+}
+
 class ProjectPreviewPreparationView {
   final BigInt? requestId;
   final List<String> sources;

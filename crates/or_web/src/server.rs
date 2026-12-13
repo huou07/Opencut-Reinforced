@@ -582,6 +582,7 @@ fn route(request: &Request, context: &Context) -> Route {
             "/api/close" => Route::Respond(close_session(request, context)),
             "/api/checkpoint" => Route::Respond(checkpoint(context)),
             "/api/media/import" => Route::Respond(import_media(request, context)),
+            "/api/otio/export" => Route::Respond(otio_export(context)),
             "/api/export/start"
             | "/api/export/status"
             | "/api/export/cancel"
@@ -601,6 +602,33 @@ fn route(request: &Request, context: &Context) -> Route {
         "WEB_METHOD_NOT_ALLOWED",
         "that route answers GET and POST only",
     ))
+}
+
+/// The live cut as OpenTimelineIO, for a page that downloads it.
+///
+/// The host owns the conversion; this route only carries the text out. A browser
+/// has no folder to write into, so the page saves the answer as a file.
+fn otio_export(context: &Context) -> Response {
+    match context.host.export_otio() {
+        Ok(export) => {
+            let body = serde_json::json!({
+                "json": export.json,
+                "clips": export.clips,
+                "gaps": export.gaps,
+                "complete": export.is_complete(),
+                "skipped": export
+                    .skipped
+                    .iter()
+                    .map(|skipped| serde_json::json!({
+                        "track": skipped.track,
+                        "content": skipped.content,
+                    }))
+                    .collect::<Vec<_>>(),
+            });
+            Response::json(200, body.to_string().into_bytes())
+        }
+        Err(error) => Response::error(503, "WEB_OTIO_UNAVAILABLE", &error.to_string()),
+    }
 }
 
 /// Imports one file the page names by its host path.

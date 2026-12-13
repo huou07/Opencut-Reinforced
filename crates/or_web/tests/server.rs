@@ -2166,3 +2166,31 @@ fn a_refused_upload_leaves_no_file() {
     );
     assert_eq!(importer.seen().len(), 1);
 }
+
+/// The interchange route carries the host's own conversion: OTIO's version tag
+/// and its report, not a copy assembled by the server.
+#[test]
+fn the_otio_route_writes_the_hosts_own_conversion() {
+    let fixture = Fixture::new("web-otio-export");
+    let server = start(&fixture);
+    let reply = post(server.address(), "/api/otio/export", b"{}");
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let body: serde_json::Value =
+        serde_json::from_slice(&reply.body).expect("the route answers JSON");
+    let json = body["json"].as_str().expect("the timeline text");
+    assert!(
+        json.contains(r#""OTIO_MAJOR_VERSION""#) || json.contains("Timeline.1"),
+        "the answer must be an OTIO document: {json}"
+    );
+    assert_eq!(body["clips"], 0, "an empty project has no clips to write");
+    assert_eq!(body["complete"], true);
+    assert!(
+        body["skipped"].as_array().is_some(),
+        "the report is a list even when it is empty"
+    );
+}

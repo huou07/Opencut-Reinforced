@@ -5,3 +5,7 @@
 /// rather than a user-facing failure.
 void downloadFromBrowser(String url) =>
     throw UnsupportedError('a browser download on a native host');
+
+/// Saves text the page produced, on a host that has no page.
+void downloadTextFromBrowser(String fileName, String contents) =>
+    throw UnsupportedError('a browser download on a native host');

@@ -2490,6 +2490,33 @@ impl ProjectHostHandle {
         }
     }
 
+    /// Writes the live cut as OpenTimelineIO text, reporting what it could not carry.
+    ///
+    /// The document is the project's own; the caller decides where the text goes,
+    /// because a window saves a file and a browser downloads one.
+    pub fn export_otio(&self) -> Result<ProjectOtioExportView, ProjectBridgeError> {
+        let export = self
+            .host
+            .shared_handle()
+            .export_otio()
+            .map_err(host_error)?;
+        let complete = export.is_complete();
+        Ok(ProjectOtioExportView {
+            json: export.json,
+            clips: export.clips as u32,
+            gaps: export.gaps as u32,
+            complete,
+            skipped: export
+                .skipped
+                .into_iter()
+                .map(|skipped| ProjectOtioSkippedView {
+                    track: skipped.track,
+                    content: skipped.content.to_owned(),
+                })
+                .collect(),
+        })
+    }
+
     pub(crate) fn dispatch_command(&self, envelope: CommandEnvelope) -> ProjectActionResult {
         match self
             .host

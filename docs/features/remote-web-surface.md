@@ -72,6 +72,9 @@ switch off releases the port immediately.
 - **Export** — File → Export runs the host's exporter (`POST /api/export/start`) and
   writes where the host writes; the receipt offers **Download**, served back only for
   a destination this surface started (`GET /api/export/download`).
+- **Interchange** — File → Export Timeline as OTIO… downloads the cut as OTIO JSON
+  (`POST /api/otio/export`); the conversion is the host's, and no host file is
+  written by a browser's request.
 - **Live updates** — `GET /api/events` is a server-sent event stream carrying the
   host's own `ProjectChanged`/`ProjectSaved`/`SessionClosing` events, so an edit made
   at the window appears in the page without a reload, and a changed revision reloads

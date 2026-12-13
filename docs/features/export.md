@@ -561,6 +561,13 @@ It is an interchange format, never a second project format: a project opens from
   the library first; one that names nothing is reported as unresolved and its
   clip is skipped rather than placed against the wrong reel.
 
+Both verbs are also in the app. **File → Export Timeline as OTIO…** (and the command
+palette's item of the same name) asks the host to convert the open cut; a window
+writes `<project name>.otio` beside the project, a browser downloads the text, and
+the notice names the clips OTIO could not carry. Importing from the GUI is not
+wired yet — `or project import-otio` is the supported path, and it is the one the
+page's exported file was measured through.
+
 OTIO has no speed, no direction and no freeze, so a clip that does not play its
 source one-for-one is written with the **source span it really reads** and its
 timeline duration in `metadata.or`; reading it back restores both. The round trip

@@ -1533,6 +1533,7 @@ class _AppShellState extends State<AppShell> {
                 onOpenProject: _openProject,
                 onSaveProject: _saveProject,
                 onExport: () => unawaited(_startExport()),
+                onExportOtio: () => unawaited(_exportOtio()),
                 onUndo: _undoProject,
                 onRedo: _redoProject,
                 onCloseProject: () => unawaited(_closeProject()),
@@ -2337,6 +2338,11 @@ class _AppShellState extends State<AppShell> {
             label: 'Add Marker at Playhead',
             onSelected: () => _editorKey.currentState?.addMarkerAtPlayhead(),
           ),
+          if (widget.projectFilePicker.supportsExport)
+            CommandPaletteAction(
+              label: 'Export Timeline as OTIO…',
+              onSelected: () => unawaited(_exportOtio()),
+            ),
           if (widget.projectFilePicker.supportsMediaImport) ...[
             CommandPaletteAction(
               label: 'Import Media…',
@@ -3874,7 +3880,15 @@ class _AppShellState extends State<AppShell> {
 
   bool _checkFileLifecycleAvailable() {
     if (widget.projectFilePicker.isSupported) return true;
-    _showUnavailable('Project storage is not available on this platform.');
+    // A browser has no project storage of its own — it is a view of the project
+    // the desktop window has open. "Not available" alone would send a person
+    // looking for a switch; the sentence says where the project actually lives.
+    _showUnavailable(
+      kIsWeb
+          ? 'Projects are created and opened in the desktop window; this page '
+                'follows the project that window has open.'
+          : 'Project storage is not available on this platform.',
+    );
     return false;
   }
 
@@ -8095,6 +8109,61 @@ class _AppShellState extends State<AppShell> {
     await _runProjectAction(
       (session, view) => widget.projectGateway.rename(session, view, name),
     );
+  }
+
+  /// Writes the cut as OpenTimelineIO — the tape another editor can import.
+  ///
+  /// The host converts; where the text lands is the surface's question. A window
+  /// writes it beside the project, which is where its exports already go, and a
+  /// browser downloads it, because a page has no disk to write to. The notice
+  /// names what OTIO could not carry: a cut with titles is still worth moving,
+  /// and silence about the holes would be the surprise.
+  Future<void> _exportOtio() async {
+    final session = _activeSession;
+    if (session == null) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final export = await widget.projectGateway.exportOtio(session);
+      if (!mounted) return;
+      final stem = _suggestedProjectFileName(
+        _activeProject?.name ?? 'timeline',
+      ).replaceAll(RegExp(r'\.orproj$'), '');
+      final fileName = '$stem.otio';
+      String? where;
+      if (kIsWeb) {
+        downloadTextFromBrowser(fileName, export.json);
+      } else {
+        final projectPath = _activeProjectPath;
+        if (projectPath == null || projectPath.isEmpty) {
+          _showUnavailable(
+            'The project has no file on disk to write the timeline beside.',
+          );
+          return;
+        }
+        final directory = File(projectPath).parent;
+        final destination = '${directory.path}${Platform.pathSeparator}$fileName';
+        await File(destination).writeAsString(export.json);
+        where = destination;
+      }
+      if (!mounted) return;
+      final holes = export.skipped.isEmpty
+          ? ''
+          : ' OTIO cannot carry ${export.skipped.length} '
+                '${export.skipped.length == 1 ? 'clip' : 'clips'} (titles, captions '
+                'and compound clips); the cut keeps their timing as gaps.';
+      final landed = where == null ? fileName : where;
+      _showUnavailable('Exported $landed$holes');
+    } on ProjectGatewayException catch (error) {
+      if (mounted) _showProjectError(error);
+    } catch (error) {
+      if (mounted) _showUnavailable('PROBE-OTIO-FAILED $error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _importMedia() => _importMediaSources(folder: false);

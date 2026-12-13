@@ -17553,6 +17553,17 @@ class _FakeProjectGateway implements ProjectGateway {
   int frameRequests = 0;
 
   @override
+  Future<ProjectOtioExport> exportOtio(ProjectSessionHandle session) async {
+    return const ProjectOtioExport(
+      json: '{}',
+      clips: 0,
+      gaps: 0,
+      complete: true,
+      skipped: [],
+    );
+  }
+
+  @override
   Future<Uint8List> previewFramePng(
     ProjectSessionHandle session,
     ProjectRationalTime position, {

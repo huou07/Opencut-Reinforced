@@ -4764,6 +4764,40 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
     return summary(RemoteProjectSession(this));
   }
 
+  /// The host converts the cut to OTIO and the page saves the text.
+  ///
+  /// No file is written on the host: a browser downloads what it asked for, and
+  /// the host's disk is not touched by a read-only conversion.
+  @override
+  Future<ProjectOtioExport> exportOtio(ProjectSessionHandle session) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/otio/export', const {});
+    final json = answer['json'];
+    if (json is! String) {
+      throw const ProjectGatewayException(
+        'WEB_BAD_ANSWER',
+        'the host answered without a timeline',
+      );
+    }
+    final skipped = answer['skipped'];
+    return ProjectOtioExport(
+      json: json,
+      clips: (answer['clips'] as int?) ?? 0,
+      gaps: (answer['gaps'] as int?) ?? 0,
+      complete: answer['complete'] == true,
+      skipped: [
+        if (skipped is List)
+          for (final entry in skipped)
+            if (entry is Map<String, Object?>) ...[
+              ProjectOtioSkipped(
+                track: '${entry['track']}',
+                content: '${entry['content']}',
+              ),
+            ],
+      ],
+    );
+  }
+
   /// The summary the window shows, from the answer the handshake already read.
   ///
   /// [ProjectReadModel.descriptorPath] is empty: it is the host's path for the

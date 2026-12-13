@@ -264,6 +264,12 @@ abstract class ProjectHostHandle implements RustOpaqueInterface {
     required int duckMillidecibels,
   });
 
+  /// Writes the live cut as OpenTimelineIO text, reporting what it could not carry.
+  ///
+  /// The document is the project's own; the caller decides where the text goes,
+  /// because a window saves a file and a browser downloads one.
+  Future<ProjectOtioExportView> exportOtio();
+
   Future<ProjectExportJobView> exportStatus({
     required String projectId,
     required String projectInstanceId,

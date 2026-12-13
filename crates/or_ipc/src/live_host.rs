@@ -525,6 +525,16 @@ impl SharedProjectHost {
         Ok(response)
     }
 
+    /// The live document as OpenTimelineIO, from a surface that holds only the
+    /// shared handle.
+    ///
+    /// Same walk and same answer as [`LiveProjectHost::export_otio`]; the two
+    /// exist because a browser surface owns no IPC server.
+    pub fn export_otio(&self) -> Result<or_core::OtioExport, LiveProjectHostError> {
+        let state = self.lock_open()?;
+        Ok(or_core::export_otio(state.session.session().project()))
+    }
+
     /// A host-shaped borrow of the same session, for an API that takes an owning
     /// host.
     ///

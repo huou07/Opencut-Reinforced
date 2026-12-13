@@ -139,3 +139,30 @@ Limits kept on purpose: no folder import from a browser, no drag-and-drop of OS 
 onto the page yet, and a cancelled dialog shows nothing rather than an error. The
 remaining unrouted methods are still listed in
 `docs/architecture/remote-web-shares-the-window.md`.
+
+## Project interchange leaves the editor (same day, after import)
+
+OTIO was a CLI-only capability: `or project export-otio` wrote it, and no window or
+page could. The conversion was already in `or_core::export_otio`, so the work was
+one host method and one surface each, not a second writer.
+
+| Piece | Where | Why |
+|---|---|---|
+| `SharedProjectHost::export_otio` | `crates/or_ipc/src/live_host.rs` | walks the live document and answers `OtioExport`; the browser route and the bridge call the same method |
+| `ProjectHostHandle::export_otio` | `crates/or_app_bridge/src/api/project.rs` | exposes the result to Flutter as `ProjectOtioExportView` (`json`, `clips`, `gaps`, `complete`, `skipped`) |
+| `POST /api/otio/export` | `crates/or_web/src/server.rs` | carries the text out; no host file is written by a page |
+| `ProjectGateway.exportOtio` | `apps/or_app/lib/project/{project_gateway,rust_project_gateway,remote_project_gateway}.dart` | one call; the remote gateway downloads, the Rust one returns the view |
+| File menu + palette item | `apps/or_app/lib/shell/{platform_menus,app_shell}.dart` | a window writes `<project name>.otio` beside the project and names it in the notice; a page downloads it |
+| Text download | `apps/or_app/lib/support/browser_download_{stub,web}.dart` | a blob and an anchor; nothing leaves the browser |
+
+Measured:
+
+| Check | Result |
+|---|---|
+| The route answers the host's document | `POST /api/otio/export` on the live Demo project → `clips: 2`, `complete: true`, `json` starting `{"OTIO_SCHEMA": "Timeline.1"` |
+| A window writes the file | a UI scenario created a project, opened the palette, typed `otio`, pressed Enter: step 11 `wait_label "Exported"` passed and `OTIO desktop.otio` (353 bytes, valid Timeline.1) sat beside the scenario's project |
+| A browser downloads it | command palette → `Export Timeline as OTIO…` in Chromium: download `Demo.otio`, 3 669 bytes, `OTIO_SCHEMA` present |
+| The file is a real cut | `or project import-otio --file /tmp/or-otio-check.orproj --from /tmp/orweb/exported.otio` → `{"clips": 2, "tracks": 2, "skipped": 0, "unresolved": []}`, and `or media list` shows both media imported |
+
+What remains for interchange: importing OTIO from the GUI (the CLI verb is the
+supported path), EDL/XML, and the browser's lack of a chosen destination.

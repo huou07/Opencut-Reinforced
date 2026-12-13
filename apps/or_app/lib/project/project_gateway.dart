@@ -1197,6 +1197,38 @@ class ProjectBusResult {
   final String busId;
 }
 
+/// One clip the interchange format could not carry.
+class ProjectOtioSkipped {
+  const ProjectOtioSkipped({required this.track, required this.content});
+
+  /// The track name the export gave the clip's track, e.g. `V1`.
+  final String track;
+
+  /// What kind of clip it was: `text`, `caption` or `compound`.
+  final String content;
+}
+
+/// A timeline written as OpenTimelineIO text.
+///
+/// `complete` is why this is a result rather than a string: OTIO has no title
+/// tool and no compound clip, so the editor reports what the file does not carry
+/// instead of leaving the person to discover the hole in another application.
+class ProjectOtioExport {
+  const ProjectOtioExport({
+    required this.json,
+    required this.clips,
+    required this.gaps,
+    required this.complete,
+    required this.skipped,
+  });
+
+  final String json;
+  final int clips;
+  final int gaps;
+  final bool complete;
+  final List<ProjectOtioSkipped> skipped;
+}
+
 class ProjectActionResult {
   const ProjectActionResult({
     required this.succeeded,
@@ -4246,6 +4278,13 @@ abstract interface class ProjectGateway {
   Future<ProjectSessionHandle> createProject(String path, String name);
   Future<ProjectSessionHandle> openProject(String path);
   Future<ProjectReadModel> summary(ProjectSessionHandle session);
+
+  /// Writes the live cut as OpenTimelineIO text.
+  ///
+  /// A project format only this editor reads is a cut nobody can move out; the
+  /// text is what another editor imports. The host converts, the surface decides
+  /// where the bytes go: a window saves a file, a browser downloads one.
+  Future<ProjectOtioExport> exportOtio(ProjectSessionHandle session);
   Future<ProjectPreviewState> previewState(ProjectSessionHandle session);
   Future<ProjectPreviewState> previewSeek(
     ProjectSessionHandle session,
