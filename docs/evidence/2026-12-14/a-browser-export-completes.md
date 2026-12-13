@@ -61,3 +61,17 @@ the project: `ffv1` 1280×720 + `pcm_s16le`, 5.000 s, 22,050,438 bytes, the
 delivery receipt naming `matroska_ffv1_pcm_s16le`, quality `quality`, 30/1. So
 FFV1/PCM through Matroska is drivable from the browser and lands where the
 project lives.
+
+## Advanced rows, and a PNG sequence
+
+"Advanced settings" (`824,723`) turns the profile rows into explicit container and
+codec rows at 1920×1200 — `y=563` MP4 video (H.264+AAC), `607` WebM video,
+`651` Matroska lossless, `695` WAV audio, `739` PNG sequence, `811` Quality,
+`855` Faster, `921` the resolution chip (`1080p`), `1092` Cancel/Continue — and
+the toggle's own row becomes "Hide advanced settings" (`841,497`).
+
+Choosing "PNG sequence" there wrote `Demo-frames/` beside the project: 150 frames
+(`frame_000001.png` … `frame_000150.png`, 94 MB), each PNG 1920×1080, plus
+`Demo-frames.plan.json` with `frame_count: 150`, `30/1`, `revision: 32` and the
+clip list. 150 frames at 30 fps is the project's 5.000 s exactly, so the folder
+is a complete image sequence rather than a prefix.

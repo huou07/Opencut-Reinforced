@@ -149,6 +149,10 @@ and the receipt has an empty `aria-label` and its words as children. `OrSnackBar
 now also states the action's label explicitly, and the widget lane pins it, so a
 reader does not have to read a text node.
 
+Advanced settings exposes the container and codec rows explicitly (MP4, WebM,
+Matroska, WAV, PNG sequence, Quality/Faster, the resolution chip); "PNG sequence"
+wrote a complete 150-frame `Demo-frames/` at 1920×1080 with its plan file.
+
 The audio-only row exports too: "Audio only" wrote `Demo.wav` beside the project
 (48 kHz stereo PCM, 5.000 s, mean −23 dB — the mix, not silence).
 
