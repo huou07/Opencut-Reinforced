@@ -101,9 +101,8 @@ Closing a project from the page is the one path that still needs a restart:
 `Close project` (`1069,69`) returns to Home, and the host then answers
 `/api/session` with `WEB_SESSION_CLOSING` ("project host is closing") even after
 the recent row "The project this window has open" is clicked; restarting the
-window reopened `Demo` at revision 38. Reading that row again after the restart
-worked. So the page can *follow* a project but not *switch* one until the closing
-state settles.
+window reopened `Demo` at revision 38 (its session restore). So the page can
+*follow* a project but not *switch* one until the closing state settles.
 
 ## The Audio tool, and the crash that its first click caused
 
