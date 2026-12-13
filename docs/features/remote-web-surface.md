@@ -149,6 +149,9 @@ and the receipt has an empty `aria-label` and its words as children. `OrSnackBar
 now also states the action's label explicitly, and the widget lane pins it, so a
 reader does not have to read a text node.
 
+The audio-only row exports too: "Audio only" wrote `Demo.wav` beside the project
+(48 kHz stereo PCM, 5.000 s, mean −23 dB — the mix, not silence).
+
 The sheet's rows, named by that text and measured 2026-12-14 at 1920×1200 in the
 `726,294 468×613` dialog: `y=384` "Share or upload" (MP4 1080p), `428` "Smaller
 file" (WebM 1080p), `472` "Highest quality" (MP4 at project resolution), `516`

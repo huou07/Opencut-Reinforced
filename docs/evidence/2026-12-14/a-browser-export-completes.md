@@ -40,3 +40,14 @@ VP9 1920×1080 + Opus, 5.008 s, 1,546,450 bytes, its delivery receipt
 `libvpx-vp9`. So the browser drives a non-default profile through the same sheet
 and the same export path; the default H.264 run above and this one share the
 code path.
+
+## Audio only, through the same sheet
+
+Choosing "Audio only" (WAV) — its row moved to `960,590` once the sheet selected
+it, Continue stayed at `1126,867` — wrote `Demo.wav` beside the project
+(2026-12-14 03:19): `pcm_s16le`, 48 kHz stereo, 16-bit, 5.000 s, 960,078 bytes,
+`volumedetect` mean −23.0 dB / max −14.6 dB, so the mix carries the timeline's
+sound rather than silence. No `.delivery.json` accompanies a stem, and this run
+did not see the receipt's Download action before it expired: the file is the hậu
+quả that proves the export, and the download route itself was verified on the
+MP4 delivery.
