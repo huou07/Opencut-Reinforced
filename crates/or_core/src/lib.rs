@@ -138,8 +138,9 @@ pub use media_artifacts::{
 };
 pub use media_helpers::{
     FFMPEG_PATH_ENVIRONMENT_VARIABLE, FFPROBE_PATH_ENVIRONMENT_VARIABLE, HelperProvenance,
-    ffmpeg_executable, ffmpeg_provenance, ffprobe_executable, helper_provenance,
-    packaged_helper_directory, resolve_helper_executable,
+    ffmpeg_executable, ffmpeg_provenance, ffmpeg_program_named_by_environment, ffprobe_executable,
+    ffprobe_program_named_by_environment, helper_provenance, packaged_helper_directory,
+    resolve_helper_executable,
 };
 pub use media_import::{
     MediaImportError, prepare_media_import, prepare_media_import_from_probe,

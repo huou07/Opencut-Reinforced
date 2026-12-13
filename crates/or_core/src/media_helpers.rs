@@ -117,6 +117,21 @@ fn helper_file_name(binary_name: &str) -> String {
     }
 }
 
+/// Whether the environment names the `ffprobe` program this process must use.
+///
+/// An explicit override is the operator saying "inspect files with this one",
+/// and it has to beat the in-process reader for the same reason it beats the
+/// packaged sibling: a caller who named a program gets that program, including
+/// the canned answer a test lane installs on a machine with no real media.
+pub fn ffprobe_program_named_by_environment() -> bool {
+    env::var_os(FFPROBE_PATH_ENVIRONMENT_VARIABLE).is_some_and(|value| !value.is_empty())
+}
+
+/// The same question for `ffmpeg`.
+pub fn ffmpeg_program_named_by_environment() -> bool {
+    env::var_os(FFMPEG_PATH_ENVIRONMENT_VARIABLE).is_some_and(|value| !value.is_empty())
+}
+
 /// Resolves the `ffprobe` program: override, packaged sibling, or `PATH`.
 pub fn ffprobe_executable() -> PathBuf {
     resolve_helper_executable(

@@ -728,7 +728,14 @@ fn generate_artifact(
     if context.is_cancelled() {
         return Err(MediaArtifactErrorCode::Cancelled);
     }
-    let bytes = match IN_PROCESS_ARTIFACTS.get() {
+    // A named program wins over the linked runtime, for the same reason the
+    // probe override does: the caller who named one gets that one.
+    let in_process = if crate::media_helpers::ffmpeg_program_named_by_environment() {
+        None
+    } else {
+        IN_PROCESS_ARTIFACTS.get()
+    };
+    let bytes = match in_process {
         Some(artifacts) => {
             let drawn = artifacts
                 .picture(source, kind, &|| context.is_cancelled())

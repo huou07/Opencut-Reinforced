@@ -162,6 +162,12 @@ pub fn in_process_probe_installed() -> bool {
 }
 
 fn in_process_probe_output(path: &Path) -> Option<Result<Vec<u8>, MediaProbeError>> {
+    // A named program wins over the linked runtime: `OR_FFPROBE_PATH` is a
+    // deliberate configuration, and it is how a test lane answers with canned
+    // metadata on a machine that has no real media.
+    if crate::media_helpers::ffprobe_program_named_by_environment() {
+        return None;
+    }
     IN_PROCESS_PROBE.get().map(|probe| {
         probe.probe(path).map_err(|diagnostic| {
             MediaProbeError::with_diagnostic(
