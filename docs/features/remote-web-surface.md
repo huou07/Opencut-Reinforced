@@ -138,13 +138,16 @@ tests `event.buttons & kSecondaryMouseButton`
 (`apps/or_app/lib/screens/editor_timeline_panel.dart:4135`), so a delivered secondary
 pointer event would reach it.
 
-The likeliest explanation is the probe's own harness: every measurement here enabled
-the page's semantics overlay first (clicking `flt-semantics-placeholder`) so labels
-could be read, and with that overlay on, clicks are translated into semantics
-actions — a primary click still selects, but a secondary click has no semantics
-action to carry it. Whether right-click works for a person using a normal browser
-(no screen reader, no semantics overlay) is therefore still unmeasured, and so is the
-Clip actions button, which no node labels.
+The harness was the first suspect: every earlier measurement enabled the page's
+semantics overlay first (clicking `flt-semantics-placeholder`) so labels could be
+read, and that overlay translates clicks into semantics actions with no secondary
+action. A run that right-clicked **before** enabling semantics, at the point a
+primary click is known to select (`528,901`), then enabled semantics to read the
+result, still found no menu rows (2026-12-14). So the overlay is not the whole
+explanation, and a later at-a-normal-point run without any overlay (`528,880`) also
+opened nothing. The page's secondary click is simply not reaching the lane's
+listener; why is still unmeasured, and so is the Clip actions button, which no node
+labels. The page's primary path — select a clip, then use the inspector — works.
 
 ## What it deliberately does not do
 
