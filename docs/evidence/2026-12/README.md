@@ -270,3 +270,4 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 | two layers one pass and why it cannot be | Row 234 ended with a sentence I wrote the same day: merging two layers needs ONE pass that composites them in… | `docs/evidence/2026-12-01/two-layers-one-pass-and-why-it-cannot-be.md` |
 | 2026-12-04 | all three hosts run the whole gate | Debian/Windows/macOS at one commit; the detached-child log defect and the hook's missing Windows branch |
 | 2026-12-04 | three controls that reached nothing | four effect kinds no lane could reach, a saved transition that could not be forgotten, and a sequence drill-in drawn behind the Media tab |
+| 2026-12-14 | the native journey still passes | `run_linux_ui_preflight.py` builds the debug bundle and drives the real Rust state under Xvfb: PASS on `d17ada6c`, one journey, 8 s |
