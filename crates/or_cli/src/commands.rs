@@ -5844,9 +5844,12 @@ fn run_workspace(args: &[OsString], json: bool) -> Result<String, CliError> {
         "inspect" => {
             let options = Options::parse(&args[1..], &["--root"], &[], json)?;
             let root = required_path(&options, "--root", json)?;
-            let workspace = or_core::load_workspace(&root).map_err(|error| {
-                CliError::usage(json, format!("workspace could not be read: {error}"))
-            })?;
+            // `CliError::workspace` and not `usage`: a root with no manifest
+            // answered `INVALID_ARGUMENTS`, telling a caller to check arguments
+            // that were right. Its own IO error names the file the OS could not
+            // open.
+            let workspace =
+                or_core::load_workspace(&root).map_err(|error| CliError::workspace(error, json))?;
             if json {
                 let groups: Vec<_> = workspace
                     .groups
@@ -5897,9 +5900,12 @@ fn run_workspace(args: &[OsString], json: bool) -> Result<String, CliError> {
         "scan" => {
             let options = Options::parse(&args[1..], &["--root"], &[], json)?;
             let root = required_path(&options, "--root", json)?;
-            let workspace = or_core::load_workspace(&root).map_err(|error| {
-                CliError::usage(json, format!("workspace could not be read: {error}"))
-            })?;
+            // `CliError::workspace` and not `usage`: a root with no manifest
+            // answered `INVALID_ARGUMENTS`, telling a caller to check arguments
+            // that were right. Its own IO error names the file the OS could not
+            // open.
+            let workspace =
+                or_core::load_workspace(&root).map_err(|error| CliError::workspace(error, json))?;
             let findings = or_core::scan_workspace(&root, &workspace);
             if json {
                 return Ok(json_string(json!({

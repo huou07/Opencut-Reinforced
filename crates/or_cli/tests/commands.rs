@@ -29,6 +29,36 @@ fn spawn(args: &[&str]) -> Output {
         .expect("run or executable")
 }
 
+/// A root with no workspace names the manifest it looked for, and does not blame
+/// the arguments: `INVALID_ARGUMENTS` sent a caller to re-check a `--root` that
+/// was exactly what they meant to inspect.
+#[test]
+fn a_root_with_no_workspace_names_the_file_it_looked_for() {
+    let root = std::env::temp_dir().join(format!("or-no-workspace-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let output = spawn(&[
+        "workspace",
+        "inspect",
+        "--root",
+        root.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(
+        output.status.code(),
+        Some(4),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let value: Value = serde_json::from_slice(&output.stdout).expect("a JSON refusal");
+    assert_eq!(value["error"]["code"], "IO_ERROR");
+    let message = value["error"]["message"].as_str().expect("a message");
+    assert!(
+        message.contains("workspace.json"),
+        "the refusal names the manifest it looked for: {message}"
+    );
+}
+
 /// A file the verb could not open is named in the refusal.
 ///
 /// `project receipt --sidecar missing.json` answered "No such file or directory

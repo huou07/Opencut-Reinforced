@@ -465,7 +465,11 @@ impl Workspace {
 /// Reads the workspace whose root is `root`, validating it before returning.
 pub fn load_workspace(root: &Path) -> Result<Workspace, WorkspaceError> {
     let path = Workspace::manifest_path(root);
-    let bytes = std::fs::read(&path).map_err(|error| WorkspaceError::Io(error.to_string()))?;
+    // The path travels with the reason: `WorkspaceError::Io` is displayed as
+    // "the workspace file could not be reached", and a reader who cannot see
+    // WHICH file is looking at a workspace with no manifest and no next step.
+    let bytes = std::fs::read(&path)
+        .map_err(|error| WorkspaceError::Io(format!("{}: {error}", path.display())))?;
     if bytes.len() as u64 > MAX_WORKSPACE_FILE_BYTES {
         return Err(WorkspaceError::ManifestTooLarge {
             max_bytes: MAX_WORKSPACE_FILE_BYTES,
@@ -490,7 +494,7 @@ pub fn save_workspace(root: &Path, workspace: &Workspace) -> Result<(), Workspac
     }
     let path = Workspace::manifest_path(root);
     crate::project_storage::atomic_replace_bytes(&path, encoded.as_bytes())
-        .map_err(|error| WorkspaceError::Io(error.to_string()))
+        .map_err(|error| WorkspaceError::Io(format!("{}: {error}", path.display())))
 }
 
 /// One thing `scan_workspace` found wrong with a workspace on disk.
