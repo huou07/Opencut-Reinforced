@@ -440,6 +440,12 @@ desktop window is unchanged; this arm is web-only.
   probe's key press produced nothing, which is more likely a focus/aim problem than a
   missing binding. The Export-formats panel it holds is therefore still unmeasured
   from a browser rather than known missing.
+- **A probe must switch the page's semantics on, and a placeholder click alone is
+  not enough.** The served page carries no `flt-semantics` DOM until the browser asks
+  for the accessibility tree: click the `flt-semantics-placeholder`, then also call
+  `Accessibility.enable` / `Accessibility.getFullAXTree` over CDP. A run that skipped
+  the CDP half saw zero labelled nodes and read that as "the page has no Settings",
+  which is the same class of mistake as reading a missing label as a missing control.
 - **No secondary-click clip menu.** A trusted right click on the clip lane
   (`playwright mouse.click(528, 900, {button: 'right'})`) opens no menu, and a
   `contextmenu` dispatch on the semantics layer opens none either; the menu is only
