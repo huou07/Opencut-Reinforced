@@ -6062,8 +6062,14 @@ class _AppShellState extends State<AppShell> {
     }
     if (!mounted) return null;
     final simple = settings.simpleMode;
+    // A browser downloads ONE file. A PNG sequence publishes a folder on the
+    // host, and the download route serves the path an export wrote — a folder
+    // there is not something a page can save, so offering the format would end
+    // in a receipt whose download answers an error. The desktop sheet keeps it.
+    final webCannotCarry = kIsWeb;
     final profiles = ExportProfile.available
         .where(capability.supports)
+        .where((profile) => !webCannotCarry || !profile.writesDirectory)
         .toList(growable: false);
     if (profiles.isEmpty) return null;
     final platformDefault = capability.preferredProfile;
@@ -6302,13 +6308,30 @@ class _AppShellState extends State<AppShell> {
                     children: [
                       if (simple) ...[
                         const ExportDialogSection('What is this for?'),
-                        for (final option in _ExportIntent.values)
+                        for (final option in _ExportIntent.values.where(
+                          (option) =>
+                              !webCannotCarry || option != _ExportIntent.sequence,
+                        ))
                           ExportChoiceTile(
                             key: ValueKey('export-intent-${option.name}'),
                             title: option.title(platformDefault),
                             subtitle: option.detail(platformDefault),
                             selected: intent == option,
                             onTap: () => pickIntent(option),
+                          ),
+                        if (webCannotCarry)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              'A PNG sequence writes a folder on the host, which a '
+                              'browser download cannot carry. Export it from the '
+                              'desktop app.',
+                              key: const ValueKey('export-web-folder-note'),
+                              style: const TextStyle(
+                                color: OrColors.textSecondary,
+                                fontSize: OrType.metadataSize,
+                              ),
+                            ),
                           ),
                         const SizedBox(height: OrSpacing.x2),
                         Text(
