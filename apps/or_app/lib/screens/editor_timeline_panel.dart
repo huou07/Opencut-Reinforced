@@ -1410,28 +1410,39 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                   icon: const Icon(Icons.account_tree_outlined, size: 15),
                   label: const Text('Sequence contents'),
                 ),
-              Builder(
-                builder: (buttonContext) => IconButton(
-                  key: const ValueKey('timeline-selection-actions'),
-                  tooltip: 'Clip actions',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: selectedTrack == null
-                      ? null
-                      : () {
-                          final box =
-                              buttonContext.findRenderObject() as RenderBox?;
-                          final position = box == null
-                              ? Offset.zero
-                              : box.localToGlobal(box.size.center(Offset.zero));
-                          unawaited(
-                            _showClipMenu(
-                              selectedTrack,
-                              selectedClip,
-                              position,
-                            ),
-                          );
-                        },
-                  icon: const Icon(Icons.more_horiz, size: 16),
+              // A browser exposes a tooltip as a message on an unnamed node, so the
+              // strip's menu button had no name for a screen reader or a probe (the
+              // page's secondary click does not open the same menu; measured
+              // 2026-12-14). Label the control the way the drill-in's way out is
+              // labelled, so one primary tap reaches the menu on every surface.
+              Semantics(
+                button: true,
+                label: 'Clip actions',
+                child: Builder(
+                  builder: (buttonContext) => IconButton(
+                    key: const ValueKey('timeline-selection-actions'),
+                    tooltip: 'Clip actions',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: selectedTrack == null
+                        ? null
+                        : () {
+                            final box =
+                                buttonContext.findRenderObject() as RenderBox?;
+                            final position = box == null
+                                ? Offset.zero
+                                : box.localToGlobal(
+                                    box.size.center(Offset.zero),
+                                  );
+                            unawaited(
+                              _showClipMenu(
+                                selectedTrack,
+                                selectedClip,
+                                position,
+                              ),
+                            );
+                          },
+                    icon: const Icon(Icons.more_horiz, size: 16),
+                  ),
                 ),
               ),
               IconButton(

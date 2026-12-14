@@ -4299,6 +4299,10 @@ void main() {
       find.byKey(const ValueKey('timeline-selection-actions')),
       findsOneWidget,
     );
+    // A browser exposes an icon button's tooltip as a message on an unnamed node,
+    // and the page's secondary click does not open this menu (measured
+    // 2026-12-14), so the strip's actions button must answer to its name.
+    expect(find.bySemanticsLabel('Clip actions'), findsOneWidget);
     handle.dispose();
   });
 

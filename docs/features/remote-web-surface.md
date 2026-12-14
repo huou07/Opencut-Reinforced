@@ -214,8 +214,14 @@ primary click is known to select (`528,901`), then enabled semantics to read the
 result, still found no menu rows (2026-12-14). So the overlay is not the whole
 explanation, and a later at-a-normal-point run without any overlay (`528,880`) also
 opened nothing. The page's secondary click is simply not reaching the lane's
-listener; why is still unmeasured, and so is the Clip actions button, which no node
-labels. The page's primary path — select a clip, then use the inspector — works.
+listener; why is still unmeasured. The menu is still reachable with a primary
+tap: the strip's **Clip actions** button is now wrapped in
+`Semantics(button: true, label: 'Clip actions')` (the same treatment the drill-in's
+way out got), and the live page (2026-12-14, after this change) lists it as a node
+named `Clip actions`, and a click on it opens the real menu — `Duplicate`, `Delete`,
+`Ripple delete`, `Advanced clip actions…`, with `Split at playhead` disabled while
+the playhead is at the clip's edge
+(`docs/evidence/2026-12-14/the-clip-actions-menu-opens-from-the-page.md`).
 
 ## What it deliberately does not do
 
