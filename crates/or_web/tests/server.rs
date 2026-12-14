@@ -851,6 +851,27 @@ fn every_command_id_the_page_sends_is_one_the_core_publishes() {
     );
 }
 
+/// The page has no verb for opening or switching a project, and that absence is
+/// the product's answer rather than an omission.
+///
+/// A browser follows the project the desktop window has open (see
+/// `docs/features/remote-web-surface.md`). If a command named `project.open` ever
+/// appeared in the catalogue without a host-side lifecycle behind it, the page
+/// would find a verb that cannot do what it says. Pinning the absence here means
+/// adding one is a deliberate change: this test fails, the docs and the gateway
+/// have to be updated together.
+#[test]
+fn the_page_has_no_command_that_opens_a_project() {
+    for id in ["project.open", "project.switch", "project.load"] {
+        assert!(
+            !or_core::command_catalog()
+                .iter()
+                .any(|descriptor| descriptor.id == id),
+            "`{id}` is published, but no host lifecycle executes it yet"
+        );
+    }
+}
+
 /// Every command id the PAGE'S OWN GATEWAY sends is one the core publishes.
 ///
 /// `apps/or_app/lib/project/remote_project_gateway.dart` is the browser's client, and a
