@@ -1,6 +1,6 @@
 # Feature — Export
 
-Last reviewed: 2026-12-13
+Last reviewed: 2026-12-14
 
 Scope: turning a project into a playable file — profiles, job behaviour, failure
 semantics, and how an export is validated.
@@ -84,6 +84,16 @@ frames, so a resolution dropdown and an encoder line would be describing work
 that will not happen — and replaces them with the format the file will carry.
 `ExportProfile.writesVideo` is the single answer both the dialog and the summary
 read, so a new profile cannot be half-handled.
+
+**FLAC and MP3 are not offered, and that is a build fact rather than an omission
+of the sheet.** The packaged FFmpeg is configured from an explicit allowlist
+(`scripts/build_linux_ffmpeg.sh`): it carries the FLAC and MP3 *decoders* — those
+files import and decode — but no `flac` encoder or muxer and no `libmp3lame`, and
+the export path has no audio-only branch except the WAV writer. Adding FLAC means
+the `flac` muxer plus its native encoder in the allowlist and a second audio-only
+writer path; MP3 additionally means a new build dependency. Measured from the
+rebuilt prefix on 2026-12-14: neither appears under `ffmpeg -encoders` or
+`-muxers`, while both decoders are listed.
 
 ### Image sequence
 
