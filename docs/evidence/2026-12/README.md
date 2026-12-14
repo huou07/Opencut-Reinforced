@@ -10,6 +10,7 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 
 | Receipt | Read it when | Filepath |
 |---|---|---|
+| The acceptance gate caught two regressions | you are judging whether `scripts/acceptance.sh` earns its runtime; the ProRes commit turned `.mov` into a format (so a CLI case stopped testing a missing profile) and added a sixth capability row, and both were caught and fixed | `docs/evidence/2026-12-14/acceptance-caught-two-regressions.md` |
 | A sequence created from the page | you are changing the sequence picker, the New sequence dialog, or a page probe; a browser creates a sequence and the picker lists it, placement is still open | `docs/evidence/2026-12-14/a-sequence-created-from-the-page.md` |
 | ProRes in QuickTime from the page | you are touching the ProRes profile, the FFmpeg export allowlist, or the export sheet's format rows; the page exports a 10 s 1080p file that `ffprobe` reads as prores/yuv422p10le + pcm_s16le | `docs/evidence/2026-12-14/prores-in-quicktime-from-the-page.md` |
 | The Clip actions menu opens from the page | you are changing the selection strip, its semantics, or the page's pointer routes; a live page names the button `Clip actions` and one click opens Duplicate/Delete/Ripple delete/Advanced | `docs/evidence/2026-12-14/the-clip-actions-menu-opens-from-the-page.md` |
