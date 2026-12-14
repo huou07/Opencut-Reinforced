@@ -2756,7 +2756,14 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   onReloadSequence: _openSequence == null
                       ? null
                       : _reloadOpenSequence,
-                  onCloseSequence: _openSequence == null
+                  // Offered whenever the panel is showing a drill-in, not only
+                  // when the read succeeded: a sequence removed in another
+                  // window left the error state with no way back — the panel
+                  // named the problem and the only exit it has was gone
+                  // (measured on the served editor 2026-12-15, where the
+                  // media library was reachable only after a project reload).
+                  onCloseSequence:
+                      _openSequence == null && _openSequenceError == null
                       ? null
                       : _closeSequenceContents,
                   onRemoveOpenSequence:

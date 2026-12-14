@@ -53,12 +53,31 @@ broken editor.
 - The panel's insert gate turned on within ~30 s of load: `insert=true
   match=true preview=true`.
 
+## The trap beside it: a failed drill-in had no way out
+
+The panel draws `SequenceContentsPanel` when `sequence != null || sequenceError
+!= null`. The close control's handler was wired as
+`onCloseSequence: _openSequence == null ? null : _closeSequenceContents`, so the
+**error** state (a sequence removed in another window) rendered a panel naming
+the problem with no close button at all — the page was stuck in that panel, which
+is why the media library was unreachable there. The handler is now offered
+whenever either field is set, and
+`apps/or_app/test/sequence_drill_in_exit_test.dart` proves the error state still
+shows `sequence-contents-close` and that tapping it calls the handler.
+
 ## Still open
 
-Pressing "Add to Timeline" in the live page was not completed: the media panel's
-rows did not present semantics nodes in the state the page restored into (the
-panel's left column drew, but no row node appeared), and the command palette's
-`Show Media Panel` entry was selected by typing and Enter without the panel
-appearing. The next probe should drive the panel from a known state (desktop
-window first, then the same tab on the page) and read the row node's rect before
-clicking.
+Pressing "Add to Timeline" in the live page was not completed. With the drill-in
+exit fixed, the page reaches the media library (rows at `tiny_still.tiff`
+`x=8 y=379 304×57`), but:
+
+- the three action buttons (drag handle, Add to Timeline, actions menu) produce
+  **no semantics nodes** inside the row — the row's only node is the metadata
+  tooltip, `role=button`, spanning the whole card;
+- clicks at x = 270…312 on the row's centre line (the painted band where the
+  icons sit faintly at `x≈300`, `y≈397…403`) opened nothing.
+
+So the row is reachable, its actions are not yet. The next probe should render
+the same row on the desktop window, screenshot it at the same size and compare
+whether the icons paint there — that separates "web-only paint" from "the card
+still paints its actions under a merged node".
