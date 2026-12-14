@@ -307,9 +307,12 @@ browser cannot save would end in a receipt whose download cannot work; the
 desktop sheet keeps the format. Measured on the served sheet at `1280×1080` on
 2026-12-14: semantics came up only after the `flt-semantics-placeholder` was
 clicked from page script (`el.click()`), not after a Playwright tap or a CDP
-`Accessibility.enable`; the sheet then had no label matching `Image sequence`,
-and the folder note ("A PNG sequence writes a folder on the host, which a browser
-download cannot carry…") was present.
+`Accessibility.enable`. The sheet then held 23 rows in simple mode; clicking the
+`Advanced settings` node (its centre measured at `504,653`) grew it to 35 rows,
+and the toggle's text became `Hide advanced settings`. Neither mode had a row
+named `Image sequence` or `PNG sequence`, `Keep every pixel` stayed present, and
+the folder note ("A PNG sequence writes a folder on the host, which a browser
+download cannot carry…") stayed visible in both.
 
 The File menu drives project interchange from the page: "Export Timeline as
 OTIO…" downloads an OTIO timeline with the tracks and frame counts (verified).
