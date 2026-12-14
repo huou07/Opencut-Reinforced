@@ -361,18 +361,22 @@ Still open: a `GET /api/preview/frame` for a position the runtime has not
 published yet answers 409 `WEB_PREVIEW_NOT_READY`; the page treats it as a
 refresh, but it is a request the page need not make.
 
-## A library row ignores a remote click (2026-12-14)
+## A library row is not a tap target (corrected 2026-12-14)
 
 The page's Play button moves the playhead when clicked from Playwright
-(`00:00:00:00` → `00:00:02:23`), so pointer input reaches the served editor. Media rows
-do not: clicking `tiny_still.tiff`'s name at `(112–343, 191–203)`, the thumbnail band
-left of it, or the row's second line left the inspector empty and the video track at
-`V1 · 2 clips`, so the stills stay in the library. The semantics tree came up empty on
-this build (0 `flt-semantics` nodes after the placeholder click), so a row is
-unreachable by label either. Inserting a still from the browser is unverified; the
-next probe should read the row's own gesture target rather than guess coordinates —
-the `Add to Timeline` control at
-`apps/or_app/lib/screens/editor_media_library.dart:683` is a button, not a row tap.
+(`00:00:00:00` → `00:00:02:23`), so pointer input reaches the served editor. A media
+**row** has no tap handler at all: clicking `tiny_still.tiff`'s name at
+`(112–343, 191–203)`, the thumbnail band left of it, or the row's second line selects
+nothing (the inspector stays empty and the video track at `V1 · 2 clips`) because
+insertion is a button, not a row gesture —
+`EditorMediaLibraryItem` exposes `media-add-timeline-<id>` (`Icons.playlist_add_outlined`,
+tooltip `Add to Timeline`) plus a drag handle and the `media-actions-<id>` menu
+(`apps/or_app/lib/screens/editor_media_library.dart:683`). Coordinate probes along the
+row at x = 360, 390, 420, 450, 480, 510, 1120, 1150, 1180 and 1200 also changed
+nothing, and Flutter web's semantics tree stayed empty on this build (0
+`flt-semantics` nodes), so `Add to Timeline` was never actually pressed: inserting a
+still from the browser remains **unverified**, with the button key as the exact target
+for the next probe.
 
 ## Where it lives
 
