@@ -5148,7 +5148,9 @@ fn export_verbs_reject_missing_or_malformed_arguments() {
     let dir = std::env::temp_dir();
     let attach = dir.join("never.json");
     let video = dir.join("never.mp4");
-    let movie = dir.join("never.mov");
+    // An extension no profile claims: `.mov` is now ProRes, so a `.mov`
+    // destination without `--profile` is a format, not a missing one.
+    let odd_format = dir.join("never.avi");
     assert_cli_error(
         paths_args(
             &["export", "start"],
@@ -5187,7 +5189,7 @@ fn export_verbs_reject_missing_or_malformed_arguments() {
     assert_cli_error(
         paths_args(
             &["export", "start"],
-            &[("--attach", &attach), ("--destination", &movie)],
+            &[("--attach", &attach), ("--destination", &odd_format)],
             &["--json"],
         ),
         2,
