@@ -3534,6 +3534,7 @@ pub fn export_capabilities() -> ExportCapabilityView {
         or_media::FfmpegExportProfile::Mp4H264Aac => "mp4_h264_aac",
         or_media::FfmpegExportProfile::WebmVp9Opus => "webm_vp9_opus",
         or_media::FfmpegExportProfile::MatroskaFfv1PcmS16le => "matroska_ffv1_pcm_s16le",
+        or_media::FfmpegExportProfile::ProresMovPcmS16le => "prores_mov_pcm_s16le",
     };
     ExportCapabilityView {
         h264_encoder: capability.h264_encoder,
@@ -3541,6 +3542,7 @@ pub fn export_capabilities() -> ExportCapabilityView {
         mp4_available: capability.mp4_available,
         webm_available: capability.webm_available,
         lossless_available: capability.lossless_available,
+        prores_available: capability.prores_available,
         preferred_profile: preferred_profile.to_owned(),
     }
 }

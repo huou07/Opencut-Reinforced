@@ -241,6 +241,19 @@ pub fn export_size_bound(
             let audio = audio_bitrate(profile).saturating_mul(seconds) / 8;
             Some(video.saturating_add(audio))
         }
+        crate::ExportProfile::ProresMovPcmS16le => {
+            // ProRes 422 HQ is intra-only and its rate is dominated by the
+            // picture, not by motion: Apple's own figures put 1080p30 near
+            // 220 Mbps. Half a byte per pixel is above that (a 1080p30 frame at
+            // 220 Mbps is ~0.29 bytes per pixel) and stays a bound rather than
+            // a prediction, matching how the lossless arm works.
+            let per_frame = pixels / 2;
+            Some(
+                per_frame
+                    .saturating_mul(frames)
+                    .saturating_add(audio_bitrate(profile).saturating_mul(seconds) / 8),
+            )
+        }
     }
 }
 
@@ -278,9 +291,9 @@ pub fn video_bitrate(width: u32, height: u32, quality: ExportQuality) -> u64 {
 /// rather than a target: 48 kHz stereo S16LE is 1 536 000 bits per second.
 pub fn audio_bitrate(profile: crate::ExportProfile) -> u64 {
     match profile {
-        crate::ExportProfile::MatroskaFfv1PcmS16le | crate::ExportProfile::WavPcmS16le => {
-            48_000 * 2 * 16
-        }
+        crate::ExportProfile::MatroskaFfv1PcmS16le
+        | crate::ExportProfile::WavPcmS16le
+        | crate::ExportProfile::ProresMovPcmS16le => 48_000 * 2 * 16,
         crate::ExportProfile::WebmVp9Opus => 128_000,
         crate::ExportProfile::Mp4H264Aac => 192_000,
         // A sequence writes no audio stream at all.

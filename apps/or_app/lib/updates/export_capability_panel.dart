@@ -91,6 +91,7 @@ class _FormatRow extends StatelessWidget {
       ExportProfile.mp4H264Aac => 'MP4 · H.264 and AAC',
       ExportProfile.webmVp9Opus => 'WebM · VP9 and Opus',
       ExportProfile.matroskaFfv1PcmS16le => 'Lossless · FFV1 and PCM',
+      ExportProfile.proresMovPcmS16le => 'ProRes · intra-only, PCM audio',
       ExportProfile.wavPcmS16le => 'WAV · 48 kHz stereo PCM',
       ExportProfile.pngSequence => 'PNG sequence · one file per frame',
     };

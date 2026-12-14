@@ -26,6 +26,15 @@ enum ExportProfile {
     description:
         'Lossless video and uncompressed audio. Files are much larger.',
   ),
+  proresMovPcmS16le(
+    wireName: 'prores_mov_pcm_s16le',
+    extension: 'mov',
+    mimeType: 'video/quicktime',
+    label: 'ProRes (QuickTime)',
+    description:
+        'ProRes 422 for handing a project to another editor or a grade. '
+        'Intra-only frames; files are larger than a delivery MP4.',
+  ),
   wavPcmS16le(
     wireName: 'wav_pcm_s16le',
     extension: 'wav',

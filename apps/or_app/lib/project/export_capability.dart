@@ -16,6 +16,7 @@ class ExportCapability {
     this.mp4Available = false,
     this.webmAvailable = false,
     this.losslessAvailable = false,
+    this.proresAvailable = false,
     this.preferredProfile = ExportProfile.mp4H264Aac,
   });
 
@@ -26,6 +27,7 @@ class ExportCapability {
     mp4Available: ExportProfile.defaultForPlatform == ExportProfile.mp4H264Aac,
     webmAvailable: true,
     losslessAvailable: true,
+    proresAvailable: true,
   );
 
   factory ExportCapability.fromRust(rust.ExportCapabilityView view) =>
@@ -35,6 +37,7 @@ class ExportCapability {
         mp4Available: view.mp4Available,
         webmAvailable: view.webmAvailable,
         losslessAvailable: view.losslessAvailable,
+        proresAvailable: view.proresAvailable,
         preferredProfile: _profileFromWire(view.preferredProfile),
       );
 
@@ -43,12 +46,14 @@ class ExportCapability {
   final bool mp4Available;
   final bool webmAvailable;
   final bool losslessAvailable;
+  final bool proresAvailable;
   final ExportProfile preferredProfile;
 
   bool supports(ExportProfile profile) => switch (profile) {
     ExportProfile.mp4H264Aac => mp4Available,
     ExportProfile.webmVp9Opus => webmAvailable,
     ExportProfile.matroskaFfv1PcmS16le => losslessAvailable,
+    ExportProfile.proresMovPcmS16le => proresAvailable,
     // A stem needs one PCM encoder, which every packaged build carries. There
     // is no hardware path and no rate control, so nothing here can fail to
     // open on a host where a video export would.
@@ -75,6 +80,7 @@ class ExportCapability {
       if (mp4Available) 'MP4 (${_h264Label()})',
       if (webmAvailable) 'WebM (VP9)',
       if (losslessAvailable) 'Lossless (FFV1)',
+      if (proresAvailable) 'ProRes (QuickTime)',
     ];
     return 'This build exports ${parts.join(', ')}.';
   }
@@ -111,6 +117,7 @@ class ExportCapability {
   static ExportProfile _profileFromWire(String wire) => switch (wire) {
     'webm_vp9_opus' => ExportProfile.webmVp9Opus,
     'matroska_ffv1_pcm_s16le' => ExportProfile.matroskaFfv1PcmS16le,
+    'prores_mov_pcm_s16le' => ExportProfile.proresMovPcmS16le,
     'wav_pcm_s16le' => ExportProfile.wavPcmS16le,
     'png_sequence' => ExportProfile.pngSequence,
     _ => ExportProfile.mp4H264Aac,

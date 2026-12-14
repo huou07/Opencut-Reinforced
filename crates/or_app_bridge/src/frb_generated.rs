@@ -12290,6 +12290,7 @@ impl SseDecode for crate::api::views::ExportCapabilityView {
         let mut var_mp4Available = <bool>::sse_decode(deserializer);
         let mut var_webmAvailable = <bool>::sse_decode(deserializer);
         let mut var_losslessAvailable = <bool>::sse_decode(deserializer);
+        let mut var_proresAvailable = <bool>::sse_decode(deserializer);
         let mut var_preferredProfile = <String>::sse_decode(deserializer);
         return crate::api::views::ExportCapabilityView {
             h264_encoder: var_h264Encoder,
@@ -12297,6 +12298,7 @@ impl SseDecode for crate::api::views::ExportCapabilityView {
             mp4_available: var_mp4Available,
             webm_available: var_webmAvailable,
             lossless_available: var_losslessAvailable,
+            prores_available: var_proresAvailable,
             preferred_profile: var_preferredProfile,
         };
     }
@@ -17855,6 +17857,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::views::ExportCapabilityView {
             self.mp4_available.into_into_dart().into_dart(),
             self.webm_available.into_into_dart().into_dart(),
             self.lossless_available.into_into_dart().into_dart(),
+            self.prores_available.into_into_dart().into_dart(),
             self.preferred_profile.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -21181,6 +21184,7 @@ impl SseEncode for crate::api::views::ExportCapabilityView {
         <bool>::sse_encode(self.mp4_available, serializer);
         <bool>::sse_encode(self.webm_available, serializer);
         <bool>::sse_encode(self.lossless_available, serializer);
+        <bool>::sse_encode(self.prores_available, serializer);
         <String>::sse_encode(self.preferred_profile, serializer);
     }
 }

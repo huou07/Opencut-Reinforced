@@ -529,6 +529,7 @@ mod desktop {
                         ExportProfile::MatroskaFfv1PcmS16le => ("mkv", "Matroska"),
                         ExportProfile::WebmVp9Opus => ("webm", "WebM"),
                         ExportProfile::Mp4H264Aac => ("mp4", "MP4"),
+                        ExportProfile::ProresMovPcmS16le => ("mov", "QuickTime"),
                         ExportProfile::WavPcmS16le => ("wav", "WAV"),
                         ExportProfile::PngSequence => ("png", "PNG sequence"),
                     };
@@ -7395,6 +7396,7 @@ mod desktop {
             }
             ExportProfile::WebmVp9Opus => or_media::FfmpegExportProfile::WebmVp9Opus,
             ExportProfile::Mp4H264Aac => or_media::FfmpegExportProfile::Mp4H264Aac,
+            ExportProfile::ProresMovPcmS16le => or_media::FfmpegExportProfile::ProresMovPcmS16le,
             // Handled above: a stem and a sequence never reach the video writer.
             ExportProfile::WavPcmS16le | ExportProfile::PngSequence => {
                 unreachable!("the stem and the sequence take their own paths")
@@ -15244,6 +15246,9 @@ mod desktop {
                     }
                     ExportProfile::WebmVp9Opus => Some(or_media::FfmpegExportProfile::WebmVp9Opus),
                     ExportProfile::Mp4H264Aac => Some(or_media::FfmpegExportProfile::Mp4H264Aac),
+                    ExportProfile::ProresMovPcmS16le => {
+                        Some(or_media::FfmpegExportProfile::ProresMovPcmS16le)
+                    }
                     ExportProfile::WavPcmS16le | ExportProfile::PngSequence => None,
                 }) else {
                     return;

@@ -3423,6 +3423,16 @@ pub enum ExportProfile {
     WebmVp9Opus,
     /// Broadly compatible MP4 output using H.264 video and AAC audio.
     Mp4H264Aac,
+    /// Apple ProRes in a QuickTime (`.mov`) container, with PCM audio.
+    ///
+    /// The profile an editing house asks for when the file goes to another
+    /// editor or a grade: intra-only frames, fast to seek, and a codec every
+    /// NLE opens. The encoder is Apple's reference `prores` in FFmpeg (LGPL
+    /// build), ten-bit 4:2:2, so the picture is not converted to a YUV 4:2:0
+    /// delivery format on the way out. Audio is uncompressed PCM because that
+    /// is what a `.mov` handoff carries; a lossy track would be a second
+    /// generation before the other editor even starts.
+    ProresMovPcmS16le,
     /// Audio only: one WAV of uncompressed 48 kHz stereo 16-bit PCM.
     ///
     /// A stem, not a video with its picture dropped. Nothing renders a frame,
@@ -3455,6 +3465,7 @@ impl ExportProfile {
             "mp4" | "mp4_h264_aac" => Some(Self::Mp4H264Aac),
             "webm" | "webm_vp9_opus" => Some(Self::WebmVp9Opus),
             "ffv1" | "mkv" | "matroska_ffv1_pcm_s16le" => Some(Self::MatroskaFfv1PcmS16le),
+            "prores" | "mov" | "prores_mov_pcm_s16le" => Some(Self::ProresMovPcmS16le),
             "wav" | "wav_pcm_s16le" | "audio" => Some(Self::WavPcmS16le),
             "png" | "png_sequence" | "sequence" => Some(Self::PngSequence),
             _ => None,
@@ -3514,6 +3525,7 @@ impl ExportProfile {
             Self::MatroskaFfv1PcmS16le => "mkv",
             Self::WebmVp9Opus => "webm",
             Self::Mp4H264Aac => "mp4",
+            Self::ProresMovPcmS16le => "mov",
             Self::WavPcmS16le => "wav",
             Self::PngSequence => "png",
         }

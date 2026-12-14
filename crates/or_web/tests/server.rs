@@ -1152,10 +1152,31 @@ fn a_size_bound_answers_the_engine_s_number_and_its_null() {
         "zero frames cannot be bounded, and saying 0 bytes would be worse than nothing"
     );
 
+    // The ProRes profile answers a bound like every other spelling a caller can publish.
+    let prores = request(
+        server.address(),
+        "GET /api/export/size-bound?profile=prores&width=32&height=24&frames=30&frame_rate_numerator=30&frame_rate_denominator=1 HTTP/1.1\r\n\r\n",
+        b"",
+    );
+    assert_eq!(prores.status, 200);
+    let decoded: serde_json::Value = serde_json::from_slice(&prores.body).unwrap();
+    assert_eq!(
+        decoded["bound"].as_u64(),
+        or_core::export_size_bound(
+            or_core::ExportProfile::ProresMovPcmS16le,
+            32,
+            24,
+            or_core::ExportQuality::Quality,
+            30,
+            30,
+            1,
+        )
+    );
+
     // A name nobody publishes is refused by name rather than answered with a default.
     let unknown = request(
         server.address(),
-        "GET /api/export/size-bound?profile=prores&width=32&height=24&frames=30&frame_rate_numerator=30&frame_rate_denominator=1 HTTP/1.1\r\n\r\n",
+        "GET /api/export/size-bound?profile=av1&width=32&height=24&frames=30&frame_rate_numerator=30&frame_rate_denominator=1 HTTP/1.1\r\n\r\n",
         b"",
     );
     assert_eq!(unknown.status, 400);

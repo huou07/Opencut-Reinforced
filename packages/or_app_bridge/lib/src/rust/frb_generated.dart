@@ -13314,15 +13314,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ExportCapabilityView dco_decode_export_capability_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return ExportCapabilityView(
       h264Encoder: dco_decode_opt_String(arr[0]),
       h264Hardware: dco_decode_bool(arr[1]),
       mp4Available: dco_decode_bool(arr[2]),
       webmAvailable: dco_decode_bool(arr[3]),
       losslessAvailable: dco_decode_bool(arr[4]),
-      preferredProfile: dco_decode_String(arr[5]),
+      proresAvailable: dco_decode_bool(arr[5]),
+      preferredProfile: dco_decode_String(arr[6]),
     );
   }
 
@@ -16645,6 +16646,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_mp4Available = sse_decode_bool(deserializer);
     var var_webmAvailable = sse_decode_bool(deserializer);
     var var_losslessAvailable = sse_decode_bool(deserializer);
+    var var_proresAvailable = sse_decode_bool(deserializer);
     var var_preferredProfile = sse_decode_String(deserializer);
     return ExportCapabilityView(
       h264Encoder: var_h264Encoder,
@@ -16652,6 +16654,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       mp4Available: var_mp4Available,
       webmAvailable: var_webmAvailable,
       losslessAvailable: var_losslessAvailable,
+      proresAvailable: var_proresAvailable,
       preferredProfile: var_preferredProfile,
     );
   }
@@ -21038,6 +21041,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.mp4Available, serializer);
     sse_encode_bool(self.webmAvailable, serializer);
     sse_encode_bool(self.losslessAvailable, serializer);
+    sse_encode_bool(self.proresAvailable, serializer);
     sse_encode_String(self.preferredProfile, serializer);
   }
 
@@ -24793,23 +24797,13 @@ class ProjectHostHandleImpl extends RustOpaque implements ProjectHostHandle {
         requestId: requestId,
       );
 
-  /// One frame of a transition drawn over this clip's own picture.
+  /// One frame of a join, drawn over this clip's own footage.
   ///
   /// The picker used to draw every join over a reference swatch, which answers
-  /// "what does a burn look like" rather than "how does MY cut arrive". The
-  /// difference is not cosmetic: a dissolve over a hue sweep is legible, and a
-  /// dissolve between two nearly identical frames looks like nothing happened
-  /// at all — which is exactly what the person choosing needs to see before
-  /// they commit to it.
-  ///
-  /// The frame is the clip's own source instant, so a clip trimmed to start at
-  /// 00:12 previews the picture at 00:12. A clip whose media cannot be decoded
-  /// REFUSES instead of falling back to the reference swatch: a confident
-  /// picture of the wrong footage is worse than no picture.
-  ///
-  /// The returned size is the CLIP's aspect fitted inside the requested box,
-  /// never the box itself. Stretching a portrait clip into a 16:9 swatch would
-  /// show every join arriving over a picture the export will never draw.
+  /// "what does a burn look like" rather than "how does MY cut arrive"; the
+  /// decode and the transition pass are the export's own, so the picture shown
+  /// is the picture the export will produce. The page reaches this same body
+  /// through the bridge's web surface.
   Future<EffectPreviewView> previewClipTransition({
     required String projectId,
     required String projectInstanceId,

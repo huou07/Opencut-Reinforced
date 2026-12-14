@@ -443,6 +443,12 @@ pub enum FfmpegExportProfile {
     /// build carries on this host (VideoToolbox on macOS, Media Foundation on
     /// Windows, a vendor encoder when one is linked).
     Mp4H264Aac,
+    /// QuickTime with ProRes 422 video and uncompressed PCM audio.
+    ///
+    /// Intra-only frames, a codec every NLE opens, and the profile an editor
+    /// hands to a grade. The picture stays 10-bit 4:2:2 (`yuv422p10le`) rather
+    /// than being converted to a 4:2:0 delivery format.
+    ProresMovPcmS16le,
 }
 
 impl FfmpegExportProfile {
@@ -456,6 +462,7 @@ impl FfmpegExportProfile {
             Self::MatroskaFfv1PcmS16le => "Matroska",
             Self::WebmVp9Opus => "WebM",
             Self::Mp4H264Aac => "MP4",
+            Self::ProresMovPcmS16le => "QuickTime",
         }
     }
 }
@@ -480,6 +487,9 @@ pub struct ExportCapability {
     pub webm_available: bool,
     /// Whether the lossless profile's FFV1 and PCM S16LE encoders are present.
     pub lossless_available: bool,
+    /// Whether the ProRes profile's `prores` encoder and the QuickTime muxer
+    /// are both present.
+    pub prores_available: bool,
 }
 
 impl ExportCapability {
@@ -543,12 +553,15 @@ pub fn describe_export_capability() -> ExportCapability {
         && codec::encoder::find_by_name("libopus").is_some();
     let lossless = codec::encoder::find(codec::Id::FFV1).is_some()
         && codec::encoder::find(codec::Id::PCM_S16LE).is_some();
+    let prores = codec::encoder::find_by_name("prores").is_some()
+        && codec::encoder::find(codec::Id::PCM_S16LE).is_some();
     // A profile is available when its ENCODERS and its MUXER are both here. The encoders
     // alone said yes on a build that could not write the file, which is how a packet copy
     // produced zero bytes while `webm_available` was true.
     let mp4_muxer = can_write_container("mp4");
     let webm_muxer = can_write_container("webm");
     let matroska_muxer = can_write_container("matroska");
+    let quicktime_muxer = can_write_container("mov");
     ExportCapability {
         h264_encoder: h264.map(str::to_owned),
         h264_hardware: matches!(
@@ -558,6 +571,7 @@ pub fn describe_export_capability() -> ExportCapability {
         mp4_available: h264.is_some() && aac && mp4_muxer,
         webm_available: vp9 && webm_muxer,
         lossless_available: lossless && matroska_muxer,
+        prores_available: prores && quicktime_muxer,
     }
 }
 
@@ -962,11 +976,13 @@ impl FfmpegExportWriter {
         }
         if matches!(
             profile,
-            FfmpegExportProfile::WebmVp9Opus | FfmpegExportProfile::Mp4H264Aac
+            FfmpegExportProfile::WebmVp9Opus
+                | FfmpegExportProfile::Mp4H264Aac
+                | FfmpegExportProfile::ProresMovPcmS16le
         ) && (!width.is_multiple_of(2) || !height.is_multiple_of(2))
         {
             return Err(ExportEncodeError(
-                "WebM and MP4 export require even video dimensions".to_owned(),
+                "WebM, MP4 and QuickTime export require even video dimensions".to_owned(),
             ));
         }
         let destination = destination.as_ref().to_path_buf();
@@ -1025,6 +1041,18 @@ impl FfmpegExportWriter {
                     })?,
                     format::Pixel::YUV420P,
                     Some(yuv_scaler(width, height, format::Pixel::YUV420P)?),
+                ),
+                FfmpegExportProfile::ProresMovPcmS16le => (
+                    "mov",
+                    "output.mov",
+                    codec::encoder::find_by_name("prores").ok_or_else(|| {
+                        ExportEncodeError("linked FFmpeg has no ProRes encoder".to_owned())
+                    })?,
+                    codec::encoder::find(codec::Id::PCM_S16LE).ok_or_else(|| {
+                        ExportEncodeError("linked FFmpeg has no PCM S16LE encoder".to_owned())
+                    })?,
+                    format::Pixel::YUV422P10LE,
+                    Some(yuv_scaler(width, height, format::Pixel::YUV422P10LE)?),
                 ),
                 FfmpegExportProfile::Mp4H264Aac => (
                     "mov",
@@ -1221,6 +1249,7 @@ impl FfmpegExportWriter {
             }
             FfmpegExportProfile::WebmVp9Opus => or_core::ExportProfile::WebmVp9Opus,
             FfmpegExportProfile::Mp4H264Aac => or_core::ExportProfile::Mp4H264Aac,
+            FfmpegExportProfile::ProresMovPcmS16le => or_core::ExportProfile::ProresMovPcmS16le,
         });
         if audio_rate > 0 {
             audio_context.set_bit_rate(audio_rate as usize);
@@ -2702,6 +2731,7 @@ mod quality_tests {
             FfmpegExportProfile::Mp4H264Aac => capability.mp4_available,
             FfmpegExportProfile::WebmVp9Opus => capability.webm_available,
             FfmpegExportProfile::MatroskaFfv1PcmS16le => capability.lossless_available,
+            FfmpegExportProfile::ProresMovPcmS16le => capability.prores_available,
         };
         assert!(preferred_available, "{preferred:?} is not available");
     }

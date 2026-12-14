@@ -246,7 +246,11 @@ the playhead is at the clip's edge
 ### A browser exports through the same sheet, and the page now reads what it selects
 
 `Control+E` on the page opens the window's export sheet (same widget, same
-handler); `Continue` runs the same export path. A browser export now reaches the
+handler); `Continue` runs the same export path. The sheet's format rows are the
+engine's capability list, so a browser sees exactly the formats the host can write:
+on 2026-12-14 the sheet offered **ProRes (QuickTime)**, and choosing it wrote a
+10 s 1080p `.mov` that `ffprobe` reads as prores + pcm_s16le
+(`docs/evidence/2026-12-14/prores-in-quicktime-from-the-page.md`). A browser export now reaches the
 host and completes: `POST /api/export/start` queued, `POST /api/export/status`
 reported `succeeded` at 150/150 frames with "This delivery is already this render
 byte for byte, so nothing was encoded again" — the job reused the existing

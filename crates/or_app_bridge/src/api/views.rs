@@ -797,6 +797,7 @@ pub struct ExportCapabilityView {
     pub mp4_available: bool,
     pub webm_available: bool,
     pub lossless_available: bool,
+    pub prores_available: bool,
     /// The profile a new export dialog should select, by wire name.
     pub preferred_profile: String,
 }

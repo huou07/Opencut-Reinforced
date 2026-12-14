@@ -5097,6 +5097,7 @@ fn resolve_export_profile(
             "mkv" => Some(ExportProfile::MatroskaFfv1PcmS16le),
             "wav" => Some(ExportProfile::WavPcmS16le),
             "png" => Some(ExportProfile::PngSequence),
+            "mov" => Some(ExportProfile::ProresMovPcmS16le),
             _ => None,
         });
     match (named, from_extension) {
@@ -5154,11 +5155,12 @@ fn parse_export_profile(value: &OsStr, json: bool) -> Result<ExportProfile, CliE
         "ffv1" | "matroska_ffv1_pcm_s16le" | "mkv" | "matroska" => {
             Ok(ExportProfile::MatroskaFfv1PcmS16le)
         }
+        "prores" | "prores_mov_pcm_s16le" | "mov" => Ok(ExportProfile::ProresMovPcmS16le),
         "wav" | "wav_pcm_s16le" | "audio" => Ok(ExportProfile::WavPcmS16le),
         "png" | "png_sequence" | "sequence" => Ok(ExportProfile::PngSequence),
         _ => Err(CliError::usage(
             json,
-            "--profile must be mp4, webm, ffv1 (mkv), wav, or png",
+            "--profile must be mp4, webm, ffv1 (mkv), prores (mov), wav, or png",
         )),
     }
 }

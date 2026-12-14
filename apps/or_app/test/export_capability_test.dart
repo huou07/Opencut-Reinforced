@@ -4,6 +4,26 @@ import 'package:or_app/project/export_profile.dart';
 
 void main() {
   group('export capability', () {
+    test('ProRes is offered only when the build carries it', () {
+      const without = ExportCapability(
+        mp4Available: true,
+        webmAvailable: true,
+        losslessAvailable: true,
+        preferredProfile: ExportProfile.mp4H264Aac,
+      );
+      expect(without.supports(ExportProfile.proresMovPcmS16le), isFalse);
+      const withProres = ExportCapability(
+        mp4Available: true,
+        webmAvailable: true,
+        losslessAvailable: true,
+        proresAvailable: true,
+        preferredProfile: ExportProfile.mp4H264Aac,
+      );
+      expect(withProres.supports(ExportProfile.proresMovPcmS16le), isTrue);
+      expect(ExportProfile.proresMovPcmS16le.extension, 'mov');
+      expect(ExportProfile.proresMovPcmS16le.wireName, 'prores_mov_pcm_s16le');
+    });
+
     test('names the hardware encoder a macOS package carries', () {
       const capability = ExportCapability(
         h264Encoder: 'h264_videotoolbox',
@@ -11,13 +31,14 @@ void main() {
         mp4Available: true,
         webmAvailable: true,
         losslessAvailable: true,
+        proresAvailable: true,
         preferredProfile: ExportProfile.mp4H264Aac,
       );
 
       expect(
         capability.summary,
         'This build exports MP4 (VideoToolbox, hardware), WebM (VP9), '
-        'Lossless (FFV1).',
+        'Lossless (FFV1), ProRes (QuickTime).',
       );
       expect(capability.caveat, isEmpty);
       expect(capability.deliveryIsLimited, isFalse);

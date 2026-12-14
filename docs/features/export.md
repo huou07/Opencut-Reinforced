@@ -40,6 +40,29 @@ lists MP4/WebM/lossless as Ready or Unavailable with the encoder name. A build
 whose only working encoder is FFV1 says so rather than offering an MP4 export
 that would fail.
 
+### ProRes in QuickTime
+
+`ExportProfile::ProresMovPcmS16le` writes one `.mov` with ProRes 422 video
+(`prores`, ten-bit 4:2:2, never converted to a 4:2:0 delivery format) and
+uncompressed 48 kHz stereo PCM audio. It is the profile an editor hands to
+another editor or a grade: intra-only frames, fast to seek, no second
+generation before the other program starts.
+
+The encoder is a native FFmpeg component, not an external library, so the
+packaged FFmpeg build must enable it. The shared export allowlist
+(`FFMPEG_EXPORT_CONFIGURE_ARGS` in `.github/workflows/platform-verification.yml`)
+names `prores`, and `scripts/build_linux_ffmpeg.sh` fails the build if
+`CONFIG_PRORES_ENCODER` did not configure — presence in a configure line is not
+evidence, which is the same rule the H.264 encoders follow. A build without it
+reports `prores_available: false`, the Export dialog does not offer the format,
+and the writer's refusal names the missing encoder rather than producing a file
+with the wrong codec.
+
+Selected by `--destination x.mov`, `--profile prores` (aliases
+`prores_mov_pcm_s16le`, `mov`), or the dialog's **ProRes (QuickTime)** row.
+Quality is not offered: the profile has no rate-control ladder in this writer,
+so the dialog hides the choice the same way it hides it for FFV1.
+
 ### Audio-only export
 
 `ExportProfile::WavPcmS16le` writes one 48 kHz stereo 16-bit PCM WAV and renders

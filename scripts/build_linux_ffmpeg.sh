@@ -95,7 +95,12 @@ done
 # Presence in a configure line is not evidence that the encoder compiled: a
 # header generation or licence mismatch drops the component and leaves a build
 # that cannot deliver H.264. Fail here instead of inside an export.
-for component in CONFIG_LIBX264_ENCODER CONFIG_H264_VAAPI_ENCODER CONFIG_H264_NVENC_ENCODER CONFIG_LIBVPX_VP9_ENCODER CONFIG_LIBOPUS_ENCODER; do
+# ProRes is a native FFmpeg encoder (no external library), enabled by the shared
+# export profile below. It is in this list because the QuickTime profile cannot
+# ship on a build whose `--disable-everything` allowlist omitted it: the writer
+# answers "linked FFmpeg has no ProRes encoder" and the dialog would hide the
+# format on every host.
+for component in CONFIG_LIBX264_ENCODER CONFIG_H264_VAAPI_ENCODER CONFIG_H264_NVENC_ENCODER CONFIG_LIBVPX_VP9_ENCODER CONFIG_LIBOPUS_ENCODER CONFIG_PRORES_ENCODER; do
   if ! grep -Eq "^#define $component 1$" config_components.h; then
     echo "FFmpeg did not configure $component; the delivery encoders are incomplete."
     exit 1

@@ -76,7 +76,7 @@ env:
     --enable-libvpx
     --enable-libopus
     --enable-muxer=webm
-    --enable-encoder=libvpx_vp9,libopus,aac
+    --enable-encoder=libvpx_vp9,libopus,aac,prores
 
 jobs:
   rust:

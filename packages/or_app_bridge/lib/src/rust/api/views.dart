@@ -145,6 +145,7 @@ class ExportCapabilityView {
   final bool mp4Available;
   final bool webmAvailable;
   final bool losslessAvailable;
+  final bool proresAvailable;
 
   /// The profile a new export dialog should select, by wire name.
   final String preferredProfile;
@@ -155,6 +156,7 @@ class ExportCapabilityView {
     required this.mp4Available,
     required this.webmAvailable,
     required this.losslessAvailable,
+    required this.proresAvailable,
     required this.preferredProfile,
   });
 
@@ -165,6 +167,7 @@ class ExportCapabilityView {
       mp4Available.hashCode ^
       webmAvailable.hashCode ^
       losslessAvailable.hashCode ^
+      proresAvailable.hashCode ^
       preferredProfile.hashCode;
 
   @override
@@ -177,6 +180,7 @@ class ExportCapabilityView {
           mp4Available == other.mp4Available &&
           webmAvailable == other.webmAvailable &&
           losslessAvailable == other.losslessAvailable &&
+          proresAvailable == other.proresAvailable &&
           preferredProfile == other.preferredProfile;
 }
 
