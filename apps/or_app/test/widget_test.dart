@@ -6540,62 +6540,150 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets(
-    'the selection strip opens a compound clip with one primary tap',
-    (tester) async {
-      _setViewport(tester, const Size(1920, 1200));
-      final gateway = _FakeProjectGateway()
-        ..initialTimelineTracks = const [
-          ProjectTimelineTrack(
-            trackId: 'shot-track',
-            kind: ProjectTimelineTrackKind.video,
-            clipCount: 1,
+  testWidgets('the selection strip opens a compound clip with one primary tap', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1920, 1200));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'shot-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'shot-track': [
+          ProjectTimelineClip(
+            clipId: 'shot-clip',
+            contentKind: ProjectTimelineClipContentKind.compound,
+            sequenceId: 'sequence-shot',
+            sequenceName: 'Shot A',
+            timelineStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
           ),
-        ]
-        ..initialTimelineClips = {
-          'shot-track': [
-            ProjectTimelineClip(
-              clipId: 'shot-clip',
-              contentKind: ProjectTimelineClipContentKind.compound,
-              sequenceId: 'sequence-shot',
-              sequenceName: 'Shot A',
-              timelineStart: ProjectRationalTime(BigInt.zero, 1),
-              timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
-            ),
-          ],
-        };
-      final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
-      await _mount(tester, gateway: gateway, picker: picker);
-      await _createProject(tester, 'Cuts');
+        ],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
 
-      // A page's secondary click does not reach the lane's menu listener, so the
-      // strip must offer the same door as a plain tap.
-      await tester.tap(
-        find.byKey(const ValueKey('timeline-clip-shot-clip')),
-        buttons: kSecondaryMouseButton,
-      );
-      await tester.pumpAndSettle();
-      // The strip sits under the timeline's own bottom bar in this harness, so a
-      // synthesized tap lands on the bar. Invoke the button's callback instead and
-      // say so: the hit test of the strip is not what this test is pinning.
-      final contents = tester.widget<TextButton>(
-        find.byKey(const ValueKey('timeline-selection-contents')),
-      );
-      expect(
-        contents.onPressed,
-        isNotNull,
-        reason: 'a compound clip must offer the drill-in as a plain tap',
-      );
-      contents.onPressed!();
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('sequence-contents-panel')),
-        findsOneWidget,
-        reason: 'a primary tap must open the contents a right-click opens',
-      );
-      expect(tester.takeException(), isNull);
-    },
-  );
+    // A page's secondary click does not reach the lane's menu listener, so the
+    // strip must offer the same door as a plain tap.
+    await tester.tap(
+      find.byKey(const ValueKey('timeline-clip-shot-clip')),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    // The strip sits under the timeline's own bottom bar in this harness, so a
+    // synthesized tap lands on the bar. Invoke the button's callback instead and
+    // say so: the hit test of the strip is not what this test is pinning.
+    final contents = tester.widget<TextButton>(
+      find.byKey(const ValueKey('timeline-selection-contents')),
+    );
+    expect(
+      contents.onPressed,
+      isNotNull,
+      reason: 'a compound clip must offer the drill-in as a plain tap',
+    );
+    contents.onPressed!();
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('sequence-contents-panel')),
+      findsOneWidget,
+      reason: 'a primary tap must open the contents a right-click opens',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a plain tap opens a compound clip at a desktop viewport', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1920, 1200));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'shot-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'shot-track': [
+          ProjectTimelineClip(
+            clipId: 'shot-clip',
+            contentKind: ProjectTimelineClipContentKind.compound,
+            sequenceId: 'sequence-shot',
+            sequenceName: 'Shot A',
+            timelineStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+          ),
+        ],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+
+    await tester.tap(find.byKey(const ValueKey('timeline-clip-shot-clip')));
+    await tester.pumpAndSettle();
+    final contents = find.byKey(const ValueKey('timeline-selection-contents'));
+    expect(contents, findsOneWidget);
+    // The strip scrolls horizontally, so a browser reaches the button by
+    // making it visible; a tap must then land on it, not on a neighbour.
+    await tester.ensureVisible(contents);
+    await tester.pumpAndSettle();
+    await tester.tap(contents);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('sequence-contents-panel')),
+      findsOneWidget,
+      reason: 'one primary tap must open the sequence the clip draws',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a double tap on a compound clip opens it without the menu', (
+    tester,
+  ) async {
+    _setViewport(tester, const Size(1920, 1200));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'shot-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'shot-track': [
+          ProjectTimelineClip(
+            clipId: 'shot-clip',
+            contentKind: ProjectTimelineClipContentKind.compound,
+            sequenceId: 'sequence-shot',
+            sequenceName: 'Shot A',
+            timelineStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+          ),
+        ],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+
+    final clip = find.byKey(const ValueKey('timeline-clip-shot-clip'));
+    await tester.tap(clip);
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.tap(clip);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('sequence-contents-panel')),
+      findsOneWidget,
+      reason:
+          'a browser has only the primary button, so the clip body must '
+          'carry the door the right-click menu carries on the desktop',
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('placing a sequence clip is as long as the shot it draws', (
     tester,

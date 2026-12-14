@@ -437,6 +437,16 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
       mediaId: contentMap['media_id'] is String
           ? contentMap['media_id']! as String
           : null,
+      // A compound clip names the sequence it draws in `content.sequence`
+      // (measured 2026-12-14 against the host: the clip row said "Sequence" and
+      // the drill-in answered "does not name a sequence", because this parser
+      // dropped the only field the door needs).
+      sequenceId: contentMap['sequence'] is String
+          ? contentMap['sequence']! as String
+          : null,
+      sequenceName: contentMap['sequence_name'] is String
+          ? contentMap['sequence_name']! as String
+          : null,
     );
   }
 

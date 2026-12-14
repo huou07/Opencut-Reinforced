@@ -2502,6 +2502,26 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
   void rippleDeleteSelectedClip() =>
       _timelineKey.currentState?.rippleDeleteSelectedClip();
 
+  /// Opens what the selected compound clip draws, from wherever the owner can
+  /// reach a method: the clip body's double tap, the selection strip, a menu, or
+  /// the command palette. Returns true when a sequence was asked for, so a
+  /// keyboard route can say why nothing happened.
+  bool openSelectedCompoundClip() {
+    final clipId = _selectedClipId;
+    if (clipId == null) return false;
+    for (final entry in widget.timelineClipPages.entries) {
+      for (final clip in entry.value.items) {
+        if (clip.clipId != clipId) continue;
+        if (clip.contentKind != ProjectTimelineClipContentKind.compound) {
+          return false;
+        }
+        _showSequenceContents(clip);
+        return true;
+      }
+    }
+    return false;
+  }
+
   /// The left panel's category, so number keys reach the same state the tab
   /// strip owns.
   void setBladeMode(bool enabled) {

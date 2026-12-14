@@ -11,6 +11,29 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/project/project_gateway.dart';
 import 'package:or_app/project/remote_project_gateway.dart';
 
+/// The host's answer for a compound clip, as `timeline.clips` writes it:
+/// `content.type` names the kind and `content.sequence` names the inner
+/// sequence (measured 2026-12-14 on the running host).
+Map<String, Object?> _compoundPage() => {
+  'project_id': 'project-1',
+  'project_instance_id': 'instance-1',
+  'project_revision': 40,
+  'timeline_clip_page_v2': {
+    'track_id': 'shot-track',
+    'items': [
+      {
+        'clip_id': 'clip-shot',
+        'content': {'type': 'compound', 'sequence': 'sequence-shot'},
+        'timeline_start': {'numerator': 5, 'denominator': 1},
+        'timeline_duration': {'numerator': 5, 'denominator': 1},
+      },
+    ],
+    'total_count': 1,
+    'offset': 0,
+    'limit': 100,
+  },
+};
+
 class _Host implements RemoteProjectTransport {
   _Host(this.result);
 
@@ -70,6 +93,28 @@ void main() {
     expect(clip.timelineDuration.denominator, 2);
     expect(page.totalCount, 1);
     expect(page.trackId, '3a8f814e-d8c3-4a88-a6b2-4ce27681e1c6');
+  });
+
+  test('a compound clip keeps the sequence it draws', () async {
+    final gateway = RemoteProjectGateway(transport: _Host(_compoundPage()));
+    final session = await gateway.openProject('');
+
+    final page = await gateway.listTimelineClips(
+      session,
+      trackId: 'shot-track',
+      offset: 0,
+      limit: 100,
+    );
+
+    final clip = page.items.single;
+    expect(clip.contentKind, ProjectTimelineClipContentKind.compound);
+    expect(
+      clip.sequenceId,
+      'sequence-shot',
+      reason:
+          'without it the strip\'s drill-in answers "does not name a '
+          'sequence" and the browser cannot reach what the clip holds',
+    );
   });
 
   test(

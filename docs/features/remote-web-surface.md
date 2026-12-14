@@ -115,12 +115,22 @@ A sequence can be created from the page: the timeline's add menu offers
 **Create** makes the sequence the picker then lists ("Shot A · 0 clip(s)"), and
 choosing that row places a compound clip at the playhead on the first unlocked video
 track (measured on the applied project: clip `938a7c5f…`, content `sequence`, `5/1`
-for `5/1`). The strip's **Sequence contents** button does appear on the page once that
-clip is selected — measured at `852,812` after a primary click on the compound row at
-`848,901` — but pressing it left the right-hand panel showing the ordinary inspector
-(`OPACITY`, `BLEND`, `Reset`, `Apply`), so whether the drill-in opens in a browser is
-still unexplained rather than confirmed. Placing a compound clip does not select it,
-which is why the button is not there straight after the picker closes.
+for `5/1`). Placing a compound clip does not select it, so the strip's **Sequence
+contents** button is not there straight after the picker closes.
+
+The drill-in then opens in a browser by any of three routes: the strip's **Sequence
+contents** button, a **double tap on the clip body**, or the command palette's
+**Open the Selected Sequence** (Control+K, type, Enter). All three call
+`EditorShellPreviewScreen.openSelectedCompoundClip`'s handler and the same
+`onReadSequenceTimeline`. Until 2026-12-14 the last two did not exist and the first
+answered "That clip does not name a sequence": the page's clip parser dropped the
+host's `content.sequence`, so the model had no sequence id to ask for
+(`docs/evidence/2026-12-14/the-browser-asks-for-the-sequences-timeline.md`). With the
+parser fixed, the live page issues `project.sequence.timeline` with
+`{"sequence_id":"5df6e082…"}` after the palette route — the host interaction the
+drill-in is made of. The compound clip's own row is still absent from the page's
+semantics tree even though it is hit-testable, so a script cannot find the clip by
+name; no pointer route depends on that node.
 
 ### The clip menu does not open from a secondary click on the page
 

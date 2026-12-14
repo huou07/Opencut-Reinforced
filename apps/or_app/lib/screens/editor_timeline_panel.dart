@@ -1032,6 +1032,8 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                                                       ),
                                             onOpenClip: (clip) =>
                                                 _selectClip(track, clip),
+                                            onOpenSequenceContents:
+                                                widget.onShowSequenceContents,
                                             onOpenClipMenu: (clip, position) =>
                                                 unawaited(
                                                   _showClipMenu(
@@ -3950,6 +3952,7 @@ class _TimelinePointerSurface extends StatefulWidget {
     required this.behavior,
     this.onTap,
     this.onTapPosition,
+    this.onDoubleTap,
     this.onPanStart,
     this.onPanUpdate,
     this.onPanEnd,
@@ -3963,6 +3966,12 @@ class _TimelinePointerSurface extends StatefulWidget {
   /// Blade mode splits where the pointer landed, so the tap has to carry its
   /// position instead of only "something was tapped".
   final ValueChanged<Offset>? onTapPosition;
+
+  /// A second primary click on the same surface within the double-click window.
+  ///
+  /// A page cannot reach the lane's secondary-click menu, so a compound clip
+  /// needs a gesture that both a mouse and a browser produce.
+  final VoidCallback? onDoubleTap;
   final ValueChanged<DragStartDetails>? onPanStart;
   final ValueChanged<DragUpdateDetails>? onPanUpdate;
   final ValueChanged<DragEndDetails>? onPanEnd;
@@ -3977,6 +3986,8 @@ class _TimelinePointerSurfaceState extends State<_TimelinePointerSurface> {
   int? _pointer;
   Offset? _start;
   bool _dragging = false;
+  DateTime? _lastTapAt;
+  Offset? _lastTapPosition;
 
   void _handleDown(PointerDownEvent event) {
     if (_pointer != null) return;
@@ -4007,8 +4018,25 @@ class _TimelinePointerSurfaceState extends State<_TimelinePointerSurface> {
     if (_dragging) {
       widget.onPanEnd?.call(DragEndDetails(primaryVelocity: 0));
     } else {
-      widget.onTapPosition?.call(event.localPosition);
-      widget.onTap?.call();
+      final now = DateTime.now();
+      final lastAt = _lastTapAt;
+      final lastPosition = _lastTapPosition;
+      final doubleTap =
+          widget.onDoubleTap != null &&
+          lastAt != null &&
+          lastPosition != null &&
+          now.difference(lastAt) <= const Duration(milliseconds: 350) &&
+          (lastPosition - event.position).distance <= kTouchSlop * 2;
+      if (doubleTap) {
+        _lastTapAt = null;
+        _lastTapPosition = null;
+        widget.onDoubleTap!();
+      } else {
+        _lastTapAt = now;
+        _lastTapPosition = event.position;
+        widget.onTapPosition?.call(event.localPosition);
+        widget.onTap?.call();
+      }
     }
     _reset();
   }
@@ -4061,6 +4089,7 @@ class _TimelineTrackLane extends StatelessWidget {
     this.onScrubEnd,
     required this.onDropMedia,
     required this.onOpenClip,
+    this.onOpenSequenceContents,
     required this.onOpenClipMenu,
     required this.onMoveStart,
     required this.onMoveUpdate,
@@ -4106,6 +4135,10 @@ class _TimelineTrackLane extends StatelessWidget {
   final VoidCallback? onScrubEnd;
   final void Function(ProjectMediaItem, Offset)? onDropMedia;
   final ValueChanged<ProjectTimelineClip> onOpenClip;
+
+  /// Opens what a compound clip draws without going through the menu, which a
+  /// browser cannot reach with a secondary click.
+  final ValueChanged<ProjectTimelineClip>? onOpenSequenceContents;
   final void Function(ProjectTimelineClip, Offset) onOpenClipMenu;
   final void Function(ProjectTimelineClip, DragStartDetails)? onMoveStart;
   final void Function(ProjectTimelineClip, DragUpdateDetails)? onMoveUpdate;
@@ -4367,9 +4400,15 @@ class _TimelineTrackLane extends StatelessWidget {
         ? OrColors.surface
         : OrColors.backgroundRaised;
     final bladeSplit = onBladeSplit;
+    final drilleable =
+        onOpenSequenceContents != null &&
+        clip.contentKind == ProjectTimelineClipContentKind.compound;
     final body = _TimelinePointerSurface(
       behavior: HitTestBehavior.opaque,
       onTap: bladeMode ? null : () => onOpenClip(clip),
+      onDoubleTap: bladeMode || !drilleable
+          ? null
+          : () => onOpenSequenceContents!(clip),
       onTapPosition: bladeMode && bladeSplit != null
           ? (local) {
               final seconds =
@@ -4487,7 +4526,9 @@ class _TimelineTrackLane extends StatelessWidget {
               '${clip.sourceStart == null ? '' : ', source ${clip.sourceStart!.canonical}'}'
               '${clip.animated ? ', animated' : ''}'
               '${clip.isLinked ? ', moves with its group' : ''}',
-          hint: 'Drag to move. Right-click or use Clip actions for more.',
+          hint: clip.contentKind == ProjectTimelineClipContentKind.compound
+              ? 'Drag to move. Double-tap to open what it draws, or use Clip actions.'
+              : 'Drag to move. Right-click or use Clip actions for more.',
           child: Tooltip(
             key: ValueKey('timeline-clip-tooltip-${clip.clipId}'),
             // What the clip says and where it sits, without its id: the same
