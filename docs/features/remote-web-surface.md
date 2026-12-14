@@ -361,6 +361,19 @@ Still open: a `GET /api/preview/frame` for a position the runtime has not
 published yet answers 409 `WEB_PREVIEW_NOT_READY`; the page treats it as a
 refresh, but it is a request the page need not make.
 
+## A library row ignores a remote click (2026-12-14)
+
+The page's Play button moves the playhead when clicked from Playwright
+(`00:00:00:00` → `00:00:02:23`), so pointer input reaches the served editor. Media rows
+do not: clicking `tiny_still.tiff`'s name at `(112–343, 191–203)`, the thumbnail band
+left of it, or the row's second line left the inspector empty and the video track at
+`V1 · 2 clips`, so the stills stay in the library. The semantics tree came up empty on
+this build (0 `flt-semantics` nodes after the placeholder click), so a row is
+unreachable by label either. Inserting a still from the browser is unverified; the
+next probe should read the row's own gesture target rather than guess coordinates —
+the `Add to Timeline` control at
+`apps/or_app/lib/screens/editor_media_library.dart:683` is a button, not a row tap.
+
 ## Where it lives
 
 | Piece | Path |
