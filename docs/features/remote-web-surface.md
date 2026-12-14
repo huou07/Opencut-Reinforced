@@ -546,8 +546,10 @@ browser equivalent yet.
   asserts the gateway was asked for `0.0.0.0:8737`.
 - `cargo test -p or_app_bridge --test refusal_sentences` — every code this surface can
   answer with has a sentence in `projectErrorMessage` (15 lanes).
-- `bash scripts/acceptance.sh` — `PROJECT_ACCEPTANCE=PASS` with eight UNVERIFIED lanes,
-  all hosted-CI or host-precondition lanes; the Linux UI preflight passed in that run.
+- `bash scripts/acceptance.sh` — `PROJECT_ACCEPTANCE=PASS` with seven UNVERIFIED lanes
+  on 2026-12-15 at `b4c09c65`, all hosted-CI or host-precondition lanes; every selected
+  lane passed, including the Linux UI preflight and the Flutter widget suite
+  (1 543 lanes), after the launch arm was moved onto `projectErrorMessage`.
 
 The local package is built from this branch only; nothing is pushed, tagged or
 released.
