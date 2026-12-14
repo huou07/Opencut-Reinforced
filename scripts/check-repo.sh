@@ -416,6 +416,12 @@ else
   # The claim in the licensing page goes stale the moment a dependency is added, and
   # the audit is the only thing that notices; running it here means the page and the
   # graph are the same fact.
+  if ! command -v cargo >/dev/null 2>&1; then
+    # `audit()` shells out to `cargo metadata`, and a FileNotFoundError used to
+    # exit through the same branch as a licence finding, so a PATH without
+    # Cargo reported "a third-party crate is outside the licence allowlist".
+    fail "the licence audit needs cargo on PATH (export PATH=\"$HOME/.cargo/bin:$PATH\"); it is not installed or not visible here"
+  fi
   if ! python3 scripts/licence_audit.py >/dev/null 2>&1; then
     python3 scripts/licence_audit.py || true
     fail "a third-party crate is outside the licence allowlist (see docs/reference/security-licensing.md)"

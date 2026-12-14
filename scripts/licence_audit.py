@@ -31,6 +31,7 @@ see `docs/reference/security-licensing.md`.
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 from collections import defaultdict
@@ -163,6 +164,16 @@ def audit() -> dict[str, object]:
 
 
 def main(argv: list[str]) -> int:
+    # `audit()` shells out to `cargo metadata`; without Cargo on PATH the run
+    # died as a FileNotFoundError and read like a licence finding. Say what is
+    # actually wrong in one line and let the caller distinguish it from a verdict.
+    if shutil.which("cargo") is None:
+        print(
+            "the licence audit needs cargo on PATH "
+            '(export PATH="$HOME/.cargo/bin:$PATH"); it is not visible here',
+            file=sys.stderr,
+        )
+        return 2
     result = audit()
     if "--json" in argv:
         print(json.dumps(result, indent=2))
