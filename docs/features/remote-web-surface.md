@@ -132,9 +132,13 @@ host's `content.sequence`, so the model had no sequence id to ask for
 (`docs/evidence/2026-12-14/the-browser-asks-for-the-sequences-timeline.md`). With the
 parser fixed, the live page issues `project.sequence.timeline` with
 `{"sequence_id":"5df6e082…"}` after the palette route — the host interaction the
-drill-in is made of. The compound clip's own row is still absent from the page's
-semantics tree even though it is hit-testable, so a script cannot find the clip by
-name; no pointer route depends on that node.
+drill-in is made of. The compound clip's own row is in the page's accessibility tree: an ARIA snapshot
+of the live page (2026-12-14, Demo at revision 46) lists it as a button named
+"Sequence Duration: 5/1 Timeline start: 5/1 Timeline duration: 5/1 Sequence,
+starts 5/1, duration 5/1, spans 5/1 to 10/1 Sequence" beside the media row's own
+button. A screen reader and a script can both reach it by name. Two earlier dumps
+said it was absent: one read only `aria-label` attributes and the other printed
+the first matches it found (`docs/evidence/2026-12-14/the-compound-row-is-in-the-page-tree.md`).
 
 Once open, the contents panel is a real nested editor in the browser. The close
 control now carries a semantics label (not only a tooltip, which a browser exposes
