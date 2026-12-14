@@ -6310,7 +6310,8 @@ class _AppShellState extends State<AppShell> {
                         const ExportDialogSection('What is this for?'),
                         for (final option in _ExportIntent.values.where(
                           (option) =>
-                              !webCannotCarry || option != _ExportIntent.sequence,
+                              !webCannotCarry ||
+                              option != _ExportIntent.sequence,
                         ))
                           ExportChoiceTile(
                             key: ValueKey('export-intent-${option.name}'),
