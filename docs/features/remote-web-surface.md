@@ -89,7 +89,11 @@ switch off releases the port immediately.
   inside it (26→27, 28; 29, 30), and a cut at the clip's own edge is a deliberate no-op
   because it would shorten nothing. The blade tool (`C`, then click a clip) cuts at the
   pointer. Delete is answered only while no field has focus, the rule
-  `apps/or_app/lib/shell/app_shell.dart` states for its own editing verbs.
+  `apps/or_app/lib/shell/app_shell.dart` states for its own editing verbs, and it asks
+  first: the dialog reads "Delete clip?" with labelled **Cancel** and **Delete**
+  buttons, and the confirmed delete is an ordinary `timeline.clip.delete` the undo
+  chord reverses (measured 2026-12-14, revision 44 → 45 → 46;
+  `docs/evidence/2026-12-14/delete-from-the-page-asks-first.md`).
 - **Save** — writes the project where the host writes it. The project file never
   travels.
 - **Export** — File → Export runs the host's exporter (`POST /api/export/start`) and
