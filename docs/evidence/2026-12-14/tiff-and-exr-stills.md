@@ -41,9 +41,23 @@ CLI, end to end (`or media add` → two clips on V1 → `or export start` to MP4
   POSTs both fixtures to `/api/media/upload?name=…`, gets
   `"succeeded":true`, and finds both file names on `/api/media`.
 
+## The page shows them
+
+The served page (Chromium at 1280×1080) renders the library as DOM text once its
+frame paints; reading it at revision 48 lists both rows:
+
+```
+tiny_still.tiff
+image2 · 16×16 tiff
+tiny_still.exr
+image2 · 16×16 exr
+```
+
+so the files the upload door accepted are what the editor's own media surface shows.
+
 ## What is NOT verified
 
-The **dialog** path on the desktop window: the running host on this box would not
+What is left out: the **dialog** path on the desktop window: the running host on this box would not
 restore its project after a kill (`tabs.json` named project
 `4353bdb1-…` while `demo.orproj` carries `fa7f6d7a-…`, and the restore skips a
 row it cannot match), so the app sat on Home and never started the browser
