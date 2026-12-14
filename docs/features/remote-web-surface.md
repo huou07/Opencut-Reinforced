@@ -429,6 +429,22 @@ desktop window is unchanged; this arm is web-only.
 | `WEB_PREVIEW_NOT_READY` | "The viewer has not drawn a frame at that position yet. Move the playhead and try again." |
 | `WEB_INVALID_TIME` | "The playhead is at a time this build cannot ask for. Move it and try again." |
 
+### Two controls the browser page does not reach (measured 2026-12-14)
+
+- **No Settings entry.** The AX tree of the served page (`Accessibility.getFullAXTree`
+  over CDP) contains no node named `Settings`, and neither the rail nor the canvas
+  paints one; the window reaches it with `Ctrl+,`, and the page's keyboard chords do
+  open the export sheet (`Ctrl+E`), so the shortcut path is not registered for the
+  pane route. The Export-formats panel it holds is therefore still unmeasured from a
+  browser.
+- **No secondary-click clip menu.** A trusted right click on the clip lane
+  (`playwright mouse.click(528, 900, {button: 'right'})`) opens no menu, and a
+  `contextmenu` dispatch on the semantics layer opens none either; the menu is only
+  reachable through the selection strip's `Clip actions` button, which is measured.
+
+Both are product gaps rather than probe problems: the window's two controls have no
+browser equivalent yet.
+
 ## Verification
 
 - `cargo test -p or_web` — 11 unit lanes (ranges, content types, request parsing) and
