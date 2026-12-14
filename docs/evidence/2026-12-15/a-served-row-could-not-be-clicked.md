@@ -85,6 +85,17 @@ Measured later on 2026-12-15 against the host on `Xvfb :99` at `a6ae8c56`:
   is the same open question the "Still open" section above records, not new
   information.
 
+## Re-probed on the rebuilt bundle (03:23)
+
+After `flutter build web --release` at `b4c09c65` and
+`scripts/stage_web_bundle.sh`, the running host served `main.dart.js`
+`01ee8bb2717d` (same sha as the build and the staged copy). A Playwright pass with
+semantics on found **134 visible `flt-semantics` nodes and none labelled
+"Add to Timeline"** (`aria-label` or text), so the row's action buttons are still
+absent from the browser's semantics tree on the current bundle, not just on the
+earlier one. `/tmp/page-add.png` is the screenshot; as before it is not readable
+by this agent.
+
 ## Still open
 
 Pressing "Add to Timeline" in the live page was not completed. With the drill-in
