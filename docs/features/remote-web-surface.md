@@ -431,12 +431,15 @@ desktop window is unchanged; this arm is web-only.
 
 ### Two controls the browser page does not reach (measured 2026-12-14)
 
-- **No Settings entry.** The AX tree of the served page (`Accessibility.getFullAXTree`
-  over CDP) contains no node named `Settings`, and neither the rail nor the canvas
-  paints one; the window reaches it with `Ctrl+,`, and the page's keyboard chords do
-  open the export sheet (`Ctrl+E`), so the shortcut path is not registered for the
-  pane route. The Export-formats panel it holds is therefore still unmeasured from a
-  browser.
+- **No Settings entry, and the shortcut was not reproduced.** The AX tree of the
+  served page (`Accessibility.getFullAXTree` over CDP) contains no node named
+  `Settings`, and neither the rail nor the canvas paints one. It is not unreachable:
+  the app-wide activators (`apps/or_app/lib/shell/app_shell.dart`) bind `Ctrl+,` to
+  `OpenSettingsIntent` and `Ctrl+E` to `ExportProjectIntent`, and a measured page run
+  did open the export sheet with `Ctrl+E`, so the chord path exists; the Settings
+  probe's key press produced nothing, which is more likely a focus/aim problem than a
+  missing binding. The Export-formats panel it holds is therefore still unmeasured
+  from a browser rather than known missing.
 - **No secondary-click clip menu.** A trusted right click on the clip lane
   (`playwright mouse.click(528, 900, {button: 'right'})`) opens no menu, and a
   `contextmenu` dispatch on the semantics layer opens none either; the menu is only
