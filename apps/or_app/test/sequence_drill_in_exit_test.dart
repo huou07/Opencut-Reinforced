@@ -25,7 +25,10 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.byKey(const ValueKey('sequence-contents-error')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('sequence-contents-error')),
+      findsOneWidget,
+    );
     final close = find.byKey(const ValueKey('sequence-contents-close'));
     expect(close, findsOneWidget);
 

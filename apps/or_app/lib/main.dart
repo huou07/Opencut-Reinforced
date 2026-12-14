@@ -204,7 +204,9 @@ class OrApp extends StatelessWidget {
         // A host started by hand (a headless test host, an agent run) names the
         // project on the command line instead of depending on whatever the
         // window last had. A browser has no environment and no core of its own.
-        initialProjectPath: kIsWeb ? null : Platform.environment['OR_OPEN_PROJECT'],
+        initialProjectPath: kIsWeb
+            ? null
+            : Platform.environment['OR_OPEN_PROJECT'],
         catalogueLookup: catalogueLookup,
         assistantController: assistantController,
       ),

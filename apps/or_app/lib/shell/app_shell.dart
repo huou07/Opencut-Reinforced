@@ -539,8 +539,8 @@ class _AppShellState extends State<AppShell> {
     if (kIsWeb) return;
     final policy = Platform.environment['OR_RECOVERY']?.toLowerCase();
     if (policy != 'apply' && policy != 'discard') return;
-    final ProjectRecoveryInspection inspection =
-        await widget.projectGateway.inspectRecovery(path);
+    final ProjectRecoveryInspection inspection = await widget.projectGateway
+        .inspectRecovery(path);
     if (inspection.kind != ProjectRecoveryKind.candidate) return;
     if (policy == 'apply') {
       await widget.projectGateway.applyRecovery(path);
@@ -556,9 +556,7 @@ class _AppShellState extends State<AppShell> {
     try {
       await _settleLaunchRecovery(path);
       await _openProjectPath(path);
-
     } on ProjectGatewayException catch (error) {
-
       // A launch path that cannot open must not take the window down with it:
       // the workspace is still a usable place to start from, and the reason
       // belongs where the person looks next, not in a silent crash.
@@ -568,12 +566,9 @@ class _AppShellState extends State<AppShell> {
           _projectNotice = error.message;
         });
         _projectNoticeTimer?.cancel();
-        _projectNoticeTimer = Timer(
-          const Duration(seconds: 8),
-          () {
-            if (mounted) setState(() => _projectNotice = null);
-          },
-        );
+        _projectNoticeTimer = Timer(const Duration(seconds: 8), () {
+          if (mounted) setState(() => _projectNotice = null);
+        });
       }
     }
   }

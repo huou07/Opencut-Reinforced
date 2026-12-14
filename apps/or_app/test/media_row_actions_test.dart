@@ -23,38 +23,39 @@ Widget _hosted(Widget child, {double width = 304}) => MaterialApp(
 );
 
 void main() {
-  testWidgets('the add-to-timeline icon lies inside the card at library width', (
-    tester,
-  ) async {
-    var added = 0;
-    await tester.pumpWidget(
-      _hosted(
-        EditorMediaLibraryItem(
-          item: _still('m1'),
-          preview: null,
-          onAddToTimeline: () => added++,
-          onRelink: () {},
-          onRemove: () {},
-          onGenerateCaptions: () {},
-          onCleanUpAudio: () {},
+  testWidgets(
+    'the add-to-timeline icon lies inside the card at library width',
+    (tester) async {
+      var added = 0;
+      await tester.pumpWidget(
+        _hosted(
+          EditorMediaLibraryItem(
+            item: _still('m1'),
+            preview: null,
+            onAddToTimeline: () => added++,
+            onRelink: () {},
+            onRemove: () {},
+            onGenerateCaptions: () {},
+            onCleanUpAudio: () {},
+          ),
         ),
-      ),
-    );
-    await tester.pump();
+      );
+      await tester.pump();
 
-    final add = find.byKey(const ValueKey('media-add-timeline-m1'));
-    expect(add, findsOneWidget);
+      final add = find.byKey(const ValueKey('media-add-timeline-m1'));
+      expect(add, findsOneWidget);
 
-    final card = tester.getRect(find.byKey(const ValueKey('media-item-m1')));
-    final rect = tester.getRect(add);
-    expect(rect.left, greaterThanOrEqualTo(card.left));
-    expect(rect.right, lessThanOrEqualTo(card.right + 0.01));
+      final card = tester.getRect(find.byKey(const ValueKey('media-item-m1')));
+      final rect = tester.getRect(add);
+      expect(rect.left, greaterThanOrEqualTo(card.left));
+      expect(rect.right, lessThanOrEqualTo(card.right + 0.01));
 
-    await tester.tap(add);
-    await tester.pump();
-    expect(added, 1);
-    expect(tester.takeException(), isNull);
-  });
+      await tester.tap(add);
+      await tester.pump();
+      expect(added, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('the row and its actions are separate semantics nodes', (
     tester,
