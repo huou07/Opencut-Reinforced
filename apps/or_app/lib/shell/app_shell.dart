@@ -563,7 +563,7 @@ class _AppShellState extends State<AppShell> {
       if (mounted) {
         _projectNoticeTimer?.cancel();
         setState(() {
-          _projectNotice = error.message;
+          _projectNotice = projectErrorMessage(error);
         });
         _projectNoticeTimer?.cancel();
         _projectNoticeTimer = Timer(const Duration(seconds: 8), () {
