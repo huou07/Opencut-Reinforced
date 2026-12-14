@@ -31,3 +31,10 @@ button on the live page" is closed by this one.
 Two facts worth keeping: the strip's button is reachable by name (`Sequence
 contents`), and the clip's own ARIA button must be clicked by coordinates because the
 Flutter semantics layer swallows synthesized role clicks on the canvas.
+
+## The double click, on the same box
+
+A second run clicked the same compound button's box with `mouse.dblclick` (no
+intervening click on the strip): three seconds later `Back to the timeline` is in the
+page's tree, so the double-tap route works on the live page as well. The strip was
+never touched in that run, so the panel was not opened by the first route.
