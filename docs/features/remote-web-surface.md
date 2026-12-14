@@ -300,7 +300,11 @@ that already held V1, A1 and T1, and `Ctrl+Z` took it back (`revision 35`,
 
 Advanced settings exposes the container and codec rows explicitly (MP4, WebM,
 Matroska, WAV, PNG sequence, Quality/Faster, the resolution chip); "PNG sequence"
-wrote a complete 150-frame `Demo-frames/` at 1920×1080 with its plan file.
+wrote a complete 150-frame `Demo-frames/` at 1920×1080 with its plan file (that
+measurement drove the desktop sheet). The served app's own sheet no longer offers
+that row (commit `0fb4928a`): the download route serves one file, so a folder a
+browser cannot save would end in a receipt whose download cannot work; the
+desktop sheet keeps the format.
 
 The File menu drives project interchange from the page: "Export Timeline as
 OTIO…" downloads an OTIO timeline with the tracks and frame counts (verified).
