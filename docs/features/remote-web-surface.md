@@ -371,12 +371,19 @@ nothing (the inspector stays empty and the video track at `V1 · 2 clips`) becau
 insertion is a button, not a row gesture —
 `EditorMediaLibraryItem` exposes `media-add-timeline-<id>` (`Icons.playlist_add_outlined`,
 tooltip `Add to Timeline`) plus a drag handle and the `media-actions-<id>` menu
-(`apps/or_app/lib/screens/editor_media_library.dart:683`). Coordinate probes along the
-row at x = 360, 390, 420, 450, 480, 510, 1120, 1150, 1180 and 1200 also changed
-nothing, and Flutter web's semantics tree stayed empty on this build (0
-`flt-semantics` nodes), so `Add to Timeline` was never actually pressed: inserting a
-still from the browser remains **unverified**, with the button key as the exact target
-for the next probe.
+(`apps/or_app/lib/screens/editor_media_library.dart:683`). A dense scan of the row's right side — x = 220…560 across the
+title line and the two lines below it, then x = 260…380 down the row's full height
+(y = 182…262) — also changed nothing, and a drag from the title onto the timeline left
+`V1 · 2 clips`. The library card's right edge at a 1280 viewport sits around x ≈ 347
+(pixel trace at y = 196: card surface 28 up to 350, then the neighbouring pane's
+luminance 76–225), so the card is ~240 px wide and the narrow layout in
+`EditorMediaLibraryItem.build` (`apps/or_app/lib/screens/editor_media_library.dart:832`,
+`final narrow = constraints.maxWidth < 270`) moves `actions()` to a second row that a
+blind coordinate click never landed on. Flutter web's semantics tree stayed empty on
+this build (0 `flt-semantics` nodes), so `Add to Timeline` was never actually pressed:
+inserting a still from the browser remains **unverified**, with the button key
+`media-add-timeline-<id>` as the exact target and the card's rendered action rect as
+the first thing a screenshot-guided probe should read.
 
 ## Where it lives
 
