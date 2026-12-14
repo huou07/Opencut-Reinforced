@@ -40,3 +40,20 @@ That silence is itself the finding: an edit a person asked for that changes noth
 and says nothing is indistinguishable from a dead button. The next probe should
 read the host's log and the page's snackbar at the moment of the click, and the
 insert handler should grow a sentence for its early-return paths.
+
+## It survived: the checkpoint held the page's work
+
+The project's canonical file was still at revision 38 while a recovery checkpoint
+(`.demo.orproj.or-recovery`) sat beside it at revision 40. `or recovery status`
+called it `candidate` (base 38, recovery 40); `or recovery apply` reported `applied`
+with `cleanup_pending: false`, and `or timeline sequences` on the applied file then
+listed `Shot A` (id `5df6e082-9cde-4525-a69e-b5780d9448fa`, 0 tracks, 0 clips).
+
+So the sequence a browser created is not a page-local illusion: it reached the
+host's autosave checkpoint, survived the checkpoint decision, and is in the project
+a later open reads. Originals were kept at `/tmp/demo-orproj-38.bak` and
+`/tmp/demo-recovery-40.bak`.
+
+The same file also settles the placement question for this run: the applied project
+holds one sequence and the timeline's clips are unchanged, so the picker's insert
+never reached the engine.
