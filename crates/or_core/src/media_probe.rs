@@ -635,6 +635,11 @@ const WEBP_HEADER: &[u8; 4] = b"WEBP";
 const ID3_HEADER: &[u8; 3] = b"ID3";
 const JPEG_HEADER: &[u8; 3] = b"\xff\xd8\xff";
 const PNG_HEADER: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+/// TIFF's little-endian and big-endian magics, which every TIFF starts with.
+const TIFF_HEADER_LE: &[u8; 4] = b"II*\0";
+const TIFF_HEADER_BE: &[u8; 4] = b"MM\0*";
+/// OpenEXR's magic, which the image2 demuxer's EXR probe answers to.
+const EXR_HEADER: &[u8; 4] = b"\x76\x2f\x31\x01";
 
 /// Video codecs the import profile carries. The linked FFmpeg build decides
 /// whether a stream can actually be decoded; this list bounds what the project
@@ -715,6 +720,9 @@ fn reject_unsupported_container(path: &Path) -> Result<(), MediaProbeError> {
         || &header[..3] == ID3_HEADER
         || (header[0] == 0xff && header[1] & 0xe0 == 0xe0)
         || &header[..3] == JPEG_HEADER
+        || &header[..4] == TIFF_HEADER_LE
+        || &header[..4] == TIFF_HEADER_BE
+        || &header[..4] == EXR_HEADER
     {
         return Ok(());
     }
@@ -835,6 +843,9 @@ fn still_image_codec_supported(format_names: &[String], codec: Option<&str>) -> 
         Some("webp") => {
             generic_image_demuxer || format_names.iter().any(|name| name == "webp_pipe")
         }
+        // TIFF and OpenEXR arrive through the generic image2 demuxer rather
+        // than a pipe of their own, so the demuxer is the whole question.
+        Some("tiff" | "exr") => generic_image_demuxer,
         _ => false,
     }
 }
@@ -1150,10 +1161,25 @@ mod tests {
             ("tiny.png", b"\x89PNG\r\n\x1a\n\0\0\0\0".as_slice()),
             ("tiny.jpg", b"\xff\xd8\xff\xd9".as_slice()),
             ("tiny.webp", b"RIFF\x04\0\0\0WEBP".as_slice()),
+            ("tiny.tiff", b"II*\0\x08\0\0\0".as_slice()),
+            ("tiny-big.tif", b"MM\0*\0\0\0\x08".as_slice()),
+            ("tiny.exr", b"\x76\x2f\x31\x01\x02\0\0\0".as_slice()),
         ] {
             let path = directory.0.join(name);
             fs::write(&path, signature).unwrap();
             assert!(reject_unsupported_container(&path).is_ok(), "{name}");
+        }
+    }
+
+    #[test]
+    fn import_matrix_accepts_tiff_and_openexr_stills() {
+        for (name, codec) in [("tiff", "tiff"), ("exr", "exr")] {
+            let json = format!(
+                r#"{{"format": {{"format_name":"image2"}},
+                    "streams": [{{"index":0,"codec_type":"video","codec_name":"{codec}","width":64,"height":48}}]}}"#
+            );
+            let metadata = parse_probe_json(json.as_bytes(), 2048).unwrap();
+            enforce_import_matrix(&metadata).unwrap_or_else(|error| panic!("{name}: {error:?}"));
         }
     }
 

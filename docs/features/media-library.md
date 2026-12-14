@@ -42,7 +42,8 @@ user precisely what is wrong when it cannot be used.
 Supported profile: Matroska and WebM with AV1, VP8/VP9, H.264, H.265, FFV1,
 ProRes, MJPEG, MPEG-4 and similar video codecs plus AAC, Opus, Vorbis, FLAC, ALAC,
 AC-3/E-AC-3 and PCM audio; MOV/MP4/M4V with H.264/H.265/AAC; WAV, MP3, Ogg, FLAC,
-AIFF and AVI single-container files; PNG, JPEG and WebP stills. Rejected
+AIFF and AVI single-container files; PNG, JPEG, WebP, TIFF and OpenEXR stills.
+Rejected
 containers stay named, and a codec the *running build* cannot decode is refused at
 import with `UNSUPPORTED_CODEC` rather than admitted and failing at the first
 preview frame.

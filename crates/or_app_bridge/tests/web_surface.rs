@@ -260,3 +260,43 @@ fn a_malformed_request_is_refused_rather_than_dropped() {
     let decoded: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
     assert_eq!(decoded["code"], "WEB_INVALID_BODY");
 }
+
+#[test]
+fn a_tiff_and_an_exr_upload_become_library_media() {
+    // The page's import door is this route: the browser streams the bytes, the
+    // host writes them beside the project and runs the window's own import. TIFF
+    // and OpenEXR joined the import profile with the FFmpeg decoders, so this
+    // pins the door rather than the dialog around it.
+    let fixture = Fixture::new("stills-upload");
+    let port = fixture.start();
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../or_media/tests/fixtures")
+        .canonicalize()
+        .expect("the media fixtures are in the tree");
+    for name in ["tiny_still.tiff", "tiny_still.exr"] {
+        let bytes = std::fs::read(fixtures.join(name)).expect("the committed fixture");
+        let head = format!(
+            "POST /api/media/upload?name={name} HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
+            bytes.len()
+        );
+        let reply = request(port, &head, &bytes);
+        let body = String::from_utf8_lossy(&reply.body).into_owned();
+        assert_eq!(reply.status, 200, "{name}: {body}");
+        assert!(
+            body.contains("\"succeeded\":true"),
+            "{name} was refused by the page's import door: {body}"
+        );
+    }
+    let listing = request(
+        port,
+        "GET /api/media?offset=0&limit=50 HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"",
+    );
+    let body = String::from_utf8_lossy(&listing.body).into_owned();
+    for name in ["tiny_still.tiff", "tiny_still.exr"] {
+        assert!(
+            body.contains(name),
+            "{name} did not reach the library page: {body}"
+        );
+    }
+}
