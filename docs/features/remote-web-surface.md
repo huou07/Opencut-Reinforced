@@ -149,6 +149,16 @@ A probe looking only at `aria-label` misses those controls, and a script must re
 `textContent` for this panel; the earlier "22 nodes, none of the controls" reading was
 that mistake, not a missing control.
 
+### The inspector's keyframes are reachable, and saving is explicit
+
+The inspector scrolls on the page, and its animation section sits at the bottom of
+that column: each channel (opacity, position x/y, scale, rotation, volume) draws an
+`Add at <time>` button and its keyframe chips. Pressing one applied a keyframe to the
+host (revision 41 → 42 on the sample) and `Control+S` wrote it to the project
+(`docs/evidence/2026-12-14/a-keyframe-added-in-the-browser.md`). The page's edits are
+not auto-saved the way a person might assume: the 30 s autosave is the recovery
+checkpoint, so a browser edit stays dirty until **Save Project** is used.
+
 ### The clip menu does not open from a secondary click on the page
 
 The timeline's clip menu (split, ripple, reverse, hold this frame, delete,
