@@ -658,11 +658,18 @@ class SequenceContentsPanel extends StatelessWidget {
                       icon: const Icon(Icons.refresh, size: 16),
                     ),
                   if (onClose != null)
-                    IconButton(
-                      key: const ValueKey('sequence-contents-close'),
-                      tooltip: 'Back to the timeline',
-                      onPressed: onClose,
-                      icon: const Icon(Icons.close, size: 16),
+                    // Labelled, not only tooltipped: a browser exposes the tooltip
+                    // as a message on a node with no name, so a screen reader and a
+                    // probe could see the panel open but not name the way out.
+                    Semantics(
+                      button: true,
+                      label: 'Back to the timeline',
+                      child: IconButton(
+                        key: const ValueKey('sequence-contents-close'),
+                        tooltip: 'Back to the timeline',
+                        onPressed: onClose,
+                        icon: const Icon(Icons.close, size: 16),
+                      ),
                     ),
                 ],
               ),

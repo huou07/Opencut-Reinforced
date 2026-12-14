@@ -49,3 +49,18 @@ reach the clip by name and a script cannot find it by label. The `Sequence conte
 button and the clip's own node were observed in earlier sessions, so this is a
 recurring exposure gap rather than a missing control; it is unmeasured why the node
 disappears, and no pointer route depends on it.
+
+## The panel itself, named
+
+The panel's close control was an `IconButton` whose only word was a tooltip; a browser
+exposes that as a message on an unnamed node, so the open panel could not be found by
+name. It is now wrapped in `Semantics(button: true, label: 'Back to the timeline')`, and
+the live page (1920×1200, the same project) finds that node after the palette route and
+not before it — before the drill-in: absent; after: present at `268,140`, 40×40. The
+widget lane pins it in "the drill-in names its way out for a browser".
+
+The body controls are still not exposed on the page in the same session: after the
+drill-in the tree held 22 labelled nodes, the close among them, and none of
+`Add a video track`, `Add a title`, `Add a caption` or the track rows — so a nested edit
+could not be pressed from the browser and remains unverified there, while the widget lane
+drives `onAddTrack`/`onAskTitle` through the same callbacks.

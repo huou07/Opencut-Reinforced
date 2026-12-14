@@ -132,6 +132,15 @@ drill-in is made of. The compound clip's own row is still absent from the page's
 semantics tree even though it is hit-testable, so a script cannot find the clip by
 name; no pointer route depends on that node.
 
+Once open, the contents panel is drawn and named: the close control now carries a
+semantics label (not only a tooltip, which a browser exposes as a message on an
+unnamed node), and the live page finds "Back to the timeline" after the palette
+route where it found nothing before (2026-12-14). The panel's body controls are
+built (`sequence-add-video-track`, `sequence-insert-title`, and the track rows) and
+the widget lane drives them, but in that same session the page's tree exposed none
+of them — only the close node among 22 nodes — so editing *inside* a sequence from
+the browser is unverified rather than shown working.
+
 ### The clip menu does not open from a secondary click on the page
 
 The timeline's clip menu (split, ripple, reverse, hold this frame, delete,

@@ -6596,6 +6596,46 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the drill-in names its way out for a browser', (tester) async {
+    _setViewport(tester, const Size(1920, 1200));
+    final gateway = _FakeProjectGateway()
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'shot-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 1,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'shot-track': [
+          ProjectTimelineClip(
+            clipId: 'shot-clip',
+            contentKind: ProjectTimelineClipContentKind.compound,
+            sequenceId: 'sequence-shot',
+            sequenceName: 'Shot A',
+            timelineStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.from(4), 1),
+          ),
+        ],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/cuts.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Cuts');
+    final clip = find.byKey(const ValueKey('timeline-clip-shot-clip'));
+    await tester.tap(clip);
+    await tester.pumpAndSettle();
+    await tester.tap(clip);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('sequence-contents-panel')),
+      findsOneWidget,
+    );
+    // A page sees the panel's controls through the semantics tree; an icon button
+    // whose only word is a tooltip is a node with no name there.
+    expect(find.bySemanticsLabel('Back to the timeline'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a plain tap opens a compound clip at a desktop viewport', (
     tester,
   ) async {
