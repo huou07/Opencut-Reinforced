@@ -96,6 +96,19 @@ absent from the browser's semantics tree on the current bundle, not just on the
 earlier one. `/tmp/page-add.png` is the screenshot; as before it is not readable
 by this agent.
 
+## Tried and reverted: naming the buttons in semantics (03:52)
+
+Wrapping the row's add-to-timeline `IconButton` and its `PopupMenuButton` in
+`Semantics(container: true, button: true, label: …)` did put both names in
+Flutter's semantics tree (the row test found them with `find.bySemanticsLabel`),
+and the browser still dropped the two buttons from its DOM. It also broke an
+unrelated lane: `widget_test.dart` "the whole failed preview tile is the retry
+target" lost the preview tile's own label, because the new containers changed how
+the row's child semantics merged (the exact label
+`The preview request failed, so nothing came back. Retry to ask again.` was no
+longer a node of its own). The wrapper commit was therefore reverted in
+`bf18f8b0`; the widget suite is back to 1 543 passing lanes.
+
 ## Still open
 
 Pressing "Add to Timeline" in the live page was not completed. With the drill-in
