@@ -304,7 +304,12 @@ wrote a complete 150-frame `Demo-frames/` at 1920×1080 with its plan file (that
 measurement drove the desktop sheet). The served app's own sheet no longer offers
 that row (commit `0fb4928a`): the download route serves one file, so a folder a
 browser cannot save would end in a receipt whose download cannot work; the
-desktop sheet keeps the format.
+desktop sheet keeps the format. Measured on the served sheet at `1280×1080` on
+2026-12-14: semantics came up only after the `flt-semantics-placeholder` was
+clicked from page script (`el.click()`), not after a Playwright tap or a CDP
+`Accessibility.enable`; the sheet then had no label matching `Image sequence`,
+and the folder note ("A PNG sequence writes a folder on the host, which a browser
+download cannot carry…") was present.
 
 The File menu drives project interchange from the page: "Export Timeline as
 OTIO…" downloads an OTIO timeline with the tracks and frame counts (verified).
