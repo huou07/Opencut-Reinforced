@@ -115,8 +115,12 @@ A sequence can be created from the page: the timeline's add menu offers
 **Create** makes the sequence the picker then lists ("Shot A · 0 clip(s)"), and
 choosing that row places a compound clip at the playhead on the first unlocked video
 track (measured on the applied project: clip `938a7c5f…`, content `sequence`, `5/1`
-for `5/1`). The drill-in still has not been driven from a browser because the strip's
-button needs the compound clip selected, and placing does not select it.
+for `5/1`). The strip's **Sequence contents** button does appear on the page once that
+clip is selected — measured at `852,812` after a primary click on the compound row at
+`848,901` — but pressing it left the right-hand panel showing the ordinary inspector
+(`OPACITY`, `BLEND`, `Reset`, `Apply`), so whether the drill-in opens in a browser is
+still unexplained rather than confirmed. Placing a compound clip does not select it,
+which is why the button is not there straight after the picker closes.
 
 ### The clip menu does not open from a secondary click on the page
 
