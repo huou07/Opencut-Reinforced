@@ -59,8 +59,16 @@ the live page (1920×1200, the same project) finds that node after the palette r
 not before it — before the drill-in: absent; after: present at `268,140`, 40×40. The
 widget lane pins it in "the drill-in names its way out for a browser".
 
-The body controls are still not exposed on the page in the same session: after the
-drill-in the tree held 22 labelled nodes, the close among them, and none of
-`Add a video track`, `Add a title`, `Add a caption` or the track rows — so a nested edit
-could not be pressed from the browser and remains unverified there, while the widget lane
-drives `onAddTrack`/`onAskTitle` through the same callbacks.
+The body controls are exposed, but as a node's **text**, not as `aria-label` — reading
+only the attribute was my error, and the "22 labelled nodes" above were the labelled ones,
+not all of them. After a drill-in, the empty state lists `Add a video track` at
+`16,276` (139×32), `Add a audio track` at `16,316`, and `Add a text track` at `165,316`.
+
+## A nested edit, pressed in the browser and undone there
+
+Clicking `Add a video track` at `85,292` sent `POST /api/command` with
+`{"sequence_id":"5df6e082-9cde-4525-a69e-b5780d9448fa","command":{"command_id":"timeline.track.add","arguments":{"track_id":"1483e74c…",…}}}`,
+the live session moved from revision 40 to 41 (`dirty: false`), and
+`project.sequence.timeline` (schema **1** for this query; posting it as v2 answers 409)
+then read `tracks 1, clips 0` for Shot A. `Control+Z` with the panel open restored it:
+revision 42, `tracks 0`.

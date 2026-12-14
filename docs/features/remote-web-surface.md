@@ -132,14 +132,22 @@ drill-in is made of. The compound clip's own row is still absent from the page's
 semantics tree even though it is hit-testable, so a script cannot find the clip by
 name; no pointer route depends on that node.
 
-Once open, the contents panel is drawn and named: the close control now carries a
-semantics label (not only a tooltip, which a browser exposes as a message on an
-unnamed node), and the live page finds "Back to the timeline" after the palette
-route where it found nothing before (2026-12-14). The panel's body controls are
-built (`sequence-add-video-track`, `sequence-insert-title`, and the track rows) and
-the widget lane drives them, but in that same session the page's tree exposed none
-of them — only the close node among 22 nodes — so editing *inside* a sequence from
-the browser is unverified rather than shown working.
+Once open, the contents panel is a real nested editor in the browser. The close
+control now carries a semantics label (not only a tooltip, which a browser exposes
+as a message on an unnamed node), so the open panel is findable by name. The panel's
+body controls are exposed as a node's text rather than as `aria-label`: after a
+drill-in the empty state offers `Add a video track` at `16,276` (139×32), and
+pressing it sends the scoped verb to the host —
+`POST /api/command` carrying
+`{"sequence_id":"5df6e082…","command":{"command_id":"timeline.track.add",…}}` — which
+moved the live project from revision 40 to 41 with `dirty: false`; the sequence then
+reads one track and zero clips, and the empty-state offers disappear. **Undo from the
+page** (`Control+Z` with the panel open) put it back: revision 42, the sequence reads
+zero tracks again. Same receipt: `the-browser-asks-for-the-sequences-timeline.md`.
+
+A probe looking only at `aria-label` misses those controls, and a script must read
+`textContent` for this panel; the earlier "22 nodes, none of the controls" reading was
+that mistake, not a missing control.
 
 ### The clip menu does not open from a secondary click on the page
 
