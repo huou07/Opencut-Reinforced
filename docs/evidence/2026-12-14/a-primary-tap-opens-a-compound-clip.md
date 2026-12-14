@@ -16,5 +16,9 @@ invokes the callback rather than tapping: in the harness the strip sits under th
 timeline's bottom bar, so a synthesized tap lands on the bar — the strip's own hit
 test is not what this test pins.
 
-Not measured: the button on the live page, and whether the button is visible in the
-page's layout at 1920×1200.
+Measured on the live page the same day: the compound clip's ARIA button is clicked by
+box coordinates, the strip's `Sequence contents` button appears, and the panel opens
+with `Back to the timeline` and the add-track controls
+(`docs/evidence/2026-12-14/the-primary-tap-opens-the-drill-in-on-the-page.md`).
+Whether the button is *visible* at 1920×1200 is still a reading of the box the probe
+got, not a screenshot review.

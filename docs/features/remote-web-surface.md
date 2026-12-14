@@ -139,6 +139,9 @@ starts 5/1, duration 5/1, spans 5/1 to 10/1 Sequence" beside the media row's own
 button. A screen reader and a script can both reach it by name. Two earlier dumps
 said it was absent: one read only `aria-label` attributes and the other printed
 the first matches it found (`docs/evidence/2026-12-14/the-compound-row-is-in-the-page-tree.md`).
+The strip route is measured on the live page: a click on that button opens the
+`Sequence contents` strip button, and the panel opens with `Back to the timeline`
+and its add-track controls (`docs/evidence/2026-12-14/the-primary-tap-opens-the-drill-in-on-the-page.md`).
 
 Once open, the contents panel is a real nested editor in the browser. The close
 control now carries a semantics label (not only a tooltip, which a browser exposes
