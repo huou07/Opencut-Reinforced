@@ -25,21 +25,21 @@ click missed the option's own hit area (the semantics node aggregates the dialog
 text) or the insert was refused afterwards — the next probe should watch for the
 error sentence after the click instead of assuming the row did nothing.
 
-## The row pops the dialog and inserts nothing, without a word
+## The row DID place the clip; the page just did not select it
 
-Second run (2026-12-14 06:56): the picker's "Shot A · 0 clip(s)" row is a 280×64
-node at `960,623`; clicking it closes the dialog, and 2.5 s later the timeline shows
-no new clip, the inspector still says "Select a clip on the timeline to edit its
-settings", no `Sequence contents` button exists, and no error or notice sentence is
-in the semantics tree. Since the dialog only closes when the option was pressed
-(`SimpleDialogOption.onPressed` pops with the sequence), the shell's insert path ran
-and left no trace: either it returned early (no unlocked video track? a null read?
-a refused edit) without telling anyone, or the insert silently did nothing.
+This section first said the picker closed the dialog and inserted nothing, silently.
+That reading was wrong, and the applied project proves it: after `or recovery apply`,
+`or timeline clips` on the video track lists two clips — the media clip at `0/1` for
+`5/1`, and a second clip `938a7c5f-08db-4418-ba8a-429b46db5f15` whose content is
+`{"type": "sequence", "sequence": ...}` at `5/1` for `5/1`. The compound clip was
+placed at the playhead (5 s), right after the media clip, on the first unlocked video
+track — exactly the code path described above.
 
-That silence is itself the finding: an edit a person asked for that changes nothing
-and says nothing is indistinguishable from a dead button. The next probe should
-read the host's log and the page's snackbar at the moment of the click, and the
-insert handler should grow a sentence for its early-return paths.
+What the page probe missed was the clip's own row: its label is long enough that the
+probe's length filter dropped it, and the selection strip's **Sequence contents**
+button needs the compound clip SELECTED — after placing, the previous clip stayed
+selected, so the button was absent. "Nothing happened" was the probe's blind spot,
+not the app's silence.
 
 ## It survived: the checkpoint held the page's work
 

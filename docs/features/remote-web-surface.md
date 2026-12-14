@@ -112,9 +112,11 @@ still answers `/`, `/app.css` and `/app.js` from the embedded hand-written page 
 
 A sequence can be created from the page: the timeline's add menu offers
 "Add sequence clip…", the **New sequence** dialog's input is a real `<input>`, and
-**Create** makes the sequence the picker then lists ("Shot A · 0 clip(s)"). Placing
-that row as a compound clip did not happen in the same run (2026-12-14), so the
-drill-in has still not been driven end to end from a browser.
+**Create** makes the sequence the picker then lists ("Shot A · 0 clip(s)"), and
+choosing that row places a compound clip at the playhead on the first unlocked video
+track (measured on the applied project: clip `938a7c5f…`, content `sequence`, `5/1`
+for `5/1`). The drill-in still has not been driven from a browser because the strip's
+button needs the compound clip selected, and placing does not select it.
 
 ### The clip menu does not open from a secondary click on the page
 
