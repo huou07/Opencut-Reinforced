@@ -165,8 +165,9 @@ final _deliberate = <String, Set<String>>{
   },
   '_TimelinePointerSurface': {
     // Three gestures — move, scrub and trim — each passing only what it uses. The
-    // trim handle has no click action of its own.
-    'onTap,onTapPosition',
+    // trim handle has no click action of its own, and a double tap on a trim handle
+    // must never open the clip's contents: the handle IS the edge.
+    'onDoubleTap,onTap,onTapPosition',
     '',
   },
   'ObjectDragDetector': {
