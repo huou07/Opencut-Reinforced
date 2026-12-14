@@ -96,25 +96,6 @@ absent from the browser's semantics tree on the current bundle, not just on the
 earlier one. `/tmp/page-add.png` is the screenshot; as before it is not readable
 by this agent.
 
-## The labels exist in the tree; the browser's DOM still drops two buttons (03:31)
-
-`EditorMediaLibraryItem` now wraps its add-to-timeline `IconButton` and its
-`PopupMenuButton` in `Semantics(container: true, button: true, label: …)`
-(`apps/or_app/lib/screens/editor_media_library.dart`), and
-`apps/or_app/test/media_row_actions_test.dart` asserts both labels are findable in
-the VM semantics tree (`find.bySemanticsLabel`). The whole widget suite passed
-(1 544 lanes) and the page was rebuilt and staged (`main.dart.js`
-`30276a5053f1`, served sha identical).
-
-A Playwright dump of the served page (still with semantics enabled) shows the
-media row as a `role="group"` node whose label is the metadata tooltip, plus **one**
-`role="button"` child at x 271 with `aria-label: null` and textContent
-`"Media actions Media actions"`. The drag handle and the add-to-timeline button are
-absent from the DOM. So the labels reach Flutter's semantics tree but the web
-engine's DOM for this row still exposes neither of those two buttons; the fix is
-in the renderer side of the row (or in how the browser build merges the row's
-children), not in the widget labels.
-
 ## Still open
 
 Pressing "Add to Timeline" in the live page was not completed. With the drill-in
