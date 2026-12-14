@@ -1,10 +1,16 @@
 # Evidence — 2026-12
 
-Last reviewed: 2026-12-14
+Last reviewed: 2026-12-15
 
 Scope: every dated receipt written in 2026-12, newest day first. The index for the
 whole tree is [../README.md](../README.md); the reporting vocabulary is in
 [../../operations/verification.md](../../operations/verification.md).
+
+## 2026-12-15
+
+| Receipt | Read it when | File |
+|---|---|---|
+| A served media row could not be clicked | you are changing the media row's semantics, the browser surface's startup, or how a host is launched without a person; the row's tooltip merged its actions, a recovery dialog could park a launch forever, and a staged bundle dies on `flutter build linux` | `docs/evidence/2026-12-15/a-served-row-could-not-be-clicked.md` |
 
 ## 2026-12-14
 

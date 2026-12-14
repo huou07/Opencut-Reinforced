@@ -3,6 +3,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/semantics.dart' show SemanticsBinding;
 import 'package:flutter/material.dart';
 import 'package:or_app_bridge/or_app_bridge.dart' show RustLib;
 
@@ -28,6 +29,13 @@ import 'support/macos_rust_library.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Flutter web builds its semantics tree only after something asks for it; a
+  // browser-driven edit session needs it, or a remote operator (and any screen
+  // reader) sees painted text with no targets. Asking here is idempotent and
+  // costs nothing on desktop, where the tree is already on.
+  if (kIsWeb) {
+    SemanticsBinding.instance.ensureSemantics();
+  }
   // A bridge that refuses to start used to leave a black window: the process was
   // alive, nothing was painted, and the only clue was one stderr line. Paint the
   // reason instead, so a packaged build can be diagnosed from its own window.
@@ -193,6 +201,10 @@ class OrApp extends StatelessWidget {
         deliveryProbe: deliveryProbe,
         workspaceRoot: workspaceRoot ?? workspaceForProjectPath,
         workspaceReader: workspaceReader ?? readWorkspaceFromBridge,
+        // A host started by hand (a headless test host, an agent run) names the
+        // project on the command line instead of depending on whatever the
+        // window last had. A browser has no environment and no core of its own.
+        initialProjectPath: kIsWeb ? null : Platform.environment['OR_OPEN_PROJECT'],
         catalogueLookup: catalogueLookup,
         assistantController: assistantController,
       ),

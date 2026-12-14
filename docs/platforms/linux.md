@@ -69,6 +69,21 @@ environment gaps. Commands are in [operations/local-lab.md](../operations/local-
   `LD_LIBRARY_PATH=$HOME/or-build/ffmpeg-8.1.3-install/lib ./or_app`; a packaged
   install carries the libraries itself and needs nothing. Measured on
   2026-12-13 while restarting the host behind `http://127.0.0.1:8737/`.
+- **Starting a host by hand.** `OR_OPEN_PROJECT=/path/to/project.orproj` opens that
+  project at launch instead of whatever the window last had, which is what a
+  headless test host, an agent run, or a scripted restart needs; the remembered
+  session is deliberately not consulted when it is set. `OR_RECOVERY=apply` (or
+  `discard`) settles a pending recovery checkpoint without the dialog — that
+  dialog otherwise waits for a person, and a launch with nobody at the keyboard
+  parks at "1 recovery available" with the browser surface never starting.
+  Unset, both behave as before: restore the session, ask about recovery.
+- **Staging a web bundle survives no rebuild.** `scripts/stage_web_bundle.sh`
+  copies `build/web` beside the desktop binary at `data/web`; `flutter build
+  linux` replaces that tree, and a running host resolves the bundle directory
+  once, at startup. The order that works is build, stage, then launch — measured
+  2026-12-14 when a host launched after a rebuild served the small fallback page
+  at `/` (577 characters of text, no canvas, no `flt-semantics` nodes) while the
+  API answered normally.
 - **Lane lock.** The native UI lane holds `/tmp/aeh-native-ui-<uid>.lock`. A killed
   lane can leave a child holding it; find the holder with `fuser` and let it exit,
   never delete the lock.

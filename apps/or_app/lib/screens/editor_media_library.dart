@@ -757,52 +757,55 @@ class EditorMediaLibraryItem extends StatelessWidget {
     Widget actions() =>
         Row(mainAxisSize: MainAxisSize.min, children: actionWidgets());
     Widget metadata() => Expanded(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: OrSpacing.x2),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              name,
-              key: ValueKey('media-name-${item.mediaId}'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: OrColors.text,
-                fontSize: OrType.tinySize,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-            if (details.isNotEmpty)
+      child: Tooltip(
+        message: '$name\n${item.sourceUri}',
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: OrSpacing.x2),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
               Text(
-                details.join(' · '),
-                maxLines: 3,
+                name,
+                key: ValueKey('media-name-${item.mediaId}'),
+                maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  color: OrColors.textMuted,
+                  color: OrColors.text,
                   fontSize: OrType.tinySize,
-                  height: 1.35,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
-            // A missing source is the one media state that needs a sentence of
-            // its own: the row still lists the file's format and duration, and
-            // without this line nothing says the clip will play nothing.
-            if (!item.sourceAvailable)
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Text(
-                  'Source file is missing — Relink Source to point at it again',
-                  key: ValueKey('media-missing-${item.mediaId}'),
-                  maxLines: 2,
+              if (details.isNotEmpty)
+                Text(
+                  details.join(' · '),
+                  maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    color: OrColors.warning,
+                    color: OrColors.textMuted,
                     fontSize: OrType.tinySize,
-                    height: 1.3,
+                    height: 1.35,
                   ),
                 ),
-              ),
-          ],
+              // A missing source is the one media state that needs a sentence of
+              // its own: the row still lists the file's format and duration, and
+              // without this line nothing says the clip will play nothing.
+              if (!item.sourceAvailable)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                    'Source file is missing — Relink Source to point at it again',
+                    key: ValueKey('media-missing-${item.mediaId}'),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: OrColors.warning,
+                      fontSize: OrType.tinySize,
+                      height: 1.3,
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -810,40 +813,37 @@ class EditorMediaLibraryItem extends StatelessWidget {
     // carries the whole source URI — and the file's own name at the top. It used
     // to lead with `Media ID: <uuid>`, which is an internal identifier
     // (docs/design/ux-invariants.md) nobody can act on.
-    final card = Tooltip(
-      message: '$name\n${item.sourceUri}',
-      child: Container(
-        key: ValueKey('media-item-${item.mediaId}'),
-        padding: const EdgeInsets.only(left: OrSpacing.x2),
-        decoration: BoxDecoration(
-          color: OrColors.surface,
-          border: Border.all(color: OrColors.border),
-          borderRadius: BorderRadius.circular(OrRadii.small),
-        ),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final narrow = constraints.maxWidth < 270;
-            final leading = [
-              EditorMediaItemPreview(
-                item: item,
-                preview: preview,
-                onRetry: onRetry,
-              ),
-              const SizedBox(width: OrSpacing.x2),
-              metadata(),
-            ];
-            if (narrow) {
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(children: leading),
-                  Align(alignment: Alignment.centerRight, child: actions()),
-                ],
-              );
-            }
-            return Row(children: [...leading, ...actionWidgets()]);
-          },
-        ),
+    final card = Container(
+      key: ValueKey('media-item-${item.mediaId}'),
+      padding: const EdgeInsets.only(left: OrSpacing.x2),
+      decoration: BoxDecoration(
+        color: OrColors.surface,
+        border: Border.all(color: OrColors.border),
+        borderRadius: BorderRadius.circular(OrRadii.small),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final narrow = constraints.maxWidth < 270;
+          final leading = [
+            EditorMediaItemPreview(
+              item: item,
+              preview: preview,
+              onRetry: onRetry,
+            ),
+            const SizedBox(width: OrSpacing.x2),
+            metadata(),
+          ];
+          if (narrow) {
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(children: leading),
+                Align(alignment: Alignment.centerRight, child: actions()),
+              ],
+            );
+          }
+          return Row(children: [...leading, ...actionWidgets()]);
+        },
       ),
     );
     return card;

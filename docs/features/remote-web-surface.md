@@ -385,6 +385,27 @@ inserting a still from the browser remains **unverified**, with the button key
 `media-add-timeline-<id>` as the exact target and the card's rendered action rect as
 the first thing a screenshot-guided probe should read.
 
+## What the served editor exposes to a script (2026-12-14)
+
+The window now asks for the semantics tree on web at startup
+(`apps/or_app/lib/main.dart`, `SemanticsBinding.instance.ensureSemantics()` when
+`kIsWeb`), so a served page carries a real accessibility tree: 134 `flt-semantics`
+nodes on the Demo project, with `File`/`Edit`/`View`, the transport, and every
+media row reachable by role and label. Before that, a page was canvases with text
+in them and nothing to aim at — `0` semantics nodes, no placeholder appearing.
+
+**A media row used to be one merged button that swallowed its own actions.** The
+row wrapped the whole card in a `Tooltip`, whose `Semantics` node merges its
+descendants: the row *and* the drag handle, "Add to Timeline" and the actions menu
+became a single node, so a pointer click anywhere on the row hit that merged node
+(which has no tap action) and "Add to Timeline" answered nothing — measured by
+clicking x = 8…312 across the `tiny_still.tiff` row at 304 × 57. The fix moved the
+tooltip inside `metadata()` (`editor_media_library.dart`), leaving the card a plain
+container; the actions are now siblings of the row's text, and the panel's insert
+gate (`insert != null && snapshotMatches && currentPreviewState != null`) was
+observed turning true a few seconds after load — `insert=true match=true
+preview=true` in the host's log.
+
 ## Where it lives
 
 | Piece | Path |

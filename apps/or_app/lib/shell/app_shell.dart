@@ -147,6 +147,7 @@ class AppShell extends StatefulWidget {
     this.soundLibraryDirectory,
     this.welcomeStore,
     this.assistantController,
+    this.initialProjectPath,
     this.editorSettingsStore,
     this.exportCapabilityCache,
     this.templatePreviews,
@@ -200,6 +201,14 @@ class AppShell extends StatefulWidget {
 
   /// Injectable so widget tests never spawn a harness process.
   final AssistantController? assistantController;
+
+  /// A project to open when this window starts, named by the launcher.
+  ///
+  /// The remembered session is not consulted when this is set: an explicit path
+  /// is a statement about what this launch is for (a host someone starts by
+  /// hand, an agent run, a test harness), and honouring it must not depend on
+  /// what the window last had open.
+  final String? initialProjectPath;
 
   /// Editor preferences, shared by the export dialog and the editor. Injectable
   /// so a test decides the mode instead of reading the user's real file.
@@ -516,6 +525,57 @@ class _AppShellState extends State<AppShell> {
       return;
     }
     await _openProjectPath(path);
+  }
+
+  /// Settles a pending recovery checkpoint the way the launcher asked.
+  ///
+  /// A host someone starts by hand — a headless test host, an agent run — has
+  /// nobody to answer the recovery dialog, and that dialog used to be able to
+  /// hold the launch (and therefore the browser surface) shut indefinitely.
+  /// `OR_RECOVERY=apply` takes the checkpoint, `OR_RECOVERY=discard` throws it
+  /// away; unset or any other value leaves the question to the person, which is
+  /// the only right answer when someone is there to answer it.
+  Future<void> _settleLaunchRecovery(String path) async {
+    if (kIsWeb) return;
+    final policy = Platform.environment['OR_RECOVERY']?.toLowerCase();
+    if (policy != 'apply' && policy != 'discard') return;
+    final ProjectRecoveryInspection inspection =
+        await widget.projectGateway.inspectRecovery(path);
+    if (inspection.kind != ProjectRecoveryKind.candidate) return;
+    if (policy == 'apply') {
+      await widget.projectGateway.applyRecovery(path);
+    } else {
+      await widget.projectGateway.discardRecovery(path);
+    }
+  }
+
+  /// Opens the project the launcher named, if the window was started with one.
+  Future<void> _openInitialProject() async {
+    final path = widget.initialProjectPath;
+    if (path == null || path.isEmpty) return;
+    try {
+      await _settleLaunchRecovery(path);
+      await _openProjectPath(path);
+
+    } on ProjectGatewayException catch (error) {
+
+      // A launch path that cannot open must not take the window down with it:
+      // the workspace is still a usable place to start from, and the reason
+      // belongs where the person looks next, not in a silent crash.
+      if (mounted) {
+        _projectNoticeTimer?.cancel();
+        setState(() {
+          _projectNotice = error.message;
+        });
+        _projectNoticeTimer?.cancel();
+        _projectNoticeTimer = Timer(
+          const Duration(seconds: 8),
+          () {
+            if (mounted) setState(() => _projectNotice = null);
+          },
+        );
+      }
+    }
   }
 
   Future<void> _restoreSession() async {
@@ -1146,7 +1206,11 @@ class _AppShellState extends State<AppShell> {
       onExitRequested: _onExitRequested,
     );
     unawaited(_loadRecentProjects());
-    unawaited(_restoreSession());
+    if (widget.initialProjectPath != null) {
+      unawaited(_openInitialProject());
+    } else {
+      unawaited(_restoreSession());
+    }
     if (kIsWeb) startPageSessionWatch();
     unawaited(_loadDirections());
     unawaited(_loadWelcome());
