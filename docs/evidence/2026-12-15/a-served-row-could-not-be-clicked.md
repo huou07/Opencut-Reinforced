@@ -65,6 +65,26 @@ whenever either field is set, and
 `apps/or_app/test/sequence_drill_in_exit_test.dart` proves the error state still
 shows `sequence-contents-close` and that tapping it calls the handler.
 
+## The rebuilt bundle, both addresses, and the project switch that is not there
+
+Measured later on 2026-12-15 against the host on `Xvfb :99` at `a6ae8c56`:
+
+- `GET /main.dart.js` from `http://127.0.0.1:8737/` and from
+  `http://10.8.0.1:8737/` (the WireGuard address) both answer 200 and both
+  `sha1sum` to the built `apps/or_app/build/web/main.dart.js` and to
+  `apps/or_app/build/linux/x64/release/bundle/data/web/main.dart.js`
+  (`43512ac7f370…`), so the two addresses are one host serving one staged bundle.
+- Both answer `/api/session` with `Demo`, `dirty:false`.
+- The page cannot open or switch projects, by design: `_checkFileLifecycleAvailable`
+  (`apps/or_app/lib/shell/app_shell.dart:3976`) refuses with "Projects are created
+  and opened in the desktop window; this page follows the project that window has
+  open", and `project.open` is not an `ApplicationRequest` variant, so
+  `/api/command` cannot ask for it either. A URL parameter cannot fix this; a
+  host-side lifecycle command is the missing piece.
+- A Playwright click on a media row still found no target (`clicked:null`), which
+  is the same open question the "Still open" section above records, not new
+  information.
+
 ## Still open
 
 Pressing "Add to Timeline" in the live page was not completed. With the drill-in
