@@ -6596,6 +6596,59 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the keyboard walks clips in timeline order', (tester) async {
+    _setViewport(tester, const Size(1920, 1200));
+    final media = _audioMediaFixture('walk-media', '/tmp/walk.wav');
+    final gateway = _FakeProjectGateway()
+      ..initialMedia = [media]
+      ..initialTimelineTracks = const [
+        ProjectTimelineTrack(
+          trackId: 'walk-track',
+          kind: ProjectTimelineTrackKind.video,
+          clipCount: 2,
+        ),
+      ]
+      ..initialTimelineClips = {
+        'walk-track': [
+          ProjectTimelineClip(
+            clipId: 'later-clip',
+            mediaId: media.mediaId,
+            timelineStart: ProjectRationalTime(BigInt.from(5), 1),
+            sourceStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.from(5), 1),
+          ),
+          ProjectTimelineClip(
+            clipId: 'earlier-clip',
+            mediaId: media.mediaId,
+            timelineStart: ProjectRationalTime(BigInt.zero, 1),
+            sourceStart: ProjectRationalTime(BigInt.zero, 1),
+            timelineDuration: ProjectRationalTime(BigInt.from(5), 1),
+          ),
+        ],
+      };
+    final picker = _FakeProjectPicker()..savePath = '/tmp/walk.orproj';
+    await _mount(tester, gateway: gateway, picker: picker);
+    await _createProject(tester, 'Walk');
+    final timeline = tester.state<EditorTimelinePanelState>(
+      find.byType(EditorTimelinePanel),
+    );
+    // Nothing is selected yet, so the first press picks the clip that starts first,
+    // not the first one the page happens to list.
+    expect(timeline.selectedClipId, isNull);
+    expect(timeline.selectAdjacentClip(1), isTrue);
+    await tester.pumpAndSettle();
+    expect(timeline.selectedClipId, 'earlier-clip');
+    expect(timeline.selectAdjacentClip(1), isTrue);
+    await tester.pumpAndSettle();
+    expect(timeline.selectedClipId, 'later-clip');
+    // The end of the line clamps instead of wrapping to the other end.
+    expect(timeline.selectAdjacentClip(1), isTrue);
+    expect(timeline.selectedClipId, 'later-clip');
+    expect(timeline.selectAdjacentClip(-1), isTrue);
+    expect(timeline.selectedClipId, 'earlier-clip');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('the drill-in names its way out for a browser', (tester) async {
     _setViewport(tester, const Size(1920, 1200));
     final gateway = _FakeProjectGateway()

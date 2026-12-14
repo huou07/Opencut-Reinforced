@@ -166,6 +166,14 @@ The menu also opens from the selection strip's **Clip actions** button
 but no node carries that label in the page's semantics, so a probe cannot find it by
 name; whether the strip draws it in the page's layout is unmeasured.
 
+The selection also moves without pointing: the palette's **Select Next Clip** and
+**Select Previous Clip** walk the loaded clips in the timeline's order (start, then id)
+through `selectAdjacentClip`, and the strip and inspector follow. Measured on the
+live page: from nothing selected, one press selected the zero-start clip
+(`tiny_h264_aac.mp4 · 00:00.000 – 00:00.500`), the next selected
+`long720_h264_aac.mp4 · 00:00.000 – 00:05.000` with its TRANSFORM section
+(`docs/evidence/2026-12-14/the-keyboard-walks-the-clips.md`).
+
 A plain (primary) click on the same lane does select: the inspector then lists the
 clip's own controls — "Playback speed", "Play backwards", "Hold this frame" — at
 `1608,148`, so most clip actions are reachable from a browser through the inspector.

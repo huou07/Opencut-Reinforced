@@ -1922,6 +1922,39 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
     return true;
   }
 
+  /// The clip the strip names, for tests and for a caller that already asked.
+  String? get selectedClipId => _selectedClipId;
+
+  /// Selects the next or previous clip in the timeline's own order.
+  ///
+  /// A pointer selects a clip by tapping it; a keyboard user and a script had no
+  /// order to walk, so the page could only change the selection by hitting a pixel.
+  /// The order is the clips': start time first, then id, skipping locked tracks and
+  /// tracks whose page has not loaded. Answers whether anything was selected.
+  bool selectAdjacentClip(int direction) {
+    final tracks = widget.tracks?.items ?? const <ProjectTimelineTrack>[];
+    final ordered = <ProjectTimelineClip>[];
+    for (final track in tracks) {
+      if (track.state.locked) continue;
+      final page = widget.clipPages[track.trackId];
+      if (page == null) continue;
+      ordered.addAll(page.items);
+    }
+    if (ordered.isEmpty) return false;
+    ordered.sort((a, b) {
+      final byStart = a.timelineStart.compareTo(b.timelineStart);
+      return byStart != 0 ? byStart : a.clipId.compareTo(b.clipId);
+    });
+    final current = _selectedClipId;
+    final index = current == null
+        ? -1
+        : ordered.indexWhere((clip) => clip.clipId == current);
+    final next = index < 0
+        ? (direction >= 0 ? 0 : ordered.length - 1)
+        : (index + direction).clamp(0, ordered.length - 1);
+    return selectClipById(ordered[next].clipId);
+  }
+
   void duplicateSelectedClip() {
     final project = widget.project;
     final clip = _selectedClip;

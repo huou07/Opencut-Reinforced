@@ -2582,6 +2582,14 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
     }
   }
 
+  /// Moves the timeline selection to the next or previous clip.
+  ///
+  /// The palette's door onto the timeline's keyboard order; without it a browser
+  /// had no way to change the selected clip except by clicking at its pixels.
+  void selectAdjacentClip(int direction) {
+    _timelineKey.currentState?.selectAdjacentClip(direction);
+  }
+
   void selectTool(String tool) {
     if (_selectedTool == tool) return;
     setState(() => _selectedTool = tool);

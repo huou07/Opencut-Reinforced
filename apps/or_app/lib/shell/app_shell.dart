@@ -2335,6 +2335,14 @@ class _AppShellState extends State<AppShell> {
                 _editorKey.currentState?.toggleSelectedClipFrozen(),
           ),
           CommandPaletteAction(
+            label: 'Select Next Clip',
+            onSelected: () => _editorKey.currentState?.selectAdjacentClip(1),
+          ),
+          CommandPaletteAction(
+            label: 'Select Previous Clip',
+            onSelected: () => _editorKey.currentState?.selectAdjacentClip(-1),
+          ),
+          CommandPaletteAction(
             label: 'Open the Selected Sequence',
             onSelected: () =>
                 _editorKey.currentState?.openSelectedCompoundClip(),
