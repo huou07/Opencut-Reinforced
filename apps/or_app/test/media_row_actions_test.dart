@@ -84,4 +84,28 @@ void main() {
     expect(find.byKey(const ValueKey('media-actions-m2')), findsOneWidget);
     handle.dispose();
   });
+
+  testWidgets('the row actions carry an accessible name', (tester) async {
+    final handle = tester.ensureSemantics();
+    await tester.pumpWidget(
+      _hosted(
+        EditorMediaLibraryItem(
+          item: _still('m3'),
+          preview: null,
+          onAddToTimeline: () {},
+          onRelink: () {},
+          onRemove: () {},
+          onGenerateCaptions: () {},
+          onCleanUpAudio: () {},
+        ),
+      ),
+    );
+    await tester.pump();
+    // A browser exposes only what carries a label; the tooltip was the only
+    // name before, so the served page showed the row and could not name its
+    // buttons.
+    expect(find.bySemanticsLabel('Add to Timeline'), findsOneWidget);
+    expect(find.bySemanticsLabel('Media actions'), findsOneWidget);
+    handle.dispose();
+  });
 }

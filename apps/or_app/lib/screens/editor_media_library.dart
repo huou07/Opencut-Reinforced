@@ -678,79 +678,89 @@ class EditorMediaLibraryItem extends StatelessWidget {
     List<Widget> actionWidgets() => [
       if (supportsTimelineDrag) dragAction(),
       if (item.videoDetails != null || item.audioDetails != null)
-        IconButton(
-          key: ValueKey('media-add-timeline-${item.mediaId}'),
-          tooltip: 'Add to Timeline',
-          onPressed: onAddToTimeline,
-          visualDensity: VisualDensity.compact,
-          icon: const Icon(Icons.playlist_add_outlined, size: 18),
-          color: OrColors.textMuted,
+        Semantics(
+          container: true,
+          button: true,
+          label: 'Add to Timeline',
+          child: IconButton(
+            key: ValueKey('media-add-timeline-${item.mediaId}'),
+            tooltip: 'Add to Timeline',
+            onPressed: onAddToTimeline,
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.playlist_add_outlined, size: 18),
+            color: OrColors.textMuted,
+          ),
         ),
-      PopupMenuButton<String>(
-        key: ValueKey('media-actions-${item.mediaId}'),
-        tooltip: 'Media actions',
-        onSelected:
-            onRelink == null &&
-                onRemove == null &&
-                onGenerateCaptions == null &&
-                onManageSpeechModel == null &&
-                onCleanUpAudio == null &&
-                item.provenanceTool == null
-            ? null
-            : (action) {
-                if (action == 'relink') onRelink?.call();
-                if (action == 'remove') onRemove?.call();
-                if (action == 'transcribe') onGenerateCaptions?.call();
-                if (action == 'speech-model') onManageSpeechModel?.call();
-                if (action == 'cleanup') onCleanUpAudio?.call();
-                if (action == 'provenance') {
-                  showMediaProvenanceDialog(context, item);
-                }
-              },
-        itemBuilder: (context) => [
-          if (item.provenanceTool != null)
-            PopupMenuItem(
-              key: ValueKey('media-provenance-${item.mediaId}'),
-              value: 'provenance',
-              child: const Text('Where This Came From…'),
-            ),
-          if (onRelink != null)
-            PopupMenuItem(
-              key: ValueKey('media-relink-${item.mediaId}'),
-              value: 'relink',
-              child: const Text('Relink Source'),
-            ),
-          if (onRemove != null)
-            PopupMenuItem(
-              key: ValueKey('media-remove-${item.mediaId}'),
-              value: 'remove',
-              child: const Text('Remove from Project'),
-            ),
-          if (onGenerateCaptions != null)
-            PopupMenuItem(
-              key: ValueKey('media-generate-captions-${item.mediaId}'),
-              value: 'transcribe',
-              child: const Text('Generate Captions'),
-            ),
-          if (onManageSpeechModel != null)
-            PopupMenuItem(
-              key: ValueKey('media-speech-model-${item.mediaId}'),
-              value: 'speech-model',
-              child: const Text('Speech Model…'),
-            ),
-          // Only a file with audio can be cleaned, and the result is a new
-          // item rather than a change to this one.
-          if (onCleanUpAudio != null && item.audioDetails != null)
-            PopupMenuItem(
-              key: ValueKey('media-clean-audio-${item.mediaId}'),
-              value: 'cleanup',
-              child: const Text('Clean up Audio'),
-            ),
-        ],
-        child: const SizedBox(
-          width: 40,
-          height: 40,
-          child: Icon(Icons.more_vert, size: 17, color: OrColors.textMuted),
+      Semantics(
+        container: true,
+        button: true,
+        label: 'Media actions',
+        child: PopupMenuButton<String>(
+          key: ValueKey('media-actions-${item.mediaId}'),
+          tooltip: 'Media actions',
+          onSelected:
+              onRelink == null &&
+                  onRemove == null &&
+                  onGenerateCaptions == null &&
+                  onManageSpeechModel == null &&
+                  onCleanUpAudio == null &&
+                  item.provenanceTool == null
+              ? null
+              : (action) {
+                  if (action == 'relink') onRelink?.call();
+                  if (action == 'remove') onRemove?.call();
+                  if (action == 'transcribe') onGenerateCaptions?.call();
+                  if (action == 'speech-model') onManageSpeechModel?.call();
+                  if (action == 'cleanup') onCleanUpAudio?.call();
+                  if (action == 'provenance') {
+                    showMediaProvenanceDialog(context, item);
+                  }
+                },
+          itemBuilder: (context) => [
+            if (item.provenanceTool != null)
+              PopupMenuItem(
+                key: ValueKey('media-provenance-${item.mediaId}'),
+                value: 'provenance',
+                child: const Text('Where This Came From…'),
+              ),
+            if (onRelink != null)
+              PopupMenuItem(
+                key: ValueKey('media-relink-${item.mediaId}'),
+                value: 'relink',
+                child: const Text('Relink Source'),
+              ),
+            if (onRemove != null)
+              PopupMenuItem(
+                key: ValueKey('media-remove-${item.mediaId}'),
+                value: 'remove',
+                child: const Text('Remove from Project'),
+              ),
+            if (onGenerateCaptions != null)
+              PopupMenuItem(
+                key: ValueKey('media-generate-captions-${item.mediaId}'),
+                value: 'transcribe',
+                child: const Text('Generate Captions'),
+              ),
+            if (onManageSpeechModel != null)
+              PopupMenuItem(
+                key: ValueKey('media-speech-model-${item.mediaId}'),
+                value: 'speech-model',
+                child: const Text('Speech Model…'),
+              ),
+            // Only a file with audio can be cleaned, and the result is a new
+            // item rather than a change to this one.
+            if (onCleanUpAudio != null && item.audioDetails != null)
+              PopupMenuItem(
+                key: ValueKey('media-clean-audio-${item.mediaId}'),
+                value: 'cleanup',
+                child: const Text('Clean up Audio'),
+              ),
+          ],
+          child: const SizedBox(
+            width: 40,
+            height: 40,
+            child: Icon(Icons.more_vert, size: 17, color: OrColors.textMuted),
+          ),
         ),
       ),
     ];
