@@ -473,6 +473,23 @@ and relaunching the window under an open page: one reload once the host answered
 (about 50 seconds after launch), and an editor on the same project afterwards. The
 desktop window is unchanged; this arm is web-only.
 
+## Why a browser cannot open or switch projects (2026-12-15)
+
+A page follows the project the desktop window has open; it does not choose one.
+`_checkFileLifecycleAvailable` (`apps/or_app/lib/shell/app_shell.dart:3976`) refuses
+in a browser with "Projects are created and opened in the desktop window; this page
+follows the project that window has open", and that refusal is reached before the
+picker. Only the recent-projects row with an **empty path** — the row that means
+"the project this host has open" — attaches, through
+`RemoteProjectGateway.openProject('')` (`apps/or_app/lib/project/remote_project_gateway.dart:220`).
+
+Passing a path in the URL cannot change this: `project.open` is not an
+`ApplicationRequest` variant, so `/api/command` has nothing to send, and
+`LiveProjectHost` (`crates/or_ipc/src/live_host.rs:134`) is bound to one
+`ProjectSession`. The missing piece is a host-side lifecycle command that the app
+UI executes (it owns tab lifecycle and the recovery checks), plus a route for the
+page to ask for it — not a second editor and not a client-side file picker.
+
 ## Failure states
 
 | State | What the person sees |
