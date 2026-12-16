@@ -9,6 +9,7 @@ import '../library/catalogue_bytes.dart';
 import '../support/uuid_v4.dart';
 import '../support/web_surface_origin.dart';
 import 'project_error_message.dart';
+import 'local_tts_engine_gateway.dart';
 import 'project_gateway.dart';
 import 'web_media_import.dart';
 
@@ -149,7 +150,11 @@ class RemoteProjectSession implements ProjectSessionHandle {
 /// silently did nothing would look like a browser that worked, and the point of
 /// this seam is that the remaining work is visible in one list.
 class RemoteProjectGateway
-    implements ProjectGateway, WebMediaImportGateway, ProjectSaveAsGateway {
+    implements
+        ProjectGateway,
+        WebMediaImportGateway,
+        ProjectSaveAsGateway,
+        LocalTtsEngineGateway {
   RemoteProjectGateway({
     required this.transport,
     this.projectId = '',
@@ -6167,6 +6172,50 @@ class RemoteProjectGateway
       message: text('message'),
     );
   }
+
+  List<LocalTtsEngineInfo> _localEnginesFrom(Map<String, Object?> answer) {
+    final raw = answer['engines'];
+    if (raw is! List) {
+      throw const ProjectGatewayException(
+        'WEB_LOCAL_ENGINES_UNREADABLE',
+        'the host did not describe its local speech engines',
+      );
+    }
+    final engines = <LocalTtsEngineInfo>[];
+    for (final item in raw) {
+      if (item is! Map<String, Object?>) continue;
+      engines.add(LocalTtsEngineInfo.fromJson(item));
+    }
+    return engines;
+  }
+
+  @override
+  Future<List<LocalTtsEngineInfo>> fetchLocalTtsEngines() async =>
+      _localEnginesFrom(await transport.get('/api/tts/engines'));
+
+  @override
+  Future<List<LocalTtsEngineInfo>> installLocalTtsEngine(
+    String engineId,
+  ) async => _localEnginesFrom(
+    await transport.post('/api/tts/engine/install', {'engine': engineId}),
+  );
+
+  @override
+  Future<List<LocalTtsEngineInfo>> startLocalTtsEngine(
+    String engineId, {
+    String command = '',
+  }) async => _localEnginesFrom(
+    await transport.post('/api/tts/engine/start', {
+      'engine': engineId,
+      if (command.isNotEmpty) 'command': command,
+    }),
+  );
+
+  @override
+  Future<List<LocalTtsEngineInfo>> stopLocalTtsEngine(String engineId) async =>
+      _localEnginesFrom(
+        await transport.post('/api/tts/engine/stop', {'engine': engineId}),
+      );
 
   ProjectRecoveryActionResult _recoveryAction(Map<String, Object?> answer) =>
       ProjectRecoveryActionResult(

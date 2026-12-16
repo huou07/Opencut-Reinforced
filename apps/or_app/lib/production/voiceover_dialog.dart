@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../design/or_colors.dart';
 import '../widgets/or_widgets.dart';
+import '../project/local_tts_engine_gateway.dart';
 import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
 import 'cloud_voice_service.dart';
@@ -93,6 +94,10 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
   LocalTtsHealth? _localHealth;
   bool _localLoading = false;
   bool _localEnrolling = false;
+  List<LocalTtsEngineInfo>? _hostEngines;
+  String _hostEngineId = 'vieneu';
+  bool _hostEngineBusy = false;
+  String? _hostEngineError;
   String? _connectError;
   String? _cloneError;
   String? _cloneNameError;
@@ -112,6 +117,7 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
     super.initState();
     _ttsServer.addListener(_onTtsServer);
     _loadVoices();
+    unawaited(_loadHostEngines());
   }
 
   @override
@@ -309,6 +315,179 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
 
   void _onTtsServer() {
     if (mounted) setState(() {});
+  }
+
+  LocalTtsEngineGateway? get _hostEngineGateway {
+    final gateway = widget.gateway;
+    return gateway is LocalTtsEngineGateway
+        ? gateway as LocalTtsEngineGateway
+        : null;
+  }
+
+  LocalTtsEngineInfo? _hostEngineInfo() {
+    final engines = _hostEngines;
+    if (engines == null || engines.isEmpty) return null;
+    for (final engine in engines) {
+      if (engine.id == _hostEngineId) return engine;
+    }
+    return engines.first;
+  }
+
+  void _applyHostEngines(List<LocalTtsEngineInfo> engines) {
+    if (!mounted) return;
+    setState(() {
+      _hostEngines = engines;
+      if (engines.isNotEmpty &&
+          !engines.any((engine) => engine.id == _hostEngineId)) {
+        _hostEngineId = engines.first.id;
+      }
+    });
+  }
+
+  Future<void> _loadHostEngines() async {
+    final gateway = _hostEngineGateway;
+    if (gateway == null) return;
+    try {
+      final engines = await gateway.fetchLocalTtsEngines();
+      if (!mounted) return;
+      setState(() {
+        _hostEngines = engines;
+        _hostEngineError = null;
+        if (engines.isNotEmpty &&
+            !engines.any((engine) => engine.id == _hostEngineId)) {
+          _hostEngineId = engines.first.id;
+        }
+      });
+    } on ProjectGatewayException catch (error) {
+      if (mounted) {
+        setState(() => _hostEngineError = projectErrorMessage(error));
+      }
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() {
+          _hostEngineError =
+              'The local speech engines could not be loaded: $error';
+        });
+      }
+    }
+  }
+
+  Future<void> _installHostEngine() async {
+    final gateway = _hostEngineGateway;
+    if (gateway == null || _hostEngineBusy) return;
+    setState(() {
+      _hostEngineBusy = true;
+      _hostEngineError = null;
+    });
+    try {
+      _applyHostEngines(await gateway.installLocalTtsEngine(_hostEngineId));
+      for (var attempt = 0; attempt < 900; attempt++) {
+        final engine = _hostEngineInfo();
+        if (engine == null || !engine.installing) break;
+        await Future<void>.delayed(const Duration(seconds: 2));
+        if (!mounted) return;
+        _applyHostEngines(await gateway.fetchLocalTtsEngines());
+      }
+      final engine = _hostEngineInfo();
+      if (engine != null && engine.installing) {
+        if (mounted) {
+          setState(() => _hostEngineError = 'The engine is still installing.');
+        }
+      } else if (engine != null && engine.installError != null) {
+        if (mounted) setState(() => _hostEngineError = engine.installError);
+      }
+    } on ProjectGatewayException catch (error) {
+      if (mounted) {
+        setState(() => _hostEngineError = projectErrorMessage(error));
+      }
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() {
+          _hostEngineError =
+              'The local speech engine could not be installed: $error';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _hostEngineBusy = false);
+    }
+  }
+
+  Future<void> _startHostEngine() async {
+    final gateway = _hostEngineGateway;
+    if (gateway == null || _hostEngineBusy) return;
+    setState(() {
+      _hostEngineBusy = true;
+      _hostEngineError = null;
+    });
+    try {
+      _applyHostEngines(
+        await gateway.startLocalTtsEngine(
+          _hostEngineId,
+          command: _localCommand.text.trim(),
+        ),
+      );
+      for (var attempt = 0; attempt < 180; attempt++) {
+        final engine = _hostEngineInfo();
+        if (engine == null || engine.error != null) break;
+        if (engine.healthy) {
+          await _loadVoices();
+          break;
+        }
+        await Future<void>.delayed(const Duration(seconds: 1));
+        if (!mounted) return;
+        _applyHostEngines(await gateway.fetchLocalTtsEngines());
+      }
+      final engine = _hostEngineInfo();
+      if (engine != null && engine.error != null) {
+        if (mounted) setState(() => _hostEngineError = engine.error);
+      } else if (engine != null && !engine.healthy) {
+        if (mounted) {
+          setState(() {
+            _hostEngineError =
+                'The local speech server did not become ready in time.';
+          });
+        }
+      }
+    } on ProjectGatewayException catch (error) {
+      if (mounted) {
+        setState(() => _hostEngineError = projectErrorMessage(error));
+      }
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() {
+          _hostEngineError =
+              'The local speech engine could not be started: $error';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _hostEngineBusy = false);
+    }
+  }
+
+  Future<void> _stopHostEngine() async {
+    final gateway = _hostEngineGateway;
+    if (gateway == null || _hostEngineBusy) return;
+    setState(() {
+      _hostEngineBusy = true;
+      _hostEngineError = null;
+    });
+    try {
+      _applyHostEngines(await gateway.stopLocalTtsEngine(_hostEngineId));
+      await _loadVoices();
+    } on ProjectGatewayException catch (error) {
+      if (mounted) {
+        setState(() => _hostEngineError = projectErrorMessage(error));
+      }
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() {
+          _hostEngineError =
+              'The local speech engine could not be stopped: $error';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _hostEngineBusy = false);
+    }
   }
 
   Future<void> _checkTtsEngine() async {
@@ -849,6 +1028,140 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
     }
   }
 
+  Widget _hostLocalEnginePanel() {
+    final engine = _hostEngineInfo();
+    final busy = _hostEngineBusy || _busy;
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        border: Border.all(color: Theme.of(context).dividerColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Local speech engine',
+            style: TextStyle(color: OrColors.textSecondary, fontSize: 12),
+          ),
+          const SizedBox(height: 6),
+          if (engine == null)
+            Text(_hostEngineError ?? 'Loading local engines...')
+          else ...[
+            DropdownButtonFormField<String>(
+              key: const ValueKey('voiceover-host-engine'),
+              initialValue: engine.id,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Local engine',
+                isDense: true,
+              ),
+              items: [
+                for (final item in _hostEngines ?? const <LocalTtsEngineInfo>[])
+                  DropdownMenuItem(value: item.id, child: Text(item.label)),
+              ],
+              onChanged: busy
+                  ? null
+                  : (value) {
+                      if (value == null) return;
+                      setState(() => _hostEngineId = value);
+                    },
+            ),
+            const SizedBox(height: 6),
+            Text(
+              engine.description,
+              style: TextStyle(color: OrColors.textSecondary, fontSize: 12),
+            ),
+            if (engine.id == 'custom') ...[
+              const SizedBox(height: 8),
+              TextField(
+                key: const ValueKey('voiceover-host-engine-command'),
+                controller: _localCommand,
+                enabled: !busy,
+                autocorrect: false,
+                decoration: const InputDecoration(
+                  labelText: 'Start command',
+                  hintText: 'my-tts-server --port 8000',
+                  isDense: true,
+                ),
+              ),
+            ],
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                OutlinedButton(
+                  key: const ValueKey('voiceover-host-engine-refresh'),
+                  onPressed: busy ? null : _loadHostEngines,
+                  child: const Text('Refresh'),
+                ),
+                if (engine.installable && !engine.installed)
+                  FilledButton(
+                    key: const ValueKey('voiceover-host-engine-install'),
+                    onPressed: busy ? null : _installHostEngine,
+                    child: Text(
+                      engine.installing
+                          ? 'Installing...'
+                          : 'Download & install',
+                    ),
+                  ),
+                if (engine.owned)
+                  OutlinedButton(
+                    key: const ValueKey('voiceover-host-engine-stop'),
+                    onPressed: busy ? null : _stopHostEngine,
+                    child: const Text('Stop server'),
+                  ),
+                if (!engine.owned && engine.installed && !engine.running)
+                  FilledButton(
+                    key: const ValueKey('voiceover-host-engine-start'),
+                    onPressed: busy ? null : _startHostEngine,
+                    child: const Text('Start server'),
+                  ),
+                if (engine.healthy && !engine.owned)
+                  Text(
+                    'Already running outside this window.',
+                    style: TextStyle(
+                      color: OrColors.textSecondary,
+                      fontSize: 12,
+                    ),
+                  ),
+                if (engine.installing || engine.starting)
+                  const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+              ],
+            ),
+            if (_hostEngineError != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                _hostEngineError!,
+                key: const ValueKey('voiceover-host-engine-error'),
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
+            if (engine.logTail.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                engine.logTail,
+                key: const ValueKey('voiceover-host-engine-log'),
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: OrColors.textSecondary,
+                  fontFamily: 'monospace',
+                  fontSize: 11,
+                ),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _localServerPanel() {
     final engine = _ttsEngine;
     final busy = _ttsServer.busy || _busy;
@@ -1095,6 +1408,7 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
                           ),
                       ],
                     ),
+                  if (_hostEngineGateway != null) _hostLocalEnginePanel(),
                 ] else if (_provider == 'local') ...[
                   _localServerPanel(),
                   const SizedBox(height: 12),

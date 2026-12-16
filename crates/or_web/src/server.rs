@@ -1331,6 +1331,7 @@ fn route(request: &Request, context: &Context) -> Route {
             "/api/recovery" => return Route::Respond(inspect_recovery_route(request, context)),
             "/api/session" => return Route::Respond(describe(context)),
             "/api/tts/voices" => return Route::Respond(crate::tts::voices()),
+            "/api/tts/engines" => return Route::Respond(crate::tts::local_engines()),
             "/api/transcription/model" => return Route::Respond(transcription_model(context)),
             "/api/transcription/models" => return Route::Respond(transcription_models(context)),
             "/api/events" => return Route::Events,
@@ -1410,6 +1411,9 @@ fn route(request: &Request, context: &Context) -> Route {
             "/api/close" => Route::Respond(close_session(request, context)),
             "/api/checkpoint" => Route::Respond(checkpoint(context)),
             "/api/tts/synthesize" => Route::Respond(crate::tts::synthesize(request)),
+            "/api/tts/engine/install" => Route::Respond(crate::tts::local_engine_install(request)),
+            "/api/tts/engine/start" => Route::Respond(crate::tts::local_engine_start(request)),
+            "/api/tts/engine/stop" => Route::Respond(crate::tts::local_engine_stop(request)),
             "/api/transcription/model/select" => {
                 Route::Respond(transcription_model_action(request, context, 0))
             }

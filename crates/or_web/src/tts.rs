@@ -11,7 +11,8 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpStream,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
+    sync::{Mutex, OnceLock},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -870,6 +871,616 @@ fn wav_duration_ms_bytes(bytes: &[u8]) -> Result<u64, String> {
         .unwrap_or(0))
 }
 
+#[derive(Clone, Copy)]
+struct LocalEngineSpec {
+    id: &'static str,
+    label: &'static str,
+    description: &'static str,
+    repository: &'static str,
+    homepage: &'static str,
+    install_args: &'static [&'static str],
+    start_args: &'static [&'static str],
+    installable: bool,
+}
+
+const LOCAL_ENGINE_SPECS: [LocalEngineSpec; 2] = [
+    LocalEngineSpec {
+        id: "vieneu",
+        label: "VieNeu-TTS (Vietnamese)",
+        description: "OpenAI-compatible Vietnamese speech with voice cloning. Downloads the engine on first use; no account or key.",
+        repository: "https://github.com/pnnbao97/VieNeu-TTS.git",
+        homepage: "https://github.com/pnnbao97/VieNeu-TTS",
+        install_args: &["sync"],
+        start_args: &["run", "python", "apps/openai_speech.py"],
+        installable: true,
+    },
+    LocalEngineSpec {
+        id: "custom",
+        label: "Custom OpenAI-compatible server",
+        description: "Any loopback server that answers GET /health and POST /v1/audio/speech. Choose this for Kokoro, Chatterbox, Piper wrappers or your own engine.",
+        repository: "",
+        homepage: "",
+        install_args: &[],
+        start_args: &[],
+        installable: false,
+    },
+];
+
+struct LocalEngineManager {
+    child: Option<Child>,
+    engine: String,
+    error: Option<String>,
+    installing: bool,
+    install_engine: Option<String>,
+    install_error: Option<String>,
+    group: bool,
+}
+
+fn local_engine_manager() -> &'static Mutex<LocalEngineManager> {
+    static MANAGER: OnceLock<Mutex<LocalEngineManager>> = OnceLock::new();
+    MANAGER.get_or_init(|| {
+        Mutex::new(LocalEngineManager {
+            child: None,
+            engine: "vieneu".to_owned(),
+            error: None,
+            installing: false,
+            install_engine: None,
+            install_error: None,
+            group: false,
+        })
+    })
+}
+
+fn local_engine_spec(id: &str) -> Option<LocalEngineSpec> {
+    LOCAL_ENGINE_SPECS
+        .iter()
+        .copied()
+        .find(|spec| spec.id == id)
+}
+
+fn find_program(name: &str) -> Option<PathBuf> {
+    if let Some(paths) = env::var_os("PATH") {
+        for directory in env::split_paths(&paths) {
+            let candidate = directory.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    if let Some(home) = env::var_os("HOME") {
+        let home = PathBuf::from(home);
+        for directory in [home.join(".local/bin"), home.join(".cargo/bin")] {
+            let candidate = directory.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+fn local_engine_directory(spec: LocalEngineSpec) -> Result<PathBuf, String> {
+    crate::assistant::app_support_root()
+        .map(|root| root.join("tts").join(spec.id))
+        .ok_or_else(|| {
+            "the host has no application support directory for local speech engines".to_owned()
+        })
+}
+
+fn local_engine_installed(spec: LocalEngineSpec) -> bool {
+    if !spec.installable {
+        return true;
+    }
+    local_engine_directory(spec)
+        .map(|directory| directory.join(".git").is_dir())
+        .unwrap_or(false)
+}
+
+fn local_engine_health() -> bool {
+    matches!(
+        local_request(
+            "GET",
+            "/health",
+            &[],
+            &[],
+            Duration::from_millis(1500),
+        ),
+        Ok(response) if response.status == 200
+    )
+}
+
+fn local_engine_log_tail(path: &Path) -> String {
+    let Ok(file) = fs::File::open(path) else {
+        return String::new();
+    };
+    let lines: Vec<String> = BufReader::new(file).lines().map_while(Result::ok).collect();
+    let start = lines.len().saturating_sub(24);
+    lines[start..].join("\n")
+}
+
+fn reap_engine_child(state: &mut LocalEngineManager) {
+    let exited = match state.child.as_mut() {
+        Some(child) => match child.try_wait() {
+            Ok(Some(status)) => Some(status.code().unwrap_or(-1)),
+            Ok(None) => None,
+            Err(_) => Some(-1),
+        },
+        None => None,
+    };
+    if let Some(code) = exited {
+        state.child = None;
+        state.error = Some(format!("the local speech server exited with code {code}"));
+    }
+}
+
+fn local_engine_json(spec: LocalEngineSpec, healthy: bool) -> serde_json::Value {
+    let directory = local_engine_directory(spec).unwrap_or_default();
+    let installed = if !spec.installable {
+        true
+    } else {
+        directory.join(".git").is_dir()
+    };
+    let uv_available = find_program("uv").is_some();
+    let (owned, starting, installing, install_error, error) = {
+        let mut state = local_engine_manager().lock().unwrap();
+        reap_engine_child(&mut state);
+        let owned = state.child.is_some() && state.engine == spec.id;
+        let starting = owned && !healthy;
+        let installing = state.installing && state.install_engine.as_deref() == Some(spec.id);
+        let install_error = if state.install_engine.as_deref() == Some(spec.id) {
+            state.install_error.clone()
+        } else {
+            None
+        };
+        let error = if state.engine == spec.id {
+            state.error.clone()
+        } else {
+            None
+        };
+        (owned, starting, installing, install_error, error)
+    };
+    let running = owned || healthy;
+    let log_tail = local_engine_log_tail(&directory.join("engine.log"));
+    serde_json::json!({
+        "id": spec.id,
+        "label": spec.label,
+        "description": spec.description,
+        "repository": spec.repository,
+        "homepage": spec.homepage,
+        "base_url": LOCAL_TTS_BASE,
+        "engine_directory": directory.to_string_lossy(),
+        "installable": spec.installable,
+        "installed": installed,
+        "uv_available": uv_available,
+        "running": running,
+        "healthy": healthy,
+        "owned": owned,
+        "starting": starting,
+        "installing": installing,
+        "install_error": install_error,
+        "error": error,
+        "log_tail": log_tail,
+    })
+}
+
+fn local_engines_response(healthy: bool) -> Response {
+    let engines: Vec<serde_json::Value> = LOCAL_ENGINE_SPECS
+        .iter()
+        .copied()
+        .map(|spec| local_engine_json(spec, healthy))
+        .collect();
+    Response::json(
+        200,
+        serde_json::json!({ "engines": engines })
+            .to_string()
+            .into_bytes(),
+    )
+}
+
+pub(crate) fn local_engines() -> Response {
+    local_engines_response(local_engine_health())
+}
+
+fn append_log(log: &mut fs::File, text: &str) {
+    let _ = writeln!(log, "{text}");
+    let _ = log.flush();
+}
+
+fn tail_text(text: &str, limit: usize) -> String {
+    let characters: Vec<char> = text.chars().collect();
+    let start = characters.len().saturating_sub(limit);
+    characters[start..].iter().collect()
+}
+
+fn run_engine_step(
+    program: &Path,
+    arguments: &[String],
+    directory: &Path,
+    log: &mut fs::File,
+    label: &str,
+) -> Result<(), String> {
+    let output = Command::new(program)
+        .args(arguments)
+        .current_dir(directory)
+        .output()
+        .map_err(|error| format!("{label} could not start: {error}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    append_log(log, &format!("$ {label}"));
+    append_log(log, &stdout);
+    append_log(log, &stderr);
+    if !output.status.success() {
+        let detail = if stderr.trim().is_empty() {
+            stdout.trim()
+        } else {
+            stderr.trim()
+        };
+        return Err(format!("{label} failed: {}", tail_text(detail, 600)));
+    }
+    Ok(())
+}
+
+fn ensure_uv(directory: &Path, log: &mut fs::File) -> Result<PathBuf, String> {
+    if let Some(uv) = find_program("uv") {
+        return Ok(uv);
+    }
+    append_log(log, "uv was not found; installing it for this host.");
+    let shell = Path::new("/bin/sh");
+    if !shell.is_file() {
+        return Err("uv is not installed and this host has no /bin/sh to bootstrap it".to_owned());
+    }
+    let arguments = vec![
+        "-c".to_owned(),
+        "curl -LsSf https://astral.sh/uv/install.sh | sh".to_owned(),
+    ];
+    run_engine_step(shell, &arguments, directory, log, "uv installer")?;
+    find_program("uv")
+        .ok_or_else(|| "uv was installed but was not found on PATH or in ~/.local/bin".to_owned())
+}
+
+fn install_local_engine(spec: LocalEngineSpec) {
+    let result = (|| -> Result<(), String> {
+        let directory = local_engine_directory(spec)?;
+        fs::create_dir_all(&directory)
+            .map_err(|error| format!("the engine directory could not be created: {error}"))?;
+        let log_path = directory.join("engine.log");
+        let mut log = fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&log_path)
+            .map_err(|error| format!("the install log could not be opened: {error}"))?;
+        append_log(&mut log, "installing the local speech engine");
+        if !directory.join(".git").is_dir() {
+            let git = find_program("git").ok_or_else(|| {
+                "Git is required to install this engine but was not found".to_owned()
+            })?;
+            let arguments = vec![
+                "clone".to_owned(),
+                "--depth".to_owned(),
+                "1".to_owned(),
+                spec.repository.to_owned(),
+                ".".to_owned(),
+            ];
+            run_engine_step(&git, &arguments, &directory, &mut log, "git clone")?;
+        }
+        let uv = ensure_uv(&directory, &mut log)?;
+        let arguments: Vec<String> = spec
+            .install_args
+            .iter()
+            .map(|argument| (*argument).to_owned())
+            .collect();
+        if !arguments.is_empty() {
+            run_engine_step(&uv, &arguments, &directory, &mut log, "uv sync")?;
+        }
+        append_log(&mut log, "installation finished");
+        Ok(())
+    })();
+    let mut state = local_engine_manager().lock().unwrap();
+    state.installing = false;
+    state.install_engine = Some(spec.id.to_owned());
+    state.install_error = result.err();
+}
+
+pub(crate) fn local_engine_install(request: &Request) -> Response {
+    let Some(body) = request.json() else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            r#"the body must be {"engine": "vieneu"}"#,
+        );
+    };
+    let id = body
+        .get("engine")
+        .and_then(|value| value.as_str())
+        .unwrap_or("vieneu");
+    let Some(spec) = local_engine_spec(id) else {
+        return Response::error(
+            400,
+            "LOCAL_ENGINE_UNKNOWN",
+            "no local speech engine has that id",
+        );
+    };
+    if !spec.installable {
+        return Response::error(
+            400,
+            "LOCAL_ENGINE_NOT_INSTALLABLE",
+            "this engine is started from a command and cannot be downloaded",
+        );
+    }
+    if local_engine_installed(spec) {
+        return local_engines();
+    }
+    {
+        let mut state = local_engine_manager().lock().unwrap();
+        if state.installing {
+            return Response::error(
+                409,
+                "LOCAL_ENGINE_INSTALLING",
+                "a local speech engine install is already running",
+            );
+        }
+        state.installing = true;
+        state.install_engine = Some(spec.id.to_owned());
+        state.install_error = None;
+    }
+    thread::spawn(move || install_local_engine(spec));
+    local_engines()
+}
+
+fn local_engine_id(body: &serde_json::Value) -> String {
+    body.get("engine")
+        .and_then(|value| value.as_str())
+        .unwrap_or("vieneu")
+        .to_owned()
+}
+
+pub(crate) fn local_engine_start(request: &Request) -> Response {
+    let body = request.json().unwrap_or(serde_json::Value::Null);
+    let id = local_engine_id(&body);
+    let Some(spec) = local_engine_spec(&id) else {
+        return Response::error(
+            400,
+            "LOCAL_ENGINE_UNKNOWN",
+            "no local speech engine has that id",
+        );
+    };
+    let command = body
+        .get("command")
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    if spec.id == "custom" && command.is_empty() {
+        return Response::error(
+            400,
+            "LOCAL_ENGINE_COMMAND_REQUIRED",
+            "enter the command that starts this server",
+        );
+    }
+    if spec.installable && !local_engine_installed(spec) {
+        return Response::error(
+            409,
+            "LOCAL_ENGINE_NOT_INSTALLED",
+            "download and install the engine before starting it",
+        );
+    }
+    {
+        let mut state = local_engine_manager().lock().unwrap();
+        reap_engine_child(&mut state);
+        if state.installing {
+            return Response::error(
+                409,
+                "LOCAL_ENGINE_INSTALLING",
+                "the local speech engine is still being installed",
+            );
+        }
+        if state.child.is_some() {
+            return Response::error(
+                409,
+                "LOCAL_ENGINE_ALREADY_RUNNING",
+                "a local speech server started by this host is already running",
+            );
+        }
+    }
+    if local_engine_health() {
+        return Response::error(
+            409,
+            "LOCAL_ENGINE_ALREADY_RUNNING",
+            "a local speech server is already answering at 127.0.0.1:8000; stop it where it was started",
+        );
+    }
+    let directory = match local_engine_directory(spec) {
+        Ok(directory) => directory,
+        Err(message) => {
+            return Response::error(500, "LOCAL_ENGINE_DIRECTORY", &message);
+        }
+    };
+    if let Err(error) = fs::create_dir_all(&directory) {
+        return Response::error(
+            500,
+            "LOCAL_ENGINE_DIRECTORY",
+            &format!("the engine directory could not be created: {error}"),
+        );
+    }
+    let log_path = directory.join("engine.log");
+    let mut log_file = match fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(&log_path)
+    {
+        Ok(file) => file,
+        Err(error) => {
+            return Response::error(
+                500,
+                "LOCAL_ENGINE_LOG",
+                &format!("the engine log could not be opened: {error}"),
+            );
+        }
+    };
+    let (program, program_arguments) = if spec.id == "custom" {
+        if cfg!(windows) {
+            (
+                PathBuf::from("cmd.exe"),
+                vec!["/c".to_owned(), command.clone()],
+            )
+        } else {
+            (
+                PathBuf::from("/bin/sh"),
+                vec!["-lc".to_owned(), command.clone()],
+            )
+        }
+    } else {
+        let uv = match ensure_uv(&directory, &mut log_file) {
+            Ok(uv) => uv,
+            Err(message) => {
+                let mut state = local_engine_manager().lock().unwrap();
+                state.error = Some(message.clone());
+                return Response::error(503, "LOCAL_ENGINE_UV", &message);
+            }
+        };
+        let arguments: Vec<String> = spec
+            .start_args
+            .iter()
+            .map(|argument| (*argument).to_owned())
+            .collect();
+        (uv, arguments)
+    };
+    append_log(
+        &mut log_file,
+        &format!("$ {} {}", program.display(), program_arguments.join(" ")),
+    );
+    let stderr_file = match log_file.try_clone() {
+        Ok(file) => file,
+        Err(error) => {
+            return Response::error(
+                500,
+                "LOCAL_ENGINE_LOG",
+                &format!("the engine log could not be opened: {error}"),
+            );
+        }
+    };
+    #[cfg(unix)]
+    let (mut command, group) = match find_program("setsid") {
+        Some(setsid) => {
+            let mut command = Command::new(setsid);
+            command.arg(&program).args(&program_arguments);
+            (command, true)
+        }
+        None => {
+            let mut command = Command::new(&program);
+            command.args(&program_arguments);
+            (command, false)
+        }
+    };
+    #[cfg(not(unix))]
+    let (mut command, group) = {
+        let mut command = Command::new(&program);
+        command.args(&program_arguments);
+        (command, false)
+    };
+    command
+        .current_dir(&directory)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(log_file))
+        .stderr(Stdio::from(stderr_file))
+        .env("PYTHONUNBUFFERED", "1");
+    if spec.id == "vieneu" {
+        command
+            .env("VIENEU_BACKEND", "onnx")
+            .env("VIENEU_DEVICE", "cpu")
+            .env("VIENEU_PRECISION", "fp32")
+            .env("HOST", "127.0.0.1")
+            .env("PORT", "8000");
+    }
+    let child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            let message = format!("the local speech server could not start: {error}");
+            let mut state = local_engine_manager().lock().unwrap();
+            state.error = Some(message.clone());
+            return Response::error(503, "LOCAL_ENGINE_START", &message);
+        }
+    };
+    {
+        let mut state = local_engine_manager().lock().unwrap();
+        state.child = Some(child);
+        state.engine = spec.id.to_owned();
+        state.error = None;
+        state.group = group;
+    }
+    local_engines()
+}
+
+#[cfg(unix)]
+fn signal_engine_group(pid: u32, signal: &str) {
+    if let Some(kill) = find_program("kill") {
+        let _ = Command::new(kill)
+            .arg(format!("-{signal}"))
+            .arg(format!("-{pid}"))
+            .status();
+    }
+}
+
+pub(crate) fn local_engine_stop(request: &Request) -> Response {
+    let body = request.json().unwrap_or(serde_json::Value::Null);
+    let id = local_engine_id(&body);
+    let Some(spec) = local_engine_spec(&id) else {
+        return Response::error(
+            400,
+            "LOCAL_ENGINE_UNKNOWN",
+            "no local speech engine has that id",
+        );
+    };
+    let (mut child, group) = {
+        let mut state = local_engine_manager().lock().unwrap();
+        reap_engine_child(&mut state);
+        if state.child.is_none() || state.engine != spec.id {
+            return Response::error(
+                409,
+                "LOCAL_ENGINE_NOT_OWNED",
+                "no local speech server started by this host is running for that engine",
+            );
+        }
+        (state.child.take().unwrap(), state.group)
+    };
+    let pid = child.id();
+    #[cfg(unix)]
+    {
+        if group {
+            signal_engine_group(pid, "TERM");
+        } else {
+            let _ = child.kill();
+        }
+        let deadline = Instant::now() + Duration::from_secs(4);
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                _ if Instant::now() >= deadline => {
+                    if group {
+                        signal_engine_group(pid, "KILL");
+                    }
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+                _ => thread::sleep(Duration::from_millis(100)),
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    {
+        let mut state = local_engine_manager().lock().unwrap();
+        state.error = None;
+    }
+    local_engines()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -918,6 +1529,19 @@ mod tests {
             u32::from_le_bytes(normalized[40..44].try_into().unwrap()),
             96_000
         );
+    }
+
+    #[test]
+    fn the_engine_catalog_and_request_engine_id_are_stable() {
+        let vieneu = local_engine_spec("vieneu").expect("the default engine exists");
+        assert!(vieneu.installable);
+        assert!(local_engine_spec("custom").is_some());
+        assert!(local_engine_spec("missing").is_none());
+        assert_eq!(
+            local_engine_id(&serde_json::json!({"engine": "custom"})),
+            "custom"
+        );
+        assert_eq!(local_engine_id(&serde_json::json!({})), "vieneu");
     }
 
     #[test]
