@@ -6217,6 +6217,42 @@ class RemoteProjectGateway
         await transport.post('/api/tts/engine/stop', {'engine': engineId}),
       );
 
+  @override
+  Future<String> enrollLocalTtsVoice({
+    required String engineId,
+    required String name,
+    required String filename,
+    required Uint8List clip,
+    bool denoise = true,
+  }) async {
+    final query = Uri(
+      queryParameters: {
+        'engine': engineId,
+        'name': name,
+        'filename': filename,
+        'denoise': denoise ? 'true' : 'false',
+      },
+    ).query;
+    if (transport is! RemoteUploadTransport) {
+      throw const ProjectGatewayException(
+        'WEB_UPLOAD_UNSUPPORTED',
+        'this surface cannot receive a reference clip',
+      );
+    }
+    final answer = await (transport as RemoteUploadTransport).postBytes(
+      '/api/tts/voices/enroll?$query',
+      clip,
+    );
+    final id = answer['id'];
+    if (id is! String || id.trim().isEmpty) {
+      throw const ProjectGatewayException(
+        'WEB_LOCAL_ENROLL_UNREADABLE',
+        'the host did not name the enrolled voice',
+      );
+    }
+    return id;
+  }
+
   ProjectRecoveryActionResult _recoveryAction(Map<String, Object?> answer) =>
       ProjectRecoveryActionResult(
         succeeded: answer['succeeded'] == true,

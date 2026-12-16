@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 /// The host's installed local-speech engine, as the browser sees it.
 ///
 /// Desktop windows use the engine manager that holds the child process
@@ -93,4 +95,11 @@ abstract interface class LocalTtsEngineGateway {
     String command = '',
   });
   Future<List<LocalTtsEngineInfo>> stopLocalTtsEngine(String engineId);
+  Future<String> enrollLocalTtsVoice({
+    required String engineId,
+    required String name,
+    required String filename,
+    required Uint8List clip,
+    bool denoise = true,
+  });
 }

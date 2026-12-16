@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -7,6 +8,8 @@ import 'package:flutter/material.dart';
 
 import '../design/or_colors.dart';
 import '../widgets/or_widgets.dart';
+import '../support/browser_file_picker_stub.dart'
+    if (dart.library.js_interop) '../support/browser_file_picker_web.dart';
 import '../project/local_tts_engine_gateway.dart';
 import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
@@ -98,6 +101,11 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
   String _hostEngineId = 'vieneu';
   bool _hostEngineBusy = false;
   String? _hostEngineError;
+  Uint8List? _hostReferenceBytes;
+  String _hostReferenceName = '';
+  bool _hostEnrolling = false;
+  String? _hostCloneError;
+  String? _hostCloneNotice;
   String? _connectError;
   String? _cloneError;
   String? _cloneNameError;
@@ -487,6 +495,106 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
       }
     } finally {
       if (mounted) setState(() => _hostEngineBusy = false);
+    }
+  }
+
+  Future<void> _chooseHostReference() async {
+    if (!kIsWeb) return;
+    List<BrowserPickedFile> picked;
+    try {
+      picked = await pickBrowserFiles(accept: 'audio/*');
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() {
+          _hostCloneError = 'The reference clip could not be selected: $error';
+        });
+      }
+      return;
+    }
+    if (picked.isEmpty || !mounted) return;
+    final file = picked.first;
+    if (file.bytes.isEmpty) {
+      setState(() => _hostCloneError = 'The chosen reference clip is empty.');
+      return;
+    }
+    setState(() {
+      _hostReferenceBytes = file.bytes;
+      _hostReferenceName = file.name;
+      _hostCloneError = null;
+      _hostCloneNotice = null;
+    });
+  }
+
+  Future<void> _enrollHostVoice() async {
+    final gateway = _hostEngineGateway;
+    if (gateway == null || _hostEnrolling) return;
+    final name = _localVoiceName.text.trim();
+    if (name.isEmpty) {
+      setState(() => _hostCloneError = 'Give the cloned voice a name first.');
+      return;
+    }
+    final clip = _hostReferenceBytes;
+    if (clip == null || clip.isEmpty) {
+      setState(() => _hostCloneError = 'Choose a 3–8 s reference clip first.');
+      return;
+    }
+    if (!_localCloneAcknowledged) {
+      setState(
+        () => _hostCloneError =
+            'Confirm you have the right to clone this voice before enrolling.',
+      );
+      return;
+    }
+    final engine = _hostEngineInfo();
+    if (engine == null || !engine.healthy) {
+      setState(
+        () => _hostCloneError =
+            'Start the local speech engine before enrolling a voice.',
+      );
+      return;
+    }
+    setState(() {
+      _hostEnrolling = true;
+      _hostCloneError = null;
+      _hostCloneNotice = null;
+    });
+    try {
+      await gateway.enrollLocalTtsVoice(
+        engineId: engine.id,
+        name: name,
+        filename: _hostReferenceName,
+        clip: clip,
+      );
+      if (!mounted) return;
+      setState(() {
+        _hostEnrolling = false;
+        _hostCloneError = null;
+        _hostCloneNotice =
+            'Enrolled $name. It is ready in the installed-voice list.';
+        _hostReferenceBytes = null;
+        _hostReferenceName = '';
+        _localCloneAcknowledged = false;
+      });
+      await _loadVoices();
+      if (!mounted) return;
+      final label = 'Local · $name';
+      if (_voices.any((voice) => voice.name == label)) {
+        setState(() => _voice = label);
+      }
+    } on ProjectGatewayException catch (error) {
+      if (mounted) {
+        setState(() {
+          _hostEnrolling = false;
+          _hostCloneError = projectErrorMessage(error);
+        });
+      }
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() {
+          _hostEnrolling = false;
+          _hostCloneError = 'The voice could not be enrolled: $error';
+        });
+      }
     }
   }
 
@@ -1154,6 +1262,119 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
                   fontFamily: 'monospace',
                   fontSize: 11,
                 ),
+              ),
+            ],
+            const Divider(height: 24),
+            Text(
+              'Clone a voice',
+              style: TextStyle(color: OrColors.textSecondary, fontSize: 12),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Pick a 3–8 s reference clip. The voice is enrolled in the running engine and then joins the installed voices.',
+              style: TextStyle(color: OrColors.textSecondary, fontSize: 12),
+            ),
+            const SizedBox(height: 6),
+            TextField(
+              key: const ValueKey('voiceover-host-clone-name'),
+              controller: _localVoiceName,
+              enabled: !busy && !_hostEnrolling,
+              onChanged: (_) {
+                if (_hostCloneError != null) {
+                  setState(() => _hostCloneError = null);
+                }
+              },
+              decoration: const InputDecoration(
+                labelText: 'Voice name',
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                OutlinedButton(
+                  key: const ValueKey('voiceover-host-clone-choose'),
+                  onPressed: busy || _hostEnrolling
+                      ? null
+                      : _chooseHostReference,
+                  child: Text(
+                    _hostReferenceBytes == null
+                        ? 'Choose clip…'
+                        : 'Choose another clip…',
+                  ),
+                ),
+                if (_hostReferenceName.isNotEmpty)
+                  Text(
+                    _hostReferenceName,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: OrColors.textSecondary,
+                      fontSize: 12,
+                    ),
+                  ),
+              ],
+            ),
+            CheckboxListTile(
+              key: const ValueKey('voiceover-host-clone-ack'),
+              value: _localCloneAcknowledged,
+              onChanged: busy || _hostEnrolling
+                  ? null
+                  : (value) => setState(
+                      () => _localCloneAcknowledged = value ?? false,
+                    ),
+              controlAffinity: ListTileControlAffinity.leading,
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: Text(
+                'I have the right to use this voice and clip.',
+                style: TextStyle(color: OrColors.textSecondary, fontSize: 12),
+              ),
+            ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                FilledButton(
+                  key: const ValueKey('voiceover-host-clone-enroll'),
+                  onPressed: busy || _hostEnrolling || !engine.healthy
+                      ? null
+                      : _enrollHostVoice,
+                  child: Text(_hostEnrolling ? 'Enrolling…' : 'Enrol voice'),
+                ),
+                if (!engine.healthy)
+                  Text(
+                    'Start the local engine before enrolling a voice.',
+                    style: TextStyle(
+                      color: OrColors.textSecondary,
+                      fontSize: 12,
+                    ),
+                  ),
+                if (_hostEnrolling)
+                  const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+              ],
+            ),
+            if (_hostCloneError != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                _hostCloneError!,
+                key: const ValueKey('voiceover-host-clone-error'),
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
+            if (_hostCloneNotice != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                _hostCloneNotice!,
+                key: const ValueKey('voiceover-host-clone-notice'),
+                style: TextStyle(color: OrColors.textSecondary, fontSize: 12),
               ),
             ],
           ],

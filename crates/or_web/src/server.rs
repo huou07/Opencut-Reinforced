@@ -985,11 +985,16 @@ fn serve_connection(stream: TcpStream, context: &Arc<Context>) {
             return;
         }
     };
-    // An upload is the one body whose size is a file rather than a message. It
-    // is streamed to its destination instead of being buffered: the cap on a
-    // JSON body is 8 MiB, and a clip is not a message.
-    if head.method == "POST" && head.path == "/api/media/upload" {
-        let response = upload_media(&head, &mut reader, context);
+    // Uploads are the bodies whose size is a file rather than a message. They
+    // are received here rather than through the 8 MiB JSON body path.
+    if head.method == "POST"
+        && (head.path == "/api/media/upload" || head.path == "/api/tts/voices/enroll")
+    {
+        let response = if head.path == "/api/media/upload" {
+            upload_media(&head, &mut reader, context)
+        } else {
+            upload_voice_enrollment(&head, &mut reader)
+        };
         let _ = write_response(&mut writer, response, true);
         return;
     }
@@ -2315,6 +2320,43 @@ fn import_media(request: &Request, context: &Context) -> Response {
         Ok(outcome) => import_outcome_response(outcome),
         Err(error) => Response::error(503, &error.code, &error.message),
     }
+}
+
+/// Receives a reference clip for the host's running local speech engine.
+///
+/// The body is the clip itself; the query carries the engine, voice name,
+/// filename and denoise flag. The host forwards the clip to the loopback engine
+/// as a multipart `POST /v1/voices` and returns only the voice id.
+fn upload_voice_enrollment(
+    head: &crate::http::Head,
+    reader: &mut BufReader<TcpStream>,
+) -> Response {
+    let Some(name) = head
+        .param("name")
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    else {
+        return Response::error(400, "LOCAL_VOICE_NAME", "enrolling a voice needs a name");
+    };
+    let engine = head
+        .param("engine")
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .unwrap_or("vieneu");
+    let filename = head
+        .param("filename")
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .unwrap_or("reference.wav");
+    let denoise = head
+        .param("denoise")
+        .map(|value| !matches!(value, "false" | "0"))
+        .unwrap_or(true);
+    let mut clip = Vec::new();
+    if let Err(error) = copy_body_to(reader, head, &mut clip) {
+        return Response::error(400, "WEB_MALFORMED_REQUEST", &error.to_string());
+    }
+    crate::tts::local_voice_enroll(engine, name, filename, denoise, &clip)
 }
 
 /// Receives an uploaded file and imports it as the host's media.

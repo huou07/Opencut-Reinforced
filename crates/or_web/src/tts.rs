@@ -1481,6 +1481,123 @@ pub(crate) fn local_engine_stop(request: &Request) -> Response {
     local_engines()
 }
 
+fn local_reference_content_type(filename: &str) -> &'static str {
+    let extension = filename
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase())
+        .unwrap_or_default();
+    match extension.as_str() {
+        "mp3" => "audio/mpeg",
+        "flac" => "audio/flac",
+        "ogg" => "audio/ogg",
+        "m4a" => "audio/mp4",
+        _ => "audio/wav",
+    }
+}
+
+fn local_reference_filename(filename: &str) -> String {
+    let leaf = filename
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("reference.wav")
+        .trim();
+    let safe: String = leaf
+        .chars()
+        .filter(|character| !character.is_control() && *character != '"')
+        .collect();
+    if safe.is_empty() {
+        "reference.wav".to_owned()
+    } else {
+        safe
+    }
+}
+
+pub(crate) fn local_voice_enroll(
+    engine: &str,
+    name: &str,
+    filename: &str,
+    denoise: bool,
+    clip: &[u8],
+) -> Response {
+    if local_engine_spec(engine).is_none() {
+        return Response::error(
+            400,
+            "LOCAL_ENGINE_UNKNOWN",
+            "no local speech engine has that id",
+        );
+    }
+    let name = name.trim();
+    if name.is_empty() || name.chars().any(char::is_control) {
+        return Response::error(
+            400,
+            "LOCAL_VOICE_NAME",
+            "the cloned voice needs a plain name without control characters",
+        );
+    }
+    if clip.is_empty() {
+        return Response::error(
+            400,
+            "LOCAL_REFERENCE_MISSING",
+            "a reference clip is required",
+        );
+    }
+    let filename = local_reference_filename(filename);
+    let content_type = local_reference_content_type(&filename);
+    const BOUNDARY: &str = "or-host-speech-enrollment-boundary";
+    let mut body = Vec::new();
+    body.extend_from_slice(
+        format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\n{name}\r\n")
+            .as_bytes(),
+    );
+    body.extend_from_slice(
+        format!(
+            "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"denoise\"\r\n\r\n{}\r\n",
+            if denoise { "true" } else { "false" }
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(
+        format!(
+            "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\nContent-Type: {content_type}\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(clip);
+    body.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
+    let multipart = format!("multipart/form-data; boundary={BOUNDARY}");
+    let response = match local_request(
+        "POST",
+        "/v1/voices",
+        &[("Content-Type", &multipart), ("Accept", "application/json")],
+        &body,
+        SPEECH_TIMEOUT,
+    ) {
+        Ok(response) => response,
+        Err(message) => return Response::error(503, "LOCAL_TTS_ENROLL", &message),
+    };
+    if response.status < 200 || response.status >= 300 {
+        let message = format!(
+            "The local speech server could not enrol the voice: {}",
+            local_error_message(&response)
+        );
+        return Response::error(503, "LOCAL_TTS_ENROLL", &message);
+    }
+    let value: serde_json::Value =
+        serde_json::from_slice(&response.body).unwrap_or(serde_json::Value::Null);
+    let id = value
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .unwrap_or(name);
+    Response::json(
+        200,
+        serde_json::json!({ "id": id, "name": name })
+            .to_string()
+            .into_bytes(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1529,6 +1646,14 @@ mod tests {
             u32::from_le_bytes(normalized[40..44].try_into().unwrap()),
             96_000
         );
+    }
+
+    #[test]
+    fn a_reference_file_keeps_a_safe_leaf_and_real_type() {
+        assert_eq!(local_reference_content_type("voice.mp3"), "audio/mpeg");
+        assert_eq!(local_reference_content_type("voice.unknown"), "audio/wav");
+        assert_eq!(local_reference_filename("../../voice.flac"), "voice.flac");
+        assert_eq!(local_reference_filename("bad\nname.wav"), "badname.wav");
     }
 
     #[test]
