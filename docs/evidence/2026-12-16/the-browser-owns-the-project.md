@@ -3,10 +3,10 @@
 Date: 2026-12-16. Host: the Debian development host (Linux x86_64, Xvfb `:99`
 for the desktop window). Code: `95c881cd` (project ownership, the shared live
 project handle, the host Assistant/TTS/Whisper services and host action routes)
-through `776412b5` (the formatting follow-up after the caption refusal sentence at `2d4a593a`). The final host was PID
-`1543227`, launched at 14:08 from the staged Linux bundle; the final page was
-served at `http://127.0.0.1:8737/`. Final staged `main.dart.js`: 4,471,170 bytes,
-SHA-1 `fca03265b409f8813cf8bdf0e1fbd31856e2479b`, matching both the release web
+through `f246c52c` (the generated-music browser increment). The final host was PID
+`1723358`, launched at 16:02 from the staged Linux bundle; the final page was
+served at `http://127.0.0.1:8737/`. Final staged `main.dart.js`: 4,498,081 bytes,
+SHA-1 `d4f8d1e55c9027badecbbbe2034f0050d32b82b6`, matching both the release web
 build and the bundle's `data/web/main.dart.js`.
 
 This receipt records real page and desktop-window interactions plus the
@@ -23,29 +23,31 @@ $ curl -s http://127.0.0.1:8737/api/session
 {"dirty":false,"name":"OpenCut Reinforced Showcase",
  "path":"/home/huou07/or-demo/showcase.orproj",
  "project_id":"ef0f79b0-54f4-4cec-8860-3f210c7663ef",
- "project_instance_id":"7b8efa36-f058-468e-8bf6-00db4d91754c",
+ "project_instance_id":"d7623ba5-77ed-4975-b36c-337ae1bc03d9",
  "project_revision":169,"query_id":"project.summary","schema_version":1}
 ```
 
-The final smoke (`/tmp/or-final2-smoke.js`, log `/tmp/or-final2-smoke.log`) read
+The final smoke (`/tmp/or-final-smoke.js`, log `/tmp/or-final3-smoke.log`) read
 449 `flt-semantics` nodes. The labels contained the project name and the real
-timeline line `6 tracks · 123 clips`. There were no page errors. The only
-response at or above 400 was the expected
-`409 /api/preview/frame?numerator=0&denominator=1&max_width=1920` (a still for a
-position the runtime has not published yet). The host was restarted from the
-final build after PID 1517320 was stopped; it became ready in 51 s.
+timeline line `6 tracks · 123 clips` (the scanner's regex counts nested repeats of
+the text as 7). There were no page errors. The only response at or above 400 was
+the expected `409 /api/preview/frame?numerator=0&denominator=1&max_width=1920` (a
+still for a position the runtime has not published yet). The host was restarted
+from the final bundle at 16:02 after PID 1543227 was stopped; it was serving by
+16:04.
 
-Local gates and acceptance at `776412b5`: `cargo fmt --all -- --check`,
+Local gates and acceptance at `f246c52c`: `cargo fmt --all -- --check`,
 `cargo clippy --workspace --all-targets --locked -- -D warnings`,
 `cargo test -p or_ipc -p or_app_bridge -p or_web --locked` (with the FFmpeg
 8.1.3/gpl codec libraries on `LD_LIBRARY_PATH`), `flutter analyze --no-pub`,
-`flutter test --no-pub --concurrency=8` (1,543 passed, 6 skipped) and
+`flutter test --no-pub --concurrency=8` (1,544 passed, 6 skipped) and
 `bash scripts/check-repo.sh` (2,101 files) all passed. The first Rust run without
 those libraries failed to load `libavutil.so.60`; the rerun with them passed.
-The first acceptance run at `2b885f3d` failed only Dart formatting (two files);
-after formatting and committing them in `776412b5`, `scripts/acceptance.sh`
-returned `PROJECT_ACCEPTANCE=PASS` at 15:27 with seven UNVERIFIED hosted-CI/owner
-lanes. The dated 2026-12-15 result at `b4c09c65` remains in git history.
+`scripts/acceptance.sh` returned `PROJECT_ACCEPTANCE=PASS` at 16:10 with seven
+UNVERIFIED hosted-CI/owner lanes (log `/tmp/or-acceptance-music.log`). The previous
+acceptance at `776412b5` passed at 15:27 with 1,543 tests; its first run at
+`2b885f3d` failed only Dart formatting after the two files were formatted in
+`776412b5`. The dated 2026-12-15 result at `b4c09c65` remains in git history.
 
 ## Project ownership, creation and recents
 
@@ -155,7 +157,12 @@ query returned media `15806bb4-bdc5-48c1-82d9-8bf210a0babb`, source
 bytes, PCM s16le, 44.1 kHz stereo); `ffprobe` measured 8.000000 s. This is the
 `VERIFIED_BEHAVIORAL` and `VERIFIED_VISUAL` run (`/tmp/or-ui-music-result.png`;
 the result was also queried through the host API). The music dialog reuses the
-same pure-Dart generator as the desktop; only the destination changed.
+same pure-Dart generator as the desktop; only the destination changed. After the
+final bundle was rebuilt at `f246c52c`, the same dialog was repeated on a fresh
+`Music Rebuild Test` project (`/home/huou07/or-demo/music-rebuild-test.orproj`):
+it advanced to revision 3 dirty with one uploaded 8 s bed; that test project was
+discarded without saving and the showcase was reopened. Log
+`/tmp/or-ui-music-rebuild.log`.
 
 The Text tool's `Export captions…` wrote a real SRT: the page reported 2 cues
 and `ui-captions-export.srt` was 177 bytes. `Import captions…` on that file
@@ -241,7 +248,7 @@ These gaps were deliberately left outside a passing claim:
 | Assistant model picker in the panel | configured through `/api/assistant/config`; the picker itself was not clicked |
 | Reconnect-after-auto-connect | once showed `An assistant session is already open. Try again.`; not fixed |
 | Export and some caption dialogs | partially missing from the semantics tree; OCR/coordinates were needed to drive them |
-| `scripts/acceptance.sh` | passed at `776412b5` (PASS with 7 UNVERIFIED lanes); the first run at `2b885f3d` failed only Dart formatting |
+| `scripts/acceptance.sh` | passed at `f246c52c` (PASS with 7 UNVERIFIED lanes); earlier the 2026-12-16 run at `776412b5` passed, and its first run at `2b885f3d` failed only Dart formatting |
 | Non-Debian hosts, human listening/visual review | not measured here |
 
 ## Reproduce
@@ -256,7 +263,7 @@ DISPLAY=:99 OR_OPEN_PROJECT=/home/huou07/or-demo/showcase.orproj \
   LD_LIBRARY_PATH=... ./apps/or_app/build/linux/x64/release/bundle/or_app
 curl -s http://127.0.0.1:8737/api/session
 NODE_PATH=/home/huou07/Projects/H07P/node_modules \
-  node /tmp/or-final2-smoke.js
+  node /tmp/or-final-smoke.js
 ```
 
 The browser probes used `/usr/bin/chromium` through Playwright from the
@@ -266,7 +273,8 @@ probes and logs are `/tmp/or-ui-assistant-prompt.js` and
 `/tmp/or-ui-whisper-generate2.log`, `/tmp/or-ui-caption-export.js`,
 `/tmp/or-ui-caption-import.js`, `/tmp/or-ui-cleanup.js`, `/tmp/or-ui-relink.js`,
 `/tmp/or-ui-otio-import3.js`, `/tmp/or-ui-folder-import.js`,
-`/tmp/or-ui-export-start3.js`, `/tmp/or-final2-smoke.js`. The API checks wrote
+`/tmp/or-ui-export-start3.js`, `/tmp/or-ui-music-open.js`, `/tmp/or-final-smoke.js`.
+The final log is `/tmp/or-final3-smoke.log`. The API checks wrote
 `/tmp/or-final2-assistant-connect.json`,
 `/tmp/or-final2-assistant-config.json`, `/tmp/or-final2-assistant-prompt.json`,
 `/tmp/or-final2-tts-voices.json` and `/tmp/or-final2-whisper-models.json`.

@@ -592,14 +592,16 @@ browser equivalent yet.
   same WAV in memory for a surface with no filesystem to write to.
 - `cargo test -p or_app_bridge --test refusal_sentences` — every code this surface can
   answer with has a sentence in `projectErrorMessage` (15 lanes).
-- 2026-12-16 at `776412b5`: the full `scripts/acceptance.sh` gate returned
-  `PROJECT_ACCEPTANCE=PASS` with seven UNVERIFIED hosted-CI/owner lanes (or_render,
-  or_audio, or_ai, or_whisper_provider, platform-verification, release-gate, packaging).
-  Every selected lane passed: repository hygiene (2 101 files), Rust fmt, clippy and
-  tests, the Flutter format/analyze/test lanes (1 543 passed, 6 skipped), the
+- 2026-12-16 at `f246c52c` (the generated-music increment): the full
+  `scripts/acceptance.sh` gate returned `PROJECT_ACCEPTANCE=PASS` with seven
+  UNVERIFIED hosted-CI/owner lanes (or_render, or_audio, or_ai,
+  or_whisper_provider, platform-verification, release-gate, packaging). Every
+  selected lane passed: repository hygiene (2 101 files), Rust fmt, clippy and
+  tests, the Flutter format/analyze/test lanes (1 544 passed, 6 skipped), the
   performance budget, the bounded Linux UI preflight under Xvfb, the Dart formatter,
-  and the pinned secret scan. The first gate run at `2b885f3d` failed only Dart
-  formatting; the two formatted files are in `776412b5`. The
+  and the pinned secret scan (log `/tmp/or-acceptance-music.log`). The previous gate
+  at `776412b5` passed the same lanes with 1 543 tests; that day's first run at
+  `2b885f3d` failed only Dart formatting, fixed in `776412b5`. The
   [browser receipt](../evidence/2026-12-16/the-browser-owns-the-project.md) and the
   [showcase receipt](../evidence/2026-12-16/the-showcase-ships.md) list the UI runs.
 - 2026-12-15 at `b4c09c65`: the earlier acceptance run
