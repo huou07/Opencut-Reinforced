@@ -1,6 +1,6 @@
 # Feature — Export
 
-Last reviewed: 2026-12-14
+Last reviewed: 2026-12-16
 
 Scope: turning a project into a playable file — profiles, job behaviour, failure
 semantics, and how an export is validated.
@@ -603,9 +603,9 @@ writes `<project name>.otio` beside the project, a browser downloads the text, a
 the notice names the clips OTIO could not carry. **File → Import Timeline from
 OTIO…** (same palette item) asks for a timeline file, adds its tracks and clips
 through the bridge, imports the media the references name, and reports the counts
-plus any unresolved or mismatched references. The page keeps export and refuses
-import: a browser has no path on the host to hand the importer, and the sentence
-says so instead of failing silently.
+plus any unresolved or mismatched references. The served Web page has both directions:
+import asks for a host `.otio` path, calls the host importer and adds the same tracks
+and clips; the conversion and reference resolution stay on the host.
 
 OTIO has no speed, no direction and no freeze, so a clip that does not play its
 source one-for-one is written with the **source span it really reads** and its

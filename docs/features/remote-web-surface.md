@@ -1,33 +1,40 @@
 # Remote Web Surface
 
-Last reviewed: 2026-12-08
+Last reviewed: 2026-12-16
 
-Scope: how one open project is served to a browser on another machine, what the
-page can do, and what it deliberately cannot. The trust question is settled in
+Scope: how the host serves the same editor to a browser, which projects and host
+tools the page can use, and what it deliberately does not do. The trust question is
+settled in
 [security-boundaries.md](../architecture/security-boundaries.md); the decision is
 [ADR 0027](../adr/0027-a-remote-browser-is-a-second-view-not-a-second-editor.md).
 Platform support in this branch is Linux only.
 
 ## What it is
 
-A browser can open a project that is running on the host machine, see its current
-timeline and viewer, and make the same edits a window makes — because the page is a
-client of the same Rust core, not a copy of the editor. "Remote" here means a second
-screen for one project, never a second project.
+A browser can create, open, save, save as, close and switch projects hosted on
+the host machine, see the current timeline and viewer, and make the same edits the
+window makes — because the page is a client of the same Rust core and the same live
+`SharedProjectHost`, not a copy of the editor. A project opened in one surface and
+the other share one host handle by canonical path; different projects stay separate
+host sessions. "Remote" here means another client of the host, not a second editor
+implementation.
 
-**On by default.** Opening a project serves it, and Settings → General → Remote
-(web) is where the port is chosen, the address is shown and the switch turns it
-off. The choice is stored in `editor-settings.json`
+**On by default.** The server starts at launch when the stored preference asks for
+it, even at the host's Home screen before a project is selected, and Settings →
+General → Remote (web) is where the port is chosen, the address is shown and the
+switch turns it off. The choice is stored in `editor-settings.json`
 (`remote_web_auto_start`, `remote_web_port`) rather than held in memory, so
 restarting the app does not silently close the port — which is what it did until
 2026-12-09, when a packaged local release opened with nothing serving and no row
 saying why (`docs/evidence/2026-12-08/a-browser-is-a-second-view-of-one-project.md`,
-"On by default"). A host that cannot serve refuses at start and says so in the
-row, and a project still opens when the port is taken.
+"On by default"). The server stays up while the active project changes or closes; it
+stops with the host window or the switch. A host that cannot serve refuses at start
+and says so in the row, and a project still opens when the port is taken.
 
 ## Using it
 
-1. Open the project in OR on the host.
+1. Open a project in OR on the host, or create or open one from the page's Home
+   screen (the server may already be running with no project open).
 2. Settings → General → Remote (web) → **Serve to the network**.
 3. Open the address the row shows (`http://<host-ip>:8737/` by default) in a browser
    on another machine, on the same LAN or VPN.
@@ -36,11 +43,16 @@ The address is the host's own outbound-facing address, chosen by asking the kern
 for the route it would take to the internet, so a wildcard bind never prints
 `0.0.0.0` as something to type. **Copy address** puts it on the clipboard.
 
-The surface stops with the project, with the window, or with the switch. Turning the
-switch off releases the port immediately.
+The server stays up while the active project changes or closes; it stops with the
+host window or the switch. Turning the switch off releases the port immediately.
 
 ## What the page does
 
+- **Projects** — Home creates a project on the host, opens a host path, switches or
+  closes projects, restores the host's project after a reload, and **Save As** copies
+  the file to a host path and opens the copy. A browser-local recent list records
+  paths and names and survives a reload; the host's active project is restored on the
+  next page load.
 - **Timeline** — media, video and audio tracks, clips drawn from the project's own
   models, ruler, playhead, selection. Clips are read page-by-page through
   `timeline.clips`, because the core caps a page at 100. A track head reads `V1`,
@@ -58,7 +70,8 @@ switch off releases the port immediately.
   uploads the bytes to the host, which writes them into `<project dir>/imports/`
   and runs the same probe and `media.add` the window runs. The result is an ordinary
   undoable command and appears in the window too. A host path can also be imported
-  through `POST /api/media/import`. Folder import stays a desktop action.
+  through `POST /api/media/import`. Folder import prompts for a host folder and imports
+  each file through the same importer, on both the window and the page.
 - **Media pictures** — a library row asks the host for its thumbnail or waveform
   (`POST /api/media/artifact`) and reads the bytes back under the key it is given
   (`GET /api/media/artifact?kind=…&key=…`). The cache, its FFmpeg and its files stay
@@ -94,14 +107,26 @@ switch off releases the port immediately.
   buttons, and the confirmed delete is an ordinary `timeline.clip.delete` the undo
   chord reverses (measured 2026-12-14, revision 44 → 45 → 46;
   `docs/evidence/2026-12-14/delete-from-the-page-asks-first.md`).
-- **Save** — writes the project where the host writes it. The project file never
-  travels.
+- **Save** — writes the project where the host writes it; **Save As** copies it to a
+  chosen host path through `/api/projects/save-as`. The project file never travels.
 - **Export** — File → Export runs the host's exporter (`POST /api/export/start`) and
   writes where the host writes; the receipt offers **Download**, served back only for
   a destination this surface started (`GET /api/export/download`).
 - **Interchange** — File → Export Timeline as OTIO… downloads the cut as OTIO JSON
-  (`POST /api/otio/export`); the conversion is the host's, and no host file is
-  written by a browser's request.
+  (`POST /api/otio/export`); File → Import Timeline from OTIO… prompts for a host
+  path and adds its tracks and clips through the same importer
+  (`POST /api/otio/import`). The conversion and media resolution stay on the host.
+- **Captions** — import opens a host `.srt`/`.vtt` path, previews the cues in the
+  review dialog and adds them through the ordinary caption command; export opens a
+  host `.srt`/`.vtt` path through `/api/captions/preview` and `/api/captions/export`.
+- **Media repair** — **Clean up Audio** and **Relink Source** run on the host through
+  `/api/media/cleanup` and `/api/media/relink`. Relink credit uses
+  `POST /api/catalogue/lookup` on the host rather than the desktop's file reader.
+- **Host tools** — the Assistant panel uses the host's DSH/ACP process, overlay,
+  workspace and MCP `or` tools; the page never starts a local process. **Generate
+  voiceover…** lists the host's system voices, synthesizes host WAVs, and imports the
+  lines and captions. The local speech server, cloud voice providers, recording and
+  generated music remain desktop actions and are listed under [Gaps](#gaps-on-the-page-2026-12-16).
 - **Live updates** — `GET /api/events` is a server-sent event stream carrying the
   host's own `ProjectChanged`/`ProjectSaved`/`SessionClosing` events, so an edit made
   at the window appears in the page without a reload, and a changed revision reloads
@@ -230,11 +255,13 @@ the playhead is at the clip's edge
   the person who enables it is the person who owns the network. Enabling the surface
   is the consent.
 - **No second editor.** The page carries no timeline logic. Every mutation is an
-  `ApplicationRequest` dispatched into `or_ipc::SharedProjectHost`, the same handle
-  the window holds, so the rules of an edit live in exactly one place.
-- **No file server.** Media is served as bytes for a `MediaId` the project itself
-  names, honouring one byte range. A path is never sent to the client and no route
-  opens an arbitrary one.
+  `ApplicationRequest` dispatched into an `or_ipc::SharedProjectHost`, and two
+  surfaces editing the same path share that handle, so the rules of an edit live in
+  exactly one place.
+- **No arbitrary file server.** Media is served as bytes for a `MediaId` the project
+  itself names, honouring one byte range. Host-path prompts (open project, media
+  import, folder import, relink, captions, OTIO) send a path to a narrow host action,
+  not to a general read route.
 - **No export on the client.** Export runs on the host and writes where the host
   writes; `POST /api/export/start` is the host's own job. The original media file
   stays on the host, unmodified. The download route serves back only a destination
@@ -274,25 +301,21 @@ item now states its label, and the title sheet's textarea takes real typing:
 (`docs/evidence/2026-12-14/titles-from-the-browser.md`). The compositor drawing
 that title in preview and export was not separately measured.
 
-Closing belongs to the window: `AppShell._closeProject` refuses on the web with
-"Closing needs the window that owns the project", because the page's close left the
-host answering `WEB_SESSION_CLOSING` until a restart (measured 2026-12-14). The
-guard keeps the host serving the project the window has open.
+The page owns project lifecycle on the host. It creates a project, opens a host
+path, closes a clean or saved project, writes **Save As** to a host path and reopens
+the last tab after a reload. The host's project workspace lives in
+`crates/or_app_bridge/src/api/web_surface.rs`, with `/api/projects`,
+`/api/projects/create`, `/api/projects/open`, `/api/projects/save-as`, `/api/close`
+and `/api/session`. A project selected in both the window and the page attaches to
+the same canonical `ProjectHostHandle`; a project only the page selected closes with
+the page's active host. The browser's recent list is kept in `localStorage`
+(`or.recent-projects.v1`); the host's active project is restored on reload. The old
+browser refusal in `_checkFileLifecycleAvailable` is no longer reached because
+`WebExportPicker` supports file lifecycle actions.
 
-Project creation and opening are stated, not attempted: the Home screen's three
-controls carry "Project file access is unavailable in this build." A picker that
-throws anyway now says it needs the machine that owns the project instead of
-reporting that the project could not be created.
-
-Caption import and export answer on the page instead of claiming a chosen file
-failed: both say they need the machine that owns the project (the picker and the
-save are host paths), and the format dialog still opens so a person sees what
-would be written.
-
-Narration, music and recording answer on the page rather than crashing: the Audio
-tool's three generation flows state that they need the machine that owns the
-project (the local speech server and recorder write beside it), which is where
-`dart:io` had thrown before the guard.
+The page's caption import/export and host narration are described in the bullets
+above. Local speech-server lifecycle, cloud voice providers, recording and generated
+music remain desktop actions; they are not shown as working on the page.
 
 The Text tool's four actions are real: `Add text track` added T2 to a timeline
 that already held V1, A1 and T1, and `Ctrl+Z` took it back (`revision 35`,
@@ -314,11 +337,11 @@ named `Image sequence` or `PNG sequence`, `Keep every pixel` stayed present, and
 the folder note ("A PNG sequence writes a folder on the host, which a browser
 download cannot carry…") stayed visible in both.
 
-The File menu drives project interchange from the page: "Export Timeline as
-OTIO…" downloads an OTIO timeline with the tracks and frame counts (verified).
-Importing a timeline is refused in words rather than silently: the page says the
-picker belongs to the machine that owns the project and points at the desktop
-window — the import needs a local path, which a browser does not have.
+The File menu drives project interchange both ways from the page: "Export Timeline
+as OTIO…" downloads an OTIO timeline with the tracks and frame counts, and "Import
+Timeline from OTIO…" prompts for a host `.otio` path and adds its tracks and clips
+through the host importer. The import is verified in the 2026-12-16 receipt
+(`docs/evidence/2026-12-16/the-browser-owns-the-project.md`).
 
 The audio-only row exports too: "Audio only" wrote `Demo.wav` beside the project
 (48 kHz stereo PCM, 5.000 s, mean −23 dB — the mix, not silence).
@@ -415,8 +438,11 @@ preview=true` in the host's log.
 | Shared host handle | `crates/or_ipc/src/live_host.rs` (`SharedProjectHost`) |
 | Toggle, frame relay, address choice | `crates/or_app_bridge/src/api/web_surface.rs` |
 | Settings row | `apps/or_app/lib/screens/web_surface_panel.dart` |
-| Gateway verbs | `apps/or_app/lib/project/{project_gateway,rust_project_gateway}.dart` |
-| Upload + import plumbing | `crates/or_web/src/{http,server}.rs` (`MediaImportHandler`), `apps/or_app/lib/project/{remote_project_gateway,web_media_import,web_surface_transport}.dart` |
+| Project lifecycle, shared host handles, host actions | `crates/or_app_bridge/src/api/web_surface.rs`, `crates/or_ipc/src/live_host.rs` |
+| Gateway verbs | `apps/or_app/lib/project/{project_gateway,project_gateway_factory_web,remote_project_gateway,rust_project_gateway}.dart` |
+| Upload + import plumbing | `crates/or_web/src/{http,server}.rs` (`MediaImportHandler`), `apps/or_app/lib/project/{web_media_import,web_surface_transport,web_export_picker}.dart` |
+| Host Assistant, DSH overlay and workspace | `crates/or_web/src/assistant.rs`, `apps/or_app/lib/assistant/{assistant_remote_client,assistant_client_factory_web}.dart` |
+| Host system TTS | `crates/or_web/src/tts.rs`, `apps/or_app/lib/production/voiceover_factory_web.dart` |
 | Browser file dialog | `apps/or_app/lib/support/browser_file_picker{_stub,_web}.dart` |
 
 ## Verified from a second machine over WireGuard (2026-12-09)
@@ -473,22 +499,21 @@ and relaunching the window under an open page: one reload once the host answered
 (about 50 seconds after launch), and an editor on the same project afterwards. The
 desktop window is unchanged; this arm is web-only.
 
-## Why a browser cannot open or switch projects (2026-12-15)
+## Projects on the host (2026-12-16)
 
-A page follows the project the desktop window has open; it does not choose one.
-`_checkFileLifecycleAvailable` (`apps/or_app/lib/shell/app_shell.dart:3976`) refuses
-in a browser with "Projects are created and opened in the desktop window; this page
-follows the project that window has open", and that refusal is reached before the
-picker. Only the recent-projects row with an **empty path** — the row that means
-"the project this host has open" — attaches, through
-`RemoteProjectGateway.openProject('')` (`apps/or_app/lib/project/remote_project_gateway.dart:220`).
+A browser chooses which project the host has open; it is not limited to following
+the desktop window. The page drives `WebProjectHosting` over `/api/projects`,
+`/api/projects/create` and `/api/projects/open`, closes the active project through
+`/api/close`, copies it with `/api/projects/save-as`, and reads `/api/session` for
+the current project. The host keeps one `SharedProjectHost` per canonical project
+path and returns that handle to the window's `ProjectHostHandle`, so a path opened in
+both surfaces is the same live project. A page-selected project is owned by the page's
+workspace; switching it closes only that owned host.
 
-Passing a path in the URL cannot change this: `project.open` is not an
-`ApplicationRequest` variant, so `/api/command` has nothing to send, and
-`LiveProjectHost` (`crates/or_ipc/src/live_host.rs:134`) is bound to one
-`ProjectSession`. The missing piece is a host-side lifecycle command that the app
-UI executes (it owns tab lifecycle and the recovery checks), plus a route for the
-page to ask for it — not a second editor and not a client-side file picker.
+The host can serve while no project is open, and the page's Home screen creates or
+opens one. The browser keeps its recent list in `localStorage` and restores the host's
+active project after reload. The measured paths, revisions and project hand-offs are
+in `docs/evidence/2026-12-16/the-browser-owns-the-project.md`.
 
 ## Failure states
 
@@ -528,14 +553,31 @@ page to ask for it — not a second editor and not a client-side file picker.
 Both are product gaps rather than probe problems: the window's two controls have no
 browser equivalent yet.
 
+## Gaps on the page (2026-12-16)
+
+- **Desktop-only audio tools**: the local TTS server, cloud voice providers, audio
+  recording and generated music do not run from the page. System TTS through the host
+  does.
+- **PNG-sequence export** remains hidden on the Web export sheet; the download route
+  carries one file.
+- **Secondary-click clip menus** are still not delivered in the browser; the strip's
+  labelled **Clip actions** button opens the same menu.
+- **Library add UI** was not driven to completion on the page; the host catalogue
+  import was verified over HTTP and the library command palette route was reached.
+- **Browser Settings/Export** controls are verified by keyboard chords and direct
+  probes, not by a named accessibility node for every control.
+- The page's still-frame request can ask once for a frame the runtime has not
+  published yet and receive the expected `409 WEB_PREVIEW_NOT_READY`; the viewer
+  retries.
+
 ## Verification
 
-- `cargo test -p or_web` — 11 unit lanes (ranges, content types, request parsing) and
-  22 integration lanes over a real socket, including one that walks every command id
+- `cargo test -p or_web` — unit lanes (ranges, content types, request parsing) and
+  integration lanes over a real socket, including one that walks every command id
   `app.js` names and asserts the core publishes it (query parity, a command reaching the live
   project, `409` on a stale revision, 206/416/whole-file media, SSE `project_changed`,
   save, 404/405, port release, frame relay `503`/`400`, media paging).
-- `cargo test -p or_app_bridge --test web_surface` — 8 lanes through the app's own
+- `cargo test -p or_app_bridge --test web_surface` — 9 lanes through the app's own
   handle: start/stop, idempotent start, invalid address, a rename over HTTP reaching
   `handle.summary()`, the page and both assets, save writing the file on disk, the
   frame relay's three answers, and a malformed body.
@@ -546,6 +588,14 @@ browser equivalent yet.
   asserts the gateway was asked for `0.0.0.0:8737`.
 - `cargo test -p or_app_bridge --test refusal_sentences` — every code this surface can
   answer with has a sentence in `projectErrorMessage` (15 lanes).
+- 2026-12-16 at `2d4a593a`: `flutter analyze --no-pub`, `flutter test --no-pub
+  --concurrency=8` (1 543 passed, 6 skipped), `cargo fmt --all -- --check`,
+  `cargo clippy --workspace --all-targets --locked -- -D warnings`,
+  `cargo test -p or_ipc -p or_app_bridge -p or_web --locked`, and
+  `bash scripts/check-repo.sh` (2 099 files on the final evidence tree) all passed. The
+  [browser receipt](../evidence/2026-12-16/the-browser-owns-the-project.md) and the
+  [showcase receipt](../evidence/2026-12-16/the-showcase-ships.md) list the UI runs; the full
+  `scripts/acceptance.sh` was not rerun on this revision.
 - `bash scripts/acceptance.sh` — `PROJECT_ACCEPTANCE=PASS` with seven UNVERIFIED lanes
   on 2026-12-15 at `b4c09c65`, all hosted-CI or host-precondition lanes; every selected
   lane passed, including the Linux UI preflight and the Flutter widget suite

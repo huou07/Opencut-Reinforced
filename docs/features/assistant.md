@@ -1,10 +1,12 @@
 # Feature — Assistant Panel
 
-Last reviewed: 2026-12-13
+Last reviewed: 2026-12-16
 
 Scope: the in-editor AI panel, its connection to a local DeepSeek Harness over
 ACP, the `or` CLI surface and MCP fallback that edit the open project, and the
-states the panel must show. Architecture rationale is
+states the panel must show. The desktop window and the served Web page share the
+same Assistant; on the page the host owns the process and the page only carries the
+connection. Architecture rationale is
 [ADR 0009](../adr/0009-assistant-panel-and-harness-boundary.md).
 
 ## Surface
@@ -19,7 +21,10 @@ states the panel must show. Architecture rationale is
 ## Connection
 
 - OR starts the installed harness as `dsh --profile acp --patch <overlay>` and
-  speaks ACP v1 over newline-delimited JSON-RPC stdio. On macOS this requires the
+  speaks ACP v1 over newline-delimited JSON-RPC stdio. On the served page the host
+  starts that process and proxies connect, prompt, configuration, permission and
+  event traffic over `/api/assistant/*`; the page's `RemoteAssistantClient` never
+  starts a local executable or reads harness credentials. On macOS this requires the
   unsandboxed Developer Preview build: a sandboxed child would inherit the app's
   sandbox and could not read the harness credentials or run its own bridge.
 - The overlay is generated per connection: the active dsh profile's provider
@@ -212,7 +217,7 @@ them. Android has no assistant: the desktop process boundary is explicit.
 
 ## Gaps
 
-- Desktop only; no Android assistant.
+- No Android assistant; the served Web page reaches the host's Assistant, not a harness started in the browser.
 - No session list, resume or transcript replay; a new app session starts fresh.
 - No image/audio prompt attachments.
 - No review-before-apply diff for edits; permissions and undo are the safety net.

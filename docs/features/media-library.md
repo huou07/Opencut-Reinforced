@@ -1,6 +1,6 @@
 # Feature — Media Library and Import
 
-Last reviewed: 2026-11-28
+Last reviewed: 2026-12-16
 
 Scope: bringing media into a project, showing it, replacing it, and telling the
 user precisely what is wrong when it cannot be used.
@@ -8,6 +8,9 @@ user precisely what is wrong when it cannot be used.
 ## Import
 
 - Desktop: multiple selected local files and bounded recursive folders.
+- Web: single files upload through the page's file dialog, a host path can be
+  imported, and one host folder can be imported through the host's bounded folder
+  reader into the same `media.add` path.
 - Android: persistable SAF tree/document grants, bounded by depth and entry
   count, with an app-private working copy.
 - Each successful source enters canonical state only through `media.add`.

@@ -1,0 +1,259 @@
+# The browser owns the project and uses the host's tools
+
+Date: 2026-12-16. Host: the Debian development host (Linux x86_64, Xvfb `:99`
+for the desktop window). Code: `95c881cd` (project ownership, the shared live
+project handle, the host Assistant/TTS/Whisper services and host action routes)
+through `2d4a593a` (the caption refusal sentence). The final host was PID
+`1543227`, launched at 14:08 from the staged Linux bundle; the final page was
+served at `http://127.0.0.1:8737/`. Final staged `main.dart.js`: 4,471,170 bytes,
+SHA-1 `fca03265b409f8813cf8bdf0e1fbd31856e2479b`, matching both the release web
+build and the bundle's `data/web/main.dart.js`.
+
+This receipt records real page and desktop-window interactions plus the
+resulting canonical host state. Classes used here: `VERIFIED_BEHAVIORAL` for
+observed interaction and state, `VERIFIED_VISUAL` for named screenshots read by
+OCR, `VERIFIED_SOURCE` for test/lint lanes, and explicit `UNVERIFIED` or missing
+page features. A screenshot or a widget lane is not promoted to a journey.
+This is one Debian host; nothing here is a claim about macOS or Windows.
+
+## Final host and smoke
+
+```
+$ curl -s http://127.0.0.1:8737/api/session
+{"dirty":false,"name":"OpenCut Reinforced Showcase",
+ "path":"/home/huou07/or-demo/showcase.orproj",
+ "project_id":"ef0f79b0-54f4-4cec-8860-3f210c7663ef",
+ "project_instance_id":"7b8efa36-f058-468e-8bf6-00db4d91754c",
+ "project_revision":169,"query_id":"project.summary","schema_version":1}
+```
+
+The final smoke (`/tmp/or-final2-smoke.js`, log `/tmp/or-final2-smoke.log`) read
+449 `flt-semantics` nodes. The labels contained the project name and the real
+timeline line `6 tracks · 123 clips`. There were no page errors. The only
+response at or above 400 was the expected
+`409 /api/preview/frame?numerator=0&denominator=1&max_width=1920` (a still for a
+position the runtime has not published yet). The host was restarted from the
+final build after PID 1517320 was stopped; it became ready in 51 s.
+
+Local gates at `2d4a593a`: `cargo fmt --all -- --check`,
+`cargo clippy --workspace --all-targets --locked -- -D warnings`,
+`cargo test -p or_ipc -p or_app_bridge -p or_web --locked` (with the FFmpeg
+8.1.3/gpl codec libraries on `LD_LIBRARY_PATH`), `flutter analyze --no-pub`,
+`flutter test --no-pub --concurrency=8` (1,543 passed, 6 skipped) and
+`bash scripts/check-repo.sh` passed. The first Rust run without those libraries
+failed to load `libavutil.so.60`; the rerun with them passed. `scripts/acceptance.sh` was not rerun
+on this revision; its dated 2026-12-15 result is retained at `b4c09c65`.
+
+## Project ownership, creation and recents
+
+The page now starts and runs the host server without a desktop window hosting
+an open project. With `OR_OPEN_PROJECT` absent the server came up at Home;
+`/api/session` returned null project fields, `GET /api/projects` returned an
+empty list, and a project created from the page's own New Project path became
+the host's active project and then `/api/close` returned it to Home. The same
+run also opened the desktop project from the page.
+
+The page's own lifecycle was exercised at the final and preceding builds:
+
+| Interaction | Result |
+|---|---|
+| New Project from the window's page (the dialog asks for a name and frame rate) | a real `.orproj` was created by `/api/projects/create`; the page moved to its editor and `/api/session` reported its path, id and instance |
+| Close a clean/saved project | `/api/close` returned the page to Home with null session; the file stayed on disk and a recent row could reopen it |
+| Save As from the page (`Ctrl+Shift+S`, and the `Save Project As…` command) | the host copied the project to the chosen path; the page switched to the copy (`assistant-web-saveas2.orproj` in the test) and the new file existed |
+| Reopen after a page reload | the host's active project was recovered from `/api/session`; the page's `HostSessionStore` starts a tab for that path |
+| Recent list | `localStorage` under `or.recent-projects.v1` recorded the opened project; after closing to Home the Recent Projects row was present and clicking it opened the showcase again |
+
+The stale-dirty defect found on the way is fixed: the page had cached the first
+`/api/session` result, so a clean save followed by an edit could close without
+asking. Project summaries now refresh before the close decision, while internal
+command replies use a snapshot built from the already-known session fields (so
+a save still reports the revision it produced, not an extra `/api/session`
+round trip).
+
+The page and window attach to the same live host handle. On the 13:15 build
+the desktop window opened the Web-created `otio-ui-test.orproj` from its own
+File → Open dialog and landed on the same `project_instance_id`
+(`0d741fe4-8065-4af7-b506-34c022f7a341`). The desktop added a marker labelled
+`Desktop edit` (revision 3 → 4); the page then added `Web edit` (revision 4 →
+5), queried both markers, and saved from the page. The desktop showed the new
+marker on its open project. The desktop window's open operation reused the
+same host handle; the Web-created project did not get a second project file
+or a second core state.
+
+## The Assistant, from the page
+
+The Assistant panel now runs the host Assistant service
+([`crates/or_web/src/assistant.rs`](../../../crates/or_web/src/assistant.rs)).
+Opening the panel starts a host session; the page displays the installed agent
+workspace (the `agent-workspace` under the application-support directory), not
+the project's parent folder. `GET /api/assistant/status` reported the DSH agent
+`deepseek-harness-acp 0.0.1`, overlay profile `web`, provider `commandcode`, and
+a model. The host resolved credentials in the DSH credential store; only
+provider and model names reached the page.
+
+At the final host, `/api/assistant/config` selected
+`commandcode / deepseek/deepseek-v4.1-flash-ultrafast`, then
+`/api/assistant/prompt` returned `ok` with `stopReason: end_turn` in one
+second. The browser UI run at 14:11–14:15 opened the Assistant with
+`Ctrl+Shift+A`, auto-connected the panel to the host session
+(`e6ebccc6-b18a-4616-a980-1b8d69ca1549`), typed
+`Reply with the single word ready, without using any tools.` through the
+panel's textarea and clicked Send. OCR of
+`/tmp/or-ui-assistant-prompt.png` reads the prompt and the reply `ready`; the
+project stayed at revision 169 and the host was disconnected at the end. A
+separate earlier browser session used the packaged MCP tools
+`mcp__or__project_status`, `mcp__or__timeline_overview` and a project-scoped
+CLI command: the assistant added one video track to
+`assistant-web-test.orproj` (revision 2), and the recorded project state showed
+that track. That confirms tool execution from a page-started Assistant, not
+only a text reply.
+
+Not measured through the page: choosing a model from the Assistant panel's own
+picker. Model switching was done with `/api/assistant/config` (the page labels
+reflected the chosen model). One run that clicked Reconnect after the panel was
+already auto-connected showed `An assistant session is already open. Try
+again.` That is a UI defect note, not a successful path.
+
+## Speech, transcription and captions
+
+`GET /api/tts/voices` on the final host returned 140 installed voices (the
+host's `espeak-ng` languages, read through
+[`crates/or_web/src/tts.rs`](../../../crates/or_web/src/tts.rs)). The page's
+Audio → Generate voiceover dialog on the earlier 2026-12-16 build showed only
+the `Installed voices (offline)` source, a voice, rate and gap, then generated
+a two-line script. It wrote `line-1.wav` (102,666 bytes, 2.327 s) and
+`line-2.wav` (87,306 bytes, 1.979 s) under
+`~/.local/share/opencut-reinforced/voiceover/`, added two audio clips and two
+caption clips to a new audio/caption track pair, and the project was saved at
+revision 7. This is the host's system TTS path. The Web page deliberately does
+not offer local VieNeu servers or cloud providers: those sources are hidden in
+the dialog, and the page exposes no route for starting a local TTS server or
+storing a cloud key. The showcase narration used the local VieNeu server outside
+this dialog (see [the showcase receipt](./the-showcase-ships.md)).
+
+Whisper is a host route with real local model files. On the final host
+`GET /api/transcription/models` returned five models and a real active,
+installed entry. On the Whisper Web Test project the page's media menu offered
+`Generate Captions`; the run converted the 7 s synthesized English
+`speech-test.mp4` through the local large-v3-turbo-q5 model, showed the review
+dialog with `2 captions will be added to a new caption track`, and imported
+two caption clips. The project went from revision 2 to revision 3 and was saved
+clean. This was a page-driven run; the earlier API-only transcription probe
+and the corpus test are in the previous day's evidence.
+
+The Text tool's `Export captions…` wrote a real SRT: the page reported 2 cues
+and `ui-captions-export.srt` was 177 bytes. `Import captions…` on that file
+showed the review dialog and added a second caption track, moving the project to
+revision 8. The two caption tracks then held four clips. Caption export/import
+uses the host's `captions.preview`/`captions.export` verbs and the host folder
+picker prompt, not a browser file write.
+
+## Media, timeline and interchange
+
+- Timeline clips, waveforms and joins now arrive after the artifact-jobs fix
+  (`crates/or_media/src/artifacts.rs` normalizes a decoder frame's channel
+  layout before resampling; the host artifact wait loop checks the job rather
+  than waiting out a timeout). On the final host the timeline showed the real
+  six tracks and 123 clips; the earlier stalled page was caused by eight
+  pending waveform requests saturating the browser's connection pool while the
+  timeline query queued behind them.
+- The page reads `video_streams`/`audio_streams` from media metadata; Decode
+  fixes made the media menu offer `Generate Captions`, `Clean up Audio` and
+  Add-to-timeline for Web media rows. `Clean up Audio` ran from the menu and
+  imported the host's cleaned WAV as a third media item (revision 5 dirty).
+  `Relink Source` opened the host-path prompt and moved the project to
+  revision 6 with the new `speech-test-ui-relinked.mp4` URI. The host's
+  `/api/catalogue/lookup` returned a real catalogue match for a rendered asset
+  (`/tmp/or-sfx-tick.wav` → `or-sfx-tick`), while a non-catalogue replacement
+  returned a null match.
+- A project-scoped relink failed before arriving because a `BigInt` revision
+  was placed in a JSON map: `jsonEncode` threw before `transport.post`, and the
+  action catch hid it. The fix is `current.revision.toInt()` in the Web relink
+  body; the rerun moved the timeline and saved revision 6. This is a verified
+  browser behavior now.
+- `Import Folder…` on the page shows a host-folder prompt, lists the folder
+  through `/api/media/folder`, and imports every host path through the ordinary
+  project action. The OTIO UI Test project gained both `folder-picture.png` and
+  `folder-sound.wav` and saved revision 7.
+- OTIO import from the page works. On a Web-created project, the File menu's
+  `Import Timeline from OTIO…` (also reachable from the palette) described the
+  one-track, 30 fps, 30-frame `incoming.otio` movie as one clip, one track and
+  no unresolved entries; the page then held one video clip and one media item.
+  Export from the page already had its own receipt; `Export Timeline as OTIO…`
+  and the host-side OTIO test remain as recorded on 2026-12-14/16.
+
+## Export and receipt
+
+The page's Export sheet ran a real H.264 export on the showcase project at
+14:25: it wrote `/home/huou07/or-demo/OpenCut Reinforced Showcase.mp4`
+(30,130,461 bytes), showed progress up to 2,220 frames, and the independent
+receipt route confirmed the file belongs to the open project: 123 clips,
+digest `3c12b84968f9014f94988f6b611ec5a520cfab5851da8a994eef10af2e53929d`
+matching the project, no differences, sidecar
+`OpenCut Reinforced Showcase.mp4.snapshot.json`. The Web file and the desktop
+master have the same 1920×1080 H.264, 30 fps, 2,220 frames, AAC 48 kHz stereo,
+74.005 s, and decode clean; see [the showcase receipt](./the-showcase-ships.md)
+for the hashes and probes. The sheet's rows and buttons were sometimes outside
+the semantics tree while the modal was open; the run located them by OCR and
+coordinates, which is a driveability limitation, not a failed export.
+
+## What was repaired along the way
+
+The end-to-end page required these fixes; each is committed in `95c881cd`:
+the desktop's lifecycle guard on Web; the host's dynamic project runtime and
+`/api/projects`/save-as routes; the shared `ProjectHostHandle` and in-process
+IPC keepalive; the Web session store starting from the host's open project;
+the `ProjectReadModel` snapshot for internal writes while public summaries
+refresh; the missing `dart:io`-derived workspace root throwing on Web; the
+artifact-channel-layout starvation; Web media detail flags for stream-only
+media; the host catalogue lookup; the BigInt JSON revision; and the rename of
+`CAPTION_FORMAT_UNSUPPORTED` to a sentence that serves both import and export
+refusals (dart-only fix in `2d4a593a`). These were verified by Rust/Flutter
+tests and by the page/desktop runs above, not only by code reading.
+
+## Not delivered or not verified on the page
+
+These gaps were deliberately left outside a passing claim:
+
+| Area | Observed state |
+|---|---|
+| Local VieNeu server lifecycle, cloud voice providers on Web | not exposed; the page shows system TTS only. Desktop/local manager paths remain the place for them |
+| Recording and generated music | the page's `_hostOwnsAudioFiles` guard still stops both; music generation and recording have no host route yet |
+| PNG sequence export on the page | the browser sheet intentionally hides it because the browser download route serves one file |
+| Composition routes | list/fingerprint/dependencies were exercised on the final host, but a non-empty composition render, status and cancel were not driven from the page |
+| Library Add UI | the API import of a catalogue asset succeeded; the Sound & Assets tab's Add action was not reached by the page semantics probes |
+| Assistant model picker in the panel | configured through `/api/assistant/config`; the picker itself was not clicked |
+| Reconnect-after-auto-connect | once showed `An assistant session is already open. Try again.`; not fixed |
+| Export and some caption dialogs | partially missing from the semantics tree; OCR/coordinates were needed to drive them |
+| `scripts/acceptance.sh` | not rerun on `2d4a593a`; only the local gates listed above were rerun |
+| Non-Debian hosts, human listening/visual review | not measured here |
+
+## Reproduce
+
+```
+# from /home/huou07/Projects/OR
+flutter build web --release
+scripts/stage_web_bundle.sh \
+  apps/or_app/build/linux/x64/release/bundle apps/or_app/build/web
+DISPLAY=:99 OR_OPEN_PROJECT=/home/huou07/or-demo/showcase.orproj \
+  OR_RECOVERY=discard \
+  LD_LIBRARY_PATH=... ./apps/or_app/build/linux/x64/release/bundle/or_app
+curl -s http://127.0.0.1:8737/api/session
+NODE_PATH=/home/huou07/Projects/H07P/node_modules \
+  node /tmp/or-final2-smoke.js
+```
+
+The browser probes used `/usr/bin/chromium` through Playwright from the
+`H07P/node_modules` tree; the desktop window was on Xvfb `:99`. The specific
+probes and logs are `/tmp/or-ui-assistant-prompt.js` and
+`/tmp/or-ui-assistant-prompt.log`, `/tmp/or-ui-whisper-generate2.js` and
+`/tmp/or-ui-whisper-generate2.log`, `/tmp/or-ui-caption-export.js`,
+`/tmp/or-ui-caption-import.js`, `/tmp/or-ui-cleanup.js`, `/tmp/or-ui-relink.js`,
+`/tmp/or-ui-otio-import3.js`, `/tmp/or-ui-folder-import.js`,
+`/tmp/or-ui-export-start3.js`, `/tmp/or-final2-smoke.js`. The API checks wrote
+`/tmp/or-final2-assistant-connect.json`,
+`/tmp/or-final2-assistant-config.json`, `/tmp/or-final2-assistant-prompt.json`,
+`/tmp/or-final2-tts-voices.json` and `/tmp/or-final2-whisper-models.json`.
+See [the Web surface feature](../../features/remote-web-surface.md) for the
+current capability list and [the showcase receipt](./the-showcase-ships.md) for
+the final film.

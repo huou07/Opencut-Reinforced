@@ -1,6 +1,6 @@
 # Feature — Project Lifecycle
 
-Last reviewed: 2026-11-27
+Last reviewed: 2026-12-16
 
 Scope: create, open, save, reopen, recover, relink and recent-project behaviour
 from the user's point of view, and the invariants that make it safe.
@@ -57,12 +57,18 @@ leaves a recovery checkpoint that the user can inspect, apply or discard.
   references, and is undoable.
 - Recent projects show the saved name; renaming a project updates the recent
   display name without changing its last-opened time.
+- From the served Web page, the same lifecycle works on host paths: create, open,
+  save, Save As, close and switch a project; the page's recent list is browser-local
+  and the host's active project is restored on reload. Two surfaces that choose the
+  same canonical project path edit the same live host handle, while different
+  projects stay separate host sessions.
 
 ## Implemented
 
 Create/open/save/recovery/recovery-inspection and conflict handling; recent
 projects on desktop and Android SAF rebind; relink for desktop local files and
-Android SAF items; folder import.
+Android SAF items; folder import. The served Web page uses the same host lifecycle
+and local project workspace; its recent list is stored in the browser.
 
 ## Deferred
 

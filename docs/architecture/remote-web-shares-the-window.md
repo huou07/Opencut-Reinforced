@@ -1,24 +1,24 @@
 # The browser should run the same UI, not a second one
 
-Last reviewed: 2026-12-13
+Last reviewed: 2026-12-16
 
-Status: in progress. `crates/or_web` serves a staged Flutter web build, so the
-page is the window's own widget tree. Measured end to end in a browser, on the
-host's own core: playback, seeking and stepping; undo, save and the timeline
-verbs; export + download (byte-identical to the host's file); media import by
-upload (`POST /api/media/upload` → `<project dir>/imports/` → the window's probe
-and `media.add`); and OTIO export, whose download was imported back by
-`or project import-otio`. The purpose-built page is still what `/` serves when no
-build is staged. OTIO import now runs from the window's File menu and the command
-palette on the desktop (the page keeps export and says why import needs the file
-picker on the project's machine). The media artefacts a timeline's library draws
-(thumbnails and waveforms) now reach the page too, through one cache door, and
-so does one frame of a join over the clip's own footage; the tracking walk that
-stabilises or follows motion also runs from the page and leaves its keyframes as
-an ordinary edit. Next on the frontier, in the order a person meets them: the
-composition ledger, and the recovery verbs — every one of them needs a host surface the page
-has no route to yet, not another envelope mapping. See "The
-frontier" below for the recounted method split.
+Status: implemented on Linux as of 2026-12-16. `crates/or_web` serves a staged
+Flutter web build, so the page is the window's own widget tree, and the host now
+owns project lifecycle, the Assistant, system TTS, Whisper, caption and OTIO import,
+media repair/relink, composition render routes and the live project handle shared by
+both surfaces. Measured end to end in a browser, on the host's own core: project
+creation/opening/switching/Save As and recents; playback, seeking and stepping; undo,
+save and the timeline verbs; export + download (byte-identical to the host's file);
+media import by upload (`POST /api/media/upload` → `<project dir>/imports/` → the
+window's probe and `media.add`); OTIO export and import; captions; Clean up Audio and
+Relink Source; host voiceover and Whisper captions; the Assistant and its MCP tools;
+and the media artefacts a timeline's library draws. The purpose-built page is still
+what `/` serves when no build is staged. The 2026-12-16 receipt
+(`docs/evidence/2026-12-16/the-browser-owns-the-project.md`) records the browser
+measurements, and the current capability list and gaps are in
+[the Web feature document](../features/remote-web-surface.md). The dated frontier
+sections below are historical measurements from 2026-12-10 and 2026-12-13, not the
+current list.
 
 ## The request
 

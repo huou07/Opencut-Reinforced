@@ -1,6 +1,6 @@
 # Feature — Agent Workspace
 
-Last reviewed: 2026-12-14
+Last reviewed: 2026-12-16
 
 Scope: the workspace the assistant opens by default, its `AGENTS.md` index,
 guides, skills and tools, and how the app installs and binds it to the open
@@ -10,7 +10,10 @@ project. The assistant transport itself is [assistant.md](assistant.md).
 
 The assistant session starts in an app-installed **agent workspace**, not in the
 project folder. The workspace is a normal directory the harness can read and
-write, organised like this repository's own routing:
+write, organised like this repository's own routing. The served Web page's
+Assistant uses the same installed workspace: the host writes `project.json`, the
+session pointer and `app_support_path` before each prompt, so its agent tools attach
+to the same project the page has open.
 
 | Path | Holds |
 |---|---|
