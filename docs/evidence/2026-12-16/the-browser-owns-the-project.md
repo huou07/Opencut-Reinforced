@@ -3,10 +3,10 @@
 Date: 2026-12-16. Host: the Debian development host (Linux x86_64, Xvfb `:99`
 for the desktop window). Code: `95c881cd` (project ownership, the shared live
 project handle, the host Assistant/TTS/Whisper services and host action routes)
-through `f246c52c` (the generated-music browser increment). The final host was PID
-`1723358`, launched at 16:02 from the staged Linux bundle; the final page was
-served at `http://127.0.0.1:8737/`. Final staged `main.dart.js`: 4,498,081 bytes,
-SHA-1 `d4f8d1e55c9027badecbbbe2034f0050d32b82b6`, matching both the release web
+through `d3b03f86` (the Assistant reconnect increment). The final host was PID
+`1800175`, launched at 16:32 from the staged Linux bundle; the final page was
+served at `http://127.0.0.1:8737/`. Final staged `main.dart.js`: 4,498,091 bytes,
+SHA-1 `ad2d8e8e26b2c6f1ecbea993c6cd83dfe9b6f394`, matching both the release web
 build and the bundle's `data/web/main.dart.js`.
 
 This receipt records real page and desktop-window interactions plus the
@@ -23,31 +23,31 @@ $ curl -s http://127.0.0.1:8737/api/session
 {"dirty":false,"name":"OpenCut Reinforced Showcase",
  "path":"/home/huou07/or-demo/showcase.orproj",
  "project_id":"ef0f79b0-54f4-4cec-8860-3f210c7663ef",
- "project_instance_id":"d7623ba5-77ed-4975-b36c-337ae1bc03d9",
+ "project_instance_id":"1f73a039-d238-4f2e-a76a-2e0a4947cae7",
  "project_revision":169,"query_id":"project.summary","schema_version":1}
 ```
 
-The final smoke (`/tmp/or-final-smoke.js`, log `/tmp/or-final3-smoke.log`) read
+The final smoke (`/tmp/or-final-smoke.js`, log `/tmp/or-final4-smoke.log`) read
 449 `flt-semantics` nodes. The labels contained the project name and the real
 timeline line `6 tracks · 123 clips` (the scanner's regex counts nested repeats of
-the text as 7). There were no page errors. The only response at or above 400 was
-the expected `409 /api/preview/frame?numerator=0&denominator=1&max_width=1920` (a
-still for a position the runtime has not published yet). The host was restarted
-from the final bundle at 16:02 after PID 1543227 was stopped; it was serving by
-16:04.
+the text as 7). There were no page errors and no response at or above 400 in this
+run. Earlier runs could see the expected
+`409 /api/preview/frame?numerator=0&denominator=1&max_width=1920` while a frame was
+still unpublished. The host was restarted from the final bundle at 16:32 after PID
+1723358 was stopped; it was serving by 16:33.
 
-Local gates and acceptance at `f246c52c`: `cargo fmt --all -- --check`,
+Local gates and acceptance at `d3b03f86`: `cargo fmt --all -- --check`,
 `cargo clippy --workspace --all-targets --locked -- -D warnings`,
 `cargo test -p or_ipc -p or_app_bridge -p or_web --locked` (with the FFmpeg
 8.1.3/gpl codec libraries on `LD_LIBRARY_PATH`), `flutter analyze --no-pub`,
-`flutter test --no-pub --concurrency=8` (1,544 passed, 6 skipped) and
-`bash scripts/check-repo.sh` (2,101 files) all passed. The first Rust run without
-those libraries failed to load `libavutil.so.60`; the rerun with them passed.
-`scripts/acceptance.sh` returned `PROJECT_ACCEPTANCE=PASS` at 16:10 with seven
-UNVERIFIED hosted-CI/owner lanes (log `/tmp/or-acceptance-music.log`). The previous
-acceptance at `776412b5` passed at 15:27 with 1,543 tests; its first run at
-`2b885f3d` failed only Dart formatting after the two files were formatted in
-`776412b5`. The dated 2026-12-15 result at `b4c09c65` remains in git history.
+`flutter test --no-pub --concurrency=8` and `bash scripts/check-repo.sh`
+(2,101 files) all passed. `scripts/acceptance.sh` returned
+`PROJECT_ACCEPTANCE=PASS` at 16:43 with seven UNVERIFIED hosted-CI/owner lanes (log
+`/tmp/or-acceptance-reconnect.log`). The previous acceptance at `f246c52c` passed
+at 16:10 with 1,544 tests; the run at `776412b5` passed at 15:27 with 1,543 tests;
+its first run at `2b885f3d` failed only Dart formatting after the two files were
+formatted in `776412b5`. The dated 2026-12-15 result at `b4c09c65` remains in git
+history.
 
 ## Project ownership, creation and recents
 
@@ -113,11 +113,17 @@ CLI command: the assistant added one video track to
 that track. That confirms tool execution from a page-started Assistant, not
 only a text reply.
 
+Reconnect was fixed in `d3b03f86`: with a host session already open, a second
+`POST /api/assistant/connect` returned `200` in `0.00 s` and the same session id
+(`4a8de098-a473-4a3f-bfad-a16b82d419a5`) where it had previously refused with
+`ASSISTANT_ALREADY_CONNECTED` (log `/tmp/or-assistant-reconnect-api.log`). A fresh
+page that opened the Assistant panel adopted the host session
+(`5dfba2dd-de44-495f-9045-f71e9146d3cc`) without an error and exposed `Reconnect`
+as a disabled button (`aria-disabled=true`; log `/tmp/or-ui-assistant-reconnect.log`).
+
 Not measured through the page: choosing a model from the Assistant panel's own
 picker. Model switching was done with `/api/assistant/config` (the page labels
-reflected the chosen model). One run that clicked Reconnect after the panel was
-already auto-connected showed `An assistant session is already open. Try
-again.` That is a UI defect note, not a successful path.
+reflected the chosen model).
 
 ## Speech, transcription and captions
 
@@ -163,6 +169,16 @@ final bundle was rebuilt at `f246c52c`, the same dialog was repeated on a fresh
 it advanced to revision 3 dirty with one uploaded 8 s bed; that test project was
 discarded without saving and the showcase was reopened. Log
 `/tmp/or-ui-music-rebuild.log`.
+
+The Library's **Sound → Add to project** path was also driven on the page. On a
+fresh `Library UI Test` project (`/home/huou07/or-demo/library-ui-test.orproj`),
+selecting Tick's **Add to project** advanced the host session from revision 0 to
+revision 1 dirty; the host media list query returned the imported `or-sfx-tick`
+item (`f623b2ce-881c-4645-82d9-93f13e9f718e`, 5,804 bytes, 0.06 s WAV, metadata
+`asset_id: or-sfx-tick`, source under
+`/home/huou07/.local/share/io.github.huou07.or_app/library-sounds/`). The test
+project was discarded and the showcase reopened. Logs `/tmp/or-ui-library-add2.log`,
+`/tmp/or-ui-library-add2-after.png`.
 
 The Text tool's `Export captions…` wrote a real SRT: the page reported 2 cues
 and `ui-captions-export.srt` was 177 bytes. `Import captions…` on that file
@@ -250,11 +266,9 @@ These gaps were deliberately left outside a passing claim:
 | Recording | the page's `_hostOwnsAudioFiles` guard still stops recording; it has no host route yet |
 | PNG sequence export on the page | the browser sheet intentionally hides it because the browser download route serves one file |
 | Composition routes | list/fingerprint/dependencies were exercised on the final host, but a non-empty composition render, status and cancel were not driven from the page |
-| Library Add UI | the API import of a catalogue asset succeeded; the Sound & Assets tab's Add action was not reached by the page semantics probes |
-| Assistant model picker in the panel | configured through `/api/assistant/config`; the picker itself was not clicked |
-| Reconnect-after-auto-connect | once showed `An assistant session is already open. Try again.`; not fixed |
+| Assistant model picker in the panel | configured through `/api/assistant/config`; the picker itself was not clicked successfully |
 | Export and some caption dialogs | partially missing from the semantics tree; OCR/coordinates were needed to drive them |
-| `scripts/acceptance.sh` | passed at `f246c52c` (PASS with 7 UNVERIFIED lanes); earlier the 2026-12-16 run at `776412b5` passed, and its first run at `2b885f3d` failed only Dart formatting |
+| `scripts/acceptance.sh` | passed at `d3b03f86` (PASS with 7 UNVERIFIED lanes); earlier the 2026-12-16 runs at `776412b5` and `f246c52c` passed, and the first run at `2b885f3d` failed only Dart formatting |
 | Non-Debian hosts, human listening/visual review | not measured here |
 
 ## Reproduce
@@ -279,8 +293,10 @@ probes and logs are `/tmp/or-ui-assistant-prompt.js` and
 `/tmp/or-ui-whisper-generate2.log`, `/tmp/or-ui-caption-export.js`,
 `/tmp/or-ui-caption-import.js`, `/tmp/or-ui-cleanup.js`, `/tmp/or-ui-relink.js`,
 `/tmp/or-ui-otio-import3.js`, `/tmp/or-ui-folder-import.js`,
-`/tmp/or-ui-export-start3.js`, `/tmp/or-ui-music-open.js`, `/tmp/or-final-smoke.js`.
-The final log is `/tmp/or-final3-smoke.log`. The API checks wrote
+`/tmp/or-ui-export-start3.js`, `/tmp/or-ui-music-open.js`,
+`/tmp/or-ui-library-add2.js`, `/tmp/or-ui-assistant-reconnect.js`,
+`/tmp/or-final-smoke.js`. The final log is `/tmp/or-final4-smoke.log`. The API
+checks wrote `/tmp/or-assistant-reconnect-api.log`,
 `/tmp/or-final2-assistant-connect.json`,
 `/tmp/or-final2-assistant-config.json`, `/tmp/or-final2-assistant-prompt.json`,
 `/tmp/or-final2-tts-voices.json` and `/tmp/or-final2-whisper-models.json`.

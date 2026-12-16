@@ -27,6 +27,11 @@ connection. Architecture rationale is
   starts a local executable or reads harness credentials. On macOS this requires the
   unsandboxed Developer Preview build: a sandboxed child would inherit the app's
   sandbox and could not read the harness credentials or run its own bridge.
+- On the served page, a connect request while the host already owns a session adopts
+  that live session (returning its id, model options and event cursor) instead of
+  failing. A reloaded page returns to the same conversation, and Reconnect is
+  disabled while a session is connected. Verified 2026-12-16 in the
+  [browser receipt](../evidence/2026-12-16/the-browser-owns-the-project.md).
 - The overlay is generated per connection: the active dsh profile's provider
   catalog and default provider/model are copied, the `acp` bundle selects that
   model, and the persona is replaced with OR's editing contract. The overlay

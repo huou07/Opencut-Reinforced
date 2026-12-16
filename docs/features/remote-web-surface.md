@@ -127,8 +127,10 @@ host window or the switch. Turning the switch off releases the port immediately.
   voiceover…** lists the host's system voices, synthesizes host WAVs, and imports the
   lines and captions. **Generate music…** renders the bed with the page's own
   `MusicService`, uploads the bytes through the host's media path and places the
-  imported clip; the page never writes a project file. The local speech server, cloud
-  voice providers and recording remain desktop actions and are listed under [Gaps](#gaps-on-the-page-2026-12-16).
+  imported clip; the page never writes a project file. A reloaded page re-adopts the
+  live host Assistant session, and Reconnect is disabled while the page is connected;
+  the local speech server, cloud voice providers and recording remain desktop actions
+  and are listed under [Gaps](#gaps-on-the-page-2026-12-16).
 - **Live updates** — `GET /api/events` is a server-sent event stream carrying the
   host's own `ProjectChanged`/`ProjectSaved`/`SessionClosing` events, so an edit made
   at the window appears in the page without a reload, and a changed revision reloads
@@ -294,6 +296,14 @@ browser refusal in `_checkFileLifecycleAvailable` is no longer reached because
 The page's caption import/export, host narration and generated music are described in
 the bullets above. Local speech-server lifecycle, cloud voice providers and recording
 remain desktop actions; they are not shown as working on the page.
+
+The Library's **Sound → Add to project** path also runs on the page. On a fresh
+`Library UI Test` project, selecting Tick's **Add to project** advanced the host
+session from revision 0 to 1 dirty; the host media query returned the imported
+`or-sfx-tick` item (5,804-byte, 0.06 s WAV from the app-support `library-sounds`
+folder, media id `f623b2ce-881c-4645-82d9-93f13e9f718e`). The test project was
+discarded and the showcase reopened. Log `/tmp/or-ui-library-add2.log`; screenshot
+`/tmp/or-ui-library-add2-after.png`.
 
 The Text tool's four actions are real: `Add text track` added T2 to a timeline
 that already held V1, A1 and T1, and `Ctrl+Z` took it back (`revision 35`,
@@ -535,8 +545,6 @@ menu now opens from a secondary click and the strip's Clip actions button.
   music through the page's own synthesizer do.
 - **PNG-sequence export** remains hidden on the Web export sheet; the download route
   carries one file.
-- **Library add UI** was not driven to completion on the page; the host catalogue
-  import was verified over HTTP and the library command palette route was reached.
 - **Browser Settings/Export** controls are verified by keyboard chords and direct
   probes, not by a named accessibility node for every control.
 - The page's still-frame request can ask once for a frame the runtime has not
@@ -563,16 +571,18 @@ menu now opens from a secondary click and the strip's Clip actions button.
   same WAV in memory for a surface with no filesystem to write to.
 - `cargo test -p or_app_bridge --test refusal_sentences` — every code this surface can
   answer with has a sentence in `projectErrorMessage` (15 lanes).
-- 2026-12-16 at `f246c52c` (the generated-music increment): the full
+- 2026-12-16 at `d3b03f86` (the Assistant reconnect increment): the full
   `scripts/acceptance.sh` gate returned `PROJECT_ACCEPTANCE=PASS` with seven
   UNVERIFIED hosted-CI/owner lanes (or_render, or_audio, or_ai,
   or_whisper_provider, platform-verification, release-gate, packaging). Every
   selected lane passed: repository hygiene (2 101 files), Rust fmt, clippy and
-  tests, the Flutter format/analyze/test lanes (1 544 passed, 6 skipped), the
-  performance budget, the bounded Linux UI preflight under Xvfb, the Dart formatter,
-  and the pinned secret scan (log `/tmp/or-acceptance-music.log`). The previous gate
-  at `776412b5` passed the same lanes with 1 543 tests; that day's first run at
-  `2b885f3d` failed only Dart formatting, fixed in `776412b5`. The
+  tests, the Flutter format/analyze/test lanes, the performance budget, the bounded
+  Linux UI preflight under Xvfb, the Dart formatter, and the pinned secret scan
+  (log `/tmp/or-acceptance-reconnect.log`). The earlier 2026-12-16 gates at
+  `f246c52c` and `776412b5` passed the same selected lanes (the earlier run recorded
+  1 543 tests; the full Flutter run at `f246c52c` recorded 1 544 passed, 6 skipped),
+  and that day's first run at `2b885f3d` failed only Dart formatting, fixed in
+  `776412b5`. The
   [browser receipt](../evidence/2026-12-16/the-browser-owns-the-project.md) and the
   [showcase receipt](../evidence/2026-12-16/the-showcase-ships.md) list the UI runs.
 - 2026-12-15 at `b4c09c65`: the earlier acceptance run
