@@ -67,10 +67,13 @@ transcript and re-timed from the measured line lengths. The narration was then
 imported through OR's timeline verbs, not pasted as a prebuilt film.
 
 This is deliberately not a claim that every component came through the browser:
-the Web TTS dialog offered host system voices only, and Web recording is still
-guarded (see the browser receipt); generated music has its own page path and is
-recorded there. The film's edit and its two exports are OR's; the local speech
-engine and sound helper are inputs generated with the local workspace toolchain.
+at this revision the Web TTS dialog offered host system voices only; the later
+same-day `e2582901` follow-up adds installed local-engine voices to the picker
+(see [the local-voice receipt](./the-local-voice-reaches-the-page.md)). Web
+recording remains guarded (see the browser receipt); generated music has its own
+page path and is recorded there. The film's edit and its two exports are OR's; the
+local speech engine and sound helper are inputs generated with the local workspace
+toolchain.
 
 ## Verification retained
 

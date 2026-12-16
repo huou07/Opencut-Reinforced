@@ -249,7 +249,10 @@ them. Android has no assistant: the desktop process boundary is explicit.
   OpenAI-compatible entry whose start command is user-supplied, so Kokoro,
   Chatterbox, Piper wrappers or another language are not blocked by a hardcoded
   engine. The engine stays a separate loopback process; only the terminal step is
-  removed. Enrolment lives in the server process, so a restart forgets the cloned voice;
+  removed. On the served Web page the Generate voiceover dialog's installed-voice
+  picker lists a reachable local engine's voices (prefixed `Local · `) and synthesizes
+  them through the host; engine install/start/stop, custom-server and cloning controls
+  remain desktop actions. Enrolment lives in the server process, so a restart forgets the cloned voice;
   the dialog keeps the clip path, recognises a missing-voice answer (404/400 or
   voice-worded text), re-enrols once and retries that clip. The clip is uploaded
   unchanged, so its multipart part declares its real format (WAV, MP3, FLAC, OGG

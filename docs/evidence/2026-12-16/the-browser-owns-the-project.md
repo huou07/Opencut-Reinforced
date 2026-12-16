@@ -4,7 +4,9 @@ Date: 2026-12-16. Host: the Debian development host (Linux x86_64, Xvfb `:99`
 for the desktop window). Code: `95c881cd` (project ownership, the shared live
 project handle, the host Assistant/TTS/Whisper services and host action routes)
 through `d3b03f86` (the Assistant reconnect increment). The final host was PID
-`1800175`, launched at 16:32 from the staged Linux bundle; the final page was
+`1800175`, launched at 16:32 from the staged Linux bundle. A later same-day
+follow-up at `e2582901` adds installed local speech-engine voices; see
+[the local-voice receipt](./the-local-voice-reaches-the-page.md). The final page was
 served at `http://127.0.0.1:8737/`. Final staged `main.dart.js`: 4,498,091 bytes,
 SHA-1 `ad2d8e8e26b2c6f1ecbea993c6cd83dfe9b6f394`, matching both the release web
 build and the bundle's `data/web/main.dart.js`.
@@ -136,11 +138,16 @@ a two-line script. It wrote `line-1.wav` (102,666 bytes, 2.327 s) and
 `line-2.wav` (87,306 bytes, 1.979 s) under
 `~/.local/share/opencut-reinforced/voiceover/`, added two audio clips and two
 caption clips to a new audio/caption track pair, and the project was saved at
-revision 7. This is the host's system TTS path. The Web page deliberately does
-not offer local VieNeu servers or cloud providers: those sources are hidden in
-the dialog, and the page exposes no route for starting a local TTS server or
-storing a cloud key. The showcase narration used the local VieNeu server outside
-this dialog (see [the showcase receipt](./the-showcase-ships.md)).
+revision 7. This is the host's system TTS path. At this revision the Web page deliberately did
+not offer local VieNeu servers or cloud providers: those sources were hidden in
+the dialog, and the page exposed no route for starting a local TTS server or
+storing a cloud key. Later the same day, commit `e2582901` added the installed
+local engine voices to the installed-voice picker (`Local · ` prefix); dedicated
+local-engine lifecycle/custom-server/cloning controls, cloud providers and
+recording remain desktop-only. See
+[the local-voice receipt](./the-local-voice-reaches-the-page.md). The showcase
+narration used the local VieNeu server outside this dialog (see
+[the showcase receipt](./the-showcase-ships.md)).
 
 Whisper is a host route with real local model files. On the final host
 `GET /api/transcription/models` returned five models and a real active,
@@ -262,7 +269,7 @@ These gaps were deliberately left outside a passing claim:
 
 | Area | Observed state |
 |---|---|
-| Local VieNeu server lifecycle, cloud voice providers on Web | not exposed; the page shows system TTS only. Desktop/local manager paths remain the place for them |
+| Local engine install/start/stop, custom server, voice cloning and cloud voice providers on Web | the installed-voice picker can list and synthesize a reachable local engine's voices (e2582901); the local engine lifecycle/custom-server/cloning, cloud providers and recording remain desktop-only |
 | Recording | the page's `_hostOwnsAudioFiles` guard still stops recording; it has no host route yet |
 | PNG sequence export on the page | the browser sheet intentionally hides it because the browser download route serves one file |
 | Composition routes | list/fingerprint/dependencies were exercised on the final host, but a non-empty composition render, status and cancel were not driven from the page |
