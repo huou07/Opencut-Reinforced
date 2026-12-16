@@ -588,18 +588,19 @@ browser equivalent yet.
   asserts the gateway was asked for `0.0.0.0:8737`.
 - `cargo test -p or_app_bridge --test refusal_sentences` — every code this surface can
   answer with has a sentence in `projectErrorMessage` (15 lanes).
-- 2026-12-16 at `2d4a593a`: `flutter analyze --no-pub`, `flutter test --no-pub
-  --concurrency=8` (1 543 passed, 6 skipped), `cargo fmt --all -- --check`,
-  `cargo clippy --workspace --all-targets --locked -- -D warnings`,
-  `cargo test -p or_ipc -p or_app_bridge -p or_web --locked`, and
-  `bash scripts/check-repo.sh` (2 099 files on the final evidence tree) all passed. The
+- 2026-12-16 at `776412b5`: the full `scripts/acceptance.sh` gate returned
+  `PROJECT_ACCEPTANCE=PASS` with seven UNVERIFIED hosted-CI/owner lanes (or_render,
+  or_audio, or_ai, or_whisper_provider, platform-verification, release-gate, packaging).
+  Every selected lane passed: repository hygiene (2 101 files), Rust fmt, clippy and
+  tests, the Flutter format/analyze/test lanes (1 543 passed, 6 skipped), the
+  performance budget, the bounded Linux UI preflight under Xvfb, the Dart formatter,
+  and the pinned secret scan. The first gate run at `2b885f3d` failed only Dart
+  formatting; the two formatted files are in `776412b5`. The
   [browser receipt](../evidence/2026-12-16/the-browser-owns-the-project.md) and the
-  [showcase receipt](../evidence/2026-12-16/the-showcase-ships.md) list the UI runs; the full
-  `scripts/acceptance.sh` was not rerun on this revision.
-- `bash scripts/acceptance.sh` — `PROJECT_ACCEPTANCE=PASS` with seven UNVERIFIED lanes
-  on 2026-12-15 at `b4c09c65`, all hosted-CI or host-precondition lanes; every selected
-  lane passed, including the Linux UI preflight and the Flutter widget suite
-  (1 543 lanes), after the launch arm was moved onto `projectErrorMessage`.
+  [showcase receipt](../evidence/2026-12-16/the-showcase-ships.md) list the UI runs.
+- 2026-12-15 at `b4c09c65`: the earlier acceptance run
+  (`PROJECT_ACCEPTANCE=PASS` with seven UNVERIFIED lanes) included the same test
+  lanes after the launch arm was moved onto `projectErrorMessage`.
 
 The local package is built from this branch only; nothing is pushed, tagged or
 released.

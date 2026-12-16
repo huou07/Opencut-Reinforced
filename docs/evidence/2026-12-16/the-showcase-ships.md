@@ -1,6 +1,6 @@
 # The showcase ships: one OR project, two delivered renders
 
-Date: 2026-12-16. Host: the Debian development host. Code: `2d4a593a`.
+Date: 2026-12-16. Host: the Debian development host. Code: `776412b5`.
 Source project: `/home/huou07/or-demo/showcase.orproj`, saved at revision 169.
 
 The showcase is an editable OpenCut Reinforced project, not a flattened clip:
@@ -100,7 +100,7 @@ with the local workspace toolchain.
   not part of this deliverable.
 - The full UI and export runs were made on one Debian host under Xvfb; no
   macOS or Windows verification is claimed.
-- `scripts/acceptance.sh` was not rerun at `2d4a593a`.
+- `scripts/acceptance.sh` passed at `776412b5` with seven UNVERIFIED hosted-CI/owner lanes; the first run at `2b885f3d` failed only Dart formatting.
 - Local/cloud TTS, recording and generated music remain outside the Web
   surface, and the Assistant's model picker was not driven through the panel.
   These are recorded as gaps in

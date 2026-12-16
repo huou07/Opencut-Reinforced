@@ -3,7 +3,7 @@
 Date: 2026-12-16. Host: the Debian development host (Linux x86_64, Xvfb `:99`
 for the desktop window). Code: `95c881cd` (project ownership, the shared live
 project handle, the host Assistant/TTS/Whisper services and host action routes)
-through `2d4a593a` (the caption refusal sentence). The final host was PID
+through `776412b5` (the formatting follow-up after the caption refusal sentence at `2d4a593a`). The final host was PID
 `1543227`, launched at 14:08 from the staged Linux bundle; the final page was
 served at `http://127.0.0.1:8737/`. Final staged `main.dart.js`: 4,471,170 bytes,
 SHA-1 `fca03265b409f8813cf8bdf0e1fbd31856e2479b`, matching both the release web
@@ -35,14 +35,17 @@ response at or above 400 was the expected
 position the runtime has not published yet). The host was restarted from the
 final build after PID 1517320 was stopped; it became ready in 51 s.
 
-Local gates at `2d4a593a`: `cargo fmt --all -- --check`,
+Local gates and acceptance at `776412b5`: `cargo fmt --all -- --check`,
 `cargo clippy --workspace --all-targets --locked -- -D warnings`,
 `cargo test -p or_ipc -p or_app_bridge -p or_web --locked` (with the FFmpeg
 8.1.3/gpl codec libraries on `LD_LIBRARY_PATH`), `flutter analyze --no-pub`,
 `flutter test --no-pub --concurrency=8` (1,543 passed, 6 skipped) and
-`bash scripts/check-repo.sh` passed. The first Rust run without those libraries
-failed to load `libavutil.so.60`; the rerun with them passed. `scripts/acceptance.sh` was not rerun
-on this revision; its dated 2026-12-15 result is retained at `b4c09c65`.
+`bash scripts/check-repo.sh` (2,101 files) all passed. The first Rust run without
+those libraries failed to load `libavutil.so.60`; the rerun with them passed.
+The first acceptance run at `2b885f3d` failed only Dart formatting (two files);
+after formatting and committing them in `776412b5`, `scripts/acceptance.sh`
+returned `PROJECT_ACCEPTANCE=PASS` at 15:27 with seven UNVERIFIED hosted-CI/owner
+lanes. The dated 2026-12-15 result at `b4c09c65` remains in git history.
 
 ## Project ownership, creation and recents
 
@@ -225,7 +228,7 @@ These gaps were deliberately left outside a passing claim:
 | Assistant model picker in the panel | configured through `/api/assistant/config`; the picker itself was not clicked |
 | Reconnect-after-auto-connect | once showed `An assistant session is already open. Try again.`; not fixed |
 | Export and some caption dialogs | partially missing from the semantics tree; OCR/coordinates were needed to drive them |
-| `scripts/acceptance.sh` | not rerun on `2d4a593a`; only the local gates listed above were rerun |
+| `scripts/acceptance.sh` | passed at `776412b5` (PASS with 7 UNVERIFIED lanes); the first run at `2b885f3d` failed only Dart formatting |
 | Non-Debian hosts, human listening/visual review | not measured here |
 
 ## Reproduce
