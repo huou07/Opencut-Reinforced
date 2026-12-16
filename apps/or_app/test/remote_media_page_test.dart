@@ -58,6 +58,12 @@ void main() {
     );
     expect(item.formatNames, contains('mp4'));
     expect(item.duration, '64/125');
+    expect(item.containerDuration?.numerator, BigInt.from(64));
+    expect(item.containerDuration?.denominator, 125);
+    expect(item.firstVideoDuration?.numerator, BigInt.one);
+    expect(item.firstVideoDuration?.denominator, 2);
+    expect(item.firstAudioDuration?.numerator, BigInt.from(64));
+    expect(item.firstAudioDuration?.denominator, 125);
     // The page has the streams, not the sentences; the flags are what a preview
     // tile reads to know whether it draws a picture or a waveform.
     expect(item.hasVideoStream, isTrue);

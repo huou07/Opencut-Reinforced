@@ -2192,6 +2192,45 @@ fn an_upload_is_written_to_the_importers_destination_and_imported() {
     );
 }
 
+/// A browser take is staged beside the project with its host path in the answer.
+///
+/// The page records bytes, not a path. Staging writes them where the project
+/// lives and returns that path; the page then runs the ordinary import with it.
+/// No importer call happens in this request, and the bytes stay intact.
+#[test]
+fn a_staged_upload_answers_the_host_path_without_importing() {
+    let fixture = Fixture::new("web-upload-staged");
+    let root = fixture.scratch.join("uploads");
+    std::fs::create_dir_all(&root).unwrap();
+    let importer = SurfaceImporter::new(root.clone(), true);
+    let server = start_with_importer(&fixture, importer.clone());
+
+    let bytes: Vec<u8> = (0..12_345u32).map(|index| (index % 239) as u8).collect();
+    let head = format!(
+        "POST /api/media/upload?name=take.webm&stage=1 HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
+        bytes.len()
+    );
+    let reply = request(server.address(), &head, &bytes);
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let text = String::from_utf8_lossy(&reply.body);
+    let written = root.join("take.webm");
+    assert!(text.contains(r#""succeeded":true"#), "{text}");
+    assert!(
+        text.contains(written.to_string_lossy().as_ref()),
+        "the staged path must be in the answer: {text}"
+    );
+    assert_eq!(std::fs::read(&written).unwrap(), bytes);
+    assert!(
+        importer.seen().is_empty(),
+        "a staged upload must not import before the page asks"
+    );
+}
+
 /// An upload the importer refuses is not left beside the project: nothing
 /// references it, and a page that retries would pile up copies.
 #[test]

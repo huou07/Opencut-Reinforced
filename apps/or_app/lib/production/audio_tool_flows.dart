@@ -3,8 +3,12 @@ import 'package:flutter/material.dart';
 
 import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
+import '../project/web_media_import.dart';
 import 'music_dialog.dart';
 import 'record_voice_dialog.dart';
+import 'record_voice_dialog_web_stub.dart'
+    if (dart.library.js_interop) 'record_voice_dialog_web.dart'
+    as browser_voice;
 import 'voiceover_dialog.dart';
 import 'voiceover_service.dart';
 
@@ -32,26 +36,11 @@ class AudioToolFlows {
   final void Function(String message) notice;
   final void Function(String message) unavailable;
 
-  /// Recording writes a WAV on the machine that owns the project, and a browser
-  /// tab has no recorder. Reaching for it raised `Unsupported operation:
-  /// _Namespace` from `dart:io` inside the audio dialog (2026-12-14), so the
-  /// recorder answers first. Generated music and voiceover no longer need the
-  /// guard: the page renders music in memory, uploads its bytes through the
-  /// ordinary media path, and gets narration from the host over /api/tts.
-  bool _hostOwnsAudioFiles(String what) {
-    if (!kIsWeb) return true;
-    unavailable(
-      '$what needs the machine that owns the project: the recorder writes beside '
-      'it. This page follows the project that window has open.',
-    );
-    return false;
-  }
-
   /// Opens the voiceover workflow, then reports the clip and caption count.
   Future<void> generateVoiceover(BuildContext context) async {
-    // The host now generates narration over /api/tts and returns real WAV paths
-    // on its own disk; the page applies those paths through the ordinary project
-    // commands. Recording still needs the host-only guard.
+    // The host generates narration over /api/tts and returns real WAV paths on
+    // its own disk; the page applies those paths through the ordinary project
+    // commands.
     final session = activeSession();
     final project = activeProject();
     if (session == null || project == null || isBusy()) return;
@@ -73,16 +62,21 @@ class AudioToolFlows {
   }
 
   /// Records one take and places it as an ordinary audio clip.
+  ///
+  /// A window records a WAV with the native microphone bridge. A page records
+  /// its own encoded take in memory, uploads the bytes beside the project, and
+  /// then runs the same host import and placement path the window uses.
   Future<void> recordVoice(BuildContext context) async {
-    if (!_hostOwnsAudioFiles('Recording a voice')) return;
     final session = activeSession();
     final project = activeProject();
     if (session == null || project == null || isBusy()) return;
-    final recording = await showDialog<VoiceRecording>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => const RecordVoiceDialog(),
-    );
+    final recording = kIsWeb
+        ? await browser_voice.showBrowserRecordVoiceDialog(context)
+        : await showDialog<VoiceRecording>(
+            context: context,
+            barrierDismissible: false,
+            builder: (context) => const RecordVoiceDialog(),
+          );
     if (!context.mounted ||
         !identical(session, activeSession()) ||
         recording == null) {
@@ -93,6 +87,45 @@ class AudioToolFlows {
       return;
     }
     try {
+      var path = recording.path;
+      if (kIsWeb) {
+        final bytes = recording.bytes;
+        if (bytes == null || bytes.isEmpty) {
+          unavailable('The recording was empty. Record a longer take.');
+          return;
+        }
+        if (gateway is! WebMediaImportGateway) {
+          unavailable('This surface cannot receive a recording.');
+          return;
+        }
+        final fileName =
+            recording.fileName ??
+            'browser-voice-${DateTime.now().millisecondsSinceEpoch}.webm';
+        final staged = await (gateway as WebMediaImportGateway)
+            .stageUploadedMedia(
+              session,
+              activeProject() ?? project,
+              fileName,
+              bytes,
+            );
+        if (!staged.result.succeeded) {
+          unavailable(
+            projectErrorMessage(
+              ProjectGatewayException(
+                staged.result.errorCode,
+                staged.result.message,
+              ),
+            ),
+          );
+          return;
+        }
+        if (staged.source.isEmpty) {
+          unavailable('The recording was uploaded without a host file.');
+          return;
+        }
+        if (!context.mounted || !identical(session, activeSession())) return;
+        path = staged.source;
+      }
       await VoiceoverApplier(gateway).apply(
         session: session,
         project: activeProject() ?? project,
@@ -101,7 +134,7 @@ class AudioToolFlows {
             index: 1,
             text: 'Recorded voice',
             caption: '',
-            path: recording.path,
+            path: path,
             startMs: 0,
             endMs: recording.durationMs,
           ),

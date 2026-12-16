@@ -678,14 +678,22 @@ class RemoteProjectGateway
     final streams = metadataMap['streams'];
     var hasVideoStream = false;
     var hasAudioStream = false;
+    ProjectRationalTime? firstVideoDuration;
+    ProjectRationalTime? firstAudioDuration;
     if (streams is List<Object?>) {
       for (final stream in streams) {
         if (stream is! Map<String, Object?>) continue;
+        final streamMetadata = stream['metadata'];
+        final streamMap = streamMetadata is Map<String, Object?>
+            ? streamMetadata
+            : const <String, Object?>{};
         switch (stream['kind']) {
           case 'video':
             hasVideoStream = true;
+            firstVideoDuration ??= _rationalTime(streamMap['duration']);
           case 'audio':
             hasAudioStream = true;
+            firstAudioDuration ??= _rationalTime(streamMap['duration']);
         }
       }
     }
@@ -705,7 +713,21 @@ class RemoteProjectGateway
       audioDetails: null,
       hasVideoStream: hasVideoStream,
       hasAudioStream: hasAudioStream,
+      containerDuration: _rationalTime(metadataMap['duration']),
+      firstVideoDuration: firstVideoDuration,
+      firstAudioDuration: firstAudioDuration,
     );
+  }
+
+  /// A duration the probe answered, when both sides are present and usable.
+  ProjectRationalTime? _rationalTime(Object? value) {
+    if (value is! Map<String, Object?>) return null;
+    final numerator = value['numerator'];
+    final denominator = value['denominator'];
+    if (numerator is int && denominator is int && denominator > 0) {
+      return ProjectRationalTime(BigInt.from(numerator), denominator);
+    }
+    return null;
   }
 
   /// The canonical `numerator/denominator` text the window's model holds, or null.
@@ -5838,6 +5860,40 @@ class RemoteProjectGateway
       errorCode: (answer['error_code'] as String?) ?? '',
       message: (answer['message'] as String?) ?? '',
       view: refreshed,
+    );
+  }
+
+  /// Stores a browser take on the host without importing it yet.
+  @override
+  Future<WebStagedUpload> stageUploadedMedia(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String name,
+    Uint8List bytes,
+  ) async {
+    if (transport is! RemoteUploadTransport) {
+      return const WebStagedUpload(
+        result: ProjectActionResult(
+          succeeded: false,
+          errorCode: 'WEB_IMPORT_UNSUPPORTED',
+          message: 'This surface cannot receive a file.',
+        ),
+      );
+    }
+    final carrier = transport as RemoteUploadTransport;
+    await ensureAttached();
+    final answer = await carrier.postBytes(
+      '/api/media/upload?name=${Uri.encodeQueryComponent(name)}&stage=1',
+      bytes,
+    );
+    final succeeded = answer['succeeded'] == true;
+    return WebStagedUpload(
+      result: ProjectActionResult(
+        succeeded: succeeded,
+        errorCode: (answer['error_code'] as String?) ?? '',
+        message: (answer['message'] as String?) ?? '',
+      ),
+      source: succeeded ? (answer['source'] as String?) ?? '' : '',
     );
   }
 

@@ -2391,6 +2391,11 @@ fn upload_media(
         Ok(path) => path,
         Err(error) => return Response::error(503, &error.code, &error.message),
     };
+    // A take the page just recorded has no host path yet and is not imported
+    // until the page asks, so `stage=1` stops after writing the bytes and
+    // answers with the path the host chose. Ordinary uploads still go through
+    // the importer in the same request.
+    let stage_only = head.param("stage") == Some("1");
     let mut file = match std::fs::File::create(&destination) {
         Ok(file) => file,
         Err(error) => {
@@ -2404,6 +2409,14 @@ fn upload_media(
     }
     drop(file);
     let source = destination.to_string_lossy().into_owned();
+    if stage_only {
+        return Response::json(
+            200,
+            serde_json::json!({ "succeeded": true, "source": source })
+                .to_string()
+                .into_bytes(),
+        );
+    }
     match importer.import(&source) {
         Ok(outcome) => {
             if !outcome.succeeded {

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
@@ -10,10 +11,22 @@ import '../design/or_typography.dart';
 import 'voice_recorder.dart';
 
 class VoiceRecording {
-  const VoiceRecording({required this.path, required this.durationMs});
+  const VoiceRecording({
+    this.path = '',
+    required this.durationMs,
+    this.bytes,
+    this.fileName,
+  });
 
+  /// The WAV path on the host for a window recording; empty for a page take.
   final String path;
   final int durationMs;
+
+  /// The recorded encoded audio bytes for a page take; null on the window.
+  final Uint8List? bytes;
+
+  /// The upload file name for a page take, including its container extension.
+  final String? fileName;
 }
 
 /// Records one microphone take, previews it, and returns the WAV to import.

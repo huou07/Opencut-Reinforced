@@ -17,4 +17,26 @@ abstract interface class WebMediaImportGateway {
     String name,
     Uint8List bytes,
   );
+
+  /// Writes one file beside the project and answers with its host path.
+  ///
+  /// A browser microphone produces bytes, not a path. The host writes those
+  /// bytes into the project's own imports folder and returns where they
+  /// landed, so the caller can then use the ordinary media import pipeline.
+  Future<WebStagedUpload> stageUploadedMedia(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String name,
+    Uint8List bytes,
+  );
+}
+
+/// The result of uploading bytes without importing them yet.
+class WebStagedUpload {
+  const WebStagedUpload({required this.result, this.source = ''});
+
+  final ProjectActionResult result;
+
+  /// The host path the upload landed at, when the upload succeeded.
+  final String source;
 }
