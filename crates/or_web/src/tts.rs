@@ -8,7 +8,8 @@
 
 use std::{
     env, fs,
-    io::Read,
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpStream,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
@@ -23,61 +24,73 @@ const MIN_RATE: i64 = 90;
 const MAX_RATE: i64 = 400;
 const MAX_GAP_MS: i64 = 10_000;
 const SPEECH_TIMEOUT: Duration = Duration::from_secs(120);
+const LOCAL_TTS_BASE: &str = "http://127.0.0.1:8000";
+const LOCAL_VOICE_PREFIX: &str = "Local · ";
+const LOCAL_METADATA_TIMEOUT: Duration = Duration::from_secs(2);
+const LOCAL_SPEECH_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// The installed local voices a person can choose from.
 pub(crate) fn voices() -> Response {
-    let Some(program) = espeak_program() else {
-        return Response::error(
-            503,
-            "WEB_TTS_UNAVAILABLE",
-            "espeak-ng is not installed on the host; install it to use local narration.",
-        );
-    };
-    let output = match Command::new(&program).arg("--voices").output() {
-        Ok(output) if output.status.success() => output,
-        Ok(output) => {
-            return Response::error(
-                503,
-                "WEB_TTS_UNAVAILABLE",
-                &format!(
+    let mut seen = std::collections::HashSet::new();
+    let mut voices = Vec::new();
+    if let Ok(local) = local_voices() {
+        for voice in local {
+            let name = local_voice_name(&voice);
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            voices.push(serde_json::json!({
+                "name": name,
+                "locale": "vi_VN",
+            }));
+        }
+    }
+    let mut espeak_error: Option<String> = None;
+    if let Some(program) = espeak_program() {
+        match Command::new(&program).arg("--voices").output() {
+            Ok(output) if output.status.success() => {
+                for line in String::from_utf8_lossy(&output.stdout).lines() {
+                    let columns: Vec<&str> = line.split_whitespace().collect();
+                    if columns.len() < 4 || columns[0] == "Pty" {
+                        continue;
+                    }
+                    // espeak-ng -v takes the language/voice id in column 2 (`en-us`),
+                    // not the human name in column 4. The window's list had the same
+                    // mismatch and every synthesis then failed with "voice does not exist".
+                    let language = columns[1];
+                    if !seen.insert(language.to_owned()) {
+                        continue;
+                    }
+                    voices.push(serde_json::json!({
+                        "name": language,
+                        "locale": language,
+                    }));
+                }
+            }
+            Ok(output) => {
+                espeak_error = Some(format!(
                     "{} could not list voices: {}",
                     program.display(),
                     String::from_utf8_lossy(&output.stderr).trim()
-                ),
-            );
+                ));
+            }
+            Err(error) => {
+                espeak_error = Some(format!("{} could not start: {error}", program.display()));
+            }
         }
-        Err(error) => {
-            return Response::error(
-                503,
-                "WEB_TTS_UNAVAILABLE",
-                &format!("{} could not start: {error}", program.display()),
-            );
-        }
-    };
-    let mut seen = std::collections::HashSet::new();
-    let mut voices = Vec::new();
-    for line in String::from_utf8_lossy(&output.stdout).lines() {
-        let columns: Vec<&str> = line.split_whitespace().collect();
-        if columns.len() < 4 || columns[0] == "Pty" {
-            continue;
-        }
-        // espeak-ng -v takes the language/voice id in column 2 (`en-us`), not
-        // the human name in column 4. The window's list had the same mismatch
-        // and every synthesis then failed with "voice does not exist".
-        let language = columns[1];
-        if !seen.insert(language.to_owned()) {
-            continue;
-        }
-        voices.push(serde_json::json!({
-            "name": language,
-            "locale": language,
-        }));
+    } else {
+        espeak_error = Some(
+            "espeak-ng is not installed on the host; install it to use installed narration."
+                .to_owned(),
+        );
     }
     if voices.is_empty() {
         return Response::error(
             503,
             "WEB_TTS_UNAVAILABLE",
-            "espeak-ng listed no installed voices.",
+            espeak_error
+                .as_deref()
+                .unwrap_or("no installed voice is available and no local speech server answered"),
         );
     }
     Response::json(
@@ -139,12 +152,33 @@ pub(crate) fn synthesize(request: &Request) -> Response {
     if lines.iter().any(|line| line.len() > MAX_LINE_BYTES) {
         return Response::error(400, "WEB_TTS_LINE_TOO_LONG", "a narration line is too long");
     }
-    let Some(program) = espeak_program() else {
-        return Response::error(
-            503,
-            "WEB_TTS_UNAVAILABLE",
-            "espeak-ng is not installed on the host; install it to use local narration.",
-        );
+
+    // A voice shown in the installed picker as "Local · <name>" is spoken by
+    // the host's loopback engine. The engine is the desktop's local TTS server;
+    // the host only bridges the request, so the browser gets the same voice,
+    // the same WAV files and the same core media import without a second
+    // browser-side audio engine. The engine keeps cloned voices in memory, so
+    // the metadata call is repeated here to resolve the current name to its id.
+    let local_voice = match voice.strip_prefix(LOCAL_VOICE_PREFIX) {
+        Some(detail) => match resolve_local_voice(detail) {
+            Ok(id) => Some(id),
+            Err(message) => return Response::error(503, "WEB_TTS_FAILED", &message),
+        },
+        None => None,
+    };
+    let espeak = if local_voice.is_none() {
+        match espeak_program() {
+            Some(program) => Some(program),
+            None => {
+                return Response::error(
+                    503,
+                    "WEB_TTS_UNAVAILABLE",
+                    "espeak-ng is not installed on the host; install it to use installed narration.",
+                );
+            }
+        }
+    } else {
+        None
     };
     let Some(root) = app_data_root() else {
         return Response::error(
@@ -174,7 +208,21 @@ pub(crate) fn synthesize(request: &Request) -> Response {
         }
         let index = position + 1;
         let file = directory.join(format!("line-{index}.wav"));
-        if let Err(message) = speak(&program, voice, rate as u32, text, &file) {
+        if let Some(local_id) = local_voice.as_deref() {
+            let bytes = match local_speech(local_id, text) {
+                Ok(bytes) => bytes,
+                Err(message) => return Response::error(503, "WEB_TTS_FAILED", &message),
+            };
+            if let Err(error) = fs::write(&file, bytes) {
+                return Response::error(
+                    503,
+                    "WEB_TTS_FAILED",
+                    &format!("the narration file could not be written: {error}"),
+                );
+            }
+        } else if let Some(program) = espeak.as_deref()
+            && let Err(message) = speak(program, voice, rate as u32, text, &file)
+        {
             return Response::error(503, "WEB_TTS_FAILED", &message);
         }
         let duration = match wav_duration_ms(&file) {
@@ -245,11 +293,27 @@ pub(crate) fn preview(request: &Request) -> Response {
         .and_then(|value| value.as_i64())
         .unwrap_or(180)
         .clamp(MIN_RATE, MAX_RATE) as u32;
+    if let Some(detail) = voice.strip_prefix(LOCAL_VOICE_PREFIX) {
+        let local_id = match resolve_local_voice(detail) {
+            Ok(id) => id,
+            Err(message) => return Response::error(503, "WEB_TTS_FAILED", &message),
+        };
+        let bytes = match local_speech(&local_id, &text) {
+            Ok(bytes) => bytes,
+            Err(message) => return Response::error(503, "WEB_TTS_FAILED", &message),
+        };
+        return Response::WithHeaders {
+            status: 200,
+            content_type: "audio/wav",
+            headers: vec![("Cache-Control", "no-store".to_owned())],
+            body: bytes,
+        };
+    }
     let Some(program) = espeak_program() else {
         return Response::error(
             503,
             "WEB_TTS_UNAVAILABLE",
-            "espeak-ng is not installed on the host; install it to use local narration.",
+            "espeak-ng is not installed on the host; install it to use installed narration.",
         );
     };
     let Some(root) = app_data_root() else {
@@ -292,6 +356,348 @@ pub(crate) fn preview(request: &Request) -> Response {
         headers: vec![("Cache-Control", "no-store".to_owned())],
         body: bytes,
     }
+}
+
+#[derive(Debug)]
+struct LocalVoice {
+    id: String,
+    name: String,
+}
+
+#[derive(Debug)]
+struct LocalResponse {
+    status: u16,
+    body: Vec<u8>,
+}
+
+fn local_voice_name(voice: &LocalVoice) -> String {
+    let visible = if voice.name.is_empty() {
+        &voice.id
+    } else {
+        &voice.name
+    };
+    format!("{LOCAL_VOICE_PREFIX}{visible}")
+}
+
+fn resolve_local_voice(detail: &str) -> Result<String, String> {
+    let detail = detail.trim();
+    if detail.is_empty() {
+        return Err("The local voice name is empty.".to_owned());
+    }
+    let voices = local_voices()?;
+    voices
+        .into_iter()
+        .find(|voice| voice.id == detail || voice.name == detail)
+        .map(|voice| voice.id)
+        .ok_or_else(|| format!("The local speech server does not offer the voice {detail}."))
+}
+
+fn local_base_url() -> String {
+    env::var("OR_LOCAL_TTS_URL")
+        .ok()
+        .map(|value| value.trim().trim_end_matches('/').to_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| LOCAL_TTS_BASE.to_owned())
+}
+
+fn local_voices() -> Result<Vec<LocalVoice>, String> {
+    let response = local_request(
+        "GET",
+        "/v1/voices",
+        &[("Accept", "application/json")],
+        &[],
+        LOCAL_METADATA_TIMEOUT,
+    )?;
+    if response.status < 200 || response.status >= 300 {
+        return Err(format!(
+            "The local speech server refused its voice list: {}",
+            local_error_message(&response)
+        ));
+    }
+    let value: serde_json::Value = serde_json::from_slice(&response.body).map_err(|error| {
+        format!("The local speech server returned an unreadable voice list: {error}")
+    })?;
+    let mut voices = Vec::new();
+    if let Some(data) = value.get("data").and_then(|value| value.as_array()) {
+        for entry in data {
+            let id = entry
+                .get("id")
+                .and_then(|value| value.as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            if id.is_empty() {
+                continue;
+            }
+            let name = entry
+                .get("name")
+                .and_then(|value| value.as_str())
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .unwrap_or(id);
+            voices.push(LocalVoice {
+                id: id.to_owned(),
+                name: name.to_owned(),
+            });
+        }
+    }
+    Ok(voices)
+}
+
+fn local_speech(voice_id: &str, text: &str) -> Result<Vec<u8>, String> {
+    let payload = serde_json::json!({
+        "input": text,
+        "voice": voice_id,
+        "response_format": "wav",
+    });
+    let body = serde_json::to_vec(&payload)
+        .map_err(|error| format!("The local speech request could not be encoded: {error}"))?;
+    let response = local_request(
+        "POST",
+        "/v1/audio/speech",
+        &[
+            ("Content-Type", "application/json"),
+            ("Accept", "audio/wav"),
+        ],
+        &body,
+        LOCAL_SPEECH_TIMEOUT,
+    )?;
+    if response.status < 200 || response.status >= 300 {
+        return Err(format!(
+            "The local speech server could not speak: {}",
+            local_error_message(&response)
+        ));
+    }
+    if response.body.len() < 12
+        || &response.body[0..4] != b"RIFF"
+        || &response.body[8..12] != b"WAVE"
+    {
+        return Err(
+            "The local speech server did not return a WAV file this build can import.".to_owned(),
+        );
+    }
+    normalize_wav_header(response.body)
+}
+
+/// A streaming WAV writer (VieNeu) may leave the RIFF and data sizes at
+/// 0xFFFFFFFF because it does not know the final length while synthesizing.
+/// The browser and the media reader need truthful sizes, so patch them from
+/// the bytes that are actually present. A valid concrete size is preserved.
+fn normalize_wav_header(mut bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Err("the local speech server did not return a RIFF/WAVE file".to_owned());
+    }
+    let riff_size = u32::from_le_bytes(
+        bytes[4..8]
+            .try_into()
+            .map_err(|_| "the WAV header is truncated".to_owned())?,
+    );
+    let available = (bytes.len() - 8) as u32;
+    if riff_size == u32::MAX || riff_size > available {
+        bytes[4..8].copy_from_slice(&available.to_le_bytes());
+    }
+    let mut offset = 12usize;
+    while offset + 8 <= bytes.len() {
+        let is_data = &bytes[offset..offset + 4] == b"data";
+        let size = u32::from_le_bytes(
+            bytes[offset + 4..offset + 8]
+                .try_into()
+                .map_err(|_| "the WAV header is truncated".to_owned())?,
+        );
+        let body = offset + 8;
+        let available = bytes.len() - body;
+        let actual = if size == u32::MAX || size as usize > available {
+            available
+        } else {
+            size as usize
+        };
+        if is_data {
+            if size as usize != actual {
+                bytes[offset + 4..offset + 8].copy_from_slice(&(actual as u32).to_le_bytes());
+            }
+            break;
+        }
+        if size as usize > available {
+            break;
+        }
+        let next = body
+            .checked_add(actual)
+            .and_then(|value| value.checked_add(actual & 1))
+            .ok_or_else(|| "the WAV header is too large".to_owned())?;
+        if next <= offset {
+            break;
+        }
+        offset = next;
+    }
+    Ok(bytes)
+}
+
+fn local_error_message(response: &LocalResponse) -> String {
+    if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&response.body) {
+        let detail = value
+            .get("error")
+            .and_then(|error| error.get("message"))
+            .and_then(|message| message.as_str())
+            .or_else(|| value.get("detail").and_then(|detail| detail.as_str()));
+        if let Some(detail) = detail {
+            let one_line = detail.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !one_line.is_empty() {
+                return one_line;
+            }
+        }
+    }
+    format!(
+        "the local speech server answered with HTTP {}.",
+        response.status
+    )
+}
+
+fn local_request(
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+    timeout: Duration,
+) -> Result<LocalResponse, String> {
+    let base = local_base_url();
+    let origin = base.strip_prefix("http://").ok_or_else(|| {
+        format!("The local speech server address {base} must start with http://.")
+    })?;
+    let (authority, base_path) = match origin.split_once('/') {
+        Some((authority, rest)) => (authority, format!("/{}", rest.trim_end_matches('/'))),
+        None => (origin, String::new()),
+    };
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) => (
+            host,
+            port.parse::<u16>().map_err(|_| {
+                format!("The local speech server port in {authority} is not valid.")
+            })?,
+        ),
+        None => (authority, 80u16),
+    };
+    let target = format!("{base_path}{path}");
+    let mut stream = TcpStream::connect((host, port))
+        .map_err(|error| format!("No local speech server answered at {authority}: {error}"))?;
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+    let mut request =
+        format!("{method} {target} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n");
+    for (name, value) in headers {
+        request.push_str(&format!("{name}: {value}\r\n"));
+    }
+    if !body.is_empty() {
+        request.push_str(&format!("Content-Length: {}\r\n", body.len()));
+    }
+    request.push_str("\r\n");
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|error| format!("The local speech request could not be sent: {error}"))?;
+    if !body.is_empty() {
+        stream
+            .write_all(body)
+            .map_err(|error| format!("The local speech request could not be sent: {error}"))?;
+    }
+    stream
+        .flush()
+        .map_err(|error| format!("The local speech request could not be sent: {error}"))?;
+    let mut reader = BufReader::new(stream);
+    let mut status_line = String::new();
+    reader
+        .read_line(&mut status_line)
+        .map_err(|error| format!("The local speech server closed before answering: {error}"))?;
+    let mut parts = status_line.split_whitespace();
+    let version = parts.next().unwrap_or("");
+    if !version.starts_with("HTTP/") {
+        return Err("The local speech server did not answer with HTTP.".to_owned());
+    }
+    let status = parts
+        .next()
+        .and_then(|value| value.parse::<u16>().ok())
+        .ok_or_else(|| "The local speech server answered with an unreadable status.".to_owned())?;
+    let mut transfer_chunked = false;
+    let mut content_length: Option<usize> = None;
+    loop {
+        let mut line = String::new();
+        let read = reader
+            .read_line(&mut line)
+            .map_err(|error| format!("The local speech server stopped mid-header: {error}"))?;
+        if read == 0 {
+            break;
+        }
+        let line = line.trim_end_matches(['\r', '\n']);
+        if line.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':') {
+            let name = name.trim().to_ascii_lowercase();
+            let value = value.trim();
+            if name == "transfer-encoding" && value.to_ascii_lowercase().contains("chunked") {
+                transfer_chunked = true;
+            }
+            if name == "content-length" {
+                content_length = value.parse::<usize>().ok();
+            }
+        }
+    }
+    let mut response_body = Vec::new();
+    if transfer_chunked {
+        read_chunked(&mut reader, &mut response_body)?;
+    } else if let Some(length) = content_length {
+        response_body.resize(length, 0);
+        reader
+            .read_exact(&mut response_body)
+            .map_err(|error| format!("The local speech response body is incomplete: {error}"))?;
+    } else {
+        reader
+            .read_to_end(&mut response_body)
+            .map_err(|error| format!("The local speech response could not be read: {error}"))?;
+    }
+    Ok(LocalResponse {
+        status,
+        body: response_body,
+    })
+}
+
+fn read_chunked(
+    reader: &mut BufReader<TcpStream>,
+    response_body: &mut Vec<u8>,
+) -> Result<(), String> {
+    loop {
+        let mut size_line = String::new();
+        reader
+            .read_line(&mut size_line)
+            .map_err(|error| format!("The local speech server stopped mid-chunk: {error}"))?;
+        let size_line = size_line.trim();
+        if size_line.is_empty() {
+            continue;
+        }
+        let digits = size_line.split(';').next().unwrap_or(size_line);
+        let size = usize::from_str_radix(digits, 16).map_err(|_| {
+            format!("The local speech server sent an invalid chunk size: {size_line}")
+        })?;
+        if size == 0 {
+            loop {
+                let mut trailer = String::new();
+                let read = reader.read_line(&mut trailer).map_err(|error| {
+                    format!("The local speech server stopped mid-trailer: {error}")
+                })?;
+                if read == 0 || trailer.trim().is_empty() {
+                    break;
+                }
+            }
+            break;
+        }
+        let mut chunk = vec![0u8; size];
+        reader
+            .read_exact(&mut chunk)
+            .map_err(|error| format!("The local speech chunk is incomplete: {error}"))?;
+        response_body.extend_from_slice(&chunk);
+        let mut ending = String::new();
+        reader
+            .read_line(&mut ending)
+            .map_err(|error| format!("The local speech chunk terminator is missing: {error}"))?;
+    }
+    Ok(())
 }
 
 fn speak(program: &Path, voice: &str, rate: u32, text: &str, output: &Path) -> Result<(), String> {
@@ -411,9 +817,13 @@ fn app_data_root() -> Option<PathBuf> {
     None
 }
 
-/// The duration of the 16-bit PCM WAV espeak wrote, from its own header.
+/// The duration of the 16-bit PCM WAV written by espeak or the local server.
 fn wav_duration_ms(path: &Path) -> Result<u64, String> {
     let bytes = fs::read(path).map_err(|error| format!("the WAV could not be read: {error}"))?;
+    wav_duration_ms_bytes(&bytes)
+}
+
+fn wav_duration_ms_bytes(bytes: &[u8]) -> Result<u64, String> {
     if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Err("the voice did not write a RIFF/WAVE file".to_owned());
     }
@@ -435,7 +845,12 @@ fn wav_duration_ms(path: &Path) -> Result<u64, String> {
                     .map_err(|_| "the WAV format is truncated".to_owned())?,
             );
         } else if id == b"data" {
-            data_size = size as u64;
+            let remaining = bytes.len().saturating_sub(body) as u64;
+            data_size = if size as u64 > remaining {
+                remaining
+            } else {
+                size as u64
+            };
         }
         let next = body
             .checked_add(size)
@@ -453,4 +868,64 @@ fn wav_duration_ms(path: &Path) -> Result<u64, String> {
         .saturating_mul(1_000)
         .checked_div(u64::from(byte_rate))
         .unwrap_or(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn streaming_wav(data_bytes: usize) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&48_000u32.to_le_bytes());
+        bytes.extend_from_slice(&96_000u32.to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+        bytes.resize(bytes.len() + data_bytes, 0);
+        bytes
+    }
+
+    #[test]
+    fn streaming_wav_sizes_are_measured_from_the_bytes_present() {
+        let bytes = streaming_wav(96_000);
+        assert_eq!(wav_duration_ms_bytes(&bytes).unwrap(), 1_000);
+        let normalized = normalize_wav_header(bytes).unwrap();
+        assert_eq!(
+            u32::from_le_bytes(normalized[4..8].try_into().unwrap()),
+            normalized.len() as u32 - 8
+        );
+        assert_eq!(
+            u32::from_le_bytes(normalized[40..44].try_into().unwrap()),
+            96_000
+        );
+        assert_eq!(wav_duration_ms_bytes(&normalized).unwrap(), 1_000);
+    }
+
+    #[test]
+    fn a_concrete_data_size_is_preserved() {
+        let mut bytes = streaming_wav(96_000);
+        bytes[4..8].copy_from_slice(&96_036u32.to_le_bytes());
+        bytes[40..44].copy_from_slice(&96_000u32.to_le_bytes());
+        let normalized = normalize_wav_header(bytes).unwrap();
+        assert_eq!(
+            u32::from_le_bytes(normalized[40..44].try_into().unwrap()),
+            96_000
+        );
+    }
+
+    #[test]
+    fn a_local_voice_keeps_its_provider_prefix() {
+        let voice = LocalVoice {
+            id: "Ngọc Huyền".to_owned(),
+            name: "Ngọc Huyền".to_owned(),
+        };
+        assert_eq!(local_voice_name(&voice), "Local · Ngọc Huyền");
+    }
 }
