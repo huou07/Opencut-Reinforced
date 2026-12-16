@@ -2800,6 +2800,7 @@ fn archive_export_directory(directory: &std::path::Path) -> Result<Response, Str
     let mut entries = Vec::new();
     collect_archive_entries(folder, directory, &mut entries)?;
     let (file, temp_path) = create_temp_archive()?;
+    let cleanup = TempCleanup(temp_path);
     let mut archive = zip::ZipWriter::new(file).set_auto_large_file();
     for (path, name) in entries {
         let mut source = std::fs::File::open(&path).map_err(|error| error.to_string())?;
@@ -2831,7 +2832,7 @@ fn archive_export_directory(directory: &std::path::Path) -> Result<Response, Str
         length,
         body: Box::new(TemporaryReader {
             file,
-            path: temp_path,
+            _cleanup: cleanup,
         }),
     })
 }
@@ -2883,7 +2884,7 @@ fn create_temp_archive() -> Result<(std::fs::File, std::path::PathBuf), String> 
 
 struct TemporaryReader {
     file: std::fs::File,
-    path: std::path::PathBuf,
+    _cleanup: TempCleanup,
 }
 
 impl std::io::Read for TemporaryReader {
@@ -2892,9 +2893,13 @@ impl std::io::Read for TemporaryReader {
     }
 }
 
-impl Drop for TemporaryReader {
+/// Removes the temporary ZIP whether the archive finishes, an error path
+/// returns, or the response body is dropped before streaming completes.
+struct TempCleanup(std::path::PathBuf);
+
+impl Drop for TempCleanup {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        let _ = std::fs::remove_file(&self.0);
     }
 }
 

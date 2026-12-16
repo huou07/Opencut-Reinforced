@@ -43,6 +43,10 @@ const REVIEWED: &[(&str, &str)] = &[
         "crates/or_scratch/src/lib.rs",
         "Scratch, the guard the rest of the tree uses",
     ),
+    (
+        "crates/or_web/src/server.rs",
+        "the PNG-sequence ZIP staged before streaming; TempCleanup removes it on finish, error or drop",
+    ),
 ];
 
 #[test]
