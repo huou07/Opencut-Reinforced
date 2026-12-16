@@ -57,7 +57,14 @@ class WebExportPicker implements ProjectFilePicker {
     final slash = path.lastIndexOf(separator);
     if (slash <= 0) return null;
     final directory = path.substring(0, slash);
-    return '$directory$separator$suggestedName';
+    final destination = '$directory$separator$suggestedName';
+    // A browser has no folder chooser and keeps no delivery memory across a
+    // reload. Give each sequence its own folder so a later export never lands in
+    // a filled folder the writer refuses.
+    if (profile.writesDirectory) {
+      return '$destination-${DateTime.now().toUtc().millisecondsSinceEpoch}';
+    }
+    return destination;
   }
 
   /// The host wrote the file where it was asked to. There is nothing to publish,
