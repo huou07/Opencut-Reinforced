@@ -136,10 +136,11 @@ host window or the switch. Turning the switch off releases the port immediately.
   disabled while the page is connected. The Local speech engine panel also accepts a
   browser-chosen reference clip and **Enrol voice**, after the rights acknowledgement,
   to add a cloned `Local · ` voice to the installed picker; the host receives the clip
-  bytes and forwards them to its running loopback engine. Cloned voices live only in
-  that engine process and the page does not keep the reference clip or re-enrol after
-  the engine restarts (the desktop window does); cloud voice providers remain desktop
-  actions, while **Record voice…** records in the browser and the host writes the take
+  bytes and forwards them to its running loopback engine. The host also keeps the
+  reference clip under its application-support voice store and re-enrols a clone the
+  engine forgot when the voice list is read after a restart, so the picker offers it
+  again without another upload; cloud voice providers remain desktop actions, while
+  **Record voice…** records in the browser and the host writes the take
   through its media import path, listed under
   [Gaps](#gaps-on-the-page-2026-12-16). Installed local voices join the host picker when
   its engine is reachable; see
@@ -316,7 +317,9 @@ The page's caption import/export, host narration, browser recording and generate
 music are described in the bullets above. On the page, the host's Local speech engine
 panel starts and stops an engine-owned loopback process, streams its log, offers the
 custom start command and enrols a browser-chosen reference clip as a cloned voice
-while the engine runs. Cloud voice providers remain a desktop action. **Record voice…**
+while the engine runs; the host stores that reference and re-enrols a missing clone
+when the voice list is read after a restart. Cloud voice providers remain a desktop
+action. **Record voice…**
 records a take with the browser microphone through MediaRecorder; the host stages the
 bytes, and the ordinary media import and VoiceoverApplier path adds it to the timeline.
 The desktop dialog's **Save as sample** action is not on the page.
@@ -578,10 +581,6 @@ menu now opens from a secondary click and the strip's Clip actions button.
   providers remain desktop actions. Generated music runs through the page's own
   synthesizer; browser recording is recorded in
   [the recording receipt](../evidence/2026-12-16/the-page-records-a-take.md).
-- **Cloned voices after an engine restart on the page**: the host engine keeps cloned
-  voices in its process memory; the page does not retain the reference clip or re-enrol
-  it automatically after the engine restarts, unlike the desktop window's saved
-  reference path. The page can enrol the clip again from the dialog.
 - **Recorded samples on the page**: **Record voice…** adds the browser take to the
   timeline; the desktop dialog's **Save as sample** library action (and using that
   sample for a personal voice) is not on the page.
@@ -642,6 +641,12 @@ menu now opens from a secondary click and the strip's Clip actions button.
   core temp-path policy because the server's temporary ZIP destination had not been
   reviewed; `9277c7a7` added the zip guard/cleanup and the reviewed entry. See
   [the sequence receipt](../evidence/2026-12-17/the-page-downloads-a-sequence.md).
+- 2026-12-17 at `0e2ddd59` (host persistence for cloned local voices): the full gate
+  returned `PROJECT_ACCEPTANCE=PASS` with seven UNVERIFIED lanes; repository hygiene
+  (2 110 files), Rust fmt/clippy/tests, media probes, performance budget, Dart format
+  (444 files, 0 changed), analysis and Flutter widget tests, bounded Linux UI preflight,
+  and pinned secret scan passed (log `/tmp/or-acceptance-clonepersist.log`). See
+  [the clone-persistence receipt](../evidence/2026-12-17/the-host-remembers-a-clone.md).
 
 The local package is built from this branch only; nothing is pushed, tagged or
 released.

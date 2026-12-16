@@ -152,8 +152,9 @@ commit `452aa3b1` adds host-owned engine install/start/stop, the custom start co
 and the engine log on the page, `2f6065e7` moves browser enrolment of a reference
 clip to the host engine, and `a980e0f6` adds browser voice recording (see
 [the recording receipt](./the-page-records-a-take.md)). Cloud providers remain
-desktop-only; cloned voices last only while the host engine process does and the
-page does not persist or re-enrol a reference after it restarts. See
+desktop-only; the later commit `0e2ddd59` keeps cloned voice references on the host
+and re-enrols a missing one when the voice list is read after an engine restart (see
+[the clone-persistence receipt](../2026-12-17/the-host-remembers-a-clone.md)). See
 [the local-voice receipt](./the-local-voice-reaches-the-page.md),
 [the local-engine receipt](./the-host-owns-the-local-engine.md),
 [the voice-enrolment receipt](./the-page-enrols-a-voice.md) and
@@ -281,13 +282,13 @@ These gaps were deliberately left outside a passing claim:
 
 | Area | Observed state |
 |---|---|
-| Cloud providers on Web | `452aa3b1` adds host-owned engine install/start/stop, the custom start command and the engine log on the page; `e2582901` lists and synthesizes reachable local-engine voices; `2f6065e7` adds browser enrolment of a reference clip as a cloned voice while the host engine runs. Cloud providers remain desktop-only; the page does not persist a reference or re-enrol a cloned voice after the engine restarts (the desktop window does). |
+| Cloud providers on Web | `452aa3b1` adds host-owned engine install/start/stop, the custom start command and the engine log on the page; `e2582901` lists and synthesizes reachable local-engine voices; `2f6065e7` adds browser enrolment of a reference clip as a cloned voice while the host engine runs. Cloud providers remain desktop-only; the later commit `0e2ddd59` stores a reference clip on the host and re-enrols a missing clone when the voice list is read after an engine restart (see [the clone-persistence receipt](../2026-12-17/the-host-remembers-a-clone.md)). |
 | Recording on Web | at this receipt the page's `_hostOwnsAudioFiles` guard still stopped recording; the later `a980e0f6` adds browser recording through the host-staged upload and the duration-parser repair (see [the recording receipt](./the-page-records-a-take.md)). The browser take goes to the timeline; **Save as sample** remains desktop-only. |
 | PNG sequence export on the page | as of 2026-12-17 the sheet offers PNG sequence and downloads one host-built ZIP archive; see [the sequence receipt](../2026-12-17/the-page-downloads-a-sequence.md). The page has no folder chooser, and a reload does not remember the previous sequence folder, so a rerun into a filled folder is refused. |
 | Composition routes | list/fingerprint/dependencies were exercised on the final host, but a non-empty composition render, status and cancel were not driven from the page |
 | Assistant model picker in the panel | selected a model in the page list on 2026-12-16 (30 choices): the Assistant session switched from DeepSeek V4.1 Flash to V4 Flash, no page errors (see Addendum below) |
 | Export and some caption dialogs | partially missing from the semantics tree; OCR/coordinates were needed to drive them |
-| `scripts/acceptance.sh` | passed at `452aa3b1` (PASS with 7 UNVERIFIED lanes; log `/tmp/or-acceptance-engine.log`), `d3b03f86`, `776412b5` and `f246c52c`; the first run at `2b885f3d` failed only Dart formatting. The recording increment `a980e0f6` also passed with 7 UNVERIFIED lanes (log `/tmp/or-acceptance-record.log`). The PNG-sequence increment at `8a75148c` failed only the core temp-path policy; `9277c7a7` added the cleanup guard and reviewed entry and passed with 7 UNVERIFIED lanes (log `/tmp/or-acceptance-pngseq2.log`). |
+| `scripts/acceptance.sh` | passed at `452aa3b1` (PASS with 7 UNVERIFIED lanes; log `/tmp/or-acceptance-engine.log`), `d3b03f86`, `776412b5` and `f246c52c`; the first run at `2b885f3d` failed only Dart formatting. The recording increment `a980e0f6` also passed with 7 UNVERIFIED lanes (log `/tmp/or-acceptance-record.log`). The PNG-sequence increment at `8a75148c` failed only the core temp-path policy; `9277c7a7` added the cleanup guard and reviewed entry and passed with 7 UNVERIFIED lanes (log `/tmp/or-acceptance-pngseq2.log`). The clone-persistence increment `0e2ddd59` also passed with 7 UNVERIFIED lanes (log `/tmp/or-acceptance-clonepersist.log`). |
 | Non-Debian hosts, human listening/visual review | not measured here |
 
 ## Reproduce

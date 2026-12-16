@@ -94,11 +94,10 @@ Limits and what remains
   not exercise a fresh engine download through the page or starting the custom
   engine; both were limits also recorded for `452aa3b1`.
 - The loopback engine keeps enrolled voices in process memory. Stopping or
-  restarting it forgets every clone; the page does not persist the reference clip
-  or re-enrol it automatically after an engine restart, unlike the desktop
-  window's saved reference path. After a restart the clip can be chosen again in
-  the dialog. Reference persistence/re-enrol on the page was not implemented
-  here.
+  restarting it forgets every clone; the page did not persist the reference clip
+  or re-enrol it at `2f6065e7`. The later commit `0e2ddd59` adds a host voice
+  reference store and automatic re-enrol when the voice list is read after a
+  restart (see [the clone-persistence receipt](../2026-12-17/the-host-remembers-a-clone.md)).
 - Cloud voice providers, export/caption dialog semantics and a non-empty composition
   UI remain outside or unverified as recorded in the pages above. Audio recording was
   still outside at `2f6065e7`; the later `a980e0f6` adds browser recording (see

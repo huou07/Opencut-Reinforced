@@ -78,14 +78,14 @@ build. A final page smoke after that restart saw 449 semantics nodes, the
 response over `/api/preview/frame`; log `/tmp/or-smoke-engine-final.log`. The
 engine was returned to stopped before this receipt was written.
 
-What remained outside the page at `452aa3b1`: voice cloning/enrolment, cloud voice
-providers and audio recording were still desktop actions. The later commit
-`2f6065e7` adds browser enrolment of a reference clip through the host engine
-panel (see [the voice-enrolment receipt](./the-page-enrols-a-voice.md)); the cloned
-voice lives in the engine process, the page does not persist the reference or
-re-enrol it after a restart, and cloud providers remain outside. The later
-`a980e0f6` commit adds browser audio recording through the host-staged upload (see
-[the recording receipt](./the-page-records-a-take.md)); the desktop dialog's
-**Save as sample** library action is not on the page. Installing a fresh engine
-through the page and the custom-server start button were not exercised here. No
+What remained outside the page at `452aa3b1`: cloud voice providers and audio
+recording were still desktop actions; voice cloning/enrolment is now on the page.
+The later commits `2f6065e7` and `0e2ddd59` add browser enrolment of a reference
+clip through the host engine panel, host-side storage and automatic re-enrol after
+an engine restart (see [the voice-enrolment receipt](./the-page-enrols-a-voice.md)
+and [the clone-persistence receipt](../2026-12-17/the-host-remembers-a-clone.md)).
+The later `a980e0f6` commit adds browser audio recording through the host-staged
+upload (see [the recording receipt](./the-page-records-a-take.md)). The desktop
+dialog's **Save as sample** library action is not on the page. Installing a fresh
+engine through the page and the custom-server start button were not exercised here. No
 hosted CI, non-Debian platform or human listening review was performed.

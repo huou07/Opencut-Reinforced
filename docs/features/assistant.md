@@ -256,9 +256,9 @@ them. Android has no assistant: the desktop process boundary is explicit.
   The page also accepts a browser-chosen reference clip in that panel and enrols it
   as a cloned `Local · ` voice after the rights acknowledgement; when the host engine
   is healthy the new voice can be selected in the installed-voice picker and narrates
-  through the host. On the page the clone lives in the engine process: the page does
-  not retain the reference clip or re-enrol automatically after the engine restarts
-  (choosing the clip again in the dialog works). Cloud providers remain desktop
+  through the host. The host returns the stored reference clip to the engine when the
+  voice list is read after an engine restart, so the page's picker offers a clone the
+  engine forgot without uploading it again. Cloud providers remain desktop
   actions; **Record voice…** records in the browser and the host imports the take into
   the project, as recorded in
   [the recording receipt](../evidence/2026-12-16/the-page-records-a-take.md). See
