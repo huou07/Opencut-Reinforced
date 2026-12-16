@@ -32,18 +32,17 @@ class AudioToolFlows {
   final void Function(String message) notice;
   final void Function(String message) unavailable;
 
-  /// Recording and generated music write files on the machine that owns the
-  /// project: the recorder writes a WAV beside it, and generated music follows the
-  /// same local audio path. A browser tab has neither, and reaching for them
-  /// raised `Unsupported operation: _Namespace` from `dart:io` inside the audio
-  /// dialog (2026-12-14), so these two flows answer first. Voiceover no longer
-  /// needs the guard: the host speaks it over /api/tts.
+  /// Recording writes a WAV on the machine that owns the project, and a browser
+  /// tab has no recorder. Reaching for it raised `Unsupported operation:
+  /// _Namespace` from `dart:io` inside the audio dialog (2026-12-14), so the
+  /// recorder answers first. Generated music and voiceover no longer need the
+  /// guard: the page renders music in memory, uploads its bytes through the
+  /// ordinary media path, and gets narration from the host over /api/tts.
   bool _hostOwnsAudioFiles(String what) {
     if (!kIsWeb) return true;
     unavailable(
-      '$what needs the machine that owns the project: the local speech server '
-      'and the recorder write beside it. This page follows the project that '
-      'window has open.',
+      '$what needs the machine that owns the project: the recorder writes beside '
+      'it. This page follows the project that window has open.',
     );
     return false;
   }
@@ -52,7 +51,7 @@ class AudioToolFlows {
   Future<void> generateVoiceover(BuildContext context) async {
     // The host now generates narration over /api/tts and returns real WAV paths
     // on its own disk; the page applies those paths through the ordinary project
-    // commands. Recording and generated music still need the host-only guard.
+    // commands. Recording still needs the host-only guard.
     final session = activeSession();
     final project = activeProject();
     if (session == null || project == null || isBusy()) return;
@@ -123,7 +122,6 @@ class AudioToolFlows {
 
   /// Opens the generated-music workflow and reports the bed and any ducking.
   Future<void> generateMusic(BuildContext context) async {
-    if (!_hostOwnsAudioFiles('Generating music')) return;
     final session = activeSession();
     final project = activeProject();
     if (session == null || project == null || isBusy()) return;

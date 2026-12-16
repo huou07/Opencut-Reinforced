@@ -10,7 +10,7 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 
 | Receipt | Read it when | File |
 |---|---|---|
-| The browser owns the project and uses the host's tools | you are changing Web project lifecycle, the shared host handle, the page Assistant, host TTS/Whisper/captions, media repair, OTIO import or host action routes; it separates what the page verifies from what remains missing | `docs/evidence/2026-12-16/the-browser-owns-the-project.md` |
+| The browser owns the project and uses the host's tools | you are changing Web project lifecycle, the shared host handle, the page Assistant, host TTS/Whisper/captions, generated music, media repair, OTIO import or host action routes; it separates what the page verifies from what remains missing | `docs/evidence/2026-12-16/the-browser-owns-the-project.md` |
 | The showcase ships: one OR project, two delivered renders | you are judging the showcase deliverable, its editable project, final video/audio/caption checks, the two delivered files, or the Workspace video pipeline | `docs/evidence/2026-12-16/the-showcase-ships.md` |
 
 ## 2026-12-15

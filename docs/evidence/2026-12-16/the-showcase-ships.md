@@ -67,10 +67,10 @@ transcript and re-timed from the measured line lengths. The narration was then
 imported through OR's timeline verbs, not pasted as a prebuilt film.
 
 This is deliberately not a claim that every component came through the browser:
-the Web TTS dialog offered host system voices only, and Web recording/generated
-music are still guarded (see the browser receipt). The film's edit and its two
-exports are OR's; the local speech engine and sound helper are inputs generated
-with the local workspace toolchain.
+the Web TTS dialog offered host system voices only, and Web recording is still
+guarded (see the browser receipt); generated music has its own page path and is
+recorded there. The film's edit and its two exports are OR's; the local speech
+engine and sound helper are inputs generated with the local workspace toolchain.
 
 ## Verification retained
 
@@ -101,8 +101,8 @@ with the local workspace toolchain.
 - The full UI and export runs were made on one Debian host under Xvfb; no
   macOS or Windows verification is claimed.
 - `scripts/acceptance.sh` passed at `776412b5` with seven UNVERIFIED hosted-CI/owner lanes; the first run at `2b885f3d` failed only Dart formatting.
-- Local/cloud TTS, recording and generated music remain outside the Web
-  surface, and the Assistant's model picker was not driven through the panel.
-  These are recorded as gaps in
-  [the browser receipt](./the-browser-owns-the-project.md) and the feature doc,
-  not counted as passes here.
+- Local/cloud TTS and recording remain outside the Web surface, and the
+  Assistant's model picker was not driven through the panel. These are recorded
+  as gaps in [the browser receipt](./the-browser-owns-the-project.md) and the
+  feature doc, not counted as passes here. Generated music is verified on the
+  page in the browser receipt.

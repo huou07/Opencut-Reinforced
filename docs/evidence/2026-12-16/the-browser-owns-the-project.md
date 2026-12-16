@@ -144,6 +144,19 @@ two caption clips. The project went from revision 2 to revision 3 and was saved
 clean. This was a page-driven run; the earlier API-only transcription probe
 and the corpus test are in the previous day's evidence.
 
+Generated music also runs on the page. Audio tools → **Generate music…**
+opened with the `Describe the music` field, the interpreted prompt controls, and
+`Cancel`/`Generate and add`. With `nhạc nền nhẹ nhàng 8 giây, không trống`, the
+page's own `MusicService` synthesized the WAV in memory, the page uploaded it
+through the host media path, and the import placed an 8 s audio clip. `/api/session`
+reported revision 3 dirty and `/api/save` wrote revision 3 clean. The host media
+query returned media `15806bb4-bdc5-48c1-82d9-8bf210a0babb`, source
+`file:///home/huou07/or-demo/imports/bed-calm-62-1797410736204.wav` (1,411,244
+bytes, PCM s16le, 44.1 kHz stereo); `ffprobe` measured 8.000000 s. This is the
+`VERIFIED_BEHAVIORAL` and `VERIFIED_VISUAL` run (`/tmp/or-ui-music-result.png`;
+the result was also queried through the host API). The music dialog reuses the
+same pure-Dart generator as the desktop; only the destination changed.
+
 The Text tool's `Export captions…` wrote a real SRT: the page reported 2 cues
 and `ui-captions-export.srt` was 177 bytes. `Import captions…` on that file
 showed the review dialog and added a second caption track, moving the project to
@@ -221,7 +234,7 @@ These gaps were deliberately left outside a passing claim:
 | Area | Observed state |
 |---|---|
 | Local VieNeu server lifecycle, cloud voice providers on Web | not exposed; the page shows system TTS only. Desktop/local manager paths remain the place for them |
-| Recording and generated music | the page's `_hostOwnsAudioFiles` guard still stops both; music generation and recording have no host route yet |
+| Recording | the page's `_hostOwnsAudioFiles` guard still stops recording; it has no host route yet |
 | PNG sequence export on the page | the browser sheet intentionally hides it because the browser download route serves one file |
 | Composition routes | list/fingerprint/dependencies were exercised on the final host, but a non-empty composition render, status and cancel were not driven from the page |
 | Library Add UI | the API import of a catalogue asset succeeded; the Sound & Assets tab's Add action was not reached by the page semantics probes |

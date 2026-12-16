@@ -5,6 +5,7 @@ import '../design/or_spacing.dart';
 import '../design/or_typography.dart';
 import '../project/project_error_message.dart';
 import '../project/project_gateway.dart';
+import '../project/web_media_import.dart';
 import '../support/imported_media.dart';
 import '../support/timeline_labels.dart';
 import 'ducking_service.dart';
@@ -179,16 +180,29 @@ class _MusicDialogState extends State<MusicDialog> {
       _progress = null;
     });
     try {
-      final directory = await _music.outputDirectory();
       final plan = _effectivePlan();
-      final bed = await _music.generate(
-        moodId: _moodId,
-        tempo: _tempo.round(),
-        seconds: _seconds.round(),
-        directory: directory,
-        seed: plan?.seed ?? 1,
-        plan: plan,
-      );
+      final MusicBed bed;
+      if (widget.gateway is WebMediaImportGateway) {
+        bed = await _music.generate(
+          moodId: _moodId,
+          tempo: _tempo.round(),
+          seconds: _seconds.round(),
+          name:
+              'bed-$_moodId-${_tempo.round()}-${DateTime.now().millisecondsSinceEpoch}.wav',
+          seed: plan?.seed ?? 1,
+          plan: plan,
+        );
+      } else {
+        final directory = await _music.outputDirectory();
+        bed = await _music.generate(
+          moodId: _moodId,
+          tempo: _tempo.round(),
+          seconds: _seconds.round(),
+          directory: directory,
+          seed: plan?.seed ?? 1,
+          plan: plan,
+        );
+      }
       if (!mounted) return;
       setState(() => _stage = 'Importing and placing the bed…');
       final applied = await _apply(bed);
@@ -211,11 +225,22 @@ class _MusicDialogState extends State<MusicDialog> {
 
   Future<MusicApplied> _apply(MusicBed bed) async {
     var current = widget.project;
-    final imported = await widget.gateway.importMedia(
-      widget.session,
-      current,
-      bed.path,
-    );
+    final ProjectActionResult imported;
+    if (bed.wavBytes case final bytes?) {
+      if (widget.gateway is! WebMediaImportGateway) {
+        throw const MusicException(
+          'This surface cannot receive the generated music bed.',
+        );
+      }
+      imported = await (widget.gateway as WebMediaImportGateway)
+          .importUploadedMedia(widget.session, current, bed.path, bytes);
+    } else {
+      imported = await widget.gateway.importMedia(
+        widget.session,
+        current,
+        bed.path,
+      );
+    }
     current = await _advance(current, imported, 'import the music bed');
     final media = await findImportedMedia(
       widget.gateway,

@@ -125,8 +125,10 @@ host window or the switch. Turning the switch off releases the port immediately.
 - **Host tools** — the Assistant panel uses the host's DSH/ACP process, overlay,
   workspace and MCP `or` tools; the page never starts a local process. **Generate
   voiceover…** lists the host's system voices, synthesizes host WAVs, and imports the
-  lines and captions. The local speech server, cloud voice providers, recording and
-  generated music remain desktop actions and are listed under [Gaps](#gaps-on-the-page-2026-12-16).
+  lines and captions. **Generate music…** renders the bed with the page's own
+  `MusicService`, uploads the bytes through the host's media path and places the
+  imported clip; the page never writes a project file. The local speech server, cloud
+  voice providers and recording remain desktop actions and are listed under [Gaps](#gaps-on-the-page-2026-12-16).
 - **Live updates** — `GET /api/events` is a server-sent event stream carrying the
   host's own `ProjectChanged`/`ProjectSaved`/`SessionClosing` events, so an edit made
   at the window appears in the page without a reload, and a changed revision reloads
@@ -313,9 +315,9 @@ the page's active host. The browser's recent list is kept in `localStorage`
 browser refusal in `_checkFileLifecycleAvailable` is no longer reached because
 `WebExportPicker` supports file lifecycle actions.
 
-The page's caption import/export and host narration are described in the bullets
-above. Local speech-server lifecycle, cloud voice providers, recording and generated
-music remain desktop actions; they are not shown as working on the page.
+The page's caption import/export, host narration and generated music are described in
+the bullets above. Local speech-server lifecycle, cloud voice providers and recording
+remain desktop actions; they are not shown as working on the page.
 
 The Text tool's four actions are real: `Add text track` added T2 to a timeline
 that already held V1, A1 and T1, and `Ctrl+Z` took it back (`revision 35`,
@@ -555,9 +557,9 @@ browser equivalent yet.
 
 ## Gaps on the page (2026-12-16)
 
-- **Desktop-only audio tools**: the local TTS server, cloud voice providers, audio
-  recording and generated music do not run from the page. System TTS through the host
-  does.
+- **Desktop-only audio tools**: the local TTS server, cloud voice providers and
+  audio recording do not run from the page. System TTS through the host and generated
+  music through the page's own synthesizer do.
 - **PNG-sequence export** remains hidden on the Web export sheet; the download route
   carries one file.
 - **Secondary-click clip menus** are still not delivered in the browser; the strip's
@@ -586,6 +588,8 @@ browser equivalent yet.
 - `flutter test test/widget_test.dart` — the shell's own lane opens a recent project,
   reaches Settings by `Ctrl+,` (the editor draws no rail), turns the switch on and
   asserts the gateway was asked for `0.0.0.0:8737`.
+- `flutter test test/music_service_test.dart` — three lanes, including rendering the
+  same WAV in memory for a surface with no filesystem to write to.
 - `cargo test -p or_app_bridge --test refusal_sentences` — every code this surface can
   answer with has a sentence in `projectErrorMessage` (15 lanes).
 - 2026-12-16 at `776412b5`: the full `scripts/acceptance.sh` gate returned
