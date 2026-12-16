@@ -1017,7 +1017,7 @@ class _AppShellState extends State<AppShell> {
             }
           });
         }
-        unawaited(_showExportReceipt(path, detail));
+        unawaited(_showExportReceipt(path, detail, profile: profile));
       },
     )..addListener(() => _handleExportChanged(session));
     _exports[session] = flow;
@@ -5024,13 +5024,20 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
-  Future<void> _showExportReceipt(String destination, String? detail) async {
+  Future<void> _showExportReceipt(
+    String destination,
+    String? detail, {
+    ExportProfile? profile,
+  }) async {
     final host = HostPlatform.current();
+    final archive = kIsWeb && (profile?.writesDirectory ?? false);
     // Not `Platform.pathSeparator`: on web `dart:io`'s Platform is a stub whose
     // getters throw, and this line runs inside the export receipt — the one place
     // that must survive a finished export. Both separators are handled because the
     // destination is the HOST's path and a page does not know its separator.
-    final name = fileNameOf(destination);
+    final name = archive
+        ? '${fileNameOf(destination)}.zip'
+        : fileNameOf(destination);
     var size = '';
     if (!kIsWeb) {
       try {
@@ -5050,14 +5057,16 @@ class _AppShellState extends State<AppShell> {
     final message = detail == null
         ? 'Exported $name$size'
         : 'Exported $name$size\n$detail';
-    // A browser has no folder to reveal: the file is on the host, and the only
-    // way to get it is to download it through the route that answers the exports
-    // this surface started.
+    // A browser has no folder to reveal: the export is on the host, and the only
+    // way to get it is through the route that answers the exports this surface
+    // started. Directories are packed into one ZIP archive by that route.
     OrSnackBar.show(
       context,
       message,
       duration: const Duration(seconds: 8),
-      actionLabel: kIsWeb ? 'Download' : host.revealLabel,
+      actionLabel: kIsWeb
+          ? (archive ? 'Download ZIP' : 'Download')
+          : host.revealLabel,
       onAction: kIsWeb
           ? () => downloadFromBrowser(
               Uri.base
@@ -6259,14 +6268,11 @@ class _AppShellState extends State<AppShell> {
     }
     if (!mounted) return null;
     final simple = settings.simpleMode;
-    // A browser downloads ONE file. A PNG sequence publishes a folder on the
-    // host, and the download route serves the path an export wrote — a folder
-    // there is not something a page can save, so offering the format would end
-    // in a receipt whose download answers an error. The desktop sheet keeps it.
-    final webCannotCarry = kIsWeb;
+    // A browser downloads one archive. A PNG sequence publishes a folder on the
+    // host, which the export download route packs as a ZIP before answering, so
+    // the page offers the same formats as the desktop sheet.
     final profiles = ExportProfile.available
         .where(capability.supports)
-        .where((profile) => !webCannotCarry || !profile.writesDirectory)
         .toList(growable: false);
     if (profiles.isEmpty) return null;
     final platformDefault = capability.preferredProfile;
@@ -6505,11 +6511,7 @@ class _AppShellState extends State<AppShell> {
                     children: [
                       if (simple) ...[
                         const ExportDialogSection('What is this for?'),
-                        for (final option in _ExportIntent.values.where(
-                          (option) =>
-                              !webCannotCarry ||
-                              option != _ExportIntent.sequence,
-                        ))
+                        for (final option in _ExportIntent.values)
                           ExportChoiceTile(
                             key: ValueKey('export-intent-${option.name}'),
                             title: option.title(platformDefault),
@@ -6517,13 +6519,12 @@ class _AppShellState extends State<AppShell> {
                             selected: intent == option,
                             onTap: () => pickIntent(option),
                           ),
-                        if (webCannotCarry)
+                        if (kIsWeb)
                           Padding(
                             padding: const EdgeInsets.only(top: 4),
                             child: Text(
-                              'A PNG sequence writes a folder on the host, which a '
-                              'browser download cannot carry. Export it from the '
-                              'desktop app.',
+                              'A PNG sequence is packed as one ZIP archive on the '
+                              'host so this page can download it.',
                               key: const ValueKey('export-web-folder-note'),
                               style: const TextStyle(
                                 color: OrColors.textSecondary,
@@ -6753,7 +6754,7 @@ class _AppShellState extends State<AppShell> {
                             ? selected.writesDirectory
                                   ? 'The frames are written to a folder beside '
                                         'the project on the host, and the '
-                                        'receipt offers the folder for download.'
+                                        'receipt offers it as one ZIP download.'
                                   : 'The file is written beside the project on '
                                         'the host, and its receipt offers a '
                                         'download.'

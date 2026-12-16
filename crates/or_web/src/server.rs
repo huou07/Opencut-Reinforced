@@ -2779,8 +2779,123 @@ fn export_download(request: &Request, context: &Context) -> Response {
             "this surface did not export to that path; start an export and download it from its receipt",
         );
     }
+    if path.is_dir() {
+        return export_directory_download(&path);
+    }
     let response = serve_file(&path, request);
     with_attachment(response, &path)
+}
+
+fn export_directory_download(directory: &std::path::Path) -> Response {
+    match archive_export_directory(directory) {
+        Ok(response) => response,
+        Err(message) => Response::error(500, "WEB_EXPORT_ARCHIVE_FAILED", &message),
+    }
+}
+
+fn archive_export_directory(directory: &std::path::Path) -> Result<Response, String> {
+    let Some(folder) = directory.file_name().and_then(|name| name.to_str()) else {
+        return Err("the export folder has no usable name".to_owned());
+    };
+    let mut entries = Vec::new();
+    collect_archive_entries(folder, directory, &mut entries)?;
+    let (file, temp_path) = create_temp_archive()?;
+    let mut archive = zip::ZipWriter::new(file).set_auto_large_file();
+    for (path, name) in entries {
+        let mut source = std::fs::File::open(&path).map_err(|error| error.to_string())?;
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        archive
+            .start_file(name, options)
+            .map_err(|error| error.to_string())?;
+        std::io::copy(&mut source, &mut archive).map_err(|error| error.to_string())?;
+    }
+    let mut file = archive.finish().map_err(|error| error.to_string())?;
+    let length = file.metadata().map_err(|error| error.to_string())?.len();
+    file.seek(std::io::SeekFrom::Start(0))
+        .map_err(|error| error.to_string())?;
+    let safe_name: String = format!("{folder}.zip")
+        .chars()
+        .map(|character| match character {
+            '"' | '\\' | '\r' | '\n' => '_',
+            other => other,
+        })
+        .collect();
+    Ok(Response::Reader {
+        status: 200,
+        content_type: "application/zip",
+        headers: vec![(
+            "Content-Disposition",
+            format!("attachment; filename=\"{safe_name}\""),
+        )],
+        length,
+        body: Box::new(TemporaryReader {
+            file,
+            path: temp_path,
+        }),
+    })
+}
+
+fn collect_archive_entries(
+    folder: &str,
+    directory: &std::path::Path,
+    entries: &mut Vec<(std::path::PathBuf, String)>,
+) -> Result<(), String> {
+    let mut children = std::fs::read_dir(directory)
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    children.sort_by_key(|entry| entry.file_name());
+    for child in children {
+        let file_type = child.file_type().map_err(|error| error.to_string())?;
+        let Some(name) = child.file_name().to_str().map(str::to_owned) else {
+            return Err("the export folder contains a non-UTF-8 file name".to_owned());
+        };
+        let inside = format!("{folder}/{name}");
+        if file_type.is_dir() {
+            collect_archive_entries(&inside, &child.path(), entries)?;
+        } else if file_type.is_file() {
+            entries.push((child.path(), inside));
+        }
+    }
+    Ok(())
+}
+
+fn create_temp_archive() -> Result<(std::fs::File, std::path::PathBuf), String> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let directory = std::env::temp_dir();
+    for _ in 0..16 {
+        let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = directory.join(format!("or-export-{}-{}.zip", std::process::id(), number));
+        match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => return Ok((file, path)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Err("could not create a temporary export archive".to_owned())
+}
+
+struct TemporaryReader {
+    file: std::fs::File,
+    path: std::path::PathBuf,
+}
+
+impl std::io::Read for TemporaryReader {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.file.read(buffer)
+    }
+}
+
+impl Drop for TemporaryReader {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
 }
 
 /// Adds `Content-Disposition: attachment` so a browser saves rather than plays it.
@@ -3908,5 +4023,61 @@ mod assets {
             content_type: "text/javascript; charset=utf-8",
             body: JS.as_bytes().to_vec(),
         }
+    }
+}
+
+#[cfg(test)]
+mod directory_archive_tests {
+    use super::{Response, archive_export_directory};
+    use std::io::Read;
+
+    #[test]
+    fn an_export_folder_streams_as_one_zip() {
+        let root = std::env::temp_dir().join(format!("or-zip-test-{}", std::process::id()));
+        let folder = root.join("Sequence");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(folder.join("nested")).unwrap();
+        std::fs::write(folder.join("a.png"), b"one").unwrap();
+        std::fs::write(folder.join("nested").join("b.txt"), b"two").unwrap();
+
+        let response = archive_export_directory(&folder).expect("archive");
+        let Response::Reader {
+            status,
+            content_type,
+            headers,
+            length,
+            mut body,
+        } = response
+        else {
+            panic!("expected streaming response");
+        };
+        assert_eq!(status, 200);
+        assert_eq!(content_type, "application/zip");
+        assert_eq!(
+            headers,
+            vec![(
+                "Content-Disposition",
+                "attachment; filename=\"Sequence.zip\"".to_owned(),
+            )]
+        );
+
+        let mut bytes = Vec::new();
+        body.read_to_end(&mut bytes).unwrap();
+        assert_eq!(length, bytes.len() as u64);
+        let archive = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+        let mut names = Vec::new();
+        for index in 0..archive.len() {
+            let name = archive.name_for_index(index).unwrap().unwrap().into_owned();
+            names.push(name);
+        }
+        names.sort();
+        assert_eq!(
+            names,
+            vec![
+                "Sequence/a.png".to_owned(),
+                "Sequence/nested/b.txt".to_owned(),
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

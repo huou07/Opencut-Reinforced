@@ -10,6 +10,7 @@ description = "The embedded web server that serves one live OR project to a brow
 or_core = { path = "../or_core" }
 or_ipc = { path = "../or_ipc" }
 serde_json = "1.0.151"
+zip = { version = "9.9.0", default-features = false }
 
 [dev-dependencies]
 or_scratch = { path = "../or_scratch" }

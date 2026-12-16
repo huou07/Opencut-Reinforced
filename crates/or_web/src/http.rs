@@ -287,6 +287,14 @@ pub enum Response {
         content_type: &'static str,
         body: Box<dyn Write + Send>,
     },
+    /// A response body streamed from a reader with a known length.
+    Reader {
+        status: u16,
+        content_type: &'static str,
+        headers: Vec<(&'static str, String)>,
+        length: u64,
+        body: Box<dyn Read + Send>,
+    },
 }
 
 impl Response {
@@ -363,6 +371,37 @@ pub fn write_response(
             stream.flush()?;
             body.flush()?;
             Ok(())
+        }
+        Response::Reader {
+            status,
+            content_type,
+            headers,
+            length,
+            mut body,
+        } => {
+            let connection = if close { "close" } else { "keep-alive" };
+            let cache_control = headers
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("Cache-Control"))
+                .map(|(_, value)| value.as_str())
+                .unwrap_or("no-store");
+            write!(
+                stream,
+                "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: {connection}\r\nCache-Control: {cache_control}\r\n",
+                status,
+                Response::reason(status),
+                content_type,
+                length
+            )?;
+            for (name, value) in &headers {
+                if name.eq_ignore_ascii_case("Cache-Control") {
+                    continue;
+                }
+                write!(stream, "{name}: {value}\r\n")?;
+            }
+            write!(stream, "\r\n")?;
+            std::io::copy(&mut body, stream)?;
+            stream.flush()
         }
     }
 }

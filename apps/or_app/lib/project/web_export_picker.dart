@@ -15,7 +15,8 @@ import 'web_surface_transport.dart';
 /// The destination is the project's own folder. That is predictable (the file lands
 /// beside the project), needs no second dialog in a page that has no folder picker,
 /// and the finished export is handed back through the receipt's Download action,
-/// which reads the file through the route that answers only this surface's exports.
+/// which reads the file — or packs a PNG-sequence folder into one ZIP — through
+/// the route that answers only this surface's exports.
 class WebExportPicker implements ProjectFilePicker {
   WebExportPicker({RemoteProjectTransport? transport})
     : _transport = transport ?? WebSurfaceTransport();
