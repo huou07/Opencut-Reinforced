@@ -158,8 +158,9 @@ pub(crate) fn synthesize(request: &Request) -> Response {
     // the host's loopback engine. The engine is the desktop's local TTS server;
     // the host only bridges the request, so the browser gets the same voice,
     // the same WAV files and the same core media import without a second
-    // browser-side audio engine. The engine keeps cloned voices in memory, so
-    // the metadata call is repeated here to resolve the current name to its id.
+    // browser-side audio engine. The engine keeps cloned voices in memory; the
+    // voice-list call restores stored clones after a restart, and the metadata
+    // call here resolves the current name to its id.
     let local_voice = match voice.strip_prefix(LOCAL_VOICE_PREFIX) {
         Some(detail) => match resolve_local_voice(detail) {
             Ok(id) => Some(id),
@@ -401,7 +402,7 @@ fn local_base_url() -> String {
         .unwrap_or_else(|| LOCAL_TTS_BASE.to_owned())
 }
 
-fn local_voices() -> Result<Vec<LocalVoice>, String> {
+fn local_voices_raw() -> Result<Vec<LocalVoice>, String> {
     let response = local_request(
         "GET",
         "/v1/voices",
@@ -440,6 +441,17 @@ fn local_voices() -> Result<Vec<LocalVoice>, String> {
                 name: name.to_owned(),
             });
         }
+    }
+    Ok(voices)
+}
+
+fn local_voices() -> Result<Vec<LocalVoice>, String> {
+    let mut voices = local_voices_raw()?;
+    let engine = local_engine_manager().lock().unwrap().engine.clone();
+    if restore_stored_voice_clones(&engine, &mut voices)
+        && let Ok(refreshed) = local_voices_raw()
+    {
+        voices = refreshed;
     }
     Ok(voices)
 }
@@ -1512,6 +1524,188 @@ fn local_reference_filename(filename: &str) -> String {
     }
 }
 
+fn stored_clone_root(engine: &str) -> Option<PathBuf> {
+    let spec = local_engine_spec(engine)?;
+    crate::assistant::app_support_root()
+        .map(|root| root.join("tts").join("voice-clones").join(spec.id))
+}
+
+fn stored_clone_key(engine: &str, id: &str) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in engine
+        .as_bytes()
+        .iter()
+        .copied()
+        .chain(core::iter::once(0u8))
+        .chain(id.as_bytes().iter().copied())
+    {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
+}
+
+struct StoredVoiceClone {
+    id: String,
+    name: String,
+    filename: String,
+    denoise: bool,
+    clip: Vec<u8>,
+}
+
+fn store_voice_clone(
+    engine: &str,
+    id: &str,
+    name: &str,
+    filename: &str,
+    denoise: bool,
+    clip: &[u8],
+) {
+    let Some(root) = stored_clone_root(engine) else {
+        return;
+    };
+    let directory = root.join(stored_clone_key(engine, id));
+    if fs::create_dir_all(&directory).is_err() {
+        return;
+    }
+    let metadata = serde_json::json!({
+        "id": id,
+        "name": name,
+        "filename": filename,
+        "denoise": denoise,
+    });
+    if fs::write(directory.join("reference.json"), metadata.to_string()).is_err() {
+        return;
+    }
+    let _ = fs::write(directory.join("reference.bin"), clip);
+}
+
+fn stored_voice_clones(engine: &str) -> Vec<StoredVoiceClone> {
+    let Some(root) = stored_clone_root(engine) else {
+        return Vec::new();
+    };
+    let Ok(entries) = fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut clones = Vec::new();
+    for entry in entries.flatten() {
+        let directory = entry.path();
+        let Ok(meta_bytes) = fs::read(directory.join("reference.json")) else {
+            continue;
+        };
+        let Ok(metadata) = serde_json::from_slice::<serde_json::Value>(&meta_bytes) else {
+            continue;
+        };
+        let id = metadata
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let name = metadata
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let filename = metadata
+            .get("filename")
+            .and_then(serde_json::Value::as_str)
+            .map(local_reference_filename)
+            .unwrap_or_else(|| "reference.wav".to_owned());
+        let denoise = metadata
+            .get("denoise")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true);
+        let (Some(id), Some(name)) = (id, name) else {
+            continue;
+        };
+        let Ok(clip) = fs::read(directory.join("reference.bin")) else {
+            continue;
+        };
+        if clip.is_empty() {
+            continue;
+        }
+        clones.push(StoredVoiceClone {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            filename,
+            denoise,
+            clip,
+        });
+    }
+    clones
+}
+
+fn restore_stored_voice_clones(engine: &str, voices: &mut [LocalVoice]) -> bool {
+    let mut added = false;
+    for stored in stored_voice_clones(engine) {
+        if voices
+            .iter()
+            .any(|voice| voice.id == stored.id || voice.name == stored.name)
+        {
+            continue;
+        }
+        if local_voice_enroll_post(&stored.name, &stored.filename, stored.denoise, &stored.clip)
+            .is_ok()
+        {
+            added = true;
+        }
+    }
+    added
+}
+
+fn local_voice_enroll_post(
+    name: &str,
+    filename: &str,
+    denoise: bool,
+    clip: &[u8],
+) -> Result<String, String> {
+    let content_type = local_reference_content_type(filename);
+    const BOUNDARY: &str = "or-host-speech-enrollment-boundary";
+    let mut body = Vec::new();
+    body.extend_from_slice(
+        format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\n{name}\r\n")
+            .as_bytes(),
+    );
+    body.extend_from_slice(
+        format!(
+            "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"denoise\"\r\n\r\n{}\r\n",
+            if denoise { "true" } else { "false" }
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(
+        format!(
+            "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\nContent-Type: {content_type}\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(clip);
+    body.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
+    let multipart = format!("multipart/form-data; boundary={BOUNDARY}");
+    let response = local_request(
+        "POST",
+        "/v1/voices",
+        &[("Content-Type", &multipart), ("Accept", "application/json")],
+        &body,
+        SPEECH_TIMEOUT,
+    )?;
+    if response.status < 200 || response.status >= 300 {
+        return Err(format!(
+            "The local speech server could not enrol the voice: {}",
+            local_error_message(&response)
+        ));
+    }
+    let value: serde_json::Value =
+        serde_json::from_slice(&response.body).unwrap_or(serde_json::Value::Null);
+    let id = value
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .unwrap_or(name);
+    Ok(id.to_owned())
+}
+
 pub(crate) fn local_voice_enroll(
     engine: &str,
     name: &str,
@@ -1542,54 +1736,11 @@ pub(crate) fn local_voice_enroll(
         );
     }
     let filename = local_reference_filename(filename);
-    let content_type = local_reference_content_type(&filename);
-    const BOUNDARY: &str = "or-host-speech-enrollment-boundary";
-    let mut body = Vec::new();
-    body.extend_from_slice(
-        format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\n{name}\r\n")
-            .as_bytes(),
-    );
-    body.extend_from_slice(
-        format!(
-            "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"denoise\"\r\n\r\n{}\r\n",
-            if denoise { "true" } else { "false" }
-        )
-        .as_bytes(),
-    );
-    body.extend_from_slice(
-        format!(
-            "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\nContent-Type: {content_type}\r\n\r\n"
-        )
-        .as_bytes(),
-    );
-    body.extend_from_slice(clip);
-    body.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
-    let multipart = format!("multipart/form-data; boundary={BOUNDARY}");
-    let response = match local_request(
-        "POST",
-        "/v1/voices",
-        &[("Content-Type", &multipart), ("Accept", "application/json")],
-        &body,
-        SPEECH_TIMEOUT,
-    ) {
-        Ok(response) => response,
+    let id = match local_voice_enroll_post(name, &filename, denoise, clip) {
+        Ok(id) => id,
         Err(message) => return Response::error(503, "LOCAL_TTS_ENROLL", &message),
     };
-    if response.status < 200 || response.status >= 300 {
-        let message = format!(
-            "The local speech server could not enrol the voice: {}",
-            local_error_message(&response)
-        );
-        return Response::error(503, "LOCAL_TTS_ENROLL", &message);
-    }
-    let value: serde_json::Value =
-        serde_json::from_slice(&response.body).unwrap_or(serde_json::Value::Null);
-    let id = value
-        .get("id")
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .unwrap_or(name);
+    store_voice_clone(engine, &id, name, &filename, denoise, clip);
     Response::json(
         200,
         serde_json::json!({ "id": id, "name": name })
