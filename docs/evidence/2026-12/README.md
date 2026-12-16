@@ -12,6 +12,7 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 |---|---|---|
 | The browser owns the project and uses the host's tools | you are changing Web project lifecycle, the shared host handle, the page Assistant (including reconnect adoption), host TTS/Whisper/captions, generated music, Library Sound add, media repair, OTIO import or host action routes; it separates what the page verifies from what remains missing | `docs/evidence/2026-12-16/the-browser-owns-the-project.md` |
 | The local voice reaches the page | you are changing host speech voices, `/api/tts/*`, local engine bridging, the installed-voice picker, or the local speech engine; it records the 25 local voices beside 140 system voices, the streaming-WAV duration repair, the browser voiceover run and the limits that remain desktop-only | `docs/evidence/2026-12-16/the-local-voice-reaches-the-page.md` |
+| The host owns the local engine | you are changing `/api/tts/engines`, `/api/tts/engine/*`, the Local speech engine panel, or the remaining cloning/cloud/recording wording; it records host install/start/stop, the custom start command, browser Start/Stop and local synthesis, acceptance, and the limits that remain desktop-only | `docs/evidence/2026-12-16/the-host-owns-the-local-engine.md` |
 | The showcase ships: one OR project, two delivered renders | you are judging the showcase deliverable, its editable project, final video/audio/caption checks, the two delivered files, or the Workspace video pipeline | `docs/evidence/2026-12-16/the-showcase-ships.md` |
 
 ## 2026-12-15

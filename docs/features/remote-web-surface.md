@@ -126,15 +126,19 @@ host window or the switch. Turning the switch off releases the port immediately.
   workspace and MCP `or` tools; the page never starts a local process. **Generate
   voiceover…** lists the host's system voices and any installed local speech-engine
   voices (prefixed `Local · `), synthesizes host WAVs through espeak-ng or a running
-  local engine, and imports the lines and captions. **Generate music…** renders the bed with the page's own
-  `MusicService`, uploads the bytes through the host's media path and places the
-  imported clip; the page never writes a project file. A reloaded page re-adopts the
-  live host Assistant session, and Reconnect is disabled while the page is connected;
-  the local speech-engine lifecycle, custom-server and voice-cloning controls, cloud
-  voice providers and recording remain desktop actions and are listed under
+  local engine, and imports the lines and captions. The **Local speech engine** panel
+  in the same dialog lists the host's engine catalog, downloads and installs VieNeu on
+  first use, starts and stops an engine-owned loopback process, streams the engine log,
+  and starts a custom OpenAI-compatible server from its command. **Generate music…**
+  renders the bed with the page's own `MusicService`, uploads the bytes through the
+  host's media path and places the imported clip; the page never writes a project
+  file. A reloaded page re-adopts the live host Assistant session, and Reconnect is
+  disabled while the page is connected; voice cloning/enrolment, cloud voice providers
+  and recording remain desktop actions and are listed under
   [Gaps](#gaps-on-the-page-2026-12-16). Installed local voices join the host picker when
   its engine is reachable; see
-  [the local-voice receipt](../evidence/2026-12-16/the-local-voice-reaches-the-page.md).
+  [the local-voice receipt](../evidence/2026-12-16/the-local-voice-reaches-the-page.md)
+  and [the local-engine receipt](../evidence/2026-12-16/the-host-owns-the-local-engine.md).
 - **Live updates** — `GET /api/events` is a server-sent event stream carrying the
   host's own `ProjectChanged`/`ProjectSaved`/`SessionClosing` events, so an edit made
   at the window appears in the page without a reload, and a changed revision reloads
@@ -298,10 +302,10 @@ browser refusal in `_checkFileLifecycleAvailable` is no longer reached because
 `WebExportPicker` supports file lifecycle actions.
 
 The page's caption import/export, host narration and generated music are described in
-the bullets above. Installed local speech-engine voices join the host's installed-voice
-picker when the local server is reachable; the engine's install/start/stop and
-custom-server and voice-cloning controls, cloud voice providers and recording remain
-desktop actions and are not shown as working on the page.
+the bullets above. On the page, the host's Local speech engine panel starts and stops
+an engine-owned loopback process, streams its log, and offers the custom start command;
+voice cloning/enrolment, cloud voice providers and recording remain desktop actions and
+are not shown as working on the page.
 
 The Library's **Sound → Add to project** path also runs on the page. On a fresh
 `Library UI Test` project, selecting Tick's **Add to project** advanced the host
@@ -436,7 +440,7 @@ preview=true` in the host's log.
 | Gateway verbs | `apps/or_app/lib/project/{project_gateway,project_gateway_factory_web,remote_project_gateway,rust_project_gateway}.dart` |
 | Upload + import plumbing | `crates/or_web/src/{http,server}.rs` (`MediaImportHandler`), `apps/or_app/lib/project/{web_media_import,web_surface_transport,web_export_picker}.dart` |
 | Host Assistant, DSH overlay and workspace | `crates/or_web/src/assistant.rs`, `apps/or_app/lib/assistant/{assistant_remote_client,assistant_client_factory_web}.dart` |
-| Host speech (system and local engine voices) | `crates/or_web/src/tts.rs`, `apps/or_app/lib/production/voiceover_factory_web.dart` |
+| Host speech (system/local voices and local-engine controls) | `crates/or_web/src/{tts,server}.rs`, `apps/or_app/lib/{production/voiceover_dialog.dart,production/voiceover_factory_web.dart,project/local_tts_engine_gateway.dart}` |
 | Browser file dialog | `apps/or_app/lib/support/browser_file_picker{_stub,_web}.dart` |
 
 ## Verified from a second machine over WireGuard (2026-12-09)
@@ -546,11 +550,11 @@ menu now opens from a secondary click and the strip's Clip actions button.
 
 ## Gaps on the page (2026-12-16)
 
-- **Installed local voices, not local engine management**: the page can speak through
-  the host's system voices and a reachable local engine's installed voices. The local
-  TTS server's lifecycle/custom-server/voice-cloning controls, cloud voice providers
-  and audio recording remain desktop actions. Generated music runs through the page's
-  own synthesizer.
+- **Voice cloning and cloud/recording on the page**: the Generate voiceover dialog can
+  list, install, start and stop the host's local speech engine, refresh the custom start
+  command, stream the engine log and speak through its installed voices. Voice
+  cloning/enrolment, cloud voice providers and audio recording remain desktop actions.
+  Generated music runs through the page's own synthesizer.
 - **PNG-sequence export** remains hidden on the Web export sheet; the download route
   carries one file.
 - **Browser Settings/Export** controls are verified by keyboard chords and direct

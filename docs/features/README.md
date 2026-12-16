@@ -44,7 +44,7 @@ document first for orientation, then the spec before changing behaviour.
 |---|---|---|
 | Project lifecycle — create, open, save, reopen, recover, relink, recent projects | You are changing project opening, saving, recovery, conflicts or relinking | `docs/features/project-lifecycle.md` |
 | Project lifecycle specification — save, recovery, conflict and migration contract | Before changing anything that can lose work | `docs/specs/features/project-lifecycle/spec.md` |
-| Remote web surface — the embedded server, the page's project lifecycle, host tools, local speech voices, generated music and remaining gaps | You are changing the toggle, the served page or a route behind it | `docs/features/remote-web-surface.md` |
+| Remote web surface — the embedded server, the page's project lifecycle, host tools, local speech voices and engine controls, generated music and remaining gaps | You are changing the toggle, the served page or a route behind it | `docs/features/remote-web-surface.md` |
 | Workspace and UI shell — shell slots, editor layout, interaction rules | You are adding or moving any control, panel, menu, shortcut or compact layout | `docs/features/workspace-ui.md` |
 | Workspace and UI specification — shell, library, settings, guided mode and interaction rules | Before changing a user-visible surface or a shell preference | `docs/specs/features/workspace-ui/spec.md` |
 | Templates — project formats, edit styles, creative directions, plan review | You are changing a template, a style's pacing rules or the Library's template surface | `docs/features/templates.md` |

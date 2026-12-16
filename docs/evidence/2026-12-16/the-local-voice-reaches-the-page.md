@@ -1,7 +1,9 @@
 # The local voice reaches the page
 
 Date: 2026-12-16. Host: the Debian development host. Code: `e2582901`
-('Let the browser speak through the host local voice engine'). A clean-tree
+('Let the browser speak through the host local voice engine'), followed the same day
+by `452aa3b1` (host-owned engine controls; see
+[the local-engine receipt](./the-host-owns-the-local-engine.md)). A clean-tree
 acceptance gate at that commit returned
 `PROJECT_ACCEPTANCE=PASS with 7 UNVERIFIED lane(s)` (log
 `/tmp/or-acceptance-localtts.log`); the seven were or_render, or_audio, or_ai,
@@ -25,4 +27,4 @@ Local · Adam bựa (vi_VN)` (screenshot/OCR evidence `/tmp/or-ui-tts-local-prob
 
 `flutter analyze --no-pub` passed. `cargo test -p or_web --lib --locked` passed 14 tests including streaming-WAV size and local-voice prefix cases; `cargo clippy` exited 0. The full acceptance gate at `e2582901` passed every selected lane (repository hygiene 2101 files, Rust fmt/clippy/tests, media probes, performance budget, Dart format/analyze, Flutter widget tests, bounded Linux UI preflight, pinned secret scan) with the seven hosted-lane caveats above. Current-tree evidence is in commit `e2582901` with docs updated in a follow-up commit.
 
-What remains outside the page: installing/starting/stopping a local engine, custom-server fields, voice cloning, cloud voice providers and recording are still desktop-only; the page exposes engine voices only when an already-running local server answers. No hosted CI or non-Debian platform was exercised here; the server itself was not started by the page in this run. No claim is made for those lanes or for a browser-only local server lifecycle.
+What remained outside the page at `e2582901`: installing/starting/stopping a local engine, custom-server fields, voice cloning, cloud voice providers and recording were still desktop-only; the page exposed engine voices only when an already-running local server answered. The later `452aa3b1` follow-up gives the host the engine lifecycle (install/start/stop, custom start command and log); voice cloning, cloud providers and recording still remain outside the page (see [the local-engine receipt](./the-host-owns-the-local-engine.md)). No hosted CI or non-Debian platform was exercised here; the server itself was not started by the page in this run. No claim is made for those lanes or for a browser-only local server lifecycle.

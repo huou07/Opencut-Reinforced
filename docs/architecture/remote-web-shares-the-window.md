@@ -4,8 +4,8 @@ Last reviewed: 2026-12-16
 
 Status: implemented on Linux as of 2026-12-16. `crates/or_web` serves a staged
 Flutter web build, so the page is the window's own widget tree, and the host now
-owns project lifecycle, the Assistant, host speech (system espeak voices and installed
-local engine voices), Whisper, caption and OTIO import,
+owns project lifecycle, the Assistant, host speech (system espeak voices, host-managed
+local engine controls and installed local engine voices), Whisper, caption and OTIO import,
 media repair/relink, composition render routes and the live project handle shared by
 both surfaces. Measured end to end in a browser, on the host's own core: project
 creation/opening/switching/Save As and recents; playback, seeking and stepping; undo,
