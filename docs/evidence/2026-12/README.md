@@ -1,10 +1,16 @@
 # Evidence — 2026-12
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-17
 
 Scope: every dated receipt written in 2026-12, newest day first. The index for the
 whole tree is [../README.md](../README.md); the reporting vocabulary is in
 [../../operations/verification.md](../../operations/verification.md).
+
+## 2026-12-17
+
+| Receipt | Read it when | File |
+|---|---|---|
+| The page downloads a sequence | you are changing Web PNG-sequence export, the folder-to-ZIP download route, or its receipt; it records the browser download, gate, final host and limits | `docs/evidence/2026-12-17/the-page-downloads-a-sequence.md` |
 
 ## 2026-12-16
 

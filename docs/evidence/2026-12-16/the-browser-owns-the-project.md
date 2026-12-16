@@ -128,9 +128,9 @@ page that opened the Assistant panel adopted the host session
 (`5dfba2dd-de44-495f-9045-f71e9146d3cc`) without an error and exposed `Reconnect`
 as a disabled button (`aria-disabled=true`; log `/tmp/or-ui-assistant-reconnect.log`).
 
-Not measured through the page: choosing a model from the Assistant panel's own
-picker. Model switching was done with `/api/assistant/config` (the page labels
-reflected the chosen model).
+Choosing a model from the page's Assistant picker was first done through
+`/api/assistant/config` (the page labels reflected the chosen model); the page
+picker itself was exercised on 2026-12-16 and is recorded in the Addendum below.
 
 ## Speech, transcription and captions
 
@@ -283,11 +283,11 @@ These gaps were deliberately left outside a passing claim:
 |---|---|
 | Cloud providers on Web | `452aa3b1` adds host-owned engine install/start/stop, the custom start command and the engine log on the page; `e2582901` lists and synthesizes reachable local-engine voices; `2f6065e7` adds browser enrolment of a reference clip as a cloned voice while the host engine runs. Cloud providers remain desktop-only; the page does not persist a reference or re-enrol a cloned voice after the engine restarts (the desktop window does). |
 | Recording on Web | at this receipt the page's `_hostOwnsAudioFiles` guard still stopped recording; the later `a980e0f6` adds browser recording through the host-staged upload and the duration-parser repair (see [the recording receipt](./the-page-records-a-take.md)). The browser take goes to the timeline; **Save as sample** remains desktop-only. |
-| PNG sequence export on the page | the browser sheet intentionally hides it because the browser download route serves one file |
+| PNG sequence export on the page | as of 2026-12-17 the sheet offers PNG sequence and downloads one host-built ZIP archive; see [the sequence receipt](../2026-12-17/the-page-downloads-a-sequence.md). The page has no folder chooser, and a reload does not remember the previous sequence folder, so a rerun into a filled folder is refused. |
 | Composition routes | list/fingerprint/dependencies were exercised on the final host, but a non-empty composition render, status and cancel were not driven from the page |
 | Assistant model picker in the panel | selected a model in the page list on 2026-12-16 (30 choices): the Assistant session switched from DeepSeek V4.1 Flash to V4 Flash, no page errors (see Addendum below) |
 | Export and some caption dialogs | partially missing from the semantics tree; OCR/coordinates were needed to drive them |
-| `scripts/acceptance.sh` | passed at `452aa3b1` (PASS with 7 UNVERIFIED lanes; log `/tmp/or-acceptance-engine.log`), `d3b03f86`, `776412b5` and `f246c52c`; the first run at `2b885f3d` failed only Dart formatting. The recording increment `a980e0f6` also passed with 7 UNVERIFIED lanes (log `/tmp/or-acceptance-record.log`). |
+| `scripts/acceptance.sh` | passed at `452aa3b1` (PASS with 7 UNVERIFIED lanes; log `/tmp/or-acceptance-engine.log`), `d3b03f86`, `776412b5` and `f246c52c`; the first run at `2b885f3d` failed only Dart formatting. The recording increment `a980e0f6` also passed with 7 UNVERIFIED lanes (log `/tmp/or-acceptance-record.log`). The PNG-sequence increment at `8a75148c` failed only the core temp-path policy; `9277c7a7` added the cleanup guard and reviewed entry and passed with 7 UNVERIFIED lanes (log `/tmp/or-acceptance-pngseq2.log`). |
 | Non-Debian hosts, human listening/visual review | not measured here |
 
 ## Reproduce
@@ -335,3 +335,18 @@ button opened a menu with 30 options, including GPT-5.6 Luna, DeepSeek V4.1 Flas
 Playwright had to force the click because a semantics overlay intercepted it; no page errors were recorded. The first probe opened and closed the list; the second chose DeepSeek V4 Flash (latest), changed the session model to `deepseek/deepseek-v4-flash`, updated the visible label, then disconnected.
 
 Logs: `/tmp/or-model-open.log` and `/tmp/or-model-select2.log`. Screenshot: `/tmp/or-model-open.png`. No product code changed for this check; the earlier table row that said the picker had not been clicked is superseded by this addendum.
+
+## Addendum 2026-12-17: PNG sequences download as one ZIP
+
+On 2026-12-17 the Web export sheet again offered **PNG sequence**. A browser run of
+the project `PNG Probe Export 2` at 30 fps exported 96 640x360 frames; the host
+packed the folder as one ZIP and the page downloaded `PNG Probe Export 2-frames.zip`
+(3,978,550 bytes, 96 valid PNG entries, first frame RGBA). Commit `8a75148c` added
+the ZIP route; the first clean-tree gate failed only because the temporary ZIP was
+not in the reviewed temp-path list, and `9277c7a7` fixed that. The final gate at
+`9277c7a7` passed with seven UNVERIFIED hosted lanes. The page still has no folder
+chooser and does not remember the previous sequence folder after reload; see
+[the sequence receipt](../2026-12-17/the-page-downloads-a-sequence.md). The
+2026-12-14 note above about the hidden row describes that earlier build only.
+
+Logs: `/tmp/or-ui-png-export-run5.log`; screenshot `/tmp/or-png-receipt.png`.

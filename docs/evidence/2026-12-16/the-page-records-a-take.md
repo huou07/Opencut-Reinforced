@@ -115,8 +115,10 @@ smoke at `/tmp/or-smoke-record-final.log` found 449 semantics nodes, the
 The browser dialog adds one take to the timeline. **Save as sample** (the library of
 recorded voice samples used for personal voices) remains desktop-only, and the Web
 dialog does not offer a voice clone from a recording. Cloud TTS providers,
-PNG-sequence export, export/caption dialog semantics, the Assistant model picker UI
-and a non-empty composition UI remain outside or unverified. The recording run used
+export/caption dialog semantics and a non-empty composition UI remain outside or
+unverified; the Assistant model picker was verified on 2026-12-16 and PNG-sequence
+ZIP download on 2026-12-17 (see the browser receipt and the sequence receipt). The
+recording run used
 Chromium's synthetic media stream and measured WebM/Opus at 48 kHz mono; other
 browsers, physical microphones and human listening were not tested, and no hosted CI
 or non-Debian platform was exercised.

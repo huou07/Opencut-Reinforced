@@ -146,7 +146,10 @@ host window or the switch. Turning the switch off releases the port immediately.
   [the local-voice receipt](../evidence/2026-12-16/the-local-voice-reaches-the-page.md),
   [the local-engine receipt](../evidence/2026-12-16/the-host-owns-the-local-engine.md),
   [the voice-enrolment receipt](../evidence/2026-12-16/the-page-enrols-a-voice.md) and
-  [the recording receipt](../evidence/2026-12-16/the-page-records-a-take.md).
+  [the recording receipt](../evidence/2026-12-16/the-page-records-a-take.md). The
+  export sheet now also offers PNG sequence on the page: the host packs the finished
+  folder as one ZIP archive for the page to download, see
+  [the sequence receipt](../evidence/2026-12-17/the-page-downloads-a-sequence.md).
 - **Live updates** — `GET /api/events` is a server-sent event stream carrying the
   host's own `ProjectChanged`/`ProjectSaved`/`SessionClosing` events, so an edit made
   at the window appears in the page without a reload, and a changed revision reloads
@@ -345,6 +348,13 @@ and the toggle's text became `Hide advanced settings`. Neither mode had a row
 named `Image sequence` or `PNG sequence`, `Keep every pixel` stayed present, and
 the folder note ("A PNG sequence writes a folder on the host, which a browser
 download cannot carry…") stayed visible in both.
+
+Later on 2026-12-17, commit `8a75148c` made PNG sequence reachable from the
+page again: the host packs a sequence folder as one ZIP for the download route,
+and `9277c7a7` keeps the temporary archive inside the reviewed temp-path policy.
+The sheet still has no folder chooser, so the 2026-12-14 note above describes
+that build only. See
+[the sequence receipt](../evidence/2026-12-17/the-page-downloads-a-sequence.md).
 
 The File menu drives project interchange both ways from the page: "Export Timeline
 as OTIO…" downloads an OTIO timeline with the tracks and frame counts, and "Import
@@ -575,8 +585,11 @@ menu now opens from a secondary click and the strip's Clip actions button.
 - **Recorded samples on the page**: **Record voice…** adds the browser take to the
   timeline; the desktop dialog's **Save as sample** library action (and using that
   sample for a personal voice) is not on the page.
-- **PNG-sequence export** remains hidden on the Web export sheet; the download route
-  carries one file.
+- **PNG-sequence destination on the page**: the Web export sheet now offers PNG
+  sequence and downloads one host-built ZIP. The page has no folder chooser and does
+  not remember a prior sequence folder across reloads, so a rerun into a folder that
+  already holds frames is refused; see
+  [the page downloads a sequence](../evidence/2026-12-17/the-page-downloads-a-sequence.md).
 - **Browser Settings/Export** controls are verified by keyboard chords and direct
   probes, not by a named accessibility node for every control.
 - The page's still-frame request can ask once for a frame the runtime has not
@@ -620,6 +633,15 @@ menu now opens from a secondary click and the strip's Clip actions button.
 - 2026-12-15 at `b4c09c65`: the earlier acceptance run
   (`PROJECT_ACCEPTANCE=PASS` with seven UNVERIFIED lanes) included the same test
   lanes after the launch arm was moved onto `projectErrorMessage`.
+- 2026-12-17 at `9277c7a7` (PNG-sequence Web export plus temporary-archive cleanup):
+  the full gate returned `PROJECT_ACCEPTANCE=PASS` with seven UNVERIFIED lanes;
+  repository hygiene (2 109 files), Rust fmt/clippy/tests, media probes, performance
+  budget, Dart format (444 files, 0 changed), analysis and Flutter widget tests,
+  bounded Linux UI preflight, and pinned secret scan passed (log
+  `/tmp/or-acceptance-pngseq2.log`). The first run at `8a75148c` failed only the
+  core temp-path policy because the server's temporary ZIP destination had not been
+  reviewed; `9277c7a7` added the zip guard/cleanup and the reviewed entry. See
+  [the sequence receipt](../evidence/2026-12-17/the-page-downloads-a-sequence.md).
 
 The local package is built from this branch only; nothing is pushed, tagged or
 released.

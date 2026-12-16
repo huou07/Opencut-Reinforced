@@ -107,11 +107,12 @@ toolchain.
 - The full UI and export runs were made on one Debian host under Xvfb; no
   macOS or Windows verification is claimed.
 - `scripts/acceptance.sh` passed at `776412b5` with seven UNVERIFIED hosted-CI/owner lanes; the first run at `2b885f3d` failed only Dart formatting.
-- At publication local/cloud TTS and recording were outside the Web surface, and
-  the Assistant's model picker was not driven through the panel. Later same-day
-  receipts cover local voices, host engine controls, browser enrolment and browser
-  recording (`a980e0f6`, see
-  [the recording receipt](./the-page-records-a-take.md)); cloud TTS, the model picker
-  and PNG-sequence export remain outside or unverified. These features were recorded
-  as gaps, not passes, at publication. Generated music was verified on the page in
-  the browser receipt.
+- At publication local/cloud TTS, recording and PNG-sequence export were outside the
+  Web surface, and the Assistant's model picker was not driven through the panel.
+  Later same-day receipts cover local voices, host engine controls, browser
+  enrolment, browser recording (`a980e0f6`, see
+  [the recording receipt](./the-page-records-a-take.md)) and model-picker selection;
+  PNG-sequence ZIP download was verified on 2026-12-17 (see
+  [the sequence receipt](../2026-12-17/the-page-downloads-a-sequence.md)). Cloud TTS
+  remains outside and is recorded as a gap, not a pass. Generated music was verified
+  on the page in the browser receipt.
