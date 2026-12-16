@@ -144,12 +144,15 @@ revision 7. This is the host's system TTS path. At this revision the Web page de
 not offer local VieNeu servers or cloud providers: those sources were hidden in
 the dialog, and the page exposed no route for starting a local TTS server or
 storing a cloud key. Later the same day, commit `e2582901` added the installed
-local engine voices to the installed-voice picker (`Local · ` prefix), and the later
+local engine voices to the installed-voice picker (`Local · ` prefix), the later
 commit `452aa3b1` adds host-owned engine install/start/stop, the custom start command
-and the engine log on the page; voice cloning/enrolment, cloud providers and recording
-remain desktop-only. See
-[the local-voice receipt](./the-local-voice-reaches-the-page.md) and
-[the local-engine receipt](./the-host-owns-the-local-engine.md). The showcase
+and the engine log on the page, and `2f6065e7` moves browser enrolment of a reference
+clip to the host engine. Cloud providers and recording remain desktop-only; cloned
+voices last only while the host engine process does and the page does not persist or
+re-enrol a reference after it restarts. See
+[the local-voice receipt](./the-local-voice-reaches-the-page.md),
+[the local-engine receipt](./the-host-owns-the-local-engine.md) and
+[the voice-enrolment receipt](./the-page-enrols-a-voice.md). The showcase
 narration used the local VieNeu server outside this dialog (see
 [the showcase receipt](./the-showcase-ships.md)).
 
@@ -273,7 +276,7 @@ These gaps were deliberately left outside a passing claim:
 
 | Area | Observed state |
 |---|---|
-| Voice cloning, cloud providers and recording on Web | `452aa3b1` adds host-owned engine install/start/stop, the custom start command and the engine log on the page, and the installed-voice picker can list and synthesize a reachable local engine's voices (e2582901); voice cloning/enrolment, cloud providers and recording remain desktop-only |
+| Cloud providers and recording on Web | `452aa3b1` adds host-owned engine install/start/stop, the custom start command and the engine log on the page; `e2582901` lists and synthesizes reachable local-engine voices; `2f6065e7` adds browser enrolment of a reference clip as a cloned voice while the host engine runs. Cloud providers and recording remain desktop-only; the page does not persist a reference or re-enrol a cloned voice after the engine restarts (the desktop window does). |
 | Recording | the page's `_hostOwnsAudioFiles` guard still stops recording; it has no host route yet |
 | PNG sequence export on the page | the browser sheet intentionally hides it because the browser download route serves one file |
 | Composition routes | list/fingerprint/dependencies were exercised on the final host, but a non-empty composition render, status and cancel were not driven from the page |

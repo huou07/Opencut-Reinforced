@@ -78,8 +78,12 @@ build. A final page smoke after that restart saw 449 semantics nodes, the
 response over `/api/preview/frame`; log `/tmp/or-smoke-engine-final.log`. The
 engine was returned to stopped before this receipt was written.
 
-What remains outside the page: voice cloning/enrolment, cloud voice providers and
-audio recording are still desktop actions. Installing a fresh engine through the
-page, the custom-server start button and re-enrolling a saved page reference after
-a server restart were not exercised here. No hosted CI, non-Debian platform or
-human listening review was performed.
+What remained outside the page at `452aa3b1`: voice cloning/enrolment, cloud voice
+providers and audio recording were still desktop actions. The later commit
+`2f6065e7` adds browser enrolment of a reference clip through the host engine
+panel (see [the voice-enrolment receipt](./the-page-enrols-a-voice.md)); the cloned
+voice lives in the engine process, the page does not persist the reference or
+re-enrol it after a restart, and cloud providers and recording remain outside.
+Installing a fresh engine through the page and the custom-server start button were
+not exercised here. No hosted CI, non-Debian platform or human listening review was
+performed.

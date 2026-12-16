@@ -253,9 +253,17 @@ them. Android has no assistant: the desktop process boundary is explicit.
   picker lists a reachable local engine's voices (prefixed `Local · `) and synthesizes
   them through the host; its Local speech engine panel lists, installs, starts and
   stops the host-owned engine, streams its log and offers the custom start command.
-  Voice cloning/enrolment, cloud providers and recording remain desktop actions. See
-  [the local-engine receipt](../evidence/2026-12-16/the-host-owns-the-local-engine.md).
-  Enrolment lives in the server process, so a restart forgets the cloned voice;
+  The page also accepts a browser-chosen reference clip in that panel and enrols it
+  as a cloned `Local · ` voice after the rights acknowledgement; when the host engine
+  is healthy the new voice can be selected in the installed-voice picker and narrates
+  through the host. On the page the clone lives in the engine process: the page does
+  not retain the reference clip or re-enrol automatically after the engine restarts
+  (choosing the clip again in the dialog works). Cloud providers and recording remain
+  desktop actions. See
+  [the local-engine receipt](../evidence/2026-12-16/the-host-owns-the-local-engine.md)
+  and [the voice-enrolment receipt](../evidence/2026-12-16/the-page-enrols-a-voice.md).
+  On the desktop window, enrolment lives in the server process, so a restart forgets
+  the cloned voice;
   the dialog keeps the clip path, recognises a missing-voice answer (404/400 or
   voice-worded text), re-enrols once and retries that clip. The clip is uploaded
   unchanged, so its multipart part declares its real format (WAV, MP3, FLAC, OGG

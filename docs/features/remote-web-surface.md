@@ -133,12 +133,18 @@ host window or the switch. Turning the switch off releases the port immediately.
   renders the bed with the page's own `MusicService`, uploads the bytes through the
   host's media path and places the imported clip; the page never writes a project
   file. A reloaded page re-adopts the live host Assistant session, and Reconnect is
-  disabled while the page is connected; voice cloning/enrolment, cloud voice providers
-  and recording remain desktop actions and are listed under
+  disabled while the page is connected. The Local speech engine panel also accepts a
+  browser-chosen reference clip and **Enrol voice**, after the rights acknowledgement,
+  to add a cloned `Local · ` voice to the installed picker; the host receives the clip
+  bytes and forwards them to its running loopback engine. Cloned voices live only in
+  that engine process and the page does not keep the reference clip or re-enrol after
+  the engine restarts (the desktop window does); cloud voice providers and recording
+  remain desktop actions, listed under
   [Gaps](#gaps-on-the-page-2026-12-16). Installed local voices join the host picker when
   its engine is reachable; see
-  [the local-voice receipt](../evidence/2026-12-16/the-local-voice-reaches-the-page.md)
-  and [the local-engine receipt](../evidence/2026-12-16/the-host-owns-the-local-engine.md).
+  [the local-voice receipt](../evidence/2026-12-16/the-local-voice-reaches-the-page.md),
+  [the local-engine receipt](../evidence/2026-12-16/the-host-owns-the-local-engine.md)
+  and [the voice-enrolment receipt](../evidence/2026-12-16/the-page-enrols-a-voice.md).
 - **Live updates** — `GET /api/events` is a server-sent event stream carrying the
   host's own `ProjectChanged`/`ProjectSaved`/`SessionClosing` events, so an edit made
   at the window appears in the page without a reload, and a changed revision reloads
@@ -303,9 +309,10 @@ browser refusal in `_checkFileLifecycleAvailable` is no longer reached because
 
 The page's caption import/export, host narration and generated music are described in
 the bullets above. On the page, the host's Local speech engine panel starts and stops
-an engine-owned loopback process, streams its log, and offers the custom start command;
-voice cloning/enrolment, cloud voice providers and recording remain desktop actions and
-are not shown as working on the page.
+an engine-owned loopback process, streams its log, offers the custom start command and
+enrols a browser-chosen reference clip as a cloned voice while the engine runs. Cloud
+voice providers and recording remain desktop actions and are not shown as working on
+the page.
 
 The Library's **Sound → Add to project** path also runs on the page. On a fresh
 `Library UI Test` project, selecting Tick's **Add to project** advanced the host
@@ -550,11 +557,16 @@ menu now opens from a secondary click and the strip's Clip actions button.
 
 ## Gaps on the page (2026-12-16)
 
-- **Voice cloning and cloud/recording on the page**: the Generate voiceover dialog can
+- **Cloud TTS and audio recording on the page**: the Generate voiceover dialog can
   list, install, start and stop the host's local speech engine, refresh the custom start
-  command, stream the engine log and speak through its installed voices. Voice
-  cloning/enrolment, cloud voice providers and audio recording remain desktop actions.
-  Generated music runs through the page's own synthesizer.
+  command, stream the engine log, speak through its installed voices and enrol a
+  browser-chosen reference clip as a cloned voice while the engine runs. Cloud voice
+  providers and audio recording remain desktop actions. Generated music runs through
+  the page's own synthesizer.
+- **Cloned voices after an engine restart on the page**: the host engine keeps cloned
+  voices in its process memory; the page does not retain the reference clip or re-enrol
+  it automatically after the engine restarts, unlike the desktop window's saved
+  reference path. The page can enrol the clip again from the dialog.
 - **PNG-sequence export** remains hidden on the Web export sheet; the download route
   carries one file.
 - **Browser Settings/Export** controls are verified by keyboard chords and direct
