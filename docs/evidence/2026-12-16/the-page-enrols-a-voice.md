@@ -99,10 +99,12 @@ Limits and what remains
   window's saved reference path. After a restart the clip can be chosen again in
   the dialog. Reference persistence/re-enrol on the page was not implemented
   here.
-- Cloud voice providers, audio recording, PNG-sequence export, export/caption
-  dialog semantics, the Assistant model picker UI and a non-empty composition
-  UI remain outside or unverified as recorded in the pages above. No hosted CI,
-  non-Debian platform or human listening review was performed.
+- Cloud voice providers, PNG-sequence export, export/caption dialog semantics, the
+  Assistant model picker UI and a non-empty composition UI remain outside or
+  unverified as recorded in the pages above. Audio recording was still outside at
+  `2f6065e7`; the later `a980e0f6` adds browser recording (see
+  [the recording receipt](./the-page-records-a-take.md)). No hosted CI, non-Debian
+  platform or human listening review was performed.
 
 See [the local-engine receipt](./the-host-owns-the-local-engine.md),
 [the local-voice receipt](./the-local-voice-reaches-the-page.md) and

@@ -258,8 +258,10 @@ them. Android has no assistant: the desktop process boundary is explicit.
   is healthy the new voice can be selected in the installed-voice picker and narrates
   through the host. On the page the clone lives in the engine process: the page does
   not retain the reference clip or re-enrol automatically after the engine restarts
-  (choosing the clip again in the dialog works). Cloud providers and recording remain
-  desktop actions. See
+  (choosing the clip again in the dialog works). Cloud providers remain desktop
+  actions; **Record voice…** records in the browser and the host imports the take into
+  the project, as recorded in
+  [the recording receipt](../evidence/2026-12-16/the-page-records-a-take.md). See
   [the local-engine receipt](../evidence/2026-12-16/the-host-owns-the-local-engine.md)
   and [the voice-enrolment receipt](../evidence/2026-12-16/the-page-enrols-a-voice.md).
   On the desktop window, enrolment lives in the server process, so a restart forgets

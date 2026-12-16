@@ -3,15 +3,18 @@
 Date: 2026-12-16. Host: the Debian development host (Linux x86_64, Xvfb `:99`
 for the desktop window). Code: `95c881cd` (project ownership, the shared live
 project handle, the host Assistant/TTS/Whisper services and host action routes)
-through `d3b03f86` (the Assistant reconnect increment). The final host was PID
-`1800175`, launched at 16:32 from the staged Linux bundle. A later same-day
-follow-up at `e2582901` adds installed local speech-engine voices, and `452aa3b1`
-gives the host the local-engine lifecycle; see
-[the local-voice receipt](./the-local-voice-reaches-the-page.md) and
-[the local-engine receipt](./the-host-owns-the-local-engine.md). The final page was
-served at `http://127.0.0.1:8737/`. Final staged `main.dart.js`: 4,498,091 bytes,
-SHA-1 `ad2d8e8e26b2c6f1ecbea993c6cd83dfe9b6f394`, matching both the release web
-build and the bundle's `data/web/main.dart.js`.
+through `d3b03f86` (the Assistant reconnect increment). The host for this receipt
+was PID `1800175`, launched at 16:32 from the staged Linux bundle. Later same-day
+commits add installed local-engine voices (`e2582901`), host-owned engine controls
+(`452aa3b1`), browser voice enrolment (`2f6065e7`) and browser recording
+(`a980e0f6`; see [the recording receipt](./the-page-records-a-take.md)). See
+[the local-voice receipt](./the-local-voice-reaches-the-page.md),
+[the local-engine receipt](./the-host-owns-the-local-engine.md) and
+[the voice-enrolment receipt](./the-page-enrols-a-voice.md). The page for this
+receipt was served at `http://127.0.0.1:8737/`. Staged `main.dart.js` for this
+receipt: 4,498,091 bytes, SHA-1
+`ad2d8e8e26b2c6f1ecbea993c6cd83dfe9b6f394`, matching the release web build and the
+bundle's `data/web/main.dart.js`.
 
 This receipt records real page and desktop-window interactions plus the
 resulting canonical host state. Classes used here: `VERIFIED_BEHAVIORAL` for
@@ -146,14 +149,16 @@ the dialog, and the page exposed no route for starting a local TTS server or
 storing a cloud key. Later the same day, commit `e2582901` added the installed
 local engine voices to the installed-voice picker (`Local · ` prefix), the later
 commit `452aa3b1` adds host-owned engine install/start/stop, the custom start command
-and the engine log on the page, and `2f6065e7` moves browser enrolment of a reference
-clip to the host engine. Cloud providers and recording remain desktop-only; cloned
-voices last only while the host engine process does and the page does not persist or
-re-enrol a reference after it restarts. See
+and the engine log on the page, `2f6065e7` moves browser enrolment of a reference
+clip to the host engine, and `a980e0f6` adds browser voice recording (see
+[the recording receipt](./the-page-records-a-take.md)). Cloud providers remain
+desktop-only; cloned voices last only while the host engine process does and the
+page does not persist or re-enrol a reference after it restarts. See
 [the local-voice receipt](./the-local-voice-reaches-the-page.md),
-[the local-engine receipt](./the-host-owns-the-local-engine.md) and
-[the voice-enrolment receipt](./the-page-enrols-a-voice.md). The showcase
-narration used the local VieNeu server outside this dialog (see
+[the local-engine receipt](./the-host-owns-the-local-engine.md),
+[the voice-enrolment receipt](./the-page-enrols-a-voice.md) and
+[the recording receipt](./the-page-records-a-take.md). The showcase narration used
+the local VieNeu server outside this dialog (see
 [the showcase receipt](./the-showcase-ships.md)).
 
 Whisper is a host route with real local model files. On the final host
@@ -276,13 +281,13 @@ These gaps were deliberately left outside a passing claim:
 
 | Area | Observed state |
 |---|---|
-| Cloud providers and recording on Web | `452aa3b1` adds host-owned engine install/start/stop, the custom start command and the engine log on the page; `e2582901` lists and synthesizes reachable local-engine voices; `2f6065e7` adds browser enrolment of a reference clip as a cloned voice while the host engine runs. Cloud providers and recording remain desktop-only; the page does not persist a reference or re-enrol a cloned voice after the engine restarts (the desktop window does). |
-| Recording | the page's `_hostOwnsAudioFiles` guard still stops recording; it has no host route yet |
+| Cloud providers on Web | `452aa3b1` adds host-owned engine install/start/stop, the custom start command and the engine log on the page; `e2582901` lists and synthesizes reachable local-engine voices; `2f6065e7` adds browser enrolment of a reference clip as a cloned voice while the host engine runs. Cloud providers remain desktop-only; the page does not persist a reference or re-enrol a cloned voice after the engine restarts (the desktop window does). |
+| Recording on Web | at this receipt the page's `_hostOwnsAudioFiles` guard still stopped recording; the later `a980e0f6` adds browser recording through the host-staged upload and the duration-parser repair (see [the recording receipt](./the-page-records-a-take.md)). The browser take goes to the timeline; **Save as sample** remains desktop-only. |
 | PNG sequence export on the page | the browser sheet intentionally hides it because the browser download route serves one file |
 | Composition routes | list/fingerprint/dependencies were exercised on the final host, but a non-empty composition render, status and cancel were not driven from the page |
 | Assistant model picker in the panel | configured through `/api/assistant/config`; the picker itself was not clicked successfully |
 | Export and some caption dialogs | partially missing from the semantics tree; OCR/coordinates were needed to drive them |
-| `scripts/acceptance.sh` | passed at `452aa3b1` (PASS with 7 UNVERIFIED lanes; log `/tmp/or-acceptance-engine.log`), `d3b03f86`, `776412b5` and `f246c52c`; the first run at `2b885f3d` failed only Dart formatting |
+| `scripts/acceptance.sh` | passed at `452aa3b1` (PASS with 7 UNVERIFIED lanes; log `/tmp/or-acceptance-engine.log`), `d3b03f86`, `776412b5` and `f246c52c`; the first run at `2b885f3d` failed only Dart formatting. The recording increment `a980e0f6` also passed with 7 UNVERIFIED lanes (log `/tmp/or-acceptance-record.log`). |
 | Non-Debian hosts, human listening/visual review | not measured here |
 
 ## Reproduce

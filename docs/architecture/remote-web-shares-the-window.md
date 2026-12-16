@@ -350,8 +350,11 @@ host as the only writer:
 - **Export.** Every export destination is a host path. The browser can ask the host to
   export to a remembered folder and then download the result, or the dialog can say
   the destination is chosen on the host.
-- **Capture.** Voice recording and the motion rasteriser run on the host; the browser
-  can only ask for them and wait.
+- **Capture.** The motion rasteriser runs on the host; the browser can only ask for it
+  and wait. Voice recording runs in the browser microphone but the host is still the
+  only writer: the browser stages the take bytes with `/api/media/upload?stage=1`, and
+  the ordinary host import and placement path adds it to the timeline (see
+  [the recording receipt](../evidence/2026-12-16/the-page-records-a-take.md)).
 
 ## What was proven today, not assumed
 

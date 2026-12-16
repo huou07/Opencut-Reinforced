@@ -138,13 +138,15 @@ host window or the switch. Turning the switch off releases the port immediately.
   to add a cloned `Local · ` voice to the installed picker; the host receives the clip
   bytes and forwards them to its running loopback engine. Cloned voices live only in
   that engine process and the page does not keep the reference clip or re-enrol after
-  the engine restarts (the desktop window does); cloud voice providers and recording
-  remain desktop actions, listed under
+  the engine restarts (the desktop window does); cloud voice providers remain desktop
+  actions, while **Record voice…** records in the browser and the host writes the take
+  through its media import path, listed under
   [Gaps](#gaps-on-the-page-2026-12-16). Installed local voices join the host picker when
   its engine is reachable; see
   [the local-voice receipt](../evidence/2026-12-16/the-local-voice-reaches-the-page.md),
-  [the local-engine receipt](../evidence/2026-12-16/the-host-owns-the-local-engine.md)
-  and [the voice-enrolment receipt](../evidence/2026-12-16/the-page-enrols-a-voice.md).
+  [the local-engine receipt](../evidence/2026-12-16/the-host-owns-the-local-engine.md),
+  [the voice-enrolment receipt](../evidence/2026-12-16/the-page-enrols-a-voice.md) and
+  [the recording receipt](../evidence/2026-12-16/the-page-records-a-take.md).
 - **Live updates** — `GET /api/events` is a server-sent event stream carrying the
   host's own `ProjectChanged`/`ProjectSaved`/`SessionClosing` events, so an edit made
   at the window appears in the page without a reload, and a changed revision reloads
@@ -307,12 +309,14 @@ the page's active host. The browser's recent list is kept in `localStorage`
 browser refusal in `_checkFileLifecycleAvailable` is no longer reached because
 `WebExportPicker` supports file lifecycle actions.
 
-The page's caption import/export, host narration and generated music are described in
-the bullets above. On the page, the host's Local speech engine panel starts and stops
-an engine-owned loopback process, streams its log, offers the custom start command and
-enrols a browser-chosen reference clip as a cloned voice while the engine runs. Cloud
-voice providers and recording remain desktop actions and are not shown as working on
-the page.
+The page's caption import/export, host narration, browser recording and generated
+music are described in the bullets above. On the page, the host's Local speech engine
+panel starts and stops an engine-owned loopback process, streams its log, offers the
+custom start command and enrols a browser-chosen reference clip as a cloned voice
+while the engine runs. Cloud voice providers remain a desktop action. **Record voice…**
+records a take with the browser microphone through MediaRecorder; the host stages the
+bytes, and the ordinary media import and VoiceoverApplier path adds it to the timeline.
+The desktop dialog's **Save as sample** action is not on the page.
 
 The Library's **Sound → Add to project** path also runs on the page. On a fresh
 `Library UI Test` project, selecting Tick's **Add to project** advanced the host
@@ -557,16 +561,20 @@ menu now opens from a secondary click and the strip's Clip actions button.
 
 ## Gaps on the page (2026-12-16)
 
-- **Cloud TTS and audio recording on the page**: the Generate voiceover dialog can
+- **Cloud TTS on the page**: the Generate voiceover dialog can
   list, install, start and stop the host's local speech engine, refresh the custom start
   command, stream the engine log, speak through its installed voices and enrol a
   browser-chosen reference clip as a cloned voice while the engine runs. Cloud voice
-  providers and audio recording remain desktop actions. Generated music runs through
-  the page's own synthesizer.
+  providers remain desktop actions. Generated music runs through the page's own
+  synthesizer; browser recording is recorded in
+  [the recording receipt](../evidence/2026-12-16/the-page-records-a-take.md).
 - **Cloned voices after an engine restart on the page**: the host engine keeps cloned
   voices in its process memory; the page does not retain the reference clip or re-enrol
   it automatically after the engine restarts, unlike the desktop window's saved
   reference path. The page can enrol the clip again from the dialog.
+- **Recorded samples on the page**: **Record voice…** adds the browser take to the
+  timeline; the desktop dialog's **Save as sample** library action (and using that
+  sample for a personal voice) is not on the page.
 - **PNG-sequence export** remains hidden on the Web export sheet; the download route
   carries one file.
 - **Browser Settings/Export** controls are verified by keyboard chords and direct

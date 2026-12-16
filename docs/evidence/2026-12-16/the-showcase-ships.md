@@ -67,10 +67,13 @@ transcript and re-timed from the measured line lengths. The narration was then
 imported through OR's timeline verbs, not pasted as a prebuilt film.
 
 This is deliberately not a claim that every component came through the browser:
-at this revision the Web TTS dialog offered host system voices only; the later
-same-day `e2582901` follow-up adds installed local-engine voices to the picker
-(see [the local-voice receipt](./the-local-voice-reaches-the-page.md)). Web
-recording remains guarded (see the browser receipt); generated music has its own
+at this revision the Web TTS dialog offered host system voices only; later same-day
+work adds installed local-engine voices (`e2582901`), host engine controls
+(`452aa3b1`), browser voice enrolment (`2f6065e7`) and browser recording
+(`a980e0f6`); see [the local-voice receipt](./the-local-voice-reaches-the-page.md),
+[the local-engine receipt](./the-host-owns-the-local-engine.md),
+[the voice-enrolment receipt](./the-page-enrols-a-voice.md) and
+[the recording receipt](./the-page-records-a-take.md). Generated music has its own
 page path and is recorded there. The film's edit and its two exports are OR's; the
 local speech engine and sound helper are inputs generated with the local workspace
 toolchain.
@@ -104,8 +107,11 @@ toolchain.
 - The full UI and export runs were made on one Debian host under Xvfb; no
   macOS or Windows verification is claimed.
 - `scripts/acceptance.sh` passed at `776412b5` with seven UNVERIFIED hosted-CI/owner lanes; the first run at `2b885f3d` failed only Dart formatting.
-- Local/cloud TTS and recording remain outside the Web surface, and the
-  Assistant's model picker was not driven through the panel. These are recorded
-  as gaps in [the browser receipt](./the-browser-owns-the-project.md) and the
-  feature doc, not counted as passes here. Generated music is verified on the
-  page in the browser receipt.
+- At publication local/cloud TTS and recording were outside the Web surface, and
+  the Assistant's model picker was not driven through the panel. Later same-day
+  receipts cover local voices, host engine controls, browser enrolment and browser
+  recording (`a980e0f6`, see
+  [the recording receipt](./the-page-records-a-take.md)); cloud TTS, the model picker
+  and PNG-sequence export remain outside or unverified. These features were recorded
+  as gaps, not passes, at publication. Generated music was verified on the page in
+  the browser receipt.
