@@ -219,11 +219,32 @@ impl AssistantService {
                     "the assistant state is unavailable",
                 )
             })?;
-            if core.state.connected || core.state.connecting {
+            if core.state.connecting {
                 return Err(assistant_error(
                     "ASSISTANT_ALREADY_CONNECTED",
-                    "An assistant session is already open.",
+                    "An assistant session is already starting.",
                 ));
+            }
+            if core.state.connected {
+                // A page can reload or reconnect while the host still owns a
+                // live session. Adopt that session rather than refusing the
+                // only path back into it.
+                return Ok(json!({
+                    "running": true,
+                    "harness": core.state.selected,
+                    "harness_label": core.state.harness_label,
+                    "harness_path": core.state.harness_path,
+                    "agent_info": core.state.agent_info,
+                    "capabilities": core.state.capabilities,
+                    "provider": core.state.provider,
+                    "model": core.state.model,
+                    "overlay_profile": core.state.overlay_profile,
+                    "session_id": core.state.session_id,
+                    "config_options": core.state.config_options,
+                    "workspace": core.state.workspace,
+                    "project_name": core.state.project_name,
+                    "event_sequence": core.events.sequence,
+                }));
             }
         }
 
