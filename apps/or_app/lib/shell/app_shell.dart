@@ -8627,8 +8627,7 @@ class _AppShellState extends State<AppShell> {
         if (!mounted || !identical(session, _activeSession)) break;
         _setImportStatus('Importing $source…');
         final updated = await _runProjectAction(
-          (session, current) =>
-              gateway.importMedia(session, current, source),
+          (session, current) => gateway.importMedia(session, current, source),
           onFailure: (message) => failure = message,
         );
         if (updated == null) break;
