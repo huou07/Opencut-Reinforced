@@ -197,22 +197,22 @@ host (revision 41 → 42 on the sample) and `Control+S` wrote it to the project
 not auto-saved the way a person might assume: the 30 s autosave is the recovery
 checkpoint, so a browser edit stays dirty until **Save Project** is used.
 
-### The clip menu does not open from a secondary click on the page
+### The clip menu opens from a secondary click on the page (2026-12-16)
 
 The timeline's clip menu (split, ripple, reverse, hold this frame, delete,
 advanced actions, and for a compound clip "Show sequence contents") is built by
-`_showClipMenu` in `apps/or_app/lib/screens/editor_timeline_panel.dart:2297` and
-the widget lane reaches it with a secondary click. On the page, secondary clicks
-at the video clip's body (`700,901`) and at its trim-handle cluster (`528,901`,
-2026-12-14) opened no menu and left no menu rows in the semantics tree, and a
-secondary click did not even select the clip; the same page still split on
-`Control+B`. Whether a browser drops secondary clicks or the page never forwards
-them is not yet measured where a person right-clicks by hand.
+`_showClipMenu` in `apps/or_app/lib/screens/editor_timeline_panel.dart`. A
+trusted right click on the final bundle opens it: Playwright's right click on the
+`01.mkv` clip lane at `(398, 841)` on the 1600×1100 page produced pointer-down
+events carrying `kSecondaryMouseButton`, and the semantics tree then contained
+`Split at playhead` (Ctrl+B), `Duplicate` (Ctrl+D), `Play backwards`, `Hold this
+frame`, `Delete` (Del), `Ripple delete` (Shift+Del) and `Advanced clip actions…`
+(log `/tmp/or-secondary-clean.log`). The earlier 2026-12-14 no-menu readings were
+failures of that build/probe, not a browser limitation.
 
-The menu also opens from the selection strip's **Clip actions** button
-(`tooltip: 'Clip actions'`, `editor_timeline_panel.dart:1397`), a plain tap target,
-but no node carries that label in the page's semantics, so a probe cannot find it by
-name; whether the strip draws it in the page's layout is unmeasured.
+The menu also remains reachable with a primary tap from the selection strip's
+**Clip actions** button (`tooltip: 'Clip actions'`, wrapped in
+`Semantics(button: true, label: 'Clip actions')`), so both mouse conventions work.
 
 The selection also moves without pointing: the palette's **Select Next Clip** and
 **Select Previous Clip** walk the loaded clips in the timeline's order (start, then id)
@@ -225,30 +225,6 @@ live page: from nothing selected, one press selected the zero-start clip
 A plain (primary) click on the same lane does select: the inspector then lists the
 clip's own controls — "Playback speed", "Play backwards", "Hold this frame" — at
 `1608,148`, so most clip actions are reachable from a browser through the inspector.
-
-A capture of the DOM's own `contextmenu` event during a right-click shows it reaching
-`FLUTTER-VIEW` with `defaultPrevented: false` (2026-12-14), and suppressing it from
-outside did not make the menu appear. The lane opens the menu from a `Listener` that
-tests `event.buttons & kSecondaryMouseButton`
-(`apps/or_app/lib/screens/editor_timeline_panel.dart:4135`), so a delivered secondary
-pointer event would reach it.
-
-The harness was the first suspect: every earlier measurement enabled the page's
-semantics overlay first (clicking `flt-semantics-placeholder`) so labels could be
-read, and that overlay translates clicks into semantics actions with no secondary
-action. A run that right-clicked **before** enabling semantics, at the point a
-primary click is known to select (`528,901`), then enabled semantics to read the
-result, still found no menu rows (2026-12-14). So the overlay is not the whole
-explanation, and a later at-a-normal-point run without any overlay (`528,880`) also
-opened nothing. The page's secondary click is simply not reaching the lane's
-listener; why is still unmeasured. The menu is still reachable with a primary
-tap: the strip's **Clip actions** button is now wrapped in
-`Semantics(button: true, label: 'Clip actions')` (the same treatment the drill-in's
-way out got), and the live page (2026-12-14, after this change) lists it as a node
-named `Clip actions`, and a click on it opens the real menu — `Duplicate`, `Delete`,
-`Ripple delete`, `Advanced clip actions…`, with `Split at playhead` disabled while
-the playhead is at the clip's edge
-(`docs/evidence/2026-12-14/the-clip-actions-menu-opens-from-the-page.md`).
 
 ## What it deliberately does not do
 
@@ -530,7 +506,7 @@ in `docs/evidence/2026-12-16/the-browser-owns-the-project.md`.
 | `WEB_PREVIEW_NOT_READY` | "The viewer has not drawn a frame at that position yet. Move the playhead and try again." |
 | `WEB_INVALID_TIME` | "The playhead is at a time this build cannot ask for. Move it and try again." |
 
-### Two controls the browser page does not reach (measured 2026-12-14)
+### Reachability and probe notes (updated 2026-12-16)
 
 - **No Settings entry, and the shortcut was not reproduced.** The AX tree of the
   served page (`Accessibility.getFullAXTree` over CDP) contains no node named
@@ -547,13 +523,10 @@ in `docs/evidence/2026-12-16/the-browser-owns-the-project.md`.
   `Accessibility.enable` / `Accessibility.getFullAXTree` over CDP. A run that skipped
   the CDP half saw zero labelled nodes and read that as "the page has no Settings",
   which is the same class of mistake as reading a missing label as a missing control.
-- **No secondary-click clip menu.** A trusted right click on the clip lane
-  (`playwright mouse.click(528, 900, {button: 'right'})`) opens no menu, and a
-  `contextmenu` dispatch on the semantics layer opens none either; the menu is only
-  reachable through the selection strip's `Clip actions` button, which is measured.
 
-Both are product gaps rather than probe problems: the window's two controls have no
-browser equivalent yet.
+The Settings entry remains a product gap rather than a probe problem: the window has
+a control the page does not. The semantics paragraph is a probe precaution; the clip
+menu now opens from a secondary click and the strip's Clip actions button.
 
 ## Gaps on the page (2026-12-16)
 
@@ -562,8 +535,6 @@ browser equivalent yet.
   music through the page's own synthesizer do.
 - **PNG-sequence export** remains hidden on the Web export sheet; the download route
   carries one file.
-- **Secondary-click clip menus** are still not delivered in the browser; the strip's
-  labelled **Clip actions** button opens the same menu.
 - **Library add UI** was not driven to completion on the page; the host catalogue
   import was verified over HTTP and the library command palette route was reached.
 - **Browser Settings/Export** controls are verified by keyboard chords and direct

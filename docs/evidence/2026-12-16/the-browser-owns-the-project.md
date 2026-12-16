@@ -204,6 +204,12 @@ picker prompt, not a browser file write.
   no unresolved entries; the page then held one video clip and one media item.
   Export from the page already had its own receipt; `Export Timeline as OTIO…`
   and the host-side OTIO test remain as recorded on 2026-12-14/16.
+- A secondary click on the page's clip now opens the same clip menu. On the final
+  bundle, Playwright's right click on the `01.mkv` clip lane at (398, 841) on the
+  1600×1100 page produced `kSecondaryMouseButton` pointer events, and the semantics
+  tree contained Split at playhead, Duplicate, Play backwards, Hold this frame,
+  Delete, Ripple delete and Advanced clip actions…; log `/tmp/or-secondary-clean.log`.
+  The 2026-12-14 no-menu readings elsewhere in the repository are historical.
 
 ## Export and receipt
 

@@ -4300,8 +4300,7 @@ void main() {
       findsOneWidget,
     );
     // A browser exposes an icon button's tooltip as a message on an unnamed node,
-    // and the page's secondary click does not open this menu (measured
-    // 2026-12-14), so the strip's actions button must answer to its name.
+    // so the strip's actions button must answer to its name.
     expect(find.bySemanticsLabel('Clip actions'), findsOneWidget);
     handle.dispose();
   });
@@ -6572,8 +6571,8 @@ void main() {
     await _mount(tester, gateway: gateway, picker: picker);
     await _createProject(tester, 'Cuts');
 
-    // A page's secondary click does not reach the lane's menu listener, so the
-    // strip must offer the same door as a plain tap.
+    // The strip offers the same door as a plain tap, independent of a secondary
+    // click.
     await tester.tap(
       find.byKey(const ValueKey('timeline-clip-shot-clip')),
       buttons: kSecondaryMouseButton,

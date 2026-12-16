@@ -106,8 +106,7 @@ that does not exist or whose nesting revisits a sequence
 - Command: `timeline.insert_compound` with a target track, a sequence and an
   exact-time start and duration (`or timeline insert-compound`).
 - Reaching it: right-click a compound clip and choose **Show sequence contents**,
-  or select it and press **Sequence contents** in the selection strip — the strip's
-  button exists because a page's secondary click does not reach the lane's menu
+  double-tap it, or select it and press **Sequence contents** in the selection strip
   (`apps/or_app/lib/screens/editor_timeline_panel.dart`, key
   `timeline-selection-contents`; panel in
   `apps/or_app/lib/screens/sequence_contents_panel.dart`). The panel lists what the

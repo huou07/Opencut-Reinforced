@@ -1393,11 +1393,9 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                   icon: const Icon(Icons.speed, size: 15),
                   label: Text(playbackSpeedLabel(selectedClip.playbackRate)),
                 ),
-              // The clip menu is the only place a compound clip's contents can be
-              // opened, and a page's secondary click does not reach the lane's
-              // menu listener (measured 2026-12-14). A primary-tap route in the
-              // selection strip keeps the drill-in reachable from a browser
-              // without inventing a second editor.
+              // The clip menu opens a compound clip's contents, and a double-tap
+              // does too. The selection strip keeps a primary-tap route so the
+              // drill-in does not depend on either gesture.
               if (selectedTrack != null &&
                   selectedClip.contentKind ==
                       ProjectTimelineClipContentKind.compound &&
@@ -1411,10 +1409,9 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                   label: const Text('Sequence contents'),
                 ),
               // A browser exposes a tooltip as a message on an unnamed node, so the
-              // strip's menu button had no name for a screen reader or a probe (the
-              // page's secondary click does not open the same menu; measured
-              // 2026-12-14). Label the control the way the drill-in's way out is
-              // labelled, so one primary tap reaches the menu on every surface.
+              // strip's menu button had no name for a screen reader or a probe.
+              // Label the control the way the drill-in's way out is labelled, so one
+              // primary tap reaches the menu on every surface.
               Semantics(
                 button: true,
                 label: 'Clip actions',
@@ -4013,8 +4010,8 @@ class _TimelinePointerSurface extends StatefulWidget {
 
   /// A second primary click on the same surface within the double-click window.
   ///
-  /// A page cannot reach the lane's secondary-click menu, so a compound clip
-  /// needs a gesture that both a mouse and a browser produce.
+  /// A compound clip stays reachable even where a secondary click is awkward to
+  /// produce (touch, or automation); the lane's secondary click also opens the menu.
   final VoidCallback? onDoubleTap;
   final ValueChanged<DragStartDetails>? onPanStart;
   final ValueChanged<DragUpdateDetails>? onPanUpdate;
@@ -4180,8 +4177,7 @@ class _TimelineTrackLane extends StatelessWidget {
   final void Function(ProjectMediaItem, Offset)? onDropMedia;
   final ValueChanged<ProjectTimelineClip> onOpenClip;
 
-  /// Opens what a compound clip draws without going through the menu, which a
-  /// browser cannot reach with a secondary click.
+  /// Opens what a compound clip draws without going through the menu.
   final ValueChanged<ProjectTimelineClip>? onOpenSequenceContents;
   final void Function(ProjectTimelineClip, Offset) onOpenClipMenu;
   final void Function(ProjectTimelineClip, DragStartDetails)? onMoveStart;
