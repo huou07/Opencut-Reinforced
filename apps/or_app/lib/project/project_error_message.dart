@@ -36,7 +36,7 @@ String projectErrorMessage(
   'DESTINATION_BUSY' =>
     'The project file stayed locked by another program for long enough that '
         'this save gave up. Close the other program, then save again.',
-  'CAPTION_FORMAT_UNSUPPORTED' => 'Captions can be exported as SubRip or WebVTT. Choose one of those formats.',
+  'CAPTION_FORMAT_UNSUPPORTED' => 'Only SubRip (.srt) and WebVTT (.vtt) are supported.',
   'MEDIA_CLEANUP_DIRECTORY_UNAVAILABLE' =>
     'OR could not find the folder where cleaned audio is kept. The audio was not '
         'changed; check the app support folder and try again.',
