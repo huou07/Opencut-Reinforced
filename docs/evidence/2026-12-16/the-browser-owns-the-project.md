@@ -285,7 +285,7 @@ These gaps were deliberately left outside a passing claim:
 | Recording on Web | at this receipt the page's `_hostOwnsAudioFiles` guard still stopped recording; the later `a980e0f6` adds browser recording through the host-staged upload and the duration-parser repair (see [the recording receipt](./the-page-records-a-take.md)). The browser take goes to the timeline; **Save as sample** remains desktop-only. |
 | PNG sequence export on the page | the browser sheet intentionally hides it because the browser download route serves one file |
 | Composition routes | list/fingerprint/dependencies were exercised on the final host, but a non-empty composition render, status and cancel were not driven from the page |
-| Assistant model picker in the panel | configured through `/api/assistant/config`; the picker itself was not clicked successfully |
+| Assistant model picker in the panel | selected a model in the page list on 2026-12-16 (30 choices): the Assistant session switched from DeepSeek V4.1 Flash to V4 Flash, no page errors (see Addendum below) |
 | Export and some caption dialogs | partially missing from the semantics tree; OCR/coordinates were needed to drive them |
 | `scripts/acceptance.sh` | passed at `452aa3b1` (PASS with 7 UNVERIFIED lanes; log `/tmp/or-acceptance-engine.log`), `d3b03f86`, `776412b5` and `f246c52c`; the first run at `2b885f3d` failed only Dart formatting. The recording increment `a980e0f6` also passed with 7 UNVERIFIED lanes (log `/tmp/or-acceptance-record.log`). |
 | Non-Debian hosts, human listening/visual review | not measured here |
@@ -322,3 +322,16 @@ checks wrote `/tmp/or-assistant-reconnect-api.log`,
 See [the Web surface feature](../../features/remote-web-surface.md) for the
 current capability list and [the showcase receipt](./the-showcase-ships.md) for
 the final film.
+
+## Addendum 2026-12-16: the model picker selects on the page
+
+After the recording receipt, the Assistant panel was opened on the browser surface
+against the host build (PID 2205997, code `a980e0f6`). With the Assistant session
+running (`deepseek/deepseek-v4.1-flash`, provider `commandcode`), clicking the model
+button opened a menu with 30 options, including GPT-5.6 Luna, DeepSeek V4.1 Flash
+(latest), Kimi K3.1 Pro, GLM-5.4 and MiniMax M4. The model button was reported at
+`{x:1314, y:214, width:269, height:24}`.
+
+Playwright had to force the click because a semantics overlay intercepted it; no page errors were recorded. The first probe opened and closed the list; the second chose DeepSeek V4 Flash (latest), changed the session model to `deepseek/deepseek-v4-flash`, updated the visible label, then disconnected.
+
+Logs: `/tmp/or-model-open.log` and `/tmp/or-model-select2.log`. Screenshot: `/tmp/or-model-open.png`. No product code changed for this check; the earlier table row that said the picker had not been clicked is superseded by this addendum.
