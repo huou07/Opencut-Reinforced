@@ -48,6 +48,7 @@ const List<OrShortcutGroup> orShortcutGroups = [
   ]),
   OrShortcutGroup('While editing', [
     OrShortcut('Ctrl/⌘ S', 'Save'),
+    OrShortcut('Ctrl/⌘ ⇧ S', 'Save as a new project'),
     OrShortcut('Ctrl/⌘ E', 'Export'),
     OrShortcut('Ctrl/⌘ Z', 'Undo'),
     OrShortcut('Ctrl/⌘ ⇧ Z', 'Redo'),

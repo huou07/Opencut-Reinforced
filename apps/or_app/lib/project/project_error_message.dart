@@ -36,6 +36,20 @@ String projectErrorMessage(
   'DESTINATION_BUSY' =>
     'The project file stayed locked by another program for long enough that '
         'this save gave up. Close the other program, then save again.',
+  'CAPTION_FORMAT_UNSUPPORTED' => 'Captions can be exported as SubRip or WebVTT. Choose one of those formats.',
+  'MEDIA_CLEANUP_DIRECTORY_UNAVAILABLE' =>
+    'OR could not find the folder where cleaned audio is kept. The audio was not '
+        'changed; check the app support folder and try again.',
+  'MEDIA_CLEANUP_DIRECTORY_UNWRITABLE' =>
+    'The cleaned audio could not be written to the app support folder. Check the '
+        'folder and try again.',
+  'MEDIA_FOLDER_UNREADABLE' => 'That folder could not be read. Check that it exists and is a folder, then try again.',
+  'TRANSCRIPTION_REQUEST_INVALID' =>
+    'OR could not read the speech request. Nothing was changed; close the speech panel '
+        'and try again.',
+  'PROJECT_SAVE_AS_FAILED' =>
+    'The project could not be copied to that location. The original is still on disk; '
+        'check that the folder exists and try again.',
   'RECOVERY_REQUIRED' =>
     'This project needs explicit recovery handling before it can be opened.',
   'LOCAL_IPC_ERROR' =>

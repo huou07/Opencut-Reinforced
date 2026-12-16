@@ -187,7 +187,7 @@ void main() {
     );
   });
 
-  test('opening attaches to the project the host already has open', () async {
+  test('opening a host path asks the host to open it, then attaches to what it answered', () async {
     final transport = _RecordingTransport({
       '/api/session': {
         'project_id': 'fa7f6d7a-0000-4000-8000-000000000001',
@@ -212,7 +212,11 @@ void main() {
       isEmpty,
       reason: 'the host owns the path; a browser cannot open one of its own',
     );
-    expect(transport.sent.map((entry) => entry.$1), ['/api/session']);
+    expect(transport.sent.map((entry) => entry.$1), [
+      '/api/projects/open',
+      '/api/session',
+      '/api/session',
+    ]);
   });
 
   test('ten calls that arrive together attach once', () async {
@@ -276,7 +280,7 @@ void main() {
         '/api/save': {'status': 'saved', 'project_revision': 7},
       });
       final gateway = RemoteProjectGateway(transport: transport);
-      final session = await gateway.openProject('/home/somebody/demo.orproj');
+      final session = await gateway.openProject('');
 
       final saved = await gateway.save(session);
       expect(saved.succeeded, isTrue);
@@ -344,24 +348,15 @@ void main() {
     () async {
       final gateway = _gateway(_RecordingTransport(const {}));
       expect(
-        () => gateway.importMedia(
-          _Session(),
-          ProjectReadModel(
-            projectId: 'a7f1',
-            projectInstanceId: 'b8e2',
-            revision: BigInt.one,
-            name: 'One',
-            dirty: false,
-            descriptorPath: '',
-          ),
-          '/home/somebody/clip.mp4',
+        () => gateway.noSuchMethod(
+          Invocation.method(#aMethodThatIsNotRouted, const []),
         ),
         throwsA(
           isA<UnsupportedError>().having(
             (e) => e.message,
             'message',
             allOf(
-              contains('importMedia'),
+              contains('aMethodThatIsNotRouted'),
               contains('remote-web-shares-the-window'),
             ),
           ),
@@ -370,5 +365,3 @@ void main() {
     },
   );
 }
-
-class _Session implements ProjectSessionHandle {}

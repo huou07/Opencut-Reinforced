@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../screens/editor_media_preview.dart' show mediaDisplayName;
+import '../library/catalogue_bytes.dart';
 import '../support/uuid_v4.dart';
 import '../support/web_surface_origin.dart';
 import 'project_error_message.dart';
@@ -147,7 +148,8 @@ class RemoteProjectSession implements ProjectSessionHandle {
 /// Everything not yet routed through [query] and [command] throws: a browser that
 /// silently did nothing would look like a browser that worked, and the point of
 /// this seam is that the remaining work is visible in one list.
-class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
+class RemoteProjectGateway
+    implements ProjectGateway, WebMediaImportGateway, ProjectSaveAsGateway {
   RemoteProjectGateway({
     required this.transport,
     this.projectId = '',
@@ -174,6 +176,10 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
   /// The name the host reports, which is what the window shows too.
   String name;
 
+  /// Where the active project lives on the host. Empty for a project the host
+  /// opened from bytes.
+  String path = '';
+
   /// Whether the host has unsaved changes, as `/api/session` reports it (the
   /// surface adds `dirty` beside the flattened summary).
   bool dirty;
@@ -194,38 +200,93 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
 
   Future<void> _attach() async {
     try {
-      final session = await transport.get('/api/session');
-      final project = session['project_id'];
-      final instance = session['project_instance_id'];
-      final revision0 = session['project_revision'];
-      if (project is! String || instance is! String || revision0 is! int) {
-        throw const ProjectGatewayException(
-          'WEB_SESSION_UNREADABLE',
-          'the host did not describe the project it has open',
-        );
-      }
-      projectId = project;
-      projectInstanceId = instance;
-      revision = revision0;
-      final reportedName = session['name'];
-      if (reportedName is String) name = reportedName;
-      final reportedDirty = session['dirty'];
-      if (reportedDirty is bool) dirty = reportedDirty;
+      await _refreshSession();
     } catch (_) {
       _attaching = null;
       rethrow;
     }
   }
 
-  /// The host has the project open, so "opening" is attaching to it.
+  /// Reads the host's current session and adopts its identity, revision and
+  /// dirty flag.
   ///
-  /// [path] is the location the host used; a browser cannot open a path of its
-  /// own, so the argument is accepted for the interface's sake and not used to
-  /// reach the file system.
+  /// The handshake copy ages: a command bumps the revision and a save clears the
+  /// dirty flag, and a close flow that read the handshake's `dirty: false` skipped
+  /// the unsaved-changes prompt and sent `/api/close` straight into a
+  /// `WEB_UNSAVED_CHANGES` refusal. `summary()` must therefore ask again rather
+  /// than repeat the first answer.
+  Future<void> _refreshSession() async {
+    final session = await transport.get('/api/session');
+    final project = session['project_id'];
+    final instance = session['project_instance_id'];
+    final revision0 = session['project_revision'];
+    if (project is! String ||
+        project.isEmpty ||
+        instance is! String ||
+        revision0 is! int) {
+      throw const ProjectGatewayException(
+        'WEB_SESSION_UNREADABLE',
+        'the host did not describe the project it has open',
+      );
+    }
+    projectId = project;
+    projectInstanceId = instance;
+    revision = revision0;
+    final reportedName = session['name'];
+    if (reportedName is String) name = reportedName;
+    final reportedPath = session['path'];
+    if (reportedPath is String) path = reportedPath;
+    final reportedDirty = session['dirty'];
+    if (reportedDirty is bool) dirty = reportedDirty;
+  }
+
+  /// Opens a project on the host, then attaches to it.
+  ///
+  /// The browser cannot read the host's disk, but the host process can. An empty
+  /// [path] keeps the old meaning: attach to whatever project the window already
+  /// has open. A real path asks the host to open that file, then the handshake
+  /// reads the project identity the host actually created.
   @override
-  Future<ProjectSessionHandle> openProject(String path) async {
+  Future<ProjectSessionHandle> openProject(String requestedPath) async {
+    _forgetAttachment();
+    if (requestedPath.isNotEmpty) {
+      await transport.post('/api/projects/open', {'path': requestedPath});
+    }
     await ensureAttached();
     return RemoteProjectSession(this);
+  }
+
+  /// Creates a project on the host, then attaches to it.
+  @override
+  Future<ProjectSessionHandle> createProject(
+    String requestedPath,
+    String requestedName,
+  ) async {
+    _forgetAttachment();
+    await transport.post('/api/projects/create', {
+      'path': requestedPath,
+      'name': requestedName,
+    });
+    await ensureAttached();
+    return RemoteProjectSession(this);
+  }
+
+  @override
+  Future<void> saveProjectAs(ProjectSessionHandle session, String path) async {
+    await ensureAttached();
+    await transport.post('/api/projects/save-as', {'path': path});
+  }
+
+  /// Forgets which project this gateway was attached to, so the next call
+  /// performs a fresh handshake instead of reusing a closed session's identity.
+  void _forgetAttachment() {
+    projectId = '';
+    projectInstanceId = '';
+    path = '';
+    revision = 0;
+    name = '';
+    dirty = false;
+    _attaching = null;
   }
 
   /// The timeline's tracks, as the window's own track list draws them.
@@ -1452,7 +1513,7 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
         {'fraction_basis_points': shutterBasisPoints},
       );
     }
-    return ProjectActionResult(succeeded: true, view: await summary(session));
+    return ProjectActionResult(succeeded: true, view: _snapshot());
   }
 
   /// Every sequence the project holds, with its name and its size.
@@ -2286,7 +2347,10 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
       'discard_unsaved': discardUnsaved,
       'discard_recovery_checkpoint': discardRecoveryCheckpoint,
     });
-    if (answer['closed'] == true) return;
+    if (answer['closed'] == true) {
+      _forgetAttachment();
+      return;
+    }
     throw ProjectGatewayException(
       answer['code'] is String
           ? answer['code']! as String
@@ -4479,6 +4543,508 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
     'denominator': time.denominator,
   };
 
+  /// Cleans a source file on the host. This is a file operation, not a project
+  /// edit; the page then imports the returned host path as ordinary media.
+  @override
+  Future<AudioCleanupOutcome> cleanUpAudio(
+    ProjectSessionHandle session, {
+    required String sourcePath,
+    required String destinationPath,
+    int? noiseFloorDb,
+    required int reductionDb,
+  }) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/media/cleanup', {
+      'source_path': sourcePath,
+      'destination_path': destinationPath,
+      'noise_floor_db': noiseFloorDb,
+      'reduction_db': reductionDb,
+    });
+    return AudioCleanupOutcome(
+      succeeded: answer['succeeded'] == true,
+      destination: (answer['destination'] as String?) ?? '',
+      noiseFloorDb: (answer['noise_floor_db'] as num?)?.toInt() ?? 0,
+      reductionDb: (answer['reduction_db'] as num?)?.toInt() ?? 0,
+      bytesWritten: (answer['bytes_written'] as num?)?.toInt() ?? 0,
+      errorCode: (answer['error_code'] as String?) ?? '',
+      message: (answer['message'] as String?) ?? '',
+    );
+  }
+
+  /// Asks the host which bundled catalogue entry a file's bytes are.
+  ///
+  /// This is the Web half of the desktop's `catalogueEntryForFile`: the host owns
+  /// the filesystem and the catalogue, and the page only needs the answer to
+  /// restate or keep the credit a relink records. No match is a normal answer.
+  Future<CatalogueMatch?> catalogueLookup(String path) async {
+    try {
+      final answer = await transport.post('/api/catalogue/lookup', {
+        'path': path,
+      });
+      final value = answer['match'];
+      if (value is! Map) return null;
+      final id = value['id'];
+      final label = value['label'];
+      if (id is! String || id.isEmpty) return null;
+      return CatalogueMatch(
+        id: id,
+        label: label is String && label.isNotEmpty ? label : id,
+      );
+    } on Object {
+      // A relink must not fail because a catalogue lookup could not read the
+      // replacement; the desktop path makes the same choice.
+      return null;
+    }
+  }
+
+  /// Reads the receipt beside a delivered file on the host, comparing it with the
+  /// project this page has open.
+  @override
+  Future<DeliveryReceipt?> deliveryReceipt(
+    ProjectSessionHandle session,
+    String destination,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/export/receipt', {
+      'destination': destination,
+    });
+    final value = answer['receipt'];
+    if (value == null) return null;
+    if (value is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'WEB_RECEIPT_UNREADABLE',
+        'the host did not describe the delivery receipt',
+      );
+    }
+    final differences = <DeliveryDifference>[];
+    final rawDifferences = value['differences'];
+    if (rawDifferences is List) {
+      for (final item in rawDifferences) {
+        if (item is! Map<String, Object?>) continue;
+        differences.add(
+          DeliveryDifference(
+            clipId: _string(item, 'clip_id'),
+            kind: _string(item, 'kind'),
+            track: _integer(item, 'track'),
+            clip: _integer(item, 'clip'),
+          ),
+        );
+      }
+    }
+    final sequenceDifferences = <String>[];
+    final rawSequence = value['sequence_differences'];
+    if (rawSequence is List) {
+      for (final item in rawSequence) {
+        if (item is String) sequenceDifferences.add(item);
+      }
+    }
+    return DeliveryReceipt(
+      path: _string(value, 'path'),
+      sidecar: _string(value, 'sidecar'),
+      clips: _integer(value, 'clips'),
+      digest: _string(value, 'digest'),
+      currentDigest: _string(value, 'current_digest'),
+      belongsToThisProject: _flag(value, 'belongs_to_this_project'),
+      compared: _flag(value, 'compared'),
+      differences: differences,
+      sequenceDifferences: sequenceDifferences,
+    );
+  }
+
+  /// Reads a caption file on the host and returns its import preview.
+  @override
+  Future<ProjectCaptionImportPreview> previewTimelineCaptions(
+    ProjectSessionHandle session,
+    String path,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/captions/preview', {
+      'path': path,
+    });
+    final rawCues = answer['cues'];
+    if (rawCues is! List) {
+      throw const ProjectGatewayException(
+        'CAPTION_PREVIEW_UNREADABLE',
+        'the host did not describe the caption file',
+      );
+    }
+    final cues = <ProjectCaptionCue>[];
+    for (final item in rawCues) {
+      if (item is! Map<String, Object?>) continue;
+      cues.add(
+        ProjectCaptionCue(
+          startMs: BigInt.from(_integer(item, 'start_ms')),
+          endMs: BigInt.from(_integer(item, 'end_ms')),
+          text: _string(item, 'text'),
+        ),
+      );
+    }
+    return ProjectCaptionImportPreview(
+      formatName: _string(answer, 'format_name'),
+      cueCount: BigInt.from(_integer(answer, 'cue_count')),
+      formattingLossCount: BigInt.from(
+        _integer(answer, 'formatting_loss_count'),
+      ),
+      emptyCuesSkipped: BigInt.from(_integer(answer, 'empty_cues_skipped')),
+      maxCaptionTextBytes: BigInt.from(
+        _integer(answer, 'max_caption_text_bytes'),
+      ),
+      cues: cues,
+    );
+  }
+
+  /// Exports the project's caption tracks to a host path.
+  @override
+  Future<ProjectActionResult> exportTimelineCaptions(
+    ProjectSessionHandle session,
+    ProjectReadModel current, {
+    required String path,
+    required ProjectCaptionFileFormat format,
+  }) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/captions/export', {
+      'project_id': current.projectId,
+      'project_instance_id': current.projectInstanceId,
+      'expected_project_revision': current.revision.toInt(),
+      'path': path,
+      'format': format == ProjectCaptionFileFormat.srt ? 'srt' : 'webvtt',
+    });
+    if (answer['succeeded'] != true) {
+      return ProjectActionResult(
+        succeeded: false,
+        errorCode: _string(
+          answer,
+          'error_code',
+          fallback: 'CAPTION_EXPORT_FAILED',
+        ),
+        message: _string(
+          answer,
+          'message',
+          fallback: 'the captions could not be exported',
+        ),
+      );
+    }
+    return ProjectActionResult(
+      succeeded: true,
+      message: _string(answer, 'message', fallback: ''),
+      view: _snapshot(),
+    );
+  }
+
+  /// Relinks every missing source the host can match to the candidate files.
+  @override
+  Future<ProjectMissingMediaRelinkResult> relinkMissingMedia(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    List<String> candidatePaths,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/media/relink-missing', {
+      'project_id': current.projectId,
+      'project_instance_id': current.projectInstanceId,
+      'expected_project_revision': current.revision.toInt(),
+      'candidates': candidatePaths,
+    });
+    final relinked = <String>[];
+    final rawRelinked = answer['relinked'];
+    if (rawRelinked is List) {
+      for (final item in rawRelinked) {
+        if (item is String) relinked.add(item);
+      }
+    }
+    final skipped = <ProjectMissingMediaSkip>[];
+    final rawSkipped = answer['skipped'];
+    if (rawSkipped is List) {
+      for (final item in rawSkipped) {
+        if (item is! Map<String, Object?>) continue;
+        final candidates = <String>[];
+        final rawCandidates = item['candidates'];
+        if (rawCandidates is List) {
+          for (final candidate in rawCandidates) {
+            if (candidate is String) candidates.add(candidate);
+          }
+        }
+        skipped.add(
+          ProjectMissingMediaSkip(
+            mediaId: _string(item, 'media_id'),
+            reason: _string(item, 'reason'),
+            candidates: candidates,
+          ),
+        );
+      }
+    }
+    return ProjectMissingMediaRelinkResult(
+      succeeded: answer['succeeded'] == true,
+      errorCode: _string(answer, 'error_code', fallback: ''),
+      errorMessage: _string(answer, 'error_message', fallback: ''),
+      relinked: relinked,
+      skipped: skipped,
+    );
+  }
+
+  /// The browser asks the host to render and import the catalogue asset.
+  ///
+  /// The local source path has no meaning in a browser; the host chooses the
+  /// library file and calls the same host import door as the desktop workflow.
+  @override
+  Future<ProjectActionResult> importCatalogueAsset(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String source, {
+    required String assetId,
+  }) => importCatalogueAssetFromHost(session, current, assetId);
+
+  /// Renders one bundled catalogue entry on the host and imports it into the open
+  /// project, crediting the asset. The page cannot create the library file itself.
+  Future<ProjectActionResult> importCatalogueAssetFromHost(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String assetId,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/library/import-asset', {
+      'project_id': current.projectId,
+      'project_instance_id': current.projectInstanceId,
+      'expected_project_revision': current.revision.toInt(),
+      'asset_id': assetId,
+    });
+    if (answer['succeeded'] != true) {
+      return ProjectActionResult(
+        succeeded: false,
+        errorCode: _string(
+          answer,
+          'error_code',
+          fallback: 'CATALOGUE_ASSET_FAILED',
+        ),
+        message: _string(
+          answer,
+          'message',
+          fallback: 'the catalogue asset could not be imported',
+        ),
+      );
+    }
+    return ProjectActionResult(
+      succeeded: true,
+      message: _string(answer, 'message', fallback: ''),
+      view: await _refreshSummary(),
+    );
+  }
+
+  /// Turns a code source into an illustration video on the host.
+  @override
+  Future<MotionMaterializationOutcome> materializeIllustration({
+    required String sourcePath,
+    required String destinationPath,
+    required int frameRateNumerator,
+    required int frameRateDenominator,
+    required int width,
+    required int height,
+    required String title,
+  }) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/motion/illustration', {
+      'source_path': sourcePath,
+      'destination_path': destinationPath,
+      'frame_rate_numerator': frameRateNumerator,
+      'frame_rate_denominator': frameRateDenominator,
+      'width': width,
+      'height': height,
+      'title': title,
+    });
+    return MotionMaterializationOutcome(
+      succeeded: answer['succeeded'] == true,
+      destinationPath: _string(
+        answer,
+        'destination_path',
+        fallback: destinationPath,
+      ),
+      frameCount: _integer(answer, 'frame_count', fallback: 0),
+      width: _integer(answer, 'width', fallback: width),
+      height: _integer(answer, 'height', fallback: height),
+      frameRateNumerator: _integer(
+        answer,
+        'frame_rate_numerator',
+        fallback: frameRateNumerator,
+      ),
+      frameRateDenominator: _integer(
+        answer,
+        'frame_rate_denominator',
+        fallback: frameRateDenominator,
+      ),
+      bytesWritten: _integer(answer, 'bytes_written', fallback: 0),
+      errorCode: _string(answer, 'error_code', fallback: ''),
+      message: _string(answer, 'message', fallback: ''),
+    );
+  }
+
+  @override
+  Future<List<ProjectComposition>> listCompositions(
+    ProjectSessionHandle session,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/composition/list', const {});
+    final raw = answer['compositions'];
+    if (raw is! List) {
+      throw const ProjectGatewayException(
+        'COMPOSITION_LIST_UNREADABLE',
+        'the host did not list the compositions',
+      );
+    }
+    return [
+      for (final item in raw)
+        if (item is Map<String, Object?>)
+          ProjectComposition(
+            id: _string(item, 'id'),
+            mediaId: _string(item, 'media_id', fallback: ''),
+            sourceKind: _string(item, 'source_kind'),
+            source: _string(item, 'source'),
+            output: _string(item, 'output'),
+            state: _string(item, 'state'),
+            detail: _string(item, 'detail', fallback: ''),
+            dependencies: _integer(item, 'dependencies', fallback: 0),
+            autoRefresh: _flag(item, 'auto_refresh'),
+          ),
+    ];
+  }
+
+  @override
+  Future<int> compositionFingerprint(ProjectSessionHandle session) async {
+    await ensureAttached();
+    final answer = await transport.post(
+      '/api/composition/fingerprint',
+      const {},
+    );
+    return _integer(answer, 'fingerprint');
+  }
+
+  @override
+  Future<List<ProjectCompositionDependency>> compositionDependencies(
+    ProjectSessionHandle session,
+    String id,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/composition/dependencies', {
+      'id': id,
+    });
+    final raw = answer['dependencies'];
+    if (raw is! List) {
+      throw const ProjectGatewayException(
+        'COMPOSITION_DEPENDENCIES_UNREADABLE',
+        'the host did not describe the composition dependencies',
+      );
+    }
+    return [
+      for (final item in raw)
+        if (item is Map<String, Object?>)
+          ProjectCompositionDependency(
+            path: _string(item, 'path'),
+            digest: _string(item, 'digest'),
+            changed: _flag(item, 'changed'),
+            missing: _flag(item, 'missing'),
+          ),
+    ];
+  }
+
+  @override
+  Future<bool> setCompositionAutoRefresh(
+    ProjectSessionHandle session,
+    String id, {
+    required bool watching,
+  }) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/composition/auto-refresh', {
+      'id': id,
+      'watching': watching,
+    });
+    return _flag(answer, 'watching');
+  }
+
+  @override
+  Future<ProjectExportJob> renderComposition(
+    ProjectSessionHandle session,
+    String id,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/composition/render', {
+      'project_id': projectId,
+      'project_instance_id': projectInstanceId,
+      'id': id,
+    });
+    return _exportJobFrom(answer);
+  }
+
+  @override
+  Future<ProjectExportJob> compositionRenderStatus(
+    ProjectSessionHandle session,
+    String jobId,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/composition/status', {
+      'project_id': projectId,
+      'project_instance_id': projectInstanceId,
+      'job_id': jobId,
+    });
+    return _exportJobFrom(answer);
+  }
+
+  @override
+  Future<ProjectExportJob> cancelCompositionRender(
+    ProjectSessionHandle session,
+    String jobId,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/composition/cancel', {
+      'project_id': projectId,
+      'project_instance_id': projectInstanceId,
+      'job_id': jobId,
+    });
+    return _exportJobFrom(answer);
+  }
+
+  /// Relinks one media item to a host path, optionally restating which catalogue
+  /// asset the replacement is. The host probes the source and dispatches the same
+  /// revision-checked `media.relink` command the desktop bridge uses.
+  Future<ProjectActionResult> _relinkRemote(
+    ProjectReadModel current,
+    String mediaId,
+    String source, {
+    String? assetId,
+  }) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/media/relink', {
+      'project_id': current.projectId,
+      'project_instance_id': current.projectInstanceId,
+      'expected_project_revision': current.revision.toInt(),
+      'media_id': mediaId,
+      'path': source,
+      if (assetId != null && assetId.isNotEmpty) 'asset_id': assetId,
+    });
+    final refreshed = await _refreshSummary();
+    return ProjectActionResult(
+      succeeded: answer['succeeded'] == true,
+      errorCode: (answer['error_code'] as String?) ?? '',
+      message: (answer['message'] as String?) ?? '',
+      view: refreshed,
+    );
+  }
+
+  @override
+  Future<ProjectActionResult> relinkMedia(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String mediaId,
+    String source,
+  ) => _relinkRemote(current, mediaId, source);
+
+  @override
+  Future<ProjectActionResult> relinkCatalogueAsset(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String mediaId,
+    String source, {
+    required String assetId,
+  }) => _relinkRemote(current, mediaId, source, assetId: assetId);
+
   /// Saves the project on the host, and reports the revision the save produced.
   ///
   /// The window's save and the page's save are the same save: `/api/save` runs
@@ -4506,7 +5072,7 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
             : 'the host did not report a save',
       );
     }
-    return ProjectActionResult(succeeded: true, view: await summary(session));
+    return ProjectActionResult(succeeded: true, view: _snapshot());
   }
 
   /// Writes the host's autosave checkpoint, which is what the window's timer does.
@@ -4530,7 +5096,7 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
     }
     final dirty = answer['dirty'];
     if (dirty is bool) this.dirty = dirty;
-    return ProjectActionResult(succeeded: true, view: await summary(session));
+    return ProjectActionResult(succeeded: true, view: _snapshot());
   }
 
   /// The host's announcements, as the window's own event type.
@@ -4836,7 +5402,402 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
     );
     final after = result['after_revision'];
     if (after is int) revision = after;
-    return ProjectActionResult(succeeded: true, view: await summary(session));
+    return ProjectActionResult(succeeded: true, view: _snapshot());
+  }
+
+  /// Sends one transcription request through the application contract.
+  ///
+  /// Start, status and cancel are already application operations on the shared
+  /// host. Keeping them there means the page starts the same job queue, against
+  /// the same revision check, as the desktop speech panel — there is no second
+  /// transcription path for the browser.
+  Future<Map<String, Object?>> _transcriptionRequest(
+    String operation,
+    Map<String, Object?> request,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/query', {
+      'kind': 'transcription',
+      'request': {'operation': operation, 'request': request},
+    });
+    final result = answer['result'];
+    if (result is! Map<String, Object?>) {
+      final code = answer['code'];
+      final message = answer['message'];
+      if (code is String) {
+        throw ProjectGatewayException(
+          code,
+          message is String ? message : 'the host refused transcription',
+        );
+      }
+      throw const ProjectGatewayException(
+        'TRANSCRIPTION_UNREADABLE',
+        'the host answered transcription without a result',
+      );
+    }
+    final status = result['status'];
+    if (status == 'failure') {
+      final body = result['body'];
+      if (body is Map<String, Object?>) {
+        throw ProjectGatewayException(
+          (body['code'] as String?) ?? 'TRANSCRIPTION_FAILED',
+          (body['message'] as String?) ??
+              'the host could not complete the transcription request',
+        );
+      }
+      throw const ProjectGatewayException(
+        'TRANSCRIPTION_FAILED',
+        'the host could not complete the transcription request',
+      );
+    }
+    return result;
+  }
+
+  Map<String, Object?> _transcriptionJobBody(Map<String, Object?> result) {
+    final body = result['body'];
+    if (body is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'TRANSCRIPTION_UNREADABLE',
+        'the host did not describe the transcription job',
+      );
+    }
+    return body;
+  }
+
+  ProjectTranscriptionJob _transcriptionJobFromBody(Map<String, Object?> body) {
+    final completed = body['progress_completed'];
+    final total = body['progress_total'];
+    return ProjectTranscriptionJob(
+      jobId: (body['job_id'] as String?) ?? '',
+      state: (body['state'] as String?) ?? 'queued',
+      progressCompleted: completed is int ? BigInt.from(completed) : null,
+      progressTotal: total is int ? BigInt.from(total) : null,
+      failureMessage: body['failure_message'] as String?,
+    );
+  }
+
+  ProjectTranscriptionModel _transcriptionModelFromJson(
+    Map<String, Object?> value,
+  ) {
+    final size = value['size_bytes'];
+    return ProjectTranscriptionModel(
+      modelId: (value['model_id'] as String?) ?? '',
+      label: (value['label'] as String?) ?? '',
+      version: (value['version'] as String?) ?? '',
+      license: (value['license'] as String?) ?? '',
+      language: (value['language'] as String?) ?? '',
+      sizeBytes: size is num ? BigInt.from(size) : BigInt.zero,
+      source: (value['source'] as String?) ?? '',
+      installed: value['installed'] == true,
+      providerAvailable: value['provider_available'] == true,
+      active: value['active'] == true,
+    );
+  }
+
+  Future<ProjectTranscriptionModel> _transcriptionModelAction(
+    String path,
+    String modelId,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post(path, {'model_id': modelId});
+    final model = answer['model'];
+    if (model is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'TRANSCRIPTION_MODEL_UNREADABLE',
+        'the host did not describe the selected speech model',
+      );
+    }
+    return _transcriptionModelFromJson(model);
+  }
+
+  @override
+  Future<ProjectTranscriptionModel> transcriptionModel(
+    ProjectSessionHandle session,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.get('/api/transcription/model');
+    final model = answer['model'];
+    if (model is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'TRANSCRIPTION_MODEL_UNREADABLE',
+        'the host did not describe the active speech model',
+      );
+    }
+    return _transcriptionModelFromJson(model);
+  }
+
+  @override
+  Future<List<ProjectTranscriptionModel>> transcriptionModels(
+    ProjectSessionHandle session,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.get('/api/transcription/models');
+    final raw = answer['models'];
+    if (raw is! List) {
+      throw const ProjectGatewayException(
+        'TRANSCRIPTION_MODEL_UNREADABLE',
+        'the host did not report its speech models',
+      );
+    }
+    return [
+      for (final item in raw)
+        if (item is Map<String, Object?>) _transcriptionModelFromJson(item),
+    ];
+  }
+
+  @override
+  Future<ProjectTranscriptionModel> selectTranscriptionModel(
+    ProjectSessionHandle session,
+    String modelId,
+  ) => _transcriptionModelAction('/api/transcription/model/select', modelId);
+
+  @override
+  Future<ProjectTranscriptionModel> removeTranscriptionModel(
+    ProjectSessionHandle session,
+    String modelId,
+  ) => _transcriptionModelAction('/api/transcription/model/remove', modelId);
+
+  @override
+  Future<ProjectModelDownload> beginTranscriptionModelDownload(
+    ProjectSessionHandle session,
+    String modelId,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post(
+      '/api/transcription/model/download/begin',
+      {'model_id': modelId},
+    );
+    final size = answer['size_bytes'];
+    return ProjectModelDownload(
+      downloadId: (answer['download_id'] as String?) ?? '',
+      modelId: (answer['model_id'] as String?) ?? '',
+      destination: (answer['destination'] as String?) ?? '',
+      source: (answer['source'] as String?) ?? '',
+      sizeBytes: size is num ? BigInt.from(size) : BigInt.zero,
+      license: (answer['license'] as String?) ?? '',
+    );
+  }
+
+  @override
+  Future<ProjectTranscriptionModel> finishTranscriptionModelDownload(
+    ProjectSessionHandle session,
+    String downloadId,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post(
+      '/api/transcription/model/download/finish',
+      {'download_id': downloadId},
+    );
+    final model = answer['model'];
+    if (model is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'TRANSCRIPTION_MODEL_UNREADABLE',
+        'the host did not describe the installed speech model',
+      );
+    }
+    return _transcriptionModelFromJson(model);
+  }
+
+  @override
+  Future<void> cancelTranscriptionModelDownload(
+    ProjectSessionHandle session,
+    String downloadId,
+  ) async {
+    await ensureAttached();
+    await transport.post('/api/transcription/model/download/cancel', {
+      'download_id': downloadId,
+    });
+  }
+
+  @override
+  Future<ProjectTranscriptionJob> startTranscription(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String mediaId,
+  ) async {
+    final result = await _transcriptionRequest('start', {
+      'project_id': current.projectId,
+      'project_instance_id': current.projectInstanceId,
+      'expected_project_revision': revision,
+      'media_id': mediaId,
+    });
+    return _transcriptionJobFromBody(_transcriptionJobBody(result));
+  }
+
+  @override
+  Future<ProjectTranscriptionJob> transcriptionJob(
+    ProjectSessionHandle session,
+    String jobId,
+  ) async {
+    final result = await _transcriptionRequest('status', {
+      'project_id': projectId,
+      'project_instance_id': projectInstanceId,
+      'job_id': jobId,
+    });
+    return _transcriptionJobFromBody(_transcriptionJobBody(result));
+  }
+
+  @override
+  Future<ProjectTranscriptProposal?> transcriptionProposal(
+    ProjectSessionHandle session,
+    String jobId,
+  ) async {
+    await ensureAttached();
+    final Map<String, Object?> answer;
+    try {
+      answer = await transport.post('/api/transcription/proposal', {
+        'job_id': jobId,
+      });
+    } on ProjectGatewayException catch (error) {
+      if (error.code == 'PROPOSAL_UNAVAILABLE') return null;
+      rethrow;
+    }
+    final proposal = answer['proposal'];
+    if (proposal is! Map<String, Object?>) {
+      throw const ProjectGatewayException(
+        'TRANSCRIPTION_PROPOSAL_UNREADABLE',
+        'the host did not describe the transcript proposal',
+      );
+    }
+    final rawSegments = proposal['segments'];
+    final segments = <ProjectTranscriptSegment>[];
+    if (rawSegments is List) {
+      for (final item in rawSegments) {
+        if (item is! Map<String, Object?>) continue;
+        final start = item['start_ms'];
+        final end = item['end_ms'];
+        final text = item['text'];
+        final confidence = item['confidence'];
+        if (start is! int || end is! int || text is! String) continue;
+        segments.add(
+          ProjectTranscriptSegment(
+            startMs: BigInt.from(start),
+            endMs: BigInt.from(end),
+            text: text,
+            confidence: confidence is num ? confidence.toDouble() : 0.0,
+          ),
+        );
+      }
+    }
+    final revision = proposal['project_revision'];
+    final maxBytes = proposal['max_caption_text_bytes'];
+    return ProjectTranscriptProposal(
+      projectId: (proposal['project_id'] as String?) ?? '',
+      projectRevision: revision is int ? BigInt.from(revision) : BigInt.zero,
+      mediaId: (proposal['media_id'] as String?) ?? '',
+      mediaSha256: (proposal['media_sha256'] as String?) ?? '',
+      providerId: (proposal['provider_id'] as String?) ?? '',
+      modelId: (proposal['model_id'] as String?) ?? '',
+      modelVersion: (proposal['model_version'] as String?) ?? '',
+      modelLicense: (proposal['model_license'] as String?) ?? '',
+      language: (proposal['language'] as String?) ?? '',
+      maxCaptionTextBytes: maxBytes is int
+          ? BigInt.from(maxBytes)
+          : BigInt.zero,
+      segments: segments,
+    );
+  }
+
+  @override
+  Future<void> clearTranscriptionProposal(
+    ProjectSessionHandle session,
+    String jobId,
+  ) async {
+    await ensureAttached();
+    await transport.post('/api/transcription/proposal/clear', {
+      'job_id': jobId,
+    });
+  }
+
+  @override
+  Future<void> cancelTranscription(
+    ProjectSessionHandle session,
+    String jobId,
+  ) async {
+    await _transcriptionRequest('cancel', {
+      'project_id': projectId,
+      'project_instance_id': projectInstanceId,
+      'job_id': jobId,
+    });
+  }
+
+  /// Imports one host file into the open project.
+  ///
+  /// The page can upload bytes, but narration written by the host is already a
+  /// path on the same machine. Importing it by path keeps the file in place and
+  /// runs the same probe and `media.add` command the window runs. The revision
+  /// and dirty flag come from the host's summary because the import answer is
+  /// about a file, not about a project revision.
+  @override
+  Future<ProjectActionResult> importMedia(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    String source,
+  ) async {
+    await ensureAttached();
+    final answer = await transport.post('/api/media/import', {'path': source});
+    final refreshed = await _refreshSummary();
+    return ProjectActionResult(
+      succeeded: answer['succeeded'] == true,
+      errorCode: (answer['error_code'] as String?) ?? '',
+      message: (answer['message'] as String?) ?? '',
+      view: refreshed,
+    );
+  }
+
+  /// Applies reviewed caption cues as one caption track in one command.
+  ///
+  /// The core owns the track/clip construction, so this builds the SAME command
+  /// payload the window's bridge builds and lets the engine validate every cue,
+  /// the caption track pair and the project revision. Empty lines are skipped
+  /// before sending, as the bridge does, and an empty result is refused before
+  /// any project change is attempted.
+  @override
+  Future<ProjectActionResult> importReviewedTimelineCaptions(
+    ProjectSessionHandle session,
+    ProjectReadModel current,
+    List<ProjectCaptionCue> cues,
+  ) async {
+    final clips = <Map<String, Object?>>[];
+    for (final cue in cues) {
+      final text = cue.text.trim();
+      if (text.isEmpty) continue;
+      if (cue.endMs <= cue.startMs) {
+        return const ProjectActionResult(
+          succeeded: false,
+          errorCode: 'CAPTION_TIMING_INVALID',
+          message: 'A caption must end after it starts.',
+        );
+      }
+      final start = ProjectRationalTime(cue.startMs, 1000);
+      final duration = ProjectRationalTime(cue.endMs - cue.startMs, 1000);
+      clips.add({
+        'clip_id': uuidV4(),
+        'timeline_start': _timeArguments(start),
+        'timeline_duration': _timeArguments(duration),
+        'content': _contentArguments({
+          'type': 'caption',
+          'text': text,
+          'formatting': _formattingArguments(
+            ProjectTextFormatting.captionDefaults,
+          ),
+        }),
+        'settings': _settingsArguments(const {
+          'kind': 'visual',
+        }, _visualDefaultSettings),
+      });
+    }
+    if (clips.isEmpty) {
+      return const ProjectActionResult(
+        succeeded: false,
+        errorCode: 'CAPTION_FILE_EMPTY',
+        message: 'At least one caption must contain text.',
+      );
+    }
+    return _actionFromCommand('timeline.captions.import', {
+      'track_id': uuidV4(),
+      'clips': clips,
+    }, session);
   }
 
   /// Imports one file the page read from the person's own disk.
@@ -4888,7 +5849,7 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
     if (reportedDirty is bool) dirty = reportedDirty;
     final reportedName = result['name'];
     if (reportedName is String) name = reportedName;
-    return summary(RemoteProjectSession(this));
+    return _snapshot();
   }
 
   /// The host converts the cut to OTIO and the page saves the text.
@@ -4925,21 +5886,32 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
     );
   }
 
-  /// An imported timeline has to be read from the desktop's disk.
-  ///
-  /// The file a person picks exists on the machine holding the window, not on the
-  /// host that owns the project, and this surface has no way to hand the host a
-  /// path it can read. The sentence says where the work happens rather than
-  /// pretending the page failed.
+  /// The host reads and resolves an OpenTimelineIO file from its own disk; the
+  /// page only names the path.
   @override
   Future<ProjectOtioImport> importOtio(
     ProjectSessionHandle session,
     String path,
   ) async {
-    throw const ProjectGatewayException(
-      'WEB_OTIO_IMPORT_UNSUPPORTED',
-      'Importing a timeline needs a file picker on the machine that owns the project. Use the desktop window.',
+    await ensureAttached();
+    final answer = await transport.post('/api/otio/import', {'path': path});
+    final imported = ProjectOtioImport(
+      tracks: _integer(answer, 'tracks'),
+      clips: _integer(answer, 'clips'),
+      skipped: _integer(answer, 'skipped'),
+      unresolved: [
+        if (answer['unresolved'] case final List items)
+          for (final item in items)
+            if (item is String) item,
+      ],
+      mismatched: [
+        if (answer['mismatched'] case final List items)
+          for (final item in items)
+            if (item is String) item,
+      ],
     );
+    await _refreshSummary();
+    return imported;
   }
 
   /// Asks the window's cache for the picture a library row draws.
@@ -5032,17 +6004,26 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
   ///
   /// [ProjectReadModel.descriptorPath] is empty: it is the host's path for the
   /// file, and every surface that displays it already asks whether it is empty.
+  /// The model the gateway already knows, without another round trip.
+  ///
+  /// Write answers carry the revision (and a save/checkpoint the dirty flag), so
+  /// an internal caller must not re-read `/api/session` after them: a mocked handshake
+  /// would overwrite the answer the host just gave. [summary] still refreshes for a
+  /// caller that needs the host's current truth.
+  ProjectReadModel _snapshot() => ProjectReadModel(
+    projectId: projectId,
+    projectInstanceId: projectInstanceId,
+    revision: BigInt.from(revision),
+    name: name,
+    dirty: dirty,
+    descriptorPath: '',
+  );
+
   @override
   Future<ProjectReadModel> summary(ProjectSessionHandle session) async {
     await ensureAttached();
-    return ProjectReadModel(
-      projectId: projectId,
-      projectInstanceId: projectInstanceId,
-      revision: BigInt.from(revision),
-      name: name,
-      dirty: dirty,
-      descriptorPath: '',
-    );
+    await _refreshSession();
+    return _snapshot();
   }
 
   /// Arguments as JSON can carry them.
@@ -5135,6 +6116,66 @@ class RemoteProjectGateway implements ProjectGateway, WebMediaImportGateway {
     'REMOTE_NO_RESULT',
     'the host answered $id without a result',
   );
+
+  /// Reads whether the host has an unsaved-work checkpoint for [path].
+  @override
+  Future<ProjectRecoveryInspection> inspectRecovery(String projectPath) async {
+    final answer = await transport.get(
+      '/api/recovery?path=${Uri.encodeQueryComponent(projectPath)}',
+    );
+    return _recoveryInspection(answer);
+  }
+
+  /// Applies the checkpoint the host holds for [path].
+  @override
+  Future<ProjectRecoveryActionResult> applyRecovery(String projectPath) async {
+    final answer = await transport.post('/api/recovery/apply', {
+      'path': projectPath,
+    });
+    return _recoveryAction(answer);
+  }
+
+  /// Discards the checkpoint the host holds for [path].
+  @override
+  Future<ProjectRecoveryActionResult> discardRecovery(
+    String projectPath,
+  ) async {
+    final answer = await transport.post('/api/recovery/discard', {
+      'path': projectPath,
+    });
+    return _recoveryAction(answer);
+  }
+
+  ProjectRecoveryInspection _recoveryInspection(Map<String, Object?> answer) {
+    final kind = switch (answer['status']) {
+      'candidate' => ProjectRecoveryKind.candidate,
+      'stale' => ProjectRecoveryKind.stale,
+      'conflict' => ProjectRecoveryKind.conflict,
+      'invalid' => ProjectRecoveryKind.invalid,
+      _ => ProjectRecoveryKind.none,
+    };
+    int number(String key) => answer[key] is int ? answer[key]! as int : 0;
+    String text(String key) =>
+        answer[key] is String ? answer[key]! as String : '';
+    return ProjectRecoveryInspection(
+      kind: kind,
+      projectId: text('project_id'),
+      baseRevision: BigInt.from(number('base_revision')),
+      recoveryRevision: BigInt.from(number('recovery_revision')),
+      recoveryName: text('recovery_name'),
+      conflictReason: text('conflict_reason'),
+      message: text('message'),
+    );
+  }
+
+  ProjectRecoveryActionResult _recoveryAction(Map<String, Object?> answer) =>
+      ProjectRecoveryActionResult(
+        succeeded: answer['succeeded'] == true,
+        changed: answer['changed'] == true,
+        message: answer['message'] is String
+            ? answer['message']! as String
+            : '',
+      );
 
   @override
   dynamic noSuchMethod(Invocation invocation) {

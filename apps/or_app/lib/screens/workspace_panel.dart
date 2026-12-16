@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../design/or_colors.dart';
@@ -459,6 +460,10 @@ String? _workspaceRootFor(
   String projectPath,
   bool Function(String)? hasManifest,
 ) {
+  // A browser has no project filesystem to walk. This lookup runs when a project
+  // opens; its dart:io File probe used to throw as an unhandled future on the web
+  // and surface as a page-level Error on every project switch.
+  if (kIsWeb) return null;
   final looks =
       hasManifest ??
       (String root) =>

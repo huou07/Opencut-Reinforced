@@ -119,16 +119,22 @@ pub fn waveform_png(source: &Path, cancelled: &dyn Fn() -> bool) -> Result<Vec<u
         .decoder()
         .audio()
         .map_err(|_| ArtifactError::Decode)?;
-    let mut source_layout = decoder.ch_layout().clone();
-    if source_layout.mask().is_none() {
-        source_layout = ChannelLayout::default_for_channels(source_layout.channels().max(1));
-    }
+    // The decoder borrows its layout from the codec context. Take an owned copy
+    // before decoding so the resampler and the decoded frames can both use it:
+    // WAV demuxers frequently leave the *frame's* layout unset even though the
+    // stream carries a usable channel count.
+    let source_channels = decoder.ch_layout().channels().max(1);
+    let source_layout = match decoder.ch_layout().mask() {
+        Some(mask) => ChannelLayout::from_mask(mask)
+            .unwrap_or_else(|| ChannelLayout::default_for_channels(source_channels)),
+        None => ChannelLayout::default_for_channels(source_channels),
+    };
     if source_layout.mask().is_none() {
         return Err(ArtifactError::Decode);
     }
     let mut resampler = resampling::Context::get2(
         decoder.format(),
-        source_layout,
+        source_layout.clone(),
         decoder.rate(),
         Sample::F32(SampleType::Packed),
         ChannelLayout::MONO,
@@ -149,6 +155,17 @@ pub fn waveform_png(source: &Path, cancelled: &dyn Fn() -> bool) -> Result<Vec<u
             continue;
         }
         while decoder.receive_frame(&mut decoded).is_ok() {
+            // A WAV demuxer frequently leaves the decoded frame's channel layout
+            // unset even though the stream carries a usable channel count. The
+            // resampler was built for the layout resolved above, so give the frame
+            // that same layout instead of failing every frame and reporting the
+            // recording as having no audio at all.
+            if decoded.ch_layout().mask().is_none() {
+                decoded.set_ch_layout(source_layout.clone());
+            }
+            if decoded.rate() == 0 {
+                decoded.set_rate(decoder.rate());
+            }
             let mut converted = frame::Audio::empty();
             if resampler.run(&decoded, &mut converted).is_err() {
                 continue;
@@ -158,6 +175,12 @@ pub fn waveform_png(source: &Path, cancelled: &dyn Fn() -> bool) -> Result<Vec<u
     }
     let _ = decoder.send_eof();
     while decoder.receive_frame(&mut decoded).is_ok() {
+        if decoded.ch_layout().mask().is_none() {
+            decoded.set_ch_layout(source_layout.clone());
+        }
+        if decoded.rate() == 0 {
+            decoded.set_rate(decoder.rate());
+        }
         let mut converted = frame::Audio::empty();
         if resampler.run(&decoded, &mut converted).is_err() {
             continue;

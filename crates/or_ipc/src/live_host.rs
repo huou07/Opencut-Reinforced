@@ -131,9 +131,16 @@ impl From<ProjectFileSessionError> for LiveProjectHostError {
 }
 
 /// One Rust-owned project session shared by in-process access and local IPC.
+///
+/// Clones are two surfaces of the SAME host: they share the project state, the
+/// event stream and the one IPC listener. The listener is boxed so that closing
+/// the project from either surface stops IPC for both, while dropping an
+/// ordinary handle clone does not silently take the endpoint away from the
+/// surface that is still editing.
+#[derive(Clone)]
 pub struct LiveProjectHost {
     shared: Arc<Mutex<LiveProjectHostState>>,
-    server: Option<LocalIpcServer>,
+    server: Arc<Mutex<Option<LocalIpcServer>>>,
 }
 
 impl LiveProjectHost {
@@ -178,13 +185,16 @@ impl LiveProjectHost {
         motion_handler: Option<Arc<dyn MotionMaterializeHandler>>,
         transcription_handler: Option<Arc<dyn TranscriptionRequestHandler>>,
     ) -> Result<Self, LiveProjectHostError> {
-        let mut host = Self::in_process_with_runtimes(
+        let host = Self::in_process_with_runtimes(
             session,
             export_handler,
             motion_handler,
             transcription_handler,
         );
-        host.server = Some(LocalIpcServer::start_shared(
+        *host
+            .server
+            .lock()
+            .map_err(|_| LiveProjectHostError::LockPoisoned)? = Some(LocalIpcServer::start_shared(
             Arc::clone(&host.shared),
             descriptor_path,
         )?);
@@ -213,7 +223,7 @@ impl LiveProjectHost {
                 motion_handler,
                 transcription_handler,
             ),
-            server: None,
+            server: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -313,9 +323,11 @@ impl LiveProjectHost {
     }
 
     pub fn descriptor_path(&self) -> Option<PathBuf> {
-        self.server
-            .as_ref()
-            .map(|server| server.descriptor_path().to_path_buf())
+        self.server.lock().ok().and_then(|server| {
+            server
+                .as_ref()
+                .map(|server| server.descriptor_path().to_path_buf())
+        })
     }
 
     pub fn subscribe_events(
@@ -328,13 +340,13 @@ impl LiveProjectHost {
     }
 
     /// Stops IPC and releases this host only after the caller permits any dirty discard.
-    pub fn shutdown(&mut self, discard_unsaved: bool) -> Result<(), LiveProjectHostError> {
+    pub fn shutdown(&self, discard_unsaved: bool) -> Result<(), LiveProjectHostError> {
         self.shutdown_with_recovery_policy(discard_unsaved, false)
     }
 
     /// Stops IPC, optionally removing only this session's matching recovery snapshot.
     pub fn shutdown_with_recovery_policy(
-        &mut self,
+        &self,
         discard_unsaved: bool,
         discard_recovery_checkpoint: bool,
     ) -> Result<(), LiveProjectHostError> {
@@ -354,7 +366,9 @@ impl LiveProjectHost {
                 state.publish(ProjectHostEventKind::SessionClosing);
             }
         }
-        self.server.take();
+        if let Ok(mut server) = self.server.lock() {
+            server.take();
+        }
         Ok(())
     }
 
@@ -493,6 +507,7 @@ pub(crate) fn shared_host_state(
 /// the application contract (`ApplicationRequest`/`ApplicationResponse`) for
 /// edits and queries, and the session verbs (`save`, `checkpoint`, `is_dirty`)
 /// that are not application operations.
+#[derive(Clone)]
 pub struct SharedProjectHost {
     shared: Arc<Mutex<LiveProjectHostState>>,
 }
@@ -546,7 +561,7 @@ impl SharedProjectHost {
     pub fn borrowed_host(&self) -> LiveProjectHost {
         LiveProjectHost {
             shared: Arc::clone(&self.shared),
-            server: None,
+            server: Arc::new(Mutex::new(None)),
         }
     }
 

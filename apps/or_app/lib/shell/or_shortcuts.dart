@@ -42,6 +42,10 @@ class SaveProjectIntent extends Intent {
   const SaveProjectIntent();
 }
 
+class SaveProjectAsIntent extends Intent {
+  const SaveProjectAsIntent();
+}
+
 class UndoProjectIntent extends Intent {
   const UndoProjectIntent();
 }

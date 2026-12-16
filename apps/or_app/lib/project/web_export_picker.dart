@@ -1,3 +1,5 @@
+import 'package:web/web.dart' as web;
+
 import 'project_file_picker.dart';
 import 'export_profile.dart';
 import 'remote_project_gateway.dart';
@@ -20,9 +22,11 @@ class WebExportPicker implements ProjectFilePicker {
 
   final RemoteProjectTransport _transport;
 
-  /// Export is the only thing a page can pick: everything else needs a native path.
+  /// The host owns the files, but the host process can still create and open a
+  /// project at a path the person types here. The native file dialog is what a
+  /// page lacks, not project lifecycle.
   @override
-  bool get isSupported => false;
+  bool get isSupported => true;
 
   @override
   bool get supportsMediaImport => true;
@@ -74,42 +78,120 @@ class WebExportPicker implements ProjectFilePicker {
   // Everything below needs a native file picker the page does not have. Each
   // throws rather than answering an empty list, because a caller that received
   // "no files" would report a cancel instead of naming the missing capability.
+  /// Asks for a project path on the host.
+  ///
+  /// The browser cannot browse the host's filesystem, so the real host path is
+  /// the one input a browser dialog can collect. The host validates the path
+  /// itself and answers with its own project error when it is not a project.
   @override
-  Future<String?> openProjectPath() async =>
-      _unsupported('open a project path');
+  Future<String?> openProjectPath() async {
+    final value = web.window.prompt(
+      'Open a project on the host — enter the full path to a .orproj file:',
+      '',
+    );
+    final path = value?.trim() ?? '';
+    return path.isEmpty ? null : path;
+  }
 
   @override
   Future<String> restoreRecentProject(
     String path, {
     String? documentUri,
-  }) async => _unsupported('restore a project from a host path');
+  }) async => path;
 
   @override
   String? projectDocumentUriFor(String path) => null;
 
   @override
-  Future<List<String>> openMediaSources() async =>
-      _unsupported('pick media on the host');
+  Future<List<String>> openMediaSources() async {
+    final value = web.window.prompt(
+      'Enter the replacement media file path on the host:',
+      '',
+    );
+    final path = value?.trim() ?? '';
+    return path.isEmpty ? const [] : [path];
+  }
 
   @override
-  Future<List<String>> openMediaFolderSources() async =>
-      _unsupported('pick a media folder on the host');
+  Future<List<String>> openMediaFolderSources() async {
+    final value = web.window.prompt(
+      'Import media from a host folder — enter the full folder path:',
+      '',
+    );
+    final folder = value?.trim() ?? '';
+    if (folder.isEmpty) return const [];
+    final answer = await _transport.post('/api/media/folder', {'path': folder});
+    final paths = answer['paths'];
+    if (paths is! List) return const [];
+    return [
+      for (final path in paths)
+        if (path is String && path.isNotEmpty) path,
+    ];
+  }
+
+  /// Asks where on the host the new project should be written.
+  ///
+  /// The host supplies the starting directory so a browser never has to guess the
+  /// user's home, and the person can still edit the absolute path before creating.
+  @override
+  Future<String?> saveProjectPath({required String suggestedName}) async {
+    var initial = 'OR Projects/$suggestedName';
+    try {
+      final answer = await _transport.get(
+        '/api/projects/suggested-path?name=${Uri.encodeQueryComponent(suggestedName)}',
+      );
+      final path = answer['path'];
+      if (path is String && path.isNotEmpty) initial = path;
+    } catch (_) {}
+    final value = web.window.prompt(
+      'Save this project on the host — enter the full path:',
+      initial,
+    );
+    final path = value?.trim() ?? '';
+    return path.isEmpty ? null : path;
+  }
+
+  /// Asks for a caption file on the host: a browser cannot browse the host disk,
+  /// but it can name the file the host should read.
+  @override
+  Future<String?> openCaptionFile() async {
+    final value = web.window.prompt(
+      'Open captions on the host — enter the full path to a .srt or .vtt file:',
+      '',
+    );
+    final path = value?.trim() ?? '';
+    return path.isEmpty ? null : path;
+  }
 
   @override
-  Future<String?> saveProjectPath({required String suggestedName}) async =>
-      _unsupported('choose where the host saves a project');
+  Future<String?> openTimelineFile() async {
+    final value = web.window.prompt(
+      'Import a timeline on the host — enter the full path to an .otio file:',
+      '',
+    );
+    final path = value?.trim() ?? '';
+    return path.isEmpty ? null : path;
+  }
 
+  /// Asks for a host folder and has the host list its files. The relink matcher
+  /// compares these paths against every missing source, so the page does not need
+  /// to walk the folder or turn it into file URIs.
   @override
-  Future<String?> openCaptionFile() async =>
-      _unsupported('pick a caption file on the host');
-
-  @override
-  Future<String?> openTimelineFile() async =>
-      _unsupported('pick a timeline on the host');
-
-  @override
-  Future<List<String>> openMediaFolderPaths() async =>
-      _unsupported('list a host folder for relinking');
+  Future<List<String>> openMediaFolderPaths() async {
+    final value = web.window.prompt(
+      'Relink missing media from a host folder — enter the full folder path:',
+      '',
+    );
+    final folder = value?.trim() ?? '';
+    if (folder.isEmpty) return const [];
+    final answer = await _transport.post('/api/media/folder', {'path': folder});
+    final paths = answer['paths'];
+    if (paths is! List) return const [];
+    return [
+      for (final path in paths)
+        if (path is String && path.isNotEmpty) path,
+    ];
+  }
 
   @override
   Future<String?> openCompanionInput({
@@ -120,9 +202,34 @@ class WebExportPicker implements ProjectFilePicker {
   @override
   Future<void> cleanupCaptionFile(String path) async {}
 
+  /// Suggests a path beside the open project, just as export does, and then lets
+  /// the person name the host path for the caption file.
   @override
-  Future<String?> saveCaptionPath({required String suggestedName}) async =>
-      _unsupported('choose where the host saves captions');
+  Future<String?> saveCaptionPath({required String suggestedName}) async {
+    var defaultPath = suggestedName;
+    try {
+      final session = await _transport.get('/api/session');
+      final path = session['path'];
+      if (path is String && path.isNotEmpty) {
+        final separator = path.contains('\\') && !path.contains('/')
+            ? '\\'
+            : '/';
+        final slash = path.lastIndexOf(separator);
+        if (slash > 0) {
+          defaultPath = '${path.substring(0, slash)}$separator$suggestedName';
+        }
+      }
+    } on Object {
+      // Without a project path the prompt still lets the person type an absolute
+      // caption destination.
+    }
+    final value = web.window.prompt(
+      'Save captions on the host — enter the full output path:',
+      defaultPath,
+    );
+    final captionPath = value?.trim() ?? '';
+    return captionPath.isEmpty ? null : captionPath;
+  }
 
   @override
   Future<void> publishCaptionPath(String path) async {}

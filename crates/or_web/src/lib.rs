@@ -8,16 +8,20 @@
 //! responder over the project's own media URIs and a frame relay in front of the
 //! application's preview runtime.
 
+mod assistant;
 mod http;
 mod server;
+mod tts;
 
+pub use assistant::{AssistantService, app_support_root};
 pub use http::{
     MAX_BODY_BYTES, MAX_HEAD_BYTES, MAX_UPLOAD_BYTES, RangeError, Request, RequestError, Response,
     content_type_for, parse_range, percent_decode, read_request, write_response,
 };
 pub use server::{
-    FrameError, FrameRequest, LoudnessCorrectionSnapshot, MediaArtifact, MediaArtifactHandler,
-    MediaArtifactOutcome, MediaImportHandler, MediaImportOutcome, PreviewFrameHandler,
-    PreviewStateSnapshot, PreviewTrackingHandler, PreviewTransitionHandler, TransportAction,
-    WebServer, WebServerConfig, WebServerError, WebServerStatus,
+    AssistantTarget, FrameError, FrameRequest, LoudnessCorrectionSnapshot, MediaArtifact,
+    MediaArtifactHandler, MediaArtifactOutcome, MediaImportHandler, MediaImportOutcome,
+    PreviewFrameHandler, PreviewStateSnapshot, PreviewTrackingHandler, PreviewTransitionHandler,
+    TransportAction, WebProjectActions, WebProjectHosting, WebProjectSurface, WebServer,
+    WebServerConfig, WebServerError, WebServerStatus, WebTranscriptionControl,
 };

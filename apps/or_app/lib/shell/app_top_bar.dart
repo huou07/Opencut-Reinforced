@@ -28,6 +28,7 @@ class AppTopBar extends StatelessWidget {
     this.onRedo,
     this.onRenameProject,
     this.onSaveProject,
+    this.onSaveProjectAs,
     this.onCloseProject,
   });
 
@@ -59,6 +60,7 @@ class AppTopBar extends StatelessWidget {
   final VoidCallback? onRedo;
   final VoidCallback? onRenameProject;
   final VoidCallback? onSaveProject;
+  final VoidCallback? onSaveProjectAs;
   final VoidCallback? onCloseProject;
 
   @override
@@ -275,6 +277,8 @@ class AppTopBar extends StatelessWidget {
                         onRenameProject?.call();
                       case 'save':
                         onSaveProject?.call();
+                      case 'saveas':
+                        onSaveProjectAs?.call();
                       case 'undo':
                         onUndo?.call();
                       case 'redo':
@@ -292,6 +296,11 @@ class AppTopBar extends StatelessWidget {
                       value: 'save',
                       enabled: dirty,
                       child: const Text('Save now'),
+                    ),
+                    PopupMenuItem(
+                      value: 'saveas',
+                      enabled: onSaveProjectAs != null,
+                      child: const Text('Save as…'),
                     ),
                     PopupMenuItem(
                       value: 'undo',

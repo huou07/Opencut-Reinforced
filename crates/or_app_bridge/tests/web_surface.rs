@@ -8,10 +8,24 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use or_app_bridge::api::project::{ProjectHostHandle, create_project};
 use or_scratch::Scratch;
+
+static WEB_SURFACE_LOCK: Mutex<()> = Mutex::new(());
+
+/// These tests share one process-wide server by product design, so they cannot
+/// run concurrently and each starts from a stopped workspace.
+fn web_surface_test_guard() -> MutexGuard<'static, ()> {
+    let guard = WEB_SURFACE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    or_app_bridge::api::web_surface::reset_web_surface_for_tests()
+        .expect("the test surface resets");
+    guard
+}
 
 struct Fixture {
     scratch: Scratch,
@@ -93,6 +107,7 @@ fn post(port: u16, path: &str, body: &[u8]) -> Reply {
 
 #[test]
 fn the_bridge_starts_and_stops_the_surface_and_reports_where_it_is() {
+    let _web = web_surface_test_guard();
     let fixture = Fixture::new("lifecycle");
     let stopped = fixture.handle.web_surface_state().unwrap();
     assert!(!stopped.running);
@@ -117,6 +132,7 @@ fn the_bridge_starts_and_stops_the_surface_and_reports_where_it_is() {
 
 #[test]
 fn starting_twice_returns_the_running_surface_rather_than_binding_again() {
+    let _web = web_surface_test_guard();
     let fixture = Fixture::new("twice");
     let state = fixture
         .handle
@@ -132,6 +148,7 @@ fn starting_twice_returns_the_running_surface_rather_than_binding_again() {
 
 #[test]
 fn a_bind_to_an_unusable_address_is_refused_with_a_code() {
+    let _web = web_surface_test_guard();
     let fixture = Fixture::new("bad-host");
     let error = fixture
         .handle
@@ -142,6 +159,7 @@ fn a_bind_to_an_unusable_address_is_refused_with_a_code() {
 
 #[test]
 fn an_edit_over_http_changes_the_project_the_handle_reads() {
+    let _web = web_surface_test_guard();
     let fixture = Fixture::new("edit");
     let port = fixture.start();
     let before = fixture.handle.summary().expect("the host answers");
@@ -173,6 +191,7 @@ fn an_edit_over_http_changes_the_project_the_handle_reads() {
 
 #[test]
 fn the_page_and_its_two_assets_are_served_from_the_binary() {
+    let _web = web_surface_test_guard();
     let fixture = Fixture::new("assets");
     let port = fixture.start();
     for (path, content_type) in [
@@ -193,6 +212,7 @@ fn the_page_and_its_two_assets_are_served_from_the_binary() {
 
 #[test]
 fn saving_over_http_writes_the_project_file() {
+    let _web = web_surface_test_guard();
     let fixture = Fixture::new("save");
     let port = fixture.start();
     let summary = fixture.handle.summary().unwrap();
@@ -227,6 +247,7 @@ fn saving_over_http_writes_the_project_file() {
 
 #[test]
 fn the_frame_relay_answers_for_a_real_project() {
+    let _web = web_surface_test_guard();
     let fixture = Fixture::new("frame");
     let port = fixture.start();
     // Revision zero with no clips: the runtime has nothing to draw, which it says
@@ -249,6 +270,7 @@ fn the_frame_relay_answers_for_a_real_project() {
 
 #[test]
 fn a_malformed_request_is_refused_rather_than_dropped() {
+    let _web = web_surface_test_guard();
     let fixture = Fixture::new("malformed");
     let port = fixture.start();
     let reply = request(
@@ -263,6 +285,7 @@ fn a_malformed_request_is_refused_rather_than_dropped() {
 
 #[test]
 fn a_tiff_and_an_exr_upload_become_library_media() {
+    let _web = web_surface_test_guard();
     // The page's import door is this route: the browser streams the bytes, the
     // host writes them beside the project and runs the window's own import. TIFF
     // and OpenEXR joined the import profile with the FFmpeg decoders, so this

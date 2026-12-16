@@ -70,6 +70,66 @@ pub struct ProjectHostHandle {
     pub(crate) web_surface: std::sync::Mutex<super::web_surface::WebSurfaceSlot>,
 }
 
+/// Sigil for the one live host of a project path inside this process.
+static OPEN_PROJECTS: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, ProjectHostHandle>>> =
+    std::sync::OnceLock::new();
+
+fn project_key(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| {
+        if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            std::env::current_dir()
+                .unwrap_or_else(|_| PathBuf::from("."))
+                .join(path)
+        }
+    })
+}
+
+/// Registers the one live host for a project so both surfaces reach the same
+/// session. The browser and the desktop tab are two views of one document, not
+/// two holders of one file: two sessions would each validate against their own
+/// stale base and the second save would silently overwrite the first.
+fn register_open_project(handle: &ProjectHostHandle) {
+    let cloned = handle.clone();
+    if let Ok(mut open) = OPEN_PROJECTS
+        .get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+        .lock()
+    {
+        open.insert(project_key(&handle.project_path), cloned);
+    }
+}
+
+/// The live host for this path, when this process already has one.
+///
+/// A closed or poisoned host is dropped from the registry here, so a path that
+/// was closed on one surface reopens from disk on the other instead of handing
+/// back a session that answers `SessionClosing` forever.
+pub(crate) fn shared_project_handle(path: &Path) -> Option<ProjectHostHandle> {
+    let candidate = OPEN_PROJECTS
+        .get()
+        .and_then(|registry| registry.lock().ok())
+        .and_then(|open| open.get(&project_key(path)).cloned());
+    let handle = candidate?;
+    if handle.host.describe().is_err() {
+        unregister_open_project(path);
+        return None;
+    }
+    Some(handle)
+}
+
+pub(crate) fn unregister_shared_project(path: &Path) {
+    unregister_open_project(path);
+}
+
+fn unregister_open_project(path: &Path) {
+    if let Some(registry) = OPEN_PROJECTS.get()
+        && let Ok(mut open) = registry.lock()
+    {
+        open.remove(&project_key(path));
+    }
+}
+
 /// The composition links beside one project, judged by their sources alone.
 ///
 /// A free function rather than a method body so the states are assertable without a
@@ -357,6 +417,9 @@ pub fn create_project(path: String, name: String) -> Result<ProjectHostHandle, P
 }
 
 pub fn open_project(path: String) -> Result<ProjectHostHandle, ProjectBridgeError> {
+    if let Some(handle) = shared_project_handle(Path::new(&path)) {
+        return Ok(handle);
+    }
     let session = ProjectFileSession::open(Path::new(&path)).map_err(project_session_error)?;
     start_project_host(session)
 }
@@ -380,7 +443,7 @@ fn start_project_host(
     start_host(session, true)
 }
 
-fn start_host(
+pub(crate) fn start_host(
     session: ProjectFileSession,
     start_ipc: bool,
 ) -> Result<ProjectHostHandle, ProjectBridgeError> {
@@ -429,7 +492,7 @@ fn start_host(
             )
         }
     };
-    Ok(ProjectHostHandle {
+    let handle = ProjectHostHandle {
         host,
         project_path,
         media_artifact_service: create_media_artifact_service().map(std::sync::Arc::new),
@@ -437,7 +500,9 @@ fn start_host(
         preview_runtime,
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         web_surface: std::sync::Mutex::new(super::web_surface::WebSurfaceSlot::stopped()),
-    })
+    };
+    register_open_project(&handle);
+    Ok(handle)
 }
 
 /// Bridges the runtime transcription service onto the IPC application contract.
@@ -661,6 +726,23 @@ pub(crate) fn transcription_service_failure(
     };
     TranscriptionResponse::Failure(TranscriptionFailure::new(code, error.to_string()))
 }
+impl Clone for ProjectHostHandle {
+    fn clone(&self) -> Self {
+        // A surface owns its own media cache reader, but the session, its IPC
+        // listener, its event stream, its preview clock and its speech service
+        // are the project's one set.
+        Self {
+            host: self.host.clone(),
+            project_path: self.project_path.clone(),
+            media_artifact_service: create_media_artifact_service().map(std::sync::Arc::new),
+            transcription_service: self.transcription_service.clone(),
+            preview_runtime: std::sync::Arc::clone(&self.preview_runtime),
+            #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+            web_surface: std::sync::Mutex::new(super::web_surface::WebSurfaceSlot::stopped()),
+        }
+    }
+}
+
 impl Drop for ProjectHostHandle {
     fn drop(&mut self) {
         // The surface is a reader of this project, so it stops before the project
@@ -2044,6 +2126,37 @@ impl ProjectHostHandle {
         }
     }
 
+    /// Saves the live project, then writes an independent copy at another path.
+    ///
+    /// The live host keeps its current file; the window then opens the copy as
+    /// its own project. That is what makes Save As a normal edit target instead
+    /// of a one-way export: the original remains on disk and the copy stays
+    /// editable as a project.
+    pub fn save_as(&self, destination: String) -> ProjectActionResult {
+        let destination_path = PathBuf::from(&destination);
+        if destination_path.as_os_str().is_empty() {
+            return action_error(ProjectBridgeError {
+                code: "PROJECT_SAVE_AS_FAILED".to_owned(),
+                message: "A Save As path is required.".to_owned(),
+            });
+        }
+        if destination_path == self.project_path {
+            return self.save();
+        }
+        if let Err(error) = self.host.save() {
+            return action_error(host_error(error));
+        }
+        match copy_project_file(&self.project_path, &destination_path) {
+            Ok(()) => ProjectActionResult {
+                succeeded: true,
+                error_code: String::new(),
+                message: format!("Project saved as {}.", destination_path.display()),
+                view: self.project_view().ok(),
+            },
+            Err(error) => action_error(error),
+        }
+    }
+
     pub fn autosave_checkpoint(&self) -> ProjectActionResult {
         match self.host.autosave_checkpoint() {
             Ok(written) => ProjectActionResult {
@@ -2322,6 +2435,7 @@ impl ProjectHostHandle {
                         view: None,
                     };
                 }
+                unregister_open_project(&self.project_path);
                 ProjectActionResult {
                     succeeded: true,
                     error_code: String::new(),
@@ -4866,6 +4980,79 @@ fn action_operation_error(error: OperationError) -> ProjectActionResult {
         message: error.to_string(),
         view: None,
     }
+}
+
+/// Writes a project file copy atomically, without touching the live session.
+///
+/// A Save As that stops halfway must not leave a half-written project at the
+/// destination: the destination is replaced only after the temp copy is
+/// complete. The temp file lives beside the destination so the rename is local
+/// to one filesystem.
+pub(crate) fn copy_project_file(
+    source: &Path,
+    destination: &Path,
+) -> Result<(), ProjectBridgeError> {
+    if !destination.is_absolute() {
+        return Err(ProjectBridgeError {
+            code: "PROJECT_SAVE_AS_FAILED".to_owned(),
+            message: format!(
+                "the Save As location {} is not an absolute path",
+                destination.display()
+            ),
+        });
+    }
+    let Some(parent) = destination.parent() else {
+        return Err(ProjectBridgeError {
+            code: "PROJECT_SAVE_AS_FAILED".to_owned(),
+            message: format!(
+                "the Save As location {} has no parent directory",
+                destination.display()
+            ),
+        });
+    };
+    if !parent.is_dir() {
+        return Err(ProjectBridgeError {
+            code: "PROJECT_SAVE_AS_FAILED".to_owned(),
+            message: format!("the Save As folder {} does not exist", parent.display()),
+        });
+    }
+    if destination.is_dir() {
+        return Err(ProjectBridgeError {
+            code: "PROJECT_SAVE_AS_FAILED".to_owned(),
+            message: format!(
+                "the Save As location {} is a folder, not a project file",
+                destination.display()
+            ),
+        });
+    }
+    let Some(file_name) = destination.file_name() else {
+        return Err(ProjectBridgeError {
+            code: "PROJECT_SAVE_AS_FAILED".to_owned(),
+            message: format!(
+                "the Save As location {} has no file name",
+                destination.display()
+            ),
+        });
+    };
+    static NEXT_SAVE_AS_TEMP: AtomicU64 = AtomicU64::new(0);
+    let temp = parent.join(format!(
+        ".{}.save-as-{}-{}.tmp",
+        file_name.to_string_lossy(),
+        std::process::id(),
+        NEXT_SAVE_AS_TEMP.fetch_add(1, Ordering::Relaxed)
+    ));
+    let written = fs::copy(source, &temp).and_then(|_| fs::rename(&temp, destination));
+    if let Err(error) = written {
+        let _ = fs::remove_file(&temp);
+        return Err(ProjectBridgeError {
+            code: "PROJECT_SAVE_AS_FAILED".to_owned(),
+            message: format!(
+                "the project could not be saved as {}: {error}",
+                destination.display()
+            ),
+        });
+    }
+    Ok(())
 }
 
 pub(crate) fn action_error(error: ProjectBridgeError) -> ProjectActionResult {

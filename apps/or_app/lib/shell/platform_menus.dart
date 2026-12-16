@@ -22,6 +22,7 @@ class PlatformMenus extends StatelessWidget {
     required this.onNewProject,
     required this.onOpenProject,
     required this.onSaveProject,
+    this.onSaveProjectAs,
     required this.onExport,
     required this.onExportOtio,
     required this.onUndo,
@@ -55,6 +56,7 @@ class PlatformMenus extends StatelessWidget {
   final VoidCallback onNewProject;
   final VoidCallback onOpenProject;
   final VoidCallback onSaveProject;
+  final VoidCallback? onSaveProjectAs;
   final VoidCallback onExport;
 
   /// Writes the cut as OpenTimelineIO, the format another editor imports.
@@ -121,6 +123,15 @@ class PlatformMenus extends StatelessWidget {
         'Save',
         shortcut: const SingleActivator(LogicalKeyboardKey.keyS, meta: true),
         onSelected: canEditProject ? onSaveProject : null,
+      ),
+      _OrMenuAction(
+        'Save As…',
+        shortcut: const SingleActivator(
+          LogicalKeyboardKey.keyS,
+          meta: true,
+          shift: true,
+        ),
+        onSelected: canEditProject ? onSaveProjectAs : null,
       ),
       _OrMenuAction(
         'Import Media…',

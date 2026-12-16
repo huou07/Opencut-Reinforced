@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../design/or_colors.dart';
@@ -14,6 +15,7 @@ import 'local_tts_service.dart';
 import 'narration_settings.dart';
 import 'narration_settings_dialog.dart';
 import 'record_voice_dialog.dart';
+import 'voiceover_factory.dart';
 import 'voiceover_service.dart';
 
 /// Collects a script and runs offline narration into the open project.
@@ -54,7 +56,7 @@ class VoiceoverDialog extends StatefulWidget {
 class _VoiceoverDialogState extends State<VoiceoverDialog> {
   final TextEditingController _script = TextEditingController();
   late final VoiceoverService _voiceover =
-      widget.voiceover ?? VoiceoverService();
+      widget.voiceover ?? createVoiceoverService();
   final CloudTtsService _cloud = CloudTtsService();
   late final LocalTtsService _local = widget.localTts ?? LocalTtsService();
   late final NarrationSettingsStore _settings =
@@ -152,7 +154,10 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
     // if the local catalog is the only one this machine can answer.
     setState(() {
       _saved = saved;
-      _provider = saved.provider;
+      // A browser cannot start or listen to a loopback TTS engine; the host owns
+      // those voices. Only the host-backed installed voice source is offered on
+      // the page, even if a desktop's saved preference names a local server.
+      _provider = kIsWeb ? 'system' : saved.provider;
       _cloudVoiceId = saved.cloudVoiceId;
       _azureRegion = saved.azureRegion;
       _rate = saved.rate.toDouble();
@@ -179,7 +184,9 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
         _voices = voices;
         _voice = preferred;
       });
-      _checkTtsEngine();
+      // The page has no local engine to inspect. Calling the manager's dart:io
+      // check here used to reject an unawaited future and surface as a page error.
+      if (!kIsWeb) _checkTtsEngine();
     } on VoiceoverException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } on Object catch (error) {
@@ -220,6 +227,7 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
 
   Future<void> _setProvider(String provider) async {
     if (provider == _provider) return;
+    if (kIsWeb && provider != 'system') return;
     if (_provider == 'local' && _localVoiceId.isNotEmpty) {
       _localSelection = _localVoiceId;
     }
@@ -1007,7 +1015,8 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    for (final source in _voiceSources)
+                    for (final source
+                        in (kIsWeb ? const ['system'] : _voiceSources))
                       ChoiceChip(
                         key: ValueKey('voiceover-provider-$source'),
                         label: Text(_voiceSourceLabel(source)),
@@ -1078,11 +1087,12 @@ class _VoiceoverDialogState extends State<VoiceoverDialog> {
                               : _previewVoice,
                           child: Text(_previewing ? 'Speaking…' : 'Preview'),
                         ),
-                        TextButton(
-                          key: const ValueKey('voiceover-manage-voices'),
-                          onPressed: _busy ? null : _openVoiceSettings,
-                          child: const Text('Voice settings…'),
-                        ),
+                        if (!kIsWeb)
+                          TextButton(
+                            key: const ValueKey('voiceover-manage-voices'),
+                            onPressed: _busy ? null : _openVoiceSettings,
+                            child: const Text('Voice settings…'),
+                          ),
                       ],
                     ),
                 ] else if (_provider == 'local') ...[

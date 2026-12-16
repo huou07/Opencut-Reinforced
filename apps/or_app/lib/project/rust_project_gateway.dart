@@ -9,7 +9,8 @@ import 'package:or_viewer_texture/or_viewer_texture.dart';
 
 import 'project_gateway.dart';
 
-class RustProjectGateway implements ProjectGateway {
+class RustProjectGateway
+    implements ProjectGateway, DetachedWebSurfaceGateway, ProjectSaveAsGateway {
   const RustProjectGateway();
 
   /// Runs one bridge call and turns the bridge's own exception into the window's.
@@ -39,6 +40,14 @@ class RustProjectGateway implements ProjectGateway {
   }
 
   @override
+  Future<void> saveProjectAs(ProjectSessionHandle session, String path) async {
+    final result = await _host(session).saveAs(destination: path);
+    if (!result.succeeded) {
+      throw ProjectGatewayException(result.errorCode, result.message);
+    }
+  }
+
+  @override
   Future<ProjectSessionHandle> openProject(String path) async {
     try {
       return _RustProjectSession(await rust.openProject(path: path));
@@ -56,6 +65,25 @@ class RustProjectGateway implements ProjectGateway {
     try {
       return _webState(
         await _host(session).startWebSurface(host: host, port: port),
+      );
+    } on rust.ProjectBridgeError catch (error) {
+      throw ProjectGatewayException(error.code, error.message);
+    }
+  }
+
+  /// Starts the browser surface while the window has no project open.
+  ///
+  /// The Web page must be able to create its first project itself, so the socket
+  /// is not tied to a live session. The same global runtime later receives the
+  /// project through the page's own lifecycle routes.
+  @override
+  Future<ProjectWebSurfaceState> startDetachedWebSurface({
+    required String host,
+    required int port,
+  }) async {
+    try {
+      return _webState(
+        await rust.startWebSurfaceDetached(host: host, port: port),
       );
     } on rust.ProjectBridgeError catch (error) {
       throw ProjectGatewayException(error.code, error.message);

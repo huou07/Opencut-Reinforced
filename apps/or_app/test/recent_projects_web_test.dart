@@ -1,48 +1,42 @@
 // What a browser offers in place of an index of files.
 //
-// `@TestOn('browser')` because the store the browser picks is the web one. The VM
-// lanes (`test/recent_projects_test.dart`) cover the file the native target writes;
-// this covers the decision that a page cannot remember a path it cannot open.
+// Paths now name projects the host itself can open, so the web store keeps the
+// same list the native store does. localStorage gives that list back after a
+// reload; the host still validates every path when a row is opened.
 @TestOn('browser')
 library;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/project/recent_projects_factory_web.dart';
+import 'package:web/web.dart' as web;
 
 void main() {
-  test(
-    'a browser offers the window\'s own project, and nothing else',
-    () async {
-      final store = defaultRecentProjectStore();
-      final rows = await store.load();
+  setUp(() {
+    web.window.localStorage.removeItem('or.recent-projects.v1');
+  });
 
-      expect(
-        rows,
-        hasLength(1),
-        reason: 'a page cannot offer a file it cannot open',
-      );
-      expect(rows.single.name, HostWindowProjectStore.rowName);
-      expect(
-        rows.single.path,
-        isEmpty,
-        reason: 'attaching is not a file open, so there is no path to show',
-      );
-    },
-  );
-
-  test('recording a path keeps the one row', () async {
+  test('a browser remembers the projects it has opened', () async {
     final store = defaultRecentProjectStore();
+    expect(await store.load(), isEmpty);
+
+    await store.record(path: '/home/somebody/demo.orproj', name: 'Demo');
+    final rows = await store.load();
+
+    expect(rows, hasLength(1));
+    expect(rows.single.path, '/home/somebody/demo.orproj');
+    expect(rows.single.name, 'Demo');
+  });
+
+  test('recording a path updates the row rather than duplicating it', () async {
+    final store = defaultRecentProjectStore();
+    await store.record(path: '/home/somebody/demo.orproj', name: 'Demo');
     final after = await store.record(
       path: '/home/somebody/demo.orproj',
-      name: 'Demo',
+      name: 'Demo renamed',
     );
 
     expect(after, hasLength(1));
-    expect(
-      after.single.path,
-      isEmpty,
-      reason: 'a path the page cannot open is not a project the page can offer',
-    );
-    expect((await store.load()).single.name, HostWindowProjectStore.rowName);
+    expect(after.single.name, 'Demo renamed');
+    expect((await store.load()).single.name, 'Demo renamed');
   });
 }

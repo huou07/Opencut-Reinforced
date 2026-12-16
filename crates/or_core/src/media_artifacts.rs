@@ -584,10 +584,12 @@ impl MediaArtifactService {
             };
             let code = result.err();
             *lock_value(&body_failure) = code;
-            if code.is_some() {
-                Err(JobFailure::new())
-            } else {
-                Ok(())
+            match code {
+                Some(code) => Err(JobFailure::with_code(
+                    code.as_str(),
+                    "the media picture could not be made",
+                )),
+                None => Ok(()),
             }
         };
         let completion = move |job_state| {

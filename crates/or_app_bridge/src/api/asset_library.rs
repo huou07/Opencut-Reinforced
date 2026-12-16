@@ -121,6 +121,50 @@ pub fn catalogue_entry_for_digest(sha256: String, bytes: u64) -> Option<String> 
         .map(|entry| entry.id.to_owned())
 }
 
+/// A catalogue entry whose recorded bytes a file on this machine actually is.
+///
+/// This mirrors the desktop's `catalogueEntryForFile`: only a file whose length
+/// matches an entry with a recorded digest is read, and the digest then names
+/// the entry. A Web relink can therefore state the same credit the desktop
+/// would, without the browser needing a core or filesystem of its own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CatalogueMatchView {
+    pub id: String,
+    pub label: String,
+}
+
+/// Answers which catalogue entry a file's bytes are, using the host's own file
+/// access and the catalogue's recorded length and digest. `None` when the file
+/// cannot be read, no entry records its length, or its bytes are no catalogue
+/// asset.
+pub fn catalogue_match_for_file(path: String) -> Option<CatalogueMatchView> {
+    let length = std::fs::metadata(&path).ok()?.len();
+    if length == 0 {
+        return None;
+    }
+    let candidates: Vec<AssetEntryView> = search_asset_library(AssetQuery {
+        text: String::new(),
+        kind: String::new(),
+        commercial_only: false,
+    })
+    .into_iter()
+    .filter(|entry| !entry.sha256.is_empty() && entry.bytes == length)
+    .collect();
+    if candidates.is_empty() {
+        return None;
+    }
+    let bytes = std::fs::read(&path).ok()?;
+    let digest = or_core::sha256_hex(&bytes);
+    let id = catalogue_entry_for_digest(digest, length)?;
+    let label = candidates
+        .iter()
+        .find(|entry| entry.id == id)
+        .map(|entry| entry.label.clone())
+        .filter(|label| !label.is_empty())
+        .unwrap_or_else(|| id.clone());
+    Some(CatalogueMatchView { id, label })
+}
+
 /// The licence question a shipping decision asks, in one sentence.
 ///
 /// Answered from the decomposed fields rather than the label, which is what makes

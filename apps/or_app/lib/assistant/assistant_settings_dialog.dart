@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../design/or_colors.dart';
@@ -82,6 +83,14 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
 
   Future<void> _detect() async {
     if (_detecting) return;
+    if (kIsWeb) {
+      setState(() {
+        _detection =
+            'Harness detection and the workspace are resolved by the host for '
+            'this page.';
+      });
+      return;
+    }
     setState(() => _detecting = true);
     final current = widget.controller.settings;
     // Detect for the harness the dropdown is showing, not for the preferred
@@ -139,6 +148,7 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
   };
 
   Future<void> _pickWorkspace() async {
+    if (kIsWeb) return;
     final path = await getDirectoryPath(
       confirmButtonText: 'Use workspace',
       initialDirectory: _workspace.text,

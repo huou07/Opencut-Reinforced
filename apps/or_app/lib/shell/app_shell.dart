@@ -43,6 +43,7 @@ import '../project/project_file_picker.dart';
 import '../project/recent_projects.dart';
 import '../project/duplicate_route.dart';
 import '../project/project_gateway.dart';
+import '../project/remote_project_gateway.dart';
 import '../project/web_media_import.dart';
 import '../project/source_path.dart';
 import '../project/timeline_clip_clipboard.dart';
@@ -257,6 +258,8 @@ const Map<ShortcutActivator, Intent> _alwaysShortcuts = {
   OrCommandActivator(LogicalKeyboardKey.keyO): OpenProjectIntent(),
   OrCommandActivator(LogicalKeyboardKey.comma): OpenSettingsIntent(),
   OrCommandActivator(LogicalKeyboardKey.keyS): SaveProjectIntent(),
+  OrCommandActivator(LogicalKeyboardKey.keyS, shift: true):
+      SaveProjectAsIntent(),
   OrCommandActivator(LogicalKeyboardKey.keyE): ExportProjectIntent(),
   OrCommandActivator(LogicalKeyboardKey.keyA, shift: true):
       ShowAssistantIntent(),
@@ -1201,6 +1204,7 @@ class _AppShellState extends State<AppShell> {
       onExitRequested: _onExitRequested,
     );
     unawaited(_loadRecentProjects());
+    if (!kIsWeb) unawaited(_serveRemoteWebAtLaunch());
     if (widget.initialProjectPath != null) {
       unawaited(_openInitialProject());
     } else {
@@ -1345,6 +1349,12 @@ class _AppShellState extends State<AppShell> {
               SaveProjectIntent: CallbackAction<SaveProjectIntent>(
                 onInvoke: (_) {
                   if (!orTextFieldHasFocus()) unawaited(_saveProject());
+                  return null;
+                },
+              ),
+              SaveProjectAsIntent: CallbackAction<SaveProjectAsIntent>(
+                onInvoke: (_) {
+                  if (!orTextFieldHasFocus()) unawaited(_saveProjectAs());
                   return null;
                 },
               ),
@@ -1594,6 +1604,7 @@ class _AppShellState extends State<AppShell> {
                 onNewProject: _createProject,
                 onOpenProject: _openProject,
                 onSaveProject: _saveProject,
+                onSaveProjectAs: _saveProjectAs,
                 onExport: () => unawaited(_startExport()),
                 onExportOtio: () => unawaited(_exportOtio()),
                 onImportOtio: () => unawaited(_importOtio()),
@@ -1691,6 +1702,7 @@ class _AppShellState extends State<AppShell> {
                           onRedo: editor ? _redoProject : null,
                           onRenameProject: editor ? _renameProject : null,
                           onSaveProject: editor ? _saveProject : null,
+                          onSaveProjectAs: editor ? _saveProjectAs : null,
                           onCloseProject: editor && !_busy
                               ? _closeProject
                               : null,
@@ -2338,6 +2350,10 @@ class _AppShellState extends State<AppShell> {
       if (_activeSession != null) ...[
         CommandPaletteAction(label: 'Save Project', onSelected: _saveProject),
         CommandPaletteAction(
+          label: 'Save Project As…',
+          onSelected: () => unawaited(_saveProjectAs()),
+        ),
+        CommandPaletteAction(
           label: 'Rename Project',
           onSelected: _renameProject,
         ),
@@ -2419,7 +2435,7 @@ class _AppShellState extends State<AppShell> {
               label: 'Export Timeline as OTIO…',
               onSelected: () => unawaited(_exportOtio()),
             ),
-          if (_activeSession != null && !kIsWeb)
+          if (_activeSession != null)
             CommandPaletteAction(
               label: 'Import Timeline from OTIO…',
               onSelected: () => unawaited(_importOtio()),
@@ -3091,8 +3107,7 @@ class _AppShellState extends State<AppShell> {
         EditStyleSource(
           mediaId: item.mediaId,
           frames: (duration.secondsForDisplay * fps).round(),
-          hasVideo:
-              item.firstVideoDuration != null || item.videoDetails != null,
+          hasVideo: item.hasVideo,
           label: label,
         ),
       );
@@ -3248,7 +3263,7 @@ class _AppShellState extends State<AppShell> {
     if (facts == null || !mounted) return;
     final media = [
       for (final item in facts.items)
-        if (item.firstVideoDuration != null || item.videoDetails != null)
+        if (item.hasVideo)
           AgentPlanMedia(
             mediaId: item.mediaId,
             label: facts.labels[item.mediaId] ?? item.mediaId,
@@ -3810,6 +3825,31 @@ class _AppShellState extends State<AppShell> {
     if (session == null || _activeProject == null) {
       return 'Open a project first: "$name" is added to the open project.';
     }
+    if (widget.projectGateway is RemoteProjectGateway) {
+      String? failure;
+      final updated = await _runProjectAction((session, _) async {
+        final current = await widget.projectGateway.summary(session);
+        if (!mounted || !identical(session, _activeSession)) {
+          return const ProjectActionResult(
+            succeeded: false,
+            errorCode: 'PROJECT_CLOSING',
+            message: 'The project is closing.',
+          );
+        }
+        setState(() => _activeProject = current);
+        return (widget.projectGateway as RemoteProjectGateway)
+            .importCatalogueAssetFromHost(session, current, id);
+      }, onFailure: (message) => failure = message);
+      if (updated == null) {
+        return failure ?? 'The $kind could not be added.';
+      }
+      setState(
+        () => _projectNotice =
+            '$name added to the media library. Drag it onto a track.',
+      );
+      _select(AppDestination.editorPreview);
+      return null;
+    }
     File file;
     try {
       final directory = await _soundLibraryDirectory();
@@ -3937,6 +3977,12 @@ class _AppShellState extends State<AppShell> {
     if (path == _activeProjectPath) {
       _openWorkspace();
       return;
+    }
+    // A browser surface has one active host project behind it, so opening another
+    // project is a switch rather than a second tab. Leave the current project the
+    // same way the desktop does — save or confirm — before the host switches.
+    if (kIsWeb && _activeSession != null) {
+      if (!await _leaveCurrentProject() || !mounted) return;
     }
     final recovery = await _prepareRecovery(path);
     if (!recovery.proceed || !mounted) return;
@@ -4194,15 +4240,42 @@ class _AppShellState extends State<AppShell> {
   /// person looks for it, the Settings row, which reads the core's own state. A
   /// notice here would be a message about a surface they did not ask for at the
   /// moment they asked to open a project.
+  /// Starts the browser surface while the window is still at Home.
+  ///
+  /// The Web interface has to be able to create its first project without the
+  /// desktop having one open first. The surface therefore runs with an empty
+  /// workspace; the first project the page creates fills it. A project later
+  /// opened in the window seeds the same surface when the workspace is empty.
+  Future<void> _serveRemoteWebAtLaunch() async {
+    final gateway = widget.projectGateway;
+    if (gateway is! DetachedWebSurfaceGateway) return;
+    final detached = gateway as DetachedWebSurfaceGateway;
+    try {
+      final settings = await _editorSettingsStore.load();
+      if (!settings.remoteWebAutoStart) return;
+      if (!mounted) return;
+      final state = await detached.startDetachedWebSurface(
+        host: '0.0.0.0',
+        port: settings.remoteWebPort,
+      );
+      if (!mounted || !state.running) return;
+    } on ProjectGatewayException {
+      // The Settings row names why the socket is down; Home still works.
+    } catch (_) {
+      // A platform with no embedded surface can still be a desktop editor.
+    }
+  }
+
   Future<void> _serveRemoteWebIfPreferred(ProjectSessionHandle session) async {
     try {
       final settings = await _editorSettingsStore.load();
       if (!settings.remoteWebAutoStart) return;
-      // The core answers with the port it bound, so a taken port is its refusal
-      // to make and not a second guess here.
-      final state = await widget.projectGateway.webSurfaceState(session);
-      if (state.running) return;
       if (!mounted) return;
+      // A server started at Home is already listening when the window opens a
+      // project. Returning early on that state left the browser workspace at
+      // Home while the desktop edited the project. `startWebSurface` seeds the
+      // running workspace with this host and only binds when none is running;
+      // the core still answers with the port it actually bound.
       await widget.projectGateway.startWebSurface(
         session,
         host: '0.0.0.0',
@@ -4383,9 +4456,9 @@ class _AppShellState extends State<AppShell> {
       if (intended) _sessionBeingClosed = null;
       _clearActiveProject(session);
       if (kIsWeb) {
-        // Nothing here can release the host's closing state or choose the next
-        // project; the page's job is to come back when the host serves one.
-        unawaited(reloadPageWhenSessionReady());
+        // The page now owns project lifecycle: the closed project is gone and
+        // Home is the right place to choose the next one. The periodic host
+        // watch still notices a process that actually went away.
         return;
       }
       if (!intended) {
@@ -4531,6 +4604,71 @@ class _AppShellState extends State<AppShell> {
     setState(() => _projectNotice = notice);
     if (notice != null) {
       _showUnavailable(notice);
+    }
+  }
+
+  /// Saves the open project and switches the window to the new copy.
+  ///
+  /// The host writes the copy but keeps its current file; opening the copy then
+  /// makes it the edit target, so a failed open leaves the original untouched
+  /// and the copy complete on disk. The original tab is closed only after the
+  /// copy is in front, and only because the Save As just saved it.
+  Future<void> _saveProjectAs() async {
+    if (!_checkFileLifecycleAvailable()) return;
+    final session = _activeSession;
+    final current = _activeProject;
+    final oldPath = _activeProjectPath;
+    if (session == null || current == null || oldPath == null) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
+    final gateway = widget.projectGateway;
+    if (gateway is! ProjectSaveAsGateway) {
+      _showUnavailable(
+        'Saving a project copy is not available on this surface.',
+      );
+      return;
+    }
+    final saveAs = gateway as ProjectSaveAsGateway;
+    final destination = await widget.projectFilePicker.saveProjectPath(
+      suggestedName: fileNameOf(oldPath),
+    );
+    if (destination == null || !mounted) return;
+    final path = _withProjectExtension(destination);
+    if (path == oldPath) {
+      await _saveProject();
+      return;
+    }
+    _announceSlowSave();
+    try {
+      setState(() => _busy = true);
+      await saveAs.saveProjectAs(session, path);
+      if (!mounted || !identical(session, _activeSession)) return;
+      // The save event updates the model asynchronously; ask once so the next
+      // step does not decide the old project is dirty merely because the shell
+      // has not handled that event yet.
+      final view = await widget.projectGateway.summary(session);
+      if (!mounted || !identical(session, _activeSession)) return;
+      setState(() {
+        _activeProject = view;
+        _tabs = _tabs.update(
+          oldPath,
+          (tab) => tab.copyWith(name: view.name, dirty: view.dirty),
+        );
+      });
+      await _openProjectPath(path);
+      if (!mounted) return;
+      if (!kIsWeb) await _closeTab(oldPath);
+    } on ProjectGatewayException catch (error) {
+      _showProjectError(error);
+    } on ProjectSafStorageException catch (error) {
+      _showUnavailable(error.message);
+    } catch (_) {
+      _showUnavailable('The project could not be saved as a copy.');
+    } finally {
+      _stopSaveNotice();
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -5108,7 +5246,7 @@ class _AppShellState extends State<AppShell> {
       _refuseWhileRunning();
       return;
     }
-    if (media.audioDetails == null) {
+    if (!media.hasAudio) {
       _showUnavailable(
         'Choose media with an audio stream to generate captions.',
       );
@@ -8314,13 +8452,6 @@ class _AppShellState extends State<AppShell> {
       _refuseWhileRunning();
       return;
     }
-    if (kIsWeb) {
-      _showUnavailable(
-        'Importing a timeline needs a file picker on the machine that owns the project; '
-        'this page follows the project the desktop window has open.',
-      );
-      return;
-    }
     setState(() => _busy = true);
     try {
       final path = await widget.projectFilePicker.openTimelineFile();
@@ -8414,7 +8545,7 @@ class _AppShellState extends State<AppShell> {
         if (!mounted || !identical(session, _activeSession)) {
           return (imported: false, failure: null, aborted: true);
         }
-        if (Platform.isAndroid) {
+        if (!kIsWeb && Platform.isAndroid) {
           final failure = await registerAndroidMediaSource(
             source,
             register: OrViewerTexture.registerMediaSourceForImport,
@@ -8478,15 +8609,44 @@ class _AppShellState extends State<AppShell> {
     required bool folder,
   }) async {
     final gateway = widget.projectGateway;
-    if (gateway is! WebMediaImportGateway) {
-      _showUnavailable('This surface cannot import media.');
+    if (folder) {
+      List<String> sources;
+      try {
+        sources = await widget.projectFilePicker.openMediaFolderSources();
+      } catch (_) {
+        _showUnavailable('A media folder could not be selected.');
+        return;
+      }
+      if (sources.isEmpty || !mounted || !identical(session, _activeSession)) {
+        return;
+      }
+      _importCancelled = false;
+      var imported = 0;
+      String? failure;
+      for (final source in sources) {
+        if (!mounted || !identical(session, _activeSession)) break;
+        _setImportStatus('Importing $source…');
+        final updated = await _runProjectAction(
+          (session, current) =>
+              gateway.importMedia(session, current, source),
+          onFailure: (message) => failure = message,
+        );
+        if (updated == null) break;
+        imported += 1;
+      }
+      _setImportStatus(null);
+      if (!mounted) return;
+      if (imported > 0) {
+        _showUnavailable(
+          imported == 1 ? 'Imported 1 file.' : 'Imported $imported files.',
+        );
+      } else if (failure != null) {
+        _showUnavailable(failure!);
+      }
       return;
     }
-    if (folder) {
-      _showUnavailable(
-        'A whole folder is imported in the desktop app; the browser imports the '
-        'files you choose.',
-      );
+    if (gateway is! WebMediaImportGateway) {
+      _showUnavailable('This surface cannot import media.');
       return;
     }
     List<BrowserPickedFile> picked;
@@ -8551,26 +8711,29 @@ class _AppShellState extends State<AppShell> {
       _showUnavailable('This item has no readable source path to clean up.');
       return;
     }
-    Directory directory;
-    try {
-      final resolved =
-          await (widget.audioCleanupDirectory ??
-              getApplicationSupportDirectory)();
-      directory = Directory(
-        '${resolved.path}${Platform.pathSeparator}audio-cleanup',
-      );
-      // Synchronous on purpose: this is one mkdir, and awaiting real filesystem
-      // I/O here leaves the continuation parked in a widget test's fake async zone.
-      directory.createSync(recursive: true);
-    } catch (_) {
-      _showUnavailable('A folder for the cleaned audio is unavailable.');
-      return;
+    var destination = '';
+    if (!kIsWeb) {
+      Directory directory;
+      try {
+        final resolved =
+            await (widget.audioCleanupDirectory ??
+                getApplicationSupportDirectory)();
+        directory = Directory(
+          '${resolved.path}${Platform.pathSeparator}audio-cleanup',
+        );
+        // Synchronous on purpose: this is one mkdir, and awaiting real filesystem
+        // I/O here leaves the continuation parked in a widget test's fake async zone.
+        directory.createSync(recursive: true);
+      } catch (_) {
+        _showUnavailable('A folder for the cleaned audio is unavailable.');
+        return;
+      }
+      if (!mounted || !identical(session, _activeSession)) return;
+      final name = fileNameOf(sourcePath);
+      destination =
+          '${directory.path}${Platform.pathSeparator}'
+          '${DateTime.now().millisecondsSinceEpoch}-$name.cleaned.wav';
     }
-    if (!mounted || !identical(session, _activeSession)) return;
-    final name = fileNameOf(sourcePath);
-    final destination =
-        '${directory.path}${Platform.pathSeparator}'
-        '${DateTime.now().millisecondsSinceEpoch}-$name.cleaned.wav';
 
     AudioCleanupOutcome outcome;
     try {
@@ -8741,7 +8904,7 @@ class _AppShellState extends State<AppShell> {
       _showUnavailable('Select exactly one replacement media file.');
       return;
     }
-    if (Platform.isAndroid) {
+    if (!kIsWeb && Platform.isAndroid) {
       try {
         if (!await OrViewerTexture.setMediaSources(sources)) {
           _showUnavailable('Android media access could not be opened.');
@@ -8764,7 +8927,13 @@ class _AppShellState extends State<AppShell> {
     // the app only called the relink that says nothing.
     final replacement = sources.single;
     final recorded = item.assetId;
-    final match = await widget.catalogueLookup(replacement);
+    // On the Web the gateway is the host's client: ask the host, which owns the
+    // filesystem and the catalogue, rather than a browser File that dart:io
+    // cannot open. Desktop and test surfaces keep their injected lookup.
+    final lookup = widget.projectGateway is RemoteProjectGateway
+        ? (widget.projectGateway as RemoteProjectGateway).catalogueLookup
+        : widget.catalogueLookup;
+    final match = await lookup(replacement);
     if (!mounted || !identical(session, _activeSession)) return;
     final restated = match != null && match.id != recorded;
     final settled = await _runProjectAction((session, current) {
@@ -9710,18 +9879,6 @@ class _AppShellState extends State<AppShell> {
   }
 
   Future<void> _closeProject() async {
-    if (kIsWeb) {
-      // Closing from the page sets the host's closing flag through the route it
-      // shares with this flow, and the window that owns the host has no way to
-      // release it afterwards: /api/session kept answering WEB_SESSION_CLOSING
-      // and only a restart reopened a project (measured 2026-12-14).
-      _showUnavailable(
-        'Closing needs the window that owns the project: close it there and '
-        'the page returns to its Home. The page follows the project that window '
-        'has open.',
-      );
-      return;
-    }
     if (_busy) {
       _refuseWhileRunning();
       return;
@@ -9943,6 +10100,17 @@ class _AppShellState extends State<AppShell> {
           (tab) => tab.copyWith(name: view.name),
         );
       });
+      // A restored or re-selected tab is a project the person returned to, so it
+      // belongs in Recent Projects like one opened from the picker. Launch restore
+      // activates tabs without passing through _startProject; without this write
+      // the Home screen lost the host project after a restart. A project opened
+      // from bytes has no host path, so skip it instead of recording host://open.
+      final recentPath = _activeProjectPath;
+      if (recentPath != null &&
+          recentPath.isNotEmpty &&
+          !recentPath.startsWith('host://')) {
+        unawaited(_recordRecentProject(recentPath, view.name));
+      }
       // Clearing the page and stopping at the summary left the panel empty with the
       // word "Import a video…" in it: the library of a project that plainly has one
       // was never read again. Reading only the summary was the defect — a tab switch

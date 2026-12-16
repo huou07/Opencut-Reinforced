@@ -11,10 +11,13 @@ use std::time::Duration;
 
 use or_core::{
     ApplicationRequest, ApplicationResponse, MediaSourceRef, QueryEnvelope, QueryResult,
+    RecoveryApplyOutcome, RecoveryConflictReason, RecoveryInspection, apply_project_recovery,
+    discard_project_recovery, inspect_project_recovery,
 };
 use or_ipc::{ProjectHostEventKind, SharedProjectHost};
 use std::str::FromStr;
 
+use crate::assistant::AssistantService;
 use crate::http::{
     ByteRange, READ_TIMEOUT, RangeError, Request, RequestError, Response, WRITE_CHUNK,
     content_type_for, copy_body_to, parse_range, read_body, read_head, write_response,
@@ -81,6 +84,416 @@ impl fmt::Display for WebServerError {
 }
 
 impl std::error::Error for WebServerError {}
+
+/// Every door a live project opens to the browser, captured together.
+///
+/// A server can outlive one project: the page is allowed to create, open,
+/// save and close projects on this host, so a request cannot assume the host it
+/// was started with is still the one in front. Each request takes this snapshot
+/// and uses it for the whole request, so an edit can never read a project from
+/// one session and write it into another.
+#[derive(Clone)]
+pub struct WebProjectSurface {
+    pub host: SharedProjectHost,
+    pub frames: Option<Arc<dyn PreviewFrameHandler>>,
+    pub imports: Option<Arc<dyn MediaImportHandler>>,
+    pub artifacts: Option<Arc<dyn MediaArtifactHandler>>,
+    pub transitions: Option<Arc<dyn PreviewTransitionHandler>>,
+    pub tracking: Option<Arc<dyn PreviewTrackingHandler>>,
+    pub transcription: Option<Arc<dyn WebTranscriptionControl>>,
+    /// Project-wide file and composition actions that are not application queries.
+    pub actions: Option<Arc<dyn WebProjectActions>>,
+    /// The local IPC endpoint of the SAME host, when it serves one.
+    ///
+    /// The assistant's MCP server attaches through this endpoint. It is not a
+    /// second project: the endpoint fronts the session this surface already
+    /// owns, so an agent edit observes the same revision as a browser edit.
+    pub descriptor_path: Option<PathBuf>,
+}
+
+/// The live project an assistant session should edit, named for the host that
+/// owns it. `None` from [`WebProjectHosting::assistant_target`] means the
+/// socket is at Home: the assistant can still chat, but it has no project
+/// tools until a project opens.
+#[derive(Clone, Debug, Default)]
+pub struct AssistantTarget {
+    pub descriptor_path: Option<PathBuf>,
+    pub project_path: Option<PathBuf>,
+    pub project_name: String,
+}
+
+/// The speech-model catalog and its download lifecycle, owned by the app crate.
+///
+/// Start/status/proposal/cancel already travel through the application
+/// contract. The catalog is not an application request: selecting a model and
+/// finishing a download write the user's model folder, not the project. A page
+/// therefore needs this narrow door to the same service the window's picker
+/// uses, and nothing here may make its own copy of the catalog.
+pub trait WebTranscriptionControl: Send + Sync {
+    fn model(&self) -> serde_json::Value;
+    fn models(&self) -> Vec<serde_json::Value>;
+    fn select(&self, model_id: &str) -> Result<serde_json::Value, FrameError>;
+    fn remove(&self, model_id: &str) -> Result<serde_json::Value, FrameError>;
+    fn begin_download(&self, model_id: &str) -> Result<serde_json::Value, FrameError>;
+    fn finish_download(&self, download_id: &str) -> Result<serde_json::Value, FrameError>;
+    fn cancel_download(&self, download_id: &str) -> Result<(), FrameError>;
+    fn proposal(&self, job_id: &str) -> Result<Option<serde_json::Value>, FrameError>;
+    fn clear_proposal(&self, job_id: &str) -> Result<(), FrameError>;
+}
+
+/// The project-wide actions that are file operations or host services rather
+/// than application queries: cleaning a source file, relinking a moved one.
+///
+/// `or_web` owns the HTTP shape; the application crate owns the real operations.
+/// The default methods make a surface that has no such work fail honestly rather
+/// than pretending the action succeeded.
+pub trait WebProjectActions: Send + Sync {
+    fn clean_audio(
+        &self,
+        source: &str,
+        destination: Option<&str>,
+        noise_floor_db: Option<i32>,
+        reduction_db: u32,
+    ) -> Result<serde_json::Value, FrameError> {
+        let _ = (source, destination, noise_floor_db, reduction_db);
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot clean audio files".to_owned(),
+        })
+    }
+
+    fn relink_media(
+        &self,
+        project_id: &str,
+        project_instance_id: &str,
+        expected_revision: u64,
+        media_id: &str,
+        source: &str,
+        asset_id: Option<&str>,
+    ) -> Result<serde_json::Value, FrameError> {
+        let _ = (
+            project_id,
+            project_instance_id,
+            expected_revision,
+            media_id,
+            source,
+            asset_id,
+        );
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot relink media".to_owned(),
+        })
+    }
+
+    /// Which bundled catalogue entry the bytes at [path] are, if any. The answer
+    /// is the same catalogue rule the desktop applies; no browser file access is
+    /// needed because this side holds the filesystem.
+    fn catalogue_lookup(&self, path: &str) -> Result<serde_json::Value, FrameError> {
+        let _ = path;
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot look up catalogue assets".to_owned(),
+        })
+    }
+
+    /// Reads a caption file from the host's disk and returns the same import
+    /// preview the desktop dialog shows before anything is added to the project.
+    fn preview_timeline_captions(&self, path: &str) -> Result<serde_json::Value, FrameError> {
+        let _ = path;
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot read caption files".to_owned(),
+        })
+    }
+
+    /// Writes the project's captions into an SRT or WebVTT file on the host.
+    fn export_timeline_captions(
+        &self,
+        project_id: &str,
+        project_instance_id: &str,
+        expected_revision: u64,
+        path: &str,
+        format: &str,
+    ) -> Result<serde_json::Value, FrameError> {
+        let _ = (
+            project_id,
+            project_instance_id,
+            expected_revision,
+            path,
+            format,
+        );
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot export caption files".to_owned(),
+        })
+    }
+
+    /// Reads the snapshot sidecar beside a delivered file and compares it to the
+    /// currently open project. `null` means there was no readable receipt.
+    fn delivery_receipt(&self, destination: &str) -> Result<serde_json::Value, FrameError> {
+        let _ = destination;
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot read delivery receipts".to_owned(),
+        })
+    }
+
+    /// Relinks every missing media source to one of the files the user picked.
+    fn relink_missing_media(
+        &self,
+        project_id: &str,
+        project_instance_id: &str,
+        expected_revision: u64,
+        candidates: &[String],
+    ) -> Result<serde_json::Value, FrameError> {
+        let _ = (
+            project_id,
+            project_instance_id,
+            expected_revision,
+            candidates,
+        );
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot relink missing media".to_owned(),
+        })
+    }
+
+    /// Lists the files under a directory the user named, for matching against
+    /// missing media sources. The page cannot walk the host filesystem itself.
+    fn list_folder_paths(&self, folder: &str) -> Result<serde_json::Value, FrameError> {
+        let _ = folder;
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot list host folders".to_owned(),
+        })
+    }
+
+    /// Renders one bundled sound into the host's library folder and imports it
+    /// into the open project. The page cannot write that file itself.
+    fn import_catalogue_asset(
+        &self,
+        project_id: &str,
+        project_instance_id: &str,
+        expected_revision: u64,
+        asset_id: &str,
+    ) -> Result<serde_json::Value, FrameError> {
+        let _ = (project_id, project_instance_id, expected_revision, asset_id);
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot import catalogue assets".to_owned(),
+        })
+    }
+
+    /// Turns a code source into an illustration video on the host.
+    #[allow(clippy::too_many_arguments)]
+    fn materialize_illustration(
+        &self,
+        source_path: &str,
+        destination_path: &str,
+        frame_rate_numerator: u32,
+        frame_rate_denominator: u32,
+        width: u32,
+        height: u32,
+        title: &str,
+    ) -> Result<serde_json::Value, FrameError> {
+        let _ = (
+            source_path,
+            destination_path,
+            frame_rate_numerator,
+            frame_rate_denominator,
+            width,
+            height,
+            title,
+        );
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot build illustration videos".to_owned(),
+        })
+    }
+
+    /// The composition links in the open project, with their staleness computed.
+    fn list_compositions(&self) -> Result<serde_json::Value, FrameError> {
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot list compositions".to_owned(),
+        })
+    }
+
+    /// A cheap fingerprint of the composition ledger and its dependencies.
+    fn composition_fingerprint(&self) -> Result<serde_json::Value, FrameError> {
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot fingerprint compositions".to_owned(),
+        })
+    }
+
+    /// The files one composition render reads, and which of them moved.
+    fn composition_dependencies(&self, id: &str) -> Result<serde_json::Value, FrameError> {
+        let _ = id;
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot inspect composition dependencies".to_owned(),
+        })
+    }
+
+    /// Stores the user's auto-refresh choice for one composition link.
+    fn set_composition_auto_refresh(
+        &self,
+        id: &str,
+        watching: bool,
+    ) -> Result<serde_json::Value, FrameError> {
+        let _ = (id, watching);
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot change composition auto-refresh".to_owned(),
+        })
+    }
+
+    /// Starts a composition render on the host.
+    fn render_composition(
+        &self,
+        project_id: &str,
+        project_instance_id: &str,
+        id: &str,
+    ) -> Result<serde_json::Value, FrameError> {
+        let _ = (project_id, project_instance_id, id);
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot render compositions".to_owned(),
+        })
+    }
+
+    /// Reports one composition render job.
+    fn composition_render_status(
+        &self,
+        project_id: &str,
+        project_instance_id: &str,
+        job_id: &str,
+    ) -> Result<serde_json::Value, FrameError> {
+        let _ = (project_id, project_instance_id, job_id);
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot report composition renders".to_owned(),
+        })
+    }
+
+    /// Stops one composition render between frames.
+    fn cancel_composition_render(
+        &self,
+        project_id: &str,
+        project_instance_id: &str,
+        job_id: &str,
+    ) -> Result<serde_json::Value, FrameError> {
+        let _ = (project_id, project_instance_id, job_id);
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot cancel composition renders".to_owned(),
+        })
+    }
+
+    /// Imports an OpenTimelineIO file from the host's disk.
+    fn import_otio(&self, path: &str) -> Result<serde_json::Value, FrameError> {
+        let _ = path;
+        Err(FrameError {
+            code: "WEB_PROJECT_ACTION_UNSUPPORTED".to_owned(),
+            message: "this surface cannot import timelines".to_owned(),
+        })
+    }
+}
+
+/// The project lifecycle behind the page.
+///
+/// `or_web` owns the socket and the HTTP shapes; the application crate owns the
+/// real project handles, their runtimes and their files. This trait is the one
+/// seam between them: the server asks for the current surface and for the
+/// lifecycle verbs, and never constructs a second project model.
+pub trait WebProjectHosting: Send + Sync {
+    /// The project every project-scoped request should use, or `None` when the
+    /// surface is at Home and no project is open.
+    fn surface(&self) -> Option<WebProjectSurface>;
+
+    /// Creates a project file and makes it the active project.
+    fn create_project(&self, path: &str, name: &str) -> Result<(), FrameError> {
+        let _ = (path, name);
+        Err(FrameError {
+            code: "WEB_PROJECT_CREATE_UNSUPPORTED".to_owned(),
+            message: "this surface cannot create projects".to_owned(),
+        })
+    }
+
+    /// Opens an existing project file and makes it the active project.
+    fn open_project(&self, path: &str) -> Result<(), FrameError> {
+        let _ = path;
+        Err(FrameError {
+            code: "WEB_PROJECT_OPEN_UNSUPPORTED".to_owned(),
+            message: "this surface cannot open projects".to_owned(),
+        })
+    }
+
+    /// Saves the active project under another path while keeping it active.
+    ///
+    /// The caller then opens the copy as its next project. Keeping this step
+    /// separate means a failed open does not erase the fact that a complete
+    /// copy was written.
+    fn save_as(&self, path: &str) -> Result<(), FrameError> {
+        let _ = path;
+        Err(FrameError {
+            code: "WEB_PROJECT_SAVE_AS_UNSUPPORTED".to_owned(),
+            message: "this surface cannot save a project copy".to_owned(),
+        })
+    }
+
+    /// Closes the active project. A dirty project is refused unless the caller
+    /// permits losing the edits, exactly like the desktop's own close.
+    fn close_project(
+        &self,
+        discard_unsaved: bool,
+        discard_recovery_checkpoint: bool,
+    ) -> Result<(), FrameError> {
+        let Some(surface) = self.surface() else {
+            return Ok(());
+        };
+        surface
+            .host
+            .close_shared(discard_unsaved, discard_recovery_checkpoint)
+            .map_err(|error| FrameError {
+                code: match error {
+                    or_ipc::LiveProjectHostError::UnsavedChanges => {
+                        "WEB_UNSAVED_CHANGES".to_owned()
+                    }
+                    or_ipc::LiveProjectHostError::SessionClosing => {
+                        "WEB_SESSION_CLOSING".to_owned()
+                    }
+                    or_ipc::LiveProjectHostError::LockPoisoned => {
+                        "WEB_STATE_UNAVAILABLE".to_owned()
+                    }
+                    _ => "WEB_PROJECT_CLOSE_FAILED".to_owned(),
+                },
+                message: error.to_string(),
+            })
+    }
+
+    /// Projects the host can offer to a browser, when it keeps a list.
+    fn list_projects(&self) -> Vec<serde_json::Value> {
+        Vec::new()
+    }
+
+    /// The live project an assistant session should attach to through MCP.
+    fn assistant_target(&self) -> Option<AssistantTarget> {
+        None
+    }
+}
+
+/// One fixed project, for the older start entry points and for tests.
+struct FixedProjectHosting {
+    surface: WebProjectSurface,
+}
+
+impl WebProjectHosting for FixedProjectHosting {
+    fn surface(&self) -> Option<WebProjectSurface> {
+        Some(self.surface.clone())
+    }
+}
 
 /// What the surface is doing, for the app's own status row.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -423,6 +836,31 @@ impl WebServer {
         transitions: Option<Arc<dyn PreviewTransitionHandler>>,
         tracking: Option<Arc<dyn PreviewTrackingHandler>>,
     ) -> Result<Self, WebServerError> {
+        let projects = Arc::new(FixedProjectHosting {
+            surface: WebProjectSurface {
+                host,
+                frames,
+                imports,
+                artifacts,
+                transitions,
+                tracking,
+                transcription: None,
+                actions: None,
+                descriptor_path: None,
+            },
+        });
+        Self::start_with_projects(projects, config)
+    }
+
+    /// Starts the socket over a host that can change project under it.
+    ///
+    /// The page's Home is a real state: the socket can outlive the project that
+    /// was open when it started, so project-scoped routes answer "no project"
+    /// rather than serving the previous one after it closed.
+    pub fn start_with_projects(
+        projects: Arc<dyn WebProjectHosting>,
+        config: &WebServerConfig,
+    ) -> Result<Self, WebServerError> {
         let ip: IpAddr = config
             .host
             .parse()
@@ -433,15 +871,11 @@ impl WebServer {
         let stopping = Arc::new(AtomicBool::new(false));
         let connections = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let context = Arc::new(Context {
-            host,
-            frames,
+            projects,
             stopping: Arc::clone(&stopping),
             bundle: config.bundle.clone(),
-            imports,
-            artifacts,
-            transitions,
-            tracking,
             exports: std::sync::Mutex::new(std::collections::VecDeque::new()),
+            assistant: Arc::new(AssistantService::new()),
         });
         let worker_stopping = Arc::clone(&stopping);
         let worker_connections = Arc::clone(&connections);
@@ -507,21 +941,11 @@ impl Drop for WebServer {
 }
 
 struct Context {
-    host: SharedProjectHost,
-    frames: Option<Arc<dyn PreviewFrameHandler>>,
+    /// The projects this socket can serve, and the one it serves now.
+    projects: Arc<dyn WebProjectHosting>,
     stopping: Arc<AtomicBool>,
     /// The staged web build, when there is one. See [`WebServerConfig::bundle`].
     bundle: Option<PathBuf>,
-    /// The door back into the window's importer, when this build has one.
-    imports: Option<Arc<dyn MediaImportHandler>>,
-    /// The door back into the window's media cache, when this build has one.
-    artifacts: Option<Arc<dyn MediaArtifactHandler>>,
-    /// One frame of a join over the clip's own footage, or absent when this build
-    /// has no transition picker to draw for.
-    transitions: Option<Arc<dyn PreviewTransitionHandler>>,
-    /// Where a tracking walk's report comes from, or absent when this build has
-    /// no walk to run.
-    tracking: Option<Arc<dyn PreviewTrackingHandler>>,
     /// The files this surface started exporting, newest first.
     ///
     /// The download route answers only a path in this list. An export destination
@@ -530,6 +954,8 @@ struct Context {
     /// browser names a destination once, in the request that starts the write, and
     /// can read back only what it asked to be written.
     exports: std::sync::Mutex<std::collections::VecDeque<PathBuf>>,
+    /// The host-owned ACP session the browser assistant panel talks to.
+    assistant: Arc<AssistantService>,
 }
 
 /// What a route answers with.
@@ -583,6 +1009,218 @@ fn serve_connection(stream: TcpStream, context: &Arc<Context>) {
             let _ = write_events(&request, context, &mut writer);
         }
     }
+}
+
+/// A sensible location for a new project, inside the host's home directory.
+fn suggested_project_path(request: &Request) -> Response {
+    let name = request.param("name").unwrap_or("Project").trim();
+    let safe: String = name
+        .chars()
+        .map(|character| match character {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0' => '_',
+            other => other,
+        })
+        .collect();
+    let safe = if safe.trim().is_empty() {
+        "Project"
+    } else {
+        safe.trim()
+    };
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let path = home.join("OR Projects").join(safe);
+    let path = if path
+        .extension()
+        .is_some_and(|extension| extension == "orproj")
+    {
+        path
+    } else {
+        path.with_extension("orproj")
+    };
+    Response::json(
+        200,
+        serde_json::json!({ "path": path.to_string_lossy() })
+            .to_string()
+            .into_bytes(),
+    )
+}
+
+fn project_list(context: &Context) -> Response {
+    let projects = context.projects.list_projects();
+    Response::json(
+        200,
+        serde_json::json!({ "projects": projects })
+            .to_string()
+            .into_bytes(),
+    )
+}
+
+fn save_project_as(request: &Request, context: &Context) -> Response {
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must be {\"path\": ...}");
+    };
+    let path = body
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim);
+    let Some(path) = path.filter(|value| !value.is_empty()) else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "saving a project copy needs a path",
+        );
+    };
+    lifecycle_response(context.projects.save_as(path))
+}
+
+fn create_project(request: &Request, context: &Context) -> Response {
+    let Some(body) = request.json() else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "the body must be {\"path\": ..., \"name\": ...}",
+        );
+    };
+    let path = body
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim);
+    let name = body
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim);
+    let (Some(path), Some(name)) = (
+        path.filter(|value| !value.is_empty()),
+        name.filter(|value| !value.is_empty()),
+    ) else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "creating a project needs a path and a name",
+        );
+    };
+    lifecycle_response(context.projects.create_project(path, name))
+}
+
+fn open_project(request: &Request, context: &Context) -> Response {
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must be {\"path\": ...}");
+    };
+    let path = body
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim);
+    let Some(path) = path.filter(|value| !value.is_empty()) else {
+        return Response::error(400, "WEB_INVALID_BODY", "opening a project needs a path");
+    };
+    lifecycle_response(context.projects.open_project(path))
+}
+
+/// Recovers the checkpoint that sits beside a project file.
+///
+/// The live host does not own this question: recovery is read from the file's
+/// sidecar, and the same core call serves the window and the CLI. A browser asks
+/// through the host it is already served by, so it can make the same decision the
+/// window would make before opening a project.
+fn inspect_recovery_route(request: &Request, _context: &Context) -> Response {
+    let Some(path) = request.param("path").filter(|value| !value.is_empty()) else {
+        return Response::error(
+            400,
+            "WEB_RECOVERY_PATH_REQUIRED",
+            "the request names no project path",
+        );
+    };
+    let value = match inspect_project_recovery(std::path::Path::new(path)) {
+        Ok(RecoveryInspection::None) => serde_json::json!({
+            "status": "none", "project_id": "", "base_revision": 0,
+            "recovery_revision": 0, "recovery_name": "",
+            "conflict_reason": "", "message": "",
+        }),
+        Ok(RecoveryInspection::Candidate(candidate)) => {
+            let metadata = candidate.metadata();
+            serde_json::json!({
+                "status": "candidate",
+                "project_id": metadata.project_id.to_string(),
+                "base_revision": metadata.base_revision.value(),
+                "recovery_revision": metadata.recovery_revision.value(),
+                "recovery_name": candidate.recovery_project().name(),
+                "conflict_reason": "",
+                "message": "",
+            })
+        }
+        Ok(RecoveryInspection::Stale(metadata)) => serde_json::json!({
+            "status": "stale",
+            "project_id": metadata.project_id.to_string(),
+            "base_revision": metadata.base_revision.value(),
+            "recovery_revision": metadata.recovery_revision.value(),
+            "recovery_name": "",
+            "conflict_reason": "",
+            "message": "A stale recovery checkpoint is present.",
+        }),
+        Ok(RecoveryInspection::Conflict { metadata, reason }) => serde_json::json!({
+            "status": "conflict",
+            "project_id": metadata.project_id.to_string(),
+            "base_revision": metadata.base_revision.value(),
+            "recovery_revision": metadata.recovery_revision.value(),
+            "recovery_name": "",
+            "conflict_reason": match reason {
+                RecoveryConflictReason::Orphaned => "orphaned",
+                RecoveryConflictReason::ForeignProject => "foreign_project",
+                RecoveryConflictReason::ChangedLineage => "changed_lineage",
+            },
+            "message": "The recovery checkpoint does not match this project lineage.",
+        }),
+        Err(error) => serde_json::json!({
+            "status": "invalid", "project_id": "", "base_revision": 0,
+            "recovery_revision": 0, "recovery_name": "",
+            "conflict_reason": "", "message": error.to_string(),
+        }),
+    };
+    Response::json(200, value.to_string().into_bytes())
+}
+
+fn recovery_action(request: &Request, _context: &Context, apply: bool) -> Response {
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must be {\"path\": ...}");
+    };
+    let Some(path) = body
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return Response::error(
+            400,
+            "WEB_RECOVERY_PATH_REQUIRED",
+            "the request names no project path",
+        );
+    };
+    let value = if apply {
+        match apply_project_recovery(std::path::Path::new(path)) {
+            Ok(RecoveryApplyOutcome::AppliedAndCleaned) => serde_json::json!({
+                "succeeded": true, "changed": true, "message": "Recovery applied.",
+            }),
+            Ok(RecoveryApplyOutcome::AppliedCleanupPending { error }) => serde_json::json!({
+                "succeeded": true, "changed": true,
+                "message": format!("Recovery applied; checkpoint cleanup is pending: {error}"),
+            }),
+            Err(error) => serde_json::json!({
+                "succeeded": false, "changed": false, "message": error.to_string(),
+            }),
+        }
+    } else {
+        match discard_project_recovery(std::path::Path::new(path)) {
+            Ok(changed) => serde_json::json!({
+                "succeeded": true, "changed": changed,
+                "message": if changed { "Recovery checkpoint discarded." } else { "No recovery checkpoint was present." },
+            }),
+            Err(error) => serde_json::json!({
+                "succeeded": false, "changed": false, "message": error.to_string(),
+            }),
+        }
+    };
+    Response::json(200, value.to_string().into_bytes())
 }
 
 fn route(request: &Request, context: &Context) -> Route {
@@ -686,8 +1324,26 @@ fn route(request: &Request, context: &Context) -> Route {
             // the same question for the window, so a licence cannot be read one way in a
             // window and another way in the page that window serves.
             "/api/credits" => return Route::Respond(credits(context)),
+            "/api/projects" => return Route::Respond(project_list(context)),
+            "/api/projects/suggested-path" => {
+                return Route::Respond(suggested_project_path(request));
+            }
+            "/api/recovery" => return Route::Respond(inspect_recovery_route(request, context)),
             "/api/session" => return Route::Respond(describe(context)),
+            "/api/tts/voices" => return Route::Respond(crate::tts::voices()),
+            "/api/transcription/model" => return Route::Respond(transcription_model(context)),
+            "/api/transcription/models" => return Route::Respond(transcription_models(context)),
             "/api/events" => return Route::Events,
+            "/api/assistant/status" => {
+                return Route::Respond(json_response(context.assistant.status()));
+            }
+            "/api/assistant/events" => {
+                let after = request
+                    .param("after")
+                    .and_then(|value| value.parse::<u64>().ok())
+                    .unwrap_or(0);
+                return Route::Respond(json_response(context.assistant.events(after)));
+            }
             "/api/media" => return Route::Respond(media_page(request, context)),
             "/api/media/artifact" => return Route::Respond(read_media_artifact(request, context)),
             _ => {}
@@ -729,16 +1385,96 @@ fn route(request: &Request, context: &Context) -> Route {
     }
     if request.method == "POST" {
         return match path {
+            "/api/assistant/connect" => Route::Respond(assistant_connect(request, context)),
+            "/api/assistant/prompt" => Route::Respond(assistant_prompt(request, context)),
+            "/api/assistant/new-session" => Route::Respond(assistant_new_session(context)),
+            "/api/assistant/cancel" => Route::Respond(assistant_cancel(context)),
+            "/api/assistant/permission" => Route::Respond(assistant_permission(request, context)),
+            "/api/assistant/config" => Route::Respond(assistant_config(request, context)),
+            "/api/assistant/disconnect" => {
+                Route::Respond(json_response(context.assistant.disconnect()))
+            }
+            "/api/assistant/close-session" => {
+                Route::Respond(assistant_result(context.assistant.close_session()))
+            }
             "/api/query" => Route::Respond(application(request, context)),
             "/api/command" => Route::Respond(application(request, context)),
             "/api/preview/transport" => Route::Respond(preview_transport(request, context)),
             "/api/preview/meters" => Route::Respond(preview_meters(context)),
+            "/api/projects/create" => Route::Respond(create_project(request, context)),
+            "/api/projects/save-as" => Route::Respond(save_project_as(request, context)),
+            "/api/projects/open" => Route::Respond(open_project(request, context)),
+            "/api/recovery/apply" => Route::Respond(recovery_action(request, context, true)),
+            "/api/recovery/discard" => Route::Respond(recovery_action(request, context, false)),
             "/api/save" => Route::Respond(save(context)),
             "/api/close" => Route::Respond(close_session(request, context)),
             "/api/checkpoint" => Route::Respond(checkpoint(context)),
+            "/api/tts/synthesize" => Route::Respond(crate::tts::synthesize(request)),
+            "/api/transcription/model/select" => {
+                Route::Respond(transcription_model_action(request, context, 0))
+            }
+            "/api/transcription/model/remove" => {
+                Route::Respond(transcription_model_action(request, context, 1))
+            }
+            "/api/transcription/model/download/begin" => {
+                Route::Respond(transcription_model_action(request, context, 2))
+            }
+            "/api/transcription/model/download/finish" => {
+                Route::Respond(transcription_model_action(request, context, 3))
+            }
+            "/api/transcription/model/download/cancel" => {
+                Route::Respond(transcription_model_action(request, context, 4))
+            }
+            "/api/transcription/proposal" => {
+                Route::Respond(transcription_proposal_route(request, context))
+            }
+            "/api/transcription/proposal/clear" => {
+                Route::Respond(transcription_clear_proposal_route(request, context))
+            }
+            "/api/tts/preview" => Route::Respond(crate::tts::preview(request)),
             "/api/media/import" => Route::Respond(import_media(request, context)),
+            "/api/media/cleanup" => Route::Respond(clean_audio_action(request, context)),
+            "/api/media/relink" => Route::Respond(relink_media_action(request, context)),
+            "/api/catalogue/lookup" => Route::Respond(catalogue_lookup_action(request, context)),
+            "/api/captions/preview" => {
+                Route::Respond(preview_timeline_captions_action(request, context))
+            }
+            "/api/captions/export" => {
+                Route::Respond(export_timeline_captions_action(request, context))
+            }
+            "/api/export/receipt" => Route::Respond(delivery_receipt_action(request, context)),
+            "/api/media/relink-missing" => {
+                Route::Respond(relink_missing_media_action(request, context))
+            }
+            "/api/media/folder" => Route::Respond(list_folder_paths_action(request, context)),
+            "/api/library/import-asset" => {
+                Route::Respond(import_catalogue_asset_action(request, context))
+            }
+            "/api/motion/illustration" => {
+                Route::Respond(materialize_illustration_action(request, context))
+            }
+            "/api/composition/list" => Route::Respond(composition_list_action(request, context)),
+            "/api/composition/fingerprint" => {
+                Route::Respond(composition_fingerprint_action(request, context))
+            }
+            "/api/composition/dependencies" => {
+                Route::Respond(composition_dependencies_action(request, context))
+            }
+            "/api/composition/auto-refresh" => {
+                Route::Respond(composition_auto_refresh_action(request, context))
+            }
+            "/api/composition/render" => {
+                Route::Respond(composition_render_action(request, context))
+            }
+            "/api/composition/status" => {
+                Route::Respond(composition_status_action(request, context))
+            }
+            "/api/composition/cancel" => {
+                Route::Respond(composition_cancel_action(request, context))
+            }
             "/api/media/artifact" => Route::Respond(request_media_artifact(request, context)),
             "/api/otio/export" => Route::Respond(otio_export(context)),
+            "/api/otio/import" => Route::Respond(import_otio_action(request, context)),
             "/api/export/start"
             | "/api/export/status"
             | "/api/export/cancel"
@@ -765,7 +1501,11 @@ fn route(request: &Request, context: &Context) -> Route {
 /// The host owns the conversion; this route only carries the text out. A browser
 /// has no folder to write into, so the page saves the answer as a file.
 fn otio_export(context: &Context) -> Response {
-    match context.host.export_otio() {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    match surface.host.export_otio() {
         Ok(export) => {
             let body = serde_json::json!({
                 "json": export.json,
@@ -792,8 +1532,764 @@ fn otio_export(context: &Context) -> Response {
 /// The window's importer is the only one there is: this route asks the handler
 /// for the outcome and answers the host's own code and sentence, so a page and a
 /// window refuse the same file for the same reason.
+fn clean_audio_action(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(
+            503,
+            "WEB_PROJECT_ACTION_UNSUPPORTED",
+            "this surface cannot clean audio files",
+        );
+    };
+    let Some(body) = request.json() else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "the body must name a source audio path",
+        );
+    };
+    let source = body
+        .get("source_path")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
+    let Some(source) = source else {
+        return Response::error(400, "WEB_INVALID_BODY", "audio cleanup needs a source path");
+    };
+    let destination = body
+        .get("destination_path")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
+    let noise_floor_db = match body.get("noise_floor_db") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(value) => match value.as_i64().and_then(|number| i32::try_from(number).ok()) {
+            Some(number) => Some(number),
+            None => {
+                return Response::error(
+                    400,
+                    "WEB_INVALID_BODY",
+                    "the noise floor must be an integer",
+                );
+            }
+        },
+    };
+    let reduction_db = match body.get("reduction_db") {
+        None | Some(serde_json::Value::Null) => 12_u32,
+        Some(value) => match value.as_u64().and_then(|number| u32::try_from(number).ok()) {
+            Some(number) => number,
+            None => {
+                return Response::error(
+                    400,
+                    "WEB_INVALID_BODY",
+                    "the reduction must be a positive integer",
+                );
+            }
+        },
+    };
+    match actions.clean_audio(source, destination, noise_floor_db, reduction_db) {
+        Ok(value) => Response::json(200, value.to_string().into_bytes()),
+        Err(error) => action_error_response(error),
+    }
+}
+
+fn catalogue_lookup_action(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(
+            503,
+            "WEB_PROJECT_ACTION_UNSUPPORTED",
+            "this surface cannot look up catalogue assets",
+        );
+    };
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must name a file path");
+    };
+    let Some(path) = body
+        .get("path")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return Response::error(400, "WEB_INVALID_BODY", "catalogue lookup needs a path");
+    };
+    match actions.catalogue_lookup(path) {
+        Ok(value) => Response::json(
+            200,
+            serde_json::json!({ "match": value })
+                .to_string()
+                .into_bytes(),
+        ),
+        Err(error) => action_error_response(error),
+    }
+}
+
+fn preview_timeline_captions_action(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(
+            503,
+            "WEB_PROJECT_ACTION_UNSUPPORTED",
+            "this surface cannot read caption files",
+        );
+    };
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must name a caption file");
+    };
+    let Some(path) = body
+        .get("path")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return Response::error(400, "WEB_INVALID_BODY", "caption preview needs a path");
+    };
+    match actions.preview_timeline_captions(path) {
+        Ok(value) => Response::json(200, value.to_string().into_bytes()),
+        Err(error) => action_error_response(error),
+    }
+}
+
+fn export_timeline_captions_action(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(
+            503,
+            "WEB_PROJECT_ACTION_UNSUPPORTED",
+            "this surface cannot export caption files",
+        );
+    };
+    let Some(body) = request.json() else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "the body must name a caption export",
+        );
+    };
+    let text = |key: &str| {
+        body.get(key)
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    let (Some(project_id), Some(project_instance_id), Some(path), Some(format)) = (
+        text("project_id"),
+        text("project_instance_id"),
+        text("path"),
+        text("format"),
+    ) else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "a caption export needs a project, path and format",
+        );
+    };
+    let Some(expected_revision) = body
+        .get("expected_project_revision")
+        .and_then(|value| value.as_u64())
+    else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "a caption export needs the expected revision",
+        );
+    };
+    match actions.export_timeline_captions(
+        project_id,
+        project_instance_id,
+        expected_revision,
+        path,
+        format,
+    ) {
+        Ok(value) => Response::json(200, value.to_string().into_bytes()),
+        Err(error) => action_error_response(error),
+    }
+}
+
+fn delivery_receipt_action(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(
+            503,
+            "WEB_PROJECT_ACTION_UNSUPPORTED",
+            "this surface cannot read delivery receipts",
+        );
+    };
+    let Some(body) = request.json() else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "the body must name a delivered file",
+        );
+    };
+    let Some(destination) = body
+        .get("destination")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "a receipt read needs a destination",
+        );
+    };
+    match actions.delivery_receipt(destination) {
+        Ok(value) => Response::json(
+            200,
+            serde_json::json!({ "receipt": value })
+                .to_string()
+                .into_bytes(),
+        ),
+        Err(error) => action_error_response(error),
+    }
+}
+
+fn relink_missing_media_action(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(
+            503,
+            "WEB_PROJECT_ACTION_UNSUPPORTED",
+            "this surface cannot relink missing media",
+        );
+    };
+    let Some(body) = request.json() else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "the body must name missing-media candidates",
+        );
+    };
+    let text = |key: &str| {
+        body.get(key)
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    let (Some(project_id), Some(project_instance_id), Some(raw_candidates)) = (
+        text("project_id"),
+        text("project_instance_id"),
+        body.get("candidates").and_then(|value| value.as_array()),
+    ) else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "relinking needs a project and candidate files",
+        );
+    };
+    let mut candidates = Vec::with_capacity(raw_candidates.len());
+    for candidate in raw_candidates {
+        let Some(candidate) = candidate
+            .as_str()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        else {
+            return Response::error(
+                400,
+                "WEB_INVALID_BODY",
+                "candidate files must be non-empty paths",
+            );
+        };
+        candidates.push(candidate.to_owned());
+    }
+    let Some(expected_revision) = body
+        .get("expected_project_revision")
+        .and_then(|value| value.as_u64())
+    else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "relinking needs the expected revision",
+        );
+    };
+    match actions.relink_missing_media(
+        project_id,
+        project_instance_id,
+        expected_revision,
+        &candidates,
+    ) {
+        Ok(value) => Response::json(200, value.to_string().into_bytes()),
+        Err(error) => action_error_response(error),
+    }
+}
+
+fn list_folder_paths_action(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(
+            503,
+            "WEB_PROJECT_ACTION_UNSUPPORTED",
+            "this surface cannot list host folders",
+        );
+    };
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must name a folder");
+    };
+    let Some(folder) = body
+        .get("path")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return Response::error(400, "WEB_INVALID_BODY", "listing a folder needs its path");
+    };
+    match actions.list_folder_paths(folder) {
+        Ok(value) => Response::json(200, value.to_string().into_bytes()),
+        Err(error) => action_error_response(error),
+    }
+}
+
+fn import_catalogue_asset_action(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(
+            503,
+            "WEB_PROJECT_ACTION_UNSUPPORTED",
+            "this surface cannot import catalogue assets",
+        );
+    };
+    let Some(body) = request.json() else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "the body must name a catalogue asset",
+        );
+    };
+    let text = |key: &str| {
+        body.get(key)
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    let (Some(project_id), Some(project_instance_id), Some(asset_id)) = (
+        text("project_id"),
+        text("project_instance_id"),
+        text("asset_id"),
+    ) else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "importing a catalogue asset needs a project and asset id",
+        );
+    };
+    let Some(expected_revision) = body
+        .get("expected_project_revision")
+        .and_then(|value| value.as_u64())
+    else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "importing a catalogue asset needs the expected revision",
+        );
+    };
+    match actions.import_catalogue_asset(
+        project_id,
+        project_instance_id,
+        expected_revision,
+        asset_id,
+    ) {
+        Ok(value) => Response::json(200, value.to_string().into_bytes()),
+        Err(error) => action_error_response(error),
+    }
+}
+
+fn materialize_illustration_action(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(
+            503,
+            "WEB_PROJECT_ACTION_UNSUPPORTED",
+            "this surface cannot build illustration videos",
+        );
+    };
+    let Some(body) = request.json() else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "the body must name a code source and output",
+        );
+    };
+    let text = |key: &str| {
+        body.get(key)
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    let (Some(source_path), Some(destination_path)) =
+        (text("source_path"), text("destination_path"))
+    else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "an illustration needs a source and output path",
+        );
+    };
+    let title = text("title").unwrap_or("Illustration");
+    let number = |key: &str| body.get(key).and_then(|value| value.as_u64());
+    let (Some(frame_rate_numerator), Some(frame_rate_denominator), Some(width), Some(height)) = (
+        number("frame_rate_numerator"),
+        number("frame_rate_denominator"),
+        number("width"),
+        number("height"),
+    ) else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "an illustration needs a frame rate and a canvas",
+        );
+    };
+    let (Ok(frame_rate_numerator), Ok(frame_rate_denominator), Ok(width), Ok(height)) = (
+        u32::try_from(frame_rate_numerator),
+        u32::try_from(frame_rate_denominator),
+        u32::try_from(width),
+        u32::try_from(height),
+    ) else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "the frame rate and canvas are out of range",
+        );
+    };
+    if frame_rate_denominator == 0 || width == 0 || height == 0 {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "the frame rate and canvas must be positive",
+        );
+    }
+    match actions.materialize_illustration(
+        source_path,
+        destination_path,
+        frame_rate_numerator,
+        frame_rate_denominator,
+        width,
+        height,
+        title,
+    ) {
+        Ok(value) => Response::json(200, value.to_string().into_bytes()),
+        Err(error) => action_error_response(error),
+    }
+}
+
+fn composition_actions(
+    context: &Context,
+) -> Result<std::sync::Arc<dyn WebProjectActions>, Response> {
+    let surface = project_surface(context)?;
+    surface.actions.clone().ok_or_else(|| {
+        Response::error(
+            503,
+            "WEB_PROJECT_ACTION_UNSUPPORTED",
+            "this surface cannot inspect compositions",
+        )
+    })
+}
+
+fn composition_list_action(_request: &Request, context: &Context) -> Response {
+    let actions = match composition_actions(context) {
+        Ok(actions) => actions,
+        Err(response) => return response,
+    };
+    match actions.list_compositions() {
+        Ok(value) => Response::json(200, value.to_string().into_bytes()),
+        Err(error) => action_error_response(error),
+    }
+}
+
+fn composition_fingerprint_action(_request: &Request, context: &Context) -> Response {
+    let actions = match composition_actions(context) {
+        Ok(actions) => actions,
+        Err(response) => return response,
+    };
+    match actions.composition_fingerprint() {
+        Ok(value) => Response::json(200, value.to_string().into_bytes()),
+        Err(error) => action_error_response(error),
+    }
+}
+
+fn composition_dependencies_action(request: &Request, context: &Context) -> Response {
+    let actions = match composition_actions(context) {
+        Ok(actions) => actions,
+        Err(response) => return response,
+    };
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must name a composition");
+    };
+    let Some(id) = body
+        .get("id")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "composition dependencies need an id",
+        );
+    };
+    match actions.composition_dependencies(id) {
+        Ok(value) => Response::json(200, value.to_string().into_bytes()),
+        Err(error) => action_error_response(error),
+    }
+}
+
+fn composition_auto_refresh_action(request: &Request, context: &Context) -> Response {
+    let actions = match composition_actions(context) {
+        Ok(actions) => actions,
+        Err(response) => return response,
+    };
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must name a composition");
+    };
+    let text = |key: &str| {
+        body.get(key)
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    let Some(id) = text("id") else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "auto-refresh needs a composition id",
+        );
+    };
+    let Some(watching) = body.get("watching").and_then(|value| value.as_bool()) else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "auto-refresh needs a watching boolean",
+        );
+    };
+    match actions.set_composition_auto_refresh(id, watching) {
+        Ok(value) => Response::json(200, value.to_string().into_bytes()),
+        Err(error) => action_error_response(error),
+    }
+}
+
+fn composition_render_action(request: &Request, context: &Context) -> Response {
+    let actions = match composition_actions(context) {
+        Ok(actions) => actions,
+        Err(response) => return response,
+    };
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must name a composition");
+    };
+    let text = |key: &str| {
+        body.get(key)
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    let (Some(project_id), Some(project_instance_id), Some(id)) =
+        (text("project_id"), text("project_instance_id"), text("id"))
+    else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "a composition render needs a project and id",
+        );
+    };
+    match actions.render_composition(project_id, project_instance_id, id) {
+        Ok(value) => Response::json(200, value.to_string().into_bytes()),
+        Err(error) => action_error_response(error),
+    }
+}
+
+fn composition_status_action(request: &Request, context: &Context) -> Response {
+    let actions = match composition_actions(context) {
+        Ok(actions) => actions,
+        Err(response) => return response,
+    };
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must name a render job");
+    };
+    let text = |key: &str| {
+        body.get(key)
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    let (Some(project_id), Some(project_instance_id), Some(job_id)) = (
+        text("project_id"),
+        text("project_instance_id"),
+        text("job_id"),
+    ) else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "a render status needs a project and job",
+        );
+    };
+    match actions.composition_render_status(project_id, project_instance_id, job_id) {
+        Ok(value) => Response::json(200, value.to_string().into_bytes()),
+        Err(error) => action_error_response(error),
+    }
+}
+
+fn composition_cancel_action(request: &Request, context: &Context) -> Response {
+    let actions = match composition_actions(context) {
+        Ok(actions) => actions,
+        Err(response) => return response,
+    };
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must name a render job");
+    };
+    let text = |key: &str| {
+        body.get(key)
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    let (Some(project_id), Some(project_instance_id), Some(job_id)) = (
+        text("project_id"),
+        text("project_instance_id"),
+        text("job_id"),
+    ) else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "cancelling a render needs a project and job",
+        );
+    };
+    match actions.cancel_composition_render(project_id, project_instance_id, job_id) {
+        Ok(value) => Response::json(200, value.to_string().into_bytes()),
+        Err(error) => action_error_response(error),
+    }
+}
+
+fn import_otio_action(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(
+            503,
+            "WEB_PROJECT_ACTION_UNSUPPORTED",
+            "this surface cannot import timelines",
+        );
+    };
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must name an OTIO file");
+    };
+    let Some(path) = body
+        .get("path")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return Response::error(400, "WEB_INVALID_BODY", "timeline import needs a path");
+    };
+    match actions.import_otio(path) {
+        Ok(value) => Response::json(200, value.to_string().into_bytes()),
+        Err(error) => action_error_response(error),
+    }
+}
+
+fn relink_media_action(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(actions) = &surface.actions else {
+        return Response::error(
+            503,
+            "WEB_PROJECT_ACTION_UNSUPPORTED",
+            "this surface cannot relink media",
+        );
+    };
+    let Some(body) = request.json() else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "the body must name a project, media and replacement source",
+        );
+    };
+    let text = |key: &str| {
+        body.get(key)
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    let (Some(project_id), Some(project_instance_id), Some(media_id), Some(source)) = (
+        text("project_id"),
+        text("project_instance_id"),
+        text("media_id"),
+        text("path"),
+    ) else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "relinking needs a project, media and path",
+        );
+    };
+    let Some(expected_revision) = body
+        .get("expected_project_revision")
+        .and_then(|value| value.as_u64())
+    else {
+        return Response::error(
+            400,
+            "WEB_INVALID_BODY",
+            "relinking needs the expected revision",
+        );
+    };
+    let asset_id = text("asset_id");
+    match actions.relink_media(
+        project_id,
+        project_instance_id,
+        expected_revision,
+        media_id,
+        source,
+        asset_id,
+    ) {
+        Ok(value) => Response::json(200, value.to_string().into_bytes()),
+        Err(error) => action_error_response(error),
+    }
+}
+
+fn action_error_response(error: FrameError) -> Response {
+    let status = if error.code.contains("UNSUPPORTED") || error.code.contains("UNAVAILABLE") {
+        503
+    } else {
+        409
+    };
+    Response::error(status, &error.code, &error.message)
+}
+
 fn import_media(request: &Request, context: &Context) -> Response {
-    let Some(importer) = &context.imports else {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(importer) = &surface.imports else {
         return Response::error(
             503,
             "WEB_IMPORT_UNSUPPORTED",
@@ -827,7 +2323,11 @@ fn upload_media(
     reader: &mut BufReader<TcpStream>,
     context: &Context,
 ) -> Response {
-    let Some(importer) = &context.imports else {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(importer) = &surface.imports else {
         return Response::error(
             503,
             "WEB_IMPORT_UNSUPPORTED",
@@ -873,6 +2373,155 @@ fn upload_media(
 }
 
 /// The one shape an import answer takes on the wire.
+fn transcription_models(context: &Context) -> Response {
+    let Some(service) = transcription_service(context) else {
+        return Response::error(
+            503,
+            "TRANSCRIPTION_UNAVAILABLE",
+            "local transcription is not available on this host",
+        );
+    };
+    let models = service.models();
+    Response::json(
+        200,
+        serde_json::json!({ "models": models })
+            .to_string()
+            .into_bytes(),
+    )
+}
+
+fn transcription_model(context: &Context) -> Response {
+    let Some(service) = transcription_service(context) else {
+        return Response::error(
+            503,
+            "TRANSCRIPTION_UNAVAILABLE",
+            "local transcription is not available on this host",
+        );
+    };
+    let model = service.model();
+    Response::json(
+        200,
+        serde_json::json!({ "model": model })
+            .to_string()
+            .into_bytes(),
+    )
+}
+
+fn transcription_service(context: &Context) -> Option<Arc<dyn WebTranscriptionControl>> {
+    let surface = context.projects.surface()?;
+    surface.transcription.clone()
+}
+
+fn transcription_proposal_route(request: &Request, context: &Context) -> Response {
+    let Some(service) = transcription_service(context) else {
+        return Response::error(
+            503,
+            "TRANSCRIPTION_UNAVAILABLE",
+            "local transcription is not available on this host",
+        );
+    };
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must be JSON");
+    };
+    let Some(job_id) = body
+        .get("job_id")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return Response::error(400, "WEB_INVALID_BODY", "job_id is required");
+    };
+    match service.proposal(job_id) {
+        Ok(Some(proposal)) => Response::json(
+            200,
+            serde_json::json!({ "proposal": proposal })
+                .to_string()
+                .into_bytes(),
+        ),
+        Ok(None) => Response::error(
+            404,
+            "PROPOSAL_UNAVAILABLE",
+            "The transcript proposal is no longer available.",
+        ),
+        Err(error) => Response::error(409, &error.code, &error.message),
+    }
+}
+
+fn transcription_clear_proposal_route(request: &Request, context: &Context) -> Response {
+    let Some(service) = transcription_service(context) else {
+        return Response::error(
+            503,
+            "TRANSCRIPTION_UNAVAILABLE",
+            "local transcription is not available on this host",
+        );
+    };
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must be JSON");
+    };
+    let Some(job_id) = body
+        .get("job_id")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return Response::error(400, "WEB_INVALID_BODY", "job_id is required");
+    };
+    match service.clear_proposal(job_id) {
+        Ok(()) => Response::json(
+            200,
+            serde_json::json!({ "cleared": true })
+                .to_string()
+                .into_bytes(),
+        ),
+        Err(error) => Response::error(409, &error.code, &error.message),
+    }
+}
+
+fn transcription_model_action(request: &Request, context: &Context, action: u8) -> Response {
+    let Some(service) = transcription_service(context) else {
+        return Response::error(
+            503,
+            "TRANSCRIPTION_UNAVAILABLE",
+            "local transcription is not available on this host",
+        );
+    };
+    let Some(body) = request.json() else {
+        return Response::error(400, "WEB_INVALID_BODY", "the body must be JSON");
+    };
+    let key = if action == 3 {
+        "download_id"
+    } else {
+        "model_id"
+    };
+    let Some(id) = body
+        .get(key)
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return Response::error(400, "WEB_INVALID_BODY", &format!("{key} is required"));
+    };
+    let result = match action {
+        0 => service
+            .select(id)
+            .map(|model| serde_json::json!({ "model": model })),
+        1 => service
+            .remove(id)
+            .map(|model| serde_json::json!({ "model": model })),
+        2 => service.begin_download(id),
+        3 => service
+            .finish_download(id)
+            .map(|model| serde_json::json!({ "model": model })),
+        _ => service
+            .cancel_download(id)
+            .map(|_| serde_json::json!({ "cancelled": true })),
+    };
+    match result {
+        Ok(body) => Response::json(200, body.to_string().into_bytes()),
+        Err(error) => Response::error(409, &error.code, &error.message),
+    }
+}
+
 fn import_outcome_response(outcome: MediaImportOutcome) -> Response {
     let body = serde_json::json!({
         "succeeded": outcome.succeeded,
@@ -883,6 +2532,101 @@ fn import_outcome_response(outcome: MediaImportOutcome) -> Response {
 }
 
 /// Dispatches an application request through the shared, validated host path.
+fn json_response(body: serde_json::Value) -> Response {
+    Response::json(200, body.to_string().into_bytes())
+}
+
+fn assistant_error_response(error: FrameError) -> Response {
+    let status = match error.code.as_str() {
+        "ASSISTANT_HARNESS_NOT_FOUND"
+        | "ASSISTANT_OR_CLI_MISSING"
+        | "ASSISTANT_START_FAILED"
+        | "ASSISTANT_INITIALIZE_FAILED"
+        | "ASSISTANT_SESSION_FAILED"
+        | "ASSISTANT_PROMPT_FAILED"
+        | "ASSISTANT_WRITE_FAILED" => 503,
+        "ASSISTANT_ALREADY_CONNECTED" => 409,
+        "ASSISTANT_NOT_CONNECTED" | "ASSISTANT_NO_SESSION" | "ASSISTANT_PERMISSION_UNKNOWN" => 409,
+        _ => 400,
+    };
+    Response::error(status, &error.code, &error.message)
+}
+
+fn assistant_result(result: Result<serde_json::Value, FrameError>) -> Response {
+    match result {
+        Ok(value) => json_response(value),
+        Err(error) => assistant_error_response(error),
+    }
+}
+
+fn assistant_body(request: &Request) -> Option<serde_json::Value> {
+    request.json().or_else(|| Some(serde_json::json!({})))
+}
+
+fn assistant_connect(request: &Request, context: &Context) -> Response {
+    let body = assistant_body(request).unwrap_or_else(|| serde_json::json!({}));
+    let wanted = body.get("harness").and_then(serde_json::Value::as_str);
+    let target = context.projects.assistant_target();
+    assistant_result(context.assistant.connect(target, wanted))
+}
+
+fn assistant_prompt(request: &Request, context: &Context) -> Response {
+    let body = assistant_body(request).unwrap_or_else(|| serde_json::json!({}));
+    let Some(text) = body.get("text").and_then(serde_json::Value::as_str) else {
+        return Response::error(
+            400,
+            "ASSISTANT_PROMPT_MISSING",
+            "the prompt text is missing",
+        );
+    };
+    if text.trim().is_empty() {
+        return Response::error(400, "ASSISTANT_PROMPT_EMPTY", "the prompt text is empty");
+    }
+    let target = context.projects.assistant_target();
+    assistant_result(context.assistant.prompt(target, text))
+}
+
+fn assistant_new_session(context: &Context) -> Response {
+    let target = context.projects.assistant_target();
+    assistant_result(context.assistant.new_session(target))
+}
+
+fn assistant_cancel(context: &Context) -> Response {
+    assistant_result(context.assistant.cancel())
+}
+
+fn assistant_permission(request: &Request, context: &Context) -> Response {
+    let body = assistant_body(request).unwrap_or_else(|| serde_json::json!({}));
+    let Some(request_id) = body.get("request_id") else {
+        return Response::error(
+            400,
+            "ASSISTANT_PERMISSION_REQUEST_MISSING",
+            "the permission request id is missing",
+        );
+    };
+    let option_id = body.get("option_id").and_then(serde_json::Value::as_str);
+    assistant_result(context.assistant.answer_permission(request_id, option_id))
+}
+
+fn assistant_config(request: &Request, context: &Context) -> Response {
+    let body = assistant_body(request).unwrap_or_else(|| serde_json::json!({}));
+    let Some(config_id) = body.get("config_id").and_then(serde_json::Value::as_str) else {
+        return Response::error(
+            400,
+            "ASSISTANT_CONFIG_MISSING",
+            "the configuration id is missing",
+        );
+    };
+    let Some(value) = body.get("value").and_then(serde_json::Value::as_str) else {
+        return Response::error(
+            400,
+            "ASSISTANT_CONFIG_VALUE_MISSING",
+            "the configuration value is missing",
+        );
+    };
+    assistant_result(context.assistant.set_config(config_id, value))
+}
+
 fn application(request: &Request, context: &Context) -> Response {
     let Some(body) = request.json() else {
         return Response::error(
@@ -900,7 +2644,11 @@ fn application(request: &Request, context: &Context) -> Response {
             return Response::error(400, "WEB_INVALID_REQUEST", &error.to_string());
         }
     };
-    let response = match context.host.application(application_request) {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let response = match surface.host.application(application_request) {
         Ok(response) => response,
         Err(error) => return host_error(error),
     };
@@ -1012,6 +2760,39 @@ fn with_attachment(response: Response, path: &std::path::Path) -> Response {
     }
 }
 
+/// The refusal a project-scoped route gives while the surface is at Home.
+fn no_project() -> Response {
+    Response::error(
+        409,
+        "WEB_NO_PROJECT",
+        "No project is open on this host. Create or open one first.",
+    )
+}
+
+/// The project this request runs against, or the refusal a page can act on.
+fn project_surface(context: &Context) -> Result<WebProjectSurface, Response> {
+    context.projects.surface().ok_or_else(no_project)
+}
+
+/// Turns a lifecycle refusal into the same HTTP shape the rest of the surface uses.
+fn lifecycle_response(result: Result<(), FrameError>) -> Response {
+    match result {
+        Ok(()) => Response::json(200, br#"{"ok":true}"#.to_vec()),
+        Err(error) => {
+            let status = if error.code == "WEB_UNSAVED_CHANGES"
+                || error.code == "WEB_SESSION_CLOSING"
+                || error.code == "WEB_PROJECT_NOT_FOUND"
+                || error.code == "WEB_PROJECT_EXISTS"
+            {
+                409
+            } else {
+                503
+            };
+            Response::error(status, &error.code, &error.message)
+        }
+    }
+}
+
 fn application_response(response: ApplicationResponse) -> Response {
     match response {
         ApplicationResponse::Error(error) => {
@@ -1047,11 +2828,17 @@ fn host_error(error: or_ipc::LiveProjectHostError) -> Response {
 /// no dirty flag: dirtiness is a session fact, not a document fact, which is why the
 /// event stream reports it beside the revision.
 fn describe(context: &Context) -> Response {
-    let result = match context.host.describe() {
+    let Some(surface) = context.projects.surface() else {
+        return Response::json(
+            200,
+            br#"{"project_id":null,"project_instance_id":null,"project_revision":null,"dirty":false}"#.to_vec(),
+        );
+    };
+    let result = match surface.host.describe() {
         Ok(result) => result,
         Err(error) => return host_error(error),
     };
-    let dirty = match context.host.is_dirty() {
+    let dirty = match surface.host.is_dirty() {
         Ok(dirty) => dirty,
         Err(error) => return host_error(error),
     };
@@ -1064,7 +2851,7 @@ fn describe(context: &Context) -> Response {
         // The tab a browser opens is a project on this host, and its path is how the
         // page names it. A session without a file — one opened from bytes — says
         // nothing rather than guessing a name that would not reopen.
-        if let Some(path) = context.host.project_path() {
+        if let Some(path) = surface.host.project_path() {
             object.insert(
                 "path".to_owned(),
                 serde_json::Value::String(path.to_string_lossy().into_owned()),
@@ -1078,7 +2865,11 @@ fn describe(context: &Context) -> Response {
 }
 
 fn save(context: &Context) -> Response {
-    match context.host.save() {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    match surface.host.save() {
         Ok(revision) => {
             let body = serde_json::json!({
                 "status": "saved",
@@ -1110,30 +2901,34 @@ fn close_session(request: &Request, context: &Context) -> Response {
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
     match context
-        .host
-        .close_shared(discard_unsaved, discard_recovery_checkpoint)
+        .projects
+        .close_project(discard_unsaved, discard_recovery_checkpoint)
     {
         Ok(()) => Response::json(200, br#"{"closed":true}"#.to_vec()),
         // A refusal a caller acts on is a conflict, not a broken host: the same two codes the
         // rest of the surface uses, at 409 so a page can tell them from "try again later".
-        Err(or_ipc::LiveProjectHostError::UnsavedChanges) => Response::error(
+        Err(error) if error.code == "WEB_UNSAVED_CHANGES" => Response::error(
             409,
             "WEB_UNSAVED_CHANGES",
             "The project has unsaved changes; save first, or close it discarding them.",
         ),
-        Err(or_ipc::LiveProjectHostError::SessionClosing) => Response::error(
+        Err(error) if error.code == "WEB_SESSION_CLOSING" => Response::error(
             409,
             "WEB_SESSION_CLOSING",
             "The project is already closing.",
         ),
-        Err(error) => host_error(error),
+        Err(error) => Response::error(503, &error.code, &error.message),
     }
 }
 
 fn checkpoint(context: &Context) -> Response {
-    match context.host.autosave_checkpoint() {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    match surface.host.autosave_checkpoint() {
         Ok(written) => {
-            let dirty = context.host.is_dirty().unwrap_or(false);
+            let dirty = surface.host.is_dirty().unwrap_or(false);
             let body = serde_json::json!({ "written": written, "dirty": dirty });
             Response::json(200, body.to_string().into_bytes())
         }
@@ -1143,6 +2938,10 @@ fn checkpoint(context: &Context) -> Response {
 
 /// Reads the project's library one page at a time.
 fn media_page(request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
     let offset = request.param("offset").and_then(|value| value.parse().ok());
     let limit = request.param("limit").and_then(|value| value.parse().ok());
     let (Some(offset), Some(limit)) = (offset, limit) else {
@@ -1160,7 +2959,7 @@ fn media_page(request: &Request, context: &Context) -> Response {
     let request = ApplicationRequest::Query(QueryEnvelope::media_list(
         envelope.0, envelope.1, offset, limit, query,
     ));
-    match context.host.application(request) {
+    match surface.host.application(request) {
         Ok(ApplicationResponse::Query(result)) => match serde_json::to_vec(&result) {
             Ok(body) => Response::json(200, body),
             Err(error) => Response::error(500, "WEB_ENCODE_FAILED", &error.to_string()),
@@ -1183,7 +2982,8 @@ fn media_page(request: &Request, context: &Context) -> Response {
 fn describe_envelope(
     context: &Context,
 ) -> Result<(or_core::ProjectId, or_core::ProjectInstanceId), Response> {
-    match context.host.describe() {
+    let surface = project_surface(context)?;
+    match surface.host.describe() {
         Ok(result) => Ok((
             result.summary.project_id,
             result.summary.project_instance_id,
@@ -1203,7 +3003,11 @@ fn describe_envelope(
 /// cache key its bytes are read with, because a browser can neither generate the
 /// picture nor be trusted with the host's cache path.
 fn request_media_artifact(request: &Request, context: &Context) -> Response {
-    let Some(artifacts) = context.artifacts.as_deref() else {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(artifacts) = surface.artifacts.as_deref() else {
         return Response::error(
             503,
             "WEB_ARTIFACT_UNSUPPORTED",
@@ -1235,7 +3039,11 @@ fn request_media_artifact(request: &Request, context: &Context) -> Response {
 /// The key is the only name a page has for it: the route never takes a path, so
 /// a browser cannot ask this window for a file outside its cache.
 fn read_media_artifact(request: &Request, context: &Context) -> Response {
-    let Some(artifacts) = context.artifacts.as_deref() else {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(artifacts) = surface.artifacts.as_deref() else {
         return Response::error(
             503,
             "WEB_ARTIFACT_UNSUPPORTED",
@@ -1268,6 +3076,10 @@ fn read_media_artifact(request: &Request, context: &Context) -> Response {
 }
 
 fn stream_media(media_id: &str, request: &Request, context: &Context) -> Response {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
     let Ok((project_id, instance_id)) = describe_envelope(context) else {
         return Response::error(503, "WEB_STATE_UNAVAILABLE", "the project is not readable");
     };
@@ -1277,7 +3089,7 @@ fn stream_media(media_id: &str, request: &Request, context: &Context) -> Respons
     };
     let envelope =
         ApplicationRequest::Query(QueryEnvelope::media_get(project_id, instance_id, media_id));
-    let item = match context.host.application(envelope) {
+    let item = match surface.host.application(envelope) {
         Ok(ApplicationResponse::Query(QueryResult {
             media_item: Some(item),
             ..
@@ -1423,7 +3235,11 @@ fn read_range(file: &mut std::fs::File, range: ByteRange) -> Result<Vec<u8>, Res
 
 /// What the preview runtime is showing, for the page's transport bar.
 fn preview_state(context: &Context) -> Response {
-    let Some(frames) = context.frames.as_ref() else {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(frames) = surface.frames.as_ref() else {
         return Response::error(
             503,
             "WEB_PREVIEW_ABSENT",
@@ -1451,7 +3267,11 @@ fn preview_state(context: &Context) -> Response {
 /// the transport stands are looking at the same numbers: a second shape would be a second
 /// decoder for the same facts.
 fn preview_meters(context: &Context) -> Response {
-    let Some(frames) = context.frames.as_ref() else {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(frames) = surface.frames.as_ref() else {
         return Response::error(
             503,
             "WEB_PREVIEW_ABSENT",
@@ -1471,7 +3291,11 @@ fn preview_meters(context: &Context) -> Response {
 /// that cannot be read rather than failing the whole answer: a project whose library
 /// half-decoded still owes the lines of what was read.
 fn credits(context: &Context) -> Response {
-    let described = match context.host.describe() {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let described = match surface.host.describe() {
         Ok(described) => described,
         Err(error) => {
             return Response::error(
@@ -1492,7 +3316,7 @@ fn credits(context: &Context) -> Response {
             None,
         );
         let Ok(ApplicationResponse::Query(result)) =
-            context.host.application(ApplicationRequest::Query(request))
+            surface.host.application(ApplicationRequest::Query(request))
         else {
             break;
         };
@@ -1521,7 +3345,11 @@ fn credits(context: &Context) -> Response {
 }
 
 fn preview_loudness(request: &Request, context: &Context) -> Response {
-    let Some(frames) = context.frames.as_ref() else {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(frames) = surface.frames.as_ref() else {
         return Response::error(
             503,
             "WEB_PREVIEW_ABSENT",
@@ -1636,7 +3464,11 @@ fn state_json(state: PreviewStateSnapshot) -> serde_json::Value {
 
 /// Drives the transport from the page, and answers the state it produced.
 fn preview_transport(request: &Request, context: &Context) -> Response {
-    let Some(frames) = context.frames.as_ref() else {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(frames) = surface.frames.as_ref() else {
         return Response::error(
             503,
             "WEB_PREVIEW_ABSENT",
@@ -1731,7 +3563,11 @@ fn rational_json(numerator: Option<i64>, denominator: Option<u32>) -> serde_json
 /// walk's facts are eleven numbers and flags; the page hands them to the same
 /// inspector the window fills, so a tracked clip looks the same on both surfaces.
 fn preview_track(request: &Request, context: &Context) -> Response {
-    let Some(tracking) = &context.tracking else {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(tracking) = &surface.tracking else {
         return Response::error(
             503,
             "WEB_TRACKING_UNAVAILABLE",
@@ -1776,7 +3612,11 @@ fn preview_track(request: &Request, context: &Context) -> Response {
 }
 
 fn preview_transition(request: &Request, context: &Context) -> Response {
-    let Some(transitions) = context.transitions.as_ref() else {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(transitions) = surface.transitions.as_ref() else {
         return Response::error(
             503,
             "WEB_TRANSITION_UNAVAILABLE",
@@ -1845,7 +3685,11 @@ fn preview_frame(request: &Request, context: &Context) -> Response {
     if denominator <= 0 {
         return Response::error(400, "WEB_INVALID_TIME", "the denominator must be positive");
     }
-    let Some(frames) = context.frames.as_ref() else {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(response) => return response,
+    };
+    let Some(frames) = surface.frames.as_ref() else {
         return Response::error(
             503,
             "WEB_PREVIEW_UNAVAILABLE",
@@ -1877,7 +3721,11 @@ fn write_events(
     context: &Context,
     writer: &mut TcpStream,
 ) -> std::io::Result<()> {
-    let receiver = match context.host.subscribe_events() {
+    let surface = match project_surface(context) {
+        Ok(surface) => surface,
+        Err(error) => return write_response(writer, error, true),
+    };
+    let receiver = match surface.host.subscribe_events() {
         Ok(receiver) => receiver,
         Err(error) => {
             let response = host_error(error);

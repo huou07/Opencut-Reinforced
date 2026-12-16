@@ -12,8 +12,54 @@ import 'acp_json.dart';
 /// JSON-RPC to it, and streams its semantic updates into the assistant panel.
 /// This client owns no project state; every edit the agent makes goes through
 /// the OpenCut MCP server and the shared command path.
-class AcpClient {
+/// The one conversation client the assistant controller drives.
+///
+/// A desktop controller starts [AcpClient] (a child process over stdio). A
+/// browser controller starts [RemoteAssistantClient], which reaches the host
+/// that owns the same ACP process. Both expose the same ACP operations, so the
+/// panel, transcript and permission code above this boundary do not branch on
+/// where the harness runs.
+abstract class AssistantClient {
+  String? get sessionId;
+  set sessionId(String? value);
+  List<Map<String, Object?>> get configOptions;
+  set configOptions(List<Map<String, Object?>> value);
+  Map<String, Object?>? get agentInfo;
+  bool get isRunning;
+
+  /// The human harness label the host reported, empty on a local client until
+  /// the controller resolves it itself.
+  String get label;
+
+  /// The working directory the host opened the session in, empty locally.
+  String get workspace;
+
+  Future<void> start({
+    required String executable,
+    required List<String> arguments,
+    required String workingDirectory,
+    required String cwd,
+    required List<Map<String, Object?>> mcpServers,
+  });
+  Future<void> newSession({
+    required String cwd,
+    required List<Map<String, Object?>> mcpServers,
+  });
+  Future<void> closeSession();
+  Future<void> setConfigOption(String configId, String value);
+  Future<void> prompt(String text);
+  void cancel();
+  Future<void> dispose();
+}
+
+class AcpClient implements AssistantClient {
   AcpClient({this.onUpdate, this.onPermissionRequest, this.onExit});
+
+  @override
+  String get label => '';
+
+  @override
+  String get workspace => '';
 
   /// Called for every `session/update` notification.
   final void Function(Map<String, Object?> update)? onUpdate;
@@ -35,16 +81,21 @@ class AcpClient {
   bool _closed = false;
   bool _exited = false;
 
+  @override
   String? sessionId;
+  @override
   List<Map<String, Object?>> configOptions = const [];
+  @override
   Map<String, Object?>? agentInfo;
 
+  @override
   bool get isRunning => _process != null && !_exited;
 
   /// Starts the harness and creates a session.
   ///
   /// [workingDirectory] is the process working directory; [cwd] is the ACP
   /// session workspace (absolute). [mcpServers] is passed to `session/new`.
+  @override
   Future<void> start({
     required String executable,
     required List<String> arguments,
@@ -99,6 +150,7 @@ class AcpClient {
   }
 
   /// Closes the current session (if any) and creates a fresh one.
+  @override
   Future<void> newSession({
     required String cwd,
     required List<Map<String, Object?>> mcpServers,
@@ -119,6 +171,7 @@ class AcpClient {
   }
 
   /// Ends the current session but keeps the process alive.
+  @override
   Future<void> closeSession() async {
     final id = sessionId;
     if (id == null) return;
@@ -133,6 +186,7 @@ class AcpClient {
   }
 
   /// Sets one advertised configuration option (model or reasoning effort).
+  @override
   Future<void> setConfigOption(String configId, String value) async {
     final id = sessionId;
     if (id == null) {
@@ -147,6 +201,7 @@ class AcpClient {
   }
 
   /// Sends one prompt turn and resolves when the agent finishes it.
+  @override
   Future<void> prompt(String text) async {
     final id = sessionId;
     if (id == null) {
@@ -161,6 +216,7 @@ class AcpClient {
   }
 
   /// Asks the agent to cancel the turn in flight.
+  @override
   void cancel() {
     final id = sessionId;
     if (id == null) return;
@@ -168,6 +224,7 @@ class AcpClient {
   }
 
   /// Stops the child process. Safe to call more than once.
+  @override
   Future<void> dispose() async {
     if (_closed) return;
     _closed = true;

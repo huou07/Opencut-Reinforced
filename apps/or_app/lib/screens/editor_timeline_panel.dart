@@ -4478,9 +4478,9 @@ class _TimelineTrackLane extends StatelessWidget {
     // already requested, tiled along the clip instead of decoded again.
     final previewKind = media == null
         ? null
-        : media.videoDetails != null
+        : media.hasVideo
         ? ProjectMediaArtifactKind.thumbnail
-        : media.audioDetails != null
+        : media.hasAudio
         ? ProjectMediaArtifactKind.waveform
         : null;
     final previewBytes =
@@ -4809,8 +4809,8 @@ bool _mediaSupportsTrack(
   ProjectMediaItem media,
   ProjectTimelineTrackKind kind,
 ) => switch (kind) {
-  ProjectTimelineTrackKind.video => media.videoDetails != null,
-  ProjectTimelineTrackKind.audio => media.audioDetails != null,
+  ProjectTimelineTrackKind.video => media.hasVideo,
+  ProjectTimelineTrackKind.audio => media.hasAudio,
   ProjectTimelineTrackKind.text || ProjectTimelineTrackKind.caption => false,
 };
 
@@ -4841,8 +4841,8 @@ Future<void> showInsertTimelineDialog({
     return;
   }
   final compatibleKinds = <ProjectTimelineTrackKind>{
-    if (media.videoDetails != null) ProjectTimelineTrackKind.video,
-    if (media.audioDetails != null) ProjectTimelineTrackKind.audio,
+    if (media.hasVideo) ProjectTimelineTrackKind.video,
+    if (media.hasAudio) ProjectTimelineTrackKind.audio,
   };
   final compatible = tracks.items
       .where(
@@ -4858,7 +4858,7 @@ Future<void> showInsertTimelineDialog({
     // dead end like "Add a compatible Video or Audio track first."
     if (!hasLockedCompatibleTrack && onEnsureTrack != null) {
       final created = await onEnsureTrack(
-        media.videoDetails != null
+        media.hasVideo
             ? ProjectTimelineTrackKind.video
             : ProjectTimelineTrackKind.audio,
       );

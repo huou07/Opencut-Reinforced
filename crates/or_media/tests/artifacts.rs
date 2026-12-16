@@ -114,6 +114,29 @@ fn a_waveform_is_the_media_strips_shape_with_a_drawn_envelope() {
 }
 
 #[test]
+fn a_waveform_reads_a_wav_without_a_named_channel_layout() {
+    // A PCM WAV can carry a channel count while leaving the decoded frame's
+    // channel layout unset. The resampler is built for the layout resolved from
+    // the stream, so the frame has to be given that same layout before it runs.
+    // Before this path was fixed the picture reported no audio stream at all.
+    let source = fixture("tiny.wav");
+    let bytes = waveform_png(&source, &never_cancel).expect("draw a WAV waveform");
+    let picture = read_png(&bytes);
+    assert_eq!(
+        (picture.width, picture.height),
+        (WAVEFORM_WIDTH, WAVEFORM_HEIGHT)
+    );
+    let opaque = picture
+        .pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|pixel| pixel[3] == u8::MAX)
+        .count();
+    assert!(opaque > 0, "the mono envelope is drawn");
+}
+
+#[test]
 fn a_cancelled_job_stops_instead_of_drawing() {
     let source = fixture("long720_h264_aac.mp4");
     assert_eq!(

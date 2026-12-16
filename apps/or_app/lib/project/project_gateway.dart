@@ -1507,6 +1507,11 @@ class ProjectMediaItem {
   final bool? hasVideoStream;
   final bool? hasAudioStream;
 
+  /// Whether this item carries a video or audio stream, including browser-side
+  /// media whose formatted detail sentences are not available yet.
+  bool get hasVideo => videoDetails != null || hasVideoStream == true;
+  bool get hasAudio => audioDetails != null || hasAudioStream == true;
+
   /// The companion tool that produced this file, when a sidecar records it.
   /// Whether the source file is still where the project says it is.
   ///
@@ -4306,6 +4311,27 @@ class AudioCleanupOutcome {
   final int bytesWritten;
   final String errorCode;
   final String message;
+}
+
+/// A gateway that can start the embedded browser surface before any project is
+/// open.
+///
+/// The desktop window owns the socket, so it can serve Home while no project is
+/// loaded. A page is already inside that socket and cannot bind it again; it does
+/// not implement this seam.
+abstract interface class DetachedWebSurfaceGateway {
+  Future<ProjectWebSurfaceState> startDetachedWebSurface({
+    required String host,
+    required int port,
+  });
+}
+
+/// A surface that can write the open project to another file without closing it.
+///
+/// The copy is a normal project, not an exported rendering. The window opens the
+/// copy as its own edit target after the write succeeds.
+abstract interface class ProjectSaveAsGateway {
+  Future<void> saveProjectAs(ProjectSessionHandle session, String path);
 }
 
 abstract interface class ProjectGateway {

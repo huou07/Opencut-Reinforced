@@ -1,6 +1,6 @@
 // The shell's first press, against a host that answers the five read models.
 //
-// A browser offers one row (`HostWindowProjectStore.rowName`), and pressing it used to
+// A browser offers one row (`_WindowProjectStore.rowName`), and pressing it used to
 // do nothing at all: `_openProjectLocation` began with `_checkFileLifecycleAvailable()`,
 // whose picker `isSupported` is false in a browser, so the press was refused with a
 // sentence about project storage. The row is not a file — it is the session the window
@@ -15,7 +15,7 @@ import 'package:flutter/widgets.dart' show Size, ValueKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:or_app/core_gateway_web.dart';
 import 'package:or_app/main.dart' show OrApp;
-import 'package:or_app/project/recent_projects_factory_web.dart';
+import 'package:or_app/project/recent_projects.dart';
 import 'package:or_app/project/remote_project_gateway.dart';
 
 class _Host implements RemoteProjectTransport, RemoteBinaryTransport {
@@ -130,6 +130,38 @@ class _Host implements RemoteProjectTransport, RemoteBinaryTransport {
   }
 }
 
+/// A store with the single row a browser used to get from its host window.
+///
+/// The row deliberately has no path: this lane keeps testing the attach shape,
+/// where the page follows the project the window already has open, while the
+/// create/open lanes cover the newer path-bearing rows.
+class _WindowProjectStore implements RecentProjectStore {
+  static const String rowName = 'The project this window has open';
+
+  @override
+  Future<List<RecentProject>> load() async => [
+    RecentProject(
+      path: '',
+      name: rowName,
+      lastOpened: DateTime.utc(2026, 12, 15),
+    ),
+  ];
+
+  @override
+  Future<List<RecentProject>> record({
+    required String path,
+    required String name,
+    String? documentUri,
+  }) async => load();
+
+  @override
+  Future<List<RecentProject>> updateName({
+    required String path,
+    required String name,
+    String? documentUri,
+  }) async => load();
+}
+
 void main() {
   testWidgets(
     'pressing the window\'s project attaches instead of opening a file',
@@ -147,21 +179,21 @@ void main() {
         OrApp(
           gateway: WebCoreGateway(host),
           projectGateway: RemoteProjectGateway(transport: host),
-          recentProjectStore: HostWindowProjectStore(),
+          recentProjectStore: _WindowProjectStore(),
         ),
       );
       for (var frame = 0; frame < 10; frame += 1) {
         await tester.pump(const Duration(milliseconds: 50));
       }
 
-      expect(find.text(HostWindowProjectStore.rowName), findsOneWidget);
+      expect(find.text(_WindowProjectStore.rowName), findsOneWidget);
       expect(
         host.asked,
         isEmpty,
         reason: 'nothing is asked until a person presses',
       );
 
-      await tester.tap(find.text(HostWindowProjectStore.rowName));
+      await tester.tap(find.text(_WindowProjectStore.rowName));
       for (var frame = 0; frame < 40; frame += 1) {
         await tester.pump(const Duration(milliseconds: 50));
       }

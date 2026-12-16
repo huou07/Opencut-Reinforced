@@ -115,7 +115,7 @@ fn export_job_requests_share_the_live_application_and_ipc_route_without_mutation
     let descriptor_path = directory.descriptor_path();
     let session = ProjectFileSession::create_new(&project_path, "Export").unwrap();
     let handler = Arc::new(RecordingExportHandler::default());
-    let mut host = LiveProjectHost::start_with_export_handler(
+    let host = LiveProjectHost::start_with_export_handler(
         session,
         Some(&descriptor_path),
         handler.clone(),
@@ -190,7 +190,7 @@ fn sequence_settings_use_generic_application_requests_over_ipc_v1() {
     let project_path = directory.project_path();
     let descriptor_path = directory.descriptor_path();
     let session = ProjectFileSession::create_new(&project_path, "Sequence").unwrap();
-    let mut host = LiveProjectHost::start(session, Some(&descriptor_path)).unwrap();
+    let host = LiveProjectHost::start(session, Some(&descriptor_path)).unwrap();
     let events = host.subscribe_events().unwrap();
     let client = LocalIpcClient::open(&descriptor_path).unwrap();
     let initial = summary(&client);
@@ -261,7 +261,7 @@ fn typed_timeline_requests_use_generic_application_route_over_ipc_v1() {
     let project_path = directory.project_path();
     let descriptor_path = directory.descriptor_path();
     let session = ProjectFileSession::create_new(&project_path, "Typed IPC").unwrap();
-    let mut host = LiveProjectHost::start(session, Some(&descriptor_path)).unwrap();
+    let host = LiveProjectHost::start(session, Some(&descriptor_path)).unwrap();
     let events = host.subscribe_events().unwrap();
     let client = LocalIpcClient::open(&descriptor_path).unwrap();
     let initial = summary(&client);
@@ -372,7 +372,7 @@ fn direct_access_and_attached_ipc_share_one_session_history_save_and_events() {
     let project_path = directory.project_path();
     let descriptor_path = directory.descriptor_path();
     let session = ProjectFileSession::create_new(&project_path, "A").unwrap();
-    let mut host = LiveProjectHost::start(session, Some(&descriptor_path)).unwrap();
+    let host = LiveProjectHost::start(session, Some(&descriptor_path)).unwrap();
     let events = host.subscribe_events().unwrap();
     let client = LocalIpcClient::open(&descriptor_path).unwrap();
 
@@ -492,7 +492,7 @@ fn in_process_host_keeps_the_shared_command_path_without_an_ipc_descriptor() {
 
     let directory = TestDirectory::new();
     let session = ProjectFileSession::create_new(directory.project_path(), "A").unwrap();
-    let mut host =
+    let host =
         LiveProjectHost::in_process_with_export_handler(session, Arc::new(UnusedExportHandler));
 
     assert_eq!(host.descriptor_path(), None);
@@ -519,7 +519,7 @@ fn dirty_host_refuses_implicit_shutdown_and_teardown_preserves_recovery_checkpoi
     let descriptor_path = directory.descriptor_path();
     let session = ProjectFileSession::create_new(&project_path, "Saved").unwrap();
     let original = fs::read(&project_path).unwrap();
-    let mut host = LiveProjectHost::start(session, Some(&descriptor_path)).unwrap();
+    let host = LiveProjectHost::start(session, Some(&descriptor_path)).unwrap();
     let client = LocalIpcClient::open(&descriptor_path).unwrap();
     let summary = host.describe().unwrap();
     host.handle_application_request(command(&summary, "project.rename", Some("Unsaved")))
@@ -551,7 +551,7 @@ fn explicit_session_discard_removes_its_checkpoint_before_shutdown() {
     let descriptor_path = directory.descriptor_path();
     let session = ProjectFileSession::create_new(&project_path, "Saved").unwrap();
     let original = fs::read(&project_path).unwrap();
-    let mut host = LiveProjectHost::start(session, Some(&descriptor_path)).unwrap();
+    let host = LiveProjectHost::start(session, Some(&descriptor_path)).unwrap();
     let summary = host.describe().unwrap();
     host.handle_application_request(command(&summary, "project.rename", Some("Unsaved")))
         .unwrap();
@@ -576,7 +576,7 @@ fn revision_conflicts_reach_the_direct_host_without_automatic_retry() {
     let project_path = directory.project_path();
     let descriptor_path = directory.descriptor_path();
     let session = ProjectFileSession::create_new(&project_path, "A").unwrap();
-    let mut host = LiveProjectHost::start(session, Some(&descriptor_path)).unwrap();
+    let host = LiveProjectHost::start(session, Some(&descriptor_path)).unwrap();
     let client = LocalIpcClient::open(&descriptor_path).unwrap();
     let stale = host.describe().unwrap();
     client
@@ -629,7 +629,7 @@ fn motion_materialisation_is_a_runtime_request_that_never_moves_the_revision() {
     let descriptor_path = directory.descriptor_path();
     let session = ProjectFileSession::create_new(&project_path, "Motion").unwrap();
     let handler = Arc::new(FixedMotionHandler(Mutex::new(Vec::new())));
-    let mut host = LiveProjectHost::start_with_handlers(
+    let host = LiveProjectHost::start_with_handlers(
         session,
         Some(&descriptor_path),
         None,

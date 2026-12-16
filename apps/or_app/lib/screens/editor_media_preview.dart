@@ -27,10 +27,10 @@ class EditorMediaItemPreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hasVideo = item.videoDetails != null;
+    final hasVideo = item.hasVideo;
     final kind = hasVideo
         ? ProjectMediaArtifactKind.thumbnail
-        : item.audioDetails != null
+        : item.hasAudio
         ? ProjectMediaArtifactKind.waveform
         : null;
     final failed = preview?.state == ProjectMediaArtifactRequestState.failed;

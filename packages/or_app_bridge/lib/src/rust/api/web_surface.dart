@@ -7,10 +7,27 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `media_item`, `reachable_address`, `scale_rgba`, `stopped`, `unpremultiply`, `unreadable`, `web_bundle_root`, `web_error`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `HostFrameRelay`, `ScaledFrame`, `SurfaceMediaArtifacts`, `SurfaceMediaImport`, `SurfaceTracking`, `SurfaceTransitionPreview`, `WebSurfaceSlot`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `eq`, `fmt`, `frame_png`, `frame_png`, `import`, `loudness_correction`, `read`, `request`, `reset_meters`, `state`, `track`, `transport`, `upload_destination`
+import 'views.dart';
+
+// These functions are ignored because they are not marked as `pub`: `active_path`, `bridge_frame_error`, `frame_error`, `lock_web_surface`, `media_item`, `new`, `reachable_address`, `replace_active`, `scale_rgba`, `seed`, `service`, `session_frame_error`, `start`, `state`, `stop`, `stopped`, `stopped`, `transcription_error`, `transcription_model_json`, `unpremultiply`, `unreadable`, `web_bundle_root`, `web_error`, `web_project_entry`, `web_project_surface`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `HostFrameRelay`, `ScaledFrame`, `SurfaceMediaArtifacts`, `SurfaceMediaImport`, `SurfaceTracking`, `SurfaceTranscription`, `SurfaceTransitionPreview`, `WebProjectEntry`, `WebProjectWorkspace`, `WebSurfaceRuntime`, `WebSurfaceSlot`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assistant_target`, `begin_download`, `cancel_download`, `clear_proposal`, `clone`, `close_project`, `create_project`, `eq`, `finish_download`, `fmt`, `frame_png`, `frame_png`, `import`, `list_projects`, `loudness_correction`, `model`, `models`, `open_project`, `proposal`, `read`, `remove`, `request`, `reset_meters`, `save_as`, `select`, `state`, `surface`, `track`, `transport`, `upload_destination`
 // These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `default`
+
+/// Starts the browser surface before the window has opened a project.
+///
+/// The Web interface has to be able to begin a project on its own — without the
+/// desktop window holding one open first. The socket is therefore allowed to run
+/// with an empty workspace, where `/api/session` answers "no project" and the page
+/// shows Home. The first project a person creates or opens on the page fills the
+/// workspace, and a project the window opens later seeds it when it is still empty.
+Future<WebSurfaceState> startWebSurfaceDetached({
+  required String host,
+  required int port,
+}) => RustLib.instance.api.crateApiWebSurfaceStartWebSurfaceDetached(
+  host: host,
+  port: port,
+);
 
 /// What the Settings row shows and the generated Dart binding carries.
 class WebSurfaceState {

@@ -532,14 +532,12 @@ class EditorMediaLibraryPanel extends StatelessWidget {
                                 ? null
                                 : () => onRelink!(item),
                             onGenerateCaptions:
-                                onGenerateCaptions == null ||
-                                    item.audioDetails == null
+                                onGenerateCaptions == null || !item.hasAudio
                                 ? null
                                 : () => unawaited(onGenerateCaptions!(item)),
                             onManageSpeechModel: onManageSpeechModel,
                             onCleanUpAudio:
-                                onCleanUpAudio == null ||
-                                    item.audioDetails == null
+                                onCleanUpAudio == null || !item.hasAudio
                                 ? null
                                 : () => unawaited(onCleanUpAudio!(item)),
                           ),
@@ -621,13 +619,14 @@ class EditorMediaLibraryItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final name = mediaDisplayName(item.sourceUri);
-    final supportsTimelineDrag =
-        item.videoDetails != null || item.audioDetails != null;
+    final supportsTimelineDrag = item.hasVideo || item.hasAudio;
     final details = <String>[
       if (item.formatNames.isNotEmpty) item.formatNames.join(', '),
       if (item.duration != null) item.duration!,
       if (item.videoDetails != null) item.videoDetails!,
       if (item.audioDetails != null) 'Audio · ${item.audioDetails}',
+      if (item.videoDetails == null && item.hasVideoStream == true) 'Video',
+      if (item.audioDetails == null && item.hasAudioStream == true) 'Audio',
       if (item.provenanceTool != null)
         'From ${item.provenanceTool}'
             '${item.provenanceVersion == null ? '' : ' ${item.provenanceVersion}'}',
@@ -677,7 +676,7 @@ class EditorMediaLibraryItem extends StatelessWidget {
     );
     List<Widget> actionWidgets() => [
       if (supportsTimelineDrag) dragAction(),
-      if (item.videoDetails != null || item.audioDetails != null)
+      if (item.hasVideo || item.hasAudio)
         IconButton(
           key: ValueKey('media-add-timeline-${item.mediaId}'),
           tooltip: 'Add to Timeline',
@@ -740,7 +739,7 @@ class EditorMediaLibraryItem extends StatelessWidget {
             ),
           // Only a file with audio can be cleaned, and the result is a new
           // item rather than a change to this one.
-          if (onCleanUpAudio != null && item.audioDetails != null)
+          if (onCleanUpAudio != null && item.hasAudio)
             PopupMenuItem(
               key: ValueKey('media-clean-audio-${item.mediaId}'),
               value: 'cleanup',

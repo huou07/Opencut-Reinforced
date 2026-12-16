@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'acp_client.dart';
+import 'assistant_client_factory.dart';
 import 'agent_workspace.dart';
 import 'assistant_models.dart';
 import 'assistant_settings.dart';
@@ -24,7 +25,7 @@ class AssistantController extends ChangeNotifier {
   AssistantController({
     AssistantSettingsStore? settingsStore,
     Future<Directory> Function()? supportDirectory,
-    AcpClient Function({
+    AssistantClient Function({
       required void Function(Map<String, Object?> update) onUpdate,
       required Future<String?> Function(Map<String, Object?> request)
       onPermissionRequest,
@@ -35,12 +36,12 @@ class AssistantController extends ChangeNotifier {
        _supportDirectory = supportDirectory ?? getApplicationSupportDirectory,
        _clientFactory = clientFactory ?? _defaultClient;
 
-  static AcpClient _defaultClient({
+  static AssistantClient _defaultClient({
     required void Function(Map<String, Object?> update) onUpdate,
     required Future<String?> Function(Map<String, Object?> request)
     onPermissionRequest,
     required void Function(int exitCode, String stderrTail) onExit,
-  }) => AcpClient(
+  }) => createAssistantClient(
     onUpdate: onUpdate,
     onPermissionRequest: onPermissionRequest,
     onExit: onExit,
@@ -48,7 +49,7 @@ class AssistantController extends ChangeNotifier {
 
   final AssistantSettingsStore _settingsStore;
   final Future<Directory> Function() _supportDirectory;
-  final AcpClient Function({
+  final AssistantClient Function({
     required void Function(Map<String, Object?> update) onUpdate,
     required Future<String?> Function(Map<String, Object?> request)
     onPermissionRequest,
@@ -56,7 +57,7 @@ class AssistantController extends ChangeNotifier {
   })
   _clientFactory;
 
-  AcpClient? _client;
+  AssistantClient? _client;
   AssistantConnectionState _state = AssistantConnectionState.idle;
   AssistantSettings _settings = const AssistantSettings();
   Future<void>? _loadingSettings;
@@ -71,6 +72,10 @@ class AssistantController extends ChangeNotifier {
   String _agentWorkspacePath = '';
   String? _harnessPath;
   String _harnessLabel = '';
+
+  /// The workspace the host opened the session in. A browser has no local
+  /// Directory to resolve this from, and the host already made the choice.
+  String _remoteWorkspace = '';
 
   /// What the wait state says while a harness process starts.
   String get connectingLabel => _harnessLabel.isEmpty
@@ -107,20 +112,26 @@ class AssistantController extends ChangeNotifier {
   /// The agent workspace is the default because its AGENTS.md routes the agent to
   /// the one guide a task needs. The project folder and a chosen folder remain
   /// selectable in Assistant settings.
-  String get workspace => switch (_settings.workspaceMode) {
-    AssistantWorkspaceMode.agent =>
-      _agentWorkspacePath.isNotEmpty
-          ? _agentWorkspacePath
-          : _defaultWorkspace(),
-    AssistantWorkspaceMode.project =>
-      _projectPath.isNotEmpty
-          ? _directoryOf(_projectPath)
-          : _defaultWorkspace(),
-    AssistantWorkspaceMode.custom =>
-      _settings.workspacePath.isNotEmpty
-          ? _settings.workspacePath
-          : _defaultWorkspace(),
-  };
+  String get workspace => kIsWeb
+      ? (_remoteWorkspace.isNotEmpty
+            ? _remoteWorkspace
+            : _projectPath.isNotEmpty
+            ? _directoryOf(_projectPath)
+            : 'the host workspace')
+      : switch (_settings.workspaceMode) {
+          AssistantWorkspaceMode.agent =>
+            _agentWorkspacePath.isNotEmpty
+                ? _agentWorkspacePath
+                : _defaultWorkspace(),
+          AssistantWorkspaceMode.project =>
+            _projectPath.isNotEmpty
+                ? _directoryOf(_projectPath)
+                : _defaultWorkspace(),
+          AssistantWorkspaceMode.custom =>
+            _settings.workspacePath.isNotEmpty
+                ? _settings.workspacePath
+                : _defaultWorkspace(),
+        };
 
   /// The installed agent workspace, empty until [initialize] finishes or when
   /// installation failed and the panel fell back to another folder.
@@ -166,6 +177,14 @@ class AssistantController extends ChangeNotifier {
   }
 
   Future<void> _loadSettings() async {
+    if (kIsWeb) {
+      // The host owns the harness and the workspace; a browser cannot read the
+      // app support directory. Keeping the panel's model and reasoning choices
+      // in memory for this page is the whole preference surface it needs.
+      _settings = const AssistantSettings();
+      _notify();
+      return;
+    }
     _settings = await _settingsStore.load();
     await _ensureAgentWorkspace();
     _notify();
@@ -230,10 +249,18 @@ class AssistantController extends ChangeNotifier {
         descriptorPath != _descriptorPath ||
         projectPath != _projectPath ||
         projectName != _projectName;
-    if (!changed && _pointerPath != null) return;
+    if (!changed && (_pointerPath != null || kIsWeb)) return;
     _descriptorPath = descriptorPath;
     _projectPath = projectPath;
     _projectName = projectName;
+    // The host rewrites its own session pointer before every prompt; the page
+    // must not try to write files, and it also cannot read the host's
+    // descriptor path. Project identity still reaches the controller for the
+    // prompt appendix and the panel's project label.
+    if (kIsWeb) {
+      _notify();
+      return;
+    }
     await _ensureAgentWorkspace();
     await _writeWorkspaceRuntimeFiles();
     await _writePointer();
@@ -250,6 +277,12 @@ class AssistantController extends ChangeNotifier {
   /// Changes the session workspace and restarts the conversation so the
   /// agent's working directory and file tools match the choice.
   Future<void> changeWorkspace(String path) async {
+    if (kIsWeb) {
+      // A browser cannot hand the host a folder; the host uses the open
+      // project's folder. The panel hides this control on the web.
+      _notify();
+      return;
+    }
     if (path.isEmpty || path == workspace) return;
     _settings = await _settingsStore.update(
       (current) => current.copyWith(
@@ -265,6 +298,10 @@ class AssistantController extends ChangeNotifier {
 
   Future<void> connect() async {
     if (_state == AssistantConnectionState.connecting || _isConnected) return;
+    if (kIsWeb) {
+      await _connectRemote();
+      return;
+    }
     _state = AssistantConnectionState.connecting;
     _errorMessage = null;
     _errorHint = null;
@@ -362,6 +399,60 @@ class AssistantController extends ChangeNotifier {
     }
   }
 
+  /// Starts the host-owned ACP session for a browser page.
+  ///
+  /// Everything that needs the host's filesystem — finding the harness,
+  /// installing the workspace, writing the MCP pointer and starting the `or`
+  /// MCP server — happens behind `/api/assistant/connect`. The page receives
+  /// only what the panel draws: the session id, model choices, agent info and
+  /// the workspace the host selected.
+  Future<void> _connectRemote() async {
+    _state = AssistantConnectionState.connecting;
+    _errorMessage = null;
+    _errorHint = null;
+    _notify();
+    await initialize();
+    try {
+      final client = _clientFactory(
+        onUpdate: _onUpdate,
+        onPermissionRequest: _onPermissionRequest,
+        onExit: _onExit,
+      );
+      _client = client;
+      await client.start(
+        executable: '',
+        arguments: const [],
+        workingDirectory: '',
+        cwd: '',
+        mcpServers: const [],
+      );
+      _configOptions = client.configOptions;
+      _harnessLabel = client.label;
+      _remoteWorkspace = client.workspace;
+      _harnessPath = null;
+      _orCliPath = null;
+      _overlayProfile = null;
+      _lastCwd = '';
+      _lastMcpServers = const [];
+      _state = AssistantConnectionState.ready;
+      _errorMessage = null;
+      _errorHint = null;
+      await _applyPreferredOptions();
+      _notify();
+    } catch (error) {
+      _closing = true;
+      await _client?.dispose();
+      _closing = false;
+      _client = null;
+      _state = AssistantConnectionState.error;
+      _errorMessage = error is AcpException
+          ? error.message
+          : 'The assistant could not start: $error';
+      _errorHint = null;
+      _notify();
+    }
+  }
+
   Future<void> newConversation() async {
     final client = _client;
     if (client == null || !_isConnected) {
@@ -446,12 +537,15 @@ class AssistantController extends ChangeNotifier {
     if (value.isEmpty || value == _selectedModel) return;
     _selectedModel = value;
     // A change to the file, not a copy of it: the runtime panel pins a harness
-    // path in the same file, and this cached value may predate that.
-    unawaited(
-      _settingsStore
-          .update((current) => current.copyWith(modelValue: value))
-          .then((next) => _settings = next),
-    );
+    // path in the same file, and this cached value may predate that. A browser
+    // has no such file; the host keeps the live config option for this session.
+    if (!kIsWeb) {
+      unawaited(
+        _settingsStore
+            .update((current) => current.copyWith(modelValue: value))
+            .then((next) => _settings = next),
+      );
+    }
     _notify();
     if (_isConnected) {
       try {
@@ -465,11 +559,13 @@ class AssistantController extends ChangeNotifier {
   Future<void> setReasoning(String value) async {
     if (value == _selectedReasoning) return;
     _selectedReasoning = value;
-    unawaited(
-      _settingsStore
-          .update((current) => current.copyWith(reasoningValue: value))
-          .then((next) => _settings = next),
-    );
+    if (!kIsWeb) {
+      unawaited(
+        _settingsStore
+            .update((current) => current.copyWith(reasoningValue: value))
+            .then((next) => _settings = next),
+      );
+    }
     _notify();
     if (_isConnected) {
       try {
@@ -490,6 +586,11 @@ class AssistantController extends ChangeNotifier {
   ) async {
     final previousWorkspace = workspace;
     final before = _settings;
+    if (kIsWeb) {
+      _settings = change(_settings);
+      _notify();
+      return;
+    }
     _settings = await _settingsStore.update(change);
     final settings = _settings;
     final workspaceChoiceChanged =

@@ -34,9 +34,10 @@ Future<void> _sessionAnswered() async {
       .timeout(const Duration(seconds: 3));
   final body = (await response.text().toDart).toDart;
   final decoded = jsonDecode(body);
-  if (decoded is! Map<String, dynamic> ||
-      decoded['project_instance_id'] is! String) {
-    throw StateError('the host did not describe its project');
+  // A host with no project open is still healthy. It answers with null
+  // identifiers, and that is Home, not a reason to reload the page.
+  if (decoded is! Map<String, dynamic>) {
+    throw StateError('the host did not describe itself');
   }
 }
 

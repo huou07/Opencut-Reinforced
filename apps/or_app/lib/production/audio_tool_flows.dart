@@ -32,11 +32,12 @@ class AudioToolFlows {
   final void Function(String message) notice;
   final void Function(String message) unavailable;
 
-  /// Narration, music and recording all write files on the machine that owns the
-  /// project: the local speech server's voices come from that host, and the
-  /// recorder writes a WAV beside it. A browser tab has neither, and reaching
-  /// for them raised `Unsupported operation: _Namespace` from `dart:io` inside the
-  /// voiceover dialog (2026-12-14), so each flow answers first.
+  /// Recording and generated music write files on the machine that owns the
+  /// project: the recorder writes a WAV beside it, and generated music follows the
+  /// same local audio path. A browser tab has neither, and reaching for them
+  /// raised `Unsupported operation: _Namespace` from `dart:io` inside the audio
+  /// dialog (2026-12-14), so these two flows answer first. Voiceover no longer
+  /// needs the guard: the host speaks it over /api/tts.
   bool _hostOwnsAudioFiles(String what) {
     if (!kIsWeb) return true;
     unavailable(
@@ -49,7 +50,9 @@ class AudioToolFlows {
 
   /// Opens the voiceover workflow, then reports the clip and caption count.
   Future<void> generateVoiceover(BuildContext context) async {
-    if (!_hostOwnsAudioFiles('Generating a voiceover')) return;
+    // The host now generates narration over /api/tts and returns real WAV paths
+    // on its own disk; the page applies those paths through the ordinary project
+    // commands. Recording and generated music still need the host-only guard.
     final session = activeSession();
     final project = activeProject();
     if (session == null || project == null || isBusy()) return;

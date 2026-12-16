@@ -779,7 +779,7 @@ fn attached_media_commands_share_history_and_wait_for_explicit_save() {
     let directory = TestDirectory::new();
     let project_path = directory.project_path();
     let session = ProjectFileSession::create_new(&project_path, "Attached media").unwrap();
-    let mut host = LiveProjectHost::start(session, None).unwrap();
+    let host = LiveProjectHost::start(session, None).unwrap();
     let descriptor = host.descriptor_path().unwrap();
     let source = directory.media_path("cli sample café.mkv");
     let probe_stub = directory.probe_stub();
@@ -1127,7 +1127,7 @@ fn attached_media_import_rejects_revision_change_during_probe_without_retry() {
     let directory = TestDirectory::new();
     let project_path = directory.project_path();
     let session = ProjectFileSession::create_new(&project_path, "Before probe").unwrap();
-    let mut host = LiveProjectHost::start(session, None).unwrap();
+    let host = LiveProjectHost::start(session, None).unwrap();
     let descriptor = host.descriptor_path().unwrap();
     let source = directory.media_path("sleep.mkv");
     let probe_stub = directory.probe_stub();
@@ -1338,7 +1338,7 @@ fn attached_cli_and_direct_live_host_access_share_one_session() {
     let directory = TestDirectory::new();
     let path = directory.project_path();
     let session = ProjectFileSession::create_new(&path, "Native Project").unwrap();
-    let mut host = LiveProjectHost::start(session, None).unwrap();
+    let host = LiveProjectHost::start(session, None).unwrap();
     let descriptor = host.descriptor_path().unwrap();
     let events = host.subscribe_events().unwrap();
     let initial = host.describe().unwrap();
@@ -2310,7 +2310,7 @@ fn sequence_settings_cli_uses_the_shared_command_and_query_paths() {
     assert_eq!(cleared_again["command"]["changed"], false);
     assert_eq!(cleared_again["command"]["after_revision"], 2);
 
-    let mut host =
+    let host =
         LiveProjectHost::start(ProjectFileSession::open(&project_path).unwrap(), None).unwrap();
     let descriptor = host.descriptor_path().unwrap();
     let attached = json_success(attach_args(
@@ -2458,7 +2458,7 @@ fn attached_advanced_timeline_cli_dispatches_shared_commands_until_explicit_save
     let directory = TestDirectory::new();
     let project_path = directory.project_path();
     create_project(&project_path, "Attached advanced timeline CLI");
-    let mut host =
+    let host =
         LiveProjectHost::start(ProjectFileSession::open(&project_path).unwrap(), None).unwrap();
     let descriptor = host.descriptor_path().unwrap();
     let source = directory.media_path("cli sample café.mkv");
@@ -2560,7 +2560,7 @@ fn attached_timeline_cli_uses_the_shared_host_history_dirty_state_and_explicit_s
     let directory = TestDirectory::new();
     let project_path = directory.project_path();
     create_project(&project_path, "Attached timeline");
-    let mut host =
+    let host =
         LiveProjectHost::start(ProjectFileSession::open(&project_path).unwrap(), None).unwrap();
     let descriptor = host.descriptor_path().unwrap();
     let events = host.subscribe_events().unwrap();
@@ -3844,7 +3844,7 @@ fn attached_captions_cli_transcribes_reviews_and_imports_a_subtitle_file() {
         job_id: JobId::generate(),
         media_id: Mutex::new(None),
     });
-    let mut host = LiveProjectHost::start_with_runtimes(
+    let host = LiveProjectHost::start_with_runtimes(
         ProjectFileSession::open(&project_path).unwrap(),
         None,
         None,

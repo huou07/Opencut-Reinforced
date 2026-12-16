@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -14,6 +15,7 @@ import 'assistant_models.dart';
 import 'assistant_settings.dart';
 import 'assistant_settings_dialog.dart';
 import '../support/file_name.dart';
+import '../widgets/or_widgets.dart';
 
 /// The right-hand assistant surface: connection state, workspace and model
 /// choices, the transcript, permission prompts, and the composer.
@@ -107,6 +109,15 @@ class _AssistantPanelState extends State<AssistantPanel> {
   }
 
   Future<void> _pickWorkspace() async {
+    if (kIsWeb) {
+      // The page cannot inspect the host's folders. The host opens the session
+      // in the project's folder and keeps that pointer current itself.
+      OrSnackBar.show(
+        context,
+        'The assistant workspace follows the open project on the host.',
+      );
+      return;
+    }
     final path = await getDirectoryPath(
       confirmButtonText: 'Use workspace',
       initialDirectory: controller.workspace,
@@ -115,11 +126,13 @@ class _AssistantPanelState extends State<AssistantPanel> {
     await controller.changeWorkspace(path);
   }
 
-  String _workspaceLabel() => switch (controller.workspaceMode) {
-    AssistantWorkspaceMode.agent => 'Agent workspace',
-    AssistantWorkspaceMode.project => 'Project folder',
-    AssistantWorkspaceMode.custom => fileNameOf(controller.workspace),
-  };
+  String _workspaceLabel() => kIsWeb
+      ? 'Host workspace'
+      : switch (controller.workspaceMode) {
+          AssistantWorkspaceMode.agent => 'Agent workspace',
+          AssistantWorkspaceMode.project => 'Project folder',
+          AssistantWorkspaceMode.custom => fileNameOf(controller.workspace),
+        };
 
   Future<void> _openSettings() async {
     await showAssistantSettingsDialog(context: context, controller: controller);

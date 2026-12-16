@@ -312,7 +312,44 @@ impl Server {
             }
             args.push(text.to_owned());
         }
+        if wants_text_help(&args) || is_sessionless_command(&args) {
+            return self.run_or_text(&args, is_sessionless_command(&args));
+        }
         self.run_or_owned(&args).and_then(pretty)
+    }
+
+    /// A help or catalog question does not need an attached project, and the CLI
+    /// deliberately refuses `--attach` on those verbs. Running them through the
+    /// attaching path made the MCP tool's own description ("any or CLI verb")
+    /// false: an agent told to inspect the commands got `unknown option:
+    /// --attach` back. These answers are text, not the CLI's JSON, so they are
+    /// returned verbatim.
+    fn run_or_text(&self, args: &[String], add_json: bool) -> Result<String, String> {
+        let executable = std::env::current_exe()
+            .map_err(|error| format!("could not locate the or executable: {error}"))?;
+        let mut command = Command::new(executable);
+        command.args(args);
+        if add_json {
+            command.arg("--json");
+        }
+        let output = command
+            .output()
+            .map_err(|error| format!("could not run the or CLI: {error}"))?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if !output.status.success() {
+            let message = if stderr.trim().is_empty() {
+                stdout.trim()
+            } else {
+                stderr.trim()
+            };
+            return Err(if message.is_empty() {
+                format!("the or CLI exited with {}", output.status)
+            } else {
+                message.to_owned()
+            });
+        }
+        Ok(stdout.trim_end().to_owned())
     }
 
     fn pointer_state(&self) -> Option<Value> {
@@ -438,6 +475,27 @@ impl Server {
     }
 }
 
+fn wants_text_help(args: &[String]) -> bool {
+    matches!(
+        args.first().map(String::as_str),
+        Some("help") | Some("--help") | Some("-h")
+    ) || args
+        .iter()
+        .take_while(|argument| argument.as_str() != "--")
+        .any(|argument| argument == "--help" || argument == "-h")
+}
+
+fn is_sessionless_command(args: &[String]) -> bool {
+    matches!(
+        args.first().map(String::as_str),
+        Some("version")
+            | Some("health")
+            | Some("capabilities")
+            | Some("commands")
+            | Some("queries")
+    )
+}
+
 fn tool_definitions() -> Value {
     json!([
         {
@@ -452,7 +510,7 @@ fn tool_definitions() -> Value {
         },
         {
         "name": "run_cli",
-        "description": "Run any `or` CLI verb against the live project and return its JSON. `args` is the argument list without the binary name, --attach or --json (both are added). This is the complete escape hatch: every CLI capability is reachable here, including project rename, recovery, snap, slip/roll/slide, track state and markers. Prefer a first-class tool when one exists.",
+        "description": "Run any `or` CLI verb against the live project and return its answer. `args` is the argument list without the binary name, --attach or --json (both are added for project verbs). Help and the command catalog work too: call [\"commands\"] to list every verb, and [\"timeline\", \"add-track\", \"--help\"] for one verb's flags. This is the complete escape hatch: every CLI capability is reachable here, including project rename, recovery, snap, slip/roll/slide, track state and markers. Prefer a first-class tool when one exists.",
         "inputSchema": object_schema(json!({
         "args": {"type": "array", "items": {"type": "string"}, "description": "e.g. [\"timeline\", \"settings\"] or [\"timeline\", \"slip-clip\", \"--clip\", CLIP_ID, \"--delta\", \"1/10\"]."}
         }), &["args"]),

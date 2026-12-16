@@ -24,7 +24,8 @@ class VoiceOption {
     return short == null || short.isEmpty ? name : short;
   }
 
-  String get label => '$displayName ($locale)';
+  String get label =>
+      displayName == locale ? displayName : '$displayName ($locale)';
 }
 
 /// One synthesised narration line and its exact timeline span.
@@ -442,9 +443,12 @@ class VoiceoverService {
       final columns = line.trim().split(RegExp(r'\s+'));
       if (columns.length < 4 || columns.first == 'Pty') continue;
       final language = columns[1];
-      final name = columns[3];
-      if (!seen.add('$name\u0000$language')) continue;
-      voices.add(VoiceOption(name: name, locale: language));
+      // `espeak-ng -v` accepts the language/voice identifier in column 2
+      // (`en-us`, `vi`), not the human name in column 4. Passing the name
+      // produced "The specified espeak-ng voice does not exist" for every
+      // installed voice even though the list itself was read successfully.
+      if (!seen.add(language)) continue;
+      voices.add(VoiceOption(name: language, locale: language));
     }
     if (voices.isEmpty) {
       throw const VoiceoverException(

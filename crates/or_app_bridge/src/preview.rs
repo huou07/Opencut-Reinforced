@@ -12931,7 +12931,7 @@ mod desktop {
         #[test]
         fn a_prepared_tick_at_a_non_unit_speed_starts_the_mixer_the_same_way() {
             let _test = lock(&TEST_LOCK);
-            let (_directory, runtime, mut host) = test_host();
+            let (_directory, runtime, host) = test_host();
             let play = runtime
                 .prepare(&host, PreviewPreparationAction::Play)
                 .unwrap();
@@ -13096,7 +13096,7 @@ mod desktop {
         #[test]
         fn a_speed_change_leaves_the_transport_playing() {
             let _test = lock(&TEST_LOCK);
-            let (_directory, runtime, mut host) = test_host();
+            let (_directory, runtime, host) = test_host();
             runtime
                 .prepare(&host, PreviewPreparationAction::Play)
                 .unwrap();
@@ -13126,7 +13126,7 @@ mod desktop {
         #[test]
         fn ticks_do_not_cancel_slow_binding_or_completion() {
             let _test = lock(&TEST_LOCK);
-            let (_directory, runtime, mut host) = test_host();
+            let (_directory, runtime, host) = test_host();
             let first = runtime
                 .prepare(&host, PreviewPreparationAction::Play)
                 .unwrap()
@@ -13166,7 +13166,7 @@ mod desktop {
         #[test]
         fn current_seek_waits_for_old_completion_and_rejects_edit_during_binding() {
             let _test = lock(&TEST_LOCK);
-            let (_directory, runtime, mut host) = test_host();
+            let (_directory, runtime, host) = test_host();
             runtime
                 .prepare(&host, PreviewPreparationAction::Play)
                 .unwrap();
@@ -13241,7 +13241,7 @@ mod desktop {
             save_project_file_atomic(&path, &late_source_project()).unwrap();
             let runtime = Arc::new(PreviewRuntime::new());
             let handler: Arc<dyn ExportRequestHandler> = runtime.clone();
-            let mut host = LiveProjectHost::in_process_with_export_handler(
+            let host = LiveProjectHost::in_process_with_export_handler(
                 ProjectFileSession::open(path).unwrap(),
                 handler,
             );

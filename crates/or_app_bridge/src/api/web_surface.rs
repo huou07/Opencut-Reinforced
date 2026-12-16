@@ -19,12 +19,171 @@ use flutter_rust_bridge::frb;
 use or_core::{ApplicationRequest, ApplicationResponse, CommandEnvelope};
 use or_core::{RationalRate, RationalTime};
 use or_web::{
-    FrameError, FrameRequest, MediaArtifact, MediaArtifactHandler, MediaArtifactOutcome,
-    MediaImportHandler, MediaImportOutcome, PreviewFrameHandler, PreviewTrackingHandler,
-    PreviewTransitionHandler, TransportAction, WebServer, WebServerConfig, WebServerError,
+    AssistantTarget, FrameError, FrameRequest, MediaArtifact, MediaArtifactHandler,
+    MediaArtifactOutcome, MediaImportHandler, MediaImportOutcome, PreviewFrameHandler,
+    PreviewTrackingHandler, PreviewTransitionHandler, TransportAction, WebProjectActions,
+    WebProjectHosting, WebProjectSurface, WebServer, WebServerConfig, WebServerError,
+    WebTranscriptionControl,
 };
 
-use super::project::{ProjectBridgeError, ProjectHostHandle, prepare_import_source};
+use super::project::{
+    ProjectActionResult, ProjectBridgeError, ProjectHostHandle, prepare_import_source, start_host,
+};
+use crate::api::asset_library::{catalogue_match_for_file, render_asset_bytes};
+use crate::api::views::{CaptionFileFormatView, ProjectExportJobView, transcription_proposal_view};
+use crate::transcription::{TranscriptionModelInfo, TranscriptionService};
+
+/// The transcription model catalog as the page sees it.
+///
+/// The service is the same one the window's speech panel holds on this project
+/// host. The page gets its catalog and its download/select lifecycle; actual
+/// transcription still travels through the application contract, so both
+/// surfaces run one job queue and one model store.
+struct SurfaceTranscription {
+    service: Option<Arc<TranscriptionService>>,
+}
+
+impl SurfaceTranscription {
+    fn service(&self) -> Result<&TranscriptionService, FrameError> {
+        self.service.as_deref().ok_or_else(|| FrameError {
+            code: "TRANSCRIPTION_UNAVAILABLE".to_owned(),
+            message: "local transcription is not available on this host".to_owned(),
+        })
+    }
+}
+
+fn transcription_model_json(info: TranscriptionModelInfo) -> serde_json::Value {
+    serde_json::json!({
+        "model_id": info.model_id,
+        "label": info.label,
+        "version": info.version,
+        "license": info.license,
+        "language": info.language,
+        "size_bytes": info.size_bytes,
+        "source": info.source,
+        "installed": info.installed,
+        "provider_available": info.provider_available,
+        "active": info.active,
+    })
+}
+
+fn transcription_error(error: crate::transcription::TranscriptionServiceError) -> FrameError {
+    FrameError {
+        code: "TRANSCRIPTION_UNAVAILABLE".to_owned(),
+        message: error.to_string(),
+    }
+}
+
+impl WebTranscriptionControl for SurfaceTranscription {
+    fn model(&self) -> serde_json::Value {
+        let info = self
+            .service
+            .as_deref()
+            .map(TranscriptionService::model_info)
+            .unwrap_or_else(TranscriptionModelInfo::unavailable);
+        transcription_model_json(info)
+    }
+
+    fn models(&self) -> Vec<serde_json::Value> {
+        self.service
+            .as_deref()
+            .map(TranscriptionService::models)
+            .unwrap_or_default()
+            .into_iter()
+            .map(transcription_model_json)
+            .collect()
+    }
+
+    fn select(&self, model_id: &str) -> Result<serde_json::Value, FrameError> {
+        let info = self
+            .service()?
+            .select_model(model_id)
+            .map_err(transcription_error)?;
+        Ok(transcription_model_json(info))
+    }
+
+    fn remove(&self, model_id: &str) -> Result<serde_json::Value, FrameError> {
+        let info = self
+            .service()?
+            .remove_model(model_id)
+            .map_err(transcription_error)?;
+        Ok(transcription_model_json(info))
+    }
+
+    fn begin_download(&self, model_id: &str) -> Result<serde_json::Value, FrameError> {
+        let download = self
+            .service()?
+            .begin_model_download(model_id)
+            .map_err(transcription_error)?;
+        Ok(serde_json::json!({
+            "download_id": download.download_id,
+            "model_id": download.model_id,
+            "destination": download.destination,
+            "source": download.source,
+            "size_bytes": download.size_bytes,
+            "license": download.license,
+        }))
+    }
+
+    fn finish_download(&self, download_id: &str) -> Result<serde_json::Value, FrameError> {
+        let info = self
+            .service()?
+            .finish_model_download(download_id)
+            .map_err(transcription_error)?;
+        Ok(transcription_model_json(info))
+    }
+
+    fn cancel_download(&self, download_id: &str) -> Result<(), FrameError> {
+        self.service()?
+            .cancel_model_download(download_id)
+            .map_err(transcription_error)
+    }
+
+    fn proposal(&self, job_id: &str) -> Result<Option<serde_json::Value>, FrameError> {
+        let id = or_core::JobId::from_str(job_id).map_err(|error| FrameError {
+            code: "TRANSCRIPTION_REQUEST_INVALID".to_owned(),
+            message: error.to_string(),
+        })?;
+        let Some(proposal) = self.service()?.proposal(id) else {
+            return Ok(None);
+        };
+        let view = transcription_proposal_view(proposal);
+        let segments: Vec<serde_json::Value> = view
+            .segments
+            .into_iter()
+            .map(|segment| {
+                serde_json::json!({
+                    "start_ms": segment.start_ms,
+                    "end_ms": segment.end_ms,
+                    "text": segment.text,
+                    "confidence": segment.confidence,
+                })
+            })
+            .collect();
+        Ok(Some(serde_json::json!({
+            "project_id": view.project_id,
+            "project_revision": view.project_revision,
+            "media_id": view.media_id,
+            "media_sha256": view.media_sha256,
+            "provider_id": view.provider_id,
+            "model_id": view.model_id,
+            "model_version": view.model_version,
+            "model_license": view.model_license,
+            "language": view.language,
+            "max_caption_text_bytes": view.max_caption_text_bytes,
+            "segments": segments,
+        })))
+    }
+
+    fn clear_proposal(&self, job_id: &str) -> Result<(), FrameError> {
+        let id = or_core::JobId::from_str(job_id).map_err(|error| FrameError {
+            code: "TRANSCRIPTION_REQUEST_INVALID".to_owned(),
+            message: error.to_string(),
+        })?;
+        self.service()?.clear_proposal(id);
+        Ok(())
+    }
+}
 
 /// The window's media cache, as the page sees it.
 ///
@@ -94,6 +253,29 @@ impl MediaArtifactHandler for SurfaceMediaArtifacts {
                 Err(error) => {
                     return MediaArtifactOutcome::failed(error.code(), error.to_string());
                 }
+            }
+            // The job can fail before it ever writes a cache entry. Waiting for
+            // the full timeout on that is both a lie about the preview (the page
+            // hears "still being made" for a job that ended immediately) and a
+            // connection held open for thirty seconds. A page opens dozens of
+            // media previews at once, so those stalled requests used to take the
+            // browser's whole connection pool and leave the timeline queries
+            // queued behind them. Answer the failure the job actually recorded.
+            if let Some(job_id) = request.job_id
+                && let Some(snapshot) = service.job_snapshot(job_id)
+                && matches!(
+                    snapshot.state,
+                    or_core::JobState::Failed | or_core::JobState::Cancelled
+                )
+            {
+                return MediaArtifactOutcome::failed(
+                    snapshot
+                        .failure_code
+                        .unwrap_or_else(|| "GENERATION_FAILED".to_owned()),
+                    snapshot
+                        .failure_message
+                        .unwrap_or_else(|| "the preview could not be made".to_owned()),
+                );
             }
             if started.elapsed() >= std::time::Duration::from_secs(30) {
                 return MediaArtifactOutcome::failed(
@@ -167,23 +349,12 @@ impl SurfaceMediaArtifacts {
 #[frb(ignore)]
 pub(crate) struct WebSurfaceSlot {
     pub(crate) server: Option<WebServer>,
-    pub(crate) host: String,
-    pub(crate) port: u16,
-    pub(crate) address: Option<String>,
 }
 
 impl WebSurfaceSlot {
     /// The surface as it stands before anything has been started.
     pub(crate) fn stopped() -> Self {
-        Self {
-            server: None,
-            // The product default: the feature exists to be opened from the machine
-            // next to this one, and loopback would make it look broken on exactly
-            // the network it is for.
-            host: "0.0.0.0".to_owned(),
-            port: 8737,
-            address: None,
-        }
+        Self { server: None }
     }
 }
 
@@ -244,6 +415,504 @@ struct HostFrameRelay {
 /// handler is the whole of the web-side adapter — it holds no media state and
 /// adds no pipeline, and every failure it reports is the host's own code and
 /// sentence.
+/// File and host-service actions the page can reach without being an
+/// application query. Each delegates to the same `ProjectHostHandle` method as
+/// the desktop; no second copy of the cleanup, relink or composition logic is
+/// introduced.
+struct SurfaceProjectActions {
+    host: ProjectHostHandle,
+}
+
+fn export_job_value(view: ProjectExportJobView) -> serde_json::Value {
+    serde_json::json!({
+        "succeeded": view.succeeded,
+        "error_code": view.error_code,
+        "message": view.message,
+        "job": {
+            "id": view.job_id,
+            "state": view.state,
+            "progress": {
+                "completed": view.progress_completed,
+                "total": view.progress_total,
+            },
+            "detail": view.detail,
+            "failure_message": view.failure_message,
+        },
+    })
+}
+
+fn composition_value(view: &crate::api::timeline::ProjectCompositionView) -> serde_json::Value {
+    serde_json::json!({
+        "id": view.id,
+        "media_id": view.media_id,
+        "source_kind": view.source_kind,
+        "source": view.source,
+        "output": view.output,
+        "state": view.state,
+        "detail": view.detail,
+        "dependencies": view.dependencies,
+        "auto_refresh": view.auto_refresh,
+    })
+}
+
+fn action_value(result: ProjectActionResult) -> serde_json::Value {
+    serde_json::json!({
+        "succeeded": result.succeeded,
+        "error_code": result.error_code,
+        "message": result.message,
+        "view": result.view.map(|view| serde_json::json!({
+            "project_id": view.project_id,
+            "project_instance_id": view.project_instance_id,
+            "revision": view.revision,
+            "name": view.name,
+            "dirty": view.dirty,
+            "descriptor_path": view.descriptor_path,
+        })),
+    })
+}
+
+impl WebProjectActions for SurfaceProjectActions {
+    fn clean_audio(
+        &self,
+        source: &str,
+        destination: Option<&str>,
+        noise_floor_db: Option<i32>,
+        reduction_db: u32,
+    ) -> Result<serde_json::Value, FrameError> {
+        let destination = match destination.filter(|path| !path.trim().is_empty()) {
+            Some(path) => path.to_owned(),
+            None => {
+                let root = or_web::app_support_root().ok_or_else(|| FrameError {
+                    code: "MEDIA_CLEANUP_DIRECTORY_UNAVAILABLE".to_owned(),
+                    message: "the host has no application support folder to hold cleaned audio"
+                        .to_owned(),
+                })?;
+                let directory = root.join("audio-cleanup");
+                std::fs::create_dir_all(&directory).map_err(|error| FrameError {
+                    code: "MEDIA_CLEANUP_DIRECTORY_UNWRITABLE".to_owned(),
+                    message: format!(
+                        "the folder {} cannot hold cleaned audio: {error}",
+                        directory.display()
+                    ),
+                })?;
+                let name = std::path::Path::new(source)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| "audio.wav".to_owned());
+                let timestamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|duration| duration.as_millis())
+                    .unwrap_or(0);
+                directory
+                    .join(format!("{timestamp}-{name}.cleaned.wav"))
+                    .to_string_lossy()
+                    .into_owned()
+            }
+        };
+        let outcome =
+            self.host
+                .clean_up_audio(source.to_owned(), destination, noise_floor_db, reduction_db);
+        Ok(serde_json::json!({
+            "succeeded": outcome.succeeded,
+            "error_code": outcome.error_code,
+            "message": outcome.message,
+            "destination": outcome.destination,
+            "noise_floor_db": outcome.noise_floor_db,
+            "reduction_db": outcome.reduction_db,
+            "bytes_written": outcome.bytes_written,
+        }))
+    }
+
+    fn relink_media(
+        &self,
+        project_id: &str,
+        project_instance_id: &str,
+        expected_revision: u64,
+        media_id: &str,
+        source: &str,
+        asset_id: Option<&str>,
+    ) -> Result<serde_json::Value, FrameError> {
+        let result = self.host.relink_media_recording(
+            project_id.to_owned(),
+            project_instance_id.to_owned(),
+            expected_revision,
+            media_id.to_owned(),
+            source.to_owned(),
+            asset_id.map(str::to_owned),
+        );
+        Ok(action_value(result))
+    }
+
+    fn catalogue_lookup(&self, path: &str) -> Result<serde_json::Value, FrameError> {
+        Ok(match catalogue_match_for_file(path.to_owned()) {
+            Some(match_view) => serde_json::json!({
+                "id": match_view.id,
+                "label": match_view.label,
+            }),
+            None => serde_json::Value::Null,
+        })
+    }
+
+    fn preview_timeline_captions(&self, path: &str) -> Result<serde_json::Value, FrameError> {
+        let preview = self
+            .host
+            .preview_timeline_captions(path.to_owned())
+            .map_err(bridge_frame_error)?;
+        Ok(serde_json::json!({
+            "format_name": preview.format_name,
+            "cue_count": preview.cue_count,
+            "formatting_loss_count": preview.formatting_loss_count,
+            "empty_cues_skipped": preview.empty_cues_skipped,
+            "max_caption_text_bytes": preview.max_caption_text_bytes,
+            "cues": preview.cues.into_iter().map(|cue| serde_json::json!({
+                "start_ms": cue.start_ms,
+                "end_ms": cue.end_ms,
+                "text": cue.text,
+            })).collect::<Vec<_>>(),
+        }))
+    }
+
+    fn export_timeline_captions(
+        &self,
+        project_id: &str,
+        project_instance_id: &str,
+        expected_revision: u64,
+        path: &str,
+        format: &str,
+    ) -> Result<serde_json::Value, FrameError> {
+        let format = match format.to_ascii_lowercase().as_str() {
+            "srt" => CaptionFileFormatView::Srt,
+            "webvtt" => CaptionFileFormatView::WebVtt,
+            _ => {
+                return Err(FrameError {
+                    code: "CAPTION_FORMAT_UNSUPPORTED".to_owned(),
+                    message: "caption export format must be srt or webvtt".to_owned(),
+                });
+            }
+        };
+        let result = self.host.export_timeline_captions(
+            project_id.to_owned(),
+            project_instance_id.to_owned(),
+            expected_revision,
+            path.to_owned(),
+            format,
+        );
+        Ok(action_value(result))
+    }
+
+    fn delivery_receipt(&self, destination: &str) -> Result<serde_json::Value, FrameError> {
+        Ok(match self.host.delivery_receipt(destination.to_owned()) {
+            Some(receipt) => serde_json::json!({
+                "path": receipt.path,
+                "sidecar": receipt.sidecar,
+                "clips": receipt.clips,
+                "digest": receipt.digest,
+                "current_digest": receipt.current_digest,
+                "belongs_to_this_project": receipt.belongs_to_this_project,
+                "compared": receipt.compared,
+                "differences": receipt.differences.into_iter().map(|difference| serde_json::json!({
+                    "clip_id": difference.clip_id,
+                    "kind": difference.kind,
+                    "track": difference.track,
+                    "clip": difference.clip,
+                })).collect::<Vec<_>>(),
+                "sequence_differences": receipt.sequence_differences,
+            }),
+            None => serde_json::Value::Null,
+        })
+    }
+
+    fn relink_missing_media(
+        &self,
+        project_id: &str,
+        project_instance_id: &str,
+        expected_revision: u64,
+        candidates: &[String],
+    ) -> Result<serde_json::Value, FrameError> {
+        let result = self.host.relink_missing_media(
+            project_id.to_owned(),
+            project_instance_id.to_owned(),
+            expected_revision,
+            candidates.to_vec(),
+        );
+        Ok(serde_json::json!({
+            "succeeded": result.succeeded,
+            "error_code": result.error_code,
+            "error_message": result.error_message,
+            "relinked": result.relinked,
+            "skipped": result.skipped.into_iter().map(|skip| serde_json::json!({
+                "media_id": skip.media_id,
+                "reason": skip.reason,
+                "candidates": skip.candidates,
+            })).collect::<Vec<_>>(),
+        }))
+    }
+
+    fn list_folder_paths(&self, folder: &str) -> Result<serde_json::Value, FrameError> {
+        let root = std::path::PathBuf::from(folder);
+        let metadata = std::fs::metadata(&root).map_err(|error| FrameError {
+            code: "MEDIA_FOLDER_UNREADABLE".to_owned(),
+            message: format!("the folder {} cannot be read: {error}", root.display()),
+        })?;
+        if !metadata.is_dir() {
+            return Err(FrameError {
+                code: "MEDIA_FOLDER_UNREADABLE".to_owned(),
+                message: format!("{} is not a folder", root.display()),
+            });
+        }
+        const LIMIT: usize = 4000;
+        let mut paths = Vec::new();
+        let mut stack = vec![root];
+        while let Some(directory) = stack.pop() {
+            let entries = std::fs::read_dir(&directory).map_err(|error| FrameError {
+                code: "MEDIA_FOLDER_UNREADABLE".to_owned(),
+                message: format!("the folder {} cannot be read: {error}", directory.display()),
+            })?;
+            for entry in entries {
+                let entry = entry.map_err(|error| FrameError {
+                    code: "MEDIA_FOLDER_UNREADABLE".to_owned(),
+                    message: format!("the folder {} cannot be read: {error}", directory.display()),
+                })?;
+                let file_type = entry.file_type().map_err(|error| FrameError {
+                    code: "MEDIA_FOLDER_UNREADABLE".to_owned(),
+                    message: format!(
+                        "an entry in {} cannot be read: {error}",
+                        directory.display()
+                    ),
+                })?;
+                if file_type.is_symlink() {
+                    continue;
+                }
+                let path = entry.path();
+                if file_type.is_dir() {
+                    stack.push(path);
+                } else if file_type.is_file() {
+                    paths.push(path.to_string_lossy().into_owned());
+                    if paths.len() >= LIMIT {
+                        break;
+                    }
+                }
+            }
+            if paths.len() >= LIMIT {
+                break;
+            }
+        }
+        paths.sort();
+        Ok(serde_json::json!({ "paths": paths }))
+    }
+
+    fn import_catalogue_asset(
+        &self,
+        project_id: &str,
+        project_instance_id: &str,
+        expected_revision: u64,
+        asset_id: &str,
+    ) -> Result<serde_json::Value, FrameError> {
+        let failure = |code: &str, message: &str| {
+            serde_json::json!({
+                "succeeded": false,
+                "error_code": code,
+                "message": message,
+                "view": null,
+            })
+        };
+        let Some(rendered) = render_asset_bytes(asset_id.to_owned()) else {
+            return Ok(failure(
+                "CATALOGUE_ASSET_UNSUPPORTED",
+                "This build cannot produce that catalogue asset.",
+            ));
+        };
+        if rendered.id != asset_id {
+            return Ok(failure(
+                "CATALOGUE_ASSET_MISMATCH",
+                "The renderer answered for a different catalogue asset, so nothing was written.",
+            ));
+        }
+        if rendered.bytes.is_empty() {
+            return Ok(failure(
+                "CATALOGUE_ASSET_EMPTY",
+                "The renderer produced an empty file, so nothing was written.",
+            ));
+        }
+        if rendered.matches == Some(false) {
+            return Ok(failure(
+                "CATALOGUE_ASSET_MISMATCH",
+                "The file this build renders is not the one the library describes, so it was not written. Reinstall the app to repair it.",
+            ));
+        }
+        let Some(root) = or_web::app_support_root() else {
+            return Ok(failure(
+                "CATALOGUE_ASSET_UNWRITABLE",
+                "The host has no application support folder for the library.",
+            ));
+        };
+        let directory = root.join("library-sounds");
+        if let Err(error) = std::fs::create_dir_all(&directory) {
+            return Ok(failure(
+                "CATALOGUE_ASSET_UNWRITABLE",
+                &format!("The library folder cannot be created: {error}"),
+            ));
+        }
+        let file_name = std::path::Path::new(&rendered.file_name)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("asset.wav")
+            .to_owned();
+        let path = directory.join(&file_name);
+        let write_needed = match std::fs::metadata(&path) {
+            Ok(metadata) => metadata.len() == 0,
+            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        };
+        if write_needed && let Err(error) = std::fs::write(&path, &rendered.bytes) {
+            return Ok(failure(
+                "CATALOGUE_ASSET_UNWRITABLE",
+                &format!("The library file cannot be written: {error}"),
+            ));
+        }
+        let result = self.host.import_media_recording(
+            project_id.to_owned(),
+            project_instance_id.to_owned(),
+            expected_revision,
+            path.to_string_lossy().into_owned(),
+            Some(asset_id.to_owned()),
+        );
+        Ok(action_value(result))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn materialize_illustration(
+        &self,
+        source_path: &str,
+        destination_path: &str,
+        frame_rate_numerator: u32,
+        frame_rate_denominator: u32,
+        width: u32,
+        height: u32,
+        title: &str,
+    ) -> Result<serde_json::Value, FrameError> {
+        let view = crate::api::motion::materialize_motion_scene_from_code(
+            source_path.to_owned(),
+            destination_path.to_owned(),
+            frame_rate_numerator,
+            frame_rate_denominator,
+            width,
+            height,
+            title.to_owned(),
+        );
+        Ok(serde_json::json!({
+            "succeeded": view.succeeded,
+            "destination_path": view.output_path,
+            "frame_count": view.frame_count,
+            "width": view.width,
+            "height": view.height,
+            "frame_rate_numerator": view.frame_rate_numerator,
+            "frame_rate_denominator": view.frame_rate_denominator,
+            "bytes_written": view.bytes_written,
+            "error_code": view.code,
+            "message": view.message,
+        }))
+    }
+
+    fn list_compositions(&self) -> Result<serde_json::Value, FrameError> {
+        let rows = self.host.list_compositions().map_err(bridge_frame_error)?;
+        Ok(serde_json::json!({
+            "compositions": rows.iter().map(composition_value).collect::<Vec<_>>(),
+        }))
+    }
+
+    fn composition_fingerprint(&self) -> Result<serde_json::Value, FrameError> {
+        let fingerprint = self
+            .host
+            .composition_fingerprint()
+            .map_err(bridge_frame_error)?;
+        Ok(serde_json::json!({ "fingerprint": fingerprint }))
+    }
+
+    fn composition_dependencies(&self, id: &str) -> Result<serde_json::Value, FrameError> {
+        let rows = self
+            .host
+            .composition_dependencies(id.to_owned())
+            .map_err(bridge_frame_error)?;
+        Ok(serde_json::json!({
+            "dependencies": rows.iter().map(|row| serde_json::json!({
+                "path": row.path,
+                "digest": row.digest,
+                "changed": row.changed,
+                "missing": row.missing,
+            })).collect::<Vec<_>>(),
+        }))
+    }
+
+    fn set_composition_auto_refresh(
+        &self,
+        id: &str,
+        watching: bool,
+    ) -> Result<serde_json::Value, FrameError> {
+        let watching = self
+            .host
+            .set_composition_auto_refresh(id.to_owned(), watching)
+            .map_err(bridge_frame_error)?;
+        Ok(serde_json::json!({ "watching": watching }))
+    }
+
+    fn render_composition(
+        &self,
+        project_id: &str,
+        project_instance_id: &str,
+        id: &str,
+    ) -> Result<serde_json::Value, FrameError> {
+        let view = self.host.render_composition(
+            project_id.to_owned(),
+            project_instance_id.to_owned(),
+            id.to_owned(),
+        );
+        Ok(export_job_value(view))
+    }
+
+    fn composition_render_status(
+        &self,
+        project_id: &str,
+        project_instance_id: &str,
+        job_id: &str,
+    ) -> Result<serde_json::Value, FrameError> {
+        let view = self.host.composition_render_status(
+            project_id.to_owned(),
+            project_instance_id.to_owned(),
+            job_id.to_owned(),
+        );
+        Ok(export_job_value(view))
+    }
+
+    fn cancel_composition_render(
+        &self,
+        project_id: &str,
+        project_instance_id: &str,
+        job_id: &str,
+    ) -> Result<serde_json::Value, FrameError> {
+        let view = self.host.cancel_composition_render(
+            project_id.to_owned(),
+            project_instance_id.to_owned(),
+            job_id.to_owned(),
+        );
+        Ok(export_job_value(view))
+    }
+
+    fn import_otio(&self, path: &str) -> Result<serde_json::Value, FrameError> {
+        let view = self
+            .host
+            .import_otio(path.to_owned())
+            .map_err(bridge_frame_error)?;
+        Ok(serde_json::json!({
+            "tracks": view.tracks,
+            "clips": view.clips,
+            "skipped": view.skipped,
+            "unresolved": view.unresolved,
+            "mismatched": view.mismatched,
+        }))
+    }
+}
+
 struct SurfaceMediaImport {
     session: or_ipc::SharedProjectHost,
 }
@@ -785,34 +1454,8 @@ impl PreviewTransitionHandler for SurfaceTransitionPreview {
 }
 
 impl ProjectHostHandle {
-    /// Starts the embedded surface for this project, or reports the running one.
-    ///
-    /// The server shares THIS handle's session rather than opening the project a
-    /// second time: two sessions over one file are two revisions, and the second
-    /// edit would be validated against a base that stopped being true.
-    pub fn start_web_surface(
-        &self,
-        host: String,
-        port: u16,
-    ) -> Result<WebSurfaceState, ProjectBridgeError> {
-        let mut slot = self
-            .web_surface
-            .lock()
-            .map_err(|_| web_error("WEB_STATE_UNAVAILABLE", "the web surface is not reachable"))?;
-        if slot.server.is_some() {
-            // The slot is already held; reading the state needs the same lock the
-            // caller is holding, so answer from the slot rather than re-entering.
-            return Ok(WebSurfaceState {
-                running: true,
-                address: slot.address.clone(),
-                host: slot.host.clone(),
-                port: slot.port,
-                connections: slot
-                    .server
-                    .as_ref()
-                    .map_or(0, |server| server.status().connections),
-            });
-        }
+    /// The doors this project opens to a browser, captured for one server request.
+    fn web_project_surface(&self) -> WebProjectSurface {
         let relay = Arc::new(HostFrameRelay {
             runtime: Arc::clone(&self.preview_runtime),
             session: self.host.shared_handle(),
@@ -830,18 +1473,503 @@ impl ProjectHostHandle {
         let tracking = Arc::new(SurfaceTracking {
             session: self.host.shared_handle(),
         });
-        let server = WebServer::start_with_every_surface(
-            self.host.shared_handle(),
+        WebProjectSurface {
+            host: self.host.shared_handle(),
+            frames: Some(relay as Arc<dyn PreviewFrameHandler>),
+            imports: Some(imports as Arc<dyn MediaImportHandler>),
+            artifacts: Some(artifacts as Arc<dyn MediaArtifactHandler>),
+            transitions: Some(transitions as Arc<dyn PreviewTransitionHandler>),
+            tracking: Some(tracking as Arc<dyn PreviewTrackingHandler>),
+            transcription: Some(Arc::new(SurfaceTranscription {
+                service: self.transcription_service.clone(),
+            }) as Arc<dyn WebTranscriptionControl>),
+            actions: Some(Arc::new(SurfaceProjectActions { host: self.clone() })
+                as Arc<dyn WebProjectActions>),
+            descriptor_path: self.host.descriptor_path(),
+        }
+    }
+
+    /// Starts the embedded surface for this project, or reports the running one.
+    ///
+    /// The server shares THIS handle's session rather than opening the project a
+    /// second time: two sessions over one file are two revisions, and the second
+    /// edit would be validated against a base that stopped being true.
+    pub fn start_web_surface(
+        &self,
+        host: String,
+        port: u16,
+    ) -> Result<WebSurfaceState, ProjectBridgeError> {
+        let mut runtime = lock_web_surface()?;
+        let name = self
+            .host
+            .describe()
+            .ok()
+            .map(|described| described.summary.name)
+            .unwrap_or_else(|| {
+                self.project_path
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "Project".to_owned())
+            });
+        // A server started at Home (without a project) is already listening when
+        // the window later opens one. Seeding only before the bind would leave
+        // that running workspace at Home while the desktop edits a project.
+        runtime
+            .workspace
+            .seed(self.web_project_surface(), self.project_path.clone(), name);
+        if runtime.server.is_some() {
+            return Ok(runtime.state());
+        }
+        runtime.start(host, port)
+    }
+
+    /// Stops the listener and forgets the advertised address.
+    pub fn stop_web_surface(&self) -> Result<WebSurfaceState, ProjectBridgeError> {
+        let mut runtime = lock_web_surface()?;
+        runtime.stop();
+        Ok(runtime.state())
+    }
+
+    /// What the Settings row should currently say.
+    pub fn web_surface_state(&self) -> Result<WebSurfaceState, ProjectBridgeError> {
+        let runtime = lock_web_surface()?;
+        Ok(runtime.state())
+    }
+}
+
+/// Starts the browser surface before the window has opened a project.
+///
+/// The Web interface has to be able to begin a project on its own — without the
+/// desktop window holding one open first. The socket is therefore allowed to run
+/// with an empty workspace, where `/api/session` answers "no project" and the page
+/// shows Home. The first project a person creates or opens on the page fills the
+/// workspace, and a project the window opens later seeds it when it is still empty.
+pub fn start_web_surface_detached(
+    host: String,
+    port: u16,
+) -> Result<WebSurfaceState, ProjectBridgeError> {
+    let mut runtime = lock_web_surface()?;
+    if runtime.server.is_some() {
+        return Ok(runtime.state());
+    }
+    runtime.start(host, port)
+}
+
+/// Clears the process-wide surface and workspace between integration tests.
+///
+/// The server and workspace are process-wide because a running app has one page.
+/// Tests exercise several handles in one binary and therefore need the same reset
+/// the app gets by stopping the surface and closing every Web project. This is a
+/// test hook only; no production path calls it.
+#[doc(hidden)]
+pub fn reset_web_surface_for_tests() -> Result<(), ProjectBridgeError> {
+    let mut runtime = lock_web_surface()?;
+    runtime.stop();
+    let workspace = runtime.workspace.clone();
+    let _ = WebProjectHosting::close_project(&*workspace, true, false);
+    *runtime = WebSurfaceRuntime::stopped();
+    Ok(())
+}
+
+/// One project the web workspace can serve.
+struct WebProjectEntry {
+    surface: WebProjectSurface,
+    /// The owning handle keeps the host's local IPC server alive.
+    ///
+    /// A browser-created host is not held by the desktop tab strip, so without
+    /// this the `ProjectHostHandle` built in `open_project` would drop at the
+    /// end of that function and take the IPC endpoint with it. The page would
+    /// still edit the shared project, while the assistant's MCP server followed
+    /// a descriptor that had already been removed. A host seeded from the
+    /// desktop tab keeps its server through that tab's handle instead.
+    _keepalive: Option<ProjectHostHandle>,
+    path: std::path::PathBuf,
+    name: String,
+    project_id: String,
+    project_instance_id: String,
+    /// True when another surface (the desktop tab) owns this live host. Moving
+    /// the browser to another project detaches this view instead of closing a
+    /// project the window is still editing.
+    borrowed: bool,
+}
+
+/// The browser's own project lifecycle.
+///
+/// The desktop UI owns its tabs through opaque handles. The browser cannot hold
+/// one of those handles, so the process keeps the same kind of Rust host behind
+/// this workspace: the page asks the server to create, open or close, the server
+/// asks the application crate to build the real host, and every later request
+/// goes through that host. Nothing here edits a project itself.
+struct WebProjectWorkspace {
+    active: std::sync::Mutex<Option<WebProjectEntry>>,
+}
+
+impl WebProjectWorkspace {
+    fn new() -> Self {
+        Self {
+            active: std::sync::Mutex::new(None),
+        }
+    }
+
+    fn seed(&self, surface: WebProjectSurface, path: std::path::PathBuf, name: String) {
+        let Ok(mut active) = self.active.lock() else {
+            return;
+        };
+        if active.is_some() {
+            return;
+        }
+        *active = Some(web_project_entry(surface, path, name, None, true));
+    }
+
+    fn active_path(&self) -> Option<std::path::PathBuf> {
+        self.active
+            .lock()
+            .ok()
+            .and_then(|active| active.as_ref().map(|entry| entry.path.clone()))
+    }
+
+    fn replace_active(
+        &self,
+        mut active: std::sync::MutexGuard<'_, Option<WebProjectEntry>>,
+        entry: WebProjectEntry,
+    ) -> Result<(), FrameError> {
+        let Some(previous) = active.take() else {
+            *active = Some(entry);
+            return Ok(());
+        };
+        // The window's tab is the owner of a seeded project. The browser moving
+        // to another project is a view change, not a request to close the
+        // window's project, and the window may still have unsaved work.
+        if previous.borrowed {
+            *active = Some(entry);
+            return Ok(());
+        }
+        let dirty = previous
+            .surface
+            .host
+            .is_dirty()
+            .map_err(|error| frame_error("WEB_STATE_UNAVAILABLE", error.to_string()))?;
+        if dirty {
+            *active = Some(previous);
+            return Err(FrameError {
+                code: "WEB_UNSAVED_CHANGES".to_owned(),
+                message: "The project has unsaved changes; save or discard them before switching projects."
+                    .to_owned(),
+            });
+        }
+        if let Err(error) = previous.surface.host.close_shared(false, false) {
+            *active = Some(previous);
+            return Err(frame_error("WEB_PROJECT_CLOSE_FAILED", error.to_string()));
+        }
+        unregister_web_project(&previous.path);
+        *active = Some(entry);
+        Ok(())
+    }
+}
+
+fn web_project_entry(
+    surface: WebProjectSurface,
+    path: std::path::PathBuf,
+    name: String,
+    keepalive: Option<ProjectHostHandle>,
+    borrowed: bool,
+) -> WebProjectEntry {
+    let summary = surface
+        .host
+        .describe()
+        .ok()
+        .map(|described| described.summary);
+    WebProjectEntry {
+        project_id: summary
+            .as_ref()
+            .map(|summary| summary.project_id.to_string())
+            .unwrap_or_default(),
+        project_instance_id: summary
+            .as_ref()
+            .map(|summary| summary.project_instance_id.to_string())
+            .unwrap_or_default(),
+        name: summary.map(|summary| summary.name).unwrap_or(name),
+        surface,
+        _keepalive: keepalive,
+        path,
+        borrowed,
+    }
+}
+
+fn unregister_web_project(path: &std::path::Path) {
+    // The registry is owned by the app bridge's project module. This module
+    // reaches it through the public helper, not by owning a second registry.
+    super::project::unregister_shared_project(path);
+}
+
+fn frame_error(code: &str, message: String) -> FrameError {
+    FrameError {
+        code: code.to_owned(),
+        message,
+    }
+}
+
+fn session_frame_error(error: or_core::ProjectFileSessionError) -> FrameError {
+    frame_error(error.code().as_str(), error.to_string())
+}
+
+fn bridge_frame_error(error: ProjectBridgeError) -> FrameError {
+    frame_error(&error.code, error.message)
+}
+
+impl WebProjectHosting for WebProjectWorkspace {
+    fn surface(&self) -> Option<WebProjectSurface> {
+        self.active
+            .lock()
+            .ok()
+            .and_then(|active| active.as_ref().map(|entry| entry.surface.clone()))
+    }
+
+    fn create_project(&self, path: &str, name: &str) -> Result<(), FrameError> {
+        let path_buf = std::path::PathBuf::from(path);
+        {
+            let active = self.active.lock().map_err(|_| {
+                frame_error(
+                    "WEB_STATE_UNAVAILABLE",
+                    "the project workspace is unavailable".to_owned(),
+                )
+            })?;
+            if active.is_some() {
+                let dirty = active
+                    .as_ref()
+                    .unwrap()
+                    .surface
+                    .host
+                    .is_dirty()
+                    .map_err(|error| frame_error("WEB_STATE_UNAVAILABLE", error.to_string()))?;
+                if dirty {
+                    return Err(FrameError {
+                        code: "WEB_UNSAVED_CHANGES".to_owned(),
+                        message: "The project has unsaved changes; save or discard them before creating another."
+                            .to_owned(),
+                    });
+                }
+            }
+        }
+        let session = or_core::ProjectFileSession::create_new(&path_buf, name)
+            .map_err(session_frame_error)?;
+        // A browser-created project also opens its local IPC endpoint. The
+        // assistant's MCP server attaches there, so tools edit this live host
+        // and not a second file-backed session that would race it.
+        let handle = start_host(session, true).map_err(bridge_frame_error)?;
+        let surface = handle.web_project_surface();
+        let entry = web_project_entry(surface, path_buf, name.to_owned(), Some(handle), false);
+        let active = self.active.lock().map_err(|_| {
+            frame_error(
+                "WEB_STATE_UNAVAILABLE",
+                "the project workspace is unavailable".to_owned(),
+            )
+        })?;
+        self.replace_active(active, entry)
+    }
+
+    fn open_project(&self, path: &str) -> Result<(), FrameError> {
+        let path_buf = std::path::PathBuf::from(path);
+        if self.active_path().as_deref() == Some(path_buf.as_path()) {
+            return Ok(());
+        }
+        {
+            let active = self.active.lock().map_err(|_| {
+                frame_error(
+                    "WEB_STATE_UNAVAILABLE",
+                    "the project workspace is unavailable".to_owned(),
+                )
+            })?;
+            if let Some(entry) = active.as_ref() {
+                let dirty = entry
+                    .surface
+                    .host
+                    .is_dirty()
+                    .map_err(|error| frame_error("WEB_STATE_UNAVAILABLE", error.to_string()))?;
+                if dirty {
+                    return Err(FrameError {
+                        code: "WEB_UNSAVED_CHANGES".to_owned(),
+                        message: "The project has unsaved changes; save or discard them before opening another."
+                            .to_owned(),
+                    });
+                }
+            }
+        }
+        let (handle, borrowed) = match super::project::shared_project_handle(&path_buf) {
+            Some(handle) => (handle, true),
+            None => {
+                let session =
+                    or_core::ProjectFileSession::open(&path_buf).map_err(session_frame_error)?;
+                (
+                    start_host(session, true).map_err(bridge_frame_error)?,
+                    false,
+                )
+            }
+        };
+        let name = path_buf
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Project".to_owned());
+        let surface = handle.web_project_surface();
+        let entry = web_project_entry(surface, path_buf, name, Some(handle), borrowed);
+        let active = self.active.lock().map_err(|_| {
+            frame_error(
+                "WEB_STATE_UNAVAILABLE",
+                "the project workspace is unavailable".to_owned(),
+            )
+        })?;
+        self.replace_active(active, entry)
+    }
+
+    fn save_as(&self, destination: &str) -> Result<(), FrameError> {
+        let destination = std::path::PathBuf::from(destination);
+        let active = self.active.lock().map_err(|_| {
+            frame_error(
+                "WEB_STATE_UNAVAILABLE",
+                "the project workspace is unavailable".to_owned(),
+            )
+        })?;
+        let Some(entry) = active.as_ref() else {
+            return Err(frame_error(
+                "WEB_NO_PROJECT",
+                "no project is open on the host".to_owned(),
+            ));
+        };
+        if entry.path == destination {
+            entry
+                .surface
+                .host
+                .save()
+                .map_err(|error| frame_error("WEB_SAVE_FAILED", error.to_string()))?;
+            return Ok(());
+        }
+        entry
+            .surface
+            .host
+            .save()
+            .map_err(|error| frame_error("WEB_SAVE_FAILED", error.to_string()))?;
+        super::project::copy_project_file(&entry.path, &destination).map_err(bridge_frame_error)
+    }
+
+    fn close_project(
+        &self,
+        discard_unsaved: bool,
+        discard_recovery_checkpoint: bool,
+    ) -> Result<(), FrameError> {
+        let mut active = self.active.lock().map_err(|_| {
+            frame_error(
+                "WEB_STATE_UNAVAILABLE",
+                "the project workspace is unavailable".to_owned(),
+            )
+        })?;
+        let Some(entry) = active.as_ref() else {
+            return Ok(());
+        };
+        entry
+            .surface
+            .host
+            .close_shared(discard_unsaved, discard_recovery_checkpoint)
+            .map_err(|error| {
+                let code = match error {
+                    or_ipc::LiveProjectHostError::UnsavedChanges => "WEB_UNSAVED_CHANGES",
+                    or_ipc::LiveProjectHostError::SessionClosing => "WEB_SESSION_CLOSING",
+                    or_ipc::LiveProjectHostError::LockPoisoned => "WEB_STATE_UNAVAILABLE",
+                    _ => "WEB_PROJECT_CLOSE_FAILED",
+                };
+                frame_error(code, error.to_string())
+            })?;
+        let path = entry.path.clone();
+        *active = None;
+        drop(active);
+        unregister_web_project(&path);
+        Ok(())
+    }
+
+    fn list_projects(&self) -> Vec<serde_json::Value> {
+        let Ok(active) = self.active.lock() else {
+            return Vec::new();
+        };
+        active
+            .iter()
+            .map(|entry| {
+                serde_json::json!({
+                    "path": entry.path.to_string_lossy(),
+                    "name": entry.name,
+                    "project_id": entry.project_id,
+                    "project_instance_id": entry.project_instance_id,
+                    "active": true,
+                    "open": true,
+                })
+            })
+            .collect()
+    }
+
+    fn assistant_target(&self) -> Option<AssistantTarget> {
+        let active = self.active.lock().ok()?;
+        let entry = active.as_ref()?;
+        Some(AssistantTarget {
+            descriptor_path: entry.surface.descriptor_path.clone(),
+            project_path: Some(entry.path.clone()),
+            project_name: entry.name.clone(),
+        })
+    }
+}
+
+/// The process-wide socket and the workspace behind it.
+struct WebSurfaceRuntime {
+    server: Option<WebServer>,
+    host: String,
+    port: u16,
+    address: Option<String>,
+    workspace: Arc<WebProjectWorkspace>,
+}
+
+impl WebSurfaceRuntime {
+    fn stopped() -> Self {
+        Self {
+            server: None,
+            host: "0.0.0.0".to_owned(),
+            port: 8737,
+            address: None,
+            workspace: Arc::new(WebProjectWorkspace::new()),
+        }
+    }
+
+    fn state(&self) -> WebSurfaceState {
+        let connections = self
+            .server
+            .as_ref()
+            .map_or(0, |server| server.status().connections);
+        match self.server.as_ref() {
+            Some(server) => WebSurfaceState {
+                running: server.status().running,
+                address: self.address.clone(),
+                host: self.host.clone(),
+                port: self.port,
+                connections,
+            },
+            None => WebSurfaceState {
+                running: false,
+                address: None,
+                host: self.host.clone(),
+                port: self.port,
+                connections: 0,
+            },
+        }
+    }
+
+    fn start(&mut self, host: String, port: u16) -> Result<WebSurfaceState, ProjectBridgeError> {
+        if self.server.is_some() {
+            return Ok(self.state());
+        }
+        let projects: Arc<dyn WebProjectHosting> = self.workspace.clone();
+        let server = WebServer::start_with_projects(
+            projects,
             &WebServerConfig {
                 host: host.clone(),
                 port,
                 bundle: web_bundle_root(),
             },
-            Some(relay as Arc<dyn PreviewFrameHandler>),
-            Some(imports as Arc<dyn MediaImportHandler>),
-            Some(artifacts as Arc<dyn MediaArtifactHandler>),
-            Some(transitions as Arc<dyn PreviewTransitionHandler>),
-            Some(tracking as Arc<dyn PreviewTrackingHandler>),
         )
         .map_err(|error| match error {
             WebServerError::InvalidAddress(address) => {
@@ -851,64 +1979,29 @@ impl ProjectHostHandle {
         })?;
         let bound = server.address().port();
         let address = reachable_address(&host, bound);
-        slot.server = Some(server);
-        slot.host = host.clone();
-        slot.port = bound;
-        slot.address = Some(address.clone());
-        Ok(WebSurfaceState {
-            running: true,
-            address: Some(address),
-            host,
-            port: bound,
-            connections: 0,
-        })
+        self.server = Some(server);
+        self.host = host;
+        self.port = bound;
+        self.address = Some(address);
+        Ok(self.state())
     }
 
-    /// Stops the listener and forgets the advertised address.
-    pub fn stop_web_surface(&self) -> Result<WebSurfaceState, ProjectBridgeError> {
-        let mut slot = self
-            .web_surface
-            .lock()
-            .map_err(|_| web_error("WEB_STATE_UNAVAILABLE", "the web surface is not reachable"))?;
-        if let Some(mut server) = slot.server.take() {
+    fn stop(&mut self) {
+        if let Some(mut server) = self.server.take() {
             server.stop();
         }
-        slot.address = None;
-        Ok(WebSurfaceState {
-            running: false,
-            address: None,
-            host: slot.host.clone(),
-            port: slot.port,
-            connections: 0,
-        })
+        self.address = None;
     }
+}
 
-    /// What the Settings row should currently say.
-    pub fn web_surface_state(&self) -> Result<WebSurfaceState, ProjectBridgeError> {
-        let slot = self
-            .web_surface
-            .lock()
-            .map_err(|_| web_error("WEB_STATE_UNAVAILABLE", "the web surface is not reachable"))?;
-        Ok(match slot.server.as_ref() {
-            Some(server) => {
-                let status = server.status();
-                WebSurfaceState {
-                    running: status.running,
-                    address: slot.address.clone(),
-                    host: slot.host.clone(),
-                    port: slot.port,
-                    connections: status.connections,
-                }
-            }
-            None => WebSurfaceState {
-                running: false,
-                address: None,
-                host: slot.host.clone(),
-                port: slot.port,
-                connections: 0,
-            },
-        })
-    }
+fn lock_web_surface()
+-> Result<std::sync::MutexGuard<'static, WebSurfaceRuntime>, ProjectBridgeError> {
+    static RUNTIME: std::sync::OnceLock<std::sync::Mutex<WebSurfaceRuntime>> =
+        std::sync::OnceLock::new();
+    RUNTIME
+        .get_or_init(|| std::sync::Mutex::new(WebSurfaceRuntime::stopped()))
+        .lock()
+        .map_err(|_| web_error("WEB_STATE_UNAVAILABLE", "the web surface is not reachable"))
 }
 
 fn web_error(code: &str, message: &str) -> ProjectBridgeError {
