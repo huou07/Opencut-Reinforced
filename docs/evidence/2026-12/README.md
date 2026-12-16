@@ -10,7 +10,7 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 
 | Receipt | Read it when | File |
 |---|---|---|
-| The page downloads a sequence | you are changing Web PNG-sequence export, the folder-to-ZIP download route, or its receipt; it records the browser download, gate, final host and limits | `docs/evidence/2026-12-17/the-page-downloads-a-sequence.md` |
+| The page downloads a sequence | you are changing Web PNG-sequence export, the folder-to-ZIP download route, or its receipt; it records the browser downloads, a later fresh-destination rerun, gates, final host and limits | `docs/evidence/2026-12-17/the-page-downloads-a-sequence.md` |
 | The host remembers a clone | you are changing cloned local voices, the host voice-reference store, or re-enrol after an engine restart; it records the browser enrolment, 26 local voices after restart, the preview and the cleanup | `docs/evidence/2026-12-17/the-host-remembers-a-clone.md` |
 
 ## 2026-12-16

@@ -97,10 +97,37 @@ instance `184f3327-03d6-406d-8b00-03661e20b14e`, revision 169, clean). Staged an
 `main.dart.js` are 4527048 bytes with SHA-1 `91c0250f79892f02f3e7fbd52ef0db7bb97888ed`.
 The host route lives in `lib/libor_app_bridge.so` (SHA-256 `f8c89f18fe670a3658265d8a673d1b84ceb7c62191927a91f934a7d5d4df453f`); the `or_app` launcher is SHA-256 `483f42218160e395e66c5d8ad0366744055b496375cc04316e47f38d4d3deac9`.
 The final Web smoke saw 449 semantics and the 6 tracks / 123 clips label, no page errors and only the expected 409 preview; log `/tmp/or-smoke-pngseq-final.log`, screenshot `/tmp/or-final-smoke.png`.
+## Addendum later on 2026-12-17: a fresh destination for every browser sequence
+
+Commit `64aef1cc` (`Give browser PNG sequences a fresh destination`) changes
+`apps/or_app/lib/project/web_export_picker.dart`: for a `writesDirectory` profile
+the Web picker returns `$directory$separator$suggestedName-<UTC milliseconds>`
+instead of the bare suggested name. Ordinary file profiles keep their previous
+path. The browser has no folder chooser and loses the previous delivery memory on
+reload; a fresh folder cannot collide with a filled one. This does not restore
+frame reuse on Web.
+
+The browser test re-opened `PNG Probe Export 2`, whose folder
+`/home/huou07/or-demo/PNG Probe Export 2-frames` already held frames from the
+earlier receipt, set 30 fps and exported again. The sheet wrote 96 PNG frames at
+640x360 into `/home/huou07/or-demo/PNG Probe Export 2-frames-1797449502879` and
+offered `PNG Probe Export 2-frames-1797449502879.zip`; the downloaded archive had
+96 PNG entries under that folder name. Log `/tmp/or-ui-png-rerun.log`; the
+project was then closed discarding changes and the Showcase re-opened clean.
+
+Clean-tree acceptance at `64aef1cc`: `PROJECT_ACCEPTANCE=PASS` with seven
+UNVERIFIED lanes (log `/tmp/or-acceptance-pngdest.log`); repository hygiene (2 111
+tracked files), Rust fmt/clippy/tests, media probes, performance budget, Dart
+format 444 files/0 changed, analysis, Flutter widget tests, bounded Linux UI
+preflight and pinned secret scan passed. The rebuilt page assets are staged and
+served with matching SHA-1 `327f0c3b2bc534c3451b1710a522b56c898abab3`; host PID
+2489313 remains on OpenCut Reinforced Showcase rev 169.
+
 ## Limits
-- The Web sequence sheet has no folder chooser; it uses the project-derived folder.
-  After a reload it does not remember the previous sequence folder, so rerunning into
-  a folder that already holds frames is refused.
+- The Web sequence sheet has no folder chooser and does not remember the previous
+  sequence folder after reload. Since `64aef1cc` each export gets its own fresh sibling
+  folder, `<suggestedName>-<UTC milliseconds>`, so a rerun no longer collides with an
+  earlier delivery; frame reuse from that earlier folder remains unavailable.
 - The ZIP is produced only for a folder an export registered; the page downloads one
   archive, not a directory. Sequence frame-reuse choices stay behind the desktop sheet.
 - Only Debian with Chromium under Xvfb was tested; no other browsers, no human visual

@@ -355,8 +355,11 @@ download cannot carry…") stayed visible in both.
 Later on 2026-12-17, commit `8a75148c` made PNG sequence reachable from the
 page again: the host packs a sequence folder as one ZIP for the download route,
 and `9277c7a7` keeps the temporary archive inside the reviewed temp-path policy.
-The sheet still has no folder chooser, so the 2026-12-14 note above describes
-that build only. See
+Commit `64aef1cc` gives each Web sequence export its own fresh sibling folder
+(`<suggestedName>-<UTC milliseconds>`), so a rerun does not land in a filled
+folder; the sheet still has no folder chooser and does not remember a prior
+folder after a reload. The 2026-12-14 note above describes the earlier build
+only. See
 [the sequence receipt](../evidence/2026-12-17/the-page-downloads-a-sequence.md).
 
 The File menu drives project interchange both ways from the page: "Export Timeline
@@ -584,10 +587,11 @@ menu now opens from a secondary click and the strip's Clip actions button.
 - **Recorded samples on the page**: **Record voice…** adds the browser take to the
   timeline; the desktop dialog's **Save as sample** library action (and using that
   sample for a personal voice) is not on the page.
-- **PNG-sequence destination on the page**: the Web export sheet now offers PNG
-  sequence and downloads one host-built ZIP. The page has no folder chooser and does
-  not remember a prior sequence folder across reloads, so a rerun into a folder that
-  already holds frames is refused; see
+- **PNG-sequence destination on the page**: the Web export sheet offers PNG sequence
+  and downloads one host-built ZIP. The page has no folder chooser and does not
+  remember a prior sequence folder across reloads; each export gets its own fresh
+  sibling folder, `<suggestedName>-<UTC milliseconds>`, so a rerun does not land in
+  a filled folder, but frames cannot be reused from the earlier folder. See
   [the page downloads a sequence](../evidence/2026-12-17/the-page-downloads-a-sequence.md).
 - **Browser Settings/Export** controls are verified by keyboard chords and direct
   probes, not by a named accessibility node for every control.
@@ -647,6 +651,12 @@ menu now opens from a secondary click and the strip's Clip actions button.
   (444 files, 0 changed), analysis and Flutter widget tests, bounded Linux UI preflight,
   and pinned secret scan passed (log `/tmp/or-acceptance-clonepersist.log`). See
   [the clone-persistence receipt](../evidence/2026-12-17/the-host-remembers-a-clone.md).
+- 2026-12-17 at `64aef1cc` (fresh Web PNG-sequence destination): the full gate
+  returned `PROJECT_ACCEPTANCE=PASS` with seven UNVERIFIED lanes; repository hygiene
+  (2 111 files), Rust fmt/clippy/tests, media probes, performance budget, Dart
+  format (444 files, 0 changed), analysis and Flutter widget tests, bounded Linux
+  UI preflight and pinned secret scan passed (log `/tmp/or-acceptance-pngdest.log`).
+  See [the sequence receipt](../evidence/2026-12-17/the-page-downloads-a-sequence.md).
 
 The local package is built from this branch only; nothing is pushed, tagged or
 released.
