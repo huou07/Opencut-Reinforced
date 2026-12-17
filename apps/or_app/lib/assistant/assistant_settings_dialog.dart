@@ -84,11 +84,36 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
   Future<void> _detect() async {
     if (_detecting) return;
     if (kIsWeb) {
-      setState(() {
-        _detection =
-            'Harness detection and the workspace are resolved by the host for '
-            'this page.';
-      });
+      setState(() => _detecting = true);
+      try {
+        final status = await widget.controller.detectRemoteAssistant();
+        final raw = status['harnesses'];
+        final found = <String>[];
+        if (raw is List) {
+          for (final item in raw) {
+            if (item is! Map || item['available'] != true) continue;
+            final label = item['label'] ?? item['kind'] ?? 'harness';
+            final path = item['path'];
+            found.add(
+              path is String && path.isNotEmpty ? '$label at $path' : '$label',
+            );
+          }
+        }
+        if (!mounted) return;
+        setState(() {
+          _detecting = false;
+          _detection = found.isEmpty
+              ? 'The host found no ACP harness. Install one where the host '
+                    'runs, or choose a custom command there.'
+              : 'The host can start: ${found.join('; ')}.';
+        });
+      } catch (error) {
+        if (!mounted) return;
+        setState(() {
+          _detecting = false;
+          _detection = 'The host could not be asked for its harnesses: $error';
+        });
+      }
       return;
     }
     setState(() => _detecting = true);
@@ -142,6 +167,7 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
     AssistantHarnessKind.claudeCode =>
       '; install the adapter with npm i -g @zed-industries/claude-code-acp',
     AssistantHarnessKind.opencode => '; install it from opencode.ai',
+    AssistantHarnessKind.commandCode => '; install it from commandcode.ai',
     AssistantHarnessKind.dsh ||
     AssistantHarnessKind.auto ||
     AssistantHarnessKind.custom => '',
@@ -217,10 +243,10 @@ class _AssistantSettingsDialogState extends State<AssistantSettingsDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const Text(
-                'The assistant runs an ACP harness locally — DSH, Claude Code, '
-                'Codex, OpenCode or your own command — and edits the open '
-                'project through its command path. It never receives provider '
-                'credentials from this app.',
+                'The assistant runs an ACP harness locally — DSH, Command Code, '
+                'Claude Code, Codex, OpenCode or your own command — and edits '
+                'the open project through its command path. It never receives '
+                'provider credentials from this app.',
                 style: TextStyle(
                   color: OrColors.textMuted,
                   fontSize: OrType.tinySize,

@@ -423,6 +423,36 @@ struct SurfaceProjectActions {
     host: ProjectHostHandle,
 }
 
+/// A 48 kHz interleaved stereo mix as a 16-bit PCM WAV.
+///
+/// The browser's `HTMLAudioElement` decodes this without a build-time codec,
+/// and 16-bit stereo is what every preview path already feeds the device.
+fn encode_pcm_wav(samples: &[f32], sample_rate: u32, channels: u16) -> Vec<u8> {
+    let data_bytes = samples.len().saturating_mul(2);
+    let channels = channels.max(1);
+    let mut out = Vec::with_capacity(44 + data_bytes);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36u32.saturating_add(data_bytes as u32)).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&channels.to_le_bytes());
+    out.extend_from_slice(&sample_rate.to_le_bytes());
+    let byte_rate = sample_rate
+        .saturating_mul(u32::from(channels))
+        .saturating_mul(2);
+    out.extend_from_slice(&byte_rate.to_le_bytes());
+    out.extend_from_slice(&(channels * 2).to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&(data_bytes as u32).to_le_bytes());
+    for sample in samples {
+        let value = (sample.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+    out
+}
+
 fn export_job_value(view: ProjectExportJobView) -> serde_json::Value {
     serde_json::json!({
         "succeeded": view.succeeded,
@@ -911,6 +941,94 @@ impl WebProjectActions for SurfaceProjectActions {
             "mismatched": view.mismatched,
         }))
     }
+
+    fn render_three_d(
+        &self,
+        gltf: Option<&str>,
+        model_path: Option<&str>,
+    ) -> Result<serde_json::Value, FrameError> {
+        let input = if let Some(path) = model_path.filter(|value| !value.trim().is_empty()) {
+            let path = std::path::PathBuf::from(path);
+            if !path.is_file() {
+                return Err(FrameError {
+                    code: "THREE_D_MODEL_MISSING".to_owned(),
+                    message: format!("the model file is not there: {}", path.display()),
+                });
+            }
+            path
+        } else if let Some(text) = gltf.filter(|value| !value.trim().is_empty()) {
+            let project_dir = self
+                .host
+                .project_path
+                .parent()
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_else(|| std::path::PathBuf::from("."));
+            let scenes = project_dir.join("threejs-scenes");
+            std::fs::create_dir_all(&scenes).map_err(|error| FrameError {
+                code: "THREE_D_SCENE_WRITE_FAILED".to_owned(),
+                message: format!("the scene folder could not be created: {error}"),
+            })?;
+            let millis = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_millis())
+                .unwrap_or(0);
+            let file = scenes.join(format!("scene-{millis}.gltf"));
+            std::fs::write(&file, text).map_err(|error| FrameError {
+                code: "THREE_D_SCENE_WRITE_FAILED".to_owned(),
+                message: format!("the scene file could not be written: {error}"),
+            })?;
+            file
+        } else {
+            return Err(FrameError {
+                code: "WEB_INVALID_BODY".to_owned(),
+                message: "a 3D render needs a generated scene or a model path".to_owned(),
+            });
+        };
+        let tool = "gltf";
+        let run = super::external_tools::start_companion_job_with_input(
+            tool.to_owned(),
+            input.to_string_lossy().into_owned(),
+        )
+        .map_err(|message| FrameError {
+            code: "THREE_D_RENDER_FAILED".to_owned(),
+            message,
+        })?;
+        Ok(serde_json::json!({
+            "tool": tool,
+            "input": input.to_string_lossy(),
+            "run": companion_run_json(run),
+        }))
+    }
+
+    fn three_d_status(&self, tool: &str) -> Result<serde_json::Value, FrameError> {
+        for run in super::external_tools::companion_runs() {
+            if run.id == tool {
+                return Ok(serde_json::json!({
+                    "tool": tool,
+                    "run": companion_run_json(run),
+                }));
+            }
+        }
+        Err(FrameError {
+            code: "THREE_D_NO_JOB".to_owned(),
+            message: format!("the renderer has no recorded run for {tool}"),
+        })
+    }
+}
+
+fn companion_run_json(run: super::external_tools::CompanionRunView) -> serde_json::Value {
+    serde_json::json!({
+        "id": run.id,
+        "running": run.running,
+        "pid": run.pid,
+        "command": run.command,
+        "output": run.output,
+        "log": run.log,
+        "elapsed_seconds": run.elapsed_seconds,
+        "exit_code": run.exit_code,
+        "last_line": run.last_line,
+        "detail": run.detail,
+    })
 }
 
 struct SurfaceMediaImport {
@@ -1150,6 +1268,51 @@ impl PreviewFrameHandler for HostFrameRelay {
             content_end_denominator: playback.content_end.map(|end| end.denominator()),
             frame_rate_numerator: playback.frame_rate.map(|rate| i64::from(rate.numerator())),
             frame_rate_denominator: playback.frame_rate.map(|rate| rate.denominator()),
+        })
+    }
+
+    /// A window of the programme mix as a 16-bit PCM WAV.
+    fn audio_wav(
+        &self,
+        start_numerator: i64,
+        start_denominator: i64,
+        duration_numerator: i64,
+        duration_denominator: i64,
+    ) -> Result<Vec<u8>, or_web::FrameError> {
+        let invalid = |message: String| or_web::FrameError {
+            code: "WEB_INVALID_TIME".to_owned(),
+            message,
+        };
+        let start_denominator = u32::try_from(start_denominator)
+            .map_err(|_| invalid("the start denominator is out of range".to_owned()))?;
+        let duration_denominator = u32::try_from(duration_denominator)
+            .map_err(|_| invalid("the duration denominator is out of range".to_owned()))?;
+        let start = or_core::RationalTime::new(start_numerator, start_denominator)
+            .map_err(|error| invalid(error.to_string()))?;
+        let duration = or_core::RationalTime::new(duration_numerator, duration_denominator)
+            .map_err(|error| invalid(error.to_string()))?;
+        let borrowed = self.session.borrowed_host();
+        let samples = self
+            .runtime
+            .render_audio_window(&borrowed, start, duration)
+            .map_err(|error| or_web::FrameError {
+                code: error.code,
+                message: error.message,
+            })?;
+        Ok(encode_pcm_wav(&samples, 48_000, 2))
+    }
+
+    fn play_muted(&self) -> Result<or_web::PreviewStateSnapshot, or_web::FrameError> {
+        let borrowed = self.session.borrowed_host();
+        self.runtime
+            .play_without_audio(&borrowed)
+            .map_err(|error| or_web::FrameError {
+                code: error.code,
+                message: error.message,
+            })?;
+        self.state().ok_or_else(|| or_web::FrameError {
+            code: "WEB_PREVIEW_NOT_READY".to_owned(),
+            message: "the preview runtime has not published a frame yet".to_owned(),
         })
     }
 
@@ -1587,10 +1750,6 @@ struct WebProjectEntry {
     name: String,
     project_id: String,
     project_instance_id: String,
-    /// True when another surface (the desktop tab) owns this live host. Moving
-    /// the browser to another project detaches this view instead of closing a
-    /// project the window is still editing.
-    borrowed: bool,
 }
 
 /// The browser's own project lifecycle.
@@ -1600,69 +1759,157 @@ struct WebProjectEntry {
 /// this workspace: the page asks the server to create, open or close, the server
 /// asks the application crate to build the real host, and every later request
 /// goes through that host. Nothing here edits a project itself.
+///
+/// The projects a browser has open, and which one it is looking at.
+///
+/// A browser is a workspace now: opening a second project adds a tab, exactly
+/// as the desktop window does. The browser cannot hold a desktop
+/// `ProjectSessionHandle`, so the host keeps the real handles here, keyed by
+/// the project id the page already puts in every request envelope.
+struct WebProjects {
+    entries: Vec<WebProjectEntry>,
+    active: usize,
+}
+
 struct WebProjectWorkspace {
-    active: std::sync::Mutex<Option<WebProjectEntry>>,
+    projects: std::sync::Mutex<WebProjects>,
 }
 
 impl WebProjectWorkspace {
     fn new() -> Self {
         Self {
-            active: std::sync::Mutex::new(None),
+            projects: std::sync::Mutex::new(WebProjects {
+                entries: Vec::new(),
+                active: 0,
+            }),
         }
     }
 
     fn seed(&self, surface: WebProjectSurface, path: std::path::PathBuf, name: String) {
-        let Ok(mut active) = self.active.lock() else {
+        let Ok(mut projects) = self.projects.lock() else {
             return;
         };
-        if active.is_some() {
+        if !projects.entries.is_empty() {
             return;
         }
-        *active = Some(web_project_entry(surface, path, name, None, true));
+        projects
+            .entries
+            .push(web_project_entry(surface, path, name, None));
+        projects.active = 0;
     }
 
-    fn active_path(&self) -> Option<std::path::PathBuf> {
-        self.active
-            .lock()
-            .ok()
-            .and_then(|active| active.as_ref().map(|entry| entry.path.clone()))
+    /// The surface of one project, or of the active project when `project_id`
+    /// is empty. Every `ApplicationRequest` envelope already names its project,
+    /// so a background tab's command reaches its own host instead of whichever
+    /// tab is in front.
+    fn surface_for(&self, project_id: &str) -> Option<WebProjectSurface> {
+        let projects = self.projects.lock().ok()?;
+        if project_id.trim().is_empty() {
+            return projects
+                .entries
+                .get(projects.active)
+                .map(|entry| entry.surface.clone());
+        }
+        projects
+            .entries
+            .iter()
+            .find(|entry| entry.project_id == project_id || entry.project_instance_id == project_id)
+            .map(|entry| entry.surface.clone())
     }
 
-    fn replace_active(
+    fn activate(&self, project_id: &str) -> Result<(), FrameError> {
+        let mut projects = self.projects.lock().map_err(|_| {
+            frame_error(
+                "WEB_STATE_UNAVAILABLE",
+                "the project workspace is unavailable".to_owned(),
+            )
+        })?;
+        let Some(index) = projects.entries.iter().position(|entry| {
+            entry.project_id == project_id || entry.project_instance_id == project_id
+        }) else {
+            return Err(frame_error(
+                "WEB_NO_PROJECT",
+                "no open project has that id".to_owned(),
+            ));
+        };
+        projects.active = index;
+        Ok(())
+    }
+
+    /// Adds an entry, or brings forward the tab already holding that path.
+    fn push_entry(&self, entry: WebProjectEntry) -> Result<(), FrameError> {
+        let mut projects = self.projects.lock().map_err(|_| {
+            frame_error(
+                "WEB_STATE_UNAVAILABLE",
+                "the project workspace is unavailable".to_owned(),
+            )
+        })?;
+        if let Some(index) = projects
+            .entries
+            .iter()
+            .position(|existing| existing.path == entry.path)
+        {
+            projects.active = index;
+            return Ok(());
+        }
+        projects.entries.push(entry);
+        projects.active = projects.entries.len() - 1;
+        Ok(())
+    }
+
+    fn close_project_id(
         &self,
-        mut active: std::sync::MutexGuard<'_, Option<WebProjectEntry>>,
-        entry: WebProjectEntry,
+        project_id: Option<&str>,
+        discard_unsaved: bool,
+        discard_recovery_checkpoint: bool,
     ) -> Result<(), FrameError> {
-        let Some(previous) = active.take() else {
-            *active = Some(entry);
-            return Ok(());
-        };
-        // The window's tab is the owner of a seeded project. The browser moving
-        // to another project is a view change, not a request to close the
-        // window's project, and the window may still have unsaved work.
-        if previous.borrowed {
-            *active = Some(entry);
+        let mut projects = self.projects.lock().map_err(|_| {
+            frame_error(
+                "WEB_STATE_UNAVAILABLE",
+                "the project workspace is unavailable".to_owned(),
+            )
+        })?;
+        if projects.entries.is_empty() {
             return Ok(());
         }
-        let dirty = previous
+        let index = match project_id.map(str::trim).filter(|id| !id.is_empty()) {
+            Some(id) => projects
+                .entries
+                .iter()
+                .position(|entry| entry.project_id == id || entry.project_instance_id == id),
+            None => Some(projects.active),
+        };
+        let Some(index) = index else {
+            return Err(frame_error(
+                "WEB_NO_PROJECT",
+                "no open project has that id".to_owned(),
+            ));
+        };
+        projects.entries[index]
             .surface
             .host
-            .is_dirty()
-            .map_err(|error| frame_error("WEB_STATE_UNAVAILABLE", error.to_string()))?;
-        if dirty {
-            *active = Some(previous);
-            return Err(FrameError {
-                code: "WEB_UNSAVED_CHANGES".to_owned(),
-                message: "The project has unsaved changes; save or discard them before switching projects."
-                    .to_owned(),
-            });
+            .close_shared(discard_unsaved, discard_recovery_checkpoint)
+            .map_err(|error| {
+                let code = match error {
+                    or_ipc::LiveProjectHostError::UnsavedChanges => "WEB_UNSAVED_CHANGES",
+                    or_ipc::LiveProjectHostError::SessionClosing => "WEB_SESSION_CLOSING",
+                    or_ipc::LiveProjectHostError::LockPoisoned => "WEB_STATE_UNAVAILABLE",
+                    _ => "WEB_PROJECT_CLOSE_FAILED",
+                };
+                frame_error(code, error.to_string())
+            })?;
+        let entry = projects.entries.remove(index);
+        if projects.entries.is_empty() {
+            projects.active = 0;
+        } else if index == projects.active {
+            // Closing the tab in front brings its right-hand neighbour forward,
+            // or the last tab when it was last — the rule the desktop strip uses.
+            projects.active = index.min(projects.entries.len() - 1);
+        } else if index < projects.active {
+            projects.active -= 1;
         }
-        if let Err(error) = previous.surface.host.close_shared(false, false) {
-            *active = Some(previous);
-            return Err(frame_error("WEB_PROJECT_CLOSE_FAILED", error.to_string()));
-        }
-        unregister_web_project(&previous.path);
-        *active = Some(entry);
+        drop(projects);
+        unregister_web_project(&entry.path);
         Ok(())
     }
 }
@@ -1672,7 +1919,6 @@ fn web_project_entry(
     path: std::path::PathBuf,
     name: String,
     keepalive: Option<ProjectHostHandle>,
-    borrowed: bool,
 ) -> WebProjectEntry {
     let summary = surface
         .host
@@ -1692,7 +1938,6 @@ fn web_project_entry(
         surface,
         _keepalive: keepalive,
         path,
-        borrowed,
     }
 }
 
@@ -1719,37 +1964,28 @@ fn bridge_frame_error(error: ProjectBridgeError) -> FrameError {
 
 impl WebProjectHosting for WebProjectWorkspace {
     fn surface(&self) -> Option<WebProjectSurface> {
-        self.active
-            .lock()
-            .ok()
-            .and_then(|active| active.as_ref().map(|entry| entry.surface.clone()))
+        self.surface_for("")
+    }
+
+    fn surface_for(&self, project_id: &str) -> Option<WebProjectSurface> {
+        WebProjectWorkspace::surface_for(self, project_id)
+    }
+
+    fn activate(&self, project_id: &str) -> Result<(), FrameError> {
+        WebProjectWorkspace::activate(self, project_id)
     }
 
     fn create_project(&self, path: &str, name: &str) -> Result<(), FrameError> {
         let path_buf = std::path::PathBuf::from(path);
+        if let Ok(projects) = self.projects.lock()
+            && let Some(index) = projects
+                .entries
+                .iter()
+                .position(|entry| entry.path == path_buf)
         {
-            let active = self.active.lock().map_err(|_| {
-                frame_error(
-                    "WEB_STATE_UNAVAILABLE",
-                    "the project workspace is unavailable".to_owned(),
-                )
-            })?;
-            if active.is_some() {
-                let dirty = active
-                    .as_ref()
-                    .unwrap()
-                    .surface
-                    .host
-                    .is_dirty()
-                    .map_err(|error| frame_error("WEB_STATE_UNAVAILABLE", error.to_string()))?;
-                if dirty {
-                    return Err(FrameError {
-                        code: "WEB_UNSAVED_CHANGES".to_owned(),
-                        message: "The project has unsaved changes; save or discard them before creating another."
-                            .to_owned(),
-                    });
-                }
-            }
+            let id = projects.entries[index].project_id.clone();
+            drop(projects);
+            return self.activate(&id);
         }
         let session = or_core::ProjectFileSession::create_new(&path_buf, name)
             .map_err(session_frame_error)?;
@@ -1758,52 +1994,28 @@ impl WebProjectHosting for WebProjectWorkspace {
         // and not a second file-backed session that would race it.
         let handle = start_host(session, true).map_err(bridge_frame_error)?;
         let surface = handle.web_project_surface();
-        let entry = web_project_entry(surface, path_buf, name.to_owned(), Some(handle), false);
-        let active = self.active.lock().map_err(|_| {
-            frame_error(
-                "WEB_STATE_UNAVAILABLE",
-                "the project workspace is unavailable".to_owned(),
-            )
-        })?;
-        self.replace_active(active, entry)
+        let entry = web_project_entry(surface, path_buf, name.to_owned(), Some(handle));
+        self.push_entry(entry)
     }
 
     fn open_project(&self, path: &str) -> Result<(), FrameError> {
         let path_buf = std::path::PathBuf::from(path);
-        if self.active_path().as_deref() == Some(path_buf.as_path()) {
-            return Ok(());
-        }
+        if let Ok(projects) = self.projects.lock()
+            && let Some(index) = projects
+                .entries
+                .iter()
+                .position(|entry| entry.path == path_buf)
         {
-            let active = self.active.lock().map_err(|_| {
-                frame_error(
-                    "WEB_STATE_UNAVAILABLE",
-                    "the project workspace is unavailable".to_owned(),
-                )
-            })?;
-            if let Some(entry) = active.as_ref() {
-                let dirty = entry
-                    .surface
-                    .host
-                    .is_dirty()
-                    .map_err(|error| frame_error("WEB_STATE_UNAVAILABLE", error.to_string()))?;
-                if dirty {
-                    return Err(FrameError {
-                        code: "WEB_UNSAVED_CHANGES".to_owned(),
-                        message: "The project has unsaved changes; save or discard them before opening another."
-                            .to_owned(),
-                    });
-                }
-            }
+            let id = projects.entries[index].project_id.clone();
+            drop(projects);
+            return self.activate(&id);
         }
-        let (handle, borrowed) = match super::project::shared_project_handle(&path_buf) {
-            Some(handle) => (handle, true),
+        let handle = match super::project::shared_project_handle(&path_buf) {
+            Some(handle) => handle,
             None => {
                 let session =
                     or_core::ProjectFileSession::open(&path_buf).map_err(session_frame_error)?;
-                (
-                    start_host(session, true).map_err(bridge_frame_error)?,
-                    false,
-                )
+                start_host(session, true).map_err(bridge_frame_error)?
             }
         };
         let name = path_buf
@@ -1811,25 +2023,19 @@ impl WebProjectHosting for WebProjectWorkspace {
             .map(|stem| stem.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Project".to_owned());
         let surface = handle.web_project_surface();
-        let entry = web_project_entry(surface, path_buf, name, Some(handle), borrowed);
-        let active = self.active.lock().map_err(|_| {
-            frame_error(
-                "WEB_STATE_UNAVAILABLE",
-                "the project workspace is unavailable".to_owned(),
-            )
-        })?;
-        self.replace_active(active, entry)
+        let entry = web_project_entry(surface, path_buf, name, Some(handle));
+        self.push_entry(entry)
     }
 
     fn save_as(&self, destination: &str) -> Result<(), FrameError> {
         let destination = std::path::PathBuf::from(destination);
-        let active = self.active.lock().map_err(|_| {
+        let projects = self.projects.lock().map_err(|_| {
             frame_error(
                 "WEB_STATE_UNAVAILABLE",
                 "the project workspace is unavailable".to_owned(),
             )
         })?;
-        let Some(entry) = active.as_ref() else {
+        let Some(entry) = projects.entries.get(projects.active) else {
             return Err(frame_error(
                 "WEB_NO_PROJECT",
                 "no project is open on the host".to_owned(),
@@ -1856,48 +2062,38 @@ impl WebProjectHosting for WebProjectWorkspace {
         discard_unsaved: bool,
         discard_recovery_checkpoint: bool,
     ) -> Result<(), FrameError> {
-        let mut active = self.active.lock().map_err(|_| {
-            frame_error(
-                "WEB_STATE_UNAVAILABLE",
-                "the project workspace is unavailable".to_owned(),
-            )
-        })?;
-        let Some(entry) = active.as_ref() else {
-            return Ok(());
-        };
-        entry
-            .surface
-            .host
-            .close_shared(discard_unsaved, discard_recovery_checkpoint)
-            .map_err(|error| {
-                let code = match error {
-                    or_ipc::LiveProjectHostError::UnsavedChanges => "WEB_UNSAVED_CHANGES",
-                    or_ipc::LiveProjectHostError::SessionClosing => "WEB_SESSION_CLOSING",
-                    or_ipc::LiveProjectHostError::LockPoisoned => "WEB_STATE_UNAVAILABLE",
-                    _ => "WEB_PROJECT_CLOSE_FAILED",
-                };
-                frame_error(code, error.to_string())
-            })?;
-        let path = entry.path.clone();
-        *active = None;
-        drop(active);
-        unregister_web_project(&path);
-        Ok(())
+        self.close_project_id(None, discard_unsaved, discard_recovery_checkpoint)
+    }
+
+    fn close_project_id(
+        &self,
+        project_id: Option<&str>,
+        discard_unsaved: bool,
+        discard_recovery_checkpoint: bool,
+    ) -> Result<(), FrameError> {
+        WebProjectWorkspace::close_project_id(
+            self,
+            project_id,
+            discard_unsaved,
+            discard_recovery_checkpoint,
+        )
     }
 
     fn list_projects(&self) -> Vec<serde_json::Value> {
-        let Ok(active) = self.active.lock() else {
+        let Ok(projects) = self.projects.lock() else {
             return Vec::new();
         };
-        active
+        projects
+            .entries
             .iter()
-            .map(|entry| {
+            .enumerate()
+            .map(|(index, entry)| {
                 serde_json::json!({
                     "path": entry.path.to_string_lossy(),
                     "name": entry.name,
                     "project_id": entry.project_id,
                     "project_instance_id": entry.project_instance_id,
-                    "active": true,
+                    "active": index == projects.active,
                     "open": true,
                 })
             })
@@ -1905,8 +2101,8 @@ impl WebProjectHosting for WebProjectWorkspace {
     }
 
     fn assistant_target(&self) -> Option<AssistantTarget> {
-        let active = self.active.lock().ok()?;
-        let entry = active.as_ref()?;
+        let projects = self.projects.lock().ok()?;
+        let entry = projects.entries.get(projects.active)?;
         Some(AssistantTarget {
             descriptor_path: entry.surface.descriptor_path.clone(),
             project_path: Some(entry.path.clone()),

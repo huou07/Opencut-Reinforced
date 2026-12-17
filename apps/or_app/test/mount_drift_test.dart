@@ -126,7 +126,7 @@ final _deliberate = <String, Set<String>>{
         'yClip,onCreateProjectSequence,onCreateTimelineBus,onDeleteTimelineClip'
         ',onDeleteTimelineMarker,onDiscardRecovery,onDuplicateTimelineClip,onEd'
         'itSequenceMarker,onEnsureTrack,onExport,onExportCaptions,onGenerateCap'
-        'tions,onGenerateMusic,onGenerateVoiceover,onImportCaptions,onImportMed'
+        'tions,onGenerateMusic,onGenerateVoiceover,onImportCaptions,onImportCompanionOutput,onImportMed'
         'ia,onImportMediaFolder,onInitialMotionStarterConsumed,onInsertMotionCl'
         'ip,onInsertSequenceCaption,onInsertSequenceTitle,onInsertTimelineCompo'
         'undClip,onInsertTimelineTextClip,onListProjectSequences,onLoadMoreMedi'

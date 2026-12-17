@@ -1,6 +1,6 @@
 # Remote Web Surface
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-17
 
 Scope: how the host serves the same editor to a browser, which projects and host
 tools the page can use, and what it deliberately does not do. The trust question is
@@ -247,6 +247,55 @@ live page: from nothing selected, one press selected the zero-start clip
 A plain (primary) click on the same lane does select: the inspector then lists the
 clip's own controls — "Playback speed", "Play backwards", "Hold this frame" — at
 `1608,148`, so most clip actions are reachable from a browser through the inspector.
+
+## 2026-12-17: audio, real assistant, 3D, curves and multi-project tabs
+
+**Preview audio reaches the browser.** `GET /api/preview/audio?start_numerator=…&start_denominator=…&duration_numerator=…&duration_denominator=…`
+mixes the programme through the same runtime, clip DSP, buses and master stage
+as preview/export and answers a 48 kHz stereo 16-bit WAV window with
+`Accept-Ranges: bytes` and byte-range support. The page's Play sends
+`{"action":"play","host_audio":false}` so the host device stays silent, and the
+page's `PreviewAudioSink` loads a 10 s window from the playhead, anchors the
+`HTMLAudioElement` once its decode begins and re-anchors only on >1 s drift with
+a cooldown. Measured on Debian: a 2 s window is 384,044 bytes, mean −18.8 dB,
+max −4.2 dB; in Chromium the element played (paused false, readyState 4) and
+tracked the host playhead within about 0.2 s.
+
+**The Assistant uses the real host harness.** The host publishes
+`/api/assistant/status` (every available harness and path), accepts the page's
+chosen harness kind on `/api/assistant/connect`, broadens its install search to
+match the desktop and versioned Node roots, adds `cmd acp` as
+`Command Code (ACP)`, passes `LD_LIBRARY_PATH` to the MCP `or` process and
+translates the web profile's `acp-command-code` provider to the `commandcode`
+provider the `acp` profile registers. On Debian the host connected with
+`deepseek/deepseek-v4.1-flash` through `commandcode`, and a prompt answered
+`OK`. The desktop panel connects the same way; its first prompt was still
+pending when the run ended and is recorded as unverified.
+
+**3D scenes and companion renders reach the timeline.** The editor's **3D**
+tool creates a glTF 2.0 scene in-app (cube/sphere/torus, colour, turntable or an
+animated spin/pulse/wave clip) or takes an existing `.gltf`/`.glb` path. The
+Web host writes the generated scene beside the project and starts the Three.js
+companion (`POST /api/3d/render`, `GET /api/3d/status`); the desktop uses the
+native bridge path. When the job finishes the window imports the `.webm` and
+inserts it at the end of the first unlocked video track, so preview and export
+see a normal clip.
+
+**Keyframes, curves and speed ramps.** The inspector's ANIMATION channels now
+draw a draggable time-by-value graph below their chips, sampled with the engine's
+easing functions; dragging moves time and value, pressing empty space adds a
+point, and the selected point exposes easing chips and Remove point. A **Speed
+ramp…** action beside Playback speed splits a media clip into four equal pieces,
+assigns stepped rates, stages and repacks them into one contiguous run using
+ordinary commands.
+
+**Multi-project tabs on the page.** The host workspace holds several live
+projects (`Vec<WebProjectEntry>` with an active pointer); `/api/projects/activate`
+moves it, every `/api/query` and `/api/command` envelope is routed by its
+`project_id`, `/api/session` carries the `tabs` list, `/api/close` accepts a
+`project_id`, and the page's tab title is an actionable semantics button. The
+browser opens a second project as a tab, switches between tabs with independent
+revisions and undo history, and restores the tab list after reload.
 
 ## What it deliberately does not do
 
@@ -595,6 +644,10 @@ menu now opens from a secondary click and the strip's Clip actions button.
   [the page downloads a sequence](../evidence/2026-12-17/the-page-downloads-a-sequence.md).
 - **Browser Settings/Export** controls are verified by keyboard chords and direct
   probes, not by a named accessibility node for every control.
+- **Desktop Assistant first reply** after the provider normalisation was still
+  pending when the desktop run ended; the Web prompt reply is verified.
+- **Speed ramp** is a stepped four-piece ramp (ordinary clips); an arbitrary
+  continuous time-remap curve is not stored.
 - The page's still-frame request can ask once for a frame the runtime has not
   published yet and receive the expected `409 WEB_PREVIEW_NOT_READY`; the viewer
   retries.

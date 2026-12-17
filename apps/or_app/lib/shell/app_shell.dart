@@ -435,6 +435,13 @@ class _AppShellState extends State<AppShell> {
   /// still has a place, and it is the one the file said.
   final Map<String, ProjectRationalTime?> _rememberedPlayheads = {};
 
+  /// Each tab's own timeline zoom and scroll.
+  ///
+  /// The live panel only exists for the tab in front, so a switch has to read
+  /// the outgoing view and put the incoming one back or two tabs trade a
+  /// timeline position neither person chose.
+  final Map<String, ({double zoom, double scrollPixels})> _timelineViews = {};
+
   /// Where the tab row is kept between launches.
   ///
   /// The injected store when a test supplies one, else the real one. A restore that
@@ -787,6 +794,10 @@ class _AppShellState extends State<AppShell> {
   static const Duration _viewRememberDelay = Duration(milliseconds: 400);
 
   void _onTimelineViewChanged(double zoom, double scrollPixels) {
+    final path = _activeProjectPath;
+    if (path != null) {
+      _timelineViews[path] = (zoom: zoom, scrollPixels: scrollPixels);
+    }
     _viewRemembered?.cancel();
     _viewRemembered = Timer(_viewRememberDelay, () {
       if (!mounted) return;
@@ -821,9 +832,14 @@ class _AppShellState extends State<AppShell> {
           _tabs,
           projectIdFor: (path) => _projectIdsByPath[path],
           playheadFor: (path) => playheads[path],
-          viewFor: (path) => path == _activeProjectPath && view != null
-              ? (zoom: view.zoom, scrollPixels: view.scrollPixels)
-              : null,
+          viewFor: (path) {
+            final recorded = _timelineViews[path];
+            if (recorded != null) return recorded;
+            if (path == _activeProjectPath && view != null) {
+              return (zoom: view.zoom, scrollPixels: view.scrollPixels);
+            }
+            return null;
+          },
         ),
       );
     } catch (_) {
@@ -1924,6 +1940,9 @@ class _AppShellState extends State<AppShell> {
       // already uses.
       pickCompanionInput: (label, extensions) => widget.projectFilePicker
           .openCompanionInput(label: label, extensions: extensions),
+      onImportCompanionOutput: _activeSession == null
+          ? null
+          : _importCompanionOutput,
     ),
     AppDestination.editorPreview =>
       _activeSession == null
@@ -2002,6 +2021,12 @@ class _AppShellState extends State<AppShell> {
               onInsertMotionClip: _addMaterializedIllustration,
               pickMotionImage: _pickMotionImage,
               pickMotionScene: _pickMotionScene,
+              projectPath: _activeProjectPath ?? '',
+              onImportCompanionOutput: _importCompanionOutput,
+              pickModelFile: () => widget.projectFilePicker.openCompanionInput(
+                label: '3D model',
+                extensions: const ['gltf', 'glb'],
+              ),
               pickLutTable: _pickLutTable,
               onImportCaptions: _importTimelineCaptions,
               onExportCaptions: _exportTimelineCaptions,
@@ -2950,15 +2975,11 @@ class _AppShellState extends State<AppShell> {
       final recovery = await _prepareRecovery(path, forCreate: true);
       if (!recovery.proceed || !mounted) return;
       var resolvedRecovery = recovery;
-      if (!await _leaveCurrentProject(
-            beforeClose: () async {
-              resolvedRecovery = await _resolveRecovery(path, recovery);
-              return resolvedRecovery.proceed;
-            },
-          ) ||
-          !mounted) {
-        return;
-      }
+      // A workspace — desktop or the host workspace behind a browser — adds a
+      // tab on New Project and leaves the open project, its session and its
+      // unsaved changes alone.
+      resolvedRecovery = await _resolveRecovery(path, recovery);
+      if (!resolvedRecovery.proceed || !mounted) return;
       final session = await widget.projectGateway.createProject(path, name);
       // Set the chosen rate before the workspace loads so the first summary,
       // timeline fetch and preview already agree on it, and creation does not
@@ -3978,12 +3999,6 @@ class _AppShellState extends State<AppShell> {
       _openWorkspace();
       return;
     }
-    // A browser surface has one active host project behind it, so opening another
-    // project is a switch rather than a second tab. Leave the current project the
-    // same way the desktop does — save or confirm — before the host switches.
-    if (kIsWeb && _activeSession != null) {
-      if (!await _leaveCurrentProject() || !mounted) return;
-    }
     final recovery = await _prepareRecovery(path);
     if (!recovery.proceed || !mounted) return;
     final resolvedRecovery = await _resolveRecovery(path, recovery);
@@ -4352,7 +4367,10 @@ class _AppShellState extends State<AppShell> {
         _activeProject = view;
         // The tab keeps its own copy of the name and the dirty flag so the strip
         // can answer "which project is unsaved" without asking every session.
-        _tabs = _tabs.update(path, (tab) => tab.copyWith(name: view.name));
+        _tabs = _tabs.update(
+          path,
+          (tab) => tab.copyWith(name: view.name, dirty: view.dirty),
+        );
         _rememberedPlayheads[path] = _pendingPreviewSeek;
         // The project id is known from here on, which is what makes the tab row
         // worth remembering: a session file records ids, not paths.
@@ -5109,7 +5127,16 @@ class _AppShellState extends State<AppShell> {
     final session = _activeSession;
     if (!mounted || session == null) return;
     if (_activeProject?.projectInstanceId != view.projectInstanceId) return;
-    setState(() => _activeProject = view);
+    setState(() {
+      _activeProject = view;
+      final activePath = _activeProjectPath;
+      if (activePath != null) {
+        _tabs = _tabs.update(
+          activePath,
+          (tab) => tab.copyWith(name: view.name, dirty: view.dirty),
+        );
+      }
+    });
     unawaited(_refreshProjectState(session, known: view));
   }
 
@@ -8490,6 +8517,170 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  /// Imports a finished companion render and places it on the timeline.
+  ///
+  /// A 3D or motion render finishes outside the project as a file on the host.
+  /// Treating the completion as a path someone must copy between two screens is
+  /// the gap that kept the workflow unfinished: the render is imported through
+  /// the ordinary probe and `media.add`, then placed at the end of the first
+  /// unlocked video track as an ordinary `timeline.insert-clip`. Preview and
+  /// export then see a normal clip with no special 3D path.
+  Future<void> _importCompanionOutput(String path) async {
+    final session = _activeSession;
+    if (session == null) return;
+    if (_busy) {
+      _refuseWhileRunning();
+      return;
+    }
+    final gateway = widget.projectGateway;
+    final imported = await _runProjectAction((session, _) async {
+      final current = await gateway.summary(session);
+      if (!mounted || !identical(session, _activeSession)) {
+        return const ProjectActionResult(
+          succeeded: false,
+          errorCode: 'PROJECT_CLOSING',
+          message: 'The project is closing.',
+        );
+      }
+      setState(() => _activeProject = current);
+      return gateway.importMedia(session, current, path);
+    }, onFailure: _showUnavailable);
+    if (imported == null || !mounted || !identical(session, _activeSession)) {
+      return;
+    }
+    // Find the media row the import just created so the clip can name it.
+    ProjectReadModel model = imported;
+    ProjectMediaItem? media;
+    var offset = 0;
+    for (;;) {
+      final page = await gateway.listMediaPage(
+        session,
+        offset: offset,
+        limit: 100,
+      );
+      for (final item in page.items) {
+        if (_sameMediaPath(item.sourceUri, path)) {
+          media = item;
+          break;
+        }
+      }
+      final next = page.nextOffset;
+      if (media != null || next == null || page.items.isEmpty) break;
+      offset = next;
+    }
+    if (media == null) {
+      _showUnavailable(
+        'Rendered ${fileNameOf(path)}, but the imported media row could not be found.',
+      );
+      return;
+    }
+    var tracks = await gateway.listTimelineTracks(session);
+    var track = tracks.items
+        .where(
+          (candidate) =>
+              candidate.kind == ProjectTimelineTrackKind.video &&
+              !candidate.state.locked,
+        )
+        .firstOrNull;
+    if (track == null) {
+      final added = await _runProjectAction(
+        (session, current) => gateway.addTimelineTrack(
+          session,
+          current,
+          ProjectTimelineTrackKind.video,
+        ),
+      );
+      if (added == null || !mounted) return;
+      model = added;
+      tracks = await gateway.listTimelineTracks(session);
+      track = tracks.items
+          .where(
+            (candidate) =>
+                candidate.kind == ProjectTimelineTrackKind.video &&
+                !candidate.state.locked,
+          )
+          .firstOrNull;
+    }
+    if (track == null) {
+      _showUnavailable(
+        'Rendered ${fileNameOf(path)} and imported it, but there is no unlocked video track to place it on.',
+      );
+      return;
+    }
+    var end = 0.0;
+    var clipOffset = 0;
+    for (;;) {
+      final page = await gateway.listTimelineClips(
+        session,
+        trackId: track.trackId,
+        offset: clipOffset,
+        limit: 100,
+      );
+      for (final clip in page.items) {
+        final clipEnd =
+            clip.timelineStart.secondsForDisplay +
+            clip.timelineDuration.secondsForDisplay;
+        if (clipEnd > end) end = clipEnd;
+      }
+      final next = page.nextOffset;
+      if (next == null || page.items.isEmpty) break;
+      clipOffset = next;
+    }
+    final duration = media.containerDuration ?? media.firstVideoDuration;
+    if (duration == null || !duration.isPositive) {
+      _showUnavailable(
+        'Rendered ${fileNameOf(path)} and imported it, but the file reported no playable duration.',
+      );
+      return;
+    }
+    final result = await gateway.insertTimelineClip(
+      session,
+      model,
+      trackId: track.trackId,
+      mediaId: media.mediaId,
+      timelineStart: ProjectRationalTime(
+        BigInt.from((end * 24000).round()),
+        24000,
+      ),
+      sourceStart: ProjectRationalTime(BigInt.zero, 1),
+      duration: duration,
+    );
+    if (!mounted) return;
+    if (!result.succeeded) {
+      _showProjectError(
+        ProjectGatewayException(result.errorCode, result.message),
+      );
+      return;
+    }
+    final view = result.view ?? await gateway.summary(session);
+    if (!mounted) return;
+    setState(() => _activeProject = view);
+    _showUnavailable(
+      'Rendered ${fileNameOf(path)} and added it to the timeline.',
+    );
+  }
+
+  bool _sameMediaPath(String uri, String path) {
+    var text = uri;
+    if (text.startsWith('file://')) {
+      try {
+        text = Uri.parse(text).toFilePath();
+      } catch (_) {
+        text = text.substring('file://'.length);
+      }
+    }
+    try {
+      text = Uri.decodeFull(text);
+    } catch (_) {
+      // Leave the raw text when it is not valid percent-encoding.
+    }
+    final left = text.replaceAll('\\', '/');
+    final right = path.replaceAll('\\', '/');
+    return left == right ||
+        left.endsWith('/$right') ||
+        right.endsWith('/$left');
+  }
+
   Future<void> _importMedia() => _importMediaSources(folder: false);
 
   Future<void> _importMediaFolder() => _importMediaSources(folder: true);
@@ -9444,6 +9635,13 @@ class _AppShellState extends State<AppShell> {
       }
       setState(() {
         _activeProject = view;
+        final activePath = _activeProjectPath;
+        if (activePath != null) {
+          _tabs = _tabs.update(
+            activePath,
+            (tab) => tab.copyWith(name: view.name, dirty: view.dirty),
+          );
+        }
         _mediaLoadError = null;
         _timelineLoadingMoreTracks.clear();
         _timelineLoadingMoreMarkers = false;
@@ -9962,6 +10160,16 @@ class _AppShellState extends State<AppShell> {
       setState(() => _tabs = _tabs.activate(id));
       return;
     }
+    // Capture where the tab going out of front was looking before its panel is
+    // unmounted; the incoming tab's own position is put back after its refresh.
+    final outgoingPath = _activeProjectPath;
+    final outgoingView = _editorKey.currentState?.timelineView;
+    if (outgoingPath != null && outgoingView != null) {
+      _timelineViews[outgoingPath] = (
+        zoom: outgoingView.zoom,
+        scrollPixels: outgoingView.scrollPixels,
+      );
+    }
     // The tab's session is already open, so this is a faster path than
     // `_startProject`: no file is read and no recovery prompt is offered for a
     // project that is already live.
@@ -9979,6 +10187,15 @@ class _AppShellState extends State<AppShell> {
     // left the surface off on exactly the launch it exists for.
     unawaited(_serveRemoteWebIfPreferred(tab.session));
     await _refreshAfterTabSwitch(tab.session);
+    final remembered = _timelineViews[tab.path];
+    if (remembered != null) {
+      _applyRememberedTimelineView(
+        RememberedView(
+          zoomPerMille: (remembered.zoom * 1000).round(),
+          scrollPixels: remembered.scrollPixels.round(),
+        ),
+      );
+    }
   }
 
   /// Closes one tab, asking about its own unsaved changes rather than the active
@@ -10013,7 +10230,15 @@ class _AppShellState extends State<AppShell> {
     final tab = _tabs.tabFor(id);
     if (tab == null) return;
     if (identical(tab.session, _activeSession)) {
+      // Closing the tab in front has to bring its neighbour forward. The model
+      // chooses that neighbour, but the old path went through `_closeProject`,
+      // which lands on Home and left the survivor open but unreachable: with two
+      // tabs the strip then hid itself, so the other project became invisible.
+      final neighbour = _tabs.close(id).activeId;
       await _closeProject();
+      if (mounted && _activeSession == null && neighbour != null) {
+        await _activateTab(neighbour);
+      }
       return;
     }
     // A background project can be mid-export, and closing it would discard the
@@ -10031,8 +10256,16 @@ class _AppShellState extends State<AppShell> {
     // A background tab is not the editor's project, so it is closed through the
     // gateway directly. Its unsaved state is reported rather than silently
     // dropped, because closing a tab a person cannot see is the case where work
-    // disappears with no visible cause.
-    if (tab.dirty) {
+    // disappears with no visible cause. The tab's own flag is a cache: the
+    // session is the truth, and asking it is the difference between a prompt and
+    // discarding work the strip never saw an event for.
+    var dirty = tab.dirty;
+    try {
+      dirty = (await widget.projectGateway.summary(tab.session)).dirty;
+    } catch (_) {
+      // Keep the cached answer when the session cannot be asked.
+    }
+    if (dirty) {
       final choice = await _askDirtyProjectChoice();
       if (choice == null || choice == _LeaveChoice.cancel) return;
       if (choice == _LeaveChoice.save) {
@@ -10054,10 +10287,22 @@ class _AppShellState extends State<AppShell> {
     // The exchange closed the session, so its flow can go: keeping it would hold
     // a handle to a project nobody can reach and a timer polling a dead job.
     _exports.remove(tab.session)?.dispose();
+    _timelineViews.remove(tab.path);
+    _rememberedPlayheads.remove(tab.path);
     setState(() {
       _tabs = _tabs.close(id);
       _projectIdsByPath.remove(tab.path);
     });
+    // The close may have run through the host, which can only keep one pointer
+    // in front. Re-aim it at the tab this window is still showing.
+    final active = _activeSession;
+    if (active != null) {
+      try {
+        await widget.projectGateway.summary(active);
+      } catch (_) {
+        // The surviving tab reports its own failure through the editor.
+      }
+    }
     unawaited(_rememberSession());
   }
 
@@ -10097,7 +10342,7 @@ class _AppShellState extends State<AppShell> {
         _activeProject = view;
         _tabs = _tabs.update(
           _activeProjectPath ?? view.name,
-          (tab) => tab.copyWith(name: view.name),
+          (tab) => tab.copyWith(name: view.name, dirty: view.dirty),
         );
       });
       // A restored or re-selected tab is a project the person returned to, so it
@@ -10163,6 +10408,9 @@ class _AppShellState extends State<AppShell> {
       _projectNotice = null;
       _autosave.clear();
     });
+    // The closed tab is gone from the row as well as from the screen; without
+    // this write the next launch reopened the project the person had closed.
+    unawaited(_rememberSession());
   }
 
   Future<void> _discardStaleRecovery() async {

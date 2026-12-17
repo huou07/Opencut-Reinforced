@@ -1,6 +1,6 @@
 # Feature — Visual Settings, Effects, Colour and Audio Controls
 
-Last reviewed: 2026-11-28
+Last reviewed: 2026-12-17
 
 Scope: per-clip visual and audio parameters, the closed effect/transition set, and
 the colour assumptions behind preview and export.
@@ -62,8 +62,23 @@ without selecting it, and its accessibility label says "animated".
 Copy animation and Paste animation carry a clip's keyframes to another clip.
 Paste replaces only the channels the copied animation has, so a slide can be
 reused on a clip that already fades; the clipboard lives in the process and is
-never written to the project file. Graph editing and effect-parameter keyframes
-remain deferred.
+never written to the project file.
+
+Each keyframed channel also draws a draggable graph beneath its chips. Pressing
+a handle grabs it and dragging moves both time and value; pressing empty space
+adds a point there, except at an instant that already has one, where it selects
+the existing point. The curve is sampled with the engine's own easing functions,
+so the drawn line and the rendered picture agree, and the selected point exposes
+the seven easing chips and a Remove point action. The chips stay above the graph
+so the compact panel still reaches every keyframe without scrolling.
+Effect-parameter keyframes remain deferred.
+
+A clip can also be retimed as a stepped speed ramp from the inspector's **Speed
+ramp…** dialog beside Playback speed. The clip is split into four equal pieces,
+each piece gets the rate its place on the ramp asks for (snapped to quarter
+steps between 1/16× and 16×), and the pieces are moved back into one contiguous
+run while staying ordinary editable clips. Every step is an ordinary command and
+preview and export play the result through the existing per-clip rate path.
 
 Stagger applies one of the entrances across a multi-clip selection, each clip
 starting a little later than the one before, so a row of titles enters as a

@@ -296,7 +296,15 @@ class ExternalToolsPanel extends StatefulWidget {
     this.inputDescriber = describeCompanionInput,
     this.runStopper = stopCompanionJob,
     this.pickJobInput,
+    this.onJobOutput,
   });
+
+  /// Called once when a job started here finishes and wrote a file.
+  ///
+  /// The 3D and motion workflows need the result beside the project rather than
+  /// only named as a path in this panel, so the surrounding window can import
+  /// it and place it on the timeline.
+  final Future<void> Function(String path)? onJobOutput;
 
   final CompanionToolLoader loader;
   final CompanionToolChecker checker;
@@ -331,6 +339,8 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
   String? _error;
   Map<String, CompanionRunState> _runs = <String, CompanionRunState>{};
   final Set<String> _runBusy = <String>{};
+  final Set<String> _startedHere = <String>{};
+  final Map<String, String> _importedOutputs = <String, String>{};
 
   /// What the last file chosen for a tool held, by tool id.
   final Map<String, String> _described = <String, String>{};
@@ -358,11 +368,26 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
       final runs = await widget.runLoader();
       if (!mounted) return;
       setState(() => _runs = runs);
+      _notifyOutputs(runs);
       _watchForRunning(runs.values.any((run) => run.running));
     } catch (_) {
       // A run record that cannot be read is not a reason to hide the catalog:
       // the rows still show install state, which is what the screen is for.
       _watchForRunning(false);
+    }
+  }
+
+  void _notifyOutputs(Map<String, CompanionRunState> runs) {
+    final onOutput = widget.onJobOutput;
+    if (onOutput == null) return;
+    for (final entry in runs.entries) {
+      if (!_startedHere.contains(entry.key)) continue;
+      final run = entry.value;
+      final output = run.output;
+      if (run.running || output == null || output.isEmpty) continue;
+      if (_importedOutputs[entry.key] == output) continue;
+      _importedOutputs[entry.key] = output;
+      unawaited(onOutput(output).catchError((Object _) {}));
     }
   }
 
@@ -478,6 +503,7 @@ class _ExternalToolsPanelState extends State<ExternalToolsPanel> {
           ? await starter(tool.id, inputPath, chosen)
           : await widget.runStarterWithInput(tool.id, inputPath);
       if (!mounted) return;
+      _startedHere.add(tool.id);
       setState(() => _runs = {..._runs, tool.id: run});
       _notify('${tool.name}: ${run.detail}');
       _watchForRunning(true);

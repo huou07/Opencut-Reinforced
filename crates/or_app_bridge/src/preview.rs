@@ -1176,6 +1176,104 @@ mod desktop {
             self.play_with_audio(host, true)
         }
 
+        /// Starts the transport without opening the host's audio device.
+        ///
+        /// A browser page plays the programme sound itself from
+        /// [`Self::render_audio_window`], so the host must not also play it out
+        /// of the machine running OR: two outputs of one mix drift and echo.
+        pub fn play_without_audio(
+            &self,
+            host: &LiveProjectHost,
+        ) -> Result<PreviewSnapshot, PreviewError> {
+            self.play_with_audio(host, false)
+        }
+
+        /// Renders a window of the programme mix as interleaved stereo f32 at
+        /// 48 kHz, starting at a timeline time.
+        ///
+        /// This runs the same mixer, clip DSP chain, buses and master stage the
+        /// device output and the export run, so a browser hearing this hears the
+        /// same programme an export writes — only delivered in windows the page
+        /// can stream while the transport plays.
+        pub fn render_audio_window(
+            &self,
+            host: &LiveProjectHost,
+            start: RationalTime,
+            duration: RationalTime,
+        ) -> Result<Vec<f32>, PreviewError> {
+            let program = self.ensure_program(host)?;
+            if program.audio_clips.is_empty() {
+                return Ok(Vec::new());
+            }
+            let frames = audio_frames_floor(duration).map_err(|_| {
+                PreviewError::new(
+                    "WEB_INVALID_TIME",
+                    "the audio window duration cannot be represented",
+                )
+            })?;
+            if frames <= 0 {
+                return Ok(Vec::new());
+            }
+            let budgets = self.render_resources.budgets.clone();
+            let cancellation = CancellationToken::new();
+            let error = Mutex::new(None);
+            let mut gates: HashMap<String, ClipDsp> = HashMap::new();
+            let mut bus_mixer = BusMixer::new(program.buses.clone());
+            let mut track_levels: std::collections::HashMap<or_core::TrackId, Levels> =
+                std::collections::HashMap::new();
+            let mut limiter = or_audio::Limiter::OPEN;
+            prime_clip_dsp(
+                &program.audio_clips,
+                program.key,
+                start,
+                budgets.clone(),
+                &cancellation,
+                &mut gates,
+                &error,
+            );
+            let mut output = Vec::with_capacity(frames as usize * 2);
+            let mut cursor = 0_u64;
+            while cursor < frames as u64 {
+                let frame_count = (frames as u64 - cursor).min(AUDIO_BUFFER_FRAMES as u64) as usize;
+                let offset = audio_time_for_frames(cursor).map_err(|_| {
+                    PreviewError::new(
+                        "WEB_INVALID_TIME",
+                        "the audio window time cannot be represented",
+                    )
+                })?;
+                let block_start = start.checked_add(offset).map_err(|_| {
+                    PreviewError::new("WEB_INVALID_TIME", "the audio window time overflowed")
+                })?;
+                let mut samples = vec![0.0_f32; frame_count * 2];
+                track_levels.clear();
+                mix_audio_window_bussed(
+                    &mut samples,
+                    &program.audio_clips,
+                    &mut gates,
+                    program.key,
+                    block_start,
+                    budgets.clone(),
+                    &cancellation,
+                    &error,
+                    true,
+                    &mut track_levels,
+                    &mut bus_mixer,
+                )
+                .map_err(|message| PreviewError::new("AUDIO_MIX_FAILED", message))?;
+                apply_master_bus(&mut samples, &program.master, &mut limiter);
+                for sample in &mut samples {
+                    *sample = if sample.is_finite() {
+                        sample.clamp(-1.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                }
+                output.extend_from_slice(&samples);
+                cursor += frame_count as u64;
+            }
+            Ok(output)
+        }
+
         fn play_with_audio(
             &self,
             host: &LiveProjectHost,
@@ -19025,6 +19123,20 @@ mod desktop {
             Err(Self::unavailable())
         }
         pub fn play(&self, _host: &LiveProjectHost) -> Result<PreviewSnapshot, PreviewError> {
+            Err(Self::unavailable())
+        }
+        pub fn play_without_audio(
+            &self,
+            _host: &LiveProjectHost,
+        ) -> Result<PreviewSnapshot, PreviewError> {
+            Err(Self::unavailable())
+        }
+        pub fn render_audio_window(
+            &self,
+            _host: &LiveProjectHost,
+            _start: RationalTime,
+            _duration: RationalTime,
+        ) -> Result<Vec<f32>, PreviewError> {
             Err(Self::unavailable())
         }
         pub fn pause(&self, _host: &LiveProjectHost) -> Result<PreviewSnapshot, PreviewError> {

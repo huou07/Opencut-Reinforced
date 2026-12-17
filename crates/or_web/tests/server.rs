@@ -1022,6 +1022,12 @@ fn the_session_route_reports_the_project_summary() {
     // the same reason as `dirty`: what remains must be exactly the host's answer.
     assert!(raw.get("path").is_some_and(serde_json::Value::is_string));
     raw.as_object_mut().unwrap().remove("path");
+    // A browser workspace carries every open project, so a reload can restore
+    // the strip. The fixture has one, and it is the active one.
+    let tabs = raw["tabs"].as_array().expect("tabs is a list");
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(tabs[0]["active"], serde_json::Value::Bool(true));
+    raw.as_object_mut().unwrap().remove("tabs");
     let decoded: QueryResult = serde_json::from_value(raw).unwrap();
     assert_eq!(decoded.summary.name, "Remote");
 }

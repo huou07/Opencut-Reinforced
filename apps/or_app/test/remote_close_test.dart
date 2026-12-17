@@ -53,6 +53,7 @@ void main() {
     expect(host.posts.single, {
       'discard_unsaved': true,
       'discard_recovery_checkpoint': true,
+      'project_id': 'a7f1',
     });
   });
 

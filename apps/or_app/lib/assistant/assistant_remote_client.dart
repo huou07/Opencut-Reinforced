@@ -37,6 +37,12 @@ class RemoteAssistantClient implements AssistantClient {
 
   String _label = '';
   String _workspace = '';
+  String _harnessPath = '';
+  String _overlayProfile = '';
+  String _provider = '';
+  String _model = '';
+  String? _requestedKind;
+  String? _requestedPath;
   int _after = 0;
   Timer? _pollTimer;
   bool _polling = false;
@@ -51,6 +57,37 @@ class RemoteAssistantClient implements AssistantClient {
   @override
   bool get isRunning => sessionId != null && !_disposed;
 
+  /// The harness binary the host launched, once it has answered.
+  String get harnessPath => _harnessPath;
+
+  @override
+  String get remoteHarnessPath => _harnessPath;
+
+  /// The DSH profile whose provider was copied into the session, when any.
+  String get overlayProfile => _overlayProfile;
+
+  @override
+  String get remoteOverlayProfile => _overlayProfile;
+
+  /// The provider and model the host reports for this session.
+  String get provider => _provider;
+  String get model => _model;
+
+  @override
+  void configureRemoteHarness({String? kind, String? path}) {
+    _requestedKind = kind;
+    _requestedPath = path;
+  }
+
+  @override
+  Future<Map<String, Object?>> remoteStatus() async {
+    try {
+      return await transport.get('/api/assistant/status');
+    } on ProjectGatewayException catch (error) {
+      throw AcpException(projectErrorMessage(error), error.code);
+    }
+  }
+
   @override
   Future<void> start({
     required String executable,
@@ -61,7 +98,12 @@ class RemoteAssistantClient implements AssistantClient {
   }) async {
     final Map<String, Object?> answer;
     try {
-      answer = await transport.post('/api/assistant/connect', const {});
+      answer = await transport.post('/api/assistant/connect', {
+        if (_requestedKind != null && _requestedKind!.isNotEmpty)
+          'harness': _requestedKind,
+        if (_requestedPath != null && _requestedPath!.isNotEmpty)
+          'harness_path': _requestedPath,
+      });
     } on ProjectGatewayException catch (error) {
       throw AcpException(projectErrorMessage(error), error.code);
     }
@@ -75,6 +117,10 @@ class RemoteAssistantClient implements AssistantClient {
     agentInfo = asObjectMap(answer['agent_info']);
     _label = (answer['harness_label'] as String?) ?? '';
     _workspace = (answer['workspace'] as String?) ?? '';
+    _harnessPath = (answer['harness_path'] as String?) ?? '';
+    _overlayProfile = (answer['overlay_profile'] as String?) ?? '';
+    _provider = (answer['provider'] as String?) ?? '';
+    _model = (answer['model'] as String?) ?? '';
     _after = (answer['event_sequence'] as int?) ?? _after;
     if (sessionId == null || sessionId!.isEmpty) {
       throw const AcpException(

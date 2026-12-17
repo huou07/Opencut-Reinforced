@@ -307,6 +307,15 @@ impl Response {
         }
     }
 
+    /// A WAV programme window for a browser's own audio sink.
+    pub fn wav(body: Vec<u8>) -> Self {
+        Self::Body {
+            status: 200,
+            content_type: "audio/wav",
+            body,
+        }
+    }
+
     /// A JSON error body carrying the core's stable code, never a sentence only.
     pub fn error(status: u16, code: &str, message: &str) -> Self {
         let body = serde_json::json!({ "code": code, "message": message });

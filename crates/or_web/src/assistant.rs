@@ -35,12 +35,21 @@ struct Harness {
     arguments: &'static [&'static str],
 }
 
-const HARNESSES: [Harness; 4] = [
+const HARNESSES: [Harness; 5] = [
     Harness {
         kind: "dsh",
         label: "DeepSeek Harness",
         command: "dsh",
         arguments: &["--profile", "acp"],
+    },
+    // The Command Code CLI speaks ACP itself; the desktop's DSH web profile
+    // reaches it through an adapter plugin that the `acp` profile does not
+    // load, so OR launches the real adapter directly when it is installed.
+    Harness {
+        kind: "command-code",
+        label: "Command Code (ACP)",
+        command: "cmd",
+        arguments: &["acp"],
     },
     Harness {
         kind: "claude-code",
@@ -325,7 +334,9 @@ impl AssistantService {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         for (key, value) in env::vars() {
-            if key.starts_with("DSH_") {
+            // Keep the home the overlay was read from: stripping it made the
+            // host read one DSH home while the child booted another.
+            if key.starts_with("DSH_") && key != "DSH_HOME" {
                 command.env_remove(&key);
             } else {
                 command.env(key, value);
@@ -366,11 +377,28 @@ impl AssistantService {
             spawn_stderr(Arc::clone(&self.core), stderr);
         }
 
+        // The CLI is a Rust binary that may link FFmpeg shared objects; the
+        // harness's MCP client starts it in a narrower environment than the
+        // host, so the library search path has to travel with the entry.
+        // Without it `or mcp` fails with `libavutil.so.60: cannot open shared
+        // object file` and the harness reports only "Internal error".
+        let mut mcp_env: Vec<Value> = Vec::new();
+        for key in [
+            "LD_LIBRARY_PATH",
+            "FFMPEG_INSTALL_PREFIX",
+            "OR_FFMPEG_PREFIX",
+        ] {
+            if let Ok(value) = env::var(key)
+                && !value.is_empty()
+            {
+                mcp_env.push(json!({ "name": key, "value": value }));
+            }
+        }
         let mcp = json!([{
             "name": "or",
             "command": or_cli.to_string_lossy(),
             "args": ["mcp", "--pointer", pointer.to_string_lossy()],
-            "env": [],
+            "env": mcp_env,
         }]);
         let initialized = match self.send_request(
             "initialize",
@@ -1144,6 +1172,7 @@ fn find_harness(harness: &Harness) -> Option<PathBuf> {
         "claude-code" => "OR_CLAUDE_CODE_ACP_PATH",
         "codex" => "OR_CODEX_ACP_PATH",
         "opencode" => "OR_OPENCODE_PATH",
+        "command-code" => "OR_COMMAND_CODE_ACP_PATH",
         _ => "",
     };
     if !override_name.is_empty()
@@ -1184,19 +1213,57 @@ fn find_or_cli() -> Option<PathBuf> {
     find_executable("or")
 }
 
-fn find_executable(name: &str) -> Option<PathBuf> {
+/// The install roots an ACP harness is commonly found in.
+///
+/// This is the same set the desktop's `assistant_settings.dart` searches, plus
+/// the versioned Node roots a GUI-launched app cannot see: a Debian session
+/// PATH is not the shell's, so `dsh` installed through nvm/pnpm is invisible
+/// unless its directory is named here.
+fn harness_directories() -> Vec<PathBuf> {
     let mut directories: Vec<PathBuf> = Vec::new();
     if let Some(home) = env::var_os("HOME") {
         let home = PathBuf::from(home);
-        directories.push(home.join(".local/bin"));
-        directories.push(home.join(".dsh/bin"));
-        directories.push(home.join(".bun/bin"));
-        directories.push(home.join(".cargo/bin"));
-        directories.push(home.join(".opencode/bin"));
+        for relative in [
+            ".local/bin",
+            ".dsh/bin",
+            ".dsh/bin/runtime",
+            ".bun/bin",
+            ".cargo/bin",
+            ".opencode/bin",
+            ".npm-global/bin",
+            ".volta/bin",
+            ".claude/local",
+            ".codex/bin",
+            ".local/share/pnpm",
+        ] {
+            directories.push(home.join(relative));
+        }
+        // nvm keeps one bin per Node version; newest first.
+        let versions = home.join(".nvm/versions/node");
+        if let Ok(entries) = std::fs::read_dir(&versions) {
+            let mut bins: Vec<PathBuf> = entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.path().join("bin"))
+                .filter(|path| path.is_dir())
+                .collect();
+            bins.sort();
+            bins.reverse();
+            directories.extend(bins);
+        }
     }
-    directories.push(PathBuf::from("/usr/local/bin"));
-    directories.push(PathBuf::from("/usr/bin"));
-    directories.push(PathBuf::from("/opt/deepseek-harness/bin"));
+    for root in [
+        "/usr/local/bin",
+        "/usr/bin",
+        "/opt/dsh/bin",
+        "/opt/deepseek-harness/bin",
+    ] {
+        directories.push(PathBuf::from(root));
+    }
+    directories
+}
+
+fn find_executable(name: &str) -> Option<PathBuf> {
+    let mut directories = harness_directories();
     if let Some(path) = env::var_os("PATH") {
         directories.extend(env::split_paths(&path));
     }
@@ -1210,16 +1277,7 @@ fn find_executable(name: &str) -> Option<PathBuf> {
 }
 
 fn augmented_path() -> std::ffi::OsString {
-    let mut parts: Vec<PathBuf> = Vec::new();
-    if let Some(home) = env::var_os("HOME") {
-        let home = PathBuf::from(home);
-        parts.push(home.join(".local/bin"));
-        parts.push(home.join(".dsh/bin"));
-        parts.push(home.join(".bun/bin"));
-        parts.push(home.join(".cargo/bin"));
-    }
-    parts.push(PathBuf::from("/usr/local/bin"));
-    parts.push(PathBuf::from("/usr/bin"));
+    let mut parts = harness_directories();
     if let Some(path) = env::var_os("PATH") {
         parts.extend(std::env::split_paths(&path));
     }
@@ -1325,10 +1383,19 @@ fn find_harness_overlay() -> Option<HarnessOverlay> {
             continue;
         };
         let defaults = yaml_entry(&text, "agent-default-model");
-        let provider = yaml_value(defaults.as_deref(), "provider").unwrap_or_default();
+        let mut provider = yaml_value(defaults.as_deref(), "provider").unwrap_or_default();
         let model = yaml_value(defaults.as_deref(), "model").unwrap_or_default();
         if provider.is_empty() || model.is_empty() {
             continue;
+        }
+        // The web profile names `acp-command-code` because its UI delegates to
+        // Command Code through the `@zaimokuza/dsh-acp-adapter` plugin. The
+        // `acp` profile does not load that plugin ("no adapter registered for
+        // provider ..." at `session/new`), but its own llm-pi-ai layer does
+        // register the underlying `commandcode` provider, which serves the same
+        // models. Translate so the copied overlay boots on the profile OR uses.
+        if provider == "acp-command-code" && block.contains("commandcode:") {
+            provider = "commandcode".to_owned();
         }
         // The ACP profile has no usable provider of its own. The profile the
         // person runs (desktop, or web on a headless install) names one; its key

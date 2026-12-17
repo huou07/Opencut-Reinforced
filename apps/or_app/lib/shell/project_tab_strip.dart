@@ -217,43 +217,63 @@ class _ProjectTabChip extends StatelessWidget {
         child: InkWell(
           key: ValueKey<String>('project-tab-${tab.id}'),
           borderRadius: BorderRadius.circular(6),
+          excludeFromSemantics: true,
           onTap: onActivate,
           child: Padding(
             padding: const EdgeInsets.only(left: 10, right: 4),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (tab.activity != null) ...[
-                  const SizedBox(
-                    key: ValueKey<String>('project-tab-activity'),
-                    width: 10,
-                    height: 10,
-                    child: CircularProgressIndicator(strokeWidth: 1.5),
-                  ),
-                  const SizedBox(width: 6),
-                ],
-                Text(
-                  tab.title,
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                    color: active
-                        ? theme.colorScheme.onSurface
-                        : theme.colorScheme.onSurfaceVariant,
+                // The title area is its own button so a browser's semantics layer
+                // (and a screen reader) can activate the tab. Without it the row was
+                // a non-actionable group that swallowed a pointer click on Web while
+                // the Close button inside it worked.
+                Semantics(
+                  container: true,
+                  button: true,
+                  label: 'Switch to ${tab.title}',
+                  onTap: onActivate,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (tab.activity != null) ...[
+                        const SizedBox(
+                          key: ValueKey<String>('project-tab-activity'),
+                          width: 10,
+                          height: 10,
+                          child: CircularProgressIndicator(strokeWidth: 1.5),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      Text(
+                        tab.title,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight: active
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                          color: active
+                              ? theme.colorScheme.onSurface
+                              : theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      if (tab.dirty)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 6),
+                          child: Tooltip(
+                            message: 'Unsaved changes',
+                            child: Icon(
+                              Icons.circle,
+                              key: ValueKey<String>(
+                                'project-tab-dirty-${tab.id}',
+                              ),
+                              size: 7,
+                              color: theme.colorScheme.primary,
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
-                if (tab.dirty)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 6),
-                    child: Tooltip(
-                      message: 'Unsaved changes',
-                      child: Icon(
-                        Icons.circle,
-                        key: ValueKey<String>('project-tab-dirty-${tab.id}'),
-                        size: 7,
-                        color: theme.colorScheme.primary,
-                      ),
-                    ),
-                  ),
                 const SizedBox(width: 2),
                 if (onAssignGroup != null && tabs.groups.isNotEmpty)
                   IconButton(

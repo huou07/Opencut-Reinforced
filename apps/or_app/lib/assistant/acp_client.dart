@@ -50,6 +50,20 @@ abstract class AssistantClient {
   Future<void> prompt(String text);
   void cancel();
   Future<void> dispose();
+
+  /// Names the harness a browser should ask the host to start.
+  ///
+  /// A local client resolves the harness itself, so the default does nothing.
+  void configureRemoteHarness({String? kind, String? path}) {}
+
+  /// The host's assistant status, for a page that cannot run the detector.
+  Future<Map<String, Object?>> remoteStatus() async => const {};
+
+  /// The harness binary the host launched, empty for a local session.
+  String get remoteHarnessPath => '';
+
+  /// The DSH profile whose provider the host copied, empty when none.
+  String get remoteOverlayProfile => '';
 }
 
 class AcpClient implements AssistantClient {
@@ -60,6 +74,18 @@ class AcpClient implements AssistantClient {
 
   @override
   String get workspace => '';
+
+  @override
+  void configureRemoteHarness({String? kind, String? path}) {}
+
+  @override
+  Future<Map<String, Object?>> remoteStatus() async => const {};
+
+  @override
+  String get remoteHarnessPath => '';
+
+  @override
+  String get remoteOverlayProfile => '';
 
   /// Called for every `session/update` notification.
   final void Function(Map<String, Object?> update)? onUpdate;

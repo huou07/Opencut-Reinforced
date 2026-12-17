@@ -356,12 +356,26 @@ class AssistantController extends ChangeNotifier {
           ? workspace
           : Directory.current.path;
       _lastCwd = cwd;
+      final mcpEnvironment = <Object?>[];
+      for (final key in const [
+        'LD_LIBRARY_PATH',
+        'FFMPEG_INSTALL_PREFIX',
+        'OR_FFMPEG_PREFIX',
+      ]) {
+        final value = Platform.environment[key];
+        if (value != null && value.isNotEmpty) {
+          mcpEnvironment.add({'name': key, 'value': value});
+        }
+      }
       _lastMcpServers = [
         {
           'name': 'or',
           'command': orCli,
           'args': ['mcp', '--pointer', pointerPath],
-          'env': <Object?>[],
+          // The CLI links FFmpeg shared objects; an MCP client narrows the
+          // environment it starts the server in, so the library search path
+          // has to travel with the entry.
+          'env': mcpEnvironment,
         },
       ];
       final client = _clientFactory(
@@ -399,6 +413,25 @@ class AssistantController extends ChangeNotifier {
     }
   }
 
+  /// Asks the host which ACP harnesses it can actually start.
+  ///
+  /// A browser cannot look in `~/.local/bin`; the host already publishes the
+  /// same detection the desktop uses at `/api/assistant/status`. Returns an
+  /// empty map on a desktop build, where the local detector is the truth.
+  Future<Map<String, Object?>> detectRemoteAssistant() async {
+    if (!kIsWeb) return const {};
+    final probe = _clientFactory(
+      onUpdate: (_) {},
+      onPermissionRequest: (_) async => null,
+      onExit: (_, _) {},
+    );
+    try {
+      return await probe.remoteStatus();
+    } finally {
+      await probe.dispose();
+    }
+  }
+
   /// Starts the host-owned ACP session for a browser page.
   ///
   /// Everything that needs the host's filesystem — finding the harness,
@@ -419,6 +452,12 @@ class AssistantController extends ChangeNotifier {
         onExit: _onExit,
       );
       _client = client;
+      // The page cannot detect a harness itself. It sends the kind the person
+      // chose so the host does not silently fall back to its own order.
+      client.configureRemoteHarness(
+        kind: _settings.harnessKind.wireName,
+        path: _settings.harnessPath,
+      );
       await client.start(
         executable: '',
         arguments: const [],
@@ -429,9 +468,13 @@ class AssistantController extends ChangeNotifier {
       _configOptions = client.configOptions;
       _harnessLabel = client.label;
       _remoteWorkspace = client.workspace;
-      _harnessPath = null;
+      _harnessPath = client.remoteHarnessPath.isEmpty
+          ? null
+          : client.remoteHarnessPath;
+      _overlayProfile = client.remoteOverlayProfile.isEmpty
+          ? null
+          : client.remoteOverlayProfile;
       _orCliPath = null;
-      _overlayProfile = null;
       _lastCwd = '';
       _lastMcpServers = const [];
       _state = AssistantConnectionState.ready;

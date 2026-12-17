@@ -22,6 +22,8 @@ import 'effect_browser_panel.dart';
 import 'automation_editor.dart';
 import 'inspector_audio_validation.dart';
 import 'shader_editor_dialog.dart';
+import 'speed_ramp.dart';
+import 'speed_ramp_dialog.dart';
 import 'transition_preview.dart';
 
 /// Human-facing unit conversion for the inspector. Canonical state stays in the
@@ -2300,50 +2302,120 @@ class _EditorInspectorPanelState extends State<EditorInspectorPanel> {
           ),
         ),
         const SizedBox(height: OrSpacing.x1),
-        InputDecorator(
-          decoration: const InputDecoration(
-            labelText: 'Playback speed',
-            isDense: true,
-            contentPadding: EdgeInsets.symmetric(
-              horizontal: OrSpacing.x2,
-              vertical: OrSpacing.x1,
+        Row(
+          children: [
+            Expanded(
+              child: InputDecorator(
+                decoration: const InputDecoration(
+                  labelText: 'Playback speed',
+                  isDense: true,
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: OrSpacing.x2,
+                    vertical: OrSpacing.x1,
+                  ),
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    key: const ValueKey('inspector-playback-rate'),
+                    value: currentValue,
+                    isExpanded: true,
+                    items: choices
+                        .map(
+                          (rate) => DropdownMenuItem<String>(
+                            value: '${rate.numerator}/${rate.denominator}',
+                            child: Text(
+                              _playbackRateLabel(rate),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        )
+                        .toList(growable: false),
+                    onChanged: enabled
+                        ? (value) {
+                            if (value == null) return;
+                            final rate = choices.firstWhere(
+                              (candidate) =>
+                                  '${candidate.numerator}/${candidate.denominator}' ==
+                                  value,
+                            );
+                            unawaited(_applyPlaybackRate(rate));
+                          }
+                        : null,
+                  ),
+                ),
+              ),
             ),
-          ),
-          child: DropdownButtonHideUnderline(
-            child: DropdownButton<String>(
-              key: const ValueKey('inspector-playback-rate'),
-              value: currentValue,
-              isExpanded: true,
-              items: choices
-                  .map(
-                    (rate) => DropdownMenuItem<String>(
-                      value: '${rate.numerator}/${rate.denominator}',
-                      child: Text(
-                        _playbackRateLabel(rate),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  )
-                  .toList(growable: false),
-              onChanged: enabled
-                  ? (value) {
-                      if (value == null) return;
-                      final rate = choices.firstWhere(
-                        (candidate) =>
-                            '${candidate.numerator}/${candidate.denominator}' ==
-                            value,
-                      );
-                      unawaited(_applyPlaybackRate(rate));
-                    }
+            // Beside the speed field rather than on its own row: the inspector
+            // has a fixed height and a second row pushed the audio controls
+            // below the fold for a clip that only wanted its pace changed.
+            TextButton(
+              key: const ValueKey('inspector-speed-ramp'),
+              onPressed: enabled && !clip.frozen
+                  ? () => unawaited(_openSpeedRamp())
                   : null,
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: OrSpacing.x1),
+                minimumSize: Size.zero,
+              ),
+              child: const Text('Speed ramp…'),
             ),
-          ),
+          ],
         ),
         _reverseRow(enabled),
         _freezeRow(enabled),
         const SizedBox(height: OrSpacing.x3),
       ],
     );
+  }
+
+  Future<void> _openSpeedRamp() async {
+    final clip = widget.clip;
+    final gateway = widget.gateway;
+    final session = widget.session;
+    final trackId = widget.trackId;
+    final clipId = widget.clipId;
+    if (clip == null ||
+        gateway == null ||
+        session == null ||
+        trackId == null ||
+        clipId == null) {
+      return;
+    }
+    final choice = await showSpeedRampDialog(context);
+    if (choice == null || !mounted) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final outcome = await applySegmentedSpeedRamp(
+        gateway: gateway,
+        session: session,
+        trackId: trackId,
+        clipId: clipId,
+        clip: clip,
+        startRate: choice.start,
+        endRate: choice.end,
+      );
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        if (!outcome.succeeded) {
+          _error = outcome.message.isNotEmpty
+              ? outcome.message
+              : projectErrorMessage(
+                  ProjectGatewayException(outcome.errorCode, outcome.message),
+                );
+        }
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = failureSentence(error);
+      });
+    }
   }
 
   String _playbackRateLabel(ProjectRationalRate rate) =>

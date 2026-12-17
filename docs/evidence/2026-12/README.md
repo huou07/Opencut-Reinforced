@@ -12,6 +12,7 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 |---|---|---|
 | The page downloads a sequence | you are changing Web PNG-sequence export, the folder-to-ZIP download route, or its receipt; it records the browser downloads, a later fresh-destination rerun, gates, final host and limits | `docs/evidence/2026-12-17/the-page-downloads-a-sequence.md` |
 | The host remembers a clone | you are changing cloned local voices, the host voice-reference store, or re-enrol after an engine restart; it records the browser enrolment, 26 local voices after restart, the preview and the cleanup | `docs/evidence/2026-12-17/the-host-remembers-a-clone.md` |
+| The five editing workflows are usable from the UI | you are changing Web preview audio, the host Assistant harness selection, the 3D panel/glTF renderer, the keyframe graph or speed ramp, or multi-project tabs; it records the browser and desktop runs, project-state revisions, exports, tests and honest limits | `docs/evidence/2026-12-17/the-five-workflows-are-usable.md` |
 
 ## 2026-12-16
 

@@ -11,16 +11,38 @@ import '../support/file_name.dart';
 
 /// Which ACP harness the assistant starts. `auto` prefers DSH and falls back
 /// to any other installed ACP-capable command; the others are explicit.
-enum AssistantHarnessKind { auto, dsh, claudeCode, codex, opencode, custom }
+enum AssistantHarnessKind {
+  auto,
+  dsh,
+  commandCode,
+  claudeCode,
+  codex,
+  opencode,
+  custom,
+}
 
 extension AssistantHarnessKindLabel on AssistantHarnessKind {
   String get label => switch (this) {
     AssistantHarnessKind.auto => 'Auto-detect',
     AssistantHarnessKind.dsh => 'DeepSeek Harness',
+    AssistantHarnessKind.commandCode => 'Command Code (ACP)',
     AssistantHarnessKind.claudeCode => 'Claude Code (ACP)',
     AssistantHarnessKind.codex => 'Codex (ACP)',
     AssistantHarnessKind.opencode => 'OpenCode (ACP)',
     AssistantHarnessKind.custom => 'Custom ACP command',
+  };
+
+  /// The host's spelling in `/api/assistant/connect` and status.
+  ///
+  /// The page sends this so a browser can pick the harness the person chose
+  /// instead of accepting the host's detection order.
+  String? get wireName => switch (this) {
+    AssistantHarnessKind.dsh => 'dsh',
+    AssistantHarnessKind.commandCode => 'command-code',
+    AssistantHarnessKind.claudeCode => 'claude-code',
+    AssistantHarnessKind.codex => 'codex',
+    AssistantHarnessKind.opencode => 'opencode',
+    AssistantHarnessKind.auto || AssistantHarnessKind.custom => null,
   };
 }
 
@@ -36,6 +58,7 @@ String harnessDownloadUrl(AssistantHarnessKind kind) => switch (kind) {
   AssistantHarnessKind.claudeCode => 'https://claude.com/claude-code',
   AssistantHarnessKind.codex => 'https://github.com/openai/codex',
   AssistantHarnessKind.opencode => 'https://opencode.ai',
+  AssistantHarnessKind.commandCode => 'https://commandcode.ai',
   AssistantHarnessKind.auto ||
   AssistantHarnessKind.dsh ||
   AssistantHarnessKind.custom =>
@@ -304,12 +327,15 @@ Future<HarnessLaunch?> resolveHarnessLaunch({
   final wanted = settings.harnessKind == AssistantHarnessKind.auto
       ? <AssistantHarnessKind>[
           AssistantHarnessKind.dsh,
+          AssistantHarnessKind.commandCode,
           AssistantHarnessKind.claudeCode,
           AssistantHarnessKind.codex,
           AssistantHarnessKind.opencode,
         ]
       : <AssistantHarnessKind>[settings.harnessKind];
   for (final kind in wanted) {
+    // `cmd` is the Windows shell, not Command Code's adapter.
+    if (kind == AssistantHarnessKind.commandCode && host.isWindows) continue;
     final path = host.findExecutable(
       harnessExecutableName(kind),
       extraDirectories: directories,
@@ -323,6 +349,7 @@ Future<HarnessLaunch?> resolveHarnessLaunch({
 /// kinds that are not a fixed executable.
 String harnessExecutableName(AssistantHarnessKind kind) => switch (kind) {
   AssistantHarnessKind.dsh => 'dsh',
+  AssistantHarnessKind.commandCode => 'cmd',
   AssistantHarnessKind.claudeCode => 'claude-code-acp',
   AssistantHarnessKind.codex => 'codex-acp',
   AssistantHarnessKind.opencode => 'opencode',
@@ -341,6 +368,7 @@ String harnessBaseCommandName(AssistantHarnessKind kind) => switch (kind) {
   AssistantHarnessKind.codex => 'codex',
   AssistantHarnessKind.opencode => 'opencode',
   AssistantHarnessKind.dsh => 'dsh',
+  AssistantHarnessKind.commandCode => 'cmd',
   AssistantHarnessKind.auto || AssistantHarnessKind.custom => '',
 };
 
@@ -365,6 +393,7 @@ AssistantHarnessKind? harnessKindForExecutable(String executable) {
       .replaceFirst(RegExp(r'\.(exe|cmd|bat|com)$'), '');
   return switch (name) {
     'dsh' => AssistantHarnessKind.dsh,
+    'cmd' => AssistantHarnessKind.commandCode,
     'claude-code-acp' => AssistantHarnessKind.claudeCode,
     'codex-acp' => AssistantHarnessKind.codex,
     'opencode' => AssistantHarnessKind.opencode,
@@ -423,7 +452,8 @@ HarnessLaunch _launchFor(
   executable: executable,
   arguments: switch (kind) {
     AssistantHarnessKind.dsh => ['--profile', 'acp', '--patch', patchPath],
-    AssistantHarnessKind.opencode => ['acp'],
+    AssistantHarnessKind.opencode ||
+    AssistantHarnessKind.commandCode => ['acp'],
     AssistantHarnessKind.auto ||
     AssistantHarnessKind.claudeCode ||
     AssistantHarnessKind.codex ||
@@ -553,9 +583,14 @@ Future<HarnessOverlay?> findHarnessOverlay({
       .cast<Directory>()
       .toList();
   candidates.sort((a, b) {
-    final aDesktop = fileNameOf(a.path) == 'desktop' ? 0 : 1;
-    final bDesktop = fileNameOf(b.path) == 'desktop' ? 0 : 1;
-    if (aDesktop != bDesktop) return aDesktop - bDesktop;
+    int priority(String path) => switch (fileNameOf(path)) {
+      'desktop' => 0,
+      'web' => 1,
+      'headless' => 2,
+      _ => 3,
+    };
+    final byPriority = priority(a.path).compareTo(priority(b.path));
+    if (byPriority != 0) return byPriority;
     return a.path.compareTo(b.path);
   });
   for (final directory in candidates) {
@@ -567,9 +602,17 @@ Future<HarnessOverlay?> findHarnessOverlay({
     final block = _yamlEntry(text, 'llm-pi-ai');
     if (block == null) continue;
     final defaults = _yamlEntry(text, 'agent-default-model');
-    final provider = _yamlValue(defaults, 'provider') ?? '';
+    var provider = _yamlValue(defaults, 'provider') ?? '';
     final model = _yamlValue(defaults, 'model') ?? '';
     if (provider.isEmpty || model.isEmpty) continue;
+    // The web profile names the ACP adapter plugin (`acp-command-code`) in its
+    // default model, but the `acp` profile OR boots does not load that plugin.
+    // Its own llm-pi-ai layer registers the underlying `commandcode` provider,
+    // which serves the same models, so translate the name the same way the web
+    // host's overlay does.
+    if (provider == 'acp-command-code' && block.contains('commandcode:')) {
+      provider = 'commandcode';
+    }
     return HarnessOverlay(
       patchBlock: block.trimRight(),
       provider: provider,

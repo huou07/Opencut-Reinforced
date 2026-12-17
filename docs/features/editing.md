@@ -1,6 +1,6 @@
 # Feature — Timeline Editing
 
-Last reviewed: 2026-12-14
+Last reviewed: 2026-12-17
 
 Scope: the editing core — tracks, clips, exact-time operations, selection,
 snapping, undo, and the interaction surface that drives them.
@@ -120,12 +120,23 @@ The GUI path is pinned by `apps/or_app/test/widget_test.dart:6495` (reached thro
 the clip's own menu, not by calling the panel) and
 `apps/or_app/test/timeline_sequence_view_test.dart`.
 
+## Speed ramps
+
+The inspector's **Speed ramp…** action builds a stepped ramp out of four equal
+pieces: it splits the clip at quarter points, assigns each piece the rate along
+the chosen start/end speed, stages the pieces while their lengths change, moves
+following clips on the same track to make or close room, and packs the pieces
+into one contiguous run. Every split, move and rate update is an ordinary
+undoable command; a copy of the clip keeps the keyframes the core's recut rules
+carry to each piece. Preview and export need no special path because each piece
+is a normal clip with its own exact playback rate.
+
 ## Deferred
 
-The graph editor and effect-parameter keyframes (transform and opacity
-keyframes ship; see [effects-audio.md](effects-audio.md)), speed ramps, multicam,
-adjustment layers. Do not add these without an approved scope and typed migration
-rules.
+Effect-parameter keyframes (transform and opacity keyframes ship; see
+[effects-audio.md](effects-audio.md)), arbitrary time-remapped speed curves
+beyond stepped pieces, multicam, adjustment layers. Do not add these without an
+approved scope and typed migration rules.
 
 ## Where
 

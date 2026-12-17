@@ -29,6 +29,8 @@ import 'sequence_name_dialog.dart';
 import 'sequence_output_dialog.dart';
 import 'meter_panel.dart';
 import 'scopes_panel.dart';
+import 'three_d_panel.dart';
+import 'three_d_scene_service.dart';
 import 'editor_tool_actions.dart';
 import '../motion/motion_library_controller.dart';
 import '../motion/motion_starters.dart';
@@ -103,6 +105,10 @@ class EditorShellPreviewScreen extends StatefulWidget {
     this.onInsertMotionClip,
     this.pickMotionImage,
     this.pickMotionScene,
+    this.threeDService,
+    this.onImportCompanionOutput,
+    this.pickModelFile,
+    this.projectPath = '',
     this.pickLutTable,
     this.onImportCaptions,
     this.onExportCaptions,
@@ -274,6 +280,18 @@ class EditorShellPreviewScreen extends StatefulWidget {
 
   /// Returns one `.ormotion.json` path, or null when the picker is cancelled.
   final Future<String?> Function()? pickMotionScene;
+
+  /// The host's Three.js renderer for the 3D panel; null uses the default.
+  final ThreeDSceneService? threeDService;
+
+  /// Imports a finished companion render and places it on the timeline.
+  final Future<void> Function(String path)? onImportCompanionOutput;
+
+  /// Returns one glTF/GLB model path, or null when cancelled.
+  final Future<String?> Function()? pickModelFile;
+
+  /// The project file the generated glTF scene is written beside.
+  final String projectPath;
 
   /// Returns one `.cube` file to add to the open project's table folder, or null
   /// when the picker is cancelled. The inspector reads the file through the
@@ -734,6 +752,7 @@ const _editorTools = [
   _EditorTool('Text', Icons.text_fields_outlined),
   _EditorTool('Audio', Icons.graphic_eq_outlined),
   _EditorTool('Motion', Icons.animation_outlined),
+  _EditorTool('3D', Icons.view_in_ar_outlined),
   _EditorTool('Scopes', Icons.insights_outlined),
   _EditorTool('Levels', Icons.graphic_eq),
 ];
@@ -2869,6 +2888,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   onInsertMotionClip: widget.onInsertMotionClip,
                   pickMotionImage: widget.pickMotionImage,
                   pickMotionScene: widget.pickMotionScene,
+                  threeDService: widget.threeDService,
+                  projectPath: widget.projectPath,
+                  onImportCompanionOutput: widget.onImportCompanionOutput,
+                  pickModelFile: widget.pickModelFile,
                   onNotice: (message) => OrSnackBar.show(context, message),
                 ),
               ),
@@ -3634,6 +3657,7 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                   tool == 'Text' ||
                   tool == 'Audio' ||
                   tool == 'Motion' ||
+                  tool == '3D' ||
                   tool == 'Levels' ||
                   tool == 'Scopes') &&
               widget.isProjectWorkspace) {
@@ -3661,6 +3685,10 @@ class EditorShellPreviewScreenState extends State<EditorShellPreviewScreen> {
                 onInsertMotionClip: widget.onInsertMotionClip,
                 pickMotionImage: widget.pickMotionImage,
                 pickMotionScene: widget.pickMotionScene,
+                threeDService: widget.threeDService,
+                projectPath: widget.projectPath,
+                onImportCompanionOutput: widget.onImportCompanionOutput,
+                pickModelFile: widget.pickModelFile,
                 onNotice: (message) => OrSnackBar.show(context, message),
                 // Null when there is no session, so the reset is absent rather
                 // than a button that cannot reset.
@@ -4126,6 +4154,7 @@ String _toolDescription(String label) => switch (label) {
   'Text' => 'Titles and captions',
   'Audio' => 'Audio tools',
   'Motion' => 'Illustration video (MotionScene)',
+  '3D' => '3D scene',
   _ => label,
 };
 
@@ -4256,6 +4285,10 @@ class _EditorToolPanel extends StatelessWidget {
     this.onInsertMotionClip,
     this.pickMotionImage,
     this.pickMotionScene,
+    this.threeDService,
+    this.projectPath = '',
+    this.onImportCompanionOutput,
+    this.pickModelFile,
     required this.onNotice,
     this.onClose,
     this.sequence,
@@ -4472,6 +4505,10 @@ class _EditorToolPanel extends StatelessWidget {
   final InsertMotionClip? onInsertMotionClip;
   final Future<String?> Function()? pickMotionImage;
   final Future<String?> Function()? pickMotionScene;
+  final ThreeDSceneService? threeDService;
+  final String projectPath;
+  final Future<void> Function(String path)? onImportCompanionOutput;
+  final Future<String?> Function()? pickModelFile;
   final ValueChanged<String> onNotice;
   final VoidCallback? onClose;
 
@@ -4700,6 +4737,14 @@ class _EditorToolPanel extends StatelessWidget {
             ),
           ],
         ),
+      );
+    }
+    if (selectedTool == '3D') {
+      return ThreeDPanel(
+        service: threeDService ?? createThreeDSceneService(),
+        projectPath: projectPath,
+        onImportOutput: onImportCompanionOutput ?? (_) async {},
+        pickModel: pickModelFile,
       );
     }
     if (selectedTool == 'Motion') {
