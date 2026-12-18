@@ -834,7 +834,17 @@ class EditorTimelinePanelState extends State<EditorTimelinePanel> {
                 countLabel: countLabel,
                 trackIndex: walk,
                 trackCount: snapshot.items.length,
-                anySolo: snapshot.items.any((item) => item.state.solo),
+                anySolo: track.kind == ProjectTimelineTrackKind.audio
+                    ? snapshot.items.any(
+                        (item) =>
+                            item.kind == ProjectTimelineTrackKind.audio &&
+                            item.state.solo,
+                      )
+                    : snapshot.items.any(
+                        (item) =>
+                            item.kind != ProjectTimelineTrackKind.audio &&
+                            item.state.solo,
+                      ),
                 busy: widget.busy,
                 project: widget.project,
                 onRemove: widget.onRemoveTrack,

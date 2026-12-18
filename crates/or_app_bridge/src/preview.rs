@@ -5662,10 +5662,14 @@ mod desktop {
                     })
             })
             .collect();
-        let has_audio_solo = tracks
-            .iter()
-            .zip(&carries_sound)
-            .any(|(track, carries)| *carries && track.state.solo());
+        // A solo belongs to the output whose row was soloed: soloing a video
+        // track isolates the picture, not the mix. Only an audio track's solo
+        // isolates sound, so a visual solo leaves every audio track audible —
+        // Showcase's V1 was soloed solely to isolate its picture and that solo
+        // made the whole Web preview silent.
+        let has_audio_solo = tracks.iter().zip(&carries_sound).any(|(track, carries)| {
+            *carries && track.kind == TrackKind::Audio && track.state.solo()
+        });
         for (index, track) in tracks.into_iter().enumerate() {
             // Two questions, two answers, and they must not share a flag.
             //
@@ -5692,6 +5696,8 @@ mod desktop {
             );
             let visual_solo_holds = !obeys_visual_solo || !has_visual_solo || track.state.solo();
             let audio_solo_holds = !carries_sound[index] || !has_audio_solo || track.state.solo();
+            // An audio solo silences the soundtrack of a video track too; a
+            // visual solo leaves audio tracks and their mix untouched (R8j).
             let render_track = visible && visual_solo_holds;
             // Two questions, two answers. `render_track` decides whether the track
             // contributes a picture; `render_audio` decides whether it reaches the
@@ -12197,6 +12203,86 @@ mod desktop {
                 soloed.video_clips.len(),
                 1,
                 "an audio solo must not hide the picture"
+            );
+        }
+
+        /// A visual solo must not silence the audio tracks.
+        ///
+        /// The mirror of the audio-solo test: soloing a video track isolates the
+        /// picture, while an audio track has no picture to hide. Counting the
+        /// video track's solo as an audio solo silently dropped every audio track
+        /// from the mix (Showcase's V1 was soloed and its Web preview went silent).
+        #[test]
+        fn a_video_solo_leaves_audio_tracks_in_the_mix() {
+            let video_media = r#"{"id":"00000043-2222-4222-8222-222222222222","source":{"kind":"local_file","uri":"file:///fixture-solo-video.mp4"},"metadata":{"format_names":["mp4"],"duration":{"numerator":4,"denominator":1},"file_size_bytes":4096,"streams":[{"kind":"video","metadata":{"index":0,"codec_name":"h264","width":16,"height":16,"pixel_format":"yuv420p","average_frame_rate":{"numerator":30,"denominator":1},"duration":{"numerator":4,"denominator":1}}},{"kind":"audio","metadata":{"index":1,"codec_name":"aac","sample_rate":48000,"channels":2,"channel_layout":"stereo","duration":{"numerator":4,"denominator":1}}}]}}"#;
+            let audio_media = r#"{"id":"00000044-2222-4222-8222-222222222222","source":{"kind":"local_file","uri":"file:///fixture-solo-voice.wav"},"metadata":{"format_names":["wav"],"duration":{"numerator":4,"denominator":1},"file_size_bytes":1024,"streams":[{"kind":"audio","metadata":{"index":0,"codec_name":"pcm_s16le","sample_rate":48000,"channels":2,"channel_layout":"stereo","duration":{"numerator":4,"denominator":1}}}]}}"#;
+            let project = decode_project(&format!(r#"{{"format":"opencut-reinforced-project","schema_version":7,"project":{{"id":"01234567-89ab-4def-8123-456789abcdff","revision":0,"name":"Visual solo","media":[{video_media},{audio_media}],"timeline":{{"tracks":[],"markers":[],"sequence_frame_rate":{{"numerator":30,"denominator":1}}}}}}}}"#)).unwrap();
+            let mut session = ProjectSession::open(project);
+            let video_track = or_core::TrackId::generate();
+            session
+                .execute_command(or_core::CommandEnvelope::add_timeline_track(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    video_track,
+                    TrackKind::Video,
+                ))
+                .unwrap();
+            session
+                .execute_command(or_core::CommandEnvelope::insert_timeline_clip(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    or_core::ClipId::generate(),
+                    video_track,
+                    session.project().media_items()[0].id(),
+                    RationalTime::ZERO,
+                    TimeRange::new(RationalTime::ZERO, RationalTime::new(2, 1).unwrap()).unwrap(),
+                ))
+                .unwrap();
+            let voice_track = or_core::TrackId::generate();
+            session
+                .execute_command(or_core::CommandEnvelope::add_timeline_track(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    voice_track,
+                    TrackKind::Audio,
+                ))
+                .unwrap();
+            session
+                .execute_command(or_core::CommandEnvelope::insert_timeline_clip(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    or_core::ClipId::generate(),
+                    voice_track,
+                    session.project().media_items()[1].id(),
+                    RationalTime::ZERO,
+                    TimeRange::new(RationalTime::ZERO, RationalTime::new(2, 1).unwrap()).unwrap(),
+                ))
+                .unwrap();
+            let video_state = session.project().timeline().tracks()[0].state().clone();
+            session
+                .execute_command(or_core::CommandEnvelope::set_timeline_track_state(
+                    session.project_id(),
+                    session.project_instance_id(),
+                    session.project_revision(),
+                    video_track,
+                    or_core::TrackState::new(
+                        video_state.locked(),
+                        video_state.visible(),
+                        video_state.muted(),
+                        true,
+                    ),
+                ))
+                .unwrap();
+
+            let program = load_program_from_session(&session, None).unwrap();
+            assert_eq!(
+                program.audio_clips.len(),
+                2,
+                "a visual solo must keep the video soundtrack and the audio track in the mix"
             );
         }
 
