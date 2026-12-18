@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -477,6 +478,37 @@ Future<String?> resolveHarnessPath({
   return launch?.executable;
 }
 
+/// Runs `<path> version --json` and returns the failure, or null when the
+/// binary starts and answers as the `or` CLI.
+///
+/// A file existing at a saved path is not the same as a runnable CLI: a debug
+/// binary can lose its shared libraries, and an old build can outlive the
+/// package that replaced it.
+Future<String?> probeOrCli(String path) async {
+  if (kIsWeb) return 'the CLI cannot run in a browser';
+  try {
+    final result = await Process.run(
+      path,
+      const ['version', '--json'],
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    ).timeout(const Duration(seconds: 3));
+    if (result.exitCode != 0) {
+      final stderr = (result.stderr as String? ?? '').trim();
+      return stderr.isNotEmpty ? stderr : 'exit code ${result.exitCode}';
+    }
+    final decoded = jsonDecode(result.stdout as String? ?? '');
+    if (decoded is! Map || decoded['version'] is! String) {
+      return 'the CLI did not answer with a version object';
+    }
+    return null;
+  } on TimeoutException {
+    return 'timed out while asking for its version';
+  } catch (error) {
+    return '$error';
+  }
+}
+
 /// Locates the `or` CLI: the assistant's project surface and MCP bridge.
 Future<String?> resolveOrCliPath({
   required AssistantSettings settings,
@@ -484,6 +516,7 @@ Future<String?> resolveOrCliPath({
   Directory? currentDirectory,
   String? executablePath,
   HostPlatform? platform,
+  Future<String?> Function(String path)? probeCli,
 }) async {
   final host =
       platform ??
@@ -491,14 +524,28 @@ Future<String?> resolveOrCliPath({
         environment: environment,
         executablePath: executablePath,
       );
-  if (settings.orCliPath.isNotEmpty) {
+  final probe = probeCli ?? probeOrCli;
+
+  // A packaged OR bundle ships the CLI beside its executable. It is the build
+  // that belongs to this app, so it wins over a saved path or a checkout's
+  // target/debug/or. A saved path or OR_CLI_PATH still wins when it actually
+  // runs, so a developer can keep pointing at a rebuild.
+  final bundled = [
+    host.resolveExecutable(host.join(host.executableDirectory.path, 'or')),
+    if (host.isMacOS)
+      host.resolveExecutable(
+        '/Applications/Opencut Reinforced.app/Contents/MacOS/or',
+      ),
+  ].whereType<String>().firstOrNull;
+
+  Future<String?> runnableStored() async {
+    if (settings.orCliPath.isEmpty) return null;
     final stored = host.resolveExecutable(settings.orCliPath);
-    if (stored != null) return stored;
-    // A stored path outlives the build it named: the app was moved, replaced by
-    // a new version or uninstalled. Returning null here would disable the
-    // assistant for good with no way back but the settings dialog, so a stale
-    // path falls through to the same detection a fresh install uses.
+    if (stored == null) return null;
+    if (await probe(stored) != null) return null;
+    return stored;
   }
+
   // A developer override, mirroring `OR_FFMPEG_PATH`: an unpackaged run has no
   // packaged CLI beside the executable, and walking up from the working
   // directory only works when the app was started from inside the checkout.
@@ -510,10 +557,21 @@ Future<String?> resolveOrCliPath({
       (kIsWeb
           ? const <String, String>{}
           : Platform.environment))['OR_CLI_PATH'];
-  if (override != null && override.trim().isNotEmpty) {
+
+  Future<String?> runnableOverride() async {
+    if (override == null || override.trim().isEmpty) return null;
     final resolved = host.resolveExecutable(override);
-    if (resolved != null) return resolved;
+    if (resolved == null) return null;
+    if (await probe(resolved) != null) return null;
+    return resolved;
   }
+
+  final stored = await runnableStored();
+  if (stored != null) return stored;
+  final fromEnvironment = await runnableOverride();
+  if (fromEnvironment != null) return fromEnvironment;
+  if (bundled != null) return bundled;
+
   final executable = executablePath ?? host.executablePath;
   final starts = <Directory>[
     (currentDirectory ?? Directory.current).absolute,
@@ -535,18 +593,6 @@ Future<String?> resolveOrCliPath({
       if (parent.path == directory.path) break;
       directory = parent;
     }
-  }
-  // A packaged OR bundle ships the CLI beside its executable, so the assistant
-  // keeps working after the app is moved out of the checkout.
-  final bundled = host.resolveExecutable(
-    host.join(host.executableDirectory.path, 'or'),
-  );
-  if (bundled != null) return bundled;
-  if (host.isMacOS) {
-    final application = host.resolveExecutable(
-      '/Applications/Opencut Reinforced.app/Contents/MacOS/or',
-    );
-    if (application != null) return application;
   }
   return host.findExecutable('or');
 }
@@ -712,7 +758,13 @@ Work in this order:
 5. For an illustration or motion graphic, write a scene in the workspace, validate it with `tools/or motion validate --file ... --json`, read its composition with `tools/or motion layout --file ... --at 1/2 --json` (node boxes at an exact time — do not ask for a screenshot), then publish it with `tools/or motion publish --attach project.json --scene PATH --json` (absolute path).
 6. For a script, narration, captions or background music, read docs/script-and-voice.md and use tools/voiceover.mjs, tools/music.mjs, tools/or captions transcribe or tools/or timeline import-captions. Narration and generated music are offline; transcription reuses the model installed from the app's Generate Captions action. The narration voice is the default the user saved in Settings → Narration, then the first installed Vietnamese voice: omit `--voice` unless the user names a voice, and never assume one voice name exists on this machine.
 
-Never claim a change you did not make. If a tool fails, report the error and the next concrete step. Keep replies short: say what changed, on which track, at what time.''';
+Never claim a change you did not make. If a tool fails, report the error and the next concrete step. Keep replies short: say what changed, on which track, at what time.
+
+Production guardrails:
+- A named track, image or video the brief requires must exist in the project library or a path the user gave. If it is missing, stop and ask the user for it; do not substitute generated music or programmatic art without consent, and do not scan the whole home folder.
+- Build every shot from real OR project data: media clips, text/caption clips, MotionScene publish, timeline effects/keyframes/chroma/mask/blend/transitions, audio automation and export. Never render a Canvas/Chromium movie that depicts the OR UI, terminal, assistant, timeline or editor capabilities as if they were real actions.
+- If a capability the brief asks for does not exist in this build (for example AI background removal or a live 3D/curve timeline clip), report the gap instead of faking it.
+- If read_image or the model cannot read images, say you cannot verify visuals and use structural/CLI checks; never claim visual approval.''';
 
 String _yamlScalar(String value) {
   if (RegExp(r'^[A-Za-z0-9_.\-/]+$').hasMatch(value)) return value;

@@ -8,12 +8,16 @@ when a call fails. Layout is [workspace.md](workspace.md); timeline mechanics ar
 
 `tools/or` is the default for every project read and mutation. It goes through the
 same validated command path as the editor, so it cannot write a state the app
-would reject.
+would reject. Do not pipe a failing verb through `tail`/`head`: that can cut the
+JSON error message (the reason and the allowed range) out of the output.
+
+Time arguments accept exact `NUMERATOR/DENOMINATOR` or decimal seconds (`2.5`);
+page limits are bounded — pass `--offset` while the result says there is more.
 
 | Need | Surface |
 |---|---|
 | Project state, tracks, clips, markers, media | `tools/or project summary`, `session describe`, `timeline ...`, `media list` |
-| Any timeline or library mutation | `tools/or ... --attach project.json` |
+| Any timeline or library mutation | `tools/or ... --attach project.json` (desktop; a served web session uses `project.web.json`) |
 | Clip transforms, effects, audio, speed, canvas, shutter, group moves | `tools/or timeline set-clip-visual\|set-clip-audio\|set-clip-playback`, `set-canvas`, `set-shutter`, `move-clips` |
 | Render the sequence to a file | `tools/or export start\|status\|cancel` |
 | Subtitle sidecar | `tools/or captions export --out FILE.srt\|.vtt` |

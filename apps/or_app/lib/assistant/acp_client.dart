@@ -582,11 +582,23 @@ class AcpClient implements AssistantClient {
     final error = message['error'];
     if (error is Map) {
       final errorMap = asObjectMap(error);
+      final base =
+          (errorMap['message'] as String?) ??
+          'The harness rejected the request.';
+      final data = errorMap['data'];
+      final details = data is Map ? asObjectMap(data)['details'] : null;
+      final detailText = details is String
+          ? details
+          : details == null
+          ? ''
+          : details.toString();
+      final text = detailText.isEmpty ? base : '$base: $detailText';
+      final stderrTail = _stderr.toString().trim();
       completer.completeError(
         AcpException(
-          (errorMap['message'] as String?) ??
-              'The harness rejected the request.',
+          stderrTail.isEmpty ? text : '$text\n$stderrTail',
           (errorMap['code']?.toString()) ?? 'ACP_ERROR',
+          stderrTail: stderrTail,
         ),
       );
       return;

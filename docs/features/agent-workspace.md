@@ -1,6 +1,6 @@
 # Feature — Agent Workspace
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-18
 
 Scope: the workspace the assistant opens by default, its `AGENTS.md` index,
 guides, skills and tools, and how the app installs and binds it to the open
@@ -11,9 +11,10 @@ project. The assistant transport itself is [assistant.md](assistant.md).
 The assistant session starts in an app-installed **agent workspace**, not in the
 project folder. The workspace is a normal directory the harness can read and
 write, organised like this repository's own routing. The served Web page's
-Assistant uses the same installed workspace: the host writes `project.json`, the
+Assistant uses the same installed workspace: the host writes its own session
+pointer, `project.web.json` (the desktop window keeps `project.json`), plus the
 session pointer and `app_support_path` before each prompt, so its agent tools attach
-to the same project the page has open.
+to the same project the page has open without clobbering the desktop pointer.
 
 | Path | Holds |
 |---|---|
@@ -26,7 +27,8 @@ to the same project the page has open.
 | `templates/cinematic-story/` | the long-form chaptered documentary workflow and its style |
 | `templates/styles/` | method-only style packs (showcase now, documentary by reference) and the promotion contract |
 | `work/` | scratch files and imported copies |
-| `project.json` | app-written marker: project name, project file, session descriptor, `app_support_path`, `motion_library_path` |
+| `project.json` | desktop-window marker: project name, project file, session descriptor, `app_support_path`, `motion_library_path` |
+| `project.web.json` | served-web-session marker with the same fields for its live project |
 | `or-cli.json` | app-written marker: the `or` executable used by `tools/or` |
 
 The agent reads `AGENTS.md` automatically as its session instruction file. The
@@ -120,19 +122,20 @@ missing from a line again.
   `<application support>/agent-workspace/`. Bundle paths are validated at parse
   time: absolute paths, `..` segments and platform separators are refused, so an
   asset can never write outside that folder.
-- A bundle carries a version. While the version is unchanged, a missing
-  framework file is restored and an existing one is left alone, so an agent (or
-  the user) may edit the instalment. When the version changes, every framework
-  file is refreshed from the bundle; `work/` and any file the bundle does not
-  list survive. Framework files are app-owned; notes and outputs belong in
-  `work/`.
+- A bundle carries a version and a content fingerprint (SHA-256 of its files,
+  computed by `build.mjs`). While both are unchanged, a missing framework file is
+  restored and an existing one is left alone, so an agent (or the user) may edit
+  the instalment. When either changes, every framework file is refreshed from the
+  bundle; `work/` and any file the bundle does not list survive. Framework files
+  are app-owned; notes and outputs belong in `work/`.
 - `tools/or` is regenerated on every connection, so moving the checkout or
   rebuilding the CLI does not leave a stale path. It is quoted for paths with
   spaces and made executable where the platform supports it.
 - A packaged local bundle carries the `or` CLI in `Contents/MacOS/or`, beside the
-  app executable. The assistant resolves an explicit setting first, then a
-  checkout `target/{debug,release}/or`, then that sibling copy, so the assistant
-  keeps working after the `.app` is moved out of the repository.
+  app executable. The assistant probes a saved or configured CLI (`or version
+  --json`) and prefers that sibling copy when the saved path cannot start; an
+  unpackaged run still falls back to a checkout `target/{debug,release}/or`, so
+  the assistant keeps working after the `.app` is moved out of the repository.
 
 ## Workspace choice
 
@@ -152,10 +155,10 @@ the MCP pointer, not the session folder.
 
 ## Project binding
 
-The workspace never holds canonical project state. `project.json` is the marker
-the agent names the project by and attaches the CLI through: it carries
-`descriptor_path`, and `--attach project.json` follows it to the running app on
-every call. The session pointer in the assistant directory is what `or mcp`
+The workspace never holds canonical project state. `project.json` (desktop) or
+`project.web.json` (served web session) is the marker the agent names the project
+by and attaches the CLI through: it carries `descriptor_path`, and `--attach` on the
+session's pointer follows it to the running app on every call. The session pointer in the assistant directory is what `or mcp`
 reads. Reads and edits go through the `or` CLI by default; the `mcp__or__*` tools
 remain for motion insertion, the motion library and a CLI failure, and every
 guide repeats the rule that a `.orproj` file or the project directory is never

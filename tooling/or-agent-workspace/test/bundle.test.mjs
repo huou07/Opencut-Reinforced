@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
-import { buildBundle } from '../build.mjs';
+import { buildBundle, bundleFingerprint } from '../build.mjs';
 
 const run = promisify(execFile);
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -26,6 +26,17 @@ test('the checked-in bundle matches the workspace source', async () => {
   const built = await buildBundle();
   const checkedIn = JSON.parse(await readFile(bundlePath, 'utf8'));
   assert.deepEqual(checkedIn, built);
+});
+
+test('the bundle fingerprint follows the file contents', async () => {
+  const bundle = await buildBundle();
+  assert.equal(bundle.fingerprint, bundleFingerprint(bundle.files));
+  assert.match(bundle.fingerprint, /^[0-9a-f]{64}$/);
+  const changed = bundleFingerprint({
+    ...bundle.files,
+    'docs/workspace.md': `${bundle.files['docs/workspace.md']}\nchanged\n`,
+  });
+  assert.notEqual(changed, bundle.fingerprint);
 });
 
 test('the bundle carries the index, guides, skills and tools', async () => {
@@ -75,6 +86,17 @@ test('AGENTS.md routes every guide and skill', async () => {
       assert.ok(index.includes(`\`${name}\``), `${name} is not routed`);
     }
   }
+});
+
+test('the video guides carry the real-asset and no-fake guardrails', async () => {
+  const bundle = await buildBundle();
+  const skill = bundle.files['.agents/skills/or-video-production/SKILL.md'];
+  assert.match(skill, /must be in the project library/);
+  assert.match(skill, /never substitute generated music/);
+  assert.match(skill, /Do not render a Canvas/);
+  assert.match(skill, /never claim visual approval/);
+  const capability = bundle.files['docs/capability-and-setup.md'];
+  assert.match(capability, /Never simulate an OR feature/);
 });
 
 test('every skill declares a kebab-case name equal to its directory', async () => {
@@ -136,7 +158,13 @@ test('no rendered production content ships in the bundle', async () => {
     !files.some((file) => file.endsWith('.orproj')),
     'a project file leaked into the bundle',
   );
-  for (const pointer of ['project.json', 'or-cli.json', '.or-workspace.json', 'tools/or']) {
+  for (const pointer of [
+    'project.json',
+    'project.web.json',
+    'or-cli.json',
+    '.or-workspace.json',
+    'tools/or',
+  ]) {
     assert.ok(!files.includes(pointer), `${pointer} leaked into the bundle`);
   }
 });

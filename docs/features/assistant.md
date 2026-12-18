@@ -1,6 +1,6 @@
 # Feature — Assistant Panel
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-18
 
 Scope: the in-editor AI panel, its connection to a local DeepSeek Harness over
 ACP, the `or` CLI surface and MCP fallback that edit the open project, and the
@@ -74,17 +74,19 @@ connection. Architecture rationale is
   its install hint; the panel wait state names the harness that is starting.
 - If the harness or the `or` CLI cannot be found, the panel shows a setup error
   with the concrete fix; it never sends a prompt into a session without tools.
-  **Settings → External tools** repeats detection, opens the harness download
-  page and lets the user point at an executable instead of editing settings by
-  hand.
+  A saved CLI path is probed with `or version --json`: a binary that cannot
+  start (missing shared libraries, moved build) is reported with its stderr and
+  falls back to the CLI bundled beside the app. **Settings → External tools**
+  repeats detection, opens the harness download page and lets the user point at
+  an executable instead of editing settings by hand.
 
 ## Editing
 
 The agent's default editing surface is the `or` CLI bound to this build
 (`tools/or` in the workspace). Every command attaches to the running app through
-the workspace `project.json` pointer; the CLI follows its `descriptor_path` on
-each call, so the app, the CLI and the assistant share one session, one project
-and one history. The persona and the workspace guides route reads and mutations
+the session's workspace pointer (`project.json` on desktop, `project.web.json` on
+a served web session); the CLI follows its `descriptor_path` on each call, so the
+app, the CLI and the assistant share one session, one project and one history. The persona and the workspace guides route reads and mutations
 through the CLI and treat the MCP tools as a fallback. A packaged bundle ships the
 CLI beside the app binary (`Contents/MacOS/or`, or `or.exe` next to
 `or_app.exe`), so the assistant does not depend on the checkout's `target/` after

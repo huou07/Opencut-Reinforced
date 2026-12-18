@@ -231,6 +231,7 @@ fn adapter_columns(
 /// a device that has not opened yet; Settings says so in the UI instead of
 /// pretending a running preview switched backends.
 pub fn set_graphics_preference(backend: String) -> Result<(), String> {
+    crate::install_panic_logger();
     crate::preview::set_graphics_preference(&backend)
 }
 

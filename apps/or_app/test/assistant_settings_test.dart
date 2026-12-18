@@ -6,6 +6,9 @@ import 'package:or_app/assistant/assistant_settings.dart';
 import 'package:or_app/support/host_platform.dart';
 
 void main() {
+  Future<String?> runnable(String _) async => null;
+  Future<String?> broken(String _) async => 'libavutil.so.60: cannot open';
+
   test('settings round-trip and reject malformed fields', () {
     const settings = AssistantSettings(
       harnessPath: '/opt/dsh',
@@ -243,18 +246,47 @@ void main() {
           environment: const {'PATH': ''},
           currentDirectory: root,
           executablePath: '${root.path}/or_app',
+          probeCli: runnable,
         ),
         cli.path,
       );
-      // A missing stored path does not win: it falls through to detection, so
-      // the answer is anything but the path that is not there.
+      // A stored path that cannot run does not win: it falls through to
+      // detection, so the answer is anything but the broken path.
+      final brokenCli = File('${root.path}/broken-or')..writeAsStringSync('');
       final stale = await resolveOrCliPath(
-        settings: AssistantSettings(orCliPath: '${root.path}/missing-or'),
+        settings: AssistantSettings(orCliPath: brokenCli.path),
         environment: const {'PATH': ''},
         currentDirectory: root,
         executablePath: '${root.path}/or_app',
+        probeCli: broken,
       );
-      expect(stale, isNot('${root.path}/missing-or'));
+      expect(stale, isNot(brokenCli.path));
+    },
+  );
+
+  test(
+    'a packaged app prefers its bundled CLI over a stale saved debug CLI',
+    () async {
+      final root = await Directory.systemTemp.createTemp('or-cli-stale-');
+      addTearDown(() => root.delete(recursive: true));
+      final appDir = Directory('${root.path}/opt/opencut-reinforced')
+        ..createSync(recursive: true);
+      final executable = '${appDir.path}/or_app';
+      File(executable).writeAsStringSync('');
+      final bundled = File('${appDir.path}/or')
+        ..writeAsStringSync('#!/bin/sh\nexit 0\n');
+      final debugDir = Directory('${root.path}/checkout/target/debug')
+        ..createSync(recursive: true);
+      final debugCli = File('${debugDir.path}/or')..writeAsStringSync('');
+
+      final resolved = await resolveOrCliPath(
+        settings: AssistantSettings(orCliPath: debugCli.path),
+        environment: const {'PATH': ''},
+        currentDirectory: Directory('${root.path}/checkout'),
+        executablePath: executable,
+        probeCli: broken,
+      );
+      expect(resolved, bundled.path);
     },
   );
 
@@ -268,6 +300,7 @@ void main() {
       environment: {'PATH': '', 'OR_CLI_PATH': cli.path},
       currentDirectory: root,
       executablePath: '${root.path}/or_app',
+      probeCli: runnable,
     );
     expect(resolved, cli.path);
 
@@ -300,6 +333,7 @@ void main() {
       environment: {'PATH': ''},
       currentDirectory: besideExecutable.parent,
       executablePath: '${besideExecutable.parent.path}/or_app',
+      probeCli: runnable,
     );
     expect(
       movedStored != null && p.equals(movedStored, besideExecutable.path),

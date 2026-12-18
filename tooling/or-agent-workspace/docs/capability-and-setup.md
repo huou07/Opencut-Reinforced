@@ -1,5 +1,11 @@
 # Capability and setup
 
+If a requested capability is not in this build — for example AI background
+removal/matting, a live typed 3D or curve timeline clip, or flip/mirror — say so
+plainly and leave it out. Never simulate an OR feature in a separately rendered
+Canvas/Chromium film; the output must come from real OR project data, timeline
+clips, effects and export.
+
 Scope: answering "can this machine do this?" before promising a codec, an
 encoder, a voice or a 3D scene, and telling the user where to fix a missing
 piece. This guide is about facts you can observe, not about a feature list.

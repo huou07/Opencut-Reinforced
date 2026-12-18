@@ -50,6 +50,12 @@ class AssistantEntry {
   bool get isStreamingText =>
       kind == AssistantEntryKind.assistant ||
       kind == AssistantEntryKind.thought;
+
+  /// A bash tool that returned immediately after starting a detached job. The
+  /// tool call itself finished, but the job is still running elsewhere.
+  bool get isBackgroundJob =>
+      kind == AssistantEntryKind.tool &&
+      detail.trimLeft().toLowerCase().startsWith('started background job');
 }
 
 class AssistantPermissionOption {

@@ -2349,8 +2349,13 @@ fn assistant_persona(workspace: &Path, project_name: &str) -> String {
     format!(
         "You are the built-in editing assistant inside Opencut Reinforced, a local-first video editor.\n\
 The open project is \"{project_name}\". The session workspace is {}.\n\n\
+This is a served-page session: its workspace project pointer is `project.web.json`,\n\
+not `project.json`. A desktop window sharing this workspace owns `project.json`, so\n\
+never write either pointer. Where the guides say `project.json`, use\n\
+`project.web.json`; run `tools/or <verb> --attach project.web.json --json` from the\n\
+workspace root.\n\n\
 Read AGENTS.md in the session workspace when it is present and follow the one\n\
-guide that matches the task. When tools/or and project.json are present, the or\n\
+guide that matches the task. When tools/or and project.web.json are present, the or\n\
 CLI is the default project surface; otherwise use the OpenCut MCP server. Its\n\
 tools are mcp__or__project_status, mcp__or__timeline_overview and\n\
 mcp__or__run_cli. The application owns the project and its history. Never edit\n\
@@ -2374,7 +2379,22 @@ run_cli with [\"commands\"]; for one verb call e.g.\n\
 \"0/1\", \"--value\", \"1\"]\n\
 [\"timeline\", \"set-text\", \"--track\", TRACK, \"--clip\", CLIP, \"--text\", \"Hello\"]\n\
 Tracks have ids, kind and state but no independent display name; do not invent a\n\
-name field. Media and project files must stay on the host, not in the browser.",
+name field. Media and project files must stay on the host, not in the browser.\n\n\
+Production guardrails:\n\
+- A named track, image or video the brief requires must exist in the project library\n\
+  or a path the user gave. If it is missing, stop and ask the user for it; do not\n\
+  substitute generated music or programmatic art without consent, and do not scan\n\
+  the whole home folder.\n\
+- Build every shot from real OR project data: media clips, text/caption clips,\n\
+  MotionScene publish, timeline effects/keyframes/chroma/mask/blend/transitions,\n\
+  audio automation and export. Never render a Canvas/Chromium movie that depicts\n\
+  the OR UI, terminal, assistant, timeline or editor capabilities as if they were\n\
+  real actions.\n\
+- If a capability the brief asks for does not exist in this build (for example AI\n\
+  background removal or a live 3D/curve timeline clip), report the gap instead of\n\
+  faking it.\n\
+- If read_image or the model cannot read images, say you cannot verify visuals and\n\
+  use structural/CLI checks; never claim visual approval.",
         workspace.display()
     )
 }
@@ -2521,15 +2541,24 @@ fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-/// Rewrites the workspace project marker for the live project each time the
+/// The pointer file a served-web session owns in the shared agent workspace.
+///
+/// The desktop controller owns `project.json`; letting the web host rewrite it
+/// made a desktop assistant attach the CLI to the browser's project. Keeping
+/// the web target in its own file leaves the desktop pointer untouched while
+/// both surfaces still share the installed guides and tools.
+const WEB_WORKSPACE_POINTER: &str = "project.web.json";
+
+/// Rewrites the served-web project marker for the live project each time the
 /// Web assistant starts or takes a prompt. It writes only inside the installed
-/// agent workspace, never in a user project directory.
+/// agent workspace, never in a user project directory, and never writes the
+/// desktop-owned `project.json`.
 fn write_workspace_project(
     target: &Option<AssistantTarget>,
     workspace: &Path,
     support: Option<&PathBuf>,
 ) -> Result<(), String> {
-    let path = workspace.join("project.json");
+    let path = workspace.join(WEB_WORKSPACE_POINTER);
     let Some(target) = target else {
         match std::fs::remove_file(&path) {
             Ok(()) => return Ok(()),
@@ -2565,7 +2594,8 @@ fn write_workspace_project(
             .unwrap_or_default(),
     });
     let bytes = serde_json::to_vec(&marker).map_err(|error| error.to_string())?;
-    let temporary = workspace.join(format!("project.json.tmp-{}", std::process::id()));
+    let temporary =
+        workspace.join(format!("{WEB_WORKSPACE_POINTER}.tmp-{}", std::process::id()));
     write_private(&temporary, &bytes).map_err(|error| error.to_string())?;
     if let Err(error) = std::fs::rename(&temporary, &path) {
         let _ = std::fs::remove_file(&temporary);
@@ -2679,4 +2709,37 @@ fn app_data_root() -> Option<PathBuf> {
     }
     #[allow(unreachable_code)]
     None
+}
+
+#[cfg(test)]
+mod pointer_tests {
+    use super::*;
+
+    #[test]
+    fn web_pointer_does_not_overwrite_the_desktop_project_pointer() {
+        let root = env::temp_dir().join(format!("or-web-pointer-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let desktop = br#"{"version":1,"project_name":"Desktop"}"#;
+        std::fs::write(root.join("project.json"), desktop).unwrap();
+        let target = Some(AssistantTarget {
+            descriptor_path: Some(PathBuf::from("/tmp/desktop-endpoint.json")),
+            project_path: Some(PathBuf::from("/tmp/desktop.orproj")),
+            project_name: "Browser Project".to_owned(),
+        });
+
+        write_workspace_project(&target, &root, None).unwrap();
+
+        assert_eq!(std::fs::read(root.join("project.json")).unwrap(), desktop);
+        let web: Value =
+            serde_json::from_slice(&std::fs::read(root.join(WEB_WORKSPACE_POINTER)).unwrap())
+                .unwrap();
+        assert_eq!(web["project_name"], "Browser Project");
+        assert_eq!(web["descriptor_path"], "/tmp/desktop-endpoint.json");
+
+        write_workspace_project(&None, &root, None).unwrap();
+        assert!(root.join("project.json").exists());
+        assert!(!root.join(WEB_WORKSPACE_POINTER).exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

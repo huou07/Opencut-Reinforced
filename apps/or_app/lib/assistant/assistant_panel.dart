@@ -177,8 +177,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _header(context),
-          _sessionRow(context),
-          _contextRow(context),
+          _contextBar(context),
           const Divider(height: 1),
           if (controller.pendingPermission != null)
             _PermissionCard(
@@ -286,7 +285,11 @@ class _AssistantPanelState extends State<AssistantPanel> {
     );
   }
 
-  Widget _sessionRow(BuildContext context) {
+  /// Session, workspace and model share one row. Three stacked context rows
+  /// (session, workspace, model) left the transcript only ~67 px at 1280x720
+  /// inside the editor's viewer row; a single compact row keeps the controls
+  /// reachable and gives the conversation usable room.
+  Widget _contextBar(BuildContext context) {
     final sessions = controller.sessions;
     final active = sessions.where((session) => session.active).firstOrNull;
     final name = active?.name ?? controller.activeSessionName;
@@ -296,24 +299,6 @@ class _AssistantPanelState extends State<AssistantPanel> {
         ? 'ready'
         : controller.state.name;
     final count = sessions.length > 1 ? ' · ${sessions.length} sessions' : '';
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        OrSpacing.x2,
-        0,
-        OrSpacing.x2,
-        OrSpacing.x1,
-      ),
-      child: _ContextButton(
-        keyName: 'assistant-session-selector',
-        icon: Icons.forum_outlined,
-        label: '$name$count',
-        tooltip: 'Assistant sessions — active session is $status',
-        onPressed: () => unawaited(_openSessions()),
-      ),
-    );
-  }
-
-  Widget _contextRow(BuildContext context) {
     final models = controller.modelChoices;
     final reasoning = controller.reasoningChoices;
     final selectedModel =
@@ -325,80 +310,90 @@ class _AssistantPanelState extends State<AssistantPanel> {
         OrSpacing.x2,
         0,
         OrSpacing.x2,
-        OrSpacing.x2,
+        OrSpacing.x1,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: Row(
         children: [
-          _ContextButton(
+          Expanded(
+            flex: 5,
+            child: _ContextButton(
+              keyName: 'assistant-session-selector',
+              icon: Icons.forum_outlined,
+              label: '$name$count',
+              tooltip:
+                  'Assistant sessions — active session is $status\n'
+                  'Workspace: ${_workspaceLabel()}',
+              onPressed: () => unawaited(_openSessions()),
+            ),
+          ),
+          const SizedBox(width: OrSpacing.x1),
+          _IconButton(
             keyName: 'assistant-workspace',
             icon: Icons.folder_outlined,
-            label: _workspaceLabel(),
-            tooltip: '${controller.workspace}\nChange in Assistant settings',
+            tooltip:
+                '${_workspaceLabel()}\n${controller.workspace}\n'
+                'Change in Assistant settings',
             onPressed: _pickWorkspace,
           ),
-          const SizedBox(height: OrSpacing.x1),
-          Row(
-            children: [
-              Expanded(
-                child: _Dropdown(
-                  keyName: 'assistant-model',
-                  icon: Icons.memory,
-                  hint: 'Model',
-                  value: selectedModel,
-                  items: [
-                    for (final choice in models)
-                      DropdownMenuItem(
-                        value: choice.value,
-                        child: Text(
-                          choice.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: OrType.tinySize),
-                        ),
-                      ),
-                  ],
-                  onChanged: (value) {
-                    if (value != null) unawaited(controller.setModel(value));
-                  },
-                ),
-              ),
-              if (reasoning.length > 1) ...[
-                const SizedBox(width: OrSpacing.x1),
-                Expanded(
-                  child: _Dropdown(
-                    keyName: 'assistant-reasoning',
-                    icon: Icons.psychology_outlined,
-                    hint: 'Reasoning',
-                    value:
-                        reasoning.any(
-                          (choice) =>
-                              choice.value == controller.selectedReasoning,
-                        )
-                        ? controller.selectedReasoning
-                        : null,
-                    items: [
-                      for (final choice in reasoning)
-                        DropdownMenuItem(
-                          value: choice.value,
-                          child: Text(
-                            choice.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: OrType.tinySize),
-                          ),
-                        ),
-                    ],
-                    onChanged: (value) {
-                      if (value != null) {
-                        unawaited(controller.setReasoning(value));
-                      }
-                    },
+          const SizedBox(width: OrSpacing.x1),
+          Expanded(
+            flex: 5,
+            child: _Dropdown(
+              keyName: 'assistant-model',
+              icon: Icons.memory,
+              hint: 'Model',
+              value: selectedModel,
+              items: [
+                for (final choice in models)
+                  DropdownMenuItem(
+                    value: choice.value,
+                    child: Text(
+                      choice.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: OrType.tinySize),
+                    ),
                   ),
-                ),
               ],
-            ],
+              onChanged: (value) {
+                if (value != null) unawaited(controller.setModel(value));
+              },
+            ),
           ),
+          if (reasoning.length > 1) ...[
+            const SizedBox(width: OrSpacing.x1),
+            Expanded(
+              flex: 2,
+              child: _Dropdown(
+                keyName: 'assistant-reasoning',
+                icon: Icons.psychology_outlined,
+                hint: 'Reasoning',
+                value:
+                    reasoning.any(
+                      (choice) => choice.value == controller.selectedReasoning,
+                    )
+                    ? controller.selectedReasoning
+                    : null,
+                items: [
+                  for (final choice in reasoning)
+                    DropdownMenuItem(
+                      value: choice.value,
+                      child: Text(
+                        choice.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: OrType.tinySize),
+                      ),
+                    ),
+                ],
+                onChanged: (value) {
+                  if (value != null) {
+                    unawaited(controller.setReasoning(value));
+                  }
+                },
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -1416,6 +1411,11 @@ class _ToolEntryState extends State<_ToolEntry> {
         'Queued',
       ),
       AssistantToolState.running => (Icons.autorenew, OrColors.ai, 'Running'),
+      AssistantToolState.done when entry.isBackgroundJob => (
+        Icons.hourglass_top_outlined,
+        OrColors.ai,
+        'Background',
+      ),
       AssistantToolState.done => (
         Icons.check_circle_outline,
         OrColors.success,

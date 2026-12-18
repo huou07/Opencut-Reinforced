@@ -41,6 +41,17 @@ one headline, the proof it shows.
 
 ## Rules
 
+- Check required assets first. A named track, image or video the brief asks for
+  must be in the project library or a path the user gave. If it is missing, stop
+  and ask the user for it; never substitute generated music or drawn art silently,
+  and never scan the whole home directory.
+- Build the video from real OR project data and capabilities: media clips,
+  text/caption clips, `motion publish`, timeline effects/keyframes/chroma/mask/
+  blend/transitions, audio automation and export. Do not render a Canvas or
+  Chromium film that simulates the OR UI, terminal, assistant, timeline or editor
+  features; if a requested feature is absent, report the gap.
+- If the model cannot read images (`read_image` refuses), say visual verification
+  is unavailable and rely on structural/CLI probes; never claim visual approval.
 - Project mutations are serial; only renders run in parallel.
 - Read composition with `motion layout --at`, not screenshots.
 - Export is the last step and renders every frame; never use it as a smoke test.

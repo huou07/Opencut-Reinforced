@@ -1721,6 +1721,12 @@ pub(super) fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliE
             let track_id = parse_track_id(&required_name(&options, "--track", json)?, json)?;
             let offset = optional_usize(&options, "--offset", 0, json)?;
             let limit = optional_usize(&options, "--limit", MAX_TIMELINE_CLIP_PAGE_SIZE, json)?;
+            if limit == 0 || limit > MAX_TIMELINE_CLIP_PAGE_SIZE {
+                return Err(CliError::usage(
+                    json,
+                    format!("--limit must be 1 to {MAX_TIMELINE_CLIP_PAGE_SIZE}"),
+                ));
+            }
             let result = timeline_query(
                 &path,
                 attached,
@@ -1740,6 +1746,12 @@ pub(super) fn run_timeline(args: &[OsString], json: bool) -> Result<String, CliE
             let (path, attached) = media_project_path(&options, json)?;
             let offset = optional_usize(&options, "--offset", 0, json)?;
             let limit = optional_usize(&options, "--limit", MAX_TIMELINE_MARKER_PAGE_SIZE, json)?;
+            if limit == 0 || limit > MAX_TIMELINE_MARKER_PAGE_SIZE {
+                return Err(CliError::usage(
+                    json,
+                    format!("--limit must be 1 to {MAX_TIMELINE_MARKER_PAGE_SIZE}"),
+                ));
+            }
             let result = timeline_query(
                 &path,
                 attached,

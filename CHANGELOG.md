@@ -7,6 +7,40 @@ packages (`dev-<sha>`) are debug builds produced from `main`, expire after a
 short window, and are not production installers. Nothing below is a stability
 or compatibility promise.
 
+## 2026-12-18 — Assistant workspace refresh and video-workflow fixes
+
+### Fixed
+
+- **Agent workspace guides now refresh on content change.** The bundle carries a
+  SHA-256 fingerprint and version 22; an existing installed workspace replaces its
+  framework docs/tools when either changes. The 2026-12-18 guide refresh had been
+  stuck behind an unchanged bundle version, so the Assistant lacked the new
+  `--gain-curve`, shader and transition flags.
+- **A stale or broken `or` CLI path no longer blocks the Assistant.** Packaged
+  builds probe the saved CLI with `or version --json` and fall back to the CLI
+  bundled beside the app; connection errors include the ACP `details` and stderr
+  tail instead of only “Internal error”.
+- **Desktop and served-web Assistants no longer share one project pointer.** The
+  served page writes `project.web.json`; the desktop keeps `project.json`, so a
+  web project cannot redirect desktop `tools/or --attach project.json` calls.
+- **Recovery keeps the newest revision and restores a project blocked by a
+  recovery checkpoint.** A 350 ms debounced checkpoint follows each dirty
+  revision (including CLI changes arriving through project events), requests made
+  during an in-flight checkpoint coalesce, exit flushes it, and tab restore runs
+  the interactive recovery dialog instead of silently dropping the tab.
+- **Crash diagnostics.** Flutter uncaught/binding/platform errors and Rust panics
+  (with backtrace) are appended to `opencut-reinforced-errors.log` in the temp
+  folder.
+- **Assistant panel and CLI contract.** The session/workspace/model controls sit
+  in one compact row so the transcript has usable space at 1280x720; a background
+  job tool result is labelled “Background” instead of “Done”; time arguments
+  accept decimal seconds as promised, and out-of-range page limits name their
+  allowed range.
+- **Video-production guardrails.** The desktop/web personas and workspace guides
+  require asking for missing named assets, building from real OR project data and
+  effects, and reporting absent capabilities instead of rendering a simulated OR
+  UI/editor in Canvas/Chromium.
+
 ## 2026-12-03 — 0.1.32, and the end of MIT
 
 **The repository is GPL-3.0-or-later from 2026-12-02 onward. Everything before it is

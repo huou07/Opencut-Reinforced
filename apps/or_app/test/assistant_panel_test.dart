@@ -107,6 +107,72 @@ void main() {
     expect(find.textContaining('not installed'), findsOneWidget);
   });
 
+  testWidgets('a background job is not labelled as a finished tool', (
+    tester,
+  ) async {
+    final controller = AssistantController()
+      ..debugSeedConversation(
+        state: AssistantConnectionState.ready,
+        entries: [
+          AssistantEntry(
+            id: 'background-1',
+            kind: AssistantEntryKind.tool,
+            title: 'Render all clips',
+            toolName: 'bash',
+            state: AssistantToolState.done,
+            detail: 'started background job bash-1234',
+          ),
+        ],
+      );
+    addTearDown(controller.dispose);
+    await mount(tester, controller);
+
+    expect(find.text('Background'), findsOneWidget);
+    expect(find.text('Done'), findsNothing);
+  });
+
+  testWidgets(
+    'the compact context bar leaves transcript room at editor height',
+    (tester) async {
+      final controller = AssistantController()
+        ..debugSeedConversation(
+          state: AssistantConnectionState.ready,
+          entries: [
+            AssistantEntry(
+              id: 'assistant-room',
+              kind: AssistantEntryKind.assistant,
+              text: 'Ready.',
+            ),
+          ],
+        );
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: OrTheme.dark,
+          home: Scaffold(
+            body: SizedBox(
+              width: 320,
+              height: 360,
+              child: AssistantPanel(controller: controller),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final transcript = tester.getSize(
+        find.byKey(const ValueKey('assistant-transcript')),
+      );
+      expect(
+        transcript.height,
+        greaterThan(100),
+        reason:
+            'the session/workspace/model rows must not starve the transcript',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('tool calls and replies stay readable in the transcript', (
     tester,
   ) async {

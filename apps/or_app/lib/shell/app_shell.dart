@@ -602,8 +602,13 @@ class _AppShellState extends State<AppShell> {
       _sessionRestored = true;
       return;
     }
-    _sessionRestored = true;
-    if (!mounted || remembered.isEmpty) return;
+    if (!mounted || remembered.isEmpty) {
+      _sessionRestored = true;
+      return;
+    }
+    // `_sessionRestored` stays false until every tab has been tried: a
+    // save while this loop is partway through would overwrite the remembered
+    // row with only the tabs restored so far.
     // The groups come back FIRST, before the tabs that name them: a tab is drawn as
     // grouped only when its group exists, so restoring them the other way round would
     // draw a flat strip that becomes grouped on the next mutation.
@@ -627,10 +632,28 @@ class _AppShellState extends State<AppShell> {
       // A path that no longer opens is skipped with a notice rather than aborting
       // the restore: one moved project must not cost the other tabs.
       try {
+        final hostProject = tab.path.startsWith('host://');
+        if (!hostProject) {
+          // A recovery checkpoint makes openProject refuse, and the old restore
+          // treated that as a moved file and silently dropped the tab. Ask the
+          // same question an interactive open asks so Recover keeps the tab.
+          RecoveryPreparation recovery;
+          try {
+            recovery = await _prepareRecovery(tab.path);
+          } catch (_) {
+            recovery = const RecoveryPreparation(proceed: true);
+          }
+          if (!recovery.proceed || !mounted) continue;
+          final resolved = await _resolveRecovery(tab.path, recovery);
+          if (!resolved.proceed || !mounted) continue;
+          if (resolved.notice != null) {
+            setState(() => _projectNotice = resolved.notice);
+          }
+        }
         // A host project opened from bytes has no file path on disk; attaching
         // with the empty path asks the host for whatever project it has open.
         final session = await widget.projectGateway.openProject(
-          tab.path.startsWith('host://') ? '' : tab.path,
+          hostProject ? '' : tab.path,
         );
         if (!mounted) return;
         _projectIdsByPath[tab.path] = tab.projectId;
@@ -681,6 +704,7 @@ class _AppShellState extends State<AppShell> {
       // one request, and the two would drift.
       await _applyRememberedView(activePath, remembered);
     }
+    _sessionRestored = true;
   }
 
   /// Moves the playhead to where a remembered tab left it.
@@ -826,6 +850,21 @@ class _AppShellState extends State<AppShell> {
   /// armed against a store whose shell is gone.
   Timer? _viewRemembered;
   static const Duration _viewRememberDelay = Duration(milliseconds: 400);
+
+  /// A checkpoint after an edit reaches the shell, including an external CLI
+  /// command that arrives through the project event stream. The 30 s periodic
+  /// autosave stays as a failsafe, but a crash inside that window used to lose
+  /// the newest revision (a just-inserted clip disappeared from recovery).
+  Timer? _recoveryCheckpoint;
+  static const Duration _recoveryCheckpointDelay = Duration(milliseconds: 350);
+
+  void _scheduleRecoveryCheckpoint() {
+    _recoveryCheckpoint?.cancel();
+    _recoveryCheckpoint = Timer(_recoveryCheckpointDelay, () {
+      _recoveryCheckpoint = null;
+      if (mounted) unawaited(_autosave.request());
+    });
+  }
 
   void _onTimelineViewChanged(double zoom, double scrollPixels) {
     final path = _activeProjectPath;
@@ -1319,6 +1358,8 @@ class _AppShellState extends State<AppShell> {
     _mediaSearchDebounce = null;
     _viewRemembered?.cancel();
     _viewRemembered = null;
+    _recoveryCheckpoint?.cancel();
+    _recoveryCheckpoint = null;
     _welcomeDeadline?.cancel();
     _motionInsertLog.dispose();
     _mediaPreviewUpdates.dispose();
@@ -9799,6 +9840,7 @@ class _AppShellState extends State<AppShell> {
         if (_mediaPage == null) _mediaLoading = true;
         if (_timelineTracks == null) _timelineLoading = true;
       });
+      if (view.dirty) _scheduleRecoveryCheckpoint();
       await Future.wait([
         _refreshMediaPage(
           session,
@@ -10246,6 +10288,8 @@ class _AppShellState extends State<AppShell> {
     final tabs = List<ProjectTab>.of(_tabs.tabs);
     if (tabs.isEmpty && _activeSession == null) return AppExitResponse.exit;
     try {
+      // Flush the newest revision before the close prompt can end the process.
+      await _autosave.request();
       if (_exports.values.any((flow) => flow.isActive)) {
         _showUnavailable(
           'Wait for the export to finish, or cancel it from the top bar, before '

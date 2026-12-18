@@ -11002,6 +11002,52 @@ void main() {
   });
 
   testWidgets(
+    'a remembered tab with a recovery checkpoint is kept and recovered on restore',
+    (tester) async {
+      _setViewport(tester, const Size(1280, 800));
+      const rememberedId = '33333333-3333-4333-8333-333333333333';
+      const path = '/tmp/recover-restore.orproj';
+      final store = MemorySessionStore(
+        const RememberedSession(
+          tabs: [RememberedTab(projectId: rememberedId, path: path)],
+          activeProjectId: rememberedId,
+        ),
+      );
+      final gateway = _FakeProjectGateway()
+        ..recoveryInspection = _inspection(ProjectRecoveryKind.candidate)
+        .._savedByPath[path] = ProjectReadModel(
+          projectId: rememberedId,
+          projectInstanceId: 'instance-recover-restore',
+          revision: BigInt.zero,
+          name: 'Recover Restore',
+          dirty: false,
+          descriptorPath: '/tmp/or-session-recover-restore.json',
+        );
+      await _mount(
+        tester,
+        gateway: gateway,
+        sessionStore: store,
+        settle: false,
+      );
+      for (var pump = 0; pump < 20; pump++) {
+        await tester.pump(const Duration(milliseconds: 25));
+      }
+
+      expect(find.text('Recovery checkpoint found'), findsOneWidget);
+      expect(store.session.tabs.single.path, path);
+      await tester.tap(find.text('Recover'));
+      for (var pump = 0; pump < 20; pump++) {
+        await tester.pump(const Duration(milliseconds: 25));
+      }
+
+      expect(gateway.applyRecoveryCalls, 1);
+      expect(gateway.openCalls, 1);
+      expect(find.byType(EditorShellPreviewScreen), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'a remembered playhead reaches the editor when the tab comes back',
     (tester) async {
       _setViewport(tester, const Size(1280, 800));

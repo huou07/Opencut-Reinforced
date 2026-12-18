@@ -1,7 +1,9 @@
 # OR Agent Workspace
 
 Working folder for the Opencut Reinforced assistant. The open project is recorded
-in `project.json`; `tools/or` is the default way to read or change it. The three
+in the session's pointer file — `project.json` in a desktop window, `project.web.json`
+in a served web session; wherever these guides say `project.json`, use your session's
+pointer. `tools/or` is the default way to read or change it. The three
 `mcp__or__*` tools are two merged reads and an escape hatch, not a second CLI. This file is an index, not a handbook.
 
 ## Rules

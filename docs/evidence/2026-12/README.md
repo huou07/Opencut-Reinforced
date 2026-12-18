@@ -11,6 +11,7 @@ whole tree is [../README.md](../README.md); the reporting vocabulary is in
 | Receipt | Read it when | File |
 |---|---|---|
 | Usability and capability pass | you are changing multi-project tab/group restore, web run-identity routing/Save As, layer-order compositing or text track effects, Assistant workspace/CLI/host session behavior, or the 2026-12-18 desktop/web/portrait verification and showcase | `docs/evidence/2026-12-18/usability-capability-pass.md` |
+| Workspace refresh and Assistant video-workflow fixes | you are changing agent-workspace bundle refresh/fingerprint, Assistant CLI probing/error details, desktop/web session pointers, crash logs, recovery restore/checkpoints, Assistant panel layout, or video-production guardrails | `docs/evidence/2026-12-18/workspace-refresh-and-assistant-video-fixes.md` |
 
 ## 2026-12-17
 

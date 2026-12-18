@@ -3446,6 +3446,12 @@ fn run_media_list(args: &[OsString], json: bool) -> Result<String, CliError> {
     let (path, attached) = media_project_path(&options, json)?;
     let offset = optional_usize(&options, "--offset", 0, json)?;
     let limit = optional_usize(&options, "--limit", or_core::MAX_MEDIA_PAGE_SIZE, json)?;
+    if limit == 0 || limit > or_core::MAX_MEDIA_PAGE_SIZE {
+        return Err(CliError::usage(
+            json,
+            format!("--limit must be 1 to {}", or_core::MAX_MEDIA_PAGE_SIZE),
+        ));
+    }
     let query = options
         .value("--query")
         .map(|value| value.to_string_lossy().into_owned());
@@ -5203,17 +5209,60 @@ fn parse_cli_rational(value: &str, flag: &str, json: bool) -> Result<RationalTim
     let invalid = || {
         CliError::usage(
             json,
-            format!("{flag} must be an exact NUMERATOR/DENOMINATOR rational"),
+            format!("{flag} must be NUMERATOR/DENOMINATOR or decimal seconds"),
         )
     };
-    let Some((numerator, denominator)) = value.split_once('/') else {
-        return Err(invalid());
+    let value = value.trim();
+    if let Some((numerator, denominator)) = value.split_once('/') {
+        if numerator.is_empty() || denominator.is_empty() || denominator.contains('/') {
+            return Err(invalid());
+        }
+        let numerator = numerator.parse::<i64>().map_err(|_| invalid())?;
+        let denominator = denominator.parse::<u32>().map_err(|_| invalid())?;
+        return RationalTime::new(numerator, denominator).map_err(|_| invalid());
+    }
+    // Decimal seconds are accepted here as well as exact rationals: the
+    // assistant contract promises "2.5" works, and it used to be refused as if
+    // only NUM/DEN existed. The decimal is converted to an exact fraction.
+    let (negative, digits) = match value.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, value),
     };
-    if numerator.is_empty() || denominator.is_empty() || denominator.contains('/') {
+    if digits.is_empty() {
         return Err(invalid());
     }
-    let numerator = numerator.parse::<i64>().map_err(|_| invalid())?;
-    let denominator = denominator.parse::<u32>().map_err(|_| invalid())?;
+    let (whole, fraction) = match digits.split_once('.') {
+        Some((whole, fraction)) => {
+            if whole.is_empty() || fraction.is_empty() || fraction.contains('.') {
+                return Err(invalid());
+            }
+            (whole, fraction)
+        }
+        None => (digits, ""),
+    };
+    if !whole.bytes().all(|byte| byte.is_ascii_digit())
+        || !fraction.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return Err(invalid());
+    }
+    let whole = whole.parse::<i64>().map_err(|_| invalid())?;
+    let (fraction_value, denominator) = if fraction.is_empty() {
+        (0_i64, 1_u32)
+    } else {
+        if fraction.len() > 9 {
+            return Err(invalid());
+        }
+        let denominator = 10_u32.pow(fraction.len() as u32);
+        let fraction_value = fraction.parse::<i64>().map_err(|_| invalid())?;
+        (fraction_value, denominator)
+    };
+    let mut numerator = whole
+        .checked_mul(i64::from(denominator))
+        .and_then(|whole| whole.checked_add(fraction_value))
+        .ok_or_else(invalid)?;
+    if negative {
+        numerator = -numerator;
+    }
     RationalTime::new(numerator, denominator).map_err(|_| invalid())
 }
 
@@ -8138,5 +8187,36 @@ mod export_profile_choice_tests {
             Ok(ExportProfile::PngSequence),
             "a sequence writes a folder, so the name it sits in is not a container"
         );
+    }
+}
+
+#[cfg(test)]
+mod cli_time_argument_tests {
+    use super::parse_cli_rational;
+
+    #[test]
+    fn time_arguments_accept_rational_and_decimal_seconds() {
+        for (text, numerator, denominator) in [
+            ("0", 0, 1),
+            ("186", 186, 1),
+            ("2.5", 5, 2),
+            ("27.1875", 435, 16),
+            ("1/2", 1, 2),
+            ("0.125", 1, 8),
+        ] {
+            let parsed = parse_cli_rational(text, "--at", false)
+                .unwrap_or_else(|error| panic!("{text} must parse: {}", error.message));
+            assert_eq!(
+                (parsed.numerator(), parsed.denominator()),
+                (numerator, denominator),
+                "{text}"
+            );
+        }
+        for bad in ["", ".", "1.", ".5", "1/0", "1/2/3", "abc", "--1", "1.2.3"] {
+            assert!(
+                parse_cli_rational(bad, "--at", false).is_err(),
+                "{bad} must be refused"
+            );
+        }
     }
 }

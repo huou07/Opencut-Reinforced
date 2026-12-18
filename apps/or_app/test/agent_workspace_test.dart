@@ -16,8 +16,15 @@ const _posixHost = HostPlatform(
 );
 
 void main() {
-  AgentWorkspaceBundle bundle(int version, Map<String, String> files) =>
-      AgentWorkspaceBundle(version: version, files: files);
+  AgentWorkspaceBundle bundle(
+    int version,
+    Map<String, String> files, {
+    String fingerprint = '',
+  }) => AgentWorkspaceBundle(
+    version: version,
+    files: files,
+    fingerprint: fingerprint,
+  );
 
   test('a bundle refuses paths that escape the workspace', () {
     for (final path in const [
@@ -31,6 +38,7 @@ void main() {
       expect(
         () => AgentWorkspaceBundle.fromJson({
           'version': 1,
+          'fingerprint': 'abc',
           'files': {path: 'x'},
         }),
         throwsFormatException,
@@ -90,6 +98,42 @@ void main() {
         '# edited by agent\n',
       );
       expect(File('${root.path}/docs/guide.md').existsSync(), isTrue);
+    },
+  );
+
+  test(
+    'a changed fingerprint refreshes a same-version bundle without losing work',
+    () async {
+      final root = await Directory.systemTemp.createTemp('or-agent-workspace-');
+      addTearDown(() => root.delete(recursive: true));
+      await AgentWorkspace.install(
+        directory: root,
+        bundle: bundle(1, {
+          'AGENTS.md': '# old guide\n',
+        }, fingerprint: 'old-digest'),
+      );
+      File('${root.path}/AGENTS.md').writeAsStringSync('# edited by agent\n');
+      File('${root.path}/work/notes.md').writeAsStringSync('keep me\n');
+
+      await AgentWorkspace.install(
+        directory: root,
+        bundle: bundle(1, {
+          'AGENTS.md': '# new guide\n',
+        }, fingerprint: 'new-digest'),
+      );
+
+      expect(
+        File('${root.path}/AGENTS.md').readAsStringSync(),
+        '# new guide\n',
+      );
+      expect(
+        File('${root.path}/work/notes.md').readAsStringSync(),
+        'keep me\n',
+      );
+      final manifest = jsonDecode(
+        File('${root.path}/$agentWorkspaceManifestName').readAsStringSync(),
+      );
+      expect(manifest['fingerprint'], 'new-digest');
     },
   );
 

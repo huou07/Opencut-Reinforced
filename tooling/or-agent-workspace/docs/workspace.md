@@ -24,18 +24,22 @@ bundle and are replaced when its version changes. `work/` and `scenes/` are your
 | `templates/` | the video pipeline, the long-form story and the style packs |
 | `scenes/` | `.ormotion.json` sources you author |
 | `work/` | scripts, voiceover, music, captions, renders, notes; never project state |
-| `project.json` | app-written pointer to the live project and app folders |
+| `project.json` | desktop-window pointer to the live project and app folders |
+| `project.web.json` | served-web-session pointer to its live project and app folders |
 | `or-cli.json` | app-written path to the `or` binary |
-| `.or-workspace.json` | installed bundle version and file manifest |
+| `.or-workspace.json` | installed bundle version, content fingerprint and file manifest |
 
 ## Runtime files
 
-`project.json` carries `version`, `project_name`, `project_path`,
-`descriptor_path`, `app_support_path` and `motion_library_path`.
-`tools/or ... --attach project.json` follows `descriptor_path` to the running app,
-so the same command keeps working when another project opens. `or-cli.json`
-records the executable `tools/or` wraps. `.or-workspace.json` is the installer
-manifest.
+`project.json` (desktop window) and `project.web.json` (served web session) carry
+`version`, `project_name`, `project_path`, `descriptor_path`, `app_support_path`
+and `motion_library_path`. The pointer is the one named by your session: a desktop
+window owns `project.json`; a served web page owns `project.web.json`. Where these
+guides write `--attach project.json`, a served web session uses
+`--attach project.web.json`. `tools/or ... --attach POINTER` follows
+`descriptor_path` to the running app, so the same command keeps working when
+another project opens. `or-cli.json` records the executable `tools/or` wraps.
+`.or-workspace.json` is the installer manifest.
 
 These files are written by the app on connection. Do not edit, move or delete
 them; reconnect the assistant to have them rewritten. `tools/or` is regenerated
@@ -55,8 +59,9 @@ Files under `work/` are not project state until imported. Pass absolute paths to
 
 ## Workspace modes
 
-- **Agent workspace** (default) — the installed folder above, with
-  `project.json` and `tools/or`.
+- **Agent workspace** (default) — the installed folder above, with the session
+  pointer (`project.json` on desktop, `project.web.json` on a served page) and
+  `tools/or`.
 - **Project folder** — the harness starts in the project's own folder so file
   tools can see the media. The framework stays in the app-support agent workspace
   and no runtime files are written into the project directory; it has no
@@ -85,7 +90,8 @@ routing.
 
 ## Refresh and drift
 
-A bundle version change refreshes every framework file, restores missing ones and
-deletes nothing. If `AGENTS.md` or a guide looks older than this install, compare
-`.or-workspace.json` with the app build and reconnect; do not hand-patch a
-framework file as a long-term fix.
+A bundle version or content-fingerprint change refreshes every framework file,
+restores missing ones and deletes nothing. `.or-workspace.json` records both the
+version and the fingerprint of the installed guides. If `AGENTS.md` or a guide
+looks older than this install, compare `.or-workspace.json` with the app build and
+reconnect; do not hand-patch a framework file as a long-term fix.

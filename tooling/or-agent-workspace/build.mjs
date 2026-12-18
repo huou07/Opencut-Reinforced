@@ -5,11 +5,22 @@
 // `node build.mjs` after editing and commit both. `npm test` fails when they
 // drift apart.
 
+import { createHash } from 'node:crypto';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const BUNDLE_VERSION = 21;
+export const BUNDLE_VERSION = 22;
+
+/// A content digest of the framework files, independent of the hand-kept
+/// version number. The installed manifest compares it, so editing a guide
+/// refreshes an existing workspace even if the version was not bumped.
+export function bundleFingerprint(files) {
+  const sorted = Object.fromEntries(
+    Object.entries(files).sort(([left], [right]) => left.localeCompare(right)),
+  );
+  return createHash('sha256').update(JSON.stringify(sorted)).digest('hex');
+}
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const output = path.resolve(
@@ -45,6 +56,7 @@ function isRuntimeFile(relative) {
     relative.endsWith('.orproj') ||
     relative.endsWith('.orproj.or-recovery') ||
     relative === 'project.json' ||
+    relative === 'project.web.json' ||
     relative === 'or-cli.json' ||
     relative === '.or-workspace.json' ||
     relative === 'tools/or'
@@ -84,7 +96,11 @@ export async function buildBundle() {
       throw new Error(`unsafe bundle path: ${key}`);
     }
   }
-  return { version: BUNDLE_VERSION, files };
+  return {
+    version: BUNDLE_VERSION,
+    fingerprint: bundleFingerprint(files),
+    files,
+  };
 }
 
 export async function writeBundle() {

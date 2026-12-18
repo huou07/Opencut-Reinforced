@@ -8,8 +8,9 @@ validated command path as the editor.
 
 Never edit a `.orproj` file or anything inside the project directory directly.
 The running app holds the authoritative document; a direct edit is invisible to
-it and will be overwritten or rejected. Attach through `project.json` and let the
-app apply the command.
+it and will be overwritten or rejected. Attach through your session pointer
+(`project.json` in a desktop window, `project.web.json` on a served web page) and
+let the app apply the command.
 
 ## Reading state
 

@@ -788,6 +788,15 @@ class AssistantController extends ChangeNotifier {
           hint: 'Use a packaged build that ships the CLI, build it once with `cargo build -p or_cli`, or set its path in Assistant settings.',
         );
       }
+      final cliFailure = await probeOrCli(orCli);
+      if (cliFailure != null) {
+        throw AssistantHarnessFailure(
+          'The or CLI at $orCli could not run.',
+          hint:
+              '$cliFailure\nChoose a working CLI in Assistant settings, or use '
+              'the packaged build whose CLI sits beside the app.',
+        );
+      }
       _harnessPath = launch.executable;
       _harnessLabel = launch.label;
       _orCliPath = orCli;

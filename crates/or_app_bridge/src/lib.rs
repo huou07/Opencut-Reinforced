@@ -31,3 +31,29 @@ pub use api::user_asset::{
 
 mod transcription;
 mod viewer_texture;
+
+/// Writes a panic trace where a packaged launch can be diagnosed after the
+/// process is gone. Installed once from the first startup bridge call.
+pub(crate) fn install_panic_logger() {
+    use std::io::Write as _;
+    use std::sync::Once;
+    static HOOK: Once = Once::new();
+    HOOK.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let thread = std::thread::current();
+            let name = thread.name().unwrap_or("unnamed");
+            let backtrace = std::backtrace::Backtrace::force_capture();
+            let line = format!("Rust panic on thread {name}: {info}\n{backtrace}\n");
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(std::env::temp_dir().join("opencut-reinforced-errors.log"))
+            {
+                let _ = file.write_all(line.as_bytes());
+                let _ = file.flush();
+            }
+            previous(info);
+        }));
+    });
+}

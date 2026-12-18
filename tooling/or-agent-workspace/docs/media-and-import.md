@@ -4,6 +4,14 @@ Scope: getting a file into the project library, finding the id the timeline
 commands take, and keeping sources findable. The library is project state;
 importing is a project mutation and is saved like any other edit.
 
+## Missing assets
+
+The library holds only what was imported into this project. If the user names a
+track, image or video that is not in `media list` and did not give an absolute
+path, stop and ask for the path or selection. Do not synthesize a replacement
+track or draw programmatic art in its place without permission, and do not scan
+the whole home directory.
+
 ## Order of operations
 
 1. `tools/or media list --attach project.json --json` — check whether the file is

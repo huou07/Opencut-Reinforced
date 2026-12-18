@@ -1,6 +1,8 @@
 // Kept for the `Directory` type in the injectable seams below, not for stdio: writing
 // to a stdio stream is what a browser cannot do, and nothing here may.
+import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/semantics.dart' show SemanticsBinding;
@@ -27,8 +29,52 @@ import 'shell/app_shell.dart';
 import 'shell/session_restore.dart';
 import 'support/macos_rust_library.dart';
 
+/// Appends a crash trace where a packaged launch can be diagnosed after the
+/// process is gone. Best-effort only: a read-only temp directory must never
+/// replace the original failure.
+void _recordAppError(String kind, Object error, StackTrace stack) {
+  debugPrint('$kind: $error\n$stack');
+  if (kIsWeb) return;
+  try {
+    final file = File(
+      '${Directory.systemTemp.path}${Platform.pathSeparator}'
+      'opencut-reinforced-errors.log',
+    );
+    file.writeAsStringSync(
+      '${DateTime.now().toIso8601String()} [$kind] $error\n$stack\n',
+      mode: FileMode.append,
+      flush: true,
+    );
+  } catch (_) {}
+}
+
 Future<void> main() async {
+  if (kIsWeb) {
+    await _startApp();
+    return;
+  }
+  await runZonedGuarded(_startApp, (error, stack) {
+    _recordAppError('Uncaught', error, stack);
+  });
+}
+
+Future<void> _startApp() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (!kIsWeb) {
+    final previous = FlutterError.onError;
+    FlutterError.onError = (details) {
+      _recordAppError(
+        'FlutterError',
+        details.exception,
+        details.stack ?? StackTrace.current,
+      );
+      previous?.call(details);
+    };
+    PlatformDispatcher.instance.onError = (error, stack) {
+      _recordAppError('Platform', error, stack);
+      return false;
+    };
+  }
   // Flutter web builds its semantics tree only after something asks for it; a
   // browser-driven edit session needs it, or a remote operator (and any screen
   // reader) sees painted text with no targets. Asking here is idempotent and
