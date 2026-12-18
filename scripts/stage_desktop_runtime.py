@@ -343,7 +343,7 @@ def main() -> int:
 
     target_os = args.os
     root = Path(args.repo_root)
-    runtime_dir = Path(args.runtime_dir)
+    runtime_dir = Path(args.runtime_dir).resolve()
     runtime_dir.mkdir(parents=True, exist_ok=True)
     required = {part.strip() for part in args.require.split(",") if part.strip()}
 

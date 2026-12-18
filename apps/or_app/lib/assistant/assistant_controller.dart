@@ -1023,8 +1023,16 @@ class AssistantController extends ChangeNotifier {
     if (_isConnected) {
       try {
         final client = _client;
-        await client?.setConfigOption('model', value);
-        if (client != null) {
+        if (client == null) return;
+        if (client.sessionId != conversation.id) {
+          await client.selectSession(conversation.id);
+        }
+        if (!identical(_client, client) ||
+            client.sessionId != conversation.id) {
+          return;
+        }
+        await client.setConfigOption('model', value);
+        if (identical(_client, client) && client.sessionId == conversation.id) {
           conversation.configOptions = client.configOptions;
           _syncSelectionFromConfig(conversation);
           _notify();
@@ -1050,8 +1058,16 @@ class AssistantController extends ChangeNotifier {
     if (_isConnected) {
       try {
         final client = _client;
-        await client?.setConfigOption('reasoning_effort', value);
-        if (client != null) {
+        if (client == null) return;
+        if (client.sessionId != conversation.id) {
+          await client.selectSession(conversation.id);
+        }
+        if (!identical(_client, client) ||
+            client.sessionId != conversation.id) {
+          return;
+        }
+        await client.setConfigOption('reasoning_effort', value);
+        if (identical(_client, client) && client.sessionId == conversation.id) {
           conversation.configOptions = client.configOptions;
           _syncSelectionFromConfig(conversation);
           _notify();

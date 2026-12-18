@@ -41,6 +41,9 @@ Future<void> _sessionAnswered() async {
       .fetch('/api/session'.toJS)
       .toDart
       .timeout(const Duration(seconds: 3));
+  if (!response.ok) {
+    throw StateError('the host answered ${response.status}');
+  }
   final body = (await response.text().toDart).toDart;
   final decoded = jsonDecode(body);
   // A host with no project open is still healthy. It answers with null

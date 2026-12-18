@@ -2103,6 +2103,10 @@ struct WebProjectEntry {
     name: String,
     project_id: String,
     project_instance_id: String,
+    /// True when the desktop window owns the host and the browser is only a
+    /// second view. Closing this browser tab must detach, not close the desktop
+    /// project or remove it from the shared registry.
+    borrowed: bool,
 }
 
 /// The browser's own project lifecycle.
@@ -2147,7 +2151,7 @@ impl WebProjectWorkspace {
         }
         projects
             .entries
-            .push(web_project_entry(surface, path, name, None));
+            .push(web_project_entry(surface, path, name, None, true));
         projects.active = 0;
     }
 
@@ -2238,19 +2242,21 @@ impl WebProjectWorkspace {
                 "no open project has that id".to_owned(),
             ));
         };
-        projects.entries[index]
-            .surface
-            .host
-            .close_shared(discard_unsaved, discard_recovery_checkpoint)
-            .map_err(|error| {
-                let code = match error {
-                    or_ipc::LiveProjectHostError::UnsavedChanges => "WEB_UNSAVED_CHANGES",
-                    or_ipc::LiveProjectHostError::SessionClosing => "WEB_SESSION_CLOSING",
-                    or_ipc::LiveProjectHostError::LockPoisoned => "WEB_STATE_UNAVAILABLE",
-                    _ => "WEB_PROJECT_CLOSE_FAILED",
-                };
-                frame_error(code, error.to_string())
-            })?;
+        if !projects.entries[index].borrowed {
+            projects.entries[index]
+                .surface
+                .host
+                .close_shared(discard_unsaved, discard_recovery_checkpoint)
+                .map_err(|error| {
+                    let code = match error {
+                        or_ipc::LiveProjectHostError::UnsavedChanges => "WEB_UNSAVED_CHANGES",
+                        or_ipc::LiveProjectHostError::SessionClosing => "WEB_SESSION_CLOSING",
+                        or_ipc::LiveProjectHostError::LockPoisoned => "WEB_STATE_UNAVAILABLE",
+                        _ => "WEB_PROJECT_CLOSE_FAILED",
+                    };
+                    frame_error(code, error.to_string())
+                })?;
+        }
         let entry = projects.entries.remove(index);
         if projects.entries.is_empty() {
             projects.active = 0;
@@ -2262,7 +2268,9 @@ impl WebProjectWorkspace {
             projects.active -= 1;
         }
         drop(projects);
-        unregister_web_project(&entry.path);
+        if !entry.borrowed {
+            unregister_web_project(&entry.path);
+        }
         Ok(())
     }
 }
@@ -2272,6 +2280,7 @@ fn web_project_entry(
     path: std::path::PathBuf,
     name: String,
     keepalive: Option<ProjectHostHandle>,
+    borrowed: bool,
 ) -> WebProjectEntry {
     let summary = surface
         .host
@@ -2291,6 +2300,7 @@ fn web_project_entry(
         surface,
         _keepalive: keepalive,
         path,
+        borrowed,
     }
 }
 
@@ -2357,7 +2367,7 @@ impl WebProjectHosting for WebProjectWorkspace {
         // and not a second file-backed session that would race it.
         let handle = start_host(session, true).map_err(bridge_frame_error)?;
         let surface = handle.web_project_surface();
-        let entry = web_project_entry(surface, path_buf, name.to_owned(), Some(handle));
+        let entry = web_project_entry(surface, path_buf, name.to_owned(), Some(handle), false);
         self.push_entry(entry)
     }
 
@@ -2373,12 +2383,15 @@ impl WebProjectHosting for WebProjectWorkspace {
             drop(projects);
             return self.activate(&id);
         }
-        let handle = match super::project::shared_project_handle(&path_buf) {
-            Some(handle) => handle,
+        let (handle, borrowed) = match super::project::shared_project_handle(&path_buf) {
+            Some(handle) => (handle, true),
             None => {
                 let session =
                     or_core::ProjectFileSession::open(&path_buf).map_err(session_frame_error)?;
-                start_host(session, true).map_err(bridge_frame_error)?
+                (
+                    start_host(session, true).map_err(bridge_frame_error)?,
+                    false,
+                )
             }
         };
         let name = path_buf
@@ -2386,7 +2399,7 @@ impl WebProjectHosting for WebProjectWorkspace {
             .map(|stem| stem.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Project".to_owned());
         let surface = handle.web_project_surface();
-        let entry = web_project_entry(surface, path_buf, name, Some(handle));
+        let entry = web_project_entry(surface, path_buf, name, Some(handle), borrowed);
         self.push_entry(entry)
     }
 

@@ -31,6 +31,8 @@ class _MotionCurveEditorState extends State<MotionCurveEditor> {
   List<MotionCurveKey>? _dragKeys;
   List<MotionCameraKey>? _dragCameraKeys;
   int? _dragIndex;
+  ({double min, double max})? _dragRange;
+  bool _dragChanged = false;
   List<double>? _workingCurve;
   int? _dragHandle;
   Size _graphSize = Size.zero;
@@ -154,6 +156,11 @@ class _MotionCurveEditorState extends State<MotionCurveEditor> {
       setState(() {
         _trackId = existing.id;
         _selectedKey = 0;
+        _dragKeys = null;
+        _dragCameraKeys = null;
+        _dragRange = null;
+        _dragChanged = false;
+        _workingCurve = null;
       });
       return;
     }
@@ -175,6 +182,11 @@ class _MotionCurveEditorState extends State<MotionCurveEditor> {
     setState(() {
       _trackId = track.id;
       _selectedKey = 0;
+      _dragKeys = null;
+      _dragCameraKeys = null;
+      _dragRange = null;
+      _dragChanged = false;
+      _workingCurve = null;
     });
     await controller.setAnimationCurve(track);
   }
@@ -190,6 +202,11 @@ class _MotionCurveEditorState extends State<MotionCurveEditor> {
     setState(() {
       _trackId = 'camera';
       _selectedKey = 0;
+      _dragKeys = null;
+      _dragCameraKeys = null;
+      _dragRange = null;
+      _dragChanged = false;
+      _workingCurve = null;
     });
     await controller.setCameraCurve(camera);
   }
@@ -198,6 +215,9 @@ class _MotionCurveEditorState extends State<MotionCurveEditor> {
     setState(() {
       _dragCameraKeys = null;
       _dragIndex = null;
+      _dragRange = null;
+      _dragChanged = false;
+      _workingCurve = null;
       _selectedKey = 0;
     });
     await controller.setCameraCurve(null);
@@ -242,7 +262,7 @@ class _MotionCurveEditorState extends State<MotionCurveEditor> {
     double minimum,
     double maximum,
   ) {
-    final fraction = ((top - dy) / (bottom - top)).clamp(0.0, 1.0);
+    final fraction = (top - dy) / (bottom - top);
     return minimum + fraction * (maximum - minimum);
   }
 
@@ -262,8 +282,6 @@ class _MotionCurveEditorState extends State<MotionCurveEditor> {
       final keys = _dragKeys ?? track.keyframes;
       if (keys.isEmpty) return;
       final range = motionDataRange(keys.map((key) => key.value).toList());
-      final minimum = motionPropertyRange(track.property).min;
-      final maximum = motionPropertyRange(track.property).max;
       double xOf(double time) =>
           duration <= 0 ? 0 : (time / duration).clamp(0.0, 1.0) * width;
       double yOf(double value) =>
@@ -285,11 +303,20 @@ class _MotionCurveEditorState extends State<MotionCurveEditor> {
           _selectedKey = hit;
           _dragIndex = hit;
           _dragKeys = keys;
+          _dragRange = range;
+          _dragChanged = false;
+          _workingCurve = null;
         });
         return;
       }
       if (keys.length >= 64) return;
-      final value = _valueFromPointer(local.dy, 0, height, minimum, maximum);
+      final value = _valueFromPointer(
+        local.dy,
+        0,
+        height,
+        range.min,
+        range.max,
+      );
       final added = MotionCurveKey(
         at: MotionRational.fromSeconds(seconds),
         value: clampMotionProperty(track.property, value),
@@ -301,6 +328,9 @@ class _MotionCurveEditorState extends State<MotionCurveEditor> {
         _dragKeys = next;
         _dragIndex = index;
         _selectedKey = index;
+        _dragRange = range;
+        _dragChanged = true;
+        _workingCurve = null;
       });
       return;
     }
@@ -310,8 +340,6 @@ class _MotionCurveEditorState extends State<MotionCurveEditor> {
     final range = motionDataRange(
       keys.map((key) => key.channel(_cameraChannel)).toList(),
     );
-    final minimum = motionCameraChannelRangeMin(_cameraChannel);
-    final maximum = motionCameraChannelRangeMax(_cameraChannel);
     double xOf(double time) =>
         duration <= 0 ? 0 : (time / duration).clamp(0.0, 1.0) * width;
     double yOf(double value) =>
@@ -334,11 +362,14 @@ class _MotionCurveEditorState extends State<MotionCurveEditor> {
         _selectedKey = hit;
         _dragIndex = hit;
         _dragCameraKeys = keys;
+        _dragRange = range;
+        _dragChanged = false;
+        _workingCurve = null;
       });
       return;
     }
     if (keys.length >= 64) return;
-    final value = _valueFromPointer(local.dy, 0, height, minimum, maximum);
+    final value = _valueFromPointer(local.dy, 0, height, range.min, range.max);
     final added =
         MotionCameraKey(
           at: MotionRational.fromSeconds(seconds),
@@ -357,6 +388,9 @@ class _MotionCurveEditorState extends State<MotionCurveEditor> {
       _dragCameraKeys = next;
       _dragIndex = index;
       _selectedKey = index;
+      _dragRange = range;
+      _dragChanged = true;
+      _workingCurve = null;
     });
   }
 
@@ -370,13 +404,16 @@ class _MotionCurveEditorState extends State<MotionCurveEditor> {
     if (index == null || _graphSize.width <= 0) return;
     final width = _graphSize.width;
     final height = _graphSize.height;
-    final minimum = track != null
-        ? motionPropertyRange(track.property).min
-        : motionCameraChannelRangeMin(_cameraChannel);
-    final maximum = track != null
-        ? motionPropertyRange(track.property).max
-        : motionCameraChannelRangeMax(_cameraChannel);
-    final value = _valueFromPointer(local.dy, 0, height, minimum, maximum);
+    final range =
+        _dragRange ??
+        (track != null
+            ? motionDataRange(track.keyframes.map((key) => key.value).toList())
+            : motionDataRange(
+                (camera?.keyframes ?? const <MotionCameraKey>[])
+                    .map((key) => key.channel(_cameraChannel))
+                    .toList(),
+              ));
+    final value = _valueFromPointer(local.dy, 0, height, range.min, range.max);
     if (track != null) {
       final keys = _dragKeys ?? track.keyframes;
       if (index < 0 || index >= keys.length) return;
@@ -393,7 +430,10 @@ class _MotionCurveEditorState extends State<MotionCurveEditor> {
         at: MotionRational.fromSeconds(seconds),
         value: clampMotionProperty(track.property, value),
       );
-      setState(() => _dragKeys = next);
+      setState(() {
+        _dragKeys = next;
+        _dragChanged = true;
+      });
     } else {
       final keys = _dragCameraKeys ?? camera!.keyframes;
       if (index < 0 || index >= keys.length) return;
@@ -422,7 +462,10 @@ class _MotionCurveEditorState extends State<MotionCurveEditor> {
             ? clampMotionCameraChannel('rotation_degrees', value)
             : current.rotationDegrees,
       );
-      setState(() => _dragCameraKeys = next);
+      setState(() {
+        _dragCameraKeys = next;
+        _dragChanged = true;
+      });
     }
   }
 
@@ -435,11 +478,15 @@ class _MotionCurveEditorState extends State<MotionCurveEditor> {
     final index = _dragIndex!;
     final dragKeys = _dragKeys;
     final dragCamera = _dragCameraKeys;
+    final changed = _dragChanged;
     setState(() {
       _dragIndex = null;
       _dragKeys = null;
       _dragCameraKeys = null;
+      _dragRange = null;
+      _dragChanged = false;
     });
+    if (!changed) return;
     if (track != null && dragKeys != null) {
       _selectedKey = index.clamp(0, dragKeys.length - 1);
       _commitAnimation(track, dragKeys);
@@ -454,6 +501,7 @@ class _MotionCurveEditorState extends State<MotionCurveEditor> {
     MotionAnimationCurve? track,
     MotionCameraCurve? camera,
   }) {
+    setState(() => _workingCurve = null);
     if (track != null) {
       final keys = _dragKeys ?? track.keyframes;
       if (keys.isEmpty) return;
@@ -625,6 +673,8 @@ class _MotionCurveEditorState extends State<MotionCurveEditor> {
                     _selectedKey = 0;
                     _dragKeys = null;
                     _dragCameraKeys = null;
+                    _dragRange = null;
+                    _dragChanged = false;
                     _workingCurve = null;
                   });
                 },
@@ -650,6 +700,7 @@ class _MotionCurveEditorState extends State<MotionCurveEditor> {
                     setState(() {
                       _cameraChannel = value;
                       _selectedKey = 0;
+                      _workingCurve = null;
                     });
                   },
                 ),
@@ -807,7 +858,7 @@ class _MotionCurveEditorState extends State<MotionCurveEditor> {
         else
           (key as MotionCameraKey).channel(_cameraChannel),
     ];
-    final range = motionDataRange(values);
+    final range = _dragRange ?? motionDataRange(values);
     final playhead = controller.scenePreviewMilliseconds / 1000;
     return LayoutBuilder(
       builder: (context, constraints) {

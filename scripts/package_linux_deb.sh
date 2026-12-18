@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 022
 
 if [[ "$#" -ne 3 ]]; then
   echo "usage: package_linux_deb.sh <linux-bundle> <output.deb> <40-character-source-sha>" >&2

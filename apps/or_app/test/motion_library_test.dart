@@ -2682,7 +2682,10 @@ void main() {
       await tester.pumpAndSettle();
       final afterPoint = gateway.edits.last;
       expect(afterPoint['op'], 'set_animation');
-      expect((afterPoint['keyframes'] as List).length, 3);
+      final afterKeys = afterPoint['keyframes'] as List;
+      expect(afterKeys.length, 3);
+      final addedValue = ((afterKeys[1] as Map)['value'] as num).toDouble();
+      expect(addedValue.abs(), lessThan(1));
 
       // A custom cubic curve is created and its handle drag changes the curve.
       await tester.tap(
@@ -2711,6 +2714,18 @@ void main() {
         ((curved['keyframes'] as List)[1] as Map)['easing_curve'].first,
         isNot(closeTo(motionDefaultEasingCurve[0], 1e-6)),
       );
+
+      // Choosing a named easing clears the custom curve from the UI and commit.
+      await tester.tap(
+        find.byKey(const ValueKey('motion-curve-easing-linear')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('motion-curve-handles')), findsNothing);
+      final named = gateway.edits.last;
+      expect(named['op'], 'set_animation');
+      final namedKey = (named['keyframes'] as List)[1] as Map;
+      expect(namedKey['easing'], 'linear');
+      expect(namedKey.containsKey('easing_curve'), isFalse);
 
       // The preview scrub renders a frame at the chosen instant.
       controller.setScenePreviewTime(2);

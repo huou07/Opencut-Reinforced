@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:or_app_bridge/or_app_bridge.dart' as rust;
@@ -141,20 +142,63 @@ class PersistentSessionStore implements SessionStore {
   final Future<Directory> Function() _supportDirectory;
 
   static const String fileName = 'tabs.json';
+  static const String namesFileName = 'tabs.names.json';
 
   Future<String> _path() async =>
       '${(await _supportDirectory()).path}${Platform.pathSeparator}$fileName';
+
+  Future<String> _namesPath() async =>
+      '${(await _supportDirectory()).path}${Platform.pathSeparator}$namesFileName';
+
+  Future<Map<String, String>> _loadNames() async {
+    try {
+      final file = File(await _namesPath());
+      if (!file.existsSync()) return const {};
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is! Map) return const {};
+      return {
+        for (final entry in decoded.entries)
+          if (entry.key is String &&
+              entry.value is String &&
+              (entry.value as String).isNotEmpty)
+            entry.key as String: entry.value as String,
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Future<void> _saveNames(RememberedSession session) async {
+    try {
+      final names = <String, String>{};
+      for (final tab in session.tabs) {
+        final name = tab.name;
+        if (name != null && name.isNotEmpty) {
+          names[tab.projectId] = name;
+        }
+      }
+      final file = File(await _namesPath());
+      final temp = File('${file.path}.tmp');
+      await temp.writeAsString(jsonEncode(names), flush: true);
+      await temp.rename(file.path);
+    } catch (_) {
+      // The names file is a convenience; a read-only support folder must not
+      // stop the tab list itself from being saved.
+    }
+  }
 
   @override
   Future<RememberedSession> load() async {
     try {
       final remembered = await rust.loadWorkspaceSession(path: await _path());
+      final names = await _loadNames();
       return RememberedSession(
         tabs: [
           for (final tab in remembered.tabs)
             RememberedTab(
               projectId: tab.projectId,
               path: tab.path,
+              name: names[tab.projectId],
               playhead: tab.playhead.isEmpty ? null : tab.playhead,
               selectedClipId: tab.selectedClipId,
               selectedTrackId: tab.selectedTrackId,
@@ -211,6 +255,7 @@ class PersistentSessionStore implements SessionStore {
             ),
         ],
       );
+      await _saveNames(session);
     } catch (_) {
       // A window that cannot write its tab list must still close cleanly, and a
       // project that cannot be saved says so through its own path.
